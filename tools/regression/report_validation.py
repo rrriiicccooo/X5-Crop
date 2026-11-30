@@ -271,6 +271,7 @@ _APERTURE_ASPECT_RATIO_FIELDS = {
     "effective_height_px",
     "canonical_height_px",
     "width_observation_ids",
+    "width_authority_basis",
     "failure_kind",
     "failure_detail",
     "consumed_for_cross_inference",
@@ -1765,6 +1766,7 @@ def _validate_aperture_aspect_ratio_authority(value: object) -> None:
     state = value["state"]
     supported = state == "supported"
     failed = state in {"unavailable", "contradicted"}
+    width_basis = value['width_authority_basis']
     if (
         not (supported or failed)
         or not isinstance(value["authority_id"], str)
@@ -1778,6 +1780,9 @@ def _validate_aperture_aspect_ratio_authority(value: object) -> None:
             and value["blocks_cross_resolution"]
         )
         or not value_validation._valid_ids(value["width_observation_ids"])
+        or not (width_basis is None or isinstance(width_basis,str) and width_basis in {
+            'independent_complete_frames','direct_lattice_closure','reconciled_direct_constraints',
+            'complete_single_frame'})
     ):
         raise ValueError("aperture aspect-ratio authority state is invalid")
     interval_fields = (
@@ -1823,7 +1828,9 @@ def _validate_aperture_aspect_ratio_authority(value: object) -> None:
             or not value_validation._finite_number(value["canonical_height_px"])
             or value["failure_kind"] is not None
             or value["failure_detail"] is not None
-            or len(value["width_observation_ids"]) < 3
+            or width_basis is None
+            or (len(value['width_observation_ids']) != 2 if width_basis == 'complete_single_frame'
+                else len(value['width_observation_ids']) < 3)
         ):
             raise ValueError("supported aspect-ratio authority is invalid")
     elif (
@@ -3149,8 +3156,8 @@ def _validate_geometry(
             )
         if (
             aspect_ratio["calibration_id"] is not None
-            and aspect_ratio["width_observation_ids"]
-            != source_width["observation_ids"]
+            and (aspect_ratio["width_observation_ids"] != source_width["observation_ids"]
+                 or aspect_ratio['width_authority_basis'] != source_width['basis'])
         ):
             raise ValueError(
                 "aspect ratio and canonical source W authority disagree"

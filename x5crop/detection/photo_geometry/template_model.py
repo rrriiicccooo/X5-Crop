@@ -458,6 +458,7 @@ class SourceFrameWidthAuthorityBasis(str, Enum):
     """Independent physical route that closed one source-common Frame W."""
 
     INDEPENDENT_COMPLETE_FRAMES = "independent_complete_frames"
+    COMPLETE_SINGLE_FRAME = "complete_single_frame"
     DIRECT_LATTICE_CLOSURE = "direct_lattice_closure"
     RECONCILED_DIRECT_CONSTRAINTS = "reconciled_direct_constraints"
 
@@ -528,6 +529,9 @@ class FrameWidthInferenceAssessment:
                     self.authority_basis,
                     SourceFrameWidthAuthorityBasis,
                 )
+                # A complete sole Frame already owns both of its native
+                # roles; its correlated W cannot authorize a missing role.
+                or self.authority_basis == SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME
                 or (
                     self.authority_basis
                     == SourceFrameWidthAuthorityBasis

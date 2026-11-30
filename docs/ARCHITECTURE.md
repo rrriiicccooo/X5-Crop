@@ -1025,7 +1025,7 @@ source pitch、base relation、direct separator refit、双候选 local completi
   资格，唯一 `SourceFrameWidthAuthority` 都可以从局部直接事实测量该 source 的 W。恢复 pre-local
   proposal 后，先按恢复的 native binding 重评直接角色、lattice 与 coverage，再测量 W；不能用恢复前
   空 fit 的权限摘要跳过已存在的直接事实。原 phase failure、runner 与资格阻断继续保留。测量、消费与自动输出
-  是三个职责：远处 coverage、全局 phase/rank 或另一角色的反证不得抹去已可靠测得的局部宽度。它有两类
+  是三个职责：远处 coverage、全局 phase/rank 或另一角色的反证不得抹去已可靠测得的局部宽度。它有三类
   基础闭合：至少两张具有独立直接双边的完整 Frame 形成 `independent_complete_frames`；或全部保留的
   direct-role 坐标系统已使 `(phase,W,pitch)` 达到 rank 3 时，把同一线性系统对 W 的有界投影记录为
   `direct_lattice_closure`。后者只是一份相关 W，不是第四条证据，不回写
@@ -1033,7 +1033,17 @@ source pitch、base relation、direct separator refit、双候选 local completi
   native coordinate interval；若其前缀已有 measured gap，先扣除同一直接 signed-gap interval，再投影 W。
   Contact/Overlap 不进入这条普通 source-W 闭合路径。
 
-  两类基础都先保存不依赖 fitted Grid W 的测量区间，再由消费端与 retained placement 的连续 W 相交；
+  用户只请求一格时，唯一 Frame 的两条 native 长边若都已有 topology-independent 坐标权限、不同
+  observation／evidence-group 身份、完整正宽度与物理范围相交，则该完整 pair 已覆盖全部请求 Frame，
+  以 `complete_single_frame` 测量同一 placement 的 W。它不要求不存在的第二格，也不把未使用的 pitch
+  冒充已测量；多格只有一个完整 pair 时继续沿用原最低条件。原配对角色、完整误差、scope、全部
+  W-owning role 与 phase-anchor identity 均须保留，不能由单边、partial-height 或模型推断组成该证明。
+  该 basis 不登记新的 width rank，不改变 phase、runner、ordinal 或角色；唯一格两端已由 native 拥有，
+  因而不能用它授权任何 missing-role 宽度推导。W→H 仍是 rank 0 的相关推导，必须显式保存并核对原
+  `width_authority_basis`；只有该完整单格 basis 可以使用恰好两条原 W observation，不能据此降低普通
+  source-W provenance 条件。原 Cross、holder、完整竞争集合与输出 Gate 继续独立核验。
+
+  三类基础都先保存不依赖 fitted Grid W 的测量区间，再由消费端与 retained placement 的连续 W 相交；
   交集为空时保留测量和完整 proposal，以 `source_frame_width_conflict` 阻止该 placement 获得资格。测量的
   canonical W 只是区间内代表值，不是额外的精确约束；原联合拟合代表仍在交集内时保持它，不能单独换成
   测量中心而破坏 phase/pitch/W 的相关性。消费端保留原测量与完整交集；W 区间或派生关系变化时，即使
@@ -1082,6 +1092,7 @@ source pitch、base relation、direct separator refit、双候选 local completi
 | source W 与缺失角色状态 | 结果 |
 |---|---|
 | 没有 retained role mapping | `placement_hypothesis_unavailable`；不能虚构完整 Frame 配对 |
+| count 为 1，唯一 Frame 两端均为已有独立合格 native 坐标，完整 pair 覆盖全部请求 | 建立 `complete_single_frame` source W；保留原 scope／phase 缺口，不加 rank，也不推导缺角色 |
 | 至少两张正确配对、独立且完整的 native Frame；全局 rank 不足、远处 coverage 不完整或 placement 尚 unresolved | 建立 `independent_complete_frames` source W；保留原 placement 缺口，不能以 W 冒充 phase/pitch/coverage |
 | 某个配对角色不具权限或有反证 | 该 pair 不参加 W 测量；其它合格完整 Frame 不受牵连，原角色反证继续保留 |
 | 全部 retained direct-role constraints 共同达到 rank 3，且参与约束本身有效 | 建立 `direct_lattice_closure` source W；全部约束参与同一相关 W 投影，不挑有利三行，也不再登记 Frame-width rank |
@@ -2694,7 +2705,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 142。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 143。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner

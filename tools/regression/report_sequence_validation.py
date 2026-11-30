@@ -509,7 +509,10 @@ def _validate_source_frame_width_authority(value: object) -> None:
                 "independent_complete_frames",
                 "direct_lattice_closure",
                 "reconciled_direct_constraints",
+                "complete_single_frame",
             }
+            or (basis == 'complete_single_frame' and (supporting != [1] or constraint_ids
+                or len(phase_anchor_ids) != 2 or not all(supporting_role_ids) or len(observation_ids) != 2))
             or (
                 basis == "independent_complete_frames"
                 and (

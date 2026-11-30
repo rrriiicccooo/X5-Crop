@@ -7,6 +7,7 @@ from enum import Enum
 import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
+from .template_model import SourceFrameWidthAuthorityBasis
 
 
 class ApertureAspectRatioFailureKind(str, Enum):
@@ -42,6 +43,7 @@ class ApertureAspectRatioAuthority:
     direct_height_px: FiniteInterval | None = None
     correlated_inference: bool = True
     independent_constraint_rank: int = 0
+    width_authority_basis: SourceFrameWidthAuthorityBasis | None = None
 
     def __post_init__(self) -> None:
         if not self.authority_id or not isinstance(self.state, EvidenceState):
@@ -53,6 +55,9 @@ class ApertureAspectRatioAuthority:
         if len(set(ids)) != len(ids):
             raise ValueError("aperture aspect-ratio W provenance must be unique")
         object.__setattr__(self, "width_observation_ids", ids)
+        if (self.width_authority_basis is not None
+                and not isinstance(self.width_authority_basis,SourceFrameWidthAuthorityBasis)):
+            raise ValueError('aspect-ratio inference changed its typed source-W basis')
         if not self.correlated_inference or self.independent_constraint_rank != 0:
             raise ValueError("aspect-ratio inference cannot add independent rank")
         if self.consumed_for_cross_inference and self.direct_height_px is not None:
@@ -74,10 +79,12 @@ class ApertureAspectRatioAuthority:
                 self.inferred_height_px,
                 self.effective_height_px,
                 self.canonical_height_px,
+                self.width_authority_basis,
             )
             if (
                 any(value is None for value in required)
-                or len(ids) < 3
+                or (len(ids) != 2 if self.width_authority_basis == SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME
+                    else len(ids) < 3)
                 or self.failure_kind is not None
                 or self.failure_detail is not None
             ):

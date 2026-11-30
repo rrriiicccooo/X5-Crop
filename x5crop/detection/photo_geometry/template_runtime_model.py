@@ -822,10 +822,11 @@ class PreparedTemplateLane(RegisteredTemplateLane):
         if (
             (
                 aspect_input.calibration_id is not None
-                and aspect_input.width_observation_ids
-                != self.source_frame_width_authority.observation_ids
+                and (aspect_input.width_observation_ids != self.source_frame_width_authority.observation_ids
+                     or aspect_input.width_authority_basis != self.source_frame_width_authority.basis)
             )
             or aspect_input.authority_id != aspect_result.authority_id
+            or aspect_input.width_authority_basis != aspect_result.width_authority_basis
             or aspect_input.calibration_id != aspect_result.calibration_id
             or aspect_input.axis_guard_calibration_id
             != aspect_result.axis_guard_calibration_id

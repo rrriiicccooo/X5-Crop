@@ -113,6 +113,7 @@ def derive_aperture_aspect_ratio_authority(
             effective_height_px=None,
             canonical_height_px=None,
             width_observation_ids=width_ids,
+            width_authority_basis=source_frame_width_authority.basis,
             failure_kind=(
                 ApertureAspectRatioFailureKind.PHYSICAL_PRIOR_CONFLICT
             ),
@@ -138,6 +139,7 @@ def derive_aperture_aspect_ratio_authority(
         effective_height_px=effective,
         canonical_height_px=canonical,
         width_observation_ids=width_ids,
+        width_authority_basis=source_frame_width_authority.basis,
         failure_kind=None,
         failure_detail=None,
     )

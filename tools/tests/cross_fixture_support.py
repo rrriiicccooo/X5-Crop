@@ -12,6 +12,7 @@ from x5crop.detection.photo_geometry.template_cross_model import (
     TemplateCrossInput as _TemplateCrossInput,
 )
 from x5crop.detection.photo_geometry.template_aspect_ratio_model import ApertureAspectRatioAuthority
+from x5crop.detection.photo_geometry.template_model import SourceFrameWidthAuthorityBasis
 from tools.tests.photo_geometry_support import make_native_test_field, make_side_measurement_set
 from x5crop.configuration.registry import get_detection_configuration
 from x5crop.detection.evidence.scan_canvas import observe_scan_canvas
@@ -70,6 +71,7 @@ def _supported_aspect_ratio(
         width_observation_ids=tuple(
             ObservationId(f"test-width:{index}") for index in range(4)
         ),
+        width_authority_basis=SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
         failure_kind=None,
         failure_detail=None,
     )

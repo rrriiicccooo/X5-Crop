@@ -247,6 +247,14 @@ class SourceFrameWidthAuthority:
                         and len(self.observation_ids) >= 4
                     )
                     or (
+                        self.basis == SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME
+                        and self.supporting_frame_ordinals == (1,)
+                        and not self.supporting_constraint_ids
+                        and len(self.placement_phase_anchor_observation_ids) == 2
+                        and all(self.supporting_role_observation_ids)
+                        and len(self.observation_ids) == 2
+                    )
+                    or (
                         self.basis
                         == SourceFrameWidthAuthorityBasis
                         .DIRECT_LATTICE_CLOSURE
@@ -481,6 +489,12 @@ def calibrate_source_frame_width(
         )
     physical = source_geometry.width_state.extent_projection_px()
     measured_pairs, incomplete_pair_present = complete_frame_width_observations(phase, sequence_edges, physical)
+    # With exactly one requested Frame, this complete native pair covers the
+    # entire output universe. It measures only that placement's W; there is
+    # no unobserved second Frame whose width must be inferred from a donor.
+    # Keep the original per-edge authority and distinct native-group checks.
+    complete_single_frame = (fit.template.count == 1 and len(measured_pairs) == 1
+                             and measured_pairs[0][0] == 1)
     spans = tuple((ordinal, pair.width_px, (pair.start_observation_id, pair.end_observation_id))
                   for ordinal, pair in measured_pairs)
     complete_frame_projection = (
@@ -488,7 +502,8 @@ def calibrate_source_frame_width(
             min(item[1].minimum for item in spans),
             max(item[1].maximum for item in spans),
         )
-        if independent_frame_width_pairs(tuple(pair for _, pair in measured_pairs))
+        if (complete_single_frame
+            or independent_frame_width_pairs(tuple(pair for _, pair in measured_pairs)))
         else None
     )
     complete_frame_identities = tuple(
@@ -553,7 +568,8 @@ def calibrate_source_frame_width(
             )
         )
     elif complete_frame_projection is not None:
-        basis = SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
+        basis = (SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME if complete_single_frame
+                 else SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES)
         supporting_frame_ordinals = tuple(item[0] for item in spans)
         observed = complete_frame_projection
         identities = complete_frame_identities
@@ -568,7 +584,7 @@ def calibrate_source_frame_width(
             EvidenceState.UNAVAILABLE,
             SourceFrameWidthAuthorityFailureKind
             .SOURCE_WIDTH_CLOSURE_UNAVAILABLE,
-            "source W requires either two independent complete Frames "
+            "source W requires the complete sole requested Frame, two independent complete Frames, "
             "or one retained rank-three direct lattice",
         )
     try:
