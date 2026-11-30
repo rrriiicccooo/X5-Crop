@@ -56,6 +56,33 @@ def repeated_separator_material_supported(
     return len(supported_regions) >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
 
 
+def separator_full_gap_interval(
+    end_position_px: FiniteInterval,
+    start_position_px: FiniteInterval,
+    direction: int,
+    registered_gap_px: FiniteInterval,
+) -> FiniteInterval:
+    """Protect the full native coordinates of one retained material pair.
+
+    The registered band's statistical width can classify material and supply
+    a representative. It cannot delete positions still admitted by its own
+    original native endpoints. Callers keep the existing role/identity checks
+    and must refuse positive topology if this full hull includes zero.
+    """
+    if (type(direction) is not int or direction not in (-1, 1)
+            or any(not isinstance(value, FiniteInterval)
+                   for value in (end_position_px, start_position_px, registered_gap_px))):
+        raise TypeError('separator gap requires oriented complete native intervals')
+    if direction > 0:
+        low = start_position_px.minimum - end_position_px.maximum
+        high = start_position_px.maximum - end_position_px.minimum
+    else:
+        low = end_position_px.minimum - start_position_px.maximum
+        high = end_position_px.maximum - start_position_px.minimum
+    return FiniteInterval(min(low, registered_gap_px.minimum),
+                          max(high, registered_gap_px.maximum))
+
+
 def normal_separator_material_bands(
     bands: tuple[SeparatorBandObservation, ...],
     *,

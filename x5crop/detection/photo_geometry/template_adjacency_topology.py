@@ -30,7 +30,7 @@ from .template_model import (
     SequenceFit,
 )
 from .template_overlap import OverlapEdgePairObservation
-from .separator_material import normal_separator_material_bands
+from .separator_material import normal_separator_material_bands, separator_full_gap_interval
 from .template_separator_support import SeparatorSupportResolution, resolve_separator_support
 from .template_direct_role_authority import (
     DirectRoleBindingAuthority,
@@ -96,6 +96,7 @@ class AdjacencyContinuityObservation:
     signed_gap_interval_px: FiniteInterval | None
     failure_kind: AdjacencyContinuityFailureKind | None
     reason: str | None
+    canonical_signed_gap_px: float | None = None
 
     def __post_init__(self) -> None:
         supported = self.kind in {
@@ -113,6 +114,15 @@ class AdjacencyContinuityObservation:
             self.end_observation_id is not None
             and self.next_start_observation_id is not None
         )
+        canonical = self.canonical_signed_gap_px
+        if canonical is not None and (
+            isinstance(canonical, bool) or not isinstance(canonical, (int, float))
+            or not math.isfinite(canonical)
+            or len(self.separator_band_observation_ids) != 1
+            or self.signed_gap_interval_px is None
+            or not self.signed_gap_interval_px.contains(canonical, epsilon=1.0e-9)
+        ):
+            raise ValueError('separator continuity lost its original fitted gap representative')
         if (
             not self.observation_id
             or self.relation_ordinal <= 0
@@ -163,6 +173,7 @@ class AdjacencyContinuityObservation:
                 or not direct_pair
                 or len(self.separator_band_observation_ids) != 1
                 or self.signed_gap_interval_px is None
+                or self.canonical_signed_gap_px is None
                 or self.signed_gap_interval_px.minimum
                 <= _NUMERIC_EPSILON_PX
             ):
@@ -259,7 +270,8 @@ class AdjacencyContinuityObservation:
             AdjacencyContinuityFailureKind.SIGNED_GAP_CROSSES_ZERO
         ) and (
             not direct_pair
-            or self.separator_band_observation_ids
+            or len(self.separator_band_observation_ids) > 1
+            or (bool(self.separator_band_observation_ids) and canonical is None)
             or self.signed_gap_interval_px is None
             or self.signed_gap_interval_px.minimum > _NUMERIC_EPSILON_PX
             or self.signed_gap_interval_px.maximum <= _NUMERIC_EPSILON_PX
@@ -572,6 +584,7 @@ def observe_adjacency_continuity(
             signed_gap_interval_px: FiniteInterval | None = None,
             failure_kind: AdjacencyContinuityFailureKind | None = None,
             reason: str | None = None,
+            canonical_signed_gap_px: float | None = None,
         ) -> AdjacencyContinuityObservation:
             return AdjacencyContinuityObservation(
                 observation_id=physical_fact_id(
@@ -597,6 +610,7 @@ def observe_adjacency_continuity(
                 signed_gap_interval_px=signed_gap_interval_px,
                 failure_kind=failure_kind,
                 reason=reason,
+                canonical_signed_gap_px=canonical_signed_gap_px,
             )
 
         unbound_partner = unbound_partners.get(item.relation_ordinal)
@@ -881,6 +895,23 @@ def observe_adjacency_continuity(
                     )
                 )
                 continue
+            full_gap = separator_full_gap_interval(
+                end.effective_full_position_interval_px,
+                next_start.effective_full_position_interval_px,
+                fit.template.direction,
+                band.gap_interval_px,
+            )
+            if full_gap.minimum <= _NUMERIC_EPSILON_PX:
+                values.append(observation(
+                    state=EvidenceState.UNAVAILABLE,
+                    kind=AdjacencyContinuityKind.UNRESOLVED,
+                    failure_kind=AdjacencyContinuityFailureKind.SIGNED_GAP_CROSSES_ZERO,
+                    reason='complete native separator positions do not establish a strictly positive gap',
+                    separator_band_observation_ids=(band.observation_id,),
+                    signed_gap_interval_px=full_gap,
+                    canonical_signed_gap_px=band.gap_interval_px.center,
+                ))
+                continue
             values.append(
                 observation(
                     state=EvidenceState.SUPPORTED,
@@ -889,7 +920,8 @@ def observe_adjacency_continuity(
                         AdjacencyContinuityBasis.POSITIVE_SEPARATOR_BAND
                     ),
                     separator_band_observation_ids=(band.observation_id,),
-                    signed_gap_interval_px=band.gap_interval_px,
+                    signed_gap_interval_px=full_gap,
+                    canonical_signed_gap_px=band.gap_interval_px.center,
                 )
             )
             continue

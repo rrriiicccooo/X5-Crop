@@ -1507,6 +1507,17 @@ physical edge identity；
 `OverlapRelation` 保存两条独立、角色相反且顺序反转的 edge 与 overlap interval。同一 contact 共用线
 只能计作一份 rank support。
 
+材料登记的 `SeparatorBandObservation.gap_interval_px` 保留原统计拟合间距，用于原 material 分类和代表；
+它不能作为两个 native 完整坐标的全部物理约束。`separator_material.separator_full_gap_interval` 按同一
+原参考坐标、当前 direction 计算 END／START 完整位置区间的有向差，并与原 band 区间取 hull；独立连接
+存在时使用其有效完整保护。Candidate 的 Grid 前关系与正式 continuity 共用这一 owner，不读取像素、
+增加拟合／LP 或改变原材料与角色准入。全正范围才建立 measured relation；跨零时保留原 band、两端
+身份和完整间距，记录 `signed_gap_crosses_zero`，不授予正间距，也不把缺证当成物理反证。
+`AdjacencyContinuityObservation.canonical_signed_gap_px` 显式保存原 band 的拟合代表；完整误差变宽不能
+用 hull 中点重选代表。该标量须在完整范围内，正式 separator 缺失它即无效；未解决材料仍可保留原代表
+作为诊断。报告从原父证据重放完整范围及代表，不把统计区间、物理包络和拓扑权限互相替代。
+新增工作仅为每原邻接的固定次数区间算术和一个标量，继续使用原投影／邻接工作和存储上界。
+
 Contact 必须由同一 physical edge 唯一绑定 END 与下一张 START；Overlap 必须由两条独立角色 edge
 及 `START(next) < END(current)` 的有界 interval 证明。内容连续只能否定普通 separator，不能单独证明
 contact 或 overlap；存在多组合法解释时保持 `adjacency_topology_ambiguous`。只有唯一
@@ -2820,7 +2831,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 149。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 150。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner

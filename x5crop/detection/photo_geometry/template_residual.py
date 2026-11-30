@@ -29,7 +29,7 @@ from .template_model import (
     measured_separator_relation_kind,
 )
 from .observation_types import SeparatorBandObservation
-from .separator_material import normal_separator_material_bands
+from .separator_material import normal_separator_material_bands, separator_full_gap_interval
 
 
 class ResidualPattern(str, Enum):
@@ -231,16 +231,26 @@ def derive_candidate_separator_relations(
         ):
             continue
         matches = bands_by_pair.get(
-            (end.observation_id, start.observation_id),
+            ((end.observation_id, start.observation_id)
+             if fit.template.direction > 0
+             else (start.observation_id, end.observation_id)),
             (),
         )
         if len(matches) != 1:
             continue
         band = matches[0]
+        full_gap = separator_full_gap_interval(
+            end.full_position_interval_px,
+            start.full_position_interval_px,
+            fit.template.direction,
+            band.gap_interval_px,
+        )
+        if full_gap.minimum <= 0.0:
+            continue
         relation = _measured_separator_relation(
             AdjacencyGapFact(
                 relation_ordinal=ordinal,
-                gap_interval_px=band.gap_interval_px,
+                gap_interval_px=full_gap,
                 canonical_gap_px=band.gap_interval_px.center,
                 observation_ids=(end.observation_id, start.observation_id),
                 separator_band_id=band.observation_id,
@@ -370,11 +380,14 @@ def derive_adjacency_relations(
         ):
             raise ValueError("separator continuity fact is incomplete")
         band_id = band_ids[0]
+        canonical_gap = observation.canonical_signed_gap_px
+        if canonical_gap is None:
+            raise ValueError('separator continuity lost its original fitted gap representative')
         facts.append(
             AdjacencyGapFact(
                 relation_ordinal=observation.relation_ordinal,
                 gap_interval_px=gap,
-                canonical_gap_px=gap.center,
+                canonical_gap_px=canonical_gap,
                 observation_ids=(end_id, next_start_id),
                 separator_band_id=band_id,
             )
