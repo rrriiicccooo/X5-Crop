@@ -12,6 +12,12 @@ from types import UnionType
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from .common_output_validation import validate_common_h_output
+from .photo_frame_report_validation import (
+    photo_frame_output_source, read_photo_frame_output_records, validate_photo_frame_report,
+)
+from x5crop.detection.gate_checks import DetectionFailureFact
+from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossCollection
+from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFrameOutputPlan
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof
 from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence
@@ -2291,7 +2297,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      RegisteredCrossEvidence, SourceLaneEvidence, BasicAxisProfile,
                      CoarseNativeAssociationWork, CoarseNativeLineAssociation,
                      NativeTraceContinuityEvidence, NativeTraceContinuityWork,
-                     SequenceConnectionEvidence, SequenceConnectionWork, PhotoDomainSupport):
+                     SequenceConnectionEvidence, SequenceConnectionWork, PhotoDomainSupport,
+                     PhotoFrameCrossCollection, PhotoFrameOutputPlan, DetectionFailureFact):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -2444,6 +2451,10 @@ def _validate_common_authority_provenance(lane, production_lane, query_records) 
     if authority is None:
         return
     common = _read_common_proof(lane["common_h_output"], CommonHOutput)
+    if common.photo_frame_cross is not None:
+        # The native Frame owner replays its entire collection and authority
+        # against the original lane context in validate_photo_frame_report.
+        return
     phase = _read_common_proof(lane["phase_competition"], PhaseFitResult)
     cross = _read_common_proof(lane["cross_competition"], CrossFitCompetition)
     raw_work = lane["cross_registration_work"]
@@ -3016,13 +3027,26 @@ def _validate_geometry(
             expected_shared = expected_shared.intersect_source_state(source)
     except ValueError:
         expected_shared = None
+    expected_selected_shared = expected_shared
+    frame_output_sources = {}
+    for lane in geometry["lanes"]:
+        read_photo_frame_output_records(lane, source_output_count=geometry["output_slot_count"],
+                                        read_proof=_read_common_proof)
+        common = None if lane["common_h_output"] is None else _read_common_proof(lane["common_h_output"], CommonHOutput)
+        original = expected_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry)
+        output_source = photo_frame_output_source(common, original,
+            source_output_count=geometry["output_slot_count"])
+        frame_output_sources[lane["lane_id"]] = output_source
+        if (len(sources) == 1 and common is not None and common.photo_frame_cross is not None
+                and lane["selected_placement_id"] == common.placement_id):
+            expected_selected_shared = output_source
     if (shared is not None) != source_selected:
         raise ValueError("shared scan geometry is selected-only source authority")
     if shared is not None:
         actual_shared = _read_common_proof(shared, SourceScanGeometry)
-        if (expected_shared is None or actual_shared.frame_spec != expected_shared.frame_spec
-                or actual_shared.width_state != expected_shared.width_state
-                or actual_shared.height_state != expected_shared.height_state):
+        if (expected_selected_shared is None or actual_shared.frame_spec != expected_selected_shared.frame_spec
+                or actual_shared.width_state != expected_selected_shared.width_state
+                or actual_shared.height_state != expected_selected_shared.height_state):
             raise ValueError("shared scan geometry does not reproduce all lane states")
     if source_selected and shared is None:
         raise ValueError("selected source requires shared scan geometry")
@@ -3060,7 +3084,7 @@ def _validate_geometry(
         _common_authority_record(lane)
         _validate_complete_height_source(lane, holder=holder)
         if common is not None:
-            expected_source = expected_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry)
+            expected_source = frame_output_sources[lane_id]
             for placement in common["placements"]:
                 member_source = _read_common_proof(placement["source_scan_geometry"], SourceScanGeometry)
                 if (placement["lane_id"] != lane_id
@@ -3190,7 +3214,11 @@ def _validate_geometry(
             member_authorities = [p.enclosing_support_aperture_authority for p in typed_common.placements]
         for output in outputs:
             members = output["members"] if common_selected else [output]
-            authorities = member_authorities if common_selected else [None]
+            if common_selected and typed_common.photo_frame_cross is not None:
+                ordinal = members[0]["envelope"]["lane_ordinal"]
+                authorities = [member_authorities[index] for index in typed_common.frame_member_indices[ordinal - 1]]
+            else:
+                authorities = member_authorities if common_selected else [None]
             for member, authority in zip(members, authorities, strict=True):
                 expected = typed_read_model(authority) if authority is not None else enclosing_aperture
                 risk = member.get("enclosing_support_aperture_risk")
@@ -4158,6 +4186,13 @@ def _validate_development(record: dict[str, Any]) -> None:
             or any(selected.get(key) != value for key, value in
                    production_geometry["source_placement_selection"].items())):
         raise ValueError("development source selection changed actual chosen identities")
+    original_shared = None
+    try:
+        for production_lane in production_lanes:
+            source = _read_common_proof(production_lane["source_scan_geometry"], SourceScanGeometry)
+            original_shared = source if original_shared is None else original_shared.intersect_source_state(source)
+    except ValueError:
+        original_shared = None
     for lane, production_lane in zip(lanes, production_lanes, strict=True):
         placement = lane.get("placement_competition")
         work = lane.get("work")
@@ -4225,6 +4260,10 @@ def _validate_development(record: dict[str, Any]) -> None:
             or lane["common_h_output"] != production_lane["common_h_output"]
             or "common_h_authority" not in lane
             or lane["common_h_authority"] != production_lane["common_h_authority"]
+            or "photo_frame_cross_attempt" not in lane
+            or lane["photo_frame_cross_attempt"] != production_lane["photo_frame_cross_attempt"]
+            or "photo_frame_output_work" not in lane
+            or lane["photo_frame_output_work"] != production_lane["photo_frame_output_work"]
             or not isinstance(winner, dict)
             or set(winner)
             != {
@@ -4320,6 +4359,10 @@ def _validate_development(record: dict[str, Any]) -> None:
             cross_registration_work=lane["cross_registration_work"],
             phase_best=lane["phase_competition"]["best"],
         )
+        validate_photo_frame_report(lane, production_lane, development["measurement"],
+            layout=record["measurement"]["layout"],
+            source_geometry=original_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry),
+            source_output_count=production_geometry["output_slot_count"], read_proof=_read_common_proof)
         _validate_common_authority_provenance(lane, production_lane, development["measurement"]["queries"])
         _validate_holder_fill_provenance(lane, production_lane, development["measurement"],
                                         layout=record["measurement"]["layout"])

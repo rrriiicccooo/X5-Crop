@@ -22,6 +22,7 @@ class DirectRoleApertureDomainBasis(str, Enum):
 
     DIRECT_APERTURE_PAIR = "direct_aperture_pair"
     ENCLOSING_SUPPORT_APERTURE = "enclosing_support_aperture"
+    INDEPENDENT_NATIVE_FRAME_HEIGHT = "independent_native_frame_height"
 
 
 class DirectRoleApertureDomainFailureKind(str, Enum):

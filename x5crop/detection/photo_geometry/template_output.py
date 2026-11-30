@@ -65,6 +65,9 @@ def _frame(placement: FormatPlacement, lane_ordinal: int) -> TemplateFrame:
         raise TypeError("template output requires a format placement")
     if lane_ordinal <= 0 or lane_ordinal > placement.output_slot_count:
         raise ValueError("template output ordinal is outside the placement")
+    scope = placement.photo_frame_measurement_scope
+    if scope is not None and lane_ordinal != scope.domain.frame_ordinal:
+        raise ValueError("scoped placement cannot output an unobserved Frame ordinal")
     frame = placement.frames[lane_ordinal - 1]
     if frame.lane_ordinal != lane_ordinal:
         raise ValueError("template frame ordinal disagrees with placement")
@@ -139,7 +142,7 @@ def _footprint(
 
     if projection.placement_id != placement.placement_id:
         raise ValueError("joint projection belongs to another placement")
-    states = projection.frame_states[frame.lane_ordinal - 1]
+    states = projection.states_for_frame(frame.lane_ordinal)
     if protected_states is not None and not apply_residual:
         raise ValueError("prepared protection requires a protected footprint")
     residuals = protected_states if protected_states is not None else (
@@ -212,7 +215,7 @@ def _enclosing_support_aperture_risk(
         != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
     ):
         return None
-    states = projection.frame_states[frame.lane_ordinal - 1]
+    states = projection.states_for_frame(frame.lane_ordinal)
     canonical_height = (
         placement.cross_fit.bottom_canonical_px
         - placement.cross_fit.top_canonical_px
@@ -819,6 +822,13 @@ def joint_placement_envelope(
 ) -> JointPlacementEnvelope:
     """Retain continuous uncertainty from one selected placement only."""
 
+    expected_ordinals = (
+        ()
+        if placement.photo_frame_measurement_scope is None
+        else (placement.photo_frame_measurement_scope.domain.frame_ordinal,)
+    )
+    if projection.projected_frame_ordinals != expected_ordinals:
+        raise ValueError("joint projection scope disagrees with placement")
     frame = _frame(placement, lane_ordinal)
     return JointPlacementEnvelope(
         placement_id=placement.placement_id,
@@ -932,10 +942,13 @@ def output_footprint_from_template_placement(
         raise ValueError("source-lane authority disagrees with placement")
     envelope = joint_placement_envelope(placement, projection, lane_ordinal)
     parameter_footprint = envelope.feasible_source_footprint
-    protected = _frame_boundary_residuals(placement, frame, projection.frame_states[lane_ordinal - 1])
+    protected = _frame_boundary_residuals(placement, frame, projection.states_for_frame(lane_ordinal))
     local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
     source_extent = _source_canvas_extent(lane, layout)
+    scope = placement.photo_frame_measurement_scope
+    if scope is not None and source_extent != scope.domain.source_extent:
+        raise ValueError("scoped output source extent disagrees with Frame measurement scope")
     fixed_size = placement.source_scan_geometry.fixed_output_size
     polygon = frame.canonical_source_polygon
     preferred_center = ((min(x for x, _ in polygon) + max(x for x, _ in polygon)) / 2.0,

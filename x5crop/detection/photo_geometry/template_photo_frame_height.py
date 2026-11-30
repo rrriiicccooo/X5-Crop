@@ -1,0 +1,241 @@
+"""Source H metrology from complete independently owned native photo pairs.
+
+The complete frozen per-Frame interpretation set is an OR envelope. Its
+representative only sizes the common output; it never reruns Cross selection.
+An independently measured H can also bound the aperture of a different Frame
+with one native aperture anchor. That is separate evidence, not format-H rank.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from ...domain import EvidenceState, FiniteInterval, ObservationId
+from .model import BoundaryRole
+from .output_model import OutputBoundaryUse
+from .source_geometry import SourceScanGeometry
+from .template_cross_model import CrossEvidence, CrossFit
+from .template_direct_role_aperture_domain import (
+    DirectRoleApertureDomainAuthority, DirectRoleApertureDomainBasis,
+    DirectRoleApertureDomainFact, DirectRoleApertureDomainFailureKind,
+    assess_direct_role_aperture_domain_authority,
+)
+from .template_direct_role_authority import DirectRoleAuthorityBasis, DirectRoleBindingAuthority
+from .template_measurement_plan_model import MAX_CROSS_PAIRS
+from .template_photo_frame_measurement import PhotoFrameMeasurementScope
+from .template_photo_support import full_line_projection, native_sequence_projection
+from .trace_support import PIXEL_CENTER_HALF_EXTENT_PX
+
+
+def frame_binding_projection(binding,reference_trace_px,trace_domain):
+    """Hull every marginal and original joint state on the full target span."""
+    if binding.full_direction_interval_degrees is None:
+        raise ValueError('native Frame metrology requires a complete measured direction')
+    box=full_line_projection(binding.full_interval_px,binding.full_direction_interval_degrees,
+                             reference_trace_px,trace_domain)
+    joint=binding.effective_physical_line_region
+    projected=() if joint is None else tuple(joint.project(trace)
+        for trace in (trace_domain.minimum,trace_domain.maximum))
+    # A measured boundary may bend within its original departure allowance.
+    # Its actual raw intervals remain protection even when no exact straight
+    # joint family exists; a statistical line cannot erase those extrema.
+    raw=tuple(interval for trace,interval in zip(binding.effective_trace_coordinates_px,
+        binding.effective_trace_position_intervals_px,strict=True) if trace_domain.contains(float(trace)))
+    return FiniteInterval(min((box.minimum,*(value.minimum for value in (*projected,*raw)))),
+                          max((box.maximum,*(value.maximum for value in (*projected,*raw)))))
+
+
+def _validate_frame_scopes(scopes):
+    if not scopes or any(not isinstance(scope,PhotoFrameMeasurementScope) for scope in scopes):
+        raise ValueError('native Frame evidence requires every typed measurement scope')
+    first=scopes[0]
+    count=len(first.domain.role_observation_ids)//2
+    def ownership(scope):
+        domain=scope.domain
+        return (domain.source_extent,domain.width_axis,domain.direction,domain.role_observation_ids,
+                domain.phase_anchor_observation_ids,domain.integer_slot_offset,
+                scope.original_top_query,scope.original_bottom_query)
+    if (len(scopes)!=count or tuple(scope.domain.frame_ordinal for scope in scopes)!=tuple(range(1,count+1))
+            or len({scope.scope_id for scope in scopes})!=count
+            or any(ownership(scope)!=ownership(first) for scope in scopes)):
+        raise ValueError('native Frame evidence omitted or borrowed a requested photo')
+    ordered=scopes if first.domain.direction>0 else tuple(reversed(scopes))
+    interiors=tuple(scope.domain.common_interior_px for scope in ordered)
+    if any(value is None for value in interiors) or any(a.maximum>=b.minimum for a,b in zip(interiors,interiors[1:])):
+        raise ValueError('native Frame measurement domains overlap or collapse')
+
+
+def native_frame_height_members(scopes,member_fits):
+    """Measure all eligible actual native pairs, preserving every alternative."""
+    _validate_frame_scopes(scopes)
+    if len(member_fits)!=len(scopes) or any(not fits for fits in member_fits):
+        raise ValueError('native H input omitted a complete Frame interpretation set')
+    records=[]
+    for scope,fits in zip(scopes,member_fits,strict=True):
+        left,right=scope.domain.projected_boundaries_px
+        span=FiniteInterval(left.minimum,right.maximum)
+        for fit in fits:
+            if (not isinstance(fit,CrossFit) or fit.measurement_scope_id!=scope.scope_id
+                    or fit.boundary_use!=OutputBoundaryUse.APERTURE_PAIR
+                    or any(trace not in scope.registered_trace_coordinates_px
+                           for binding in fit.direct_bindings for trace in binding.effective_trace_coordinates_px)):
+                raise ValueError('native H input borrowed a global or foreign Frame fit')
+            if not fit.direct_pair:
+                continue
+            if any(binding.evidence!=CrossEvidence.DIRECT or not binding.has_aperture_role_authority
+                   or binding.independent_support_region_count<3
+                   or not binding.effective_source_spanning_continuous
+                   or not binding.effective_trace_position_intervals_px
+                   or binding.measurement_scope_id!=scope.scope_id for binding in fit.direct_bindings):
+                # Local pairs remain complete output obligations. They do
+                # not become source-H donors without two whole-photo sides.
+                continue
+            top=next(binding for binding in fit.direct_bindings if binding.role==BoundaryRole.TOP)
+            bottom=next(binding for binding in fit.direct_bindings if binding.role==BoundaryRole.BOTTOM)
+            low=frame_binding_projection(top,fit.lane_reference_trace_px,span)
+            high=frame_binding_projection(bottom,fit.lane_reference_trace_px,span)
+            height=FiniteInterval(high.minimum-low.maximum,high.maximum-low.minimum)
+            if height.minimum<=0:
+                raise ValueError('native H donor has no positively ordered complete pair')
+            record=(scope.domain.frame_ordinal,(top.observation_id,bottom.observation_id),height)
+            if record not in records:
+                records.append(record)
+    return tuple(records)
+
+
+def _source_with_native_heights(source,records,height):
+    identities=tuple(sorted({identity for _,pair,_ in records for identity in pair},key=str))
+    return SourceScanGeometry.from_axis_states(source.frame_spec,source.width_state,
+        source.height_state.intersect_observed_extent(height,observation_ids=identities))
+
+
+@dataclass(frozen=True)
+class NativePhotoFrameHeightCalibration:
+    initial_source_geometry: SourceScanGeometry
+    frame_scopes: tuple[PhotoFrameMeasurementScope,...]
+    frozen_member_fits: tuple[tuple[CrossFit,...],...]
+    donor_frame_ordinals: tuple[int,...]
+    member_observation_pairs: tuple[tuple[ObservationId,ObservationId],...]
+    member_height_intervals_px: tuple[FiniteInterval,...]
+    member_height_evaluation_count: int
+    height_hull_px: FiniteInterval
+    source_geometry: SourceScanGeometry
+
+    def __post_init__(self):
+        if (not isinstance(self.initial_source_geometry,SourceScanGeometry)
+                or self.initial_source_geometry.height_state.observation_ids):
+            raise ValueError('native photo H cannot replace an already observed source H')
+        records=native_frame_height_members(self.frame_scopes,self.frozen_member_fits)
+        if (not 1<=len(records)<=MAX_CROSS_PAIRS
+                or (len(self.frame_scopes)>1 and len({ordinal for ordinal,_,_ in records})<2)
+                or self.donor_frame_ordinals!=tuple(ordinal for ordinal,_,_ in records)
+                or self.member_observation_pairs!=tuple(pair for _,pair,_ in records)
+                or self.member_height_intervals_px!=tuple(height for _,_,height in records)
+                or self.member_height_evaluation_count!=len(records)):
+            raise ValueError('native photo H lost an actual donor or its complete alternatives')
+        expected=FiniteInterval(min(height.minimum for _,_,height in records),
+                                max(height.maximum for _,_,height in records))
+        if self.height_hull_px!=expected:
+            raise ValueError('native photo H replaced its complete physical OR envelope')
+        source=_source_with_native_heights(self.initial_source_geometry,records,expected)
+        if replace(source,geometry_id=self.source_geometry.geometry_id)!=self.source_geometry:
+            raise ValueError('native photo H changed the independent source state or representative')
+        observed=source.height_state.extent_projection_px()
+        if any(fit.height_compatibility_px is None
+               or fit.height_compatibility_px.maximum<observed.minimum
+               or fit.height_compatibility_px.minimum>observed.maximum
+               for fits in self.frozen_member_fits for fit in fits):
+            raise ValueError('native photo H conflicts with a retained complete interpretation')
+
+    @property
+    def height_px(self):
+        return self.source_geometry.height_state.extent_projection_px()
+
+
+def native_photo_frame_height_calibration(source,scopes,member_fits):
+    if source.height_state.observation_ids:
+        return None
+    records=native_frame_height_members(scopes,member_fits)
+    if not records or len(scopes)>1 and len({ordinal for ordinal,_,_ in records})<2:
+        return None
+    height=FiniteInterval(min(value.minimum for _,_,value in records),max(value.maximum for _,_,value in records))
+    return NativePhotoFrameHeightCalibration(source,scopes,member_fits,
+        tuple(ordinal for ordinal,_,_ in records),tuple(pair for _,pair,_ in records),
+        tuple(value for _,_,value in records),len(records),height,_source_with_native_heights(source,records,height))
+
+
+def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_calibration):
+    """Qualify only this Frame's original partial roles with independent facts."""
+    if (not isinstance(scope,PhotoFrameMeasurementScope) or not scope.domain.matches_sequence(sequence)
+            or cross.measurement_scope_id!=scope.scope_id):
+        raise ValueError('partial-role aperture proof borrowed another Frame interpretation')
+    first=2*(scope.domain.frame_ordinal-1)
+    relevant=tuple(fact for fact in direct.facts if first<=fact.role_index<first+2)
+    required=tuple(fact for fact in relevant if DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR in fact.bases)
+    if not required:
+        return None
+    for fact in required:
+        native=scope.domain.start if fact.role_index%2==0 else scope.domain.end
+        if native is None or native.fact!=fact:
+            raise ValueError('partial-role aperture proof changed its complete original role fact')
+    unsupported_relevant=tuple(fact.role_index for fact in relevant if fact.state!=EvidenceState.SUPPORTED)
+    subset_state=(EvidenceState.CONTRADICTED if any(fact.state==EvidenceState.CONTRADICTED for fact in relevant)
+                  else EvidenceState.UNAVAILABLE if unsupported_relevant else EvidenceState.SUPPORTED)
+    subset=DirectRoleBindingAuthority(subset_state,relevant,unsupported_relevant,
+        None if not unsupported_relevant else direct.reason)
+    if cross.direct_pair:
+        return assess_direct_role_aperture_domain_authority(sequence,cross,subset)
+    independent=(isinstance(height_calibration,NativePhotoFrameHeightCalibration)
+        and scope in height_calibration.frame_scopes
+        and len(set(height_calibration.donor_frame_ordinals)-{scope.domain.frame_ordinal})>=2)
+    anchor=cross.direct_bindings[0] if len(cross.direct_bindings)==1 else None
+    independent=(independent and anchor is not None and anchor.evidence==CrossEvidence.DIRECT
+        and anchor.has_aperture_role_authority and anchor.independent_support_region_count==3
+        and anchor.effective_source_spanning_continuous and anchor.measurement_scope_id==scope.scope_id)
+    facts=[]
+    identities=() if not independent else tuple(dict.fromkeys((anchor.observation_id,
+        *(identity for pair in height_calibration.member_observation_pairs for identity in pair))))
+    for fact in required:
+        binding=sequence.role_bindings[fact.role_index]
+        if binding is None or binding.observation_id!=fact.observation_id or not fact.trace_coordinates_px:
+            raise ValueError('partial-role aperture proof lost its original selected binding')
+        traces=FiniteInterval(float(min(fact.trace_coordinates_px))-PIXEL_CENTER_HALF_EXTENT_PX,
+                              float(max(fact.trace_coordinates_px))+PIXEL_CENTER_HALF_EXTENT_PX)
+        domain=None;basis=None
+        state=EvidenceState.UNAVAILABLE
+        failure=DirectRoleApertureDomainFailureKind.TWO_SIDED_CROSS_DOMAIN_UNAVAILABLE
+        if independent:
+            native=scope.domain.start if fact.role_index%2==0 else scope.domain.end
+            if (native is None or native.observation.observation_id!=binding.observation_id
+                    or native.fact!=fact):
+                raise ValueError('partial-role aperture proof lost its unchanged native edge')
+            # Containment concerns every original observed trace in this
+            # partial edge, not an extrapolation to unobserved source tails.
+            # The span comes only from the unchanged role fact above; no
+            # candidate, fitted H or favorable trace subset chooses it.
+            edge=native.observation
+            region=(edge.physical_line_region if edge.sequence_connection_constraint is None
+                    else edge.sequence_connection_constraint.physical_line_region)
+            native_positions=native_sequence_projection(edge.effective_full_position_interval_px,
+                edge.full_direction_interval_degrees,edge.reference_trace_px,region,traces)
+            projected=frame_binding_projection(anchor,cross.lane_reference_trace_px,native_positions)
+            height=height_calibration.height_px
+            top,bottom=((projected,FiniteInterval(projected.minimum+height.minimum,projected.maximum+height.maximum))
+                if anchor.role==BoundaryRole.TOP else
+                (FiniteInterval(projected.minimum-height.maximum,projected.maximum-height.minimum),projected))
+            basis=DirectRoleApertureDomainBasis.INDEPENDENT_NATIVE_FRAME_HEIGHT
+            if top.maximum>=bottom.minimum:
+                state=EvidenceState.CONTRADICTED
+                failure=DirectRoleApertureDomainFailureKind.APERTURE_DOMAIN_COLLAPSED
+            else:
+                domain=FiniteInterval(top.maximum,bottom.minimum)
+                contained=domain.contains(traces.minimum,epsilon=1e-9) and domain.contains(traces.maximum,epsilon=1e-9)
+                state=EvidenceState.SUPPORTED if contained else EvidenceState.CONTRADICTED
+                failure=None if contained else DirectRoleApertureDomainFailureKind.SUPPORT_OUTSIDE_APERTURE_DOMAIN
+        facts.append(DirectRoleApertureDomainFact(fact.role_index,fact.observation_id,binding.full_position_interval_px,
+            traces,domain,basis,identities,state,failure))
+    unsupported=tuple(fact.role_index for fact in facts if fact.state!=EvidenceState.SUPPORTED)
+    state=(EvidenceState.CONTRADICTED if any(fact.state==EvidenceState.CONTRADICTED for fact in facts)
+           else EvidenceState.UNAVAILABLE if unsupported else EvidenceState.SUPPORTED)
+    return DirectRoleApertureDomainAuthority(state,tuple(facts),unsupported,
+        None if not unsupported else 'partial native roles lack independent same-Frame aperture containment')

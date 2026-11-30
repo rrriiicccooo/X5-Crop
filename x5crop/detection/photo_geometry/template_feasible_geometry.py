@@ -80,6 +80,7 @@ class FeasiblePlacementProjection:
     extreme_evaluation_count: int
     sequence_constraint_basis: SequenceProjectionConstraintBasis
     global_lattice_constraint_ids: tuple[str, ...]
+    projected_frame_ordinals: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -109,8 +110,30 @@ class FeasiblePlacementProjection:
                 * len(self.frame_states)
                 + _MAX_SUPPORT_EVALUATIONS
             )
+            or not isinstance(self.projected_frame_ordinals, tuple)
+            or self.projected_frame_ordinals
+            and (
+                any(type(item) is not int for item in self.projected_frame_ordinals)
+                or tuple(sorted(set(self.projected_frame_ordinals)))
+                != self.projected_frame_ordinals
+                or any(item <= 0 for item in self.projected_frame_ordinals)
+                or len(self.projected_frame_ordinals) != len(self.frame_states)
+            )
         ):
             raise ValueError("feasible placement projection is invalid")
+
+    def states_for_frame(self, ordinal: int) -> tuple[JointFrameState, ...]:
+        """Return states by actual Frame ordinal, never by local list index."""
+        if type(ordinal) is not int or ordinal <= 0:
+            raise ValueError("projection Frame ordinal is invalid")
+        ordinals = self.projected_frame_ordinals or tuple(
+            range(1, len(self.frame_states) + 1)
+        )
+        try:
+            index = ordinals.index(ordinal)
+        except ValueError as error:
+            raise ValueError("projection does not contain requested Frame ordinal") from error
+        return self.frame_states[index]
 
 
 @dataclass(frozen=True)
@@ -705,14 +728,21 @@ def project_format_placement(
     else:
         support_vertices, evaluation_count = _support_cross_vertices(placement)
         aperture_states = ()
+    scope = placement.photo_frame_measurement_scope
+    projected_ordinals = (
+        (scope.domain.frame_ordinal,)
+        if scope is not None
+        else tuple(range(1, placement.output_slot_count + 1))
+    )
     frames: list[tuple[JointFrameState, ...]] = []
-    for ordinal in range(placement.output_slot_count):
-        direct_solutions = _direct_sequence_solutions(placement, ordinal)
+    for ordinal in projected_ordinals:
+        sequence_index = ordinal - 1
+        direct_solutions = _direct_sequence_solutions(placement, sequence_index)
         if direct_solutions is None:
             sequence_solutions, evaluations = _project_pair_vertices(
                 sequence_system,
-                roles[2 * ordinal],
-                roles[2 * ordinal + 1],
+                roles[2 * sequence_index],
+                roles[2 * sequence_index + 1],
             )
         else:
             direct_positions, evaluations = direct_solutions
@@ -720,7 +750,7 @@ def project_format_placement(
         evaluation_count += evaluations
         if not enclosing:
             cross_shift = (
-                placement.frames[ordinal].top.canonical_position_px
+                placement.frames[sequence_index].top.canonical_position_px
                 - placement.cross_fit.top_canonical_px
             )
             cross_states = tuple(
@@ -730,7 +760,10 @@ def project_format_placement(
         else:
             support = placement.cross_fit.enclosing_support_pair
             assert support is not None
-            distance = placement.frames[ordinal].top.reference_trace_px - support.reference_trace_px
+            distance = (
+                placement.frames[sequence_index].top.reference_trace_px
+                - support.reference_trace_px
+            )
             cross_states = tuple(
                 (top + slope * distance, bottom + slope * distance, slope)
                 for top, bottom, slope in support_vertices
@@ -756,10 +789,12 @@ def project_format_placement(
             placement.placement_id,
             constraint_basis.value,
             constraint_ids,
+            *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
         ),
         placement_id=placement.placement_id,
         frame_states=tuple(frames),
         extreme_evaluation_count=evaluation_count,
         sequence_constraint_basis=constraint_basis,
         global_lattice_constraint_ids=constraint_ids,
+        projected_frame_ordinals=(() if scope is None else projected_ordinals),
     )

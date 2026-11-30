@@ -1,0 +1,199 @@
+"""Materialize complete native photo sets through the existing output owner."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ...domain import EvidenceState
+from ...run_local_identity import run_local_id
+from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
+from .template_aspect_ratio import reconcile_direct_aperture_height
+from .template_common_output import CommonHOutput,CommonHOutputAuthority,CommonHOutputWork
+from .template_cross_model import CrossFit
+from .template_direct_role_authority import DirectRoleAuthorityBasis
+from .template_feasible_geometry import project_format_placement
+from .template_measurement_plan_model import MAX_CROSS_PAIRS
+from .template_output import common_h_output_footprint,output_footprint_from_template_placement
+from .template_photo_frame_height import (
+    frame_partial_role_aperture_authority,native_photo_frame_height_calibration,
+)
+from .template_placement import compose_format_placement
+
+
+@dataclass(frozen=True)
+class PhotoFrameOutputPlan:
+    member_count: int
+    frame_count: int
+    source_frame_count: int
+    maximum_trace_count: int
+    prior_peak_temporary_bytes: int
+    maximum_temporary_bytes: int
+
+    def __post_init__(self):
+        if (any(type(value) is not int or value<0 for value in vars(self).values())
+                or not 1<=self.member_count<=MAX_CROSS_PAIRS or not 1<=self.frame_count<=self.member_count
+                or self.source_frame_count<self.frame_count
+                or self.maximum_temporary_bytes<=0):
+            raise ValueError('Frame output plan lost its complete member universe or source memory limit')
+
+    @property
+    def member_storage_bound(self):
+        return 65536+8192*self.frame_count+512*self.maximum_trace_count
+
+    @property
+    def retained_byte_bound(self):
+        return self.member_count*self.member_storage_bound+65536*self.frame_count
+
+    @property
+    def peak_temporary_byte_bound(self):
+        return self.prior_peak_temporary_bytes+self.retained_byte_bound+self.member_storage_bound
+
+    @property
+    def admitted(self):
+        return self.peak_temporary_byte_bound<=self.maximum_temporary_bytes
+
+
+@dataclass(frozen=True)
+class PhotoFrameOutputAttempt:
+    plan: PhotoFrameOutputPlan
+    height_measurement_started: bool
+    common_output: CommonHOutput | None
+    authority: CommonHOutputAuthority | None
+    failure: DetectionFailureFact | None
+    composition_attempt_count: int = 0
+    partial_role_evaluation_count: int = 0
+
+    def __post_init__(self):
+        if (not isinstance(self.plan,PhotoFrameOutputPlan) or type(self.height_measurement_started) is not bool
+                or (self.common_output is None)!=(self.authority is None)
+                or self.failure is not None and not isinstance(self.failure,DetectionFailureFact)
+                or type(self.composition_attempt_count) is not int or not 0<=self.composition_attempt_count<=self.plan.member_count
+                or type(self.partial_role_evaluation_count) is not int or self.partial_role_evaluation_count<0
+                or self.common_output is None and self.failure is None
+                or not self.plan.admitted and (self.height_measurement_started or self.common_output is not None)):
+            raise ValueError('Frame output attempt exposed an unadmitted or incomplete prefix')
+        common=self.common_output
+        if common is not None and (len(common.placements)!=self.plan.member_count
+                or common.output_slot_count!=self.plan.frame_count
+                or common.work.retained_byte_bound!=self.plan.retained_byte_bound
+                or common.work.peak_temporary_byte_bound!=self.plan.peak_temporary_byte_bound
+                or self.composition_attempt_count!=len(common.placements)
+                or common.work.partial_role_evaluation_count!=self.partial_role_evaluation_count
+                or self.authority.placement_id!=common.placement_id or self.authority.failure!=self.failure):
+            raise ValueError('Frame output attempt changed its planned complete output or authority')
+
+
+def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
+        width_authority_px,height_authority_px,outer_placement,source_output_count):
+    """One fixed source size; complete separate uncertainty sets for every slot."""
+    if not batch.complete:
+        raise ValueError('Frame common output requires the entire independent Cross batch')
+    if any(not scope.domain.matches_sequence(phase.best) for scope in batch.frame_scopes):
+        raise ValueError('Frame common output changed its resolved phase interpretation')
+    frozen=tuple(fit for members in batch.frozen_member_fits for fit in members)
+    plan=PhotoFrameOutputPlan(len(frozen),phase.template.count,source_output_count,
+        max((len(binding.effective_trace_coordinates_px) for fit in frozen for binding in fit.direct_bindings),default=0),
+        batch.work.peak_temporary_byte_bound,batch.budget.maximum_temporary_bytes)
+    if not plan.admitted:
+        return PhotoFrameOutputAttempt(plan,False,None,None,failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
+            detail='complete native photo output exceeds the existing source memory allowance'))
+    failure=None
+    height_started=(source_output_count==batch.budget.frame_count and not source_geometry.height_state.observation_ids)
+    try:
+        # A single lane's donor set cannot resize a multi-lane source. Its
+        # local observations may still use the already shared source size.
+        calibration=(native_photo_frame_height_calibration(source_geometry,batch.frame_scopes,batch.frozen_member_fits)
+                     if source_output_count==batch.budget.frame_count else None)
+    except ValueError as error:
+        return PhotoFrameOutputAttempt(plan,height_started,None,None,
+            failure_fact(GateGap.CROSS_AUTHORITY_UNAVAILABLE,detail=str(error)))
+    geometry=source_geometry if calibration is None else calibration.source_geometry
+    placements=[];frame_indices=[];group_indices=[[],[]]
+    aspects=[];domains=[];membership=[]
+    partial_count=composition_count=0
+    direct=phase.direct_role_binding_authority
+    lattice=(phase.global_lattice_authority if phase.global_lattice_authority is not None
+             and phase.global_lattice_authority.state==EvidenceState.SUPPORTED else None)
+    try:
+        for assessment in batch.assessments:
+            scope=assessment.registration.scope
+            indices=[]
+            offset=len(placements)
+            for fit in assessment.member_fits:
+                if not isinstance(fit,CrossFit) or fit.measurement_scope_id!=scope.scope_id:
+                    raise ValueError('Frame output member borrowed another scope')
+                composition_count+=1
+                placements.append(compose_format_placement(lane_id=lane.domain.lane_id,
+                    frame_spec=geometry.frame_spec,source_scan_geometry=geometry,
+                    sequence_fit=phase.best,global_lattice_authority=lattice,cross_fit=fit,
+                    width_axis=scope.domain.width_axis,height_axis=assessment.cross_input.boundary_axis,
+                    width_authority_px=width_authority_px,height_authority_px=height_authority_px,
+                    photo_frame_measurement_scope=scope,
+                    placement_id=run_local_id('photo-frame-member-placement',scope.scope_id,geometry.geometry_id,fit)))
+                indices.append(len(placements)-1)
+                first=2*(scope.domain.frame_ordinal-1)
+                partial_count+=sum(first<=fact.role_index<first+2
+                    and DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR in fact.bases for fact in direct.facts)
+                authority=frame_partial_role_aperture_authority(phase.best,direct,scope,fit,calibration)
+                domains.append(authority)
+                aspects.append(reconcile_direct_aperture_height(assessment.competition.aperture_aspect_ratio_authority,
+                    fit.height_compatibility_px) if fit.direct_pair else assessment.competition.aperture_aspect_ratio_authority)
+            frame_indices.append(tuple(indices))
+            for view,local_indices in enumerate(assessment.group_member_indices):
+                group_indices[view].extend(offset+index for index in local_indices)
+            membership.extend(assessment.membership_coverage)
+    except ValueError as error:
+        return PhotoFrameOutputAttempt(plan,height_started,None,None,
+            failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error)),composition_count,partial_count)
+    if not 1<=len(placements)<=MAX_CROSS_PAIRS:
+        raise ValueError('Frame common output exceeds the existing complete-member bound')
+    outputs=[];native=[];projections=[]
+    projection_count=output_count=common_count=0
+    if failure is None:
+        try:
+            for placement in placements:
+                projection_count+=1
+                projection=project_format_placement(placement)
+                projections.append(projection)
+                output_count+=1
+                native.append(output_footprint_from_template_placement(placement,projection,lane=lane,
+                    lane_ordinal=placement.photo_frame_measurement_scope.domain.frame_ordinal,layout=layout))
+            for indices in frame_indices:
+                common_count+=1
+                outputs.append(common_h_output_footprint(tuple(placements[index] for index in indices),
+                    tuple(native[index] for index in indices),projections=tuple(projections[index] for index in indices)))
+        except ValueError as error:
+            failure=failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error))
+            outputs=[]
+    common=CommonHOutput(
+        placement_id=run_local_id('photo-frame-common-output',tuple(placement.placement_id for placement in placements)),
+        placements=tuple(placements),group_member_indices=(tuple(group_indices[0]),tuple(group_indices[1])),
+        output_footprints=tuple(outputs),failure=failure,
+        work=CommonHOutputWork(len(placements),0,projection_count,output_count,common_count,
+            sum(len(indices) for indices in frame_indices[:common_count]),tuple(map(len,frame_indices)),
+            plan.retained_byte_bound,plan.peak_temporary_byte_bound,
+            0 if calibration is None else calibration.member_height_evaluation_count,partial_count),
+        frame_member_indices=tuple(frame_indices),photo_frame_cross=batch,
+        native_photo_height_calibration=calibration,outer_placement=outer_placement)
+    authority_failure=failure
+    state=EvidenceState.UNAVAILABLE if failure is not None else EvidenceState.SUPPORTED
+    if authority_failure is None and outer_placement is None:
+        state=EvidenceState.UNAVAILABLE
+        authority_failure=failure_fact(GateGap.CROSS_AUTHORITY_UNAVAILABLE,
+            detail='native photo output has no unchanged independent long-axis outer assessment')
+    if authority_failure is None and any(authority.blocks_cross_resolution for authority in aspects):
+        state=EvidenceState.CONTRADICTED
+        authority_failure=failure_fact(GateGap.APERTURE_ASPECT_RATIO_DIRECT_CONFLICT)
+    unsupported=next((authority for authority in domains if authority is not None
+                      and authority.state!=EvidenceState.SUPPORTED),None)
+    if authority_failure is None and unsupported is not None:
+        state=unsupported.state
+        authority_failure=failure_fact(GateGap.DIRECT_ROLE_APERTURE_DOMAIN_CONFLICT
+            if state==EvidenceState.CONTRADICTED else GateGap.DIRECT_ROLE_APERTURE_DOMAIN_UNAVAILABLE,
+            detail=unsupported.reason)
+    authority=CommonHOutputAuthority(common.placement_id,tuple(placement.placement_id for placement in placements),
+        tuple(membership),tuple(aspects),tuple(domains),(),placements[0].cross_fit.boundary_use,
+        tuple(placement.enclosing_support_aperture_authority for placement in placements),state,authority_failure,
+        tuple(scope.scope_id for scope in batch.frame_scopes))
+    return PhotoFrameOutputAttempt(plan,height_started,common,authority,authority_failure,
+                                   composition_count,partial_count)

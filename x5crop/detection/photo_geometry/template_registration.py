@@ -1054,6 +1054,8 @@ def _register_membership_proposals(
     top_measurement: PhotoBoundaryMeasurementSet, bottom_measurement: PhotoBoundaryMeasurementSet,
     width_axis: BoundaryAxis, height_axis: BoundaryAxis,
     height_scale_px_per_mm: PositiveInterval, lane_reference_trace_px: float,
+    maximum_membership_visits: int = MAXIMUM_MEMBERSHIP_VISITS,
+    initial_retained_scope_prefix_bytes: int = 0,
 ) -> RegisteredCrossEvidence:
     """Add the complete finite interpretation batch after canonical identity freezes."""
     observations = {item.observation_id: item for item in registered.observations}
@@ -1065,8 +1067,8 @@ def _register_membership_proposals(
                        for point in measurement.transitions)
            for role, measurement in measurements.items()}
     scopes = []
-    remaining = MAXIMUM_MEMBERSHIP_VISITS
-    retained_scope_prefix_bytes = 0
+    remaining = maximum_membership_visits
+    retained_scope_prefix_bytes = initial_retained_scope_prefix_bytes
     frozen_ids = tuple(sorted(observations, key=str))
     for family in registered.family_resolutions:
         if family.use != CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL or family.state != EvidenceState.UNAVAILABLE:
@@ -1085,7 +1087,8 @@ def _register_membership_proposals(
     scope_records = tuple(scopes)
     if any(scope.state == MembershipState.SEARCH_BOUND_EXCEEDED for scope in scopes):
         return replace(registered, membership_receipt=MembershipReceipt(
-            MembershipState.SEARCH_BOUND_EXCEEDED, scope_records, (), frozen_ids))
+            MembershipState.SEARCH_BOUND_EXCEEDED, scope_records, (), frozen_ids,
+            maximum_membership_visits, initial_retained_scope_prefix_bytes))
     existing = {(item.role, item.transition_ids) for item in registered.observations}
     existing.update((family.role, family.member_transition_ids) for family in registered.family_resolutions)
     groups = new_membership_groups(scope_records, atoms, existing)
@@ -1103,7 +1106,8 @@ def _register_membership_proposals(
         raise ValueError("membership preflight lost original fit attempts")
     admitted = all(item.admits_all for item in budgets)
     receipt = MembershipReceipt(MembershipState.COMPLETE if admitted else MembershipState.FIT_BOUND_EXCEEDED,
-                                scope_records, tuple(budgets), frozen_ids)
+                                scope_records, tuple(budgets), frozen_ids,
+                                maximum_membership_visits, initial_retained_scope_prefix_bytes)
     if not admitted:
         return replace(registered, membership_receipt=receipt)
     cache = {}
@@ -1153,6 +1157,13 @@ def _register_membership_proposals(
                    fit_attempt_count=registered.fit_attempt_count + len(cache), membership_receipt=receipt)
 
 
+def cross_registration_runs(profile: BasicAxisProfile) -> tuple[ProfileRun,...]:
+    """The complete registered run set, shared by admission and fitting."""
+    return tuple(run for run in profile.runs
+        if run.role_hint in {BoundaryRole.TOP,BoundaryRole.BOTTOM}
+        and (run.pair_qualified or run.anchor_qualified_for(run.role_hint)))
+
+
 def register_cross_evidence(
     *,
     profile: BasicAxisProfile,
@@ -1163,17 +1174,17 @@ def register_cross_evidence(
     height_scale_px_per_mm: PositiveInterval,
     lane_reference_trace_px: float,
     maximum_runs_per_role: int = 256,
+    maximum_membership_visits: int = MAXIMUM_MEMBERSHIP_VISITS,
+    initial_retained_scope_prefix_bytes: int = 0,
 ) -> RegisteredCrossEvidence:
     """Fit every registered top/bottom run once, without placement queries."""
 
     if maximum_runs_per_role <= 0:
         raise ValueError("cross registration bound must be positive")
-    qualified = tuple(
-        run
-        for run in profile.runs
-        if run.role_hint in {BoundaryRole.TOP, BoundaryRole.BOTTOM}
-        and (run.pair_qualified or run.anchor_qualified_for(run.role_hint))
-    )
+    if (type(maximum_membership_visits) is not int or not 0 <= maximum_membership_visits <= MAXIMUM_MEMBERSHIP_VISITS
+            or type(initial_retained_scope_prefix_bytes) is not int or initial_retained_scope_prefix_bytes < 0):
+        raise ValueError('Cross registration shared membership allowance is invalid')
+    qualified = cross_registration_runs(profile)
     qualified_top = tuple(
         run for run in qualified if run.role_hint == BoundaryRole.TOP
     )
@@ -1293,6 +1304,8 @@ def register_cross_evidence(
         registered, top_measurement=top_measurement, bottom_measurement=bottom_measurement,
         width_axis=width_axis, height_axis=height_axis, height_scale_px_per_mm=height_scale_px_per_mm,
         lane_reference_trace_px=lane_reference_trace_px,
+        maximum_membership_visits=maximum_membership_visits,
+        initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,
     )
 
 

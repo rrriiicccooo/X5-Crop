@@ -36,6 +36,8 @@ from .template_placement import FormatPlacement
 from .template_registration import CrossRegistrationWorkReceipt, local_cross_refinements_closed
 from .template_registration import membership_projection_coverage
 from .source_geometry import SourceScanGeometry
+from .template_photo_frame_collection import PhotoFrameCrossCollection
+from .template_photo_frame_height import NativePhotoFrameHeightCalibration
 
 
 @dataclass(frozen=True)
@@ -136,13 +138,28 @@ class CommonHOutputWork:
     output_evaluation_count: int
     common_output_evaluation_count: int
     member_budget_evaluation_bound: int
+    frame_member_counts: tuple[int,...] = ()
+    retained_byte_bound: int = 0
+    peak_temporary_byte_bound: int = 0
+    native_height_pair_evaluation_count: int = 0
+    partial_role_evaluation_count: int = 0
 
     def __post_init__(self) -> None:
-        values = tuple(self.__dict__.values())
+        values = (self.member_count,self.reused_projection_count,self.projection_count,
+            self.output_evaluation_count,self.common_output_evaluation_count,self.member_budget_evaluation_bound,
+            self.retained_byte_bound,self.peak_temporary_byte_bound,
+            self.native_height_pair_evaluation_count,self.partial_role_evaluation_count,
+            *self.frame_member_counts)
         if any(type(value) is not int or value < 0 for value in values) or (
-            not 1 < self.member_count <= MAX_CROSS_PAIRS
+            not 1 <= self.member_count <= MAX_CROSS_PAIRS
             or self.reused_projection_count + self.projection_count > self.member_count
-            or self.member_budget_evaluation_bound != self.member_count * self.common_output_evaluation_count
+            or self.peak_temporary_byte_bound<self.retained_byte_bound
+            or self.frame_member_counts and (any(value<=0 for value in self.frame_member_counts)
+                or sum(self.frame_member_counts)!=self.member_count
+                or self.common_output_evaluation_count>len(self.frame_member_counts))
+            or self.member_budget_evaluation_bound != (
+                sum(self.frame_member_counts[:self.common_output_evaluation_count]) if self.frame_member_counts
+                else self.member_count * self.common_output_evaluation_count)
         ):
             raise ValueError("common H output work is incomplete or unbounded")
 
@@ -161,6 +178,10 @@ class CommonHOutput:
     output_footprints: tuple[CommonOutputFootprint, ...]
     failure: DetectionFailureFact | None
     work: CommonHOutputWork
+    frame_member_indices: tuple[tuple[int,...],...] = ()
+    photo_frame_cross: PhotoFrameCrossCollection | None = None
+    native_photo_height_calibration: NativePhotoFrameHeightCalibration | None = None
+    outer_placement: FormatPlacement | None = None
 
     def __post_init__(self) -> None:
         ids = tuple(p.placement_id for p in self.placements)
@@ -172,6 +193,45 @@ class CommonHOutput:
                 or set(i for view in self.group_member_indices for i in view) != set(range(len(ids)))):
             raise ValueError("common H output lost its complete group mapping")
         first = self.placements[0]
+        frame_mode=self.photo_frame_cross is not None
+        if frame_mode:
+            batch=self.photo_frame_cross
+            if (not isinstance(batch,PhotoFrameCrossCollection) or not batch.complete
+                    or len(self.frame_member_indices)!=first.output_slot_count
+                    or len(batch.assessments)!=first.output_slot_count
+                    or tuple(len(indices) for indices in self.frame_member_indices)!=self.work.frame_member_counts
+                    or tuple(index for indices in self.frame_member_indices for index in indices)!=tuple(range(len(ids)))):
+                raise ValueError('Frame common output lost its complete factorized member mapping')
+            for ordinal,(indices,assessment) in enumerate(zip(self.frame_member_indices,batch.assessments,strict=True),1):
+                if (tuple(self.placements[index].cross_fit for index in indices)!=assessment.member_fits
+                        or any(self.placements[index].photo_frame_measurement_scope!=assessment.registration.scope
+                               or self.placements[index].photo_frame_measurement_scope.domain.frame_ordinal!=ordinal
+                               for index in indices)):
+                    raise ValueError('Frame common output borrowed a member from another photo')
+            expected_groups = tuple(tuple(
+                self.frame_member_indices[ordinal][index]
+                for ordinal, assessment in enumerate(batch.assessments)
+                for index in assessment.group_member_indices[view]
+            ) for view in range(2))
+            if self.group_member_indices != expected_groups:
+                raise ValueError('Frame common output changed a complete local group mapping')
+            calibration=self.native_photo_height_calibration
+            if calibration is not None and (
+                    not isinstance(calibration,NativePhotoFrameHeightCalibration)
+                    or calibration.frame_scopes!=batch.frame_scopes
+                    or calibration.frozen_member_fits!=batch.frozen_member_fits
+                    or calibration.source_geometry!=first.source_scan_geometry):
+                raise ValueError('Frame common output changed its independent native H metrology')
+            outer=self.outer_placement
+            if outer is not None and (not isinstance(outer,FormatPlacement)
+                    or outer.photo_frame_measurement_scope is not None or outer.sequence_fit!=first.sequence_fit
+                    or outer.lane_id!=first.lane_id or outer.width_axis!=first.width_axis
+                    or outer.output_slot_count!=first.output_slot_count):
+                raise ValueError('Frame common output changed its original long-axis outer evidence')
+        elif (self.frame_member_indices or self.work.frame_member_counts
+                or self.native_photo_height_calibration is not None or self.outer_placement is not None
+                or len(ids)<=1 or any(p.photo_frame_measurement_scope is not None for p in self.placements)):
+            raise ValueError('global common H output cannot consume Frame-scoped placement evidence')
         if any(p.lane_id != first.lane_id or p.output_slot_count != first.output_slot_count
                or p.sequence_fit != first.sequence_fit or p.source_scan_geometry != first.source_scan_geometry
                or p.global_lattice_authority != first.global_lattice_authority
@@ -180,11 +240,12 @@ class CommonHOutput:
         if self.failure is None:
             if (len(self.output_footprints) != first.output_slot_count
                     or self.work.common_output_evaluation_count != first.output_slot_count
-                    or self.work.output_evaluation_count != self.work.projection_count * first.output_slot_count
+                    or self.work.output_evaluation_count != self.work.projection_count * (1 if frame_mode else first.output_slot_count)
                     or self.work.projection_count + self.work.reused_projection_count != len(ids)):
                 raise ValueError("common H output must cover every member and slot")
             for ordinal, output in enumerate(self.output_footprints, 1):
-                if (tuple(m.envelope.placement_id for m in output.members) != ids
+                expected_ids=(tuple(ids[index] for index in self.frame_member_indices[ordinal-1]) if frame_mode else ids)
+                if (tuple(m.envelope.placement_id for m in output.members) != expected_ids
                         or any(m.envelope.lane_ordinal != ordinal for m in output.members)):
                     raise ValueError("common H output changed member or slot ownership")
         elif not isinstance(self.failure, DetectionFailureFact) or self.output_footprints:
@@ -242,10 +303,12 @@ class CommonHOutputAuthority:
     enclosing_support_aperture_authorities: tuple[EnclosingSupportApertureAuthority, ...]
     state: EvidenceState
     failure: DetectionFailureFact | None
+    photo_frame_scope_ids: tuple[str,...] = ()
 
     def __post_init__(self) -> None:
         count = len(self.member_placement_ids)
-        if (not self.placement_id or not 1 < count <= MAX_CROSS_PAIRS
+        frame_mode=bool(self.photo_frame_scope_ids)
+        if (not self.placement_id or not (1 if frame_mode else 2) <= count <= MAX_CROSS_PAIRS
                 or len(set(self.member_placement_ids)) != count
                 or any(not isinstance(identity, str) or not identity for identity in self.member_placement_ids)
                 or self.membership_coverage is not None and any(
@@ -255,7 +318,11 @@ class CommonHOutputAuthority:
                 or not isinstance(self.boundary_use, OutputBoundaryUse)
                 or len(self.enclosing_support_aperture_authorities) != count
                 or len(self.enclosing_support_competitions) != (
-                    count if self.boundary_use == OutputBoundaryUse.APERTURE_PAIR else 0)
+                    count if self.boundary_use == OutputBoundaryUse.APERTURE_PAIR and not frame_mode else 0)
+                or frame_mode and (self.boundary_use!=OutputBoundaryUse.APERTURE_PAIR
+                    or len(set(self.photo_frame_scope_ids))!=len(self.photo_frame_scope_ids)
+                    or len(self.photo_frame_scope_ids)>count
+                    or any(not isinstance(identity,str) or not identity for identity in self.photo_frame_scope_ids))
                 or any(item.evaluated_candidate_count > 1 for item in self.enclosing_support_competitions)
                 or self.state not in (EvidenceState.SUPPORTED, EvidenceState.CONTRADICTED, EvidenceState.UNAVAILABLE)
                 or (self.state == EvidenceState.SUPPORTED) != (self.failure is None)

@@ -37,6 +37,7 @@ from x5crop.formats import (
     format_spec,
 )
 from x5crop.formats.scan_canvas import scan_canvas_specs_for_format
+from x5crop.report.read_models import typed_read_model
 
 from .accuracy import (
     DEVELOPMENT_GOLD_COHORT_PATH,
@@ -58,9 +59,9 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v36"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v39"
-RETAINED_PLACEMENT_SCOPE = "retained_canonical_pair_conditional_cross_and_independent_phase_review_proposals"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v37"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v40"
+RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_and_complete_common_output"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
 SOURCE_TIMEOUT_SECONDS = 600
@@ -77,6 +78,8 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/material_registration_validation.py",
     "tools/regression/native_continuity_validation.py",
     "tools/regression/photo_domain_support_validation.py",
+    "tools/regression/photo_frame_output_validation.py",
+    "tools/regression/photo_frame_report_validation.py",
     "tools/regression/phase_output_validation.py",
     "tools/regression/peak_source_validation.py",
     "tools/regression/report_sequence_validation.py",
@@ -1046,6 +1049,23 @@ def _retained_placement_gold_labels(
             (review["kind"], review["proposal"])
             for review in portfolio["reviews"]
         )
+    common = lane.get("common_h_output")
+    if common is not None:
+        from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
+        from x5crop.detection.photo_geometry.template_output import common_direct_use_budget_assessment
+        physical = _read_common_proof(common, CommonHOutput)
+        proposals += (("common_output", {
+            "placement_id": physical.placement_id,
+            "lane_id": physical.lane_id,
+            "state": "generated" if physical.failure is None else "unavailable",
+            "failure": typed_read_model(physical.failure),
+            "output_footprints": common["output_footprints"],
+            "direct_use_budget_assessments": typed_read_model(tuple(
+                common_direct_use_budget_assessment(output) for output in physical.output_footprints)),
+            # Composite output is proved against every native member. A
+            # single native placement feature vector cannot describe it.
+            "acceptability_features": None,
+        }),)
     labels = []
     for role, proposal in proposals:
         if proposal["placement_id"] is None:
@@ -1087,15 +1107,18 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         labels = record["retained_placement_gold_labels"]
         ids = [item["placement_id"] for item in labels]
         roles = [item["role"] for item in labels]
+        common_count = roles.count("common_output")
+        native_roles = roles[:-1] if common_count == 1 and roles[-1] == "common_output" else roles
         independent_kinds = ("native_endpoint", "source_clipped_terminal", "intrinsic_refit")
         independent_start = next(
-            (index for index, role in enumerate(roles) if role in independent_kinds),
-            len(roles),
+            (index for index, role in enumerate(native_roles) if role in independent_kinds),
+            len(native_roles),
         )
-        canonical_roles = roles[:independent_start]
-        independent_roles = roles[independent_start:]
+        canonical_roles = native_roles[:independent_start]
+        independent_roles = native_roles[independent_start:]
         if (
-            len(labels) > 4 + MAX_INDEPENDENT_PHASE_REVIEWS or len(set(ids)) != len(ids)
+            common_count > 1 or common_count == 1 and roles[-1] != "common_output"
+            or len(labels) > 4 + MAX_INDEPENDENT_PHASE_REVIEWS + common_count or len(set(ids)) != len(ids)
             or independent_roles != [
                 kind for kind in independent_kinds
                 for role in independent_roles if role == kind
@@ -1133,10 +1156,14 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
                 raise ValueError("invalid retained placement gold label")
             counts[conformance] += 1
             budget_matrix[conformance][item["budget_state"]] += 1
-            validate_placement_feature_record(
-                item["acceptability_features"], placement_id=item["placement_id"], lane_id=item["lane_id"],
-                output_geometry_ids=[output["geometry_id"] for output in item["output_footprints"]],
-            )
+            if item["role"] == "common_output":
+                if item["acceptability_features"] is not None:
+                    raise ValueError("common output cannot borrow one native member's ranking features")
+            else:
+                validate_placement_feature_record(
+                    item["acceptability_features"], placement_id=item["placement_id"], lane_id=item["lane_id"],
+                    output_geometry_ids=[output["geometry_id"] for output in item["output_footprints"]],
+                )
         state = (
             "no_retained_placement" if not labels
             else "multiple_safe" if counts["safe"] > 1

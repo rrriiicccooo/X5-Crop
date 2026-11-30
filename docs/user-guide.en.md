@@ -121,6 +121,11 @@ When both longitudinal boundaries of every photo are independently established, 
 coverage and background texture within each photo's actual extent. A short photo can therefore retain valid support
 inside a long scan. Every photo and its full uncertainty must pass; missing boundaries or unresolved competing
 interpretations still require manual review.
+When photo order and longitudinal boundaries have independent evidence, the program can also measure top/bottom
+boundaries for each photo, retain every complete interpretation, and protect them with one fixed box per photo using
+the source-wide size. Independent pairs from complete photos may establish the source-wide height; partial boundaries
+still require independent position and height evidence. Official TIFFs require every photo, competing member,
+protection budget, and source-wide safety check to pass.
 When coarse and fine measurements are proven to share the same original boundary peaks, and an independently
 continuous edge and every competing continuation pass validation, the program can use the fuller measured span
 to protect output. Original intervals and local variation remain protected. Extrapolation beyond that span still

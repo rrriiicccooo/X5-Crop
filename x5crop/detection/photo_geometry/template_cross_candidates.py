@@ -499,6 +499,7 @@ def _fit_from_candidate(
                 independent_support_region_count=top.independent_support_region_count,
                 source_spanning_continuous=top.source_spanning_continuous,
                 role_authorized=top.has_aperture_role_authority,
+                measurement_scope_id=top.measurement_scope_id,
             ),
         )
     else:
@@ -542,6 +543,7 @@ def _fit_from_candidate(
                 independent_support_region_count=bottom.independent_support_region_count,
                 source_spanning_continuous=bottom.source_spanning_continuous,
                 role_authorized=bottom.has_aperture_role_authority,
+                measurement_scope_id=bottom.measurement_scope_id,
             ),
         )
     if not candidate.direct_pair:

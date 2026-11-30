@@ -433,19 +433,28 @@ class MembershipReceipt:
     scopes: tuple[MembershipScope, ...]
     fit_budgets: tuple[MembershipFitBudget, ...]
     original_observation_ids: tuple[ObservationId, ...]
+    initial_visit_budget: int = MAXIMUM_MEMBERSHIP_VISITS
+    initial_retained_scope_prefix_bytes: int = 0
 
     def __post_init__(self) -> None:
         exhausted = any(scope.state == MembershipState.SEARCH_BOUND_EXCEEDED for scope in self.scopes)
-        retained_prefix = 0
+        if (type(self.initial_visit_budget) is not int or not 0 <= self.initial_visit_budget <= MAXIMUM_MEMBERSHIP_VISITS
+                or type(self.initial_retained_scope_prefix_bytes) is not int
+                or self.initial_retained_scope_prefix_bytes < 0):
+            raise ValueError('membership receipt lost its shared initial allowance')
+        retained_prefix = self.initial_retained_scope_prefix_bytes
+        remaining = self.initial_visit_budget
         for scope in self.scopes:
-            if scope.identity_plan.retained_scope_prefix_bytes != retained_prefix:
+            if (scope.identity_plan.retained_scope_prefix_bytes != retained_prefix
+                    or scope.identity_plan.visit_budget != remaining):
                 raise ValueError("membership scopes lost retained receipt prefix memory")
             retained_prefix += scope.retained_bytes
+            remaining -= scope.work.visited_count
         if (
             self.state not in (MembershipState.COMPLETE, MembershipState.SEARCH_BOUND_EXCEEDED,
                                MembershipState.FIT_BOUND_EXCEEDED)
             or tuple(sorted(set(self.original_observation_ids), key=str)) != self.original_observation_ids
-            or sum(scope.work.visited_count for scope in self.scopes) > MAXIMUM_MEMBERSHIP_VISITS
+            or sum(scope.work.visited_count for scope in self.scopes) > self.initial_visit_budget
             or len({scope.parent_family_id for scope in self.scopes}) != len(self.scopes)
             or exhausted != (self.state == MembershipState.SEARCH_BOUND_EXCEEDED)
             or (exhausted and self.fit_budgets)

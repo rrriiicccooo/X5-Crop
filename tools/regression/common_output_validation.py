@@ -41,7 +41,8 @@ def _budget(value, placement, native, common) -> None:
         raise ValueError("common H member budget does not reproduce the common requested footprint")
 
 
-def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceExtent, typed, projections) -> None:
+def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceExtent, typed, projections,
+            *, physical_indices=None) -> None:
     # Local import keeps report_validation free to call this helper.
     from .report_validation import validate_output_footprint_authority, _validate_polygon
     from x5crop.detection.photo_geometry.template_output import _footprint, joint_placement_envelope
@@ -55,12 +56,13 @@ def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceE
             or not _identity(value["authority_profile_id"])):
         raise ValueError("common H output lost native members or their budgets")
     native_ids = set()
+    indices = tuple(range(len(placements))) if physical_indices is None else physical_indices
     for index, (placement, member) in enumerate(zip(placements, members, strict=True)):
         member = _record(member, OutputFootprint)
         envelope = _record(member["envelope"], JointPlacementEnvelope)
         validate_output_footprint_authority(member, expected_source_extent=extent)
-        physical = typed.placements[index]
-        projection = projections[index]
+        physical = typed.placements[indices[index]]
+        projection = projections[indices[index]]
         expected_envelope = joint_placement_envelope(physical, projection, ordinal)
         # Projection IDs come from a process-local allocator. Cached runtime
         # projections can have different counters from offline replay.
@@ -85,7 +87,7 @@ def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceE
             raise ValueError("common H native member identity, slot or source authority changed")
         native_ids.add(member["geometry_id"])
     for index, budget in enumerate(budgets):
-        _budget(budget, typed.placements[index], typed.output_footprints[ordinal - 1].members[index],
+        _budget(budget, typed.placements[indices[index]], typed.output_footprints[ordinal - 1].members[index],
                 value)
 
 
@@ -105,6 +107,9 @@ def validate_common_h_output(
 
 def _validate_common_h_output(value, extent, cross, registration, phase) -> None:
     value = _record(value, CommonHOutput)
+    if value["photo_frame_cross"] is not None:
+        _validate_photo_frame_common_output(value, extent, phase)
+        return
     work = CommonHOutputWork(**_record(value["work"], CommonHOutputWork))
     placements = value["placements"]
     if not isinstance(extent, WorkspaceExtent) or not isinstance(placements, list) or len(placements) != work.member_count:
@@ -203,3 +208,27 @@ def _validate_common_h_output(value, extent, cross, registration, phase) -> None
     projections = tuple(project_format_placement(p) for p in typed.placements)
     for ordinal, output in enumerate(outputs, 1):
         _output(output, placements, ordinal, extent, typed, projections)
+
+
+def _validate_photo_frame_common_output(value, extent, phase) -> None:
+    """Project every local interpretation for its actual original slot only."""
+    from .report_validation import _read_common_proof
+    from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
+    from x5crop.detection.photo_geometry.template_common_output import common_member_center_authority_matches
+
+    typed = _read_common_proof(value, CommonHOutput)
+    if not isinstance(extent, WorkspaceExtent) or any(
+        scope.domain.source_extent != extent for scope in typed.photo_frame_cross.frame_scopes
+    ):
+        raise ValueError("Frame common output changed its original source extent")
+    if phase is not None and any(placement["sequence_fit"] != phase for placement in value["placements"]):
+        raise ValueError("Frame common output changed its resolved phase")
+    if not all(common_member_center_authority_matches(placement) for placement in typed.placements):
+        raise ValueError("Frame common output changed a native member center authority")
+    if typed.failure is not None:
+        return
+    projections = tuple(project_format_placement(placement) for placement in typed.placements)
+    for ordinal, (indices, output) in enumerate(zip(
+            typed.frame_member_indices, value["output_footprints"], strict=True), 1):
+        _output(output, [value["placements"][index] for index in indices], ordinal, extent,
+                typed, projections, physical_indices=indices)

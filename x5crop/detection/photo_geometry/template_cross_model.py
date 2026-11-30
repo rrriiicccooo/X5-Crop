@@ -27,6 +27,7 @@ from .coarse_enclosing_model import CoarseEnclosingSideFact, CoarseEnclosingTrac
 from .coarse_native_association_model import CoarseNativeLineConstraint
 from .native_trace_continuity import NativeTraceContinuityConstraint
 from .template_photo_support import PhotoDomainSupport
+from .template_photo_frame_measurement import PhotoFrameMeasurementScope
 
 
 def cross_role_authorized_by_measurement(
@@ -559,8 +560,13 @@ class CrossRoleBinding:
     coarse_side_fact: CoarseEnclosingSideFact | None = None
     coarse_side_track: CoarseEnclosingTrack | None = None
     photo_domain_support: PhotoDomainSupport | None = None
+    measurement_scope_id: str | None = None
 
     def __post_init__(self) -> None:
+        if self.measurement_scope_id is not None and (
+                not isinstance(self.measurement_scope_id,str) or not self.measurement_scope_id
+                or self.photo_domain_support is not None):
+            raise ValueError('Cross binding mixed Frame measurement and global photo support')
         photo = self.photo_domain_support
         if photo is not None and (not isinstance(photo, PhotoDomainSupport)
                 or not photo.supported or photo.observation_id != self.observation_id
@@ -912,10 +918,29 @@ class TemplateCrossInput:
         default_factory=unavailable_aperture_aspect_ratio_authority
     )
     photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
+    photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.template, TemplateSpec):
             raise TypeError("template cross input requires TemplateSpec")
+        scoped=tuple(binding for binding in (*self.top_bindings,*self.bottom_bindings)
+            if binding.measurement_scope_id is not None)
+        scope=self.photo_frame_measurement_scope
+        if scope is None:
+            if scoped:
+                raise ValueError('Frame-scoped Cross bindings cannot enter a global fit')
+        elif (not isinstance(scope,PhotoFrameMeasurementScope)
+                or len(scope.domain.role_observation_ids) != 2*self.template.count
+                or scope.domain.direction != self.template.direction
+                or scope.domain.width_axis == self.boundary_axis
+                or self.registered_trace_coordinates_px != scope.registered_trace_coordinates_px
+                or not scope.domain.common_interior_px.contains(self.lane_reference_trace_px)
+                or any(binding.measurement_scope_id != scope.scope_id for binding in scoped)
+                or any(trace not in scope.registered_trace_coordinates_px
+                       for binding in scoped for trace in binding.effective_trace_coordinates_px)
+                or any(binding.measurement_scope_id is None and binding.coarse_side_fact is None
+                       for binding in (*self.top_bindings,*self.bottom_bindings))):
+            raise ValueError('Cross input borrowed another Frame measurement scope')
         photo_bindings = tuple(binding for binding in (*self.top_bindings, *self.bottom_bindings)
             if binding.photo_domain_support is not None)
         if (any(not isinstance(identity, ObservationId) for identity in self.photo_support_role_observation_ids)
@@ -978,7 +1003,7 @@ class TemplateCrossInput:
         ):
             if len(groups) > 2 or any(
                 not isinstance(domains, tuple)
-                or len(domains) != self.template.count
+                or len(domains) != (self.template.count if scope is None else 1)
                 or any(not isinstance(item, FiniteInterval) for item in domains)
                 or any(
                     left.maximum > right.minimum
@@ -1195,6 +1220,11 @@ class CrossFit:
     def __post_init__(self) -> None:
         if not self.template_id:
             raise ValueError("cross fit requires a template identity")
+        scopes={binding.measurement_scope_id for binding in (*self.direct_bindings,*self.inferred_bindings)
+                if binding.measurement_scope_id is not None}
+        if len(scopes)>1 or scopes and any(binding.measurement_scope_id is None
+                and binding.coarse_side_fact is None for binding in (*self.direct_bindings,*self.inferred_bindings)):
+            raise ValueError('Cross fit mixed independent Frame measurement scopes')
         if not isinstance(self.boundary_use, OutputBoundaryUse):
             raise TypeError("cross fit requires a typed boundary use")
         if not isinstance(
@@ -1380,6 +1410,11 @@ class CrossFit:
         if len(set(direct_ids)) != len(direct_ids):
             raise ValueError("cross direct provenance IDs must be unique")
         object.__setattr__(self, "direct_provenance_ids", direct_ids)
+
+    @property
+    def measurement_scope_id(self) -> str | None:
+        return next((binding.measurement_scope_id for binding in self.direct_bindings
+                     if binding.measurement_scope_id is not None),None)
 
     @property
     def bound_observation_ids(self) -> tuple[ObservationId, ...]:

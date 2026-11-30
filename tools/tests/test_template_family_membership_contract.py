@@ -776,7 +776,8 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
         problem = _problem(self.groups, self.anchors)
         first = enumerate_membership_scope(**problem)
         second_problem = {**problem, 'parent_family_id': 'second',
-            'retained_scope_prefix_bytes': first.retained_bytes}
+            'retained_scope_prefix_bytes': first.retained_bytes,
+            'remaining_visits': problem['remaining_visits']-first.work.visited_count}
         second, peaks = _sample_membership_working_memory(second_problem, (first,))
         self.assertEqual(second.identity_plan.retained_scope_prefix_bytes, first.retained_bytes)
         self.assertEqual(second.cache_temporary_bytes, first.cache_temporary_bytes + first.retained_bytes)

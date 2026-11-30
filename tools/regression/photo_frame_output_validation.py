@@ -1,0 +1,256 @@
+"""Replay complete typed native-Frame Cross and output certificates.
+
+This helper consumes the original prepared lane and the independently supplied
+source state/count and canonical outer placement.  It performs no pixel reads,
+selection, or permission changes.  JSON reading belongs to report_validation.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Hashable, Iterator
+from dataclasses import fields, is_dataclass
+from typing import Any, Protocol
+
+from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.output_model import SequenceProjectionConstraintBasis
+from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
+from x5crop.detection.photo_geometry.template_cross_model import CrossLongitudinalProjectionAuthority
+from x5crop.detection.photo_geometry.template_photo_frame_collection import (
+    PhotoFrameCrossCollection,
+    build_photo_frame_cross_collection,
+    validate_photo_frame_collection_parent,
+)
+from x5crop.detection.photo_geometry.template_photo_frame_measurement import (
+    PHOTO_FRAME_SCOPE_ID_PREFIX,
+    PhotoFrameMeasurementScope,
+)
+from x5crop.detection.photo_geometry.template_photo_frame_output import (
+    PhotoFrameOutputAttempt,
+    build_photo_frame_common_output,
+)
+from x5crop.detection.photo_geometry.template_placement import FormatPlacement
+from x5crop.run_local_identity import source_identity_scope
+
+
+class _PreparedReplayInput(Protocol):
+    """The original prepared fields read by the production replay owners."""
+
+    phase_competition: Any
+    phase_input: Any
+    cross_input: Any
+    cross_competition: Any
+    cross_registration_work: Any
+    measurement_work: Any
+    measurement_plan: Any
+    measurement_sets: tuple
+    sequence_edges: tuple
+    source_frame_width_authority: Any
+    top_cross_bindings: tuple
+    bottom_cross_bindings: tuple
+    output_slot_count: int
+    width_axis: BoundaryAxis
+    width_authority_px: Any
+    height_authority_px: Any
+    lane: Any
+
+
+def _walk(value: Any, seen: set[int] | None = None) -> Iterator[Any]:
+    """Visit typed public constructor fields, preserving every physical field."""
+    if seen is None:
+        seen = set()
+    if id(value) in seen:
+        return
+    seen.add(id(value))
+    yield value
+    if is_dataclass(value) and not isinstance(value, type):
+        for field in fields(value):
+            if field.init:
+                yield from _walk(getattr(value, field.name), seen)
+    elif isinstance(value, tuple):
+        for item in value:
+            yield from _walk(item, seen)
+
+
+def _same(recorded: Any, replayed: Any, path: str) -> None:
+    """Compare the complete typed tree exactly, including identities and work."""
+    if type(recorded) is not type(replayed):
+        # Typed numeric fields may arrive from JSON as integral numbers.  This
+        # is exact numerical equality; bool is never an integer work receipt.
+        if type(recorded) not in (int, float) or type(replayed) not in (int, float):
+            raise ValueError(f"photo-frame output replay changed {path} type")
+    if is_dataclass(replayed) and not isinstance(replayed, type):
+        for field in fields(replayed):
+            if field.init:
+                _same(getattr(recorded, field.name), getattr(replayed, field.name), f"{path}.{field.name}")
+    elif isinstance(replayed, tuple):
+        if len(recorded) != len(replayed):
+            raise ValueError(f"photo-frame output replay changed {path} length")
+        for index, (saved, actual) in enumerate(zip(recorded, replayed, strict=True)):
+            _same(saved, actual, f"{path}[{index}]")
+    elif recorded != replayed:
+        raise ValueError(f"photo-frame output replay changed {path}")
+
+
+def _longitudinal_key(authority: CrossLongitudinalProjectionAuthority):
+    if authority.authority_id == "cross-longitudinal-projection:unavailable":
+        return None
+    return ("cross-longitudinal-projection", (
+        *map(str, authority.supporting_observation_ids),
+        authority.template_domain_count,
+        repr(authority.candidate_support_domains_px),
+        repr(authority.supported_domain_ordinals_by_candidate),
+    ))
+
+
+def _geometry_key(geometry: SourceScanGeometry):
+    return (geometry.frame_spec.identity_fields, geometry.width_state.vertices,
+            geometry.height_state.vertices, geometry.width_state.observation_ids,
+            geometry.height_state.observation_ids)
+
+
+def _registered_keys(prepared, collection, attempt, source_geometry, outer_placement):
+    """Restore names only for independently recomputable production keys.
+
+    Reserving original names also prevents a missing saved member from gaining
+    an accidental match through a fresh allocator ordinal.  Original inputs
+    retain their identities; no generic ID stripping or ordinal mapping occurs.
+    """
+    original = (prepared.phase_competition, prepared.phase_input,
+        prepared.cross_input, prepared.cross_competition, prepared.cross_registration_work,
+        prepared.measurement_work, prepared.measurement_plan, prepared.measurement_sets,
+        prepared.sequence_edges, prepared.source_frame_width_authority,
+        prepared.top_cross_bindings, prepared.bottom_cross_bindings,
+        source_geometry, outer_placement, prepared.lane)
+    original_values = tuple(_walk(original))
+    reserved = {value for value in original_values if isinstance(value, str)}
+    original_keys = {}
+    for value in original_values:
+        if isinstance(value, CrossLongitudinalProjectionAuthority):
+            key = _longitudinal_key(value)
+            if key is not None:
+                previous = original_keys.setdefault(value.authority_id, key)
+                if previous != key:
+                    raise ValueError("photo-frame output replay original identity aliases different physical keys")
+    keys: dict[tuple[str, tuple[Hashable, ...]], str] = {}
+    names: dict[str, tuple[str, tuple[Hashable, ...]]] = {}
+
+    def add(prefix, parts, identity):
+        key = (prefix, parts)
+        if (identity in reserved and original_keys.get(identity) != key
+                or key in keys and keys[key] != identity
+                or identity in names and names[identity] != key):
+            raise ValueError("photo-frame output replay identity aliases or renames a physical key")
+        keys[key] = identity
+        names[identity] = key
+
+    for value in _walk((collection, attempt)):
+        if isinstance(value, PhotoFrameMeasurementScope):
+            add(PHOTO_FRAME_SCOPE_ID_PREFIX, value.identity_key, value.scope_id)
+        elif isinstance(value, CrossLongitudinalProjectionAuthority):
+            key = _longitudinal_key(value)
+            if key is not None:
+                add(*key, value.authority_id)
+    common = None if attempt is None else attempt.common_output
+    if common is not None:
+        calibration = common.native_photo_height_calibration
+        if calibration is not None:
+            add("source-scan-geometry", _geometry_key(calibration.source_geometry),
+                calibration.source_geometry.geometry_id)
+        placements = {placement.placement_id: placement for placement in common.placements}
+        if len(placements) != len(common.placements):
+            raise ValueError("photo-frame output replay repeats a member placement identity")
+        for placement in common.placements:
+            scope = placement.photo_frame_measurement_scope
+            if not isinstance(scope, PhotoFrameMeasurementScope):
+                raise ValueError("photo-frame output replay lost a member measurement scope")
+            add("photo-frame-member-placement", (
+                scope.scope_id, placement.source_scan_geometry.geometry_id, placement.cross_fit),
+                placement.placement_id)
+        add("photo-frame-common-output", (tuple(placement.placement_id for placement in common.placements),),
+            common.placement_id)
+        for output in common.output_footprints:
+            for native in output.members:
+                placement = placements[native.envelope.placement_id]
+                scope = placement.photo_frame_measurement_scope
+                authority = placement.global_lattice_authority
+                basis = (SequenceProjectionConstraintBasis.MODEL_INTERVALS if authority is None
+                         else SequenceProjectionConstraintBasis.GLOBAL_LATTICE_AUTHORITY)
+                constraints = (() if authority is None
+                    else tuple(item.constraint_id for item in authority.constraints))
+                add("joint-placement-projection", (placement.placement_id, basis.value, constraints,
+                    scope.scope_id, scope.domain.frame_ordinal), native.envelope.projection_id)
+                add("template-output-footprint", (placement.placement_id, scope.domain.frame_ordinal),
+                    native.geometry_id)
+            add("common-h-footprint", tuple(sorted(native.geometry_id for native in output.members)),
+                output.geometry_id)
+    return reserved, tuple((prefix, parts, identity) for (prefix, parts), identity in keys.items())
+
+
+def validate_photo_frame_output_replay(
+    prepared: _PreparedReplayInput,
+    saved_collection: PhotoFrameCrossCollection,
+    saved_attempt: PhotoFrameOutputAttempt | None,
+    *,
+    source_geometry: SourceScanGeometry,
+    source_output_count: int,
+    layout: str,
+    outer_placement: FormatPlacement | None,
+) -> None:
+    """Reproduce every Frame interpretation, work receipt, and fixed window.
+
+    ``source_geometry`` precedes this native-H attempt. ``source_output_count``
+    is the caller-validated count of the entire source, including other lanes.
+    ``outer_placement`` must be independently reconstructed from the original
+    unscoped canonical phase/Cross, rather than read from the saved common proof.
+    An incomplete collection has no output attempt and accepts only ``None``.
+    """
+    try:
+        if (not isinstance(saved_collection, PhotoFrameCrossCollection)
+                or saved_attempt is not None and not isinstance(saved_attempt, PhotoFrameOutputAttempt)
+                or not isinstance(source_geometry, SourceScanGeometry)
+                or type(source_output_count) is not int or source_output_count <= 0
+                or layout not in ("horizontal", "vertical")
+                or outer_placement is not None and (not isinstance(outer_placement, FormatPlacement)
+                    or outer_placement.photo_frame_measurement_scope is not None)):
+            raise ValueError("photo-frame output replay requires typed original source and proof roots")
+        validate_photo_frame_collection_parent(prepared, saved_collection)
+        reserved, keys = _registered_keys(prepared, saved_collection, saved_attempt,
+                                          source_geometry, outer_placement)
+        with source_identity_scope(reserved_ids=reserved, registered_keys=keys):
+            work = prepared.cross_registration_work
+            prior_peak = max(prepared.measurement_work.peak_temporary_bytes,
+                prepared.phase_competition.receipt.peak_temporary_bytes,
+                work.membership_cache_peak_temporary_bytes, work.photo_domain_support_peak_temporary_bytes)
+            replayed = build_photo_frame_cross_collection(
+                phase=prepared.phase_competition,
+                source_width_authority=prepared.source_frame_width_authority,
+                sequence_edges=prepared.sequence_edges,
+                measurement_sets=prepared.measurement_sets,
+                source_extent=prepared.phase_input.source_domain.source_extent,
+                width_axis=prepared.width_axis,
+                original_cross_input=prepared.cross_input,
+                original_cross=prepared.cross_competition,
+                original_registration_work=work,
+                coarse_bindings=tuple(binding for binding in (
+                    *prepared.top_cross_bindings, *prepared.bottom_cross_bindings)
+                    if binding.coarse_side_fact is not None),
+                maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+                prior_peak_temporary_bytes=prior_peak,
+            )
+            _same(saved_collection, replayed, "collection")
+            if not replayed.complete:
+                if saved_attempt is not None:
+                    raise ValueError("photo-frame output replay retained an output attempt for an incomplete collection")
+                return
+            if saved_attempt is None:
+                raise ValueError("photo-frame output replay omitted the complete collection's output attempt")
+            actual_attempt = build_photo_frame_common_output(
+                replayed, phase=prepared.phase_competition, source_geometry=source_geometry,
+                lane=prepared.lane, layout=layout,
+                width_authority_px=prepared.width_authority_px,
+                height_authority_px=prepared.height_authority_px,
+                outer_placement=outer_placement, source_output_count=source_output_count,
+            )
+            _same(saved_attempt, actual_attempt, "attempt")
+    except (AttributeError, IndexError, KeyError, TypeError, OverflowError) as error:
+        raise ValueError("photo-frame output replay has malformed typed provenance") from error

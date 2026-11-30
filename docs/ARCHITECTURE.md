@@ -819,6 +819,20 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 它不授予长轴 rank、照片序号、终端或跨解释 winner。普通报告保存所消费的证明，development 报告
 从完整原登记账本重放整批计划、每份正证明及全部未通过观察，拒绝删成员、改核或以证明自授原生资格。
 
+原全图 Cross 不能完整获权时，resolved phase 可另建立 `PhotoFrameCrossCollection`。各照片范围由本解释
+获权的实际原生边决定；仅缺一侧时，另一侧必须是独立原生坐标，补边 W 只能来自本解释其它完整照片的
+`INDEPENDENT_COMPLETE_FRAMES` authority。格式 W、Grid、自身单边或另一解释的 W 均不能补足范围。
+两侧完整位置／方向边际和联合域在整个 TIFF 短轴上投影，全部状态的严格内部交集才可接纳采样核。
+全部 requested Frame 必须同时存在、互不相交且无 Overlap；不接纳成功前缀。
+
+`PhotoFrameMeasurementView` 只分区原已完整登记的 TOP／BOTTOM query，不读取新像素或移动 search、
+归一化、峰、纹理核和来源。某照片接纳的原 lattice trace 上全部原峰都进入原 tracker／fitter／family
+owner，重新建立该照片的完整 canonical 和 conditional 竞争。原全图家族、粗测 side 义务和全部原提案
+继续保留。新 binding 使用显式 `measurement_scope_id`；无 scope 的全图 Cross input 拒绝局部证据，
+局部 input 也拒绝不同照片的 trace、binding 或 scope。局部可组合性不能反向把全图线段宣布为真实边。
+每个 scope 保存原 query、原生边及角色 fact、完整 trace lattice；新增原始点引用保留原身份，派生观察
+使用单独命名域，不消耗原全图观察序号。
+
 Top/bottom observation 的局部线段先保持独立。方向相同、坐标接近、残差较小或 trace 较多都不足以
 证明多个 fragment 属于同一物理 side track；必须有 source-spanning 连续性，或明确的空间连接和
 独立长轴支持。
@@ -1900,6 +1914,19 @@ Normal 校验要求非空域组数量与 phase 状态对应；development 校验
 改 H、删证明或把校准结果回填为原始输入。它与跨 phase 的 `CommonSourceSizeProof` 是不同证明，
 不替代后者的同一独立原生 W／H 证据要求。
 
+逐照片 Cross 的 `NativePhotoFrameHeightCalibration` 在各照片完整解释集冻结后建立。只有完整直接
+TOP／BOTTOM、正确外侧角色、三区域及贯通连续性的成员可以提供高度；其它成员仍完整保留为输出义务。
+各直接边在整张原生照片的完整长轴范围投影，保留位置／方向边际、联合域和全部 raw 物理极值；全部合格
+donor 的高度取 OR hull，再与原 source H 相交，多照片至少需要两个不同 donor Frame。该集合只有覆盖
+整条源图实际 count 时才能改变统一尺寸；单 lane 不能借局部高度改变多 lane 源图。
+原 H 已含观察时不再追加此校准，新 H 仅用于固定输出尺寸，不回填原 Cross input 或重跑竞争。
+
+部分高度长轴边的 aperture containment 仍消费完整原角色 fact。直接双侧 Cross 沿用原 owner；单侧
+Cross 另须该照片的完整独立直接 anchor，以及至少两张其它 donor Frame 的上述原生 H 证明。
+长轴边在其未经裁窄的实际 trace 支撑范围投影全部原位置／方向／联合域，再与 anchor 和独立 H 的全部
+状态检查包含，basis 为 `INDEPENDENT_NATIVE_FRAME_HEIGHT`。格式 H、同照片循环校准和有利 trace 子集
+均不能代替此证明；该项不增加 rank、终端或照片序号权限。
+
 ### 8.2 `ENCLOSING_SUPPORT_PAIR`
 
 可以使用一对直接外侧支撑作为完整输出 top/bottom。Pair 的 observation basis
@@ -2160,6 +2187,14 @@ unavailable、supported 顺序取真实成员，不拼接各成员中心区间�
 内容 veto 检查实际共同 polygon；逐边预算摘要取全部成员的最坏值，完整成员证明仍保留。Nominal Grid、
 holder fill、最终采样和报告均绑定共同身份；holder outer 覆盖每个成员的 W 区间。原生 proposal 继续用于
 诊断，不冒充共同输出。最终仍须通过原 source、预算、内容及整张 Gate；黄金仅离线比较最终 polygon。
+
+逐照片模式复用同一 `CommonHOutput` 和正式输出 owner：`frame_member_indices` 为每个 ordinal 保存
+该照片的完整 canonical／conditional 集，统一 W/H 和长轴解释保持，逐照片求共同固定窗口，避免枚举
+各照片解释的笛卡尔积。单成员集合也使用同一完整 mandatory hull 中心规则。每份 scoped placement
+保留原完整长轴系统，但联合投影与输出只允许其具名 ordinal；其它 slot 不能借用它的局部 Cross。
+完整映射、每个成员自身的范围／比例／保护和实际共同窗口预算全部通过后，才以独立共同身份参与原
+Gate；原全图 Cross 状态保持。Holder fill／真实终端仅复用未改变的原 canonical outer placement，
+原 W 不确定性保持；没有该独立 outer 时不能自动批准。
 
 `PlacementFeasibleSet` 保留同一 observation bindings、ordinal topology、boundary use 和 placement
 identity 下仍合法的 W、未观察 Grid role、local delta 与 cross 联合状态；直接 sequence role 从自己的
@@ -2762,6 +2797,16 @@ Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟�
 不计已完成工作，启动后即保留完整计划检查和已启动的原生域／家族核验费用。保留证明及工作峰值进入
 同一 placement／历史成员 receipt，报告重放相同约束。
 
+逐照片重拟合消费原 lane 剩余的每侧 registered runs、solver observations、4096 membership visits
+及 Cross pairs／fits 额度，不按照片重置；每份 membership receipt 保存其初始剩余额度与此前保留量。
+原始 trace 分区互不重复，全部局部 tracking 以原峰数和原 lattice 数预规划；先核验整批 runs、内存，
+再拟合与求解。每个局部 registration 沿用原 `3R` 稳健与 `2R` 物理拟合上限，不把 512 run 上限误作
+拟合次数。所有已启动失败工作保持，规划峰值与实际启动峰值分开记录；未准入阶段不冒充已发生内存。
+窗口物化前另预留完整成员、原始 trace、逐照片预算和投影存储，全部仍在原 `10N+32 MiB` 内。
+普通及开发报告由 Common proof 独占成功集合；无 Common 时保存完整失败 collection，另存轻量输出
+attempt 工作，避免再复制成员证明。开发回读从原 query/raw、角色事实及原 canonical outer 重建全部
+registration、竞争、source H、共同窗口、预算和实际工作，恢复真实物理 key 对应的运行内 ID 后逐项比较。
+
 每次 development receipt 保存实际计数和编译上界：
 
 ```text
@@ -3161,6 +3206,9 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/exterior_region_measurement.py` | 固定外侧带的全列区域／弱信号事实、注册身份与实际工作账本；不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
+| `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |
+| `photo_geometry/template_photo_frame_registration.py`、`template_photo_frame_cross.py`、`template_photo_frame_collection.py` | 逐照片原 tracker／fitter 重用、完整竞争及整批共享剩余预算；不改写全图竞争 |
+| `photo_geometry/template_photo_frame_height.py`、`template_photo_frame_output.py` | 整源独立原生 H、部分角色 containment、完整逐照片共同窗口和启动工作账本 |
 | `photo_geometry/transition_peak_source.py`、`transition_peak_capture.py`、`transition_peak_validation.py` | 原峰完整来源、受限捕获及 field／baseline／query view／raw 引用对账 |
 | `photo_geometry/coarse_native_association.py`、`coarse_native_association_model.py` | 候选无关的 coarse／native 原峰对应、完整延续集合的共同必要约束及一次性联合物理域 |
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |
@@ -3213,6 +3261,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `tools/verify`、`tools/regression/` | 唯一验证入口、外部 report validator、方向性黄金验收与 accuracy/diagnostic/performance/platform 分层证据 |
 | `tools/regression/report_sequence_validation.py`、`report_value_validation.py` | 独立 sequence/topology/width 检查与纯值检查；主 report validator 单向调用，全部 leaf 纳入 comparator 来源身份 |
 | `tools/regression/photo_domain_support_validation.py` | 原生照片范围证明的外部角色对账、完整原输入和整批资格重放；纳入 comparator 来源身份 |
+| `tools/regression/photo_frame_output_validation.py`、`photo_frame_report_validation.py` | 原 lane 事实与逐照片完整集合、原 H／count、独立 outer、实际窗口／预算／工作逐项重放；纳入 comparator 来源身份 |
 | `tools/regression/cross_retention.py` | 同源现行开发报告之间的 base Cross 原始测量与解释保留审计；不进入 Runtime、Gate 或黄金 verdict |
 | `tools/manual_annotation/` | source-SHA-bound 的本地 proposal、原 TIFF 有界精修、原图坐标人工审核与最内侧可接受裁切基准冻结；不进入 production 或 release |
 
@@ -3384,6 +3433,9 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   以及全部 runtime calibration 的 cohort、eligibility、observation set 与登记数值
   可复算一致；`tools/verify accuracy` 薄调用同一个 release analysis owner。任何已知错误 auto 或 calibration
   drift 都使 release detection gate 失败。
+  合格提案统计也包含完整 Common 输出自身的离线黄金和逐成员最坏预算结果。它以独立 `common_output`
+  标签保留，不能借用 native 提案的安全或预算；缺证和失败状态照实计入。完整集合窗口没有单份 native
+  placement 特征，故不生成或借用该特征向量，也不进入单 placement 排序实验。该统计不授予 Runtime 权限。
   保留开发分析产物使用 `tools/verify diagnostic --gold-analysis --output-root <path>`，可用重复的
   `--sample-id` 进行专项诊断；该入口只薄调用同一 analysis owner，不复制验证或改变默认 `report` gate。
   同时指定 `--keep-reports` 时，`development_reports/` 保存正式 CLI 的原始报告；通过校验的文件为

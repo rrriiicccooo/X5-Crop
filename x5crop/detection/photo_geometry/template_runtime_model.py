@@ -60,6 +60,8 @@ from .template_cross_model import (
     TemplateCrossInput,
 )
 from .template_common_output import CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, common_h_fit_members
+from .template_photo_frame_collection import PhotoFrameCrossCollection, validate_photo_frame_collection_parent
+from .template_photo_frame_output import PhotoFrameOutputAttempt
 from .template_phase_model import PhaseFitStatus
 from .template_direct_role_aperture_domain import (
     DirectRoleApertureDomainAuthority,
@@ -953,6 +955,8 @@ class TemplatePlacementCompetition:
             not isinstance(common, CommonHOutput) or not isinstance(authority, CommonHOutputAuthority)
             or authority.placement_id != common.placement_id
             or authority.member_placement_ids != tuple(p.placement_id for p in common.placements)
+            or authority.photo_frame_scope_ids != (() if common.photo_frame_cross is None
+                else tuple(scope.scope_id for scope in common.photo_frame_cross.frame_scopes))
             or common.placement_id in ids
         ):
             raise ValueError("common output and its member authority disagree")
@@ -1161,6 +1165,8 @@ class TemplateLaneReconstruction:
     work: TemplatePlacementWorkReceipt
     independent_phase_review: "IndependentPhaseReviewPortfolio | None" = None
     complete_phase_output: CompletePhaseOutputProof | None = None
+    photo_frame_cross: PhotoFrameCrossCollection | None = None
+    photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
 
     @property
     def common_h_output(self) -> CommonHOutput | None:
@@ -1218,26 +1224,55 @@ class TemplateLaneReconstruction:
                         "independent phase review proposal conflicts with canonical identity"
                     )
         common = self.common_h_output
-        if self.work.common_h_composition_count:
-            attempted = common_h_fit_members(self.prepared.cross_competition, self.prepared.cross_registration_work)
-            if (attempted is None or len(attempted[0]) != self.work.common_h_composition_count
-                    or self.prepared.phase_competition.status != PhaseFitStatus.RESOLVED):
-                raise ValueError("common H composition work lost its complete retained fit set")
-        if common is not None:
-            expected = common_h_fit_members(self.prepared.cross_competition, self.prepared.cross_registration_work)
-            if (not isinstance(common, CommonHOutput) or common.lane_id != self.lane_id or expected is None
-                    or tuple(p.cross_fit for p in common.placements) != expected[0]
-                    or common.group_member_indices != expected[1]
-                    or self.work.common_h_composition_count != len(common.placements)
-                    or any(p.sequence_fit != self.prepared.phase_competition.best for p in common.placements)):
-                raise ValueError("common H output lost a retained interpretation or changed W ownership")
-            coverage = membership_projection_coverage(
-                self.prepared.cross_registration_work.membership,
-                self.prepared.raw_cross_observations,
-                (*self.prepared.cross_input.top_bindings, *self.prepared.cross_input.bottom_bindings),
-            )
-            if self.placement_competition.common_h_authority.membership_coverage != coverage:
-                raise ValueError("common H authority changed the registered interpretation coverage")
+        frame_batch = self.photo_frame_cross
+        frame_attempt = self.photo_frame_output_attempt
+        if frame_batch is not None:
+            validate_photo_frame_collection_parent(self.prepared,frame_batch)
+            if self.work.peak_temporary_bytes < frame_batch.work.started_peak_temporary_byte_bound:
+                raise ValueError('Frame Cross work dropped its started memory peak')
+            if frame_attempt is not None:
+                if (not frame_batch.complete or not isinstance(frame_attempt,PhotoFrameOutputAttempt)
+                        or frame_attempt.plan.member_count!=sum(len(members) for members in frame_batch.frozen_member_fits)
+                        or frame_attempt.plan.frame_count!=self.prepared.output_slot_count
+                        or frame_attempt.plan.prior_peak_temporary_bytes!=frame_batch.work.peak_temporary_byte_bound
+                        or frame_attempt.plan.maximum_temporary_bytes!=frame_batch.budget.maximum_temporary_bytes
+                        or self.work.common_h_composition_count!=frame_attempt.composition_attempt_count
+                        or frame_attempt.common_output!=common
+                        or frame_attempt.authority!=self.placement_competition.common_h_authority):
+                    raise ValueError('Frame output attempt lost its complete source budget or actual common output')
+                if common is not None and (common.photo_frame_cross!=frame_batch
+                        or common.lane_id!=self.lane_id
+                        or any(placement.sequence_fit!=self.prepared.phase_competition.best for placement in common.placements)):
+                    raise ValueError('Frame common output changed its original resolved phase or collection')
+                output_peak=(frame_attempt.plan.peak_temporary_byte_bound if frame_attempt.height_measurement_started
+                             or frame_attempt.common_output is not None else 0)
+                if self.work.peak_temporary_bytes<max(frame_batch.work.started_peak_temporary_byte_bound,output_peak):
+                    raise ValueError('Frame output work dropped a started metadata or output memory peak')
+            elif frame_batch.complete or common is not None or self.work.common_h_composition_count:
+                raise ValueError('Frame Cross collection has no matching complete output attempt')
+        elif frame_attempt is not None:
+            raise ValueError('Frame output attempt lost its original Cross collection')
+        else:
+            if self.work.common_h_composition_count:
+                attempted = common_h_fit_members(self.prepared.cross_competition, self.prepared.cross_registration_work)
+                if (attempted is None or len(attempted[0]) != self.work.common_h_composition_count
+                        or self.prepared.phase_competition.status != PhaseFitStatus.RESOLVED):
+                    raise ValueError("common H composition work lost its complete retained fit set")
+            if common is not None:
+                expected = common_h_fit_members(self.prepared.cross_competition, self.prepared.cross_registration_work)
+                if (not isinstance(common, CommonHOutput) or common.lane_id != self.lane_id or expected is None
+                        or tuple(p.cross_fit for p in common.placements) != expected[0]
+                        or common.group_member_indices != expected[1]
+                        or self.work.common_h_composition_count != len(common.placements)
+                        or any(p.sequence_fit != self.prepared.phase_competition.best for p in common.placements)):
+                    raise ValueError("common H output lost a retained interpretation or changed W ownership")
+                coverage = membership_projection_coverage(
+                    self.prepared.cross_registration_work.membership,
+                    self.prepared.raw_cross_observations,
+                    (*self.prepared.cross_input.top_bindings, *self.prepared.cross_input.bottom_bindings),
+                )
+                if self.placement_competition.common_h_authority.membership_coverage != coverage:
+                    raise ValueError("common H authority changed the registered interpretation coverage")
         if self.selected_placement is not None and any(
             item.broad_material_association is not None
             and item.broad_material_association.state == BroadAssociationState.BOUND_EXCEEDED
@@ -1478,6 +1513,10 @@ class PhotoGeometryDetectionResult:
             )
             if actual_counts != expected_counts:
                 raise ValueError("output identities disagree with lane slot counts")
+            if any(lane.photo_frame_output_attempt is not None
+                   and lane.photo_frame_output_attempt.plan.source_frame_count!=self.resolved_output_slots.output_slot_count
+                   for lane in self.lane_reconstructions):
+                raise ValueError('Frame output metrology changed the original complete source count')
         elif self.output_slot_identities:
             raise ValueError("unresolved output slots cannot have identities")
         if self.source_placement_selection.lane_ids != lane_ids:

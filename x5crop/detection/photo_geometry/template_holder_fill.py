@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 from ...domain import Box, FiniteInterval
@@ -132,6 +132,14 @@ def photo_group_outer_from_selected_placement(
     if isinstance(placement, CommonHOutput):
         if placement.failure is not None or not placement.output_footprints:
             raise ValueError("photo-group outer requires a complete common H output")
+        if placement.photo_frame_cross is not None:
+            if placement.outer_placement is None:
+                raise ValueError('Frame common output lacks its unchanged long-axis outer assessment')
+            # Scoped Cross evidence does not establish a new terminal or count.
+            # Preserve the prior long-axis assessment and its original W
+            # uncertainty; only its selected-output identity changes.
+            original=photo_group_outer_from_selected_placement(placement.outer_placement)
+            return replace(original,placement_id=placement.placement_id)
         native_outers = tuple(
             photo_group_outer_from_selected_placement(member)
             for member in placement.placements

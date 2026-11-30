@@ -32,6 +32,7 @@ from .template_model import (
     SequenceRoleLineEvidence,
     TemplateSpec,
 )
+from .template_photo_frame_measurement import PhotoFrameMeasurementScope
 from .template_phase_model import (
     GlobalLatticeAuthority,
     PhaseFailureKind,
@@ -156,9 +157,26 @@ class FormatPlacement:
         EnclosingSupportApertureAuthority
     )
     frames: tuple[TemplateFrame, ...]
+    photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
 
     def __post_init__(self) -> None:
         template = self.sequence_fit.template
+        scope = self.photo_frame_measurement_scope
+        fit_scope_id = self.cross_fit.measurement_scope_id
+        if scope is None:
+            if fit_scope_id is not None:
+                raise ValueError("scoped CrossFit requires a matching placement measurement scope")
+        elif (
+            not isinstance(scope, PhotoFrameMeasurementScope)
+            or fit_scope_id != scope.scope_id
+            or not scope.domain.matches_sequence(self.sequence_fit)
+            or scope.domain.direction != self.sequence_fit.template.direction
+            or scope.domain.width_axis != self.width_axis
+            or len(scope.domain.role_observation_ids) != 2 * self.output_slot_count
+            or scope.domain.frame_ordinal < 1
+            or scope.domain.frame_ordinal > self.output_slot_count
+        ):
+            raise ValueError("placement CrossFit and Frame measurement scope disagree")
         if (
             not self.placement_id
             or not self.lane_id
@@ -717,6 +735,7 @@ def compose_format_placement(
     height_authority_px: FiniteInterval,
     template: TemplateSpec | None = None,
     placement_id: str | None = None,
+    photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None,
 ) -> FormatPlacement:
     """Compose fixed-size frames once from one sequence/cross fit pair."""
     if not lane_id or not isinstance(frame_spec, FramePhysicalSpec):
@@ -736,6 +755,19 @@ def compose_format_placement(
         raise ValueError("source scan and requested frame specifications disagree")
     if cross_fit.template_id != template.template_id:
         raise ValueError("cross fit and template identities disagree")
+    if photo_frame_measurement_scope is None:
+        if cross_fit.measurement_scope_id is not None:
+            raise ValueError("scoped CrossFit requires a placement measurement scope")
+    elif (
+        not isinstance(photo_frame_measurement_scope, PhotoFrameMeasurementScope)
+        or cross_fit.measurement_scope_id != photo_frame_measurement_scope.scope_id
+        or not photo_frame_measurement_scope.domain.matches_sequence(sequence_fit)
+        or photo_frame_measurement_scope.domain.direction != sequence_fit.template.direction
+        or photo_frame_measurement_scope.domain.width_axis != width_axis
+        or len(photo_frame_measurement_scope.domain.role_observation_ids) != 2 * template.count
+        or not 1 <= photo_frame_measurement_scope.domain.frame_ordinal <= template.count
+    ):
+        raise ValueError("placement CrossFit and Frame measurement scope disagree")
     if (
         width_axis == height_axis
         or not isinstance(width_axis, BoundaryAxis)
@@ -884,6 +916,7 @@ def compose_format_placement(
         sequence_fit=sequence_fit,
         global_lattice_authority=global_lattice_authority,
         cross_fit=cross_fit,
+        photo_frame_measurement_scope=photo_frame_measurement_scope,
         width_axis=width_axis,
         height_axis=height_axis,
         width_authority_px=width_authority_px,

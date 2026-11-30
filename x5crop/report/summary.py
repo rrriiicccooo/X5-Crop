@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from typing import Any
 
 from ..detection.photo_geometry.template_alignment_diagnostic import (
     template_alignment_diagnostic,
 )
 from .read_models import _report_write_view, typed_read_model
+
+
+def photo_frame_output_work(attempt: object) -> dict[str, Any] | None:
+    """Keep bounded attempt work once; common output and authority own the proof."""
+    if attempt is None:
+        return None
+    return {field.name: getattr(attempt, field.name) for field in fields(attempt)
+            if field.name not in {"common_output", "authority"}}
 
 
 def template_alignment_path(phase: object, alignment: object) -> str | None:
@@ -277,6 +286,10 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 ),
                 "common_h_output": lane.common_h_output,
                 "common_h_authority": lane.placement_competition.common_h_authority,
+                "photo_frame_cross_attempt": (
+                    lane.photo_frame_cross if lane.common_h_output is None else None
+                ),
+                "photo_frame_output_work": photo_frame_output_work(lane.photo_frame_output_attempt),
                 "selected_placement_id": (
                     None
                     if lane.selected_placement is None

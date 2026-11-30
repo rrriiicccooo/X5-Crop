@@ -54,6 +54,18 @@ from tools.tests.output_fixture_support import (
 )
 
 
+class _FrameStateProjectionDouble:
+    """Minimal typed projection surface for low-level risk math tests."""
+
+    def __init__(self, states):
+        self._states = states
+
+    def states_for_frame(self, ordinal):
+        if ordinal != 1:
+            raise ValueError("projection does not contain requested Frame ordinal")
+        return self._states
+
+
 class FixedOutputCenterContractTest(unittest.TestCase):
     def setUp(self):
         self.size = SourceFixedOutputSize("source:test", 100.0, 60.0)
@@ -692,9 +704,9 @@ class TemplateOutputSupportContractTest(unittest.TestCase):
                 ),
             )
             risk = _enclosing_support_aperture_risk(
-                context, frame, SimpleNamespace(frame_states=(vertices,)), requested=requested)
+                context, frame, _FrameStateProjectionDouble(vertices), requested=requested)
             mixed_risk = _enclosing_support_aperture_risk(
-                context, frame, SimpleNamespace(frame_states=(mixed,)), requested=requested)
+                context, frame, _FrameStateProjectionDouble(mixed), requested=requested)
             assert risk is not None and mixed_risk is not None
             self.assertLessEqual(mixed_risk.top_expansion_px, risk.top_expansion_px + 1e-8)
             self.assertLessEqual(mixed_risk.bottom_expansion_px, risk.bottom_expansion_px + 1e-8)

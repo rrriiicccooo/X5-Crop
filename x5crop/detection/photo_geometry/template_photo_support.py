@@ -137,6 +137,37 @@ def full_line_projection(
     return FiniteInterval(min(values), max(values))
 
 
+def native_sequence_projection(
+    position_px: FiniteInterval,
+    direction_degrees: FiniteInterval,
+    reference_trace_px: float,
+    physical_line_region: PhysicalLineRegion | None,
+    trace_domain: FiniteInterval,
+) -> FiniteInterval:
+    """Protect native marginal and joint states on an independently fixed span."""
+    box = full_line_projection(position_px, direction_degrees, reference_trace_px, trace_domain)
+    native = (() if physical_line_region is None else tuple(physical_line_region.project(trace)
+        for trace in (trace_domain.minimum, trace_domain.maximum)))
+    return FiniteInterval(min((box.minimum, *(point.minimum for point in native))),
+        max((box.maximum, *(point.maximum for point in native))))
+
+
+def full_native_sequence_projection(
+    position_px: FiniteInterval,
+    direction_degrees: FiniteInterval,
+    reference_trace_px: float,
+    physical_line_region: PhysicalLineRegion | None,
+    source_extent: WorkspaceExtent,
+    width_axis: BoundaryAxis,
+) -> FiniteInterval:
+    """Protect both native marginal and joint states over the whole source."""
+    if not isinstance(source_extent, WorkspaceExtent) or not isinstance(width_axis, BoundaryAxis):
+        raise ValueError('native photo projection requires the complete source domain')
+    cross_length = source_extent.height if width_axis == BoundaryAxis.X else source_extent.width
+    trace_domain = FiniteInterval(0.0, float(cross_length-1))
+    return native_sequence_projection(position_px,direction_degrees,reference_trace_px,physical_line_region,trace_domain)
+
+
 @dataclass(frozen=True)
 class PhotoSupportNativeBoundary:
     """A snapshot of one original native edge and its independent role fact."""
@@ -220,22 +251,10 @@ class NativePhotoSupportDomain:
 
     @cached_property
     def projected_boundaries_px(self) -> tuple[FiniteInterval, FiniteInterval]:
-        extent = self.source_extent
-        cross_length = extent.height if self.width_axis == BoundaryAxis.X else extent.width
-        trace_domain = FiniteInterval(0.0, float(cross_length-1))
         left, right = (self.start, self.end) if self.direction > 0 else (self.end, self.start)
-        projections = []
-        for edge in (left, right):
-            box = full_line_projection(edge.full_position_interval_px, edge.full_direction_interval_degrees,
-                edge.reference_trace_px, trace_domain)
-            native = tuple(edge.physical_line_region.project(trace)
-                for trace in (trace_domain.minimum, trace_domain.maximum))
-            # Preserve the complete original joint family as well as the
-            # full statistical/localization box. Neither may narrow the
-            # other just because its marginal direction happens to differ.
-            projections.append(FiniteInterval(min(box.minimum, *(p.minimum for p in native)),
-                max(box.maximum, *(p.maximum for p in native))))
-        return tuple(projections)
+        return tuple(full_native_sequence_projection(edge.full_position_interval_px,
+            edge.full_direction_interval_degrees, edge.reference_trace_px, edge.physical_line_region,
+            self.source_extent, self.width_axis) for edge in (left, right))
 
     @cached_property
     def common_interior_px(self) -> FiniteInterval | None:

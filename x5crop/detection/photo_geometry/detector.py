@@ -27,6 +27,8 @@ from .template_common_output import (
     CommonHOutput, assess_common_h_output_authority, common_h_fit_members,
     materialize_common_h_output,
 )
+from .template_photo_frame_collection import PhotoFrameCrossCollection, build_photo_frame_cross_collection
+from .template_photo_frame_output import PhotoFrameOutputAttempt, build_photo_frame_common_output
 from .template_registration import membership_projection_coverage
 from .template_direct_role_authority import assess_direct_role_binding_authority
 from .template_acceptability_features import build_placement_acceptability_features
@@ -315,6 +317,8 @@ class _ProvisionalLanePlacement:
     alternatives: tuple[TemplatePlacementProposal, ...]
     proposal_output_evaluation_count: int
     common_h_composition_count: int
+    photo_frame_cross: PhotoFrameCrossCollection | None = None
+    photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
 
 
 def _empty_result(
@@ -440,6 +444,8 @@ def reconstruct_photo_geometry(
             proposal_output_evaluations += evaluations
         common_h_output = None
         common_h_authority = None
+        photo_frame_cross = None
+        photo_frame_output_attempt = None
         members = (
             common_h_fit_members(lane.cross_competition, lane.cross_registration_work)
             if best is not None and lane.phase_competition.status == PhaseFitStatus.RESOLVED
@@ -466,6 +472,29 @@ def reconstruct_photo_geometry(
                     ),
                     cross_input=lane.cross_input,
                 )
+        if (members is None and lane.phase_competition.status==PhaseFitStatus.RESOLVED
+                and lane.cross_competition.status==CrossFitStatus.UNRESOLVED
+                and lane.phase_input.source_domain is not None):
+            photo_frame_cross=build_photo_frame_cross_collection(
+                phase=lane.phase_competition,source_width_authority=lane.source_frame_width_authority,
+                sequence_edges=lane.sequence_edges,measurement_sets=lane.measurement_sets,
+                source_extent=lane.phase_input.source_domain.source_extent,width_axis=lane.width_axis,
+                original_cross_input=lane.cross_input,original_cross=lane.cross_competition,
+                original_registration_work=lane.cross_registration_work,
+                coarse_bindings=tuple(binding for binding in (*lane.top_cross_bindings,*lane.bottom_cross_bindings)
+                                      if binding.coarse_side_fact is not None),
+                maximum_temporary_bytes=lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+                prior_peak_temporary_bytes=max(lane.measurement_work.peak_temporary_bytes,
+                    lane.phase_competition.receipt.peak_temporary_bytes,
+                    lane.cross_registration_work.membership_cache_peak_temporary_bytes,
+                    lane.cross_registration_work.photo_domain_support_peak_temporary_bytes))
+            if photo_frame_cross is not None and photo_frame_cross.complete:
+                photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
+                    phase=lane.phase_competition,source_geometry=geometry,lane=lane.lane,layout=layout,
+                    width_authority_px=lane.width_authority_px,height_authority_px=lane.height_authority_px,
+                    outer_placement=best,source_output_count=resolved.output_slot_count)
+                common_h_output=photo_frame_output_attempt.common_output
+                common_h_authority=photo_frame_output_attempt.authority
         target = common_h_output or best
         target_outputs = (
             common_h_output.output_footprints if common_h_output is not None
@@ -517,7 +546,9 @@ def reconstruct_photo_geometry(
             _ProvisionalLanePlacement(
                 content_assessment, competition, proposal, tuple(alternatives),
                 proposal_output_evaluations,
-                0 if members is None else len(members[0]),
+                (photo_frame_output_attempt.composition_attempt_count if photo_frame_output_attempt is not None
+                 else 0 if members is None else len(members[0])),
+                photo_frame_cross,photo_frame_output_attempt,
             )
         )
 
@@ -557,10 +588,13 @@ def reconstruct_photo_geometry(
         ),
     )
 
+    output_geometry=shared_geometry
+    if len(provisional)==1 and provisional[0].competition.selected_output is not None:
+        output_geometry=provisional[0].competition.selected_output.source_scan_geometry
     source_selection = select_template_source(
         tuple(item.competition for item in provisional),
         lane_ids=lane_ids,
-        shared_scan_geometry=shared_geometry,
+        shared_scan_geometry=output_geometry,
     )
     if source_selection.state != EvidenceState.SUPPORTED:
         failure = source_selection.failure
@@ -672,10 +706,16 @@ def reconstruct_photo_geometry(
                         phase_receipt.peak_temporary_bytes,
                         lane.cross_registration_work.membership_cache_peak_temporary_bytes,
                         lane.cross_registration_work.photo_domain_support_peak_temporary_bytes,
+                        0 if values.photo_frame_cross is None else values.photo_frame_cross.work.started_peak_temporary_byte_bound,
+                        0 if values.photo_frame_output_attempt is None or not (
+                            values.photo_frame_output_attempt.height_measurement_started
+                            or values.photo_frame_output_attempt.common_output is not None)
+                            else values.photo_frame_output_attempt.plan.peak_temporary_byte_bound,
                     ),
                     bound_exceeded=bound_exceeded,
                     common_h_composition_count=values.common_h_composition_count,
                 ),
+                photo_frame_cross=values.photo_frame_cross,photo_frame_output_attempt=values.photo_frame_output_attempt,
             )
         )
     reconstructed = tuple(reconstructions)

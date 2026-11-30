@@ -1,0 +1,211 @@
+"""Frame-scoped native photo domains, separate from global Cross permission.
+
+A native side can locate its opposite only through this interpretation's
+independently measured source W. Retained weak native coordinates can only
+shrink the common interior. No fitted template coordinate enters the domain.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import cached_property
+
+from ...domain import EvidenceState, FiniteInterval, ObservationId, WorkspaceExtent
+from .model import BoundaryAxis
+from .observation_types import BoundaryEdgeObservation
+from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX
+from .template_direct_role_authority import DirectRoleAuthorityFact
+from .template_frame_width import SourceFrameWidthAuthority
+from .template_model import OverlapRelation, SequenceBindingUse, SourceFrameWidthAuthorityBasis
+from .template_photo_support import full_native_sequence_projection
+
+
+@dataclass(frozen=True)
+class PhotoFrameNativeInput:
+    """An unchanged role binding's native edge and original authority fact."""
+
+    role_index: int
+    evidence_group_id: ObservationId
+    observation: BoundaryEdgeObservation
+    fact: DirectRoleAuthorityFact | None
+
+    def __post_init__(self):
+        if (type(self.role_index) is not int or self.role_index < 0
+                or not isinstance(self.evidence_group_id, ObservationId)
+                or not isinstance(self.observation, BoundaryEdgeObservation)
+                or self.observation.full_direction_interval_degrees is None
+                or self.fact is not None and (
+                    not isinstance(self.fact, DirectRoleAuthorityFact)
+                    or self.fact.role_index != self.role_index
+                    or self.fact.observation_id != self.observation.observation_id
+                    or self.fact.has_topology_independent_coordinate_authority
+                       and self.fact.evidence_group_id != self.evidence_group_id)):
+            raise ValueError('photo Frame input changed its native binding or role fact')
+
+    @property
+    def coordinate_authorized(self):
+        return (self.fact is not None and self.fact.has_topology_independent_coordinate_authority
+            and self.observation.physical_line_region is not None)
+
+    def project_whole_source(self, source_extent, width_axis):
+        edge = self.observation
+        region = (edge.physical_line_region if edge.sequence_connection_constraint is None
+            else edge.sequence_connection_constraint.physical_line_region)
+        return full_native_sequence_projection(edge.effective_full_position_interval_px,
+            edge.full_direction_interval_degrees, edge.reference_trace_px, region, source_extent, width_axis)
+
+
+@dataclass(frozen=True)
+class PhotoFrameDomain:
+    """All-states photo interior owned by one exact Frame interpretation."""
+
+    source_extent: WorkspaceExtent
+    width_axis: BoundaryAxis
+    direction: int
+    role_observation_ids: tuple[ObservationId | None, ...]
+    phase_anchor_observation_ids: tuple[ObservationId | None, ...]
+    integer_slot_offset: int
+    frame_ordinal: int
+    start: PhotoFrameNativeInput | None
+    end: PhotoFrameNativeInput | None
+    source_width_authority: SourceFrameWidthAuthority | None = None
+
+    @cached_property
+    def _hash_value(self):
+        return hash((self.source_extent, self.width_axis, self.direction, self.role_observation_ids,
+            self.phase_anchor_observation_ids, self.integer_slot_offset, self.frame_ordinal,
+            self.start, self.end, self.source_width_authority))
+
+    def __hash__(self):
+        return self._hash_value
+
+    def __post_init__(self):
+        roles = self.role_observation_ids
+        if (not isinstance(self.source_extent, WorkspaceExtent)
+                or not isinstance(self.width_axis, BoundaryAxis)
+                or type(self.direction) is not int or self.direction not in (-1, 1)
+                or not roles or len(roles) % 2
+                or any(value is not None and not isinstance(value, ObservationId)
+                       for value in (*roles, *self.phase_anchor_observation_ids))
+                or len(self.phase_anchor_observation_ids) != len(roles)
+                or type(self.integer_slot_offset) is not int
+                or type(self.frame_ordinal) is not int
+                or not 1 <= self.frame_ordinal <= len(roles)//2):
+            raise ValueError('photo Frame domain lost its complete interpretation')
+        first = 2*(self.frame_ordinal-1)
+        for index, boundary in ((first, self.start), (first+1, self.end)):
+            if (boundary is None) != (roles[index] is None) or boundary is not None and (
+                    not isinstance(boundary, PhotoFrameNativeInput)
+                    or boundary.role_index != index
+                    or boundary.observation.observation_id != roles[index]):
+                raise ValueError('photo Frame domain borrowed another native role')
+        known = tuple(boundary for boundary in (self.start, self.end)
+            if boundary is not None and boundary.coordinate_authorized)
+        if not known:
+            raise ValueError('photo Frame domain needs an independent actual native side')
+        if len(known) == 2:
+            if (self.source_width_authority is not None
+                    or known[0].evidence_group_id == known[1].evidence_group_id
+                    or known[0].observation.observation_id == known[1].observation.observation_id):
+                raise ValueError('complete native photo Frame cannot borrow or duplicate W evidence')
+        else:
+            width = self.source_width_authority
+            if (not isinstance(width, SourceFrameWidthAuthority)
+                    or width.state != EvidenceState.SUPPORTED
+                    or width.basis != SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
+                    or width.placement_integer_slot_offset != self.integer_slot_offset
+                    or width.placement_phase_anchor_observation_ids != self.phase_anchor_observation_ids
+                    or len(width.supporting_role_observation_ids) != len(roles)
+                    or any(identity is not None and identity != roles[index]
+                           for index, identity in enumerate(width.supporting_role_observation_ids))):
+                raise ValueError('inferred photo Frame side lacks its own independent measured source W')
+
+    @cached_property
+    def projected_boundaries_px(self):
+        start_known = self.start is not None and self.start.coordinate_authorized
+        end_known = self.end is not None and self.end.coordinate_authorized
+        start = None if not start_known else self.start.project_whole_source(self.source_extent, self.width_axis)
+        end = None if not end_known else self.end.project_whole_source(self.source_extent, self.width_axis)
+        if not (start_known and end_known):
+            width = self.source_width_authority.width_px
+            def shifted(interval, sign):
+                return (FiniteInterval(interval.minimum+width.minimum, interval.maximum+width.maximum)
+                    if sign > 0 else
+                    FiniteInterval(interval.minimum-width.maximum, interval.maximum-width.minimum))
+            if start_known:
+                end = shifted(start, self.direction)
+                retained = self.end
+            else:
+                start = shifted(end, -self.direction)
+                retained = self.start
+            if retained is not None:
+                # A weak recorded boundary is never positive coordinate
+                # authority. Its entire retained family still protects the
+                # inferred side, so it can only remove interior samples.
+                original = retained.project_whole_source(self.source_extent, self.width_axis)
+                inferred = end if start_known else start
+                protected = FiniteInterval(min(inferred.minimum, original.minimum),
+                    max(inferred.maximum, original.maximum))
+                if start_known:
+                    end = protected
+                else:
+                    start = protected
+        return (start, end) if self.direction > 0 else (end, start)
+
+    @cached_property
+    def common_interior_px(self):
+        left, right = self.projected_boundaries_px
+        low = left.maximum+LINE_REGION_ARITHMETIC_EPSILON_PX
+        high = right.minimum-LINE_REGION_ARITHMETIC_EPSILON_PX
+        return None if high < low else FiniteInterval(low, high)
+
+    def matches_sequence(self, fit):
+        return (fit.template.direction == self.direction
+            and fit.phase_lattice_fit.integer_slot_offset == self.integer_slot_offset
+            and tuple(None if binding is None else binding.observation_id
+                      for binding in fit.role_bindings) == self.role_observation_ids
+            and tuple(binding.observation_id if binding is not None
+                      and binding.use == SequenceBindingUse.PHASE_ANCHOR else None
+                      for binding in fit.role_bindings) == self.phase_anchor_observation_ids)
+
+
+def native_photo_frame_domains(fit, direct, sequence_edges, *, source_extent, width_axis,
+                               source_width_authority=None):
+    """Build every requested domain before any Frame-scoped support is used."""
+    if fit is None or direct is None or any(isinstance(relation, OverlapRelation)
+                                           for relation in fit.adjacency_relations):
+        return ()
+    edges = {edge.observation_id: edge for edge in sequence_edges}
+    if len(edges) != len(sequence_edges):
+        raise ValueError('photo Frame domains require unique original native identities')
+    facts = {fact.role_index: fact for fact in direct.facts}
+    roles = tuple(None if binding is None else binding.observation_id for binding in fit.role_bindings)
+    anchors = tuple(binding.observation_id if binding is not None
+        and binding.use == SequenceBindingUse.PHASE_ANCHOR else None for binding in fit.role_bindings)
+    domains = []
+    for ordinal in range(1, fit.template.count+1):
+        boundaries = []
+        for index in (2*(ordinal-1), 2*(ordinal-1)+1):
+            binding = fit.role_bindings[index]
+            if binding is None:
+                boundaries.append(None)
+                continue
+            edge = edges.get(binding.observation_id)
+            if edge is None or edge.full_direction_interval_degrees is None:
+                return ()
+            boundaries.append(PhotoFrameNativeInput(index, binding.evidence_group_id, edge, facts.get(index)))
+        known_count = sum(boundary is not None and boundary.coordinate_authorized for boundary in boundaries)
+        if not known_count or known_count == 1 and (source_width_authority is None
+                or source_width_authority.state != EvidenceState.SUPPORTED
+                or source_width_authority.basis != SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
+                or not source_width_authority.matches_placement(fit)):
+            return ()
+        domains.append(PhotoFrameDomain(source_extent, width_axis, fit.template.direction, roles, anchors,
+            fit.phase_lattice_fit.integer_slot_offset, ordinal, *boundaries,
+            source_width_authority if known_count == 1 else None))
+    ordered = domains if fit.template.direction > 0 else tuple(reversed(domains))
+    interiors = tuple(domain.common_interior_px for domain in ordered)
+    if all(interior is not None for interior in interiors) and any(
+            left.maximum >= right.minimum for left, right in zip(interiors, interiors[1:])):
+        return ()
+    return tuple(domains)

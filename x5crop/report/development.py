@@ -20,7 +20,7 @@ from ..detection.photo_geometry.template_separator_support import (
 from ..detection.photo_geometry.template_stability import (
     leave_one_anchor_out_phase_stability,
 )
-from .summary import template_alignment_path
+from .summary import photo_frame_output_work, template_alignment_path
 
 
 def _measurement_set_read_model(measurement_set: object) -> dict[str, object]:
@@ -266,6 +266,12 @@ def development_report_facts(
                 ),
                 "common_h_output": typed_read_model(lane.common_h_output),
                 "common_h_authority": typed_read_model(lane.placement_competition.common_h_authority),
+                "photo_frame_cross_attempt": typed_read_model(
+                    lane.photo_frame_cross if lane.common_h_output is None else None
+                ),
+                "photo_frame_output_work": typed_read_model(
+                    photo_frame_output_work(lane.photo_frame_output_attempt)
+                ),
                 "winner_basis": {
                     "state": lane.placement_competition.state.value,
                     "phase": (
