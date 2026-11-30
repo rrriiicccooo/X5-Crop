@@ -145,6 +145,9 @@ A TIFF edge does not invalidate fully measured connections inside the image. Mis
 side of a signal group still require manual review.
 Connection checks reserve resources for complete measurements while retaining original peaks, full signal groups,
 and uncertainty. Missing evidence or an insufficient whole-batch measurement budget still requires manual review.
+When an original peak already fails a necessary connection condition, the program records the evidence gap and
+avoids that dense measurement, leaving resources for later required checks. Passing this precheck still requires
+verification of the complete connection between original points.
 When complete peak refinement cannot fit, the program may use a conservative proof based on complete signal ranges,
 including observation of their weaker gradient tails. Every compatible branch and its full uncertainty contribute to
 positioning and output protection. Missing tails, disconnected original points, or no common straight line still require review.

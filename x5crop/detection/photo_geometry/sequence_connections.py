@@ -182,6 +182,15 @@ def sequence_connection_requests(parents, measurements, *, source_extent):
                     if (other is None or other.group_id not in groups or not same_transition_peak(
                             ref,groups[ref.group_id],other,groups[other.group_id])):
                         failure = failure or "raw_peak_competition"
+            # These are the original selected sample's responses, copied
+            # from the same complete baseline used by the dense mask. An
+            # anchor outside signed AND cannot join a nonzero component.
+            # Keep the full parent/raw ledger; this only avoids an already
+            # impossible additional proof, never refutes a photo boundary.
+            if any(p.gradient_z < SPEC.gradient_z_minimum
+                    or max(p.tone_z,p.texture_z) < SPEC.tone_or_texture_z_minimum
+                    for p in original):
+                failure = failure or "original_signal_unavailable"
         result.append(SequenceConnectionRequest(parent.observation_id,query_id,interval,parent.polarity,failure))
     return tuple(result)
 
