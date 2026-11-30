@@ -44,7 +44,7 @@ def _read(read_proof: ReadProof, value: Any, model: type, path: str) -> Any:
     try:
         return read_proof(value, model)
     except (TypeError, ValueError, KeyError, AttributeError, IndexError) as error:
-        raise _error(f"{path} is not a valid {model.__name__}") from error
+        raise _error(f"{path} is not a valid {model.__name__}: {error}") from error
 
 
 def _validate_typed_photo_proof(

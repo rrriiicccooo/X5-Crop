@@ -25,6 +25,7 @@ from x5crop.detection.photo_geometry.measurement_model import (
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionConstraint
+from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence, CrossRoleBinding
 from x5crop.detection.photo_geometry.template_direct_role_authority import (
     DirectRoleAuthorityBasis,
     DirectRoleAuthorityFact,
@@ -39,6 +40,11 @@ from x5crop.detection.photo_geometry.template_photo_support import (
     full_line_projection,
     native_photo_support_domains,
     photo_domain_support_for_observation,
+)
+from x5crop.detection.photo_geometry.template_registration import (
+    RegisteredCrossEvidence,
+    apply_native_photo_domain_support,
+    photo_domain_support_work_plan,
 )
 
 
@@ -331,7 +337,204 @@ def _support_candidate(observation, measurement, domains):
     )
 
 
+def _registered_photo_base(observation, *, role_authorized=False):
+    binding = CrossRoleBinding(
+        role=observation.role,
+        run_id="photo:registered-run",
+        observation_id=observation.observation_id,
+        coordinate_interval_px=observation.offset_interval_px,
+        trace_coordinates_px=observation.trace_coordinates_px,
+        support_fraction=1.0,
+        continuous_support_fraction=observation.continuous_support_fraction,
+        fit_residual_px=observation.fit_residual_px,
+        fit_interval_px=observation.offset_interval_px,
+        full_interval_px=observation.offset_interval_px,
+        canonical_direction_degrees=0.0,
+        fit_direction_interval_degrees=observation.fit_angle_interval_degrees,
+        full_direction_interval_degrees=observation.angle_interval_degrees,
+        evidence=CrossEvidence.DIRECT,
+        independent_support_region_count=observation.independent_support_region_count,
+        source_spanning_continuous=observation.source_spanning_continuous,
+        role_authorized=role_authorized,
+        trace_position_intervals_px=observation.trace_position_intervals_px,
+        physical_line_region=observation.physical_line_region,
+    )
+    return RegisteredCrossEvidence(
+        top_bindings=(binding,) if observation.role == BoundaryRole.TOP else (),
+        bottom_bindings=(binding,) if observation.role == BoundaryRole.BOTTOM else (),
+        observations=(observation,),
+        fit_attempt_count=1,
+    )
+
+
+def _apply_photo_support(
+    base,
+    fit,
+    direct,
+    sequence_edges,
+    top_measurement,
+    bottom_measurement,
+    source_extent,
+    *,
+    maximum_assessments=64,
+    maximum_temporary_bytes=1_000_000,
+    maximum_work_units=None,
+):
+    return apply_native_photo_domain_support(
+        base,
+        fit=fit,
+        direct=direct,
+        sequence_edges=sequence_edges,
+        top_measurement=top_measurement,
+        bottom_measurement=bottom_measurement,
+        source_extent=source_extent,
+        width_axis=BoundaryAxis.X,
+        maximum_assessments=maximum_assessments,
+        maximum_temporary_bytes=maximum_temporary_bytes,
+        maximum_work_units=maximum_work_units,
+    )
+
+
+def _photo_application_fixture(*, missing_fact=None):
+    fit, direct, edges, _domains, extent = _domain_fixture(missing_fact=missing_fact)
+    traces = (30, 40, 50, 60, 70, 110, 120, 130, 140, 150)
+    observation, top_measurement = _measurement(traces, source_extent=extent)
+    _bottom_observation, bottom_measurement = _measurement(
+        traces,
+        source_extent=extent,
+        role=BoundaryRole.BOTTOM,
+    )
+    return (
+        _registered_photo_base(observation),
+        fit,
+        direct,
+        edges,
+        top_measurement,
+        bottom_measurement,
+        extent,
+    )
+
+
 class PhotoDomainSupportContractTest(TestCase):
+    def test_apply_zero_work_preflight_reuses_original_registration(self):
+        base, fit, direct, edges, top, bottom, extent = _photo_application_fixture()
+        result = _apply_photo_support(
+            base,
+            fit,
+            direct,
+            edges,
+            top,
+            bottom,
+            extent,
+            maximum_work_units=0,
+        )
+        self.assertIs(result, base)
+        self.assertIsNone(result.photo_domain_support_work)
+        self.assertIs(result.observations, base.observations)
+        self.assertIs(result.top_bindings, base.top_bindings)
+
+    def test_apply_complete_batch_bounds_keep_all_work_without_any_proof(self):
+        base, fit, direct, edges, top, bottom, extent = _photo_application_fixture()
+        planning = (
+            4 * len(edges)
+            + 2 * len(base.observations)
+            + len(top.query.trace_positions_px)
+            + len(bottom.query.trace_positions_px)
+        )
+        planned = photo_domain_support_work_plan(
+            base,
+            fit=fit,
+            sequence_edges=edges,
+            top_measurement=top,
+            bottom_measurement=bottom,
+            maximum_assessments=64,
+            maximum_temporary_bytes=1_000_000,
+        )
+        self.assertIsNotNone(planned)
+        assert planned is not None
+        self.assertGreater(planned.work_unit_bound, planning)
+        limits = (
+            ("pair", {"maximum_assessments": 0}),
+            ("memory", {"maximum_temporary_bytes": 0}),
+            ("work", {"maximum_work_units": planning}),
+        )
+        for name, kwargs in limits:
+            with self.subTest(name=name):
+                result = _apply_photo_support(
+                    base,
+                    fit,
+                    direct,
+                    edges,
+                    top,
+                    bottom,
+                    extent,
+                    **kwargs,
+                )
+                self.assertIsNot(result, base)
+                self.assertIs(result.observations, base.observations)
+                self.assertIsNotNone(result.photo_domain_support_work)
+                work = result.photo_domain_support_work
+                assert work is not None
+                self.assertTrue(work.bound_exceeded)
+                self.assertFalse(work.native_domains_available)
+                self.assertEqual(work.qualified_observation_count, 0)
+                self.assertTrue(
+                    all(binding.photo_domain_support is None
+                        for binding in (*result.top_bindings, *result.bottom_bindings))
+                )
+
+    def test_missing_native_fact_in_one_frame_cannot_promote_the_other_frame(self):
+        base, fit, direct, edges, top, bottom, extent = _photo_application_fixture(
+            missing_fact=2,
+        )
+        result = _apply_photo_support(
+            base,
+            fit,
+            direct,
+            edges,
+            top,
+            bottom,
+            extent,
+        )
+        self.assertIsNotNone(result.photo_domain_support_work)
+        work = result.photo_domain_support_work
+        assert work is not None
+        self.assertFalse(work.native_domains_available)
+        self.assertEqual(work.qualified_observation_count, 0)
+        self.assertIsNone(result.top_bindings[0].photo_domain_support)
+
+    def test_full_two_photo_application_attaches_proof_without_rewriting_role_or_raw_regions(self):
+        base, fit, direct, edges, top, bottom, extent = _photo_application_fixture()
+        result = _apply_photo_support(
+            base,
+            fit,
+            direct,
+            edges,
+            top,
+            bottom,
+            extent,
+        )
+        binding = result.top_bindings[0]
+        proof = binding.photo_domain_support
+        self.assertIsNotNone(proof)
+        assert proof is not None
+        self.assertTrue(proof.supported)
+        self.assertEqual(len(proof.domains), 2)
+        self.assertIs(result.observations, base.observations)
+        self.assertIs(proof.original_observation, base.observations[0])
+        self.assertFalse(binding.role_authorized)
+        self.assertEqual(binding.independent_support_region_count, 3)
+        self.assertEqual(
+            proof.original_observation.independent_support_region_count,
+            binding.independent_support_region_count,
+        )
+        self.assertEqual(
+            tuple(point.texture.query.trace_coordinate_px for point in proof.points),
+            binding.trace_coordinates_px,
+        )
+        self.assertIsNotNone(result.photo_domain_support_work)
+        self.assertEqual(result.photo_domain_support_work.qualified_observation_count, 1)
+
     def test_geometry_work_bound_is_complete_before_support_is_admitted(self):
         work = PhotoDomainSupportWork(
             observation_count=2,

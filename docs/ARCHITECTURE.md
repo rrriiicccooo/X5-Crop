@@ -3212,6 +3212,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `x5crop/io/`、`export/`、`output/` | TIFF domain、affine sampling、metadata 与原子发布 |
 | `tools/verify`、`tools/regression/` | 唯一验证入口、外部 report validator、方向性黄金验收与 accuracy/diagnostic/performance/platform 分层证据 |
 | `tools/regression/report_sequence_validation.py`、`report_value_validation.py` | 独立 sequence/topology/width 检查与纯值检查；主 report validator 单向调用，全部 leaf 纳入 comparator 来源身份 |
+| `tools/regression/photo_domain_support_validation.py` | 原生照片范围证明的外部角色对账、完整原输入和整批资格重放；纳入 comparator 来源身份 |
 | `tools/regression/cross_retention.py` | 同源现行开发报告之间的 base Cross 原始测量与解释保留审计；不进入 Runtime、Gate 或黄金 verdict |
 | `tools/manual_annotation/` | source-SHA-bound 的本地 proposal、原 TIFF 有界精修、原图坐标人工审核与最内侧可接受裁切基准冻结；不进入 production 或 release |
 

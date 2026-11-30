@@ -30,6 +30,7 @@ from .template_cross_model import (
 )
 from .template_feasible_geometry import project_format_placement
 from .template_model import SequenceFit
+from .model import MINIMUM_INDEPENDENT_SUPPORT_REGIONS
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import (
     output_footprint_from_template_placement,
@@ -260,13 +261,13 @@ def independent_phase_cross_input(
     # Conditional DIRECT bindings remain in the provenance ledger.  The Cross
     # owner decides whether their family dependency leaves the result
     # unresolved; this constructor must not erase that explanation.
-    direct = lambda binding: binding.evidence == CrossEvidence.DIRECT
+    direct = lambda binding: binding.evidence == CrossEvidence.DIRECT and (
+        binding.photo_domain_support is None
+        or binding.independent_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS)
     top_bindings = tuple(replace(item,photo_domain_support=None) for item in original.top_bindings if direct(item))
     bottom_bindings = tuple(
         replace(item,photo_domain_support=None) for item in original.bottom_bindings if direct(item)
     )
-    top_bindings = tuple(item for item in top_bindings if item.has_independent_spatial_support)
-    bottom_bindings = tuple(item for item in bottom_bindings if item.has_independent_spatial_support)
     return replace(
         original,
         fixed_height_px=initial_height,
