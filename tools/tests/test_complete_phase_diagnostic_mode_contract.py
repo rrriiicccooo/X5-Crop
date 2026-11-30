@@ -88,7 +88,7 @@ def _runtime_outcome(
 
 
 def _without_diagnostic_fields(record: dict) -> dict:
-    """Remove only mode markers and complete-proof payloads for comparison."""
+    """Remove mode payloads and their independently checked aggregate peak."""
     normalized = deepcopy(record)
     normalized.pop("detail_level", None)
     normalized.pop("development", None)
@@ -96,6 +96,7 @@ def _without_diagnostic_fields(record: dict) -> dict:
     geometry.pop("complete_phase_validation_requested", None)
     for lane in geometry["lanes"]:
         lane.pop("complete_phase_output", None)
+        lane.pop("peak_temporary_bytes", None)
     return normalized
 
 
@@ -293,7 +294,20 @@ class CompletePhaseDiagnosticModeContractTest(unittest.TestCase):
             validate_current_report_record(normal.result)
             validate_current_report_record(development.result)
 
-            # This exact normalization excludes only mode/diagnostic roots;
+            for ordinary_lane, diagnostic_lane in zip(
+                normal.result["photo_geometry"]["lanes"],
+                development.result["photo_geometry"]["lanes"],
+                strict=True,
+            ):
+                complete = diagnostic_lane["complete_phase_output"]
+                independent = diagnostic_lane["independent_phase_review"]
+                diagnostic_peak = (0 if complete is None else complete["peak_temporary_bytes"])
+                retained = (0 if independent is None else independent["peak_temporary_bytes"])
+                self.assertEqual(diagnostic_lane["peak_temporary_bytes"],
+                    max(ordinary_lane["peak_temporary_bytes"], retained + diagnostic_peak))
+
+            # This normalization excludes mode/diagnostic roots and the
+            # aggregate peak whose additional retained cost is checked above;
             # candidate gate, proposals, decision, output state/report metadata,
             # measurements, and all other report fields must remain equivalent.
             self.assertEqual(

@@ -266,6 +266,8 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                 "coarse_native_association_work": None,
                 "native_continuity_work": None,
                 "sequence_connection_work": None,
+                "source_width_chain_retained_bytes": 0,
+                "source_width_chain_value_visit_bound": 0,
                 "measurement_query_count": len(receipts) + 1,
                 "completed_query_count": sum(item["complete"] for item in receipts) + 1,
                 "pixel_query_count": sum(item["pixel_query_count"] for item in receipts) + exterior.work.pixel_query_count,
