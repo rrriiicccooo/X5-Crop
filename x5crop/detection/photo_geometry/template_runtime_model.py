@@ -30,7 +30,7 @@ from .measurement_model import (
     PhotoBoundaryMeasurementSet,
     SequenceTransitionObservation,
 )
-from .model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole, QueryPurpose
+from .model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole, QueryPurpose, MINIMUM_INDEPENDENT_SUPPORT_REGIONS
 from .registered_measurement import registered_baseline_query_groups
 from .broad_material_association import BroadAssociationState, broad_family_sources_supported
 from .observation_types import (
@@ -746,6 +746,42 @@ class PreparedTemplateLane(RegisteredTemplateLane):
         if (self.cross_registration_work.membership_cache_peak_temporary_bytes
                 > self.measurement_plan.pixel_bounds.max_peak_temporary_bytes):
             raise ValueError("membership cache exceeds the compiled source memory bound")
+        photo_work = self.cross_registration_work.photo_domain_support_work
+        photo_bindings = tuple(binding for binding in (*self.top_cross_bindings,*self.bottom_cross_bindings)
+            if binding.photo_domain_support is not None)
+        if photo_work is not None and (
+                photo_work.maximum_assessments != self.measurement_plan.cross_bounds.max_compatible_pairs
+                or photo_work.maximum_temporary_bytes != self.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                or photo_work.maximum_work_units is not None):
+            raise ValueError('canonical photo-local support changed its compiled work bounds')
+        if photo_bindings:
+            source_domain = self.phase_input.source_domain
+            direct = self.phase_competition.direct_role_binding_authority
+            if (source_domain is None or direct is None
+                    or self.phase_competition.status != PhaseFitStatus.RESOLVED):
+                raise ValueError('photo-local support lacks its resolved independent native mapping')
+            facts = {fact.role_index:fact for fact in direct.facts}
+            native = {edge.observation_id:edge for edge in self.sequence_edges}
+            observations = {item.observation_id:item for item in self.raw_cross_observations}
+            measurements = {item.query.query_id:item for item in self.measurement_sets}
+            transitions = {item.query.query_id:{point.transition_id:point for point in item.transitions}
+                for item in self.measurement_sets}
+            for binding in photo_bindings:
+                proof = binding.photo_domain_support
+                measurement = measurements.get(proof.query_id)
+                if (not proof.matches_sequence(self.phase_competition.best)
+                        or proof.domains[0].source_extent != source_domain.source_extent
+                        or proof.domains[0].width_axis != self.width_axis
+                        or proof.original_observation != observations.get(binding.observation_id)
+                        or measurement is None
+                        or proof.original_query != measurement.query
+                        or proof.original_coverage != measurement.coverage
+                        or any(point.original_transition != transitions[proof.query_id].get(point.transition_id)
+                               for point in proof.points)
+                        or any(boundary.fact != facts.get(boundary.fact.role_index)
+                               or boundary.original_native_edge != native.get(boundary.fact.observation_id)
+                               for domain in proof.domains for boundary in (domain.start,domain.end))):
+                    raise ValueError('photo-local support changed an original registered input or role fact')
         validate_membership_registration(
             self.cross_registration_work.membership, self.cross_boundary_family_resolutions,
             {item.observation_id: MembershipAtom(item.observation_id, item.transition_ids,
@@ -758,7 +794,7 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             self.cross_registration_work.fit_attempt_count,
         )
         local_count = sum(
-            not item.has_independent_spatial_support
+            item.independent_support_region_count < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
             for item in (*self.top_cross_bindings, *self.bottom_cross_bindings)
         )
         if (

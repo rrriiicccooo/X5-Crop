@@ -804,6 +804,21 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 同一原生边仍要求至少两个独立区域和正确外侧偏好严格过半，不重复增加 rank。
 此项测量只增加局部角色依据，不证明外侧连通、片夹材质、同照片、片段身份或未观察区间的连续性。
 
+`template_photo_support.py` 在原生照片范围内独立复核同一 Cross 家族的空间与外侧纹理支撑。
+范围只能来自本解释全部 requested Frame 已独立获权的原生 START／END，不能使用拟合 W、模板框、
+候选 ROI 或 reference。两侧保留完整位置／方向区间和原生联合域，并在整个 TIFF 短轴上投影；
+全部状态共同位于照片内部的交集才可接纳原纹理核。每张照片须有不同来源的完整边对，范围不得重复、
+相交或缺员；Overlap 不使用该证明。Canonical 仅在 phase resolved 后建立，历史成员各自重建，
+不能混用不同解释的照片范围。
+
+每份证明保存原 query、完整 coverage、全部原 raw、Cross observation、原生长轴边及独立角色 fact。
+每张照片均须有原注册 lattice 的三个局部区域、符合原缺测步长的单一贯通 run，以及正确外侧纹理
+严格过半；未知与平票继续占分母。整段原生家族的全部物理约束保留，不为某张照片选取有利 raw 子集。
+成功后仅新增 scoped `photo_domain_support`，原 `role_authorized`、原整源区域数、连续性和 family 竞争
+不改写；Cross 在同一解释内消费该空间／角色依据，其他原生证据和最终输出检查继续独立生效。
+它不授予长轴 rank、照片序号、终端或跨解释 winner。普通报告保存所消费的证明，development 报告
+从完整原登记账本重放整批计划、每份正证明及全部未通过观察，拒绝删成员、改核或以证明自授原生资格。
+
 Top/bottom observation 的局部线段先保持独立。方向相同、坐标接近、残差较小或 trace 较多都不足以
 证明多个 fragment 属于同一物理 side track；必须有 source-spanning 连续性，或明确的空间连接和
 独立长轴支持。
@@ -1572,6 +1587,9 @@ Photo aperture 的候选必须有正确 top/bottom 角色、外侧背景、有�
   two-region edge 的要求；
 - 同侧多个相距较远且物理相连的 fragments。
 
+原始整源区域不足时，第 6.4 节的完整 `photo_domain_support` 可独立证明全部 requested 照片内的
+三区域支撑及正确外侧角色；单侧 anchor 仍须满足原独立连续性与完整纵向投影检查。
+
 单侧 opposite 的 H 有且只有两种 typed basis。`SourceScanGeometry.height_state` 是
 `calibrated_format_height` 的 canonical owner：它由 format 设计 H、黄金校准的统一 mixed guard 与两轴共享
 扫描尺度形成完整 interval，不是零误差常量，也不依赖 source W。Source W 与 format-specific ratio 能闭合
@@ -1601,7 +1619,8 @@ first-order gap，数值终止状态不能替代此证明。
 Cross registration 是同角色边界 family identity 的唯一 owner。Transition tracking 可以先产生多个局部
 fragment；初次拟合允许一个独立区域内至少两条不同 trace 成线，保留原始区域数与角色假设，其余梯度、
 材质、方向和残差条件不变。照片边界角色授权仍要求至少两个原查询空间区域及正确外侧背景；单区域假设
-不能移动裁切边、成为外侧角色反证或阻止缺边精修。Selected domain 的数量不能提升原始实测区域数。
+不能仅凭该原始假设移动裁切边、成为外侧角色反证或阻止缺边精修。Selected domain 的数量不能提升
+原始实测区域数；独立原生照片范围证明作为单独 typed permission 保存，不重写该计数。
 Registration 把投影坐标与完整方向区间相容的同角色 observation 组成有界 component。先用全部 raw
 物理区间、原 bend allowance 与方向上限检查完整 component 的直线可行域；非空时保持整组。
 只有整组物理不相容时，才以原有至少两区域的 observation 建立相容 anchor group；单区域 fragment
@@ -2736,6 +2755,13 @@ Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟�
 完整历史成员资格验证只在显式开发诊断中执行；原有完整输入、资源预检、成员、反证和重放合同保持。
 普通运行仍执行全部 proposal 生成与独立 Review，不为该未请求的后置验证计算或申报工作量。
 
+照片范围空间证明不新增像素查询、直线拟合、搜索自由度或缓存。进入前按全部原登记边、联合域顶点、
+原始 transition、trace 和观察数规划整批 metadata 工作；观察数乘 requested Frame 数不得超过原
+`MAX_CROSS_PAIRS`，临时量使用同一 lane 编译的 `10N+32 MiB` 上限。历史成员再受原完整集合剩余
+工作和内存上限约束，不额外扩容。无法容纳整批则保留原路径，不授予成功前缀；尚未启动的可选阶段
+不计已完成工作，启动后即保留完整计划检查和已启动的原生域／家族核验费用。保留证明及工作峰值进入
+同一 placement／历史成员 receipt，报告重放相同约束。
+
 每次 development receipt 保存实际计数和编译上界：
 
 ```text
@@ -3134,6 +3160,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_measurement_plan*.py` | pixel-free 模板、有限 query intents、停止与工作上界 |
 | `photo_geometry/exterior_region_measurement.py` | 固定外侧带的全列区域／弱信号事实、注册身份与实际工作账本；不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
+| `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/transition_peak_source.py`、`transition_peak_capture.py`、`transition_peak_validation.py` | 原峰完整来源、受限捕获及 field／baseline／query view／raw 引用对账 |
 | `photo_geometry/coarse_native_association.py`、`coarse_native_association_model.py` | 候选无关的 coarse／native 原峰对应、完整延续集合的共同必要约束及一次性联合物理域 |
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |

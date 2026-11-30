@@ -14,6 +14,7 @@ from .model import (
     BoundaryAxis,
     BoundaryRole,
     MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
+    SPATIAL_SUPPORT_REGION_COUNT,
 )
 from .observation_types import ProfileRun
 from .output_model import OutputBoundaryUse, SharedStripDirection
@@ -25,6 +26,7 @@ from .template_model import TemplateSpec
 from .coarse_enclosing_model import CoarseEnclosingSideFact, CoarseEnclosingTrack, CoarseSideRegistrationReceipt
 from .coarse_native_association_model import CoarseNativeLineConstraint
 from .native_trace_continuity import NativeTraceContinuityConstraint
+from .template_photo_support import PhotoDomainSupport
 
 
 def cross_role_authorized_by_measurement(
@@ -556,8 +558,22 @@ class CrossRoleBinding:
 
     coarse_side_fact: CoarseEnclosingSideFact | None = None
     coarse_side_track: CoarseEnclosingTrack | None = None
+    photo_domain_support: PhotoDomainSupport | None = None
 
     def __post_init__(self) -> None:
+        photo = self.photo_domain_support
+        if photo is not None and (not isinstance(photo, PhotoDomainSupport)
+                or not photo.supported or photo.observation_id != self.observation_id
+                or photo.role != self.role or self.evidence != CrossEvidence.DIRECT
+                or self.coarse_side_fact is not None or self.enclosing_pair_id is not None
+                or self.coarse_native_constraint is not None
+                or photo.original_observation.independent_support_region_count != self.independent_support_region_count
+                or photo.original_observation.physical_line_region != self.physical_line_region
+                or photo.original_observation.trace_position_intervals_px != self.trace_position_intervals_px
+                or photo.original_observation.source_spanning_continuous != self.source_spanning_continuous
+                or tuple(sorted(point.texture.query.trace_coordinate_px for point in photo.points))
+                   != self.trace_coordinates_px):
+            raise ValueError('Cross binding changed its complete photo-local support proof')
         constraint = self.native_continuity_constraint
         if constraint is not None:
             original = dict(zip(self.trace_coordinates_px, self.trace_position_intervals_px, strict=True))
@@ -748,15 +764,23 @@ class CrossRoleBinding:
         return self.physical_line_region if constraint is None else constraint.physical_line_region
 
     @property
+    def has_aperture_role_authority(self) -> bool:
+        return self.role_authorized or self.photo_domain_support is not None
+
+    @property
+    def output_support_region_count(self) -> int:
+        return (SPATIAL_SUPPORT_REGION_COUNT if self.photo_domain_support is not None
+                else self.independent_support_region_count)
+
+    @property
     def has_independent_spatial_support(self) -> bool:
-        """Whether this measured line meets the ordinary two-region minimum.
+        """Keep raw support separate from a complete native-photo proof.
 
-        Local one-region lines retain a role hypothesis for family fitting.
-        Selected-frame domains cannot promote their raw spatial provenance
-        into measured photo-boundary authority.
+        Selected template domains alone never change this permission. The
+        additional basis owns full original kernels in every independently
+        measured native Frame; it does not change the raw region count.
         """
-
-        return self.independent_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+        return self.output_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
 
     def projected_shift_px(
         self,
@@ -771,7 +795,7 @@ class CrossRoleBinding:
         ):
             raise ValueError("cross projection traces must be finite")
         if (
-            not self.role_authorized
+            not self.has_aperture_role_authority
             or self.canonical_direction_degrees is None
             or len(self.effective_trace_coordinates_px) < 2
             or target_trace_px < self.effective_trace_coordinates_px[0] - 0.5
@@ -887,10 +911,23 @@ class TemplateCrossInput:
     aperture_aspect_ratio_authority: ApertureAspectRatioAuthority = field(
         default_factory=unavailable_aperture_aspect_ratio_authority
     )
+    photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.template, TemplateSpec):
             raise TypeError("template cross input requires TemplateSpec")
+        photo_bindings = tuple(binding for binding in (*self.top_bindings, *self.bottom_bindings)
+            if binding.photo_domain_support is not None)
+        if (any(not isinstance(identity, ObservationId) for identity in self.photo_support_role_observation_ids)
+                or bool(photo_bindings) != bool(self.photo_support_role_observation_ids)
+                or self.photo_support_role_observation_ids
+                   and len(self.photo_support_role_observation_ids) != 2*self.template.count
+                or any(binding.photo_domain_support.domains[0].role_observation_ids
+                       != self.photo_support_role_observation_ids
+                       or binding.photo_domain_support.domains[0].direction != self.template.direction
+                       or binding.photo_domain_support.domains[0].width_axis == self.boundary_axis
+                       for binding in photo_bindings)):
+            raise ValueError('Cross input borrowed another interpretation\'s photo-local support')
         if not isinstance(
             self.aperture_aspect_ratio_authority,
             ApertureAspectRatioAuthority,

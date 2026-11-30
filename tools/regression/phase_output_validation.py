@@ -230,6 +230,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         ("max_evaluated_fits", "maximum_evaluated_fits"))})
     from x5crop.detection.photo_geometry.native_trace_continuity import NativeTraceContinuityEvidence
     prepared = SimpleNamespace(lane=source_lane, layout=layout, phase_input=inputs,
+        sequence_edges=inputs.observations,
         phase_competition=phase, source_scan_geometry=read_proof(lane["source_scan_geometry"], SourceScanGeometry),
         base_cross_registration=base, measurement_sets=queries,
         native_continuity=(None if production["native_continuity"] is None else

@@ -44,6 +44,10 @@ from .template_cross_model import (
 )
 from .template_cross_longitudinal import covers_all_template_domains
 from .template_model import TemplateSpec
+from .template_photo_support import (
+    PhotoDomainSupportWork, native_photo_support_domains,
+    photo_domain_support_for_observation,
+)
 
 
 def _add(left: FiniteInterval, right: FiniteInterval) -> FiniteInterval:
@@ -97,6 +101,85 @@ def project_cross_solver_bindings(
     """
 
     return tuple(item for item in bindings if item.has_independent_spatial_support)
+
+
+def photo_domain_support_work_plan(
+    base, *, fit, sequence_edges, top_measurement, bottom_measurement,
+    maximum_assessments, maximum_temporary_bytes,maximum_work_units=None,
+):
+    """Plan from full immutable cardinalities before native value access."""
+    if fit is None:
+        return None
+    bindings = (*base.top_bindings,*base.bottom_bindings)
+    if any(binding.photo_domain_support is not None for binding in bindings):
+        raise ValueError('photo-local support requires the original complete registration')
+    weak = tuple(binding for binding in bindings
+        if binding.evidence == CrossEvidence.DIRECT
+        and (not binding.role_authorized or binding.independent_support_region_count < 3))
+    if not weak:
+        return None
+    weak_ids = {binding.observation_id for binding in weak}
+    originals = tuple(observation for observation in base.observations if observation.observation_id in weak_ids)
+    vertex_bound = sum((0 if edge.physical_line_region is None else len(edge.physical_line_region.vertices))
+        + (0 if edge.sequence_connection_constraint is None else
+           2*len(edge.sequence_connection_constraint.trace_coordinates_px)) for edge in sequence_edges)
+    measurements = top_measurement,bottom_measurement
+    return PhotoDomainSupportWork(len(weak),fit.template.count,len(sequence_edges),vertex_bound,
+        sum(len(measurement.transitions) for measurement in measurements),
+        sum(len(observation.transition_ids) for observation in originals),
+        sum(len(measurement.query.trace_positions_px) for measurement in measurements),
+        maximum_assessments,maximum_temporary_bytes,
+        cross_vertex_visit_bound=sum(len(observation.transition_ids)
+            *(1+(0 if observation.physical_line_region is None else len(observation.physical_line_region.vertices)))
+            for observation in originals),maximum_work_units=maximum_work_units)
+
+
+def apply_native_photo_domain_support(
+    base, *, fit, direct, sequence_edges, top_measurement, bottom_measurement,
+    source_extent, width_axis, maximum_assessments, maximum_temporary_bytes,maximum_work_units=None,
+):
+    """Qualify original families inside every independently measured Frame.
+
+    All candidate-independent observations and families remain registered.
+    The complete metadata batch is admitted before texture values or native
+    projections are consumed; no favorable observation prefix is exposed.
+    """
+    if fit is None or direct is None:
+        return base
+    planning = (4*len(sequence_edges)+2*len(base.observations)
+        +len(top_measurement.query.trace_positions_px)+len(bottom_measurement.query.trace_positions_px))
+    if maximum_work_units is not None and maximum_work_units < planning:
+        # This optional stage has not started. Preserve the full original
+        # path when even its complete metadata planning cannot be admitted.
+        return base
+    work = photo_domain_support_work_plan(base,fit=fit,sequence_edges=sequence_edges,
+        top_measurement=top_measurement,bottom_measurement=bottom_measurement,
+        maximum_assessments=maximum_assessments,maximum_temporary_bytes=maximum_temporary_bytes,
+        maximum_work_units=maximum_work_units)
+    if work is None:
+        return base
+    if work.bound_exceeded:
+        return replace(base,photo_domain_support_work=work)
+    domains = native_photo_support_domains(fit,direct,sequence_edges,
+        source_extent=source_extent,width_axis=width_axis)
+    if not domains:
+        return replace(base,photo_domain_support_work=work)
+    weak_ids = {binding.observation_id for binding in (*base.top_bindings,*base.bottom_bindings)
+        if binding.evidence == CrossEvidence.DIRECT
+        and (not binding.role_authorized or binding.independent_support_region_count < 3)}
+    originals = tuple(observation for observation in base.observations if observation.observation_id in weak_ids)
+    proofs = {}
+    for observation in originals:
+        measurement = top_measurement if observation.role == BoundaryRole.TOP else bottom_measurement
+        proof = photo_domain_support_for_observation(observation,measurement,domains)
+        if proof is not None:
+            proofs[observation.observation_id] = proof
+    work = replace(work,native_domains_available=True,qualified_observation_count=len(proofs))
+    def attach(items):
+        return tuple(replace(binding,photo_domain_support=proofs[binding.observation_id])
+            if binding.observation_id in proofs else binding for binding in items)
+    return replace(base,top_bindings=attach(base.top_bindings),bottom_bindings=attach(base.bottom_bindings),
+        photo_domain_support_work=work)
 
 
 def validate_cross_line_provenance(
@@ -324,10 +407,22 @@ class CrossRegistrationWorkReceipt:
     membership: MembershipReceipt | None = None
     local_refinement_scope_count: int = 0
     local_refinement_scopes: tuple[LocalCrossRefinementScope, ...] = ()
+    photo_domain_support_work: PhotoDomainSupportWork | None = None
 
     @property
     def membership_cache_peak_temporary_bytes(self) -> int:
         return max((scope.cache_temporary_bytes for scope in self.membership.scopes), default=0) if self.membership else 0
+
+    @property
+    def photo_domain_support_peak_temporary_bytes(self) -> int:
+        work = self.photo_domain_support_work
+        return (0 if work is None or work.bound_exceeded or not work.native_domains_available
+            else work.peak_temporary_byte_bound)
+
+    @property
+    def photo_domain_support_retained_bytes(self) -> int:
+        work = self.photo_domain_support_work
+        return 0 if work is None or not work.qualified_observation_count else work.retained_byte_bound
 
     def __post_init__(self) -> None:
         if (
@@ -353,6 +448,8 @@ class CrossRegistrationWorkReceipt:
             raise ValueError("cross registration work receipt is invalid")
         if self.membership is not None and not isinstance(self.membership, MembershipReceipt):
             raise TypeError("cross registration requires typed membership work")
+        if self.photo_domain_support_work is not None and not isinstance(self.photo_domain_support_work, PhotoDomainSupportWork):
+            raise TypeError('Cross registration requires typed photo-local geometry work')
 
 
 @dataclass(frozen=True)
@@ -368,6 +465,7 @@ class RegisteredCrossEvidence:
     membership_receipt: MembershipReceipt | None = None
     local_refinement_scope_count: int = 0
     local_refinement_scopes: tuple[LocalCrossRefinementScope, ...] = ()
+    photo_domain_support_work: PhotoDomainSupportWork | None = None
 
     @property
     def work_receipt(self) -> CrossRegistrationWorkReceipt:
@@ -388,9 +486,17 @@ class RegisteredCrossEvidence:
             membership=self.membership_receipt,
             local_refinement_scope_count=self.local_refinement_scope_count,
             local_refinement_scopes=self.local_refinement_scopes,
+            photo_domain_support_work=self.photo_domain_support_work,
         )
 
     def __post_init__(self) -> None:
+        photo = self.photo_domain_support_work
+        positive = sum(binding.photo_domain_support is not None
+            for binding in (*self.top_bindings,*self.bottom_bindings))
+        if (photo is not None and not isinstance(photo,PhotoDomainSupportWork)
+                or photo is None and positive
+                or photo is not None and positive != photo.qualified_observation_count):
+            raise ValueError('Cross registration lost its complete photo-local proof count')
         identities = tuple(item.observation_id for item in self.observations)
         if len(set(identities)) != len(identities):
             raise ValueError("cross observations must be registered once")

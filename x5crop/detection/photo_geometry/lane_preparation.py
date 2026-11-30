@@ -73,6 +73,7 @@ from .template_registration import (
     project_cross_solver_bindings,
     register_cross_evidence,
     register_template_local_cross_refinements,
+    apply_native_photo_domain_support,
 )
 from .template_cross import calibrate_source_frame_height, fit_template_cross
 from .template_common_output import CompleteCrossHeightCalibration, complete_cross_height_calibration
@@ -180,6 +181,12 @@ class TemplateCrossContext:
     complete_height_calibration: CompleteCrossHeightCalibration | None = None
 
     def __post_init__(self) -> None:
+        photo_fit = (self.source_width_fit if self.independent_member_context
+            else self.phase_competition.best if self.phase_competition.status == PhaseFitStatus.RESOLVED else None)
+        if any(binding.photo_domain_support is not None and (photo_fit is None
+                or not binding.photo_domain_support.matches_sequence(photo_fit))
+               for binding in (*self.top_bindings,*self.bottom_bindings)):
+            raise ValueError('Cross context borrowed another member\'s native photo domains')
         if (self.independent_member_context and self.source_frame_width_authority.state.value == "supported"
                 and (self.source_width_fit is None
                      or not self.source_frame_width_authority.matches_placement(self.source_width_fit))):
@@ -213,6 +220,9 @@ def prepare_template_cross_context(
     source_frame_width_authority: SourceFrameWidthAuthority,
     sequence_fits: tuple[SequenceFit, ...] | None = None,
     coarse_geometry_preparation=None,
+    source_extent: WorkspaceExtent | None = None,
+    photo_support_maximum_temporary_bytes: int | None = None,
+    photo_support_maximum_work_units: int | None = None,
 ) -> TemplateCrossContext:
     """Compile the same canonical Cross path for each supplied role mapping.
 
@@ -250,6 +260,38 @@ def prepare_template_cross_context(
         fixed_height_px=fixed_height, canonical_height_px=canonical_height,
         longitudinal_support_domain_groups_px=domains,
     )
+    photo_fit = (phase.best if sequence_fits is None and phase.status == PhaseFitStatus.RESOLVED
+        else sequence_fits[0] if sequence_fits is not None and len(sequence_fits) == 1
+             and phase.best == sequence_fits[0] else None)
+    if source_extent is not None and photo_fit is not None:
+        from .template_measurement_plan_model import (
+            MAXIMUM_PEAK_TEMPORARY_BYTES_PER_SOURCE_PIXEL,
+            MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES,
+        )
+        work_box = registered.lane.domain.work_box
+        photo_memory = (MAXIMUM_PEAK_TEMPORARY_BYTES_PER_SOURCE_PIXEL
+            *work_box.width*work_box.height+MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES)
+        if photo_support_maximum_temporary_bytes is not None:
+            if type(photo_support_maximum_temporary_bytes) is not int or photo_support_maximum_temporary_bytes < 0:
+                raise ValueError('photo-local support requires a nonnegative whole-batch memory bound')
+            photo_memory = min(photo_memory,photo_support_maximum_temporary_bytes)
+        photo_units = photo_support_maximum_work_units
+        if photo_units is not None:
+            if type(photo_units) is not int or photo_units < 0:
+                raise ValueError('photo-local support requires a nonnegative complete metadata work bound')
+            before,after = base.work_receipt,cross.work_receipt
+            local_units = (max(0,after.fit_attempt_count-before.fit_attempt_count)
+                +max(0,after.constrained_fit_event_count-before.constrained_fit_event_count)
+                +after.local_refinement_scope_count-before.local_refinement_scope_count
+                +sum(len(scope.trace_selections) for scope in after.local_refinement_scopes)
+                -sum(len(scope.trace_selections) for scope in before.local_refinement_scopes))
+            photo_units = max(0,photo_units-local_units)
+        cross = apply_native_photo_domain_support(cross,fit=photo_fit,
+            direct=phase.direct_role_binding_authority,sequence_edges=registered.sequence_edges,
+            top_measurement=top_measurement,bottom_measurement=bottom_measurement,
+            source_extent=source_extent,width_axis=registered.width_axis,
+            maximum_assessments=registered.measurement_plan.cross_bounds.max_compatible_pairs,
+            maximum_temporary_bytes=photo_memory,maximum_work_units=photo_units)
     enclosing = _enclosing_support_for_canonical_height(
         registered.coarse_support.enclosing_support, canonical_height,
     )
@@ -303,6 +345,9 @@ def prepare_template_cross_context(
         aperture_aspect_ratio_authority=derive_aperture_aspect_ratio_authority(
             source_geometry, source_frame_width_authority,
         ),
+        photo_support_role_observation_ids=(tuple(binding.observation_id for binding in photo_fit.role_bindings)
+            if photo_fit is not None and any(binding.photo_domain_support is not None
+                for binding in (*solver_top,*solver_bottom)) else ()),
     )
     initial_source = source_geometry
     competition = fit_template_cross(inputs, coarse_geometry_preparation=coarse_geometry_preparation)
@@ -1206,6 +1251,7 @@ def prepare_template_lane(
         registered, base_cross, template=template, phase=phase,
         source_geometry=source_geometry,
         source_frame_width_authority=source_frame_width_authority,
+        source_extent=field.source_extent,
     )
     source_geometry = context.source_scan_geometry
     phase = context.phase_competition

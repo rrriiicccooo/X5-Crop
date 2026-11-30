@@ -495,7 +495,7 @@ def _select_cross_competition(
                 (
                     item
                     for item in top
-                    if item.role_authorized
+                    if item.has_aperture_role_authority
                     and item.evidence == CrossEvidence.DIRECT
                 ),
                 key=lambda item: (
@@ -510,7 +510,7 @@ def _select_cross_competition(
                 (
                     item
                     for item in bottom
-                    if item.role_authorized
+                    if item.has_aperture_role_authority
                     and item.evidence == CrossEvidence.DIRECT
                 ),
                 key=lambda item: (
@@ -532,7 +532,7 @@ def _select_cross_competition(
                     item.canonical_direction_degrees is not None
                     and item.full_direction_interval_degrees is not None
                 ))
-                and (item.role_authorized or (
+                and (item.has_aperture_role_authority or (
                     item.independent_support_region_count >= SPATIAL_SUPPORT_REGION_COUNT
                 ))
                 and covers_all_template_domains(
@@ -545,13 +545,13 @@ def _select_cross_competition(
         use_context = bool(contextual_top or contextual_bottom)
         if use_context:
             proposal_top = tuple(sorted(contextual_top, key=lambda item: (
-                not item.role_authorized,
+                not item.has_aperture_role_authority,
                 item.full_interval_px.minimum,
                 item.full_interval_px.maximum,
                 str(item.observation_id),
             )))
             proposal_bottom = tuple(sorted(contextual_bottom, key=lambda item: (
-                not item.role_authorized,
+                not item.has_aperture_role_authority,
                 -item.full_interval_px.maximum,
                 -item.full_interval_px.minimum,
                 str(item.observation_id),
@@ -589,7 +589,7 @@ def _select_cross_competition(
                     (
                         item
                         for item in top
-                        if not item.role_authorized
+                        if not item.has_aperture_role_authority
                         and item.coarse_side_fact is None
                         and item.evidence == CrossEvidence.DIRECT
                         and item.independent_support_region_count
@@ -607,7 +607,7 @@ def _select_cross_competition(
                     (
                         item
                         for item in bottom
-                        if not item.role_authorized
+                        if not item.has_aperture_role_authority
                         and item.coarse_side_fact is None
                         and item.evidence == CrossEvidence.DIRECT
                         and item.independent_support_region_count
@@ -836,8 +836,8 @@ def _select_cross_competition(
 
     def has_template_pair_authority(candidate: _Candidate) -> bool:
         return (
-            candidate.top.role_authorized
-            and candidate.bottom.role_authorized
+            candidate.top.has_aperture_role_authority
+            and candidate.bottom.has_aperture_role_authority
             and candidate.top.has_independent_spatial_support
             and candidate.bottom.has_independent_spatial_support
             and candidate.longitudinal_projection_authority.state
@@ -905,19 +905,19 @@ def _select_cross_competition(
     spanning_top = tuple(
         item
         for item in top
-        if item.role_authorized and item.has_independent_spatial_support
+        if item.has_aperture_role_authority and item.has_independent_spatial_support
         and item.effective_source_spanning_continuous
     )
     spanning_bottom = tuple(
         item
         for item in bottom
-        if item.role_authorized and item.has_independent_spatial_support
+        if item.has_aperture_role_authority and item.has_independent_spatial_support
         and item.effective_source_spanning_continuous
     )
     template_spanning_top = tuple(
         item
         for item in top
-        if item.role_authorized
+        if item.has_aperture_role_authority
         and _covers_template_domains(
             item,
             inputs.longitudinal_support_domain_groups_px,
@@ -926,7 +926,7 @@ def _select_cross_competition(
     template_spanning_bottom = tuple(
         item
         for item in bottom
-        if item.role_authorized
+        if item.has_aperture_role_authority
         and _covers_template_domains(
             item,
             inputs.longitudinal_support_domain_groups_px,
@@ -1191,7 +1191,7 @@ def _select_cross_competition(
                 ),
             }[failure_kind]
         elif any(
-            not item.role_authorized for item in (*top, *bottom)
+            not item.has_aperture_role_authority for item in (*top, *bottom)
         ):
             failure_kind = CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE
             reason = "registered cross role lacks direct boundary authority"

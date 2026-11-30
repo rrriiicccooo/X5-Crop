@@ -117,6 +117,10 @@ axis for manual review. These proposals still require complete safety qualificat
 The program also compares two-dimensional texture on both sides of a boundary in the original pixels, adding
 background information that a single scan line may miss. Local texture alone does not establish that fragments
 belong to one photo boundary, and a local closure cannot cancel a required source-wide check.
+When both longitudinal boundaries of every photo are independently established, the program also checks sampling
+coverage and background texture within each photo's actual extent. A short photo can therefore retain valid support
+inside a long scan. Every photo and its full uncertainty must pass; missing boundaries or unresolved competing
+interpretations still require manual review.
 When coarse and fine measurements are proven to share the same original boundary peaks, and an independently
 continuous edge and every competing continuation pass validation, the program can use the fuller measured span
 to protect output. Original intervals and local variation remain protected. Extrapolation beyond that span still

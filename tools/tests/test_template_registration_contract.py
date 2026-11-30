@@ -587,6 +587,7 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             "cross_direct_support_regions": [{
                 "observation_id": str(binding.observation_id),
                 "role": "top", "independent_support_region_count": 1,
+                "photo_domain_support": None,
             }],
         }
         with self.assertRaisesRegex(ValueError, "independent measured"):

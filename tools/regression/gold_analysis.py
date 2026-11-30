@@ -76,6 +76,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/gold_spatial_incidence.py",
     "tools/regression/material_registration_validation.py",
     "tools/regression/native_continuity_validation.py",
+    "tools/regression/photo_domain_support_validation.py",
     "tools/regression/phase_output_validation.py",
     "tools/regression/peak_source_validation.py",
     "tools/regression/report_sequence_validation.py",

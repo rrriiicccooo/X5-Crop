@@ -261,10 +261,12 @@ def independent_phase_cross_input(
     # owner decides whether their family dependency leaves the result
     # unresolved; this constructor must not erase that explanation.
     direct = lambda binding: binding.evidence == CrossEvidence.DIRECT
-    top_bindings = tuple(item for item in original.top_bindings if direct(item))
+    top_bindings = tuple(replace(item,photo_domain_support=None) for item in original.top_bindings if direct(item))
     bottom_bindings = tuple(
-        item for item in original.bottom_bindings if direct(item)
+        replace(item,photo_domain_support=None) for item in original.bottom_bindings if direct(item)
     )
+    top_bindings = tuple(item for item in top_bindings if item.has_independent_spatial_support)
+    bottom_bindings = tuple(item for item in bottom_bindings if item.has_independent_spatial_support)
     return replace(
         original,
         fixed_height_px=initial_height,
@@ -275,6 +277,7 @@ def independent_phase_cross_input(
         review_support_domain_groups_px=(review_domains,),
         fitted_observation_count=len(top_bindings) + len(bottom_bindings),
         aperture_aspect_ratio_authority=unavailable_aperture_aspect_ratio_authority(),
+        photo_support_role_observation_ids=(),
     )
 
 

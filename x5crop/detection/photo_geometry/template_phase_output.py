@@ -51,6 +51,7 @@ from .template_phase_refinement import (
 )
 from .template_placement import FormatPlacement, compose_format_placement, resolved_cross_support_domains_px
 from .template_registration import local_cross_refinements_closed, membership_projection_coverage
+from .template_photo_support import PhotoDomainSupportWork
 from .template_coarse_sides import CoarsePairGeometryPreparation
 from .template_residual import AdjacencyRelationAnalysis, derive_adjacency_relations
 from .template_adjacency_coverage import AdjacencyCoveragePreparation
@@ -147,6 +148,7 @@ class PhaseMemberCrossInput:
     fixed_height_px: FiniteInterval
     canonical_fixed_height_px: float
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...]
+    photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -182,8 +184,18 @@ class PhaseMemberCrossContext:
     solver_top_observation_ids: tuple[ObservationId, ...]
     solver_bottom_observation_ids: tuple[ObservationId, ...]
     registration_observation_ids: tuple[ObservationId, ...]
+    photo_domain_support_work: PhotoDomainSupportWork | None = None
 
     def __post_init__(self) -> None:
+        if (self.photo_domain_support_work is not None
+                and not isinstance(self.photo_domain_support_work,PhotoDomainSupportWork)):
+            raise ValueError('member Cross lost its photo-local geometry work')
+        roles = self.cross_input.photo_support_role_observation_ids
+        if roles and (len(roles) != 2*self.cross_input.template.count
+                or any(not isinstance(identity,ObservationId) for identity in roles)
+                or self.photo_domain_support_work is None
+                or not self.photo_domain_support_work.qualified_observation_count):
+            raise ValueError('member Cross lost its own native photo mapping')
         from .template_aspect_ratio import apply_inferred_aperture_height
         from .template_cross import calibrate_source_frame_height
         initial = self.initial_source_scan_geometry
@@ -204,7 +216,8 @@ class PhaseMemberCrossContext:
         membership = registration.membership_receipt
         return cls(context.source_scan_geometry, context.initial_source_scan_geometry,
             PhaseMemberCrossInput(context.cross_input.template, context.cross_input.fixed_height_px,
-                context.cross_input.canonical_fixed_height_px, context.cross_input.longitudinal_support_domain_groups_px),
+                context.cross_input.canonical_fixed_height_px, context.cross_input.longitudinal_support_domain_groups_px,
+                context.cross_input.photo_support_role_observation_ids),
             PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up, cross.receipt,
                 cross.failure_kind, cross.aperture_aspect_ratio_authority),
             None if membership is None else membership.state,
@@ -212,7 +225,7 @@ class PhaseMemberCrossContext:
             coverage is not None, local_cross_refinements_closed(registration.work_receipt),
             tuple(binding.observation_id for binding in context.cross_input.top_bindings),
             tuple(binding.observation_id for binding in context.cross_input.bottom_bindings),
-            _member_registration_ids(registration.observations))
+            _member_registration_ids(registration.observations),registration.photo_domain_support_work)
 
 
 @dataclass(frozen=True)
@@ -249,6 +262,9 @@ class PhaseMemberOutputWork:
     cross_local_event_count: int = 0
     cross_local_scope_count: int = 0
     cross_local_trace_count: int = 0
+    cross_photo_support_work_units: int = 0
+    cross_photo_support_retained_bytes: int = 0
+    cross_photo_support_peak_temporary_bytes: int = 0
     adjacency_relation_check_count: int = 0
     adjacency_trace_check_count: int = 0
     registered_fact_check_bound: int = 0
@@ -291,6 +307,7 @@ def _member_work_units(work, role_count):
         + work.budget_evaluation_count + work.cross_local_fit_count
         + work.cross_local_event_count + work.adjacency_relation_check_count
         + work.cross_local_scope_count + work.cross_local_trace_count
+        + work.cross_photo_support_work_units
         + work.adjacency_trace_check_count + work.registered_fact_check_bound
         + work.projection_extreme_count + work.composition_count
         + work.projection_count + work.width_evaluation_count + work.cross_context_count
@@ -316,6 +333,7 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.admission is None else admission_proof_bytes_bound(role_count))
         + (0 if proof.native_grid_association is None else 4096 + role_count * 2048)
         + (0 if proof.cross_context is None else proof.cross_context.competition.receipt.evaluated_fit_count * 1024)
+        + proof.work.cross_photo_support_retained_bytes
         + (0 if proof.physical_refutation is None else 256 + role_count * 32))
 
 
@@ -432,6 +450,11 @@ class PhaseMemberOutputProof:
                     or self.cross_context.cross_input.longitudinal_support_domain_groups_px
                     != (resolved_cross_support_domains_px(fit),)):
                 raise ValueError("phase member borrowed another longitudinal Cross domain")
+            if self.cross_context is not None:
+                photo_roles = self.cross_context.cross_input.photo_support_role_observation_ids
+                if photo_roles and photo_roles != tuple(None if binding is None else binding.observation_id
+                                                        for binding in fit.role_bindings):
+                    raise ValueError('phase member borrowed another native photo mapping')
             if self.cross_context is not None and self.source_frame_width_authority is not None:
                 own_width = self.cross_context.initial_source_scan_geometry.width_state
                 authority = self.source_frame_width_authority
@@ -502,6 +525,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                member: PhaseCompetitionMember, *,
                                coarse_geometry_preparation=None,
                                direct_role_input_preparation=None,
+                               maximum_photo_support_temporary_bytes=None,
                                available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS) -> PhaseMemberOutputProof:
     """Rebuild a given member without using selected W, H or Cross results."""
     gaps = []
@@ -756,7 +780,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         context = prepare_template_cross_context(lane, lane.base_cross_registration,
             template=fit.template, phase=assessed, source_geometry=source,
             source_frame_width_authority=width, sequence_fits=(fit,),
-            coarse_geometry_preparation=coarse_geometry_preparation)
+            coarse_geometry_preparation=coarse_geometry_preparation,
+            source_extent=None if lane.phase_input.source_domain is None else lane.phase_input.source_domain.source_extent,
+            photo_support_maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
+            photo_support_maximum_work_units=max(0,available_work_units
+                -_member_work_units(work,len(fit.role_bindings))-3*MAX_CROSS_PAIRS))
     except ValueError as error:
         gaps.append(PhaseMemberOutputGap.CROSS_CONTEXT_UNAVAILABLE)
         detail = str(error)
@@ -771,6 +799,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     cross = context.competition
     local_work = context.registration.work_receipt
     base_work = lane.base_cross_registration.work_receipt
+    photo = local_work.photo_domain_support_work
+    work = replace(work,cross_photo_support_work_units=0 if photo is None else photo.completed_work_unit_bound,
+        cross_photo_support_retained_bytes=local_work.photo_domain_support_retained_bytes,
+        cross_photo_support_peak_temporary_bytes=local_work.photo_domain_support_peak_temporary_bytes,
+        peak_temporary_bytes=max(work.peak_temporary_bytes,local_work.photo_domain_support_peak_temporary_bytes))
     work = replace(work, cross_evaluated_fit_count=cross.receipt.evaluated_fit_count,
         cross_local_fit_count=max(0, local_work.fit_attempt_count - base_work.fit_attempt_count),
         cross_local_event_count=max(0, local_work.constrained_fit_event_count - base_work.constrained_fit_event_count),
@@ -1038,7 +1071,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
             else:
                 proof = assess_phase_member_output(lane, scope, member,
                     coarse_geometry_preparation=preparation, direct_role_input_preparation=direct_preparation,
-                    available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - units)
+                    available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - units,
+                    maximum_photo_support_temporary_bytes=(None if memory_limit is None else
+                        max(0,memory_limit-retained_review_bytes-retained_bytes-temporary_bound-preparation_reserve)))
                 work = proof.work
                 units += _member_work_units(work, len(member.input_fit.role_bindings))
                 exceeded = (units > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS

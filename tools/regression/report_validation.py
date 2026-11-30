@@ -946,7 +946,7 @@ def _validate_cross_direct_support_regions(lane: dict[str, Any]) -> None:
         or len(support) != expected_count
         or any(
             not isinstance(item, dict)
-            or set(item) != {"observation_id", "role", "independent_support_region_count"}
+            or set(item) != {"observation_id", "role", "independent_support_region_count", "photo_domain_support"}
             or not isinstance(item["observation_id"], str)
             or not item["observation_id"]
             or item["role"] not in {"top", "bottom"}
@@ -962,11 +962,16 @@ def _validate_cross_direct_support_regions(lane: dict[str, Any]) -> None:
         )
     ):
         raise ValueError("Cross direct spatial support is incomplete or inconsistent")
-    if any(
-        item["independent_support_region_count"] < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
-        for item in support
-    ):
-        raise ValueError("Cross fit lacks independent measured boundary support")
+    from x5crop.detection.photo_geometry.template_photo_support import PhotoDomainSupport
+    for item in support:
+        photo = (None if item['photo_domain_support'] is None else
+            _read_common_proof(item['photo_domain_support'],PhotoDomainSupport))
+        if photo is not None and (not photo.supported or str(photo.observation_id) != item['observation_id']
+                or photo.role.value != item['role']
+                or photo.original_observation.independent_support_region_count != item['independent_support_region_count']):
+            raise ValueError('Cross fit changed its original photo-local support basis')
+        if item["independent_support_region_count"] < MINIMUM_INDEPENDENT_SUPPORT_REGIONS and photo is None:
+            raise ValueError("Cross fit lacks independent measured boundary support")
 
 
 def _read_line_fit_receipt(value: object) -> RobustLineFitReceipt | ConstrainedLineFitReceipt:
@@ -1204,7 +1209,7 @@ def _validate_local_cross_refinement_scopes(lane, query_records, receipt, regist
     original_observations = tuple(_read_common_proof(item, PhotoBoundaryObservation)
         for item in raw if item["observation_id"] not in local_ids)
     original_ids = {str(item.observation_id) for item in original_observations}
-    bindings = tuple(sorted((_read_common_proof(value, CrossRoleBinding)
+    bindings = tuple(sorted((replace(_read_common_proof(value, CrossRoleBinding),photo_domain_support=None)
         for identity, value in registered.items() if identity in original_ids),
         key=lambda binding: (binding.coordinate_interval_px.center, str(binding.observation_id))))
     anchors = local_cross_refinement_anchors(
@@ -1424,6 +1429,8 @@ def _validate_cross_measurement_support(
         {ObservationId(item['observation_id']): BoundaryRole(item['role']) for item in raw}, membership_counts,
         frozenset(ObservationId(identity) for identity, binding in registered.items()
                   if identity in raw_ids and binding['evidence'] == 'template_local_refinement'), receipt.fit_attempt_count)
+    if receipt.photo_domain_support_peak_temporary_bytes > lane.get("work", {}).get("peak_temporary_bytes", 0):
+        raise ValueError("photo-local support working memory is absent from the source work receipt")
     if receipt.membership is not None:
         if receipt.membership_cache_peak_temporary_bytes > lane.get("work", {}).get("peak_temporary_bytes", 0):
             raise ValueError("membership working memory is absent from the source work receipt")
@@ -1531,7 +1538,7 @@ def _validate_cross_fit_binding_support(
             raise ValueError("coarse output changed its pair geometry or shared direction")
         return
     for binding in direct:
-        if binding["independent_support_region_count"] < MINIMUM_INDEPENDENT_SUPPORT_REGIONS:
+        if not _read_common_proof(binding,CrossRoleBinding).has_independent_spatial_support:
             raise ValueError("Cross fit contains a local-only measured fragment")
         registered = registered_cross.get(binding["observation_id"])
         if registered is None or any(
@@ -1543,6 +1550,7 @@ def _validate_cross_fit_binding_support(
                 "trace_position_intervals_px", "fit_interval_px", "full_interval_px",
                 "fit_direction_interval_degrees", "full_direction_interval_degrees",
                 "observed_direction_interval_degrees",
+                "photo_domain_support",
             )
         ):
             raise ValueError("Cross fit changed original measured spatial support")
@@ -2268,6 +2276,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     )
     from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
+    from x5crop.detection.photo_geometry.template_photo_support import PhotoDomainSupport
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2282,7 +2291,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      RegisteredCrossEvidence, SourceLaneEvidence, BasicAxisProfile,
                      CoarseNativeAssociationWork, CoarseNativeLineAssociation,
                      NativeTraceContinuityEvidence, NativeTraceContinuityWork,
-                     SequenceConnectionEvidence, SequenceConnectionWork):
+                     SequenceConnectionEvidence, SequenceConnectionWork, PhotoDomainSupport):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -4405,9 +4414,8 @@ def _validate_development(record: dict[str, Any]) -> None:
         _validate_retained_adjacency_assessments(lane, production_lane, development["measurement"]["queries"])
         _validate_complete_height_provenance(lane, production_lane)
         if cross_competition["receipt"]["fitted_observation_count"] != sum(
-            item["independent_support_region_count"] >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
-            for item in registered_cross.values()
-        ):
+            _read_common_proof(item,CrossRoleBinding).has_independent_spatial_support
+            for item in registered_cross.values()):
             raise ValueError("Cross solver count changed the independent measurement projection")
         best_cross = cross_competition.get("best")
         conditional_cross = cross_competition.get("conditional_proposal")
@@ -4430,7 +4438,7 @@ def _validate_development(record: dict[str, Any]) -> None:
             raise ValueError("Cross conditional family acquired resolved identity")
         expected_direct_support = [
             {key: binding[key] for key in (
-                "observation_id", "role", "independent_support_region_count"
+                "observation_id", "role", "independent_support_region_count", "photo_domain_support"
             )}
             for binding in (() if best_cross is None else best_cross["direct_bindings"])
         ]
@@ -4480,7 +4488,7 @@ def _validate_cross_fit_groups(competition: dict[str, Any]) -> tuple[dict[str, A
             if name == "fit_groups" and any(b.get("conditional_family_ids") for b in direct):
                 raise ValueError("canonical Cross group acquired conditional family authority")
             if supported and (
-                any(b.get("independent_support_region_count", 0) < MINIMUM_INDEPENDENT_SUPPORT_REGIONS for b in direct)
+                any(not _read_common_proof(b,CrossRoleBinding).has_independent_spatial_support for b in direct)
                 or fit.get("longitudinal_projection_authority", {}).get("state") != EvidenceState.SUPPORTED.value
             ):
                 raise ValueError("supported Cross group lost independent spatial coverage")
@@ -4554,6 +4562,8 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     validate_native_continuity(record, read_proof=_read_common_proof)
     from .sequence_connection_validation import validate_sequence_connections
     validate_sequence_connections(record,read_proof=_read_common_proof)
+    from .photo_domain_support_validation import validate_photo_domain_support
+    validate_photo_domain_support(record,read_proof=_read_common_proof,source_extent=source_extent)
     _validate_geometry(record, source_extent)
     _validate_gate(record["candidate_gate"], "candidate")
     _validate_gate(record["decision"]["gate"], "decision")

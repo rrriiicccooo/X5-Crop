@@ -98,7 +98,7 @@ def _direct_candidate(
     # Aperture coordinates require photo-boundary role authority on both
     # sides. Role-unknown material/holder lines belong to the separate
     # enclosing-support owner even when their span happens to match H.
-    if not top.role_authorized or not bottom.role_authorized:
+    if not top.has_aperture_role_authority or not bottom.has_aperture_role_authority:
         return None, CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE
     expected_bottom = _add(top.full_interval_px, fixed_height)
     if _intersect(bottom.full_interval_px, expected_bottom) is None:
@@ -270,9 +270,9 @@ def _single_candidate(
         >= SPATIAL_SUPPORT_REGION_COUNT
     )
     if (
-        not binding.role_authorized
+        not binding.has_aperture_role_authority
         or (
-            binding.independent_support_region_count
+            binding.output_support_region_count
             < SPATIAL_SUPPORT_REGION_COUNT
             and not complete_domain_exception
         )
@@ -412,7 +412,7 @@ def _covers_template_domains(
     """Whether one authorized role is direct in every Frame domain."""
 
     return (
-        binding.role_authorized
+        binding.has_aperture_role_authority
         and binding.has_independent_spatial_support
         and covers_all_template_domains(binding.trace_coordinates_px, domains)
     )
@@ -498,7 +498,7 @@ def _fit_from_candidate(
                 source_observation_ids=(top.observation_id,),
                 independent_support_region_count=top.independent_support_region_count,
                 source_spanning_continuous=top.source_spanning_continuous,
-                role_authorized=top.role_authorized,
+                role_authorized=top.has_aperture_role_authority,
             ),
         )
     else:
@@ -541,7 +541,7 @@ def _fit_from_candidate(
                 source_observation_ids=(bottom.observation_id,),
                 independent_support_region_count=bottom.independent_support_region_count,
                 source_spanning_continuous=bottom.source_spanning_continuous,
-                role_authorized=bottom.role_authorized,
+                role_authorized=bottom.has_aperture_role_authority,
             ),
         )
     if not candidate.direct_pair:
@@ -626,14 +626,16 @@ def _fit_from_group(
                 default=0,
             ),
         )
+        if all(binding.photo_domain_support is not None for binding in direct):
+            count = max(count, SPATIAL_SUPPORT_REGION_COUNT)
         return min(SPATIAL_SUPPORT_REGION_COUNT, count)
 
     role_authorized_group = tuple(
         candidate
         for candidate in group
         if candidate.direct_pair
-        and candidate.top.role_authorized
-        and candidate.bottom.role_authorized
+        and candidate.top.has_aperture_role_authority
+        and candidate.bottom.has_aperture_role_authority
         and candidate.top.has_independent_spatial_support
         and candidate.bottom.has_independent_spatial_support
         and candidate.longitudinal_projection_authority.state

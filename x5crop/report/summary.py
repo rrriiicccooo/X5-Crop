@@ -148,6 +148,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                         "observation_id": str(binding.observation_id),
                         "role": binding.role.value,
                         "independent_support_region_count": binding.independent_support_region_count,
+                        "photo_domain_support": binding.photo_domain_support,
                     }
                     for binding in (
                         () if lane.prepared.cross_competition.best is None

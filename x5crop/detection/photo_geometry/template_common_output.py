@@ -381,7 +381,7 @@ def common_h_fit_members(
                     or fit.line_projection_basis != CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
                     or fit.height_projection_basis != CrossHeightProjectionBasis.COMPLETE_PHYSICAL_INTERVAL
                     or fit.longitudinal_projection_authority.state != EvidenceState.SUPPORTED
-                    or any(not b.role_authorized or not b.has_independent_spatial_support for b in fit.direct_bindings)):
+                    or any(not b.has_aperture_role_authority or not b.has_independent_spatial_support for b in fit.direct_bindings)):
                 return None
             if fit not in indices:
                 indices[fit] = len(members)

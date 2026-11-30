@@ -874,11 +874,14 @@ def axis_authority_summaries(
         grouping = ("" if membership is None or not membership.scopes else
                     f" · GROUP {membership.state.value.upper()} "
                     f"{sum(scope.work.visited_count for scope in membership.scopes)} visits")
+        photo = lane.prepared.cross_registration_work.photo_domain_support_work
+        photo_support = ("" if photo is None else
+            f" · PHOTO {photo.qualified_observation_count}/{photo.observation_count}")
         return (
             f"T{receipt.registered_top_run_count}/"
             f"B{receipt.registered_bottom_run_count}"
             f"≤{receipt.registered_run_bound_per_role}"
-            f"{grouping}"
+            f"{grouping}{photo_support}"
         )
 
     cross_registration = "/".join(
