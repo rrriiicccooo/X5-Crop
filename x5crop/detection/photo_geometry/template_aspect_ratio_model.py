@@ -84,7 +84,8 @@ class ApertureAspectRatioAuthority:
             if (
                 any(value is None for value in required)
                 or (len(ids) != 2 if self.width_authority_basis == SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME
-                    else len(ids) < 3)
+                    else len(ids) < (4 if self.width_authority_basis
+                        == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES else 3))
                 or self.failure_kind is not None
                 or self.failure_detail is not None
             ):

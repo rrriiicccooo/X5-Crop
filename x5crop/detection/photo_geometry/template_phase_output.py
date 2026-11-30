@@ -22,7 +22,9 @@ from .template_family_membership import MembershipState
 from .template_direct_role_aperture_domain import assess_direct_role_aperture_domain_authority
 from .template_direct_role_authority import DirectRoleInputPreparation, intrinsic_direct_role_authority_bases
 from .template_feasible_geometry import project_format_placement
-from .template_frame_width import SourceFrameWidthAuthority, calibrate_source_frame_width
+from .template_frame_width import (
+    SourceFrameWidthAuthority, SourceFrameWidthAuthorityFailureKind, calibrate_source_frame_width,
+)
 from .template_common_source_size import (
     CommonSourceSizeProof, common_source_size_work_bound, prove_common_source_size, unavailable_common_source_size,
 )
@@ -334,6 +336,9 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.native_grid_association is None else 4096 + role_count * 2048)
         + (0 if proof.cross_context is None else proof.cross_context.competition.receipt.evaluated_fit_count * 1024)
         + proof.work.cross_photo_support_retained_bytes
+        + (0 if proof.source_frame_width_authority is None
+           or proof.source_frame_width_authority.connected_native_evidence is None
+           else proof.source_frame_width_authority.connected_native_evidence.retained_byte_bound)
         + (0 if proof.physical_refutation is None else 256 + role_count * 32))
 
 
@@ -560,11 +565,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         refutation_checks = (0 if adjacency is None and native_grid is None else
             1 + (0 if adjacency is None else len(adjacency.registered_role_associations))
             + (0 if native_grid is None else len(native_grid.facts)))
+        chain_bytes = (0 if width is None or width.connected_native_evidence is None
+                       else width.connected_native_evidence.retained_byte_bound)
         measured_work = replace(work, physical_refutation_check_count=refutation_checks,
             peak_temporary_bytes=max(work.peak_temporary_bytes,
             4096 + work.role_lookup_count * 32 + work.cross_evaluated_fit_count * 1024
             + work.output_evaluation_count * 4096)
-            + admission_proof_bytes_bound(len(fit.role_bindings)) + 256 + len(fit.role_bindings) * 32)
+            + admission_proof_bytes_bound(len(fit.role_bindings)) + 256 + len(fit.role_bindings) * 32
+            + chain_bytes)
         if coverage_preparation is not None:
             measured_work = replace(measured_work, coverage_input_preparation_count=1,
                 coverage_corridor_lookup_count=coverage_preparation.lookup_count,
@@ -697,7 +705,17 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     source = SourceScanGeometry.create(lane.source_scan_geometry.frame_spec,
         width_scale_px_per_mm=scales.width_axis_px_per_mm,
         height_scale_px_per_mm=scales.height_axis_px_per_mm)
-    source, width = calibrate_source_frame_width(source, phase, phase_input.observations)
+    source, width = calibrate_source_frame_width(source, phase, phase_input.observations, phase_input.separator_bands,
+        maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
+        maximum_work_units=max(0, available_work_units - _member_work_units(work, len(fit.role_bindings))))
+    chain = width.connected_native_evidence
+    chain_bytes = 0 if chain is None else chain.retained_byte_bound
+    if chain is not None:
+        work = replace(work, registered_fact_check_bound=work.registered_fact_check_bound + chain.value_visit_bound)
+    if width.failure_kind == SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_WORK_BOUND_EXCEEDED:
+        gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+        detail = width.reason
+        return result()
     phase_input = replace(phase_input, global_lattice_evidence=replace(
         phase_input.global_lattice_evidence,
         frame_width_observation_ids=(width.observation_ids
@@ -727,7 +745,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         authorized_source_frame_width_px=(width.width_px
             if width.state == EvidenceState.SUPPORTED and width.matches_placement(fit) else None))
     work = replace(work, phase_authority_check_bound=4 + int(propagation is not None), width_evaluation_count=1)
-    work = replace(work, registered_fact_check_bound=(4 + int(propagation is not None)) * registered_fact_bound)
+    work = replace(work, registered_fact_check_bound=(4 + int(propagation is not None)) * registered_fact_bound
+                   + (0 if chain is None else chain.value_visit_bound))
     work = replace(work, adjacency_relation_check_count=adjacency.adjacency_check_count + relation_checks,
                    adjacency_trace_check_count=adjacency.coverage_trace_check_count)
     failure = conditional_phase_geometry_failure(assessed)
@@ -782,7 +801,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             source_frame_width_authority=width, sequence_fits=(fit,),
             coarse_geometry_preparation=coarse_geometry_preparation,
             source_extent=None if lane.phase_input.source_domain is None else lane.phase_input.source_domain.source_extent,
-            photo_support_maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
+            photo_support_maximum_temporary_bytes=(None if maximum_photo_support_temporary_bytes is None
+                else max(0, maximum_photo_support_temporary_bytes-chain_bytes)),
             photo_support_maximum_work_units=max(0,available_work_units
                 -_member_work_units(work,len(fit.role_bindings))-3*MAX_CROSS_PAIRS))
     except ValueError as error:

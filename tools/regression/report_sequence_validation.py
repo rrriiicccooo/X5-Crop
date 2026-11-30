@@ -25,6 +25,8 @@ _SOURCE_FRAME_WIDTH_AUTHORITY_FIELDS = {
     "observation_ids",
     "failure_kind",
     "reason",
+    "native_chain_adjacency_ordinals",
+    "connected_native_evidence",
 }
 
 _SOURCE_FRAME_WIDTH_FAILURE_KINDS = {
@@ -32,6 +34,8 @@ _SOURCE_FRAME_WIDTH_FAILURE_KINDS = {
     "direct_role_authority_unavailable",
     "source_width_closure_unavailable",
     "physical_width_conflict",
+    "connected_native_chain_unavailable",
+    "connected_native_chain_work_bound_exceeded",
 }
 
 
@@ -401,11 +405,12 @@ def _validate_frame_width_inference(value: object) -> None:
             or authority_basis
             not in {
                 "independent_complete_frames",
+                "connected_complete_frames",
                 "direct_lattice_closure",
                 "reconciled_direct_constraints",
             }
             or (
-                authority_basis == "independent_complete_frames"
+                authority_basis in {"independent_complete_frames", "connected_complete_frames"}
                 and (len(supporting) < 2 or len(observation_ids) < 4)
             )
             or (
@@ -442,7 +447,7 @@ def _validate_frame_width_inference(value: object) -> None:
         raise ValueError("unavailable Frame width inference is invalid")
 
 
-def _validate_source_frame_width_authority(value: object) -> None:
+def _validate_source_frame_width_authority(value: object, *, read_proof=None) -> None:
     if (
         not isinstance(value, dict)
         or set(value) != _SOURCE_FRAME_WIDTH_AUTHORITY_FIELDS
@@ -457,6 +462,9 @@ def _validate_source_frame_width_authority(value: object) -> None:
     supporting = value["supporting_frame_ordinals"]
     constraint_ids = value["supporting_constraint_ids"]
     observation_ids = value["observation_ids"]
+    chain = value["native_chain_adjacency_ordinals"]
+    failed_chain = (state == "unavailable" and basis is None
+                    and value["failure_kind"] == "connected_native_chain_unavailable" and not chain)
     if (
         state not in {"supported", "unavailable", "contradicted"}
         or not isinstance(phase_anchor_ids, list)
@@ -481,6 +489,13 @@ def _validate_source_frame_width_authority(value: object) -> None:
         )
         or not _valid_ids(observation_ids)
         or observation_ids != sorted(observation_ids)
+        or not isinstance(chain, list)
+        or any(type(ordinal) is not int or not 1 <= ordinal < len(phase_anchor_ids) // 2 for ordinal in chain)
+        or chain != sorted(set(chain))
+        or value["failure_kind"] == "connected_native_chain_unavailable" and not failed_chain
+        or failed_chain and value["connected_native_evidence"] is None
+        or basis != "connected_complete_frames" and (
+            chain or value["connected_native_evidence"] is not None and not failed_chain)
     ):
         raise ValueError("source Frame-width authority ledger is invalid")
     supported = state == "supported"
@@ -507,6 +522,7 @@ def _validate_source_frame_width_authority(value: object) -> None:
             or basis
             not in {
                 "independent_complete_frames",
+                "connected_complete_frames",
                 "direct_lattice_closure",
                 "reconciled_direct_constraints",
                 "complete_single_frame",
@@ -514,7 +530,7 @@ def _validate_source_frame_width_authority(value: object) -> None:
             or (basis == 'complete_single_frame' and (supporting != [1] or constraint_ids
                 or len(phase_anchor_ids) != 2 or not all(supporting_role_ids) or len(observation_ids) != 2))
             or (
-                basis == "independent_complete_frames"
+                basis in {"independent_complete_frames", "connected_complete_frames"}
                 and (
                     len(supporting) < 2
                     or constraint_ids
@@ -546,6 +562,11 @@ def _validate_source_frame_width_authority(value: object) -> None:
             or value["reason"] is not None
         ):
             raise ValueError("supported source Frame-width authority is invalid")
+        if basis == "connected_complete_frames":
+            if not chain or not isinstance(value["connected_native_evidence"], dict) or read_proof is None:
+                raise ValueError("connected source Frame-width authority requires complete typed replay")
+            from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
+            read_proof(value, SourceFrameWidthAuthority)
         return
     if (
         value["placement_scope"] is not None
@@ -563,6 +584,11 @@ def _validate_source_frame_width_authority(value: object) -> None:
         or not value["reason"]
     ):
         raise ValueError("failed source Frame-width authority is invalid")
+    if value["connected_native_evidence"] is not None:
+        if not isinstance(value["connected_native_evidence"], dict) or read_proof is None:
+            raise ValueError("failed connected source W requires complete typed replay")
+        from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
+        read_proof(value, SourceFrameWidthAuthority)
 
 
 def _validate_source_frame_width_topology_assessment(value: object) -> None:

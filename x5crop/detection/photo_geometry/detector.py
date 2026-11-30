@@ -485,9 +485,9 @@ def reconstruct_photo_geometry(
                                       if binding.coarse_side_fact is not None),
                 maximum_temporary_bytes=lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
                 prior_peak_temporary_bytes=max(lane.measurement_work.peak_temporary_bytes,
-                    lane.phase_competition.receipt.peak_temporary_bytes,
-                    lane.cross_registration_work.membership_cache_peak_temporary_bytes,
-                    lane.cross_registration_work.photo_domain_support_peak_temporary_bytes),
+                    lane.phase_competition.receipt.peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
+                    lane.cross_registration_work.membership_cache_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
+                    lane.cross_registration_work.photo_domain_support_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes),
                 registration_stage=lane.photo_frame_registration_stage)
             if photo_frame_cross is not None and photo_frame_cross.complete:
                 photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
@@ -704,14 +704,15 @@ def reconstruct_photo_geometry(
                     ),
                     peak_temporary_bytes=max(
                         lane.measurement_work.peak_temporary_bytes,
-                        phase_receipt.peak_temporary_bytes,
-                        lane.cross_registration_work.membership_cache_peak_temporary_bytes,
-                        lane.cross_registration_work.photo_domain_support_peak_temporary_bytes,
+                        phase_receipt.peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
+                        lane.cross_registration_work.membership_cache_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
+                        lane.cross_registration_work.photo_domain_support_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
                         0 if lane.photo_frame_registration_stage is None else max(
                             lane.photo_frame_registration_stage.work.started_peak_temporary_byte_bound,
                             lane.photo_frame_registration_stage.started_retained_byte_bound+max(
                                 lane.measurement_work.peak_temporary_bytes,
-                                lane.cross_registration_work.photo_domain_support_peak_temporary_bytes)),
+                                lane.cross_registration_work.photo_domain_support_peak_temporary_bytes
+                                + lane.measurement_work.source_width_chain_retained_bytes)),
                         0 if values.photo_frame_cross is None else values.photo_frame_cross.work.started_peak_temporary_byte_bound,
                         0 if values.photo_frame_output_attempt is None or not (
                             values.photo_frame_output_attempt.height_measurement_started

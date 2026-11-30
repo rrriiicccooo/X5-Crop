@@ -46,6 +46,9 @@ competing interpretations still require every safety check.
 For a single requested slot, independent qualified native evidence for both long edges can establish that slot's width,
 while retaining its full uncertainty. A single observed side, an incomplete pair, or competing interpretations still require
 the corresponding safety checks.
+When all four long edges of two adjacent slots are independently qualified and their intervening separator is directly
+measured, they can also establish a correlated common width while retaining the full observed variation. Shared material
+does not add independent evidence or resolve photo order or placement competition.
 Position anchors, common width, and pitch vary together while retaining the complete measurement ranges of direct
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not
 exclude another interpretation. When position or contact relations remain ambiguous, each interpretation keeps its own

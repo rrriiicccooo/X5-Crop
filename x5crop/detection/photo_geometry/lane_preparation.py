@@ -1141,13 +1141,40 @@ def prepare_template_lane(
                 outer_frame_observation_authority=None,
             ),
         )
+    # Registration uses only the frozen pixel/profile inputs. Produce it
+    # once before width qualification so its exact following storage can be
+    # reserved; phase-dependent membership remains below.
+    cross = register_cross_evidence(
+        profile=cross_profile,
+        top_measurement=top_measurement,
+        bottom_measurement=bottom_measurement,
+        width_axis=width_axis,
+        height_axis=height_axis,
+        height_scale_px_per_mm=scales.height_axis_px_per_mm,
+        lane_reference_trace_px=width_authority.center,
+        maximum_runs_per_role=measurement_plan.cross_bounds.max_registered_runs_per_role,
+        defer_membership=True,
+    )
     source_geometry, source_frame_width_authority = (
         calibrate_source_frame_width(
             source_geometry,
             phase_candidate.result,
             placement_sequence_edges,
+            separator_bands,
+            maximum_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                - max(work.peak_temporary_bytes, phase_candidate.result.receipt.peak_temporary_bytes)
+                - cross_membership_storage_bound(cross, top_measurement, bottom_measurement)),
+            maximum_work_units=max(0, measurement_plan.pixel_bounds.max_pixel_queries
+                - work.pixel_query_count - work.peak_source_value_visit_bound),
         )
     )
+    width_chain = source_frame_width_authority.connected_native_evidence
+    width_chain_bytes = 0 if width_chain is None else width_chain.retained_byte_bound
+    work = replace(work, source_width_chain_retained_bytes=width_chain_bytes,
+        source_width_chain_value_visit_bound=0 if width_chain is None else width_chain.value_visit_bound,
+        peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
+            work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
+            width_chain_bytes))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1216,19 +1243,6 @@ def prepare_template_lane(
             ),
         ),
     )
-    cross = register_cross_evidence(
-        profile=cross_profile,
-        top_measurement=top_measurement,
-        bottom_measurement=bottom_measurement,
-        width_axis=width_axis,
-        height_axis=height_axis,
-        height_scale_px_per_mm=scales.height_axis_px_per_mm,
-        lane_reference_trace_px=width_authority.center,
-        maximum_runs_per_role=(
-            measurement_plan.cross_bounds.max_registered_runs_per_role
-        ),
-        defer_membership=phase.status == PhaseFitStatus.RESOLVED,
-    )
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (phase.status == PhaseFitStatus.RESOLVED
@@ -1244,13 +1258,17 @@ def prepare_template_lane(
                 maximum_compatible_pairs=limits.max_compatible_pairs,
                 maximum_evaluated_fits=limits.max_evaluated_fits,
                 maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-                prior_peak_temporary_bytes=max(work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes),
+                prior_peak_temporary_bytes=max(work.peak_temporary_bytes,
+                    phase.receipt.peak_temporary_bytes + width_chain_bytes),
                 following_reserved_temporary_bytes=cross_membership_storage_bound(cross,
                     top_measurement, bottom_measurement))
             frame_registration = register_photo_frame_cross_stage(phase=phase,
                 source_width_authority=source_frame_width_authority, sequence_edges=placement_sequence_edges,
                 measurement_sets=registered.measurement_sets, source_extent=field.source_extent,
                 width_axis=width_axis, budget=budget)
+    if (cross.membership_receipt is None
+            and cross.registered_top_run_count <= limits.max_registered_runs_per_role
+            and cross.registered_bottom_run_count <= limits.max_registered_runs_per_role):
         cross = register_cross_membership(cross, top_measurement=top_measurement,
             bottom_measurement=bottom_measurement, width_axis=width_axis, height_axis=height_axis,
             height_scale_px_per_mm=scales.height_axis_px_per_mm,
@@ -1269,7 +1287,8 @@ def prepare_template_lane(
                                     - work.late_stage_peak_temporary_bytes - frame_retained))
     work = replace(work, coarse_native_association_work=association_work,
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
-                       work.sequence_connection_work,association_work,work.native_continuity_work))
+                       work.sequence_connection_work,association_work,work.native_continuity_work,
+                       width_chain_bytes))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1280,7 +1299,8 @@ def prepare_template_lane(
         work = replace(work, native_continuity_work=continuity.work,
             pixel_query_count=work.pixel_query_count + continuity.work.pixel_query_count,
             peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
-                work.sequence_connection_work,work.coarse_native_association_work,continuity.work))
+                work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
+                width_chain_bytes))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)
@@ -1293,8 +1313,8 @@ def prepare_template_lane(
         source_extent=field.source_extent,
         photo_support_maximum_temporary_bytes=photo_frame_following_support_memory_bound(
             measurement_plan.pixel_bounds.max_peak_temporary_bytes, frame_registration,
-            work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes,
-            cross.work_receipt.membership_cache_peak_temporary_bytes),
+            work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes + width_chain_bytes,
+            cross.work_receipt.membership_cache_peak_temporary_bytes + width_chain_bytes),
     )
     source_geometry = context.source_scan_geometry
     phase = context.phase_competition

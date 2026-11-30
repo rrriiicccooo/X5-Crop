@@ -203,6 +203,7 @@ def _replay_registration_stage(prepared, saved_stage):
     original, measurement = prepared.cross_input, prepared.measurement_work
     top = next(item for item in prepared.measurement_sets if item.query.purpose == QueryPurpose.TOP_CORRIDOR)
     bottom = next(item for item in prepared.measurement_sets if item.query.purpose == QueryPurpose.BOTTOM_CORRIDOR)
+    source_width_chain_bytes = getattr(measurement, 'source_width_chain_retained_bytes', 0)
     budget = photo_frame_registration_budget(frame_count=prepared.output_slot_count,
         registration=prepared.base_cross_registration,
         maximum_registered_runs_per_role=original.maximum_registered_runs_per_role,
@@ -211,8 +212,9 @@ def _replay_registration_stage(prepared, saved_stage):
         maximum_evaluated_fits=original.maximum_evaluated_fits,
         maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         prior_peak_temporary_bytes=max(combined_measurement_peak(measurement.coverage_receipts,
-            measurement.exterior_work, measurement.sequence_connection_work),
-            prepared.phase_competition.receipt.peak_temporary_bytes),
+            measurement.exterior_work, measurement.sequence_connection_work,
+            source_width_chain_retained_bytes=source_width_chain_bytes),
+            prepared.phase_competition.receipt.peak_temporary_bytes + source_width_chain_bytes),
         following_reserved_temporary_bytes=cross_membership_storage_bound(
             prepared.base_cross_registration, top, bottom))
     replayed = register_photo_frame_cross_stage(phase=prepared.phase_competition,
@@ -283,9 +285,12 @@ def validate_photo_frame_output_replay(
             registration_stage = (None if saved_stage is None
                                   else _replay_registration_stage(prepared, saved_stage))
             work = prepared.cross_registration_work
+            source_width_chain_bytes = getattr(
+                prepared.measurement_work, 'source_width_chain_retained_bytes', 0)
             prior_peak = max(prepared.measurement_work.peak_temporary_bytes,
-                prepared.phase_competition.receipt.peak_temporary_bytes,
-                work.membership_cache_peak_temporary_bytes, work.photo_domain_support_peak_temporary_bytes)
+                prepared.phase_competition.receipt.peak_temporary_bytes + source_width_chain_bytes,
+                work.membership_cache_peak_temporary_bytes + source_width_chain_bytes,
+                work.photo_domain_support_peak_temporary_bytes)
             replayed = build_photo_frame_cross_collection(
                 phase=prepared.phase_competition,
                 source_width_authority=prepared.source_frame_width_authority,

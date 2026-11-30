@@ -100,17 +100,21 @@ from .sequence_connection_model import SequenceConnectionWork
 from .sequence_connections import SequenceConnectionEvidence
 
 
-def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None):
+def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
+                          source_width_chain_retained_bytes=0):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
     return (max(original,0 if sequence is None else sequence.persistent_input_bytes)
             +(0 if sequence is None else sequence.retained_bytes)
             +(0 if association is None else association.peak_temporary_bytes)
-            +(0 if continuity is None else continuity.peak_temporary_bytes))
+            +(0 if continuity is None else continuity.peak_temporary_bytes)
+            + source_width_chain_retained_bytes)
 
 
-def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None):
-    late = late_measurement_peak(coverage,exterior,sequence,association,continuity)
+def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
+                              source_width_chain_retained_bytes=0):
+    late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
+                               source_width_chain_retained_bytes)
     return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes)
 
 
@@ -127,11 +131,13 @@ class TemplateMeasurementWorkReceipt:
     coarse_native_association_work: CoarseNativeAssociationWork | None = None
     native_continuity_work: NativeTraceContinuityWork | None = None
     sequence_connection_work: SequenceConnectionWork | None = None
+    source_width_chain_retained_bytes: int = 0
+    source_width_chain_value_visit_bound: int = 0
 
     @property
     def late_stage_peak_temporary_bytes(self):
         return late_measurement_peak(self.coverage_receipts,self.exterior_work,self.sequence_connection_work,
-            self.coarse_native_association_work,self.native_continuity_work)
+            self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
@@ -139,7 +145,8 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.coarse_native_association_work is None else
                    self.coarse_native_association_work.value_visit_bound)
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.value_visit_bound)
-                + (0 if self.sequence_connection_work is None else self.sequence_connection_work.value_visit_bound))
+                + (0 if self.sequence_connection_work is None else self.sequence_connection_work.value_visit_bound)
+                + self.source_width_chain_value_visit_bound)
 
     @property
     def peak_source_retained_bytes(self) -> int:
@@ -150,6 +157,9 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.sequence_connection_work is None else self.sequence_connection_work.retained_bytes))
 
     def __post_init__(self) -> None:
+        if any(type(value) is not int or value < 0 for value in (
+                self.source_width_chain_retained_bytes, self.source_width_chain_value_visit_bound)):
+            raise ValueError("native chain work must retain nonnegative integer bounds")
         if self.sequence_connection_work is not None and not isinstance(self.sequence_connection_work,SequenceConnectionWork):
             raise TypeError("Sequence connection requires its typed source work")
         if self.native_continuity_work is not None and not isinstance(self.native_continuity_work, NativeTraceContinuityWork):
@@ -159,6 +169,8 @@ class TemplateMeasurementWorkReceipt:
             self.pixel_query_count,
             self.completed_query_count,
             self.peak_temporary_bytes,
+            self.source_width_chain_retained_bytes,
+            self.source_width_chain_value_visit_bound,
         )
         if any(not isinstance(value, int) or value < 0 for value in values):
             raise ValueError("measurement work values must be non-negative")
@@ -183,7 +195,8 @@ class TemplateMeasurementWorkReceipt:
         if association is not None and not isinstance(association, CoarseNativeAssociationWork):
             raise TypeError("measurement work requires typed native association work")
         if self.peak_temporary_bytes != combined_measurement_peak(self.coverage_receipts,self.exterior_work,
-                self.sequence_connection_work,association,self.native_continuity_work):
+                self.sequence_connection_work,association,self.native_continuity_work,
+                self.source_width_chain_retained_bytes):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -724,6 +737,12 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             SourceFrameWidthAuthority,
         ):
             raise TypeError("prepared template lane requires source W authority")
+        chain = self.source_frame_width_authority.connected_native_evidence
+        if (self.measurement_work.source_width_chain_retained_bytes != (
+                0 if chain is None else chain.retained_byte_bound)
+                or self.measurement_work.source_width_chain_value_visit_bound != (
+                    0 if chain is None else chain.value_visit_bound)):
+            raise ValueError("prepared source W lost its complete native chain work")
         width_ids = self.source_scan_geometry.width_state.observation_ids
         if (
             self.source_frame_width_authority.state == EvidenceState.SUPPORTED
@@ -752,7 +771,8 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             raise TypeError("prepared template lane requires its exact cross input")
         if not isinstance(self.cross_registration_work, CrossRegistrationWorkReceipt):
             raise TypeError("prepared lane requires cross registration work")
-        if (self.cross_registration_work.membership_cache_peak_temporary_bytes
+        chain_bytes = self.measurement_work.source_width_chain_retained_bytes
+        if (self.cross_registration_work.membership_cache_peak_temporary_bytes + chain_bytes
                 > self.measurement_plan.pixel_bounds.max_peak_temporary_bytes):
             raise ValueError("membership cache exceeds the compiled source memory bound")
         photo_work = self.cross_registration_work.photo_domain_support_work
@@ -762,8 +782,9 @@ class PreparedTemplateLane(RegisteredTemplateLane):
                 photo_work.maximum_assessments != self.measurement_plan.cross_bounds.max_compatible_pairs
                 or photo_work.maximum_temporary_bytes != photo_frame_following_support_memory_bound(
                     self.measurement_plan.pixel_bounds.max_peak_temporary_bytes, self.photo_frame_registration_stage,
-                    self.measurement_work.peak_temporary_bytes, self.phase_competition.receipt.peak_temporary_bytes,
-                    self.cross_registration_work.membership_cache_peak_temporary_bytes)
+                    self.measurement_work.peak_temporary_bytes,
+                    self.phase_competition.receipt.peak_temporary_bytes + chain_bytes,
+                    self.cross_registration_work.membership_cache_peak_temporary_bytes + chain_bytes)
                 or photo_work.maximum_work_units is not None):
             raise ValueError('canonical photo-local support changed its compiled work bounds')
         if photo_bindings:

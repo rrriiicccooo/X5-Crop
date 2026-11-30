@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import Enum
+from functools import cached_property
 
 import numpy as np
 
@@ -13,11 +14,14 @@ from ...domain import (
     ObservationId,
     PositiveInterval,
 )
-from .observation_types import BoundaryEdgeObservation
+from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation
+from .joint_axis_geometry import JointAxisGeometry
+from .model import BoundaryEvidenceState
 from .physical_identity import physical_fact_id
 from .source_geometry import SourceScanGeometry
 from .template_direct_role_authority import (
     DirectRoleAuthorityBasis,
+    DirectRoleAuthorityFact,
     DirectRoleBindingAuthority,
 )
 from .template_model import (
@@ -66,6 +70,8 @@ class SourceFrameWidthAuthorityFailureKind(str, Enum):
     DIRECT_ROLE_AUTHORITY_UNAVAILABLE = "direct_role_authority_unavailable"
     SOURCE_WIDTH_CLOSURE_UNAVAILABLE = "source_width_closure_unavailable"
     PHYSICAL_WIDTH_CONFLICT = "physical_width_conflict"
+    CONNECTED_NATIVE_CHAIN_UNAVAILABLE = "connected_native_chain_unavailable"
+    CONNECTED_NATIVE_CHAIN_WORK_BOUND_EXCEEDED = "connected_native_chain_work_bound_exceeded"
 
 
 class SourceFrameWidthAuthorityPlacementScope(str, Enum):
@@ -105,6 +111,183 @@ def independent_frame_width_pairs(pairs: tuple[DirectFrameWidthObservation, ...]
                and {left.start_observation_id, left.end_observation_id}.isdisjoint(
                    (right.start_observation_id, right.end_observation_id))
                for index, left in enumerate(pairs) for right in pairs[index + 1:])
+
+
+def _connected_frame_width_chain_ordinals(direction, relations, measured_pairs, sequence_edges, separator_bands,
+                                        *, check_raw=True):
+    """Find measured two-aperture chains without treating shared groups as votes."""
+    pairs = dict(measured_pairs)
+    edges = {edge.observation_id: edge for edge in sequence_edges}
+    bands = {band.observation_id: band for band in separator_bands}
+    if len(pairs) != len(measured_pairs) or len(edges) != len(sequence_edges) or len(bands) != len(separator_bands):
+        raise ValueError("connected native widths require unique parent ledgers")
+    result = []
+    for relation in relations:
+        if not isinstance(relation, SeparatorRelation) or not relation.is_measured:
+            continue
+        ordinal = relation.relation_ordinal
+        left, right = pairs.get(ordinal), pairs.get(ordinal + 1)
+        band = bands.get(relation.separator_band_observation_id)
+        if left is None or right is None or band is None:
+            continue
+        identities = (left.start_observation_id, left.end_observation_id,
+                      right.start_observation_id, right.end_observation_id)
+        if (len(set(identities)) != 4
+                or left.end_evidence_group_id != right.start_evidence_group_id
+                or len(left.evidence_group_ids | right.evidence_group_ids) != 3
+                or relation.end_edge_observation_id != identities[1]
+                or relation.next_start_edge_observation_id != identities[2]
+                or band.evidence_state != BoundaryEvidenceState.SUPPORT):
+            continue
+        expected = ((band.left_edge_observation_id, band.right_edge_observation_id)
+                    if direction > 0 else (band.right_edge_observation_id, band.left_edge_observation_id))
+        if expected != identities[1:3]:
+            continue
+        gap = relation.signed_gap_interval_px
+        if (gap is None or gap.minimum <= 0.0
+                or max(gap.minimum, band.gap_interval_px.minimum)
+                > min(gap.maximum, band.gap_interval_px.maximum)):
+            continue
+        if any(identity not in edges for identity in identities):
+            raise ValueError("connected native width leaves its original edge ledger")
+        if not check_raw:
+            result.append(ordinal)
+            continue
+        raw_sets = tuple(set(edges[identity].transition_ids) for identity in identities)
+        if (any(not raw for raw in raw_sets)
+                or any(len(raw) != len(edges[identity].transition_ids)
+                       for identity, raw in zip(identities, raw_sets, strict=True))
+                or any(not a.isdisjoint(b) for index, a in enumerate(raw_sets)
+                       for b in raw_sets[index + 1:])):
+            continue
+        result.append(ordinal)
+    return tuple(result)
+
+
+def connected_frame_width_chains(fit, measured_pairs, sequence_edges, separator_bands) -> tuple[int, ...]:
+    """Return positive registered links between already-qualified native pairs."""
+    return _connected_frame_width_chain_ordinals(fit.template.direction, fit.adjacency_relations,
+                                                measured_pairs, sequence_edges, separator_bands)
+
+
+@dataclass(frozen=True)
+class _ConnectedFrameWidthMeasurement:
+    pairs: tuple[tuple[int, DirectFrameWidthObservation], ...]
+    adjacency_ordinals: tuple[int, ...]
+    observed_width_px: FiniteInterval | None
+    width_state: JointAxisGeometry | None
+
+
+def connected_frame_width_evidence_bounds(input_width_state, role_facts, native_edges, separator_bands,
+                                          adjacency_relations, count):
+    """Preflight only frozen lengths before visiting raw IDs or projecting lines."""
+    native_vertices = sum(0 if edge.sequence_connection_constraint is None else
+                          len(edge.sequence_connection_constraint.physical_line_region.vertices)
+                          for edge in native_edges)
+    work = (4096 + 128 * (len(role_facts) + len(native_edges) + len(separator_bands))
+            + 64 * len(adjacency_relations) + 32 * native_vertices
+            + 32 * sum(len(edge.transition_ids) for edge in native_edges)
+            + 256 * len(input_width_state.vertices))
+    # Original edges/bands and their dense constraints remain owned by the
+    # same prepared source. Charge the new references, retained fact/axis
+    # snapshots and cached width result; no native payload is copied.
+    retained = (16384 + 2048 * len(role_facts) + 1024 * len(native_edges)
+                + 1024 * len(adjacency_relations) + 512 * len(separator_bands)
+                + 1024 * len(input_width_state.vertices) + 2048 * count
+                + 128 * len(input_width_state.observation_ids)
+                + 128 * sum(len(fact.trace_coordinates_px)
+                            + len(fact.blocking_material_conflict_ids)
+                            + len(fact.supporting_outer_material_observation_ids) for fact in role_facts))
+    return work, retained
+
+
+@dataclass(frozen=True)
+class ConnectedFrameWidthEvidence:
+    """Frozen local inputs for one correlated, directly measured aperture chain.
+
+    The shared separator remains one physical group. Complete native roles
+    precede this proof; neither W, pitch nor a successful output grants them.
+    The full hull protects observed aperture variation without independence or
+    averaging assumptions. No phase, ordinal or additional native role follows.
+    """
+
+    count: int
+    direction: int
+    input_width_state: JointAxisGeometry
+    role_facts: tuple[DirectRoleAuthorityFact, ...]
+    native_edges: tuple[BoundaryEdgeObservation, ...]
+    separator_bands: tuple[SeparatorBandObservation, ...]
+    adjacency_relations: tuple[SeparatorRelation | ContactRelation | OverlapRelation, ...]
+
+    def __post_init__(self) -> None:
+        indices = tuple(fact.role_index for fact in self.role_facts)
+        if (type(self.count) is not int or self.count < 2
+                or type(self.direction) is not int or self.direction not in (-1, 1)
+                or not isinstance(self.input_width_state, JointAxisGeometry)
+                or indices != tuple(sorted(set(indices)))
+                or any(index >= 2 * self.count for index in indices)
+                or any(type(relation.relation_ordinal) is not int for relation in self.adjacency_relations)
+                or tuple(relation.relation_ordinal for relation in self.adjacency_relations)
+                != tuple(range(1, len(self.adjacency_relations) + 1))
+                or len(self.adjacency_relations) >= self.count):
+            raise ValueError("connected native width input scope is invalid")
+        expected_edges = {fact.observation_id for fact in self.role_facts
+                          if fact.has_topology_independent_coordinate_authority}
+        expected_bands = {relation.separator_band_observation_id for relation in self.adjacency_relations
+                          if isinstance(relation, SeparatorRelation) and relation.is_measured}
+        if (len({edge.observation_id for edge in self.native_edges}) != len(self.native_edges)
+                or {edge.observation_id for edge in self.native_edges} != expected_edges
+                or len({band.observation_id for band in self.separator_bands}) != len(self.separator_bands)
+                or {band.observation_id for band in self.separator_bands} != expected_bands):
+            raise ValueError("connected native width lost its complete original parents")
+        self.measurement
+
+    @cached_property
+    def measurement(self) -> _ConnectedFrameWidthMeasurement:
+        facts = {fact.role_index: fact for fact in self.role_facts}
+        edges = {edge.observation_id: edge for edge in self.native_edges}
+        overlaps = {ordinal for relation in self.adjacency_relations if isinstance(relation, OverlapRelation)
+                    for ordinal in (relation.relation_ordinal, relation.relation_ordinal + 1)}
+        physical = self.input_width_state.extent_projection_px()
+        pairs = []
+        for index in range(self.count):
+            start, end = facts.get(2 * index), facts.get(2 * index + 1)
+            if (index + 1 in overlaps or start is None or end is None
+                    or not start.has_topology_independent_coordinate_authority
+                    or not end.has_topology_independent_coordinate_authority
+                    or start.evidence_group_id == end.evidence_group_id):
+                continue
+            left, right = ((edges[start.observation_id], edges[end.observation_id]) if self.direction > 0
+                           else (edges[end.observation_id], edges[start.observation_id]))
+            low = max(physical.minimum, right.effective_full_position_interval_px.minimum
+                      - left.effective_full_position_interval_px.maximum)
+            high = min(physical.maximum, right.effective_full_position_interval_px.maximum
+                       - left.effective_full_position_interval_px.minimum)
+            if low <= 0.0 or high < low:
+                raise ValueError("connected native width contradicts the original physical extent")
+            pairs.append((index + 1, DirectFrameWidthObservation(start.observation_id, end.observation_id,
+                start.evidence_group_id, end.evidence_group_id, FiniteInterval(low, high))))
+        pairs = tuple(pairs)
+        links = _connected_frame_width_chain_ordinals(self.direction, self.adjacency_relations, pairs,
+                                                     self.native_edges, self.separator_bands)
+        if not links:
+            return _ConnectedFrameWidthMeasurement(pairs, (), None, None)
+        observed = FiniteInterval(min(pair.width_px.minimum for _, pair in pairs),
+                                  max(pair.width_px.maximum for _, pair in pairs))
+        identities = tuple(sorted({identity for _, pair in pairs
+                                   for identity in (pair.start_observation_id, pair.end_observation_id)}, key=str))
+        width_state = self.input_width_state.intersect_observed_extent(observed, observation_ids=identities)
+        return _ConnectedFrameWidthMeasurement(pairs, links, observed, width_state)
+
+    @property
+    def retained_byte_bound(self) -> int:
+        return connected_frame_width_evidence_bounds(self.input_width_state, self.role_facts,
+            self.native_edges, self.separator_bands, self.adjacency_relations, self.count)[1]
+
+    @property
+    def value_visit_bound(self) -> int:
+        return connected_frame_width_evidence_bounds(self.input_width_state, self.role_facts,
+            self.native_edges, self.separator_bands, self.adjacency_relations, self.count)[0]
 
 
 def complete_frame_width_observations(
@@ -183,6 +366,8 @@ class SourceFrameWidthAuthority:
     observation_ids: tuple[ObservationId, ...]
     failure_kind: SourceFrameWidthAuthorityFailureKind | None
     reason: str | None
+    native_chain_adjacency_ordinals: tuple[int, ...] = ()
+    connected_native_evidence: ConnectedFrameWidthEvidence | None = None
 
     def __post_init__(self) -> None:
         supported = self.state == EvidenceState.SUPPORTED
@@ -190,6 +375,38 @@ class SourceFrameWidthAuthority:
             EvidenceState.UNAVAILABLE,
             EvidenceState.CONTRADICTED,
         }
+        connected = self.basis == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
+        proof = self.connected_native_evidence
+        if (tuple(sorted(set(self.native_chain_adjacency_ordinals))) != self.native_chain_adjacency_ordinals
+                or any(type(ordinal) is not int or ordinal <= 0 for ordinal in self.native_chain_adjacency_ordinals)):
+            raise ValueError("native chain adjacency ledger is invalid")
+        if proof is not None and not isinstance(proof, ConnectedFrameWidthEvidence):
+            raise ValueError("source W native inputs must use their typed evidence")
+        if (self.failure_kind == SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_UNAVAILABLE
+                and proof is None):
+            raise ValueError("failed native-chain attempt must retain its original inputs and cost")
+        if connected:
+            if not isinstance(proof, ConnectedFrameWidthEvidence) or not proof.measurement.adjacency_ordinals:
+                raise ValueError("connected source W requires its original native inputs")
+            measured = proof.measurement
+            identities = tuple(sorted({identity for _, pair in measured.pairs
+                for identity in (pair.start_observation_id, pair.end_observation_id)}, key=str))
+            expected_roles = tuple(next((fact.observation_id for fact in proof.role_facts
+                if fact.role_index == index and fact.observation_id in identities), None)
+                for index in range(2 * proof.count))
+            if (self.native_chain_adjacency_ordinals != measured.adjacency_ordinals
+                    or self.supporting_frame_ordinals != tuple(ordinal for ordinal, _ in measured.pairs)
+                    or self.observation_ids != identities or self.supporting_role_observation_ids != expected_roles
+                    or len(self.placement_phase_anchor_observation_ids) != 2 * proof.count
+                    or self.width_px != measured.width_state.extent_projection_px()
+                    or self.canonical_width_px != measured.width_state.design_extent_mm
+                    * measured.width_state.canonical_state()[1]):
+                raise ValueError("connected source W does not replay its complete native chain")
+        elif self.native_chain_adjacency_ordinals or proof is not None and (
+                self.state != EvidenceState.UNAVAILABLE or self.basis is not None
+                or self.failure_kind != SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_UNAVAILABLE
+                or proof.measurement.adjacency_ordinals):
+            raise ValueError("ordinary source W contains unrelated native chain evidence")
         if (
             not self.authority_id
             or not (supported or failed)
@@ -247,6 +464,13 @@ class SourceFrameWidthAuthority:
                         and len(self.observation_ids) >= 4
                     )
                     or (
+                        self.basis == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
+                        and len(self.supporting_frame_ordinals) >= 2
+                        and not self.supporting_constraint_ids
+                        and len(self.observation_ids) >= 4
+                        and bool(self.native_chain_adjacency_ordinals)
+                    )
+                    or (
                         self.basis == SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME
                         and self.supporting_frame_ordinals == (1,)
                         and not self.supporting_constraint_ids
@@ -299,6 +523,25 @@ class SourceFrameWidthAuthority:
 
         if self.state != EvidenceState.SUPPORTED:
             return False
+        if self.connected_native_evidence is not None:
+            proof = self.connected_native_evidence
+            if fit.template.count != proof.count or fit.template.direction != proof.direction:
+                return False
+            if any(isinstance(relation, OverlapRelation) and (
+                    relation.relation_ordinal in self.supporting_frame_ordinals
+                    or relation.relation_ordinal + 1 in self.supporting_frame_ordinals)
+                   for relation in fit.adjacency_relations):
+                return False
+            current = {relation.relation_ordinal: relation for relation in fit.adjacency_relations}
+            original = {relation.relation_ordinal: relation for relation in proof.adjacency_relations}
+            for ordinal in self.native_chain_adjacency_ordinals:
+                relation = current.get(ordinal)
+                parent = original[ordinal]
+                if (not isinstance(relation, SeparatorRelation) or not relation.is_measured
+                        or relation.observation_ids != parent.observation_ids
+                        or relation.signed_gap_interval_px.minimum < parent.signed_gap_interval_px.minimum
+                        or relation.signed_gap_interval_px.maximum > parent.signed_gap_interval_px.maximum):
+                    return False
         phase_anchor_ids = tuple(
             binding.observation_id
             if binding is not None
@@ -329,6 +572,7 @@ def _failed_source_width_authority(
     state: EvidenceState,
     failure_kind: SourceFrameWidthAuthorityFailureKind,
     reason: str,
+    *, connected_native_evidence: ConnectedFrameWidthEvidence | None = None,
 ) -> SourceFrameWidthAuthority:
     fit = phase.best
     return SourceFrameWidthAuthority(
@@ -352,6 +596,7 @@ def _failed_source_width_authority(
         observation_ids=(),
         failure_kind=failure_kind,
         reason=reason,
+        connected_native_evidence=connected_native_evidence,
     )
 
 
@@ -453,6 +698,8 @@ def calibrate_source_frame_width(
     source_geometry: SourceScanGeometry,
     phase: PhaseFitResult,
     sequence_edges: tuple[BoundaryEdgeObservation, ...],
+    separator_bands: tuple[SeparatorBandObservation, ...] = (),
+    *, maximum_temporary_bytes: int | None = None, maximum_work_units: int | None = None,
 ) -> tuple[SourceScanGeometry, SourceFrameWidthAuthority]:
     """Measure W from reliable local pairs or the independent direct system.
 
@@ -463,6 +710,9 @@ def calibrate_source_frame_width(
     are checked when consuming W, inferring adjacency and deciding output.
     """
 
+    if any(value is not None and (type(value) is not int or value < 0)
+           for value in (maximum_temporary_bytes, maximum_work_units)):
+        raise ValueError("connected native width limits must be nonnegative integers")
     fit = phase.best
     if fit is None:
         return source_geometry, _failed_source_width_authority(
@@ -536,6 +786,43 @@ def calibrate_source_frame_width(
             SourceFrameWidthAuthorityFailureKind.PHYSICAL_WIDTH_CONFLICT,
             "direct lattice W estimate leaves the physical source distribution",
         )
+    connected_evidence = None
+    native_chain_ordinals = ()
+    if (complete_frame_projection is None and lattice_projection is None and not incomplete_pair_present
+            and len(measured_pairs) >= 2 and _connected_frame_width_chain_ordinals(
+                fit.template.direction, fit.adjacency_relations, measured_pairs, sequence_edges,
+                separator_bands, check_raw=False)):
+        edge_ids = {fact.observation_id for fact in direct.facts
+                    if fact.has_topology_independent_coordinate_authority}
+        band_ids = {relation.separator_band_observation_id for relation in fit.adjacency_relations
+                    if isinstance(relation, SeparatorRelation) and relation.is_measured}
+        if (edge_ids.issubset(edge.observation_id for edge in sequence_edges)
+                and band_ids.issubset(band.observation_id for band in separator_bands)):
+            native_edges = tuple(edge for edge in sequence_edges if edge.observation_id in edge_ids)
+            native_bands = tuple(band for band in separator_bands if band.observation_id in band_ids)
+            required_work, required_bytes = connected_frame_width_evidence_bounds(
+                source_geometry.width_state, direct.facts, native_edges, native_bands,
+                fit.adjacency_relations, fit.template.count)
+            if (maximum_temporary_bytes is not None and required_bytes > maximum_temporary_bytes
+                    or maximum_work_units is not None and required_work > maximum_work_units):
+                return source_geometry, _failed_source_width_authority(phase, EvidenceState.UNAVAILABLE,
+                    SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_WORK_BOUND_EXCEEDED,
+                    f"native chain requires {required_work} value visits / {required_bytes} retained bytes; "
+                    f"available {maximum_work_units} / {maximum_temporary_bytes}")
+            connected_evidence = ConnectedFrameWidthEvidence(
+                count=fit.template.count, direction=fit.template.direction,
+                input_width_state=source_geometry.width_state, role_facts=direct.facts,
+                native_edges=native_edges, separator_bands=native_bands,
+                adjacency_relations=fit.adjacency_relations,
+            )
+            if connected_evidence.measurement.pairs != measured_pairs:
+                raise ValueError("connected native widths changed their original role mapping")
+            native_chain_ordinals = connected_evidence.measurement.adjacency_ordinals
+            if not native_chain_ordinals:
+                return source_geometry, _failed_source_width_authority(phase, EvidenceState.UNAVAILABLE,
+                    SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_UNAVAILABLE,
+                    "registered aperture chain lacks distinct complete native raw parents",
+                    connected_native_evidence=connected_evidence)
     if complete_frame_projection is not None and lattice_projection is not None:
         lattice_width, lattice_identities, constraint_ids = lattice_projection
         minimum = max(
@@ -578,6 +865,12 @@ def calibrate_source_frame_width(
         basis = SourceFrameWidthAuthorityBasis.DIRECT_LATTICE_CLOSURE
         supporting_frame_ordinals = ()
         observed, identities, constraint_ids = lattice_projection
+    elif connected_evidence is not None:
+        basis = SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
+        supporting_frame_ordinals = tuple(ordinal for ordinal, _ in measured_pairs)
+        observed = connected_evidence.measurement.observed_width_px
+        identities = complete_frame_identities
+        constraint_ids = ()
     else:
         return source_geometry, _failed_source_width_authority(
             phase,
@@ -585,10 +878,10 @@ def calibrate_source_frame_width(
             SourceFrameWidthAuthorityFailureKind
             .SOURCE_WIDTH_CLOSURE_UNAVAILABLE,
             "source W requires the complete sole requested Frame, two independent complete Frames, "
-            "or one retained rank-three direct lattice",
+            "a measured complete native aperture chain, or one retained rank-three direct lattice",
         )
     try:
-        width_state = source_geometry.width_state.intersect_observed_extent(
+        width_state = connected_evidence.measurement.width_state if connected_evidence is not None else source_geometry.width_state.intersect_observed_extent(
             observed,
             observation_ids=identities,
         )
@@ -622,8 +915,7 @@ def calibrate_source_frame_width(
         else None
         for binding in fit.role_bindings
     )
-    authority = SourceFrameWidthAuthority(
-        authority_id=physical_fact_id(
+    identity_inputs = (
             "source-frame-width-authority",
             phase.template.template_id,
             placement_scope.value,
@@ -635,7 +927,21 @@ def calibrate_source_frame_width(
             constraint_ids,
             width_px,
             identities,
-        ),
+    )
+    if connected_evidence is not None:
+        # Dense constraint payloads remain referenced by the proof, never
+        # expanded into a temporary repr just to identify one W measurement.
+        identity_inputs += (connected_evidence.direction, native_chain_ordinals,
+            connected_evidence.input_width_state,
+            tuple((edge.observation_id, edge.effective_full_position_interval_px, edge.transition_ids)
+                  for edge in connected_evidence.native_edges),
+            tuple((fact.role_index, fact.observation_id, fact.evidence_group_id, fact.bases)
+                  for fact in connected_evidence.role_facts),
+            tuple((relation.relation_ordinal, relation.observation_ids, relation.signed_gap_interval_px)
+                  for relation in connected_evidence.adjacency_relations
+                  if isinstance(relation, SeparatorRelation) and relation.is_measured))
+    authority = SourceFrameWidthAuthority(
+        authority_id=physical_fact_id(*identity_inputs),
         state=EvidenceState.SUPPORTED,
         placement_scope=placement_scope,
         placement_integer_slot_offset=(
@@ -651,6 +957,8 @@ def calibrate_source_frame_width(
         observation_ids=identities,
         failure_kind=None,
         reason=None,
+        native_chain_adjacency_ordinals=native_chain_ordinals,
+        connected_native_evidence=connected_evidence,
     )
     return calibrated, authority
 

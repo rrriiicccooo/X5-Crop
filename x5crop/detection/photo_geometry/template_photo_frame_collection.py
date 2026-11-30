@@ -389,9 +389,11 @@ def validate_photo_frame_registration_parent(prepared, stage):
 
     original = prepared.cross_input
     measurement = prepared.measurement_work
+    chain_bytes = measurement.source_width_chain_retained_bytes
     early_peak = max(combined_measurement_peak(measurement.coverage_receipts,
-        measurement.exterior_work, measurement.sequence_connection_work),
-        prepared.phase_competition.receipt.peak_temporary_bytes)
+        measurement.exterior_work, measurement.sequence_connection_work,
+        source_width_chain_retained_bytes=chain_bytes),
+        prepared.phase_competition.receipt.peak_temporary_bytes + chain_bytes)
     expected = photo_frame_registration_budget(frame_count=prepared.output_slot_count,
         registration=prepared.base_cross_registration,
         maximum_registered_runs_per_role=original.maximum_registered_runs_per_role,

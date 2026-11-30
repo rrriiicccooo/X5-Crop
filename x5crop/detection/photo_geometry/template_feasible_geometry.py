@@ -410,7 +410,10 @@ def sequence_feasible_system(
         (expression, interval)
         for expression, interval in zip(
             roles,
-            sequence.model_role_intervals_px,
+            # These expressions are physical boundary coordinates. Statistical
+            # fit/model boxes may rank or represent a fit, but cannot remove a
+            # state admitted by the full native uncertainty and shared system.
+            sequence.model_full_role_intervals_px,
             strict=True,
         )
     ) + (

@@ -1066,8 +1066,8 @@ source pitch、base relation、direct separator refit、双候选 local completi
   资格，唯一 `SourceFrameWidthAuthority` 都可以从局部直接事实测量该 source 的 W。恢复 pre-local
   proposal 后，先按恢复的 native binding 重评直接角色、lattice 与 coverage，再测量 W；不能用恢复前
   空 fit 的权限摘要跳过已存在的直接事实。原 phase failure、runner 与资格阻断继续保留。测量、消费与自动输出
-  是三个职责：远处 coverage、全局 phase/rank 或另一角色的反证不得抹去已可靠测得的局部宽度。它有三类
-  基础闭合：至少两张具有独立直接双边的完整 Frame 形成 `independent_complete_frames`；或全部保留的
+  是三个职责：远处 coverage、全局 phase/rank 或另一角色的反证不得抹去已可靠测得的局部宽度。其
+  基础闭合包括：至少两张具有独立直接双边的完整 Frame 形成 `independent_complete_frames`；或全部保留的
   direct-role 坐标系统已使 `(phase,W,pitch)` 达到 rank 3 时，把同一线性系统对 W 的有界投影记录为
   `direct_lattice_closure`。后者只是一份相关 W，不是第四条证据，不回写
   `GlobalLatticeAuthority.frame_width_observation_ids`，也不增加 constraint rank。每条 direct constraint 保存
@@ -1084,7 +1084,17 @@ source pitch、base relation、direct separator refit、双候选 local completi
   `width_authority_basis`；只有该完整单格 basis 可以使用恰好两条原 W observation，不能据此降低普通
   source-W provenance 条件。原 Cross、holder、完整竞争集合与输出 Gate 继续独立核验。
 
-  三类基础都先保存不依赖 fitted Grid W 的测量区间，再由消费端与 retained placement 的连续 W 相交；
+  原完整 Frame 与 direct-lattice 基础均不能闭合时，两张相邻完整 Frame 可以用
+  `connected_complete_frames` 保存一份相关 W。四条 native 边须先各自拥有 topology-independent
+  坐标权限，原始 transition 集合非空且两两不重叠；中间两边精确对应同一已登记正宽 separator 的
+  END／START，三个 evidence group 的身份必须完整保留。该 band 可以是 normal、narrow 或 wide，
+  仍由原 material 资格拥有，不能把二区域支撑写成三区域。共享 band 始终是一份相关事实，不能计成
+  两张独立 Frame。全部合格完整 Frame 的完整宽度取 hull，不取交集、平均或有利子集；Overlap
+  涉及的 Frame 不参加。证明保存原完整角色账本、native 边、实测 band、连续邻接前缀及原 source
+  轴状态，并重放全部配对和连接。它只测量同一 conditional role mapping 下的 W，不补 phase、ordinal
+  或 rank，不授权额外 native rebind、弱线让位或原要求独立完整 Frame 的消费路径。
+
+  各基础都先保存不依赖 fitted Grid W 的测量区间，再由消费端与 retained placement 的连续 W 相交；
   交集为空时保留测量和完整 proposal，以 `source_frame_width_conflict` 阻止该 placement 获得资格。测量的
   canonical W 只是区间内代表值，不是额外的精确约束；原联合拟合代表仍在交集内时保持它，不能单独换成
   测量中心而破坏 phase/pitch/W 的相关性。消费端保留原测量与完整交集；W 区间或派生关系变化时，即使
@@ -1135,6 +1145,7 @@ source pitch、base relation、direct separator refit、双候选 local completi
 | 没有 retained role mapping | `placement_hypothesis_unavailable`；不能虚构完整 Frame 配对 |
 | count 为 1，唯一 Frame 两端均为已有独立合格 native 坐标，完整 pair 覆盖全部请求 | 建立 `complete_single_frame` source W；保留原 scope／phase 缺口，不加 rank，也不推导缺角色 |
 | 至少两张正确配对、独立且完整的 native Frame；全局 rank 不足、远处 coverage 不完整或 placement 尚 unresolved | 建立 `independent_complete_frames` source W；保留原 placement 缺口，不能以 W 冒充 phase/pitch/coverage |
+| 两张相邻完整 native Frame 由同一实测正宽 separator 连接；四条已有获权边、三个原 evidence group 和全部 raw 身份均闭合 | 原闭合基础不可用时建立 `connected_complete_frames`；保存相关完整宽度 hull，不增加独立票数、rank、phase 或 native rebind 权限 |
 | 某个配对角色不具权限或有反证 | 该 pair 不参加 W 测量；其它合格完整 Frame 不受牵连，原角色反证继续保留 |
 | 全部 retained direct-role constraints 共同达到 rank 3，且参与约束本身有效 | 建立 `direct_lattice_closure` source W；全部约束参与同一相关 W 投影，不挑有利三行，也不再登记 Frame-width rank |
 | 上述两组 W 约束同时可用且区间相交 | 建立 `reconciled_direct_constraints`，只发布交集；保留完整 Frame ordinal、rank-3 constraint 与 observation provenance，不增加 rank |
@@ -1150,7 +1161,7 @@ source pitch、base relation、direct separator refit、双候选 local completi
 | 双侧未绑定 Frame 没有上述唯一 pair 或唯一单侧 edge | 保留已有 Grid proposal；其放置和准入由 anchor、pitch、local relation、coverage 与完整风险包络负责 |
 | 无权 `LOCAL_REFINEMENT`，opposite 已授权，W 不依赖该线，且 W 走廊中只有该线相容 | 该角色成为 `validation_only`；完整相关 W 推导坐标，记录 role index 与 validation observation ID |
 | 弱线参与 W、opposite 未授权、W 走廊多解，或该线承担 `PHASE_ANCHOR` | 不让位；原 `direct_role_binding_authority_unavailable` 保持 |
-| 两类 source-W 基础均不能闭合 | `source_width_closure_unavailable`；缺失 opposite 时继续为 `common_width_authority_unavailable` |
+| 全部 source-W 基础均不能闭合 | `source_width_closure_unavailable`；缺失 opposite 时继续为 `common_width_authority_unavailable` |
 
 `SourceFrameWidthAuthority` 只回答 W 是否已独立闭合；它不自动证明由 W 推导的 opposite 与相邻 Frame
 仍保持普通 topology。`SourceFrameWidthTopologyAssessment` 在 correlated-W inference 已实际取得角色权限后，
@@ -1985,6 +1996,11 @@ Enclosing pair 以 source 已闭合的 `fixed_height_px` 与 canonical H 检查�
 frame；实际可达位置与两轴保护的消费合同见第 10 节。只有一侧直接可见时，固定 W 推导 opposite，
 并平移同一条直线证据；两侧都直接可见时各自保留独立 observation，不把远处 model residual 复制到本 Frame。
 
+共同 phase／W／pitch／local delta 的物理可行系统使用 `model_full_role_intervals_px` 约束角色表达式，
+同时保留原获权 native full anchor、实测 signed gap 和同状态尺度关系。较窄的
+`model_role_intervals_px` 只参与统计拟合及代表，不得删除完整物理约束允许的状态；重新消费 source W
+时，native full 不变也不能用重建后的统计 fit hull 间接缩窄输出保护。
+
 ### 9.1 当前选择合同
 
 当前 production 只使用 typed hard facts 和证据职责，不使用加权总分、confidence 补偿、top-K、
@@ -2778,7 +2794,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 146。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 147。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -2802,6 +2818,16 @@ Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟�
 
 完整历史成员资格验证只在显式开发诊断中执行；原有完整输入、资源预检、成员、反证和重放合同保持。
 普通运行仍执行全部 proposal 生成与独立 Review，不为该未请求的后置验证计算或申报工作量。
+
+连接完整 Frame 的 source-W 证明在构造及 raw／物理域重放前，按全部冻结输入长度预检保留量和
+值访问上界；原 native／band／密集 payload 由同一 source 共享，不复制或重复申报。新引用、角色与
+轴状态快照及缓存结果由 `source_width_chain_retained_bytes` 计入持续晚期存储；
+`source_width_chain_value_visit_bound` 计入原 source pixel／value 共同池。原 phase、Cross membership
+和后续照片支撑与该保留量共同存活时仍须合并核验。历史成员消费自身剩余工作及内存池，成功与失败
+body 的原父证据和全部已执行费用均重放；预算不足在构造前记录
+`connected_native_chain_work_bound_exceeded`，raw 不独立则保留失败 body，不能以失败清零成本。
+候选无关的 Cross 原始登记只运行一次，先于 W 预检产生可准确预留的输入；phase-dependent
+membership 仍在既有早期照片优先登记之后运行，resolved 与未 resolved 的原流程均保留，额度不增加。
 
 照片范围空间证明不新增像素查询、直线拟合、搜索自由度或缓存。进入前按全部原登记边、联合域顶点、
 原始 transition、trace 和观察数规划整批 metadata 工作；观察数乘 requested Frame 数不得超过原
@@ -3242,7 +3268,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_contact.py` | candidate-independent `ContactEdgeObservation`：从既有 authoritative edge ledger 证明唯一共享 physical edge，不读取像素或选择 ordinal |
 | `photo_geometry/template_overlap.py` | candidate-independent `OverlapEdgePairObservation`：从既有 authoritative edge ledger 登记唯一反序 END/START pair，不读取像素或选择 ordinal |
 | `photo_geometry/source_geometry.py`、`joint_axis_geometry.py` | source W/H extent、scan-scale authority 与不增加 direct provenance 的相关 interval 收紧 |
-| `photo_geometry/template_frame_width.py` | canonical `SourceFrameWidthAuthority` 的可靠完整 Frame/direct-lattice 测量；与 placement 消费分离的 W 区间、相关投影/reconciliation、单边 opposite 推导及其 topology assessment；缺失整 Frame 仍归 Grid，scope 不改变资格/runner，不重复增加 rank 或重编译 template |
+| `photo_geometry/template_frame_width.py` | canonical `SourceFrameWidthAuthority` 的可靠完整 Frame、实测连接完整 Frame 与 direct-lattice 测量；与 placement 消费分离的 W 区间、相关投影/reconciliation、单边 opposite 推导及其 topology assessment；缺失整 Frame 仍归 Grid，scope 不改变资格/runner，不重复增加 rank 或重编译 template |
 | `photo_geometry/template_aspect_ratio_model.py`、`template_aspect_ratio.py` | 校准 W/H 比例的 typed authority、相关 H 推断与 direct H 物理对账 |
 | `photo_geometry/template_model.py` | Sequence coordinate/evidence identity、`AdjacencyRelation` sum type、measured separator 的直接 gap identity 与相关 delta realization，以及统一 O(count) prefix |
 | `photo_geometry/template_phase_model.py`、`template_phase_candidate_model.py` | phase 的 typed input/outcome、role binding、projection authority ceiling 与有界候选数值类型 |

@@ -1801,7 +1801,7 @@ def _validate_aperture_aspect_ratio_authority(value: object) -> None:
         )
         or not value_validation._valid_ids(value["width_observation_ids"])
         or not (width_basis is None or isinstance(width_basis,str) and width_basis in {
-            'independent_complete_frames','direct_lattice_closure','reconciled_direct_constraints',
+            'independent_complete_frames','connected_complete_frames','direct_lattice_closure','reconciled_direct_constraints',
             'complete_single_frame'})
     ):
         raise ValueError("aperture aspect-ratio authority state is invalid")
@@ -1851,6 +1851,7 @@ def _validate_aperture_aspect_ratio_authority(value: object) -> None:
             or width_basis is None
             or (len(value['width_observation_ids']) != 2 if width_basis == 'complete_single_frame'
                 else len(value['width_observation_ids']) < 3)
+            or width_basis == 'connected_complete_frames' and len(value['width_observation_ids']) < 4
         ):
             raise ValueError("supported aspect-ratio authority is invalid")
     elif (
@@ -3178,7 +3179,8 @@ def _validate_geometry(
         )
         _validate_enclosing_support_aperture_authority(enclosing_aperture)
         source_width = lane.get("source_frame_width_authority")
-        sequence_validation._validate_source_frame_width_authority(source_width)
+        sequence_validation._validate_source_frame_width_authority(source_width, read_proof=_read_common_proof)
+        _validate_source_width_chain_work(source_width, lane)
         source_width_topology = lane.get(
             "source_frame_width_topology_assessment"
         )
@@ -3732,6 +3734,116 @@ def _validate_phase_candidate_projection(
                 raise ValueError("retained direct role lost its native binding")
 
 
+def _validate_source_width_chain_work(source_width, work) -> None:
+    """Match canonical retained/visited work to the one saved attempt body."""
+    body = source_width["connected_native_evidence"]
+    if body is None and source_width["failure_kind"] == "connected_native_chain_unavailable":
+        raise ValueError("failed source W native-chain attempt lost its original inputs and cost")
+    proof = (None if body is None else
+             _read_common_proof(source_width, SourceFrameWidthAuthority).connected_native_evidence)
+    expected = {
+        "source_width_chain_retained_bytes": 0 if proof is None else proof.retained_byte_bound,
+        "source_width_chain_value_visit_bound": 0 if proof is None else proof.value_visit_bound,
+    }
+    if (not isinstance(work, dict)
+            or any(type(work.get(key)) is not int or work[key] != value for key, value in expected.items())):
+        raise ValueError("source W native-chain work changed its complete original attempt")
+
+
+def _validate_connected_source_width_provenance(lane, production_lane, query_records) -> None:
+    """Bind the original W scope to native ledgers, without rebuilding a fit."""
+    from types import SimpleNamespace
+    from x5crop.detection.photo_geometry.template_direct_role_authority import (
+        DirectRoleAuthorityBasis, DirectRoleInputPreparation, intrinsic_direct_role_authority_bases,
+    )
+    from x5crop.detection.photo_geometry.template_model import ContactRelation, SeparatorRelation
+    from x5crop.detection.photo_geometry.template_phase_observations import prepare_projection_facts
+
+    raw = lane["source_frame_width_authority"]
+    if raw != production_lane["source_frame_width_authority"]:
+        raise ValueError("development changed its original source W authority")
+    _validate_source_width_chain_work(raw, lane["measurement_work"])
+    if raw["connected_native_evidence"] is None:
+        return
+    authority = _read_common_proof(raw, SourceFrameWidthAuthority)
+    proof = authority.connected_native_evidence
+    observations = lane["observations"]
+    edges = tuple(_read_common_proof(item, BoundaryEdgeObservation) for item in observations["sequence_edges"])
+    bands = tuple(_read_common_proof(item, SeparatorBandObservation) for item in observations["separator_bands"])
+    outer = tuple(_read_common_proof(item, OuterMaterialBoundaryObservation)
+                  for item in observations["outer_material_boundaries"])
+    edge_by_id = {item.observation_id: item for item in edges}
+    band_by_id = {item.observation_id: item for item in bands}
+    if (len(edge_by_id) != len(edges) or len(band_by_id) != len(bands)
+            or any(edge_by_id.get(item.observation_id) != item for item in proof.native_edges)
+            or any(band_by_id.get(item.observation_id) != item for item in proof.separator_bands)):
+        raise ValueError("connected source W changed or borrowed original native parents")
+    phase_input = _read_common_proof(lane["phase_input"], TemplatePhaseInput)
+    if proof.count != phase_input.template.count or proof.direction != phase_input.template.direction:
+        raise ValueError("connected source W changed its original template scope")
+    measurements = tuple(_read_common_proof(
+        {field.name: item[field.name] for field in fields(PhotoBoundaryMeasurementSet)}, PhotoBoundaryMeasurementSet)
+        for item in query_records if item["query"]["lane_id"] == lane["lane_id"]
+        and item["query"]["purpose"] == QueryPurpose.SEQUENCE_ANCHOR_WINDOW.value)
+    if not measurements:
+        raise ValueError("connected source W lost its original intrinsic measurement ledger")
+    preparation = DirectRoleInputPreparation(edges, bands, measurements, outer)
+    # Only template direction/gap are read by the native input ledger. No p,
+    # W, ordinal assignment, final member facts or inferred role enters it.
+    ledger = preparation.ledger_for(SimpleNamespace(template=phase_input.template), edges, bands, measurements, outer)
+    intrinsic = intrinsic_direct_role_authority_bases(edges, measurements)
+    _, _, native = prepare_projection_facts(edges, bands,
+        maximum_material_gap_px=phase_input.template.gap_prior_px.maximum,
+        registered_trace_positions_px=measurements[0].query.trace_positions_px)
+    facts = {item.role_index: item for item in proof.role_facts}
+    contact_roles = {index for relation in proof.adjacency_relations if isinstance(relation, ContactRelation)
+                     for index in (2*relation.relation_ordinal-1, 2*relation.relation_ordinal)}
+    for fact in proof.role_facts:
+        edge = edge_by_id.get(fact.observation_id)
+        anchor = (authority.placement_phase_anchor_observation_ids[fact.role_index]
+                  if authority.state == EvidenceState.SUPPORTED else None)
+        supporting = (authority.supporting_role_observation_ids[fact.role_index]
+                      if authority.state == EvidenceState.SUPPORTED else None)
+        if (edge is None or anchor is not None and anchor != fact.observation_id
+                or supporting is not None and supporting != fact.observation_id
+                or fact.has_topology_independent_coordinate_authority
+                and fact.evidence_group_id != native.resolution.edge_component_ids.get(edge.observation_id, edge.observation_id)
+                or fact.independent_support_region_count != ledger.support_region_counts[edge.observation_id]
+                or fact.trace_coordinates_px != edge.trace_coordinates_px):
+            raise ValueError("connected source W changed its original role mapping or native support")
+        if not fact.has_topology_independent_coordinate_authority:
+            continue
+        role_key = (edge.observation_id, fact.role)
+        role_qualified = (not edge.qualified_anchor_roles and fact.role_index not in contact_roles
+                          or fact.role in edge.qualified_anchor_roles
+                          or role_key in ledger.supported_material_roles)
+        raw_bases = set(intrinsic.get(edge.observation_id, ())) if role_qualified else set()
+        end_index = fact.role_index if fact.role == BoundaryRole.END else fact.role_index-1
+        end, start = facts.get(end_index), facts.get(end_index+1)
+        if (end is not None and start is not None
+                and (end.observation_id, start.observation_id) in ledger.source_wide_pairs):
+            raw_bases.add(DirectRoleAuthorityBasis.SEPARATOR_PAIR)
+        declared = set(fact.bases) - {DirectRoleAuthorityBasis.SHARED_CONTACT_EDGE,
+                                    DirectRoleAuthorityBasis.OUTER_MATERIAL_BOUNDARY}
+        if (not declared or not declared <= raw_bases
+                or DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR in fact.bases
+                or end is not None and start is not None
+                and ledger.reversed_normal_pair_conflicts.get((end.observation_id, start.observation_id))
+                or ledger.contradicted_component_role_conflicts.get(role_key)
+                or role_key not in ledger.supported_material_roles and ledger.conflicts_by_edge_role.get(role_key)):
+            raise ValueError("connected source W borrowed coordinate authority from another role or member")
+    if authority.state != EvidenceState.SUPPORTED:
+        return
+    for relation in proof.adjacency_relations:
+        if not isinstance(relation, SeparatorRelation) or not relation.is_measured:
+            continue
+        end = facts.get(2*relation.relation_ordinal-1)
+        start = facts.get(2*relation.relation_ordinal)
+        if (end is None or start is None or relation.end_edge_observation_id != end.observation_id
+                or relation.next_start_edge_observation_id != start.observation_id):
+            raise ValueError("connected source W changed its original measured adjacency scope")
+
+
 def _validate_retained_adjacency_assessments(lane, production_lane, query_records) -> None:
     """Replay every final retained mapping with its own native role ledger."""
 
@@ -4121,6 +4233,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                          _read_common_proof(work['sequence_connection_work'],SequenceConnectionWork))
         sequence_pixels = 0 if sequence_work is None else sequence_work.pixel_query_count
         sequence_visits = 0 if sequence_work is None else sequence_work.value_visit_bound
+        chain_retained = work["source_width_chain_retained_bytes"]
+        chain_visits = work["source_width_chain_value_visit_bound"]
         receipts = [item["coverage"] for item in members]
         dense = exterior[lane_id].work
         if (
@@ -4130,7 +4244,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["completed_query_count"] != sum(item["complete"] for item in receipts) + 1
             or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + dense.pixel_query_count + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
-                dense,sequence_work,association_work,continuity_work)
+                dense,sequence_work,association_work,continuity_work,chain_retained)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
@@ -4140,7 +4254,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or sum(max(1, int(math.ceil(i.width))+1) for q in queries for i in q.search_intervals_px)
                 + dense.coordinate_sample_count > bounds.max_coordinate_samples
             or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"] for item in receipts)
-                + association_visits + continuity_visits + sequence_visits > bounds.max_pixel_queries
+                + association_visits + continuity_visits + sequence_visits + chain_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -4151,7 +4265,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             raise ValueError("development measurement changed the canonical source identity")
         validate_peak_source_measurements(decoded_measurements, source_id=source_id, source_extent=extent)
         if "work" in lane and lane["work"]["peak_source_value_visit_bound"] != (
-                sum(item["peak_source_value_visit_bound"] for item in receipts) + association_visits + continuity_visits + sequence_visits):
+                sum(item["peak_source_value_visit_bound"] for item in receipts)
+                + association_visits + continuity_visits + sequence_visits + chain_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
@@ -4303,6 +4418,7 @@ def _validate_development(record: dict[str, Any]) -> None:
             for proposal in (lane["placement_proposal"], *lane["alternative_placement_proposals"])
             if proposal["placement_id"] is not None
         ]
+        _validate_connected_source_width_provenance(lane, production_lane, development["measurement"]["queries"])
         _validate_independent_phase_context(
             lane, production_lane, measurement=development["measurement"],
             layout=record["measurement"]["layout"],

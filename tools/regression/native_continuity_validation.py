@@ -40,9 +40,12 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
                 read_proof(work['sequence_connection_work'], SequenceConnectionWork))
     association = (None if work['coarse_native_association_work'] is None else
                    read_proof(work['coarse_native_association_work'], CoarseNativeAssociationWork))
+    source_width_chain_bytes = work.get('source_width_chain_retained_bytes', 0)
+    source_width_chain_visits = work.get('source_width_chain_value_visit_bound', 0)
     coverage = tuple(m.coverage for m in measurements)
     prior_pixels = exterior.work.pixel_query_count + sum(c.pixel_query_count for c in coverage)
     prior_values = sum(c.peak_source_value_visit_bound for c in coverage)
+    prior_values += source_width_chain_visits
     if sequence is not None:
         prior_pixels += sequence.pixel_query_count
         prior_values += sequence.value_visit_bound
@@ -50,7 +53,8 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
         prior_values += association.value_visit_bound
     values = max(0, bounds.max_pixel_queries-prior_pixels-prior_values)
     memory = max(0, bounds.max_peak_temporary_bytes-late_measurement_peak(
-        coverage, exterior.work, sequence, association))
+        coverage, exterior.work, sequence, association,
+        source_width_chain_retained_bytes=source_width_chain_bytes))
     if 'photo_frame_registration_stage' in lane:
         from .photo_frame_report_validation import read_photo_frame_registration_stage
         stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)

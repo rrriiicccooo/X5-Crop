@@ -458,6 +458,7 @@ class SourceFrameWidthAuthorityBasis(str, Enum):
     """Independent physical route that closed one source-common Frame W."""
 
     INDEPENDENT_COMPLETE_FRAMES = "independent_complete_frames"
+    CONNECTED_COMPLETE_FRAMES = "connected_complete_frames"
     COMPLETE_SINGLE_FRAME = "complete_single_frame"
     DIRECT_LATTICE_CLOSURE = "direct_lattice_closure"
     RECONCILED_DIRECT_CONSTRAINTS = "reconciled_direct_constraints"
@@ -534,8 +535,8 @@ class FrameWidthInferenceAssessment:
                 or self.authority_basis == SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME
                 or (
                     self.authority_basis
-                    == SourceFrameWidthAuthorityBasis
-                    .INDEPENDENT_COMPLETE_FRAMES
+                    in {SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+                        SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES}
                     and (
                         len(self.supporting_frame_ordinals) < 2
                         or len(self.observation_ids) < 4

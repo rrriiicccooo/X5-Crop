@@ -103,6 +103,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "source_frame_width_authority": (
                     lane.prepared.source_frame_width_authority
                 ),
+                "source_width_chain_retained_bytes": lane.prepared.measurement_work.source_width_chain_retained_bytes,
+                "source_width_chain_value_visit_bound": lane.prepared.measurement_work.source_width_chain_value_visit_bound,
                 "source_frame_width_topology_assessment": (
                     lane.prepared.phase_competition
                     .source_frame_width_topology_assessment
