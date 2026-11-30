@@ -60,7 +60,11 @@ from .template_cross_model import (
     TemplateCrossInput,
 )
 from .template_common_output import CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, common_h_fit_members
-from .template_photo_frame_collection import PhotoFrameCrossCollection, validate_photo_frame_collection_parent
+from .template_photo_frame_collection import (
+    PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage,
+    validate_photo_frame_collection_parent, validate_photo_frame_registration_parent,
+    photo_frame_following_support_memory_bound,
+)
 from .template_photo_frame_output import PhotoFrameOutputAttempt
 from .template_phase_model import PhaseFitStatus
 from .template_direct_role_aperture_domain import (
@@ -685,9 +689,12 @@ class PreparedTemplateLane(RegisteredTemplateLane):
     evidence_use_ledger: tuple[EvidenceUseFact, ...] = ()
     base_cross_registration: RegisteredCrossEvidence | None = None
     complete_height_calibration: CompleteCrossHeightCalibration | None = None
+    photo_frame_registration_stage: PhotoFrameCrossRegistrationStage | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.photo_frame_registration_stage is not None:
+            validate_photo_frame_registration_parent(self, self.photo_frame_registration_stage)
         if self.base_cross_registration is not None and not isinstance(
             self.base_cross_registration, RegisteredCrossEvidence,
         ):
@@ -753,7 +760,10 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             if binding.photo_domain_support is not None)
         if photo_work is not None and (
                 photo_work.maximum_assessments != self.measurement_plan.cross_bounds.max_compatible_pairs
-                or photo_work.maximum_temporary_bytes != self.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                or photo_work.maximum_temporary_bytes != photo_frame_following_support_memory_bound(
+                    self.measurement_plan.pixel_bounds.max_peak_temporary_bytes, self.photo_frame_registration_stage,
+                    self.measurement_work.peak_temporary_bytes, self.phase_competition.receipt.peak_temporary_bytes,
+                    self.cross_registration_work.membership_cache_peak_temporary_bytes)
                 or photo_work.maximum_work_units is not None):
             raise ValueError('canonical photo-local support changed its compiled work bounds')
         if photo_bindings:

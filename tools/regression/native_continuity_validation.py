@@ -51,6 +51,10 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     values = max(0, bounds.max_pixel_queries-prior_pixels-prior_values)
     memory = max(0, bounds.max_peak_temporary_bytes-late_measurement_peak(
         coverage, exterior.work, sequence, association))
+    if 'photo_frame_registration_stage' in lane:
+        from .photo_frame_report_validation import read_photo_frame_registration_stage
+        stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)
+        memory = max(0, memory-(0 if stage is None else stage.started_retained_byte_bound))
     metadata_visits, metadata_bytes = _planning_metadata_reservation(base, measurements)
     metadata_fits = metadata_visits <= values and metadata_bytes <= memory
     if evidence.planning_metadata_completed != metadata_fits:

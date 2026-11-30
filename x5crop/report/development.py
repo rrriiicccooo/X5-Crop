@@ -269,6 +269,10 @@ def development_report_facts(
                 "photo_frame_cross_attempt": typed_read_model(
                     lane.photo_frame_cross if lane.common_h_output is None else None
                 ),
+                "photo_frame_registration_stage": typed_read_model(
+                    lane.prepared.photo_frame_registration_stage
+                    if lane.photo_frame_cross is None or lane.photo_frame_cross.registration_checkpoint is None else None
+                ),
                 "photo_frame_output_work": typed_read_model(
                     photo_frame_output_work(lane.photo_frame_output_attempt)
                 ),

@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import math
 
 from ...configuration.model import DetectionConfiguration, ResolvedSlotCount
-from ...domain import WorkspaceExtent
+from ...domain import EvidenceState, WorkspaceExtent
 from ...formats import OUTPUT_PROTECTION_SPEC
 from ..source_core import SourceLaneEvidence
 from .axis_layout import axis_interval, coordinate_count, source_axes
@@ -72,12 +72,19 @@ from .template_registration import (
     RegisteredCrossEvidence,
     project_cross_solver_bindings,
     register_cross_evidence,
+    register_cross_membership,
+    cross_membership_storage_bound,
     register_template_local_cross_refinements,
     apply_native_photo_domain_support,
 )
 from .template_cross import calibrate_source_frame_height, fit_template_cross
 from .template_common_output import CompleteCrossHeightCalibration, complete_cross_height_calibration
-from .template_cross_model import TemplateCrossInput, CrossFitCompetition, CrossRoleBinding
+from .template_cross_model import TemplateCrossInput, CrossFitCompetition, CrossRoleBinding, CrossBoundaryFamilyUse
+from .template_photo_frame_collection import (
+    photo_frame_registration_budget, register_photo_frame_cross_stage,
+    photo_frame_following_support_memory_bound,
+)
+from .template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
 from .template_contact import observe_contact_edges
 from .template_overlap import observe_overlap_edge_pairs
 from .template_model import (
@@ -1220,14 +1227,46 @@ def prepare_template_lane(
         maximum_runs_per_role=(
             measurement_plan.cross_bounds.max_registered_runs_per_role
         ),
+        defer_membership=phase.status == PhaseFitStatus.RESOLVED,
     )
+    frame_registration = None
+    limits = measurement_plan.cross_bounds
+    if (phase.status == PhaseFitStatus.RESOLVED
+            and cross.registered_top_run_count <= limits.max_registered_runs_per_role
+            and cross.registered_bottom_run_count <= limits.max_registered_runs_per_role):
+        if (len(project_cross_solver_bindings((*cross.top_bindings, *cross.bottom_bindings)))
+                <= limits.max_fitted_observations
+                and any(item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+                        and item.state == EvidenceState.UNAVAILABLE for item in cross.family_resolutions)):
+            budget = photo_frame_registration_budget(frame_count=template.count, registration=cross,
+                maximum_registered_runs_per_role=limits.max_registered_runs_per_role,
+                maximum_fitted_observations=limits.max_fitted_observations,
+                maximum_compatible_pairs=limits.max_compatible_pairs,
+                maximum_evaluated_fits=limits.max_evaluated_fits,
+                maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+                prior_peak_temporary_bytes=max(work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes),
+                following_reserved_temporary_bytes=cross_membership_storage_bound(cross,
+                    top_measurement, bottom_measurement))
+            frame_registration = register_photo_frame_cross_stage(phase=phase,
+                source_width_authority=source_frame_width_authority, sequence_edges=placement_sequence_edges,
+                measurement_sets=registered.measurement_sets, source_extent=field.source_extent,
+                width_axis=width_axis, budget=budget)
+        cross = register_cross_membership(cross, top_measurement=top_measurement,
+            bottom_measurement=bottom_measurement, width_axis=width_axis, height_axis=height_axis,
+            height_scale_px_per_mm=scales.height_axis_px_per_mm,
+            lane_reference_trace_px=width_authority.center, maximum_runs_per_role=limits.max_registered_runs_per_role,
+            maximum_membership_visits=MAXIMUM_MEMBERSHIP_VISITS-(
+                0 if frame_registration is None else frame_registration.own_membership_visit_count),
+            initial_retained_scope_prefix_bytes=(
+                0 if frame_registration is None else frame_registration.started_retained_byte_bound))
+    frame_retained = 0 if frame_registration is None else frame_registration.started_retained_byte_bound
     base_cross = cross
     associations, association_work = associate_coarse_native_lines(
         registered.coarse_support, registered.measurement_sets, base_cross,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
                                  - work.pixel_query_count - work.peak_source_value_visit_bound),
         maximum_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
-                                    - work.late_stage_peak_temporary_bytes))
+                                    - work.late_stage_peak_temporary_bytes - frame_retained))
     work = replace(work, coarse_native_association_work=association_work,
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                        work.sequence_connection_work,association_work,work.native_continuity_work))
@@ -1236,7 +1275,7 @@ def prepare_template_lane(
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
                                  - work.pixel_query_count - work.peak_source_value_visit_bound),
         maximum_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
-                                    - work.late_stage_peak_temporary_bytes))
+                                    - work.late_stage_peak_temporary_bytes - frame_retained))
     if continuity is not None:
         work = replace(work, native_continuity_work=continuity.work,
             pixel_query_count=work.pixel_query_count + continuity.work.pixel_query_count,
@@ -1252,6 +1291,10 @@ def prepare_template_lane(
         source_geometry=source_geometry,
         source_frame_width_authority=source_frame_width_authority,
         source_extent=field.source_extent,
+        photo_support_maximum_temporary_bytes=photo_frame_following_support_memory_bound(
+            measurement_plan.pixel_bounds.max_peak_temporary_bytes, frame_registration,
+            work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes,
+            cross.work_receipt.membership_cache_peak_temporary_bytes),
     )
     source_geometry = context.source_scan_geometry
     phase = context.phase_competition
@@ -1271,6 +1314,7 @@ def prepare_template_lane(
         **registered_values,
         cross_registration_work=cross.work_receipt,
         base_cross_registration=base_cross,
+        photo_frame_registration_stage=frame_registration,
         complete_height_calibration=context.complete_height_calibration,
         template_spec=template,
         source_scan_geometry=source_geometry,

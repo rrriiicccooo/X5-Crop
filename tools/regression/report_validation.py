@@ -13,11 +13,15 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from .common_output_validation import validate_common_h_output
 from .photo_frame_report_validation import (
-    photo_frame_output_source, read_photo_frame_output_records, validate_photo_frame_report,
+    photo_frame_output_source, read_photo_frame_output_records, read_photo_frame_registration_stage,
+    validate_photo_frame_membership_initial_state, validate_photo_frame_report,
 )
 from x5crop.detection.gate_checks import DetectionFailureFact
-from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossCollection
+from x5crop.detection.photo_geometry.template_photo_frame_collection import (
+    PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
+)
 from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFrameOutputPlan
+from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasurementWorkReceipt
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof
 from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence
@@ -1273,6 +1277,8 @@ def _validate_cross_measurement_support(
     if not isinstance(work, dict) or set(work) != {field.name for field in fields(CrossRegistrationWorkReceipt)}:
         raise ValueError("Cross registration work is incomplete")
     receipt = _read_common_proof(work, CrossRegistrationWorkReceipt)
+    registration_stage = read_photo_frame_registration_stage(lane, read_proof=_read_common_proof)
+    validate_photo_frame_membership_initial_state(registration_stage, receipt.membership)
     if (
         receipt.raw_observation_count != len(raw)
         or receipt.local_fragment_count != sum(
@@ -1441,8 +1447,8 @@ def _validate_cross_measurement_support(
         if receipt.membership_cache_peak_temporary_bytes > lane.get("work", {}).get("peak_temporary_bytes", 0):
             raise ValueError("membership working memory is absent from the source work receipt")
         family_by_id = {family.family_id: family for family in families}
-        remaining = MAXIMUM_MEMBERSHIP_VISITS
-        retained_scope_prefix_bytes = 0
+        remaining = receipt.membership.initial_visit_budget
+        retained_scope_prefix_bytes = receipt.membership.initial_retained_scope_prefix_bytes
         for scope in receipt.membership.scopes:
             parent = family_by_id[scope.parent_family_id]
             query_ids = {transitions[str(identity)]['query_id'] for identity in parent.member_transition_ids}
@@ -2298,7 +2304,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      CoarseNativeAssociationWork, CoarseNativeLineAssociation,
                      NativeTraceContinuityEvidence, NativeTraceContinuityWork,
                      SequenceConnectionEvidence, SequenceConnectionWork, PhotoDomainSupport,
-                     PhotoFrameCrossCollection, PhotoFrameOutputPlan, DetectionFailureFact):
+                     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
+                     TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -4264,6 +4271,8 @@ def _validate_development(record: dict[str, Any]) -> None:
             or lane["photo_frame_cross_attempt"] != production_lane["photo_frame_cross_attempt"]
             or "photo_frame_output_work" not in lane
             or lane["photo_frame_output_work"] != production_lane["photo_frame_output_work"]
+            or "photo_frame_registration_stage" not in lane
+            or lane["photo_frame_registration_stage"] != production_lane["photo_frame_registration_stage"]
             or not isinstance(winner, dict)
             or set(winner)
             != {

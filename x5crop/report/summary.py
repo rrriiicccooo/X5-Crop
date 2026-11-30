@@ -92,7 +92,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "coarse_native_associations": lane.prepared.coarse_native_associations,
                 "base_cross_registration": (
                     lane.prepared.base_cross_registration if (
-                        lane.prepared.coarse_native_associations or lane.prepared.native_continuity is not None) else None),
+                        lane.prepared.coarse_native_associations or lane.prepared.native_continuity is not None
+                        or lane.prepared.photo_frame_registration_stage is not None) else None),
                 "coarse_native_association_work": (
                     lane.prepared.measurement_work.coarse_native_association_work),
                 "native_continuity": lane.prepared.native_continuity,
@@ -288,6 +289,10 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "common_h_authority": lane.placement_competition.common_h_authority,
                 "photo_frame_cross_attempt": (
                     lane.photo_frame_cross if lane.common_h_output is None else None
+                ),
+                "photo_frame_registration_stage": (
+                    lane.prepared.photo_frame_registration_stage
+                    if lane.photo_frame_cross is None or lane.photo_frame_cross.registration_checkpoint is None else None
                 ),
                 "photo_frame_output_work": photo_frame_output_work(lane.photo_frame_output_attempt),
                 "selected_placement_id": (

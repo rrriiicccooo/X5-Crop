@@ -49,6 +49,7 @@ def _report_lane(batch, attempt: PhotoFrameOutputAttempt | None) -> dict:
             None if common is not None else typed_read_model(batch)
         ),
         "photo_frame_output_work": _attempt_work(attempt),
+        "photo_frame_registration_stage": None,
     }
 
 

@@ -310,6 +310,9 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             replace(registered, observations=tuple(item for item in registered.observations if item != atom))
         lane = {
             "lane_id": "lane:0",
+            "common_h_output": None,
+            "photo_frame_cross_attempt": None,
+            "photo_frame_registration_stage": None,
             "cross_registration_work": typed_read_model(registered.work_receipt),
             "work": {"peak_temporary_bytes": registered.work_receipt.membership_cache_peak_temporary_bytes},
             "observations": {
@@ -510,6 +513,9 @@ class TemplateRegistrationContractTest(unittest.TestCase):
         self.assertIsNone(binding.projected_shift_px(source_trace_px=10.0, target_trace_px=20.0))
         lane = {
             "lane_id": "lane:0",
+            "common_h_output": None,
+            "photo_frame_cross_attempt": None,
+            "photo_frame_registration_stage": None,
             "cross_registration_work": typed_read_model(registered.work_receipt),
             "work": {"peak_temporary_bytes": registered.work_receipt.membership_cache_peak_temporary_bytes},
             "observations": {
@@ -627,6 +633,9 @@ class TemplateRegistrationContractTest(unittest.TestCase):
         } for role, track in zip(("top", "bottom"), tracks)]
         lane = {
             "lane_id": "lane:0",
+            "common_h_output": None,
+            "photo_frame_cross_attempt": None,
+            "photo_frame_registration_stage": None,
             "cross_registration_work": typed_read_model(CrossRegistrationWorkReceipt(0, 0, 0)),
             "search": {"coarse_strip_support": {
                 "enclosing_support": {"minimum_track": tracks[0], "maximum_track": tracks[1]},
@@ -734,6 +743,9 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             replace(conditional, use=CrossBoundaryFamilyUse.CANONICAL_REGISTRATION)
         lane = {
             "lane_id": "lane:0",
+            "common_h_output": None,
+            "photo_frame_cross_attempt": None,
+            "photo_frame_registration_stage": None,
             "cross_registration_work": typed_read_model(registered.work_receipt),
             "work": {"peak_temporary_bytes": registered.work_receipt.membership_cache_peak_temporary_bytes},
             "observations": {

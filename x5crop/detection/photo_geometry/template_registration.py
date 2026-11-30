@@ -33,6 +33,7 @@ from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
     MembershipReceipt, MembershipState, MembershipTransition, enumerate_membership_scope,
     new_membership_groups,
+    _identity_memory_plan, _cache_temporary_bytes,
 )
 from .source_geometry import SourceScanGeometry
 from .template_cross_model import (
@@ -1049,15 +1050,66 @@ def _merge_registered_cross_families(
     return tuple(merged), attempts, tuple(final_resolutions), compatibility_count
 
 
-def _register_membership_proposals(
+def cross_membership_storage_bound(registered, top_measurement, bottom_measurement):
+    """Reserve later whole-query search while early native facts stay alive.
+
+    Each family may use the entire shared visit allowance for scratch, while
+    returned groups jointly have at most V+S leaves. Optional identity arrays
+    are included even when the actual prefix disables that optimization.
+    """
+    original = (None if registered.membership_receipt is None else
+                frozenset(registered.membership_receipt.original_observation_ids))
+    observations = {item.observation_id: item for item in registered.observations
+                    if original is None or item.observation_id in original}
+    measurements = {BoundaryRole.TOP: top_measurement, BoundaryRole.BOTTOM: bottom_measurement}
+    scratch = atom_total = scope_count = largest = 0
+    for family in registered.family_resolutions:
+        if (family.membership_parent_family_ids
+                or family.use != CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+                or family.state != EvidenceState.UNAVAILABLE):
+            continue
+        atoms = tuple(observations[key] for key in family.member_observation_ids)
+        raw = {identity for item in atoms for identity in item.transition_ids}
+        measurement = measurements[family.role]
+        traces = {point.trace_coordinate_px for point in measurement.transitions if point.transition_id in raw}
+        count = len(atoms)
+        plan = _identity_memory_plan(count, sum(item.independent_support_region_count >= 2 for item in atoms),
+            len(measurement.transitions), sum(len(item.transition_ids) for item in atoms),
+            len(raw), len(traces), MAXIMUM_MEMBERSHIP_VISITS, 0)
+        # Sum rather than choose mutually exclusive index phases. This is a
+        # preflight upper bound, not an assertion that these bytes were used.
+        scratch = max(scratch, sum(plan[:-1]) + _cache_temporary_bytes(count, MAXIMUM_MEMBERSHIP_VISITS))
+        atom_total += count
+        largest = max(largest, count)
+        scope_count += 1
+    return scratch + scope_count*8192 + 16*atom_total + (
+        (MAXIMUM_MEMBERSHIP_VISITS+scope_count)*(96+8*largest) if scope_count else 0)
+
+
+def register_cross_membership(
     registered: RegisteredCrossEvidence, *,
     top_measurement: PhotoBoundaryMeasurementSet, bottom_measurement: PhotoBoundaryMeasurementSet,
     width_axis: BoundaryAxis, height_axis: BoundaryAxis,
     height_scale_px_per_mm: PositiveInterval, lane_reference_trace_px: float,
+    maximum_runs_per_role: int = 256,
     maximum_membership_visits: int = MAXIMUM_MEMBERSHIP_VISITS,
     initial_retained_scope_prefix_bytes: int = 0,
 ) -> RegisteredCrossEvidence:
     """Add the complete finite interpretation batch after canonical identity freezes."""
+    if not isinstance(registered, RegisteredCrossEvidence):
+        raise TypeError("cross membership requires canonical registered evidence")
+    if registered.membership_receipt is not None:
+        raise ValueError("cross membership cannot be materialized twice")
+    if type(maximum_runs_per_role) is not int or maximum_runs_per_role <= 0:
+        raise ValueError("cross membership run bound must be positive")
+    if (registered.registered_top_run_count > maximum_runs_per_role
+            or registered.registered_bottom_run_count > maximum_runs_per_role):
+        raise ValueError("cross membership cannot materialize an over-bound registration")
+    if (type(maximum_membership_visits) is not int
+            or not 0 <= maximum_membership_visits <= MAXIMUM_MEMBERSHIP_VISITS
+            or type(initial_retained_scope_prefix_bytes) is not int
+            or initial_retained_scope_prefix_bytes < 0):
+        raise ValueError('Cross registration shared membership allowance is invalid')
     observations = {item.observation_id: item for item in registered.observations}
     atoms = {key: MembershipAtom(key, item.transition_ids, item.independent_support_region_count)
              for key, item in observations.items()}
@@ -1176,11 +1228,14 @@ def register_cross_evidence(
     maximum_runs_per_role: int = 256,
     maximum_membership_visits: int = MAXIMUM_MEMBERSHIP_VISITS,
     initial_retained_scope_prefix_bytes: int = 0,
+    defer_membership: bool = False,
 ) -> RegisteredCrossEvidence:
     """Fit every registered top/bottom run once, without placement queries."""
 
     if maximum_runs_per_role <= 0:
         raise ValueError("cross registration bound must be positive")
+    if type(defer_membership) is not bool:
+        raise ValueError("cross registration defer_membership must be bool")
     if (type(maximum_membership_visits) is not int or not 0 <= maximum_membership_visits <= MAXIMUM_MEMBERSHIP_VISITS
             or type(initial_retained_scope_prefix_bytes) is not int or initial_retained_scope_prefix_bytes < 0):
         raise ValueError('Cross registration shared membership allowance is invalid')
@@ -1300,10 +1355,13 @@ def register_cross_evidence(
         ),
         family_compatibility_evaluation_count=family_compatibility_count,
     )
-    return _register_membership_proposals(
+    if defer_membership:
+        return registered
+    return register_cross_membership(
         registered, top_measurement=top_measurement, bottom_measurement=bottom_measurement,
         width_axis=width_axis, height_axis=height_axis, height_scale_px_per_mm=height_scale_px_per_mm,
         lane_reference_trace_px=lane_reference_trace_px,
+        maximum_runs_per_role=maximum_runs_per_role,
         maximum_membership_visits=maximum_membership_visits,
         initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,
     )

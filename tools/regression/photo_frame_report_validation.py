@@ -12,24 +12,33 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority, common_h_fit_members
-from x5crop.detection.photo_geometry.template_cross_model import CrossFitCompetition, CrossFitStatus, CrossRoleBinding, TemplateCrossInput
+from x5crop.detection.photo_geometry.template_cross_model import (
+    CrossBoundaryFamilyUse, CrossFitCompetition, CrossFitStatus, CrossRoleBinding, TemplateCrossInput,
+)
+from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
 from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane
-from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, PhaseFitStatus, TemplatePhaseInput
-from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossCollection
+from x5crop.detection.photo_geometry.template_phase_model import PhaseFailureKind, PhaseFitResult, PhaseFitStatus, TemplatePhaseInput
+from x5crop.detection.photo_geometry.template_photo_frame_collection import (
+    PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, validate_photo_frame_following_membership,
+)
 from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFrameOutputAttempt, PhotoFrameOutputPlan
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement, compose_format_placement
-from x5crop.detection.photo_geometry.template_registration import CrossRegistrationWorkReceipt
+from x5crop.detection.photo_geometry.template_registration import (
+    CrossRegistrationWorkReceipt, RegisteredCrossEvidence, project_cross_solver_bindings,
+)
+from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasurementWorkReceipt
 from x5crop.detection.source_core import SourceLaneEvidence
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
 
-from .photo_frame_output_validation import validate_photo_frame_output_replay
+from .photo_frame_output_validation import (
+    validate_photo_frame_output_replay, validate_photo_frame_registration_replay,
+)
 
 
-def read_photo_frame_output_records(lane, *, source_output_count, read_proof):
-    """One common proof owns completed data; failed attempts retain their work."""
-    if any(key not in lane for key in ("photo_frame_cross_attempt", "photo_frame_output_work")):
+def _read_photo_frame_collection(lane, read_proof):
+    if any(key not in lane for key in ("common_h_output", "photo_frame_cross_attempt")):
         raise ValueError("lane lost its native Frame attempt ledger")
     common = None if lane["common_h_output"] is None else read_proof(lane["common_h_output"], CommonHOutput)
     batch = None if common is None else common.photo_frame_cross
@@ -40,6 +49,37 @@ def read_photo_frame_output_records(lane, *, source_output_count, read_proof):
         if common is not None:
             raise ValueError("global common output acquired a native Frame attempt")
         batch = read_proof(raw_batch, PhotoFrameCrossCollection)
+    return common, batch
+
+
+def read_photo_frame_registration_stage(lane, *, read_proof):
+    """Read one chronological root; full raw replay needs the original lane."""
+    if "photo_frame_registration_stage" not in lane:
+        raise ValueError("lane lost its native Frame registration-stage ledger")
+    _, batch = _read_photo_frame_collection(lane, read_proof)
+    checkpoint_stage = None if batch is None else batch.early_registration_stage
+    raw = lane["photo_frame_registration_stage"]
+    if raw is not None and checkpoint_stage is not None:
+        raise ValueError("native Frame registration stage has competing report owners")
+    return checkpoint_stage if raw is None else read_proof(raw, PhotoFrameCrossRegistrationStage)
+
+
+def validate_photo_frame_membership_initial_state(stage, membership):
+    """Bind even an empty global search to its independently proved parent."""
+    if stage is not None:
+        validate_photo_frame_following_membership(stage, membership)
+    elif membership is not None and (
+            membership.initial_visit_budget != MAXIMUM_MEMBERSHIP_VISITS
+            or membership.initial_retained_scope_prefix_bytes != 0):
+        raise ValueError("global membership changed its initial allowance without earlier native work")
+
+
+def read_photo_frame_output_records(lane, *, source_output_count, read_proof):
+    """One common proof owns completed data; failed attempts retain their work."""
+    if "photo_frame_output_work" not in lane:
+        raise ValueError("lane lost its native Frame attempt ledger")
+    common, batch = _read_photo_frame_collection(lane, read_proof)
+    read_photo_frame_registration_stage(lane, read_proof=read_proof)
     work = lane["photo_frame_output_work"]
     if work is None:
         if batch is not None and batch.complete:
@@ -82,32 +122,11 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     """Reconstruct the original context before replaying all physical owners."""
     batch, attempt = read_photo_frame_output_records(
         production, source_output_count=source_output_count, read_proof=read_proof)
-    if any(lane[key] != production[key] for key in ("photo_frame_cross_attempt", "photo_frame_output_work")):
+    stage = read_photo_frame_registration_stage(production, read_proof=read_proof)
+    if any(key not in lane or lane[key] != production[key] for key in (
+            "photo_frame_cross_attempt", "photo_frame_output_work", "photo_frame_registration_stage")):
         raise ValueError("development native Frame work changed production facts")
-    if batch is None:
-        phase = read_proof(lane["phase_competition"], PhaseFitResult)
-        cross = read_proof(lane["cross_competition"], CrossFitCompetition)
-        if phase.status == PhaseFitStatus.RESOLVED and cross.status == CrossFitStatus.UNRESOLVED:
-            inputs = read_proof(lane["phase_input"], TemplatePhaseInput)
-            registration = read_proof(lane["cross_registration_work"], CrossRegistrationWorkReceipt)
-            purposes = {row["query"]["purpose"] for row in measurement["queries"]
-                        if row["query"]["lane_id"] == lane["lane_id"]}
-            if (inputs.source_domain is not None and {"top_corridor", "bottom_corridor"} <= purposes
-                    and (lane["placement_proposal"]["placement_id"] is None
-                         or common_h_fit_members(cross, registration) is None)):
-                raise ValueError("native Frame report omitted an applicable complete attempt ledger")
-        return
-    expected_compositions = 0 if attempt is None else attempt.composition_attempt_count
-    started_peak = batch.work.started_peak_temporary_byte_bound
-    if attempt is not None and (attempt.height_measurement_started or attempt.common_output is not None):
-        started_peak = max(started_peak, attempt.plan.peak_temporary_byte_bound)
-    if (lane["work"]["common_h_composition_count"] != expected_compositions
-            or lane["work"]["peak_temporary_bytes"] < started_peak
-            or production["peak_temporary_bytes"] < started_peak):
-        raise ValueError("native Frame report dropped started output work or memory")
     phase = read_proof(lane["phase_competition"], PhaseFitResult)
-    if phase.status != PhaseFitStatus.RESOLVED:
-        raise ValueError("native Frame output borrowed an unresolved phase interpretation")
     source_rows = [item for item in measurement["source_lanes"] if item["domain"]["lane_id"] == lane["lane_id"]]
     if len(source_rows) != 1:
         raise ValueError("native Frame output lost its registered source lane")
@@ -126,7 +145,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         cross_input=read_proof(lane["cross_input"], TemplateCrossInput),
         cross_competition=read_proof(lane["cross_competition"], CrossFitCompetition),
         cross_registration_work=read_proof(lane["cross_registration_work"], CrossRegistrationWorkReceipt),
-        measurement_work=SimpleNamespace(peak_temporary_bytes=lane["measurement_work"]["peak_temporary_bytes"]),
+        measurement_work=read_proof(lane["measurement_work"], TemplateMeasurementWorkReceipt),
         measurement_plan=SimpleNamespace(pixel_bounds=bounds), measurement_sets=queries,
         sequence_edges=tuple(read_proof(item, BoundaryEdgeObservation) for item in lane["observations"]["sequence_edges"]),
         source_frame_width_authority=read_proof(lane["source_frame_width_authority"], SourceFrameWidthAuthority),
@@ -134,7 +153,38 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         bottom_cross_bindings=tuple(binding for binding in bindings if binding.role == BoundaryRole.BOTTOM),
         output_slot_count=phase.template.count, width_axis=width_axis,
         width_authority_px=width, height_authority_px=height, lane=source_lane,
+        source_scan_geometry=source_geometry,
+        base_cross_registration=(None if lane["base_cross_registration"] is None
+                                 else read_proof(lane["base_cross_registration"], RegisteredCrossEvidence)),
+        photo_frame_registration_stage=stage,
     )
+    validate_photo_frame_membership_initial_state(stage, prepared.cross_registration_work.membership)
+    required_stage = _requires_early_registration(prepared)
+    if required_stage != (stage is not None):
+        raise ValueError("native Frame report changed its applicable pre-membership registration ledger")
+    if batch is None:
+        if stage is not None:
+            validate_photo_frame_registration_replay(prepared, stage)
+            if min(lane["work"]["peak_temporary_bytes"], production["peak_temporary_bytes"]) < stage.work.started_peak_temporary_byte_bound:
+                raise ValueError("native Frame report dropped started early registration memory")
+        cross = prepared.cross_competition
+        if phase.status == PhaseFitStatus.RESOLVED and cross.status == CrossFitStatus.UNRESOLVED:
+            purposes = {item.query.purpose.value for item in queries}
+            if (prepared.phase_input.source_domain is not None and {"top_corridor", "bottom_corridor"} <= purposes
+                    and (lane["placement_proposal"]["placement_id"] is None
+                         or common_h_fit_members(cross, prepared.cross_registration_work) is None)):
+                raise ValueError("native Frame report omitted an applicable complete attempt ledger")
+        return
+    expected_compositions = 0 if attempt is None else attempt.composition_attempt_count
+    started_peak = batch.work.started_peak_temporary_byte_bound
+    if attempt is not None and (attempt.height_measurement_started or attempt.common_output is not None):
+        started_peak = max(started_peak, attempt.plan.peak_temporary_byte_bound)
+    if (lane["work"]["common_h_composition_count"] != expected_compositions
+            or lane["work"]["peak_temporary_bytes"] < started_peak
+            or production["peak_temporary_bytes"] < started_peak):
+        raise ValueError("native Frame report dropped started output work or memory")
+    if phase.status != PhaseFitStatus.RESOLVED:
+        raise ValueError("native Frame output borrowed an unresolved phase interpretation")
     lattice = phase.global_lattice_authority
     if lattice is not None and lattice.state != EvidenceState.SUPPORTED:
         lattice = None
@@ -163,3 +213,23 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     validate_photo_frame_output_replay(prepared, batch, attempt,
         source_geometry=source_geometry, source_output_count=source_output_count,
         layout=layout, outer_placement=outer)
+
+
+def _requires_early_registration(prepared):
+    """The original canonical family condition, before membership augmentation."""
+    phase, base = prepared.phase_competition, prepared.base_cross_registration
+    if base is None:
+        return False
+    demoted = (phase.failure_kind == PhaseFailureKind.FIXED_TEMPLATE_MISMATCH
+               and phase.best is not None and phase.direct_role_binding_authority is not None)
+    original_ids = (None if base.membership_receipt is None
+                    else frozenset(base.membership_receipt.original_observation_ids))
+    canonical = tuple(item for item in (*base.top_bindings, *base.bottom_bindings)
+                      if original_ids is None or item.observation_id in original_ids)
+    return ((phase.status == PhaseFitStatus.RESOLVED or demoted)
+        and base.registered_top_run_count <= prepared.cross_input.maximum_registered_runs_per_role
+        and base.registered_bottom_run_count <= prepared.cross_input.maximum_registered_runs_per_role
+        and len(project_cross_solver_bindings(canonical)) <= prepared.cross_input.maximum_fitted_observations
+        and any(not item.membership_parent_family_ids
+                and item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+                and item.state == EvidenceState.UNAVAILABLE for item in base.family_resolutions))

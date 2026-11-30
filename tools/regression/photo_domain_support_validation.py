@@ -24,6 +24,7 @@ from x5crop.detection.photo_geometry.template_phase_model import (
     TemplatePhaseInput,
 )
 from x5crop.detection.photo_geometry.template_photo_support import PhotoDomainSupport
+from x5crop.detection.photo_geometry.template_photo_frame_collection import photo_frame_following_support_memory_bound
 from x5crop.detection.photo_geometry.template_registration import (
     CrossRegistrationWorkReceipt,
     RegisteredCrossEvidence,
@@ -340,6 +341,12 @@ def _replay_development_lane(
             MAXIMUM_PEAK_TEMPORARY_BYTES_PER_SOURCE_PIXEL * box_width * box_height
             + MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
         )
+        if 'photo_frame_registration_stage' in lane:
+            from .photo_frame_report_validation import read_photo_frame_registration_stage
+            stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)
+            maximum_temporary_bytes = photo_frame_following_support_memory_bound(
+                maximum_temporary_bytes, stage, lane['measurement_work']['peak_temporary_bytes'],
+                phase.receipt.peak_temporary_bytes, recorded_work.membership_cache_peak_temporary_bytes)
         top_measurement, bottom_measurement = _read_measurements(
             development,
             lane_id=lane["lane_id"],

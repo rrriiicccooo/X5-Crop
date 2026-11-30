@@ -825,6 +825,12 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 两侧完整位置／方向边际和联合域在整个 TIFF 短轴上投影，全部状态的严格内部交集才可接纳采样核。
 全部 requested Frame 必须同时存在、互不相交且无 Overlap；不接纳成功前缀。
 
+全图 canonical tracker／fitter 冻结后，若 resolved phase 下仍有未完成归属的 conditional family，且原
+runs／solver observations 未超界，先登记全部独立照片视图，再让全图 membership 使用剩余共同额度。
+`PhotoFrameCrossRegistrationStage` 只保存原始登记事实，不求解 Cross 或授予输出资格。全图归属、粗测
+关联、连续性、局部精修与全图 Cross 随后沿用原 owner；需要逐照片输出时复用已经冻结的 registration，
+仅执行剩余 Cross assessment。最终 phase 被后续检查降级时，已发生的原始登记仍保留，不能恢复最终资格。
+
 `PhotoFrameMeasurementView` 只分区原已完整登记的 TOP／BOTTOM query，不读取新像素或移动 search、
 归一化、峰、纹理核和来源。某照片接纳的原 lattice trace 上全部原峰都进入原 tracker／fitter／family
 owner，重新建立该照片的完整 canonical 和 conditional 竞争。原全图家族、粗测 side 义务和全部原提案
@@ -2802,10 +2808,18 @@ Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟�
 原始 trace 分区互不重复，全部局部 tracking 以原峰数和原 lattice 数预规划；先核验整批 runs、内存，
 再拟合与求解。每个局部 registration 沿用原 `3R` 稳健与 `2R` 物理拟合上限，不把 512 run 上限误作
 拟合次数。所有已启动失败工作保持，规划峰值与实际启动峰值分开记录；未准入阶段不冒充已发生内存。
+照片登记先行时，全图 receipt 的初值严格等于 `4096−照片实际 visits`，保留前缀等于实际已登记照片的
+存储上界及尚存 scope 元数据；没有早期阶段则仍从 4096／0 开始。早期预检另按原始全图 families、atoms、
+raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储，包含可选 identity index 的保守量。
+预留量只用于准入，不伪装成已发生内存；随后粗测关联、密集连续性和照片支撑均扣除仍存的照片登记量。
+最终 collection 的预算绑定实际全图工作，轻量 `registration_checkpoint` 保存此前登记时的预算与工作。
 窗口物化前另预留完整成员、原始 trace、逐照片预算和投影存储，全部仍在原 `10N+32 MiB` 内。
 普通及开发报告由 Common proof 独占成功集合；无 Common 时保存完整失败 collection，另存轻量输出
 attempt 工作，避免再复制成员证明。开发回读从原 query/raw、角色事实及原 canonical outer 重建全部
 registration、竞争、source H、共同窗口、预算和实际工作，恢复真实物理 key 对应的运行内 ID 后逐项比较。
+早期登记最终未进入逐照片 collection 时，报告单独保存 `photo_frame_registration_stage`；已进入则由
+checkpoint 与原登记 body 共同拥有，禁止重复或遗漏。开发回读按原实际顺序重放登记与后续 assessment，
+全图 membership 初值必须来自该先行账本，即使全图 scopes 为空也不能跳过父级核验。
 
 每次 development receipt 保存实际计数和编译上界：
 

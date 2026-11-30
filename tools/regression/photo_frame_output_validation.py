@@ -17,8 +17,12 @@ from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_cross_model import CrossLongitudinalProjectionAuthority
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossCollection,
+    PhotoFrameCrossRegistrationStage,
     build_photo_frame_cross_collection,
+    photo_frame_registration_budget,
+    register_photo_frame_cross_stage,
     validate_photo_frame_collection_parent,
+    validate_photo_frame_registration_parent,
 )
 from x5crop.detection.photo_geometry.template_photo_frame_measurement import (
     PHOTO_FRAME_SCOPE_ID_PREFIX,
@@ -29,6 +33,7 @@ from x5crop.detection.photo_geometry.template_photo_frame_output import (
     build_photo_frame_common_output,
 )
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement
+from x5crop.detection.photo_geometry.template_registration import cross_membership_storage_bound
 from x5crop.run_local_identity import source_identity_scope
 
 
@@ -52,6 +57,8 @@ class _PreparedReplayInput(Protocol):
     width_authority_px: Any
     height_authority_px: Any
     lane: Any
+    base_cross_registration: Any
+    photo_frame_registration_stage: PhotoFrameCrossRegistrationStage | None
 
 
 def _walk(value: Any, seen: set[int] | None = None) -> Iterator[Any]:
@@ -120,6 +127,7 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
         prepared.measurement_work, prepared.measurement_plan, prepared.measurement_sets,
         prepared.sequence_edges, prepared.source_frame_width_authority,
         prepared.top_cross_bindings, prepared.bottom_cross_bindings,
+        getattr(prepared, "base_cross_registration", None),
         source_geometry, outer_placement, prepared.lane)
     original_values = tuple(_walk(original))
     reserved = {value for value in original_values if isinstance(value, str)}
@@ -186,6 +194,55 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
     return reserved, tuple((prefix, parts, identity) for (prefix, parts), identity in keys.items())
 
 
+def _replay_registration_stage(prepared, saved_stage):
+    """Rebuild the pre-membership budget and original raw registration."""
+    from x5crop.detection.photo_geometry.model import QueryPurpose
+    from x5crop.detection.photo_geometry.template_runtime_model import combined_measurement_peak
+
+    validate_photo_frame_registration_parent(prepared, saved_stage)
+    original, measurement = prepared.cross_input, prepared.measurement_work
+    top = next(item for item in prepared.measurement_sets if item.query.purpose == QueryPurpose.TOP_CORRIDOR)
+    bottom = next(item for item in prepared.measurement_sets if item.query.purpose == QueryPurpose.BOTTOM_CORRIDOR)
+    budget = photo_frame_registration_budget(frame_count=prepared.output_slot_count,
+        registration=prepared.base_cross_registration,
+        maximum_registered_runs_per_role=original.maximum_registered_runs_per_role,
+        maximum_fitted_observations=original.maximum_fitted_observations,
+        maximum_compatible_pairs=original.maximum_compatible_pairs,
+        maximum_evaluated_fits=original.maximum_evaluated_fits,
+        maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        prior_peak_temporary_bytes=max(combined_measurement_peak(measurement.coverage_receipts,
+            measurement.exterior_work, measurement.sequence_connection_work),
+            prepared.phase_competition.receipt.peak_temporary_bytes),
+        following_reserved_temporary_bytes=cross_membership_storage_bound(
+            prepared.base_cross_registration, top, bottom))
+    replayed = register_photo_frame_cross_stage(phase=prepared.phase_competition,
+        source_width_authority=prepared.source_frame_width_authority,
+        sequence_edges=prepared.sequence_edges, measurement_sets=prepared.measurement_sets,
+        source_extent=prepared.phase_input.source_domain.source_extent,
+        width_axis=prepared.width_axis, budget=budget)
+    _same(saved_stage, replayed, "registration_stage")
+    return replayed
+
+
+def validate_photo_frame_registration_replay(
+    prepared: _PreparedReplayInput, saved_stage: PhotoFrameCrossRegistrationStage,
+) -> None:
+    """Replay retained early work even when the final output uses global Cross.
+
+    The registration owner consumes the retained native phase facts directly;
+    a later phase downgrade never changes the final phase/Gate qualification.
+    """
+    try:
+        if not isinstance(saved_stage, PhotoFrameCrossRegistrationStage):
+            raise ValueError("photo-frame registration replay requires a typed stage")
+        reserved, keys = _registered_keys(prepared, saved_stage, None,
+            getattr(prepared, "source_scan_geometry", None), None)
+        with source_identity_scope(reserved_ids=reserved, registered_keys=keys):
+            _replay_registration_stage(prepared, saved_stage)
+    except (AttributeError, IndexError, KeyError, TypeError, OverflowError, StopIteration) as error:
+        raise ValueError("photo-frame registration replay has malformed typed provenance") from error
+
+
 def validate_photo_frame_output_replay(
     prepared: _PreparedReplayInput,
     saved_collection: PhotoFrameCrossCollection,
@@ -217,6 +274,14 @@ def validate_photo_frame_output_replay(
         reserved, keys = _registered_keys(prepared, saved_collection, saved_attempt,
                                           source_geometry, outer_placement)
         with source_identity_scope(reserved_ids=reserved, registered_keys=keys):
+            saved_stage = saved_collection.early_registration_stage
+            prepared_stage = getattr(prepared, "photo_frame_registration_stage", None)
+            if saved_stage is not None and prepared_stage is not None:
+                _same(prepared_stage, saved_stage, "prepared.registration_stage")
+            if saved_stage is None:
+                saved_stage = prepared_stage
+            registration_stage = (None if saved_stage is None
+                                  else _replay_registration_stage(prepared, saved_stage))
             work = prepared.cross_registration_work
             prior_peak = max(prepared.measurement_work.peak_temporary_bytes,
                 prepared.phase_competition.receipt.peak_temporary_bytes,
@@ -236,6 +301,7 @@ def validate_photo_frame_output_replay(
                     if binding.coarse_side_fact is not None),
                 maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
                 prior_peak_temporary_bytes=prior_peak,
+                registration_stage=registration_stage,
             )
             _same(saved_collection, replayed, "collection")
             if not replayed.complete:
@@ -252,5 +318,5 @@ def validate_photo_frame_output_replay(
                 outer_placement=outer_placement, source_output_count=source_output_count,
             )
             _same(saved_attempt, actual_attempt, "attempt")
-    except (AttributeError, IndexError, KeyError, TypeError, OverflowError) as error:
+    except (AttributeError, IndexError, KeyError, TypeError, OverflowError, StopIteration) as error:
         raise ValueError("photo-frame output replay has malformed typed provenance") from error
