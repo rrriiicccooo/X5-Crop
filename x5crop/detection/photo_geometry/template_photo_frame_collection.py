@@ -8,6 +8,10 @@ from enum import Enum
 from .model import BoundaryRole, QueryPurpose
 from .template_family_membership import MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
+from .template_lattice_photo_domain import (
+    LatticePhotoFrameDomain, QualifiedLatticePhotoFrameInput,
+    lattice_photo_frame_input_bounds, prepare_lattice_photo_frame_domains,
+)
 from .template_phase_model import PhaseFitStatus
 from .template_photo_frame_cross import PhotoFrameCrossAssessment, assess_photo_frame_cross, photo_frame_cross_input
 from .template_photo_frame_height import _validate_frame_scopes
@@ -72,30 +76,50 @@ class PhotoFrameCrossWork:
     peak_temporary_byte_bound: int
     solver_retained_byte_bound: int = 0
     started_peak_temporary_byte_bound: int = 0
+    domain_proof_visit_bound: int = 0
+    domain_proof_retained_byte_bound: int = 0
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in (
                 self.planning_visit_bound,self.tracking_work_bound,self.tracked_frame_count,
                 self.retained_byte_bound,self.peak_temporary_byte_bound,self.solver_retained_byte_bound,
-                self.started_peak_temporary_byte_bound,
+                self.started_peak_temporary_byte_bound,self.domain_proof_visit_bound,
+                self.domain_proof_retained_byte_bound,
                 *self.registration_retained_byte_bounds))
+                or self.planning_visit_bound < self.domain_proof_visit_bound
                 or self.peak_temporary_byte_bound<max(self.retained_byte_bound,self.started_peak_temporary_byte_bound)):
             raise ValueError('Frame Cross batch lost its started work or retained storage')
 
 
-def _validate_registration_ledger(budget, scopes, registrations, work):
+def _validate_registration_ledger(budget, scopes, registrations, work, lattice_domain_input):
     """One owner for shared registration identity, membership and storage."""
     if not isinstance(budget, PhotoFrameCrossBudget) or not isinstance(work, PhotoFrameCrossWork):
         raise TypeError('Frame Cross collection requires its explicit lane budget and work')
+    if lattice_domain_input is not None:
+        if (not isinstance(lattice_domain_input, QualifiedLatticePhotoFrameInput)
+                or lattice_domain_input.fit.template.count != budget.frame_count
+                or work.domain_proof_visit_bound != lattice_domain_input.planning_visit_bound
+                or work.domain_proof_retained_byte_bound != lattice_domain_input.retained_byte_bound):
+            raise ValueError('Frame Cross work lost its one shared original lattice proof')
+    elif work.domain_proof_retained_byte_bound:
+        raise ValueError('Frame Cross work retained no original lattice proof body')
     if scopes:
         _validate_frame_scopes(scopes)
         if len(scopes) != budget.frame_count:
             raise ValueError('Frame Cross collection omitted a requested scope')
+        lattice = tuple(scope.domain.lattice_input for scope in scopes
+                        if isinstance(scope.domain, LatticePhotoFrameDomain))
+        if lattice:
+            if (len(lattice) != len(scopes) or lattice_domain_input is None
+                    or any(item != lattice_domain_input for item in lattice)):
+                raise ValueError('Frame Cross work lost its one shared original lattice proof')
+        elif lattice_domain_input is not None or work.domain_proof_visit_bound:
+            raise ValueError('native Frame Cross work contains an unrelated lattice proof')
     if (len(registrations) > len(scopes) or work.tracked_frame_count not in (0, budget.frame_count)
             or len(work.registration_retained_byte_bounds) not in (0, budget.frame_count)):
         raise ValueError('Frame Cross collection exposed an unplanned Frame prefix')
     remaining = MAXIMUM_MEMBERSHIP_VISITS - budget.initial_membership_visit_count
-    retained = budget.initial_retained_scope_bytes
+    retained = budget.initial_retained_scope_bytes + work.domain_proof_retained_byte_bound
     for index, item in enumerate(registrations):
         receipt = item.registered.membership_receipt
         if (item.scope != scopes[index] or receipt is None or receipt.initial_visit_budget != remaining
@@ -107,16 +131,20 @@ def _validate_registration_ledger(budget, scopes, registrations, work):
     if any(left & right for index, left in enumerate(raw_sets) for right in raw_sets[index + 1:]):
         raise ValueError('Frame Cross batch counted the same original raw peak in different photos')
     bounds = work.registration_retained_byte_bounds
-    if work.retained_byte_bound != sum(bounds) + work.solver_retained_byte_bound:
+    if work.retained_byte_bound != (sum(bounds) + work.solver_retained_byte_bound
+                                    + work.domain_proof_retained_byte_bound):
         raise ValueError('Frame Cross work dropped planned retained registration or solver storage')
-    required_peak = budget.prior_peak_temporary_bytes
+    proof_peak = budget.prior_peak_temporary_bytes + work.domain_proof_retained_byte_bound
+    if lattice_domain_input is not None and work.started_peak_temporary_byte_bound < proof_peak:
+        raise ValueError('Frame Cross work dropped its started shared lattice proof memory')
+    required_peak = proof_peak
     if bounds:
-        required_peak = max(required_peak, budget.prior_peak_temporary_bytes + sum(bounds) + max(bounds))
+        required_peak = max(required_peak, proof_peak + sum(bounds) + max(bounds))
     if work.solver_retained_byte_bound:
-        required_peak = max(required_peak, budget.prior_peak_temporary_bytes + sum(bounds)
+        required_peak = max(required_peak, proof_peak + sum(bounds)
                             + 2 * work.solver_retained_byte_bound)
     for index, item in enumerate(registrations):
-        required_peak = max(required_peak, budget.prior_peak_temporary_bytes + sum(bounds[:index + 1])
+        required_peak = max(required_peak, proof_peak + sum(bounds[:index + 1])
             + max((scope.cache_temporary_bytes for scope in item.registered.membership_receipt.scopes), default=0))
     if work.peak_temporary_byte_bound < required_peak:
         raise ValueError('Frame Cross work dropped a started registration or solver memory peak')
@@ -139,6 +167,7 @@ class PhotoFrameCrossRegistrationStage:
     registrations: tuple[PhotoFrameCrossRegistration, ...]
     work: PhotoFrameCrossWork
     failure_kind: PhotoFrameCrossFailureKind | None
+    lattice_domain_input: QualifiedLatticePhotoFrameInput | None = None
 
     @property
     def complete(self):
@@ -158,13 +187,14 @@ class PhotoFrameCrossRegistrationStage:
     def started_retained_byte_bound(self):
         # A rejected preflight can plan all Frames without fitting any of
         # them. Only the actual registered prefix survives into later stages.
-        return (sum(self.work.registration_retained_byte_bounds[:len(self.registrations)])
+        return (self.work.domain_proof_retained_byte_bound
+                + sum(self.work.registration_retained_byte_bounds[:len(self.registrations)])
                 + sum(65536+128*len(scope.registered_trace_coordinates_px)
                       for scope in self.frame_scopes[len(self.registrations):]))
 
     def __post_init__(self):
         top, bottom, _observations, remaining = _validate_registration_ledger(
-            self.budget, self.frame_scopes, self.registrations, self.work)
+            self.budget, self.frame_scopes, self.registrations, self.work, self.lattice_domain_input)
         if self.work.solver_retained_byte_bound:
             raise ValueError('Frame registration stage cannot claim a Cross solve')
         if self.complete and (len(self.registrations) != self.budget.frame_count
@@ -195,13 +225,14 @@ class PhotoFrameCrossCollection:
     work: PhotoFrameCrossWork
     failure_kind: PhotoFrameCrossFailureKind | None
     registration_checkpoint: PhotoFrameRegistrationCheckpoint | None = None
+    lattice_domain_input: QualifiedLatticePhotoFrameInput | None = None
 
     @property
     def early_registration_stage(self):
         checkpoint = self.registration_checkpoint
         return None if checkpoint is None else PhotoFrameCrossRegistrationStage(
             checkpoint.budget, self.frame_scopes, self.registrations,
-            checkpoint.work, checkpoint.failure_kind)
+            checkpoint.work, checkpoint.failure_kind, self.lattice_domain_input)
 
     @property
     def complete(self):
@@ -230,7 +261,8 @@ class PhotoFrameCrossCollection:
         budget=self.budget
         stage = self.early_registration_stage
         registration_budget = budget if stage is None else stage.budget
-        _validate_registration_ledger(registration_budget, self.frame_scopes, self.registrations, self.work)
+        _validate_registration_ledger(registration_budget, self.frame_scopes, self.registrations,
+                                      self.work, self.lattice_domain_input)
         top = budget.initial_top_run_count + sum(item.registered.registered_top_run_count for item in self.registrations)
         bottom = budget.initial_bottom_run_count + sum(item.registered.registered_bottom_run_count for item in self.registrations)
         observations = budget.initial_solver_observation_count + sum(len(project_cross_solver_bindings(
@@ -241,6 +273,7 @@ class PhotoFrameCrossCollection:
             required = budget.prior_peak_temporary_bytes + stage.started_retained_byte_bound
             if self.work.solver_retained_byte_bound:
                 required = max(required, budget.prior_peak_temporary_bytes
+                    + self.work.domain_proof_retained_byte_bound
                     + sum(self.work.registration_retained_byte_bounds) + 2*self.work.solver_retained_byte_bound)
             if self.work.peak_temporary_byte_bound < max(required, stage.work.peak_temporary_byte_bound):
                 raise ValueError('Frame Cross collection dropped its chronological memory peak')
@@ -338,17 +371,48 @@ def validate_photo_frame_collection_parent(prepared,batch):
             raise ValueError('Frame Cross input lost a local or original coarse interpretation')
 
 
+def _registration_planning_bound(sequence_edges, measurements, frame_count):
+    return 4*len(sequence_edges)+sum((8*frame_count+1)*len(item.query.trace_positions_px)
+        +(2*frame_count+1)*len(item.transitions) for item in measurements)
+
+
+def _registration_domains(phase, source_width_authority, sequence_edges, *, source_extent, width_axis,
+                          budget):
+    """Admit the single new shared input before constructing or projecting it."""
+    domains = native_photo_frame_domains(phase.best, phase.direct_role_binding_authority, sequence_edges,
+        source_extent=source_extent, width_axis=width_axis, source_width_authority=source_width_authority)
+    if domains:
+        return None, domains, 0, 0, False
+    lattice = getattr(phase, 'global_lattice_authority', None)
+    bounds = lattice_photo_frame_input_bounds(phase.best, lattice, sequence_edges)
+    visits, retained = (0, 0) if bounds is None else bounds
+    if bounds is not None and (budget.prior_peak_temporary_bytes + retained
+            + budget.following_reserved_temporary_bytes > budget.maximum_temporary_bytes):
+        return None, (), visits, retained, True
+    body, domains = prepare_lattice_photo_frame_domains(phase.best, phase.direct_role_binding_authority,
+        lattice, sequence_edges, source_extent=source_extent, width_axis=width_axis)
+    if body is not None and (body.planning_visit_bound, body.retained_byte_bound) != bounds:
+        raise ValueError('Frame lattice proof changed its admitted original-input bounds')
+    return body, domains, visits, retained, False
+
+
 def _validate_registration_original_inputs(prepared, batch):
-    if not batch.frame_scopes:
-        return
     phase = prepared.phase_competition
-    expected_domains=native_photo_frame_domains(phase.best,phase.direct_role_binding_authority,prepared.sequence_edges,
-        source_extent=prepared.phase_input.source_domain.source_extent,width_axis=prepared.width_axis,
-        source_width_authority=prepared.source_frame_width_authority)
-    if tuple(scope.domain for scope in batch.frame_scopes)!=expected_domains:
-        raise ValueError('Frame Cross collection changed its original native edges or role facts')
+    body, expected_domains, visits, _retained, _memory_failure = _registration_domains(
+        phase, prepared.source_frame_width_authority, prepared.sequence_edges,
+        source_extent=prepared.phase_input.source_domain.source_extent, width_axis=prepared.width_axis,
+        budget=batch.budget)
     measurements={item.query.purpose:item for item in prepared.measurement_sets
                   if item.query.purpose in (QueryPurpose.TOP_CORRIDOR,QueryPurpose.BOTTOM_CORRIDOR)}
+    if (batch.lattice_domain_input != body or batch.work.domain_proof_visit_bound != visits
+            or batch.work.domain_proof_retained_byte_bound != (0 if body is None else body.retained_byte_bound)
+            or batch.work.planning_visit_bound != visits + _registration_planning_bound(
+                prepared.sequence_edges, measurements.values(), batch.budget.frame_count)):
+        raise ValueError('Frame Cross collection changed its original lattice proof or planning work')
+    if batch.frame_scopes and tuple(scope.domain for scope in batch.frame_scopes)!=expected_domains:
+        raise ValueError('Frame Cross collection changed its original native edges or role facts')
+    if not batch.frame_scopes:
+        return
     top,bottom=measurements[QueryPurpose.TOP_CORRIDOR],measurements[QueryPurpose.BOTTOM_CORRIDOR]
     for scope in batch.frame_scopes:
         if scope.original_top_query!=top.query or scope.original_bottom_query!=bottom.query:
@@ -455,15 +519,25 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         raise ValueError('Frame registration stage changed its original complete count')
     prior_peak_temporary_bytes = budget.prior_peak_temporary_bytes
     maximum_temporary_bytes = budget.maximum_temporary_bytes
-    planning=4*len(sequence_edges)+sum((8*budget.frame_count+1)*len(item.query.trace_positions_px)
-        +(2*budget.frame_count+1)*len(item.transitions) for item in measurements.values())
+    planning=_registration_planning_bound(sequence_edges, measurements.values(), budget.frame_count)
     scopes=();registrations=[]
     tracked=tracking=0;bounds=();retained=solver_retained=0;peak=started_peak=prior_peak_temporary_bytes
+    domain_proof_visits=domain_proof_bytes=0
+    lattice_domain_input=None
     def result(failure):
         return PhotoFrameCrossRegistrationStage(budget,scopes,tuple(registrations),
-            PhotoFrameCrossWork(planning,tracking,tracked,bounds,retained,peak,solver_retained,started_peak),failure)
-    domains=native_photo_frame_domains(phase.best,phase.direct_role_binding_authority,sequence_edges,
-        source_extent=source_extent,width_axis=width_axis,source_width_authority=source_width_authority)
+            PhotoFrameCrossWork(planning,tracking,tracked,bounds,retained,peak,solver_retained,started_peak,
+                domain_proof_visits,domain_proof_bytes),failure,lattice_domain_input)
+    lattice_domain_input,domains,domain_proof_visits,planned_domain_bytes,memory_failure = _registration_domains(
+        phase,source_width_authority,sequence_edges,source_extent=source_extent,width_axis=width_axis,budget=budget)
+    planning+=domain_proof_visits
+    peak=max(peak,prior_peak_temporary_bytes+planned_domain_bytes)
+    if memory_failure:
+        return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
+    if lattice_domain_input is not None:
+        domain_proof_bytes=lattice_domain_input.retained_byte_bound
+        retained=domain_proof_bytes
+        started_peak=max(started_peak,prior_peak_temporary_bytes+domain_proof_bytes)
     if not domains:
         return result(PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE)
     if budget.frame_count*sum(len(item.query.trace_positions_px) for item in measurements.values())>MAX_CROSS_PAIRS:
@@ -479,7 +553,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     # before invoking the tracker, without assuming its eventual run count.
     view_storage=sum(65536+128*raw+128*traces for raw,traces in zip(raw_counts,trace_counts,strict=True))
     track_scratch=max((65536+4096*raw+512*traces for raw,traces in zip(raw_counts,trace_counts,strict=True)),default=0)
-    peak=prior_peak_temporary_bytes+view_storage+track_scratch
+    peak=max(peak,prior_peak_temporary_bytes+domain_proof_bytes+view_storage+track_scratch)
     if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
         return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     started_peak=peak
@@ -490,7 +564,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     scopes=tuple(item.scope for item in prepared)
     tracking=sum(item.tracking_work_bound for item in prepared);tracked=budget.frame_count
     bounds=tuple(_registration_storage_bound(item) for item in prepared)
-    retained=sum(bounds)
+    retained=domain_proof_bytes+sum(bounds)
     peak=max(peak,prior_peak_temporary_bytes+retained+max(bounds,default=0))
     top=budget.initial_top_run_count;bottom=budget.initial_bottom_run_count
     for item in prepared:
@@ -503,7 +577,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     started_peak=peak
     remaining=MAXIMUM_MEMBERSHIP_VISITS-budget.initial_membership_visit_count
-    prefix=budget.initial_retained_scope_bytes
+    prefix=budget.initial_retained_scope_bytes+domain_proof_bytes
     for index,item in enumerate(prepared):
         registered=register_prepared_photo_frame_cross(item,
             maximum_runs_per_role=budget.maximum_registered_runs_per_role,maximum_membership_visits=remaining,
@@ -511,7 +585,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         registrations.append(registered)
         receipt=registered.registered.membership_receipt
         remaining-=sum(scope.work.visited_count for scope in receipt.scopes)
-        peak=max(peak,prior_peak_temporary_bytes+sum(bounds[:index+1])
+        peak=max(peak,prior_peak_temporary_bytes+domain_proof_bytes+sum(bounds[:index+1])
             +max((scope.cache_temporary_bytes for scope in receipt.scopes),default=0))
         started_peak=peak
         prefix+=bounds[index]
@@ -560,8 +634,9 @@ def assess_photo_frame_cross_stage(stage, *, original_cross_input, coarse_bindin
 
     def result(failure):
         return PhotoFrameCrossCollection(budget, scopes, registrations, tuple(assessments),
-            PhotoFrameCrossWork(planning, tracking, tracked, bounds, retained, peak, solver_retained, started_peak),
-            failure, checkpoint)
+            PhotoFrameCrossWork(planning, tracking, tracked, bounds, retained, peak, solver_retained, started_peak,
+                work.domain_proof_visit_bound,work.domain_proof_retained_byte_bound),
+            failure, checkpoint, stage.lattice_domain_input)
 
     if stage.failure_kind is not None:
         return result(stage.failure_kind)

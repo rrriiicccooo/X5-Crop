@@ -156,6 +156,7 @@ def _enumerate_cross_pairs(inputs: TemplateCrossInput) -> _CrossPairPool:
                 longitudinal_support_domain_groups_px=inputs.longitudinal_support_domain_groups_px,
                 source_direction=inputs.source_direction,
                 binding_domain_coverage=domain_coverage,
+                photo_frame_measurement_scope=inputs.photo_frame_measurement_scope,
             )
             if failure is not None:
                 failures.add(failure)

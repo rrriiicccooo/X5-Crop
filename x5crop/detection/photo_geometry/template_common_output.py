@@ -37,7 +37,9 @@ from .template_registration import CrossRegistrationWorkReceipt, local_cross_ref
 from .template_registration import membership_projection_coverage
 from .source_geometry import SourceScanGeometry
 from .template_photo_frame_collection import PhotoFrameCrossCollection
-from .template_photo_frame_height import NativePhotoFrameHeightCalibration
+from .template_photo_frame_height import (
+    NativePhotoFrameHeightCalibration,native_photo_frame_height_measurement_bounds,
+)
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,12 @@ def common_member_center_authority_matches(placement: FormatPlacement) -> bool:
     return actual == replace(expected, authority_id=actual.authority_id)
 
 
+def photo_frame_output_storage_bounds(member_count,frame_count,maximum_trace_count,height_retained_bytes):
+    """One storage formula shared by Frame planning and completed bodies."""
+    member = 65536+8192*frame_count+512*maximum_trace_count
+    return member,member_count*member+65536*frame_count+height_retained_bytes
+
+
 @dataclass(frozen=True)
 class CommonHOutputWork:
     member_count: int
@@ -143,17 +151,22 @@ class CommonHOutputWork:
     peak_temporary_byte_bound: int = 0
     native_height_pair_evaluation_count: int = 0
     partial_role_evaluation_count: int = 0
+    native_height_measurement_visit_bound: int = 0
+    native_height_measurement_retained_byte_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (self.member_count,self.reused_projection_count,self.projection_count,
             self.output_evaluation_count,self.common_output_evaluation_count,self.member_budget_evaluation_bound,
             self.retained_byte_bound,self.peak_temporary_byte_bound,
             self.native_height_pair_evaluation_count,self.partial_role_evaluation_count,
+            self.native_height_measurement_visit_bound,self.native_height_measurement_retained_byte_bound,
             *self.frame_member_counts)
         if any(type(value) is not int or value < 0 for value in values) or (
             not 1 <= self.member_count <= MAX_CROSS_PAIRS
             or self.reused_projection_count + self.projection_count > self.member_count
             or self.peak_temporary_byte_bound<self.retained_byte_bound
+            or bool(self.native_height_measurement_visit_bound) != bool(self.native_height_measurement_retained_byte_bound)
+            or self.native_height_measurement_retained_byte_bound > self.retained_byte_bound
             or self.frame_member_counts and (any(value<=0 for value in self.frame_member_counts)
                 or sum(self.frame_member_counts)!=self.member_count
                 or self.common_output_evaluation_count>len(self.frame_member_counts))
@@ -222,6 +235,22 @@ class CommonHOutput:
                     or calibration.frozen_member_fits!=batch.frozen_member_fits
                     or calibration.source_geometry!=first.source_scan_geometry):
                 raise ValueError('Frame common output changed its independent native H metrology')
+            height_bounds = (self.work.native_height_measurement_visit_bound,
+                             self.work.native_height_measurement_retained_byte_bound)
+            if (calibration is not None or any(height_bounds)) and height_bounds != (
+                    native_photo_frame_height_measurement_bounds(batch.frame_scopes,batch.frozen_member_fits)):
+                raise ValueError('Frame common output lost its complete native H measurement work')
+            if self.work.native_height_pair_evaluation_count != (
+                    0 if calibration is None else calibration.member_height_evaluation_count):
+                raise ValueError('Frame common output changed its actual native H pair evaluations')
+            trace_count = max((len(binding.effective_trace_coordinates_px)
+                for members in batch.frozen_member_fits for fit in members for binding in fit.direct_bindings),default=0)
+            member_storage,retained = photo_frame_output_storage_bounds(len(ids),first.output_slot_count,
+                trace_count,self.work.native_height_measurement_retained_byte_bound)
+            if (self.work.retained_byte_bound != retained
+                    or self.work.peak_temporary_byte_bound != batch.work.peak_temporary_byte_bound+retained+member_storage
+                    or self.work.peak_temporary_byte_bound > batch.budget.maximum_temporary_bytes):
+                raise ValueError('Frame common output changed its admitted complete storage plan')
             outer=self.outer_placement
             if outer is not None and (not isinstance(outer,FormatPlacement)
                     or outer.photo_frame_measurement_scope is not None or outer.sequence_fit!=first.sequence_fit
@@ -229,6 +258,8 @@ class CommonHOutput:
                     or outer.output_slot_count!=first.output_slot_count):
                 raise ValueError('Frame common output changed its original long-axis outer evidence')
         elif (self.frame_member_indices or self.work.frame_member_counts
+                or self.work.native_height_measurement_visit_bound or self.work.native_height_measurement_retained_byte_bound
+                or self.work.native_height_pair_evaluation_count
                 or self.native_photo_height_calibration is not None or self.outer_placement is not None
                 or len(ids)<=1 or any(p.photo_frame_measurement_scope is not None for p in self.placements)):
             raise ValueError('global common H output cannot consume Frame-scoped placement evidence')

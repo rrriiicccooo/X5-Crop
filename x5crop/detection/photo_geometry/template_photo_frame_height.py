@@ -9,12 +9,13 @@ with one native aperture anchor. That is separate evidence, not format-H rank.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .model import BoundaryRole
 from .output_model import OutputBoundaryUse
 from .source_geometry import SourceScanGeometry
-from .template_cross_model import CrossEvidence, CrossFit
+from .template_cross_model import CrossEvidence, CrossFit, CrossRoleBinding
 from .template_direct_role_aperture_domain import (
     DirectRoleApertureDomainAuthority, DirectRoleApertureDomainBasis,
     DirectRoleApertureDomainFact, DirectRoleApertureDomainFailureKind,
@@ -23,7 +24,7 @@ from .template_direct_role_aperture_domain import (
 from .template_direct_role_authority import DirectRoleAuthorityBasis, DirectRoleBindingAuthority
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope
-from .template_photo_support import full_line_projection, native_sequence_projection
+from .template_photo_support import native_sequence_projection
 from .trace_support import PIXEL_CENTER_HALF_EXTENT_PX
 
 
@@ -31,8 +32,8 @@ def frame_binding_projection(binding,reference_trace_px,trace_domain):
     """Hull every marginal and original joint state on the full target span."""
     if binding.full_direction_interval_degrees is None:
         raise ValueError('native Frame metrology requires a complete measured direction')
-    box=full_line_projection(binding.full_interval_px,binding.full_direction_interval_degrees,
-                             reference_trace_px,trace_domain)
+    box=_cross_full_line_projection(binding.full_interval_px,
+        binding.full_direction_interval_degrees,reference_trace_px,trace_domain)
     joint=binding.effective_physical_line_region
     projected=() if joint is None else tuple(joint.project(trace)
         for trace in (trace_domain.minimum,trace_domain.maximum))
@@ -43,6 +44,120 @@ def frame_binding_projection(binding,reference_trace_px,trace_domain):
         binding.effective_trace_position_intervals_px,strict=True) if trace_domain.contains(float(trace)))
     return FiniteInterval(min((box.minimum,*(value.minimum for value in (*projected,*raw)))),
                           max((box.maximum,*(value.maximum for value in (*projected,*raw)))))
+
+
+def _cross_full_line_projection(position_px, direction_degrees,
+                                reference_trace_px, trace_domain_px):
+    """Project CrossRoleBinding x(trace) states with Cross's +tan convention."""
+
+    if (not math.isfinite(reference_trace_px)
+            or direction_degrees.minimum <= -90.0
+            or direction_degrees.maximum >= 90.0):
+        raise ValueError('photo support requires finite native line directions')
+    values = tuple(
+        position + math.tan(math.radians(angle))
+        * (trace - reference_trace_px)
+        for position in (position_px.minimum, position_px.maximum)
+        for angle in (direction_degrees.minimum, direction_degrees.maximum)
+        for trace in (trace_domain_px.minimum, trace_domain_px.maximum)
+    )
+    return FiniteInterval(min(values), max(values))
+
+
+def _physical_line_regions(binding):
+    """Return original and effective joint regions without duplicate states."""
+
+    regions = []
+    for region in (
+        binding.physical_line_region,
+        binding.effective_physical_line_region,
+    ):
+        if region is not None and region not in regions:
+            regions.append(region)
+    return tuple(regions)
+
+
+def _continuous_line_family(binding, reference_trace_px):
+    """Return every retained continuous line state as ``intercept, slope``."""
+
+    direction = binding.full_direction_interval_degrees
+    if direction is None:
+        raise ValueError('native Frame metrology requires a complete measured direction')
+    reference = binding.full_interval_px
+    lines = []
+    for position in (reference.minimum, reference.maximum):
+        for angle in (direction.minimum, direction.maximum):
+            slope = math.tan(math.radians(angle))
+            lines.append((position - slope * reference_trace_px, slope))
+    for region in _physical_line_regions(binding):
+        for position, slope in region.vertices:
+            lines.append((position - slope * region.reference_trace_px, slope))
+    if not lines:
+        raise ValueError('native Frame metrology lost its continuous line family')
+    return tuple(lines)
+
+
+def _effective_raw_intervals(binding, trace_domain):
+    traces = binding.effective_trace_coordinates_px
+    intervals = binding.effective_trace_position_intervals_px
+    if len(traces) != len(intervals):
+        raise ValueError('native Frame metrology lost effective raw trace intervals')
+    return {
+        float(trace): interval
+        for trace, interval in zip(traces, intervals, strict=True)
+        if trace_domain.contains(float(trace))
+    }
+
+
+def _side_height_bounds(binding, trace_px, lines, raw):
+    values = [intercept + slope * trace_px for intercept, slope in lines]
+    raw_interval = raw.get(trace_px)
+    if raw_interval is not None:
+        values.extend((raw_interval.minimum, raw_interval.maximum))
+    if not values:
+        raise ValueError('native Frame metrology lost a boundary state')
+    return min(values), max(values)
+
+
+def frame_pair_height_interval(top, bottom, reference_trace_px, trace_domain):
+    """Compare TOP/BOTTOM at one common source trace over the full span.
+
+    Continuous marginal/joint families are affine in the source trace, so
+    their pairwise extrema occur at span endpoints.  Effective raw intervals
+    add finite interior events; each is evaluated at its own observed trace
+    without extrapolating or dropping the original family states.
+    """
+
+    if (not isinstance(top, CrossRoleBinding)
+            or not isinstance(bottom, CrossRoleBinding)):
+        raise TypeError('native Frame height requires typed top and bottom bindings')
+    if top.role != BoundaryRole.TOP or bottom.role != BoundaryRole.BOTTOM:
+        raise ValueError('native Frame height requires a top/bottom binding pair')
+    if (not isinstance(trace_domain, FiniteInterval)
+            or not math.isfinite(reference_trace_px)):
+        raise ValueError('native Frame height requires a finite trace domain')
+    top_lines = _continuous_line_family(top, reference_trace_px)
+    bottom_lines = _continuous_line_family(bottom, reference_trace_px)
+    top_raw = _effective_raw_intervals(top, trace_domain)
+    bottom_raw = _effective_raw_intervals(bottom, trace_domain)
+    trace_events = {
+        trace_domain.minimum,
+        trace_domain.maximum,
+        *top_raw,
+        *bottom_raw,
+    }
+    lower = []
+    upper = []
+    for trace_px in sorted(trace_events):
+        top_minimum, top_maximum = _side_height_bounds(
+            top, trace_px, top_lines, top_raw
+        )
+        bottom_minimum, bottom_maximum = _side_height_bounds(
+            bottom, trace_px, bottom_lines, bottom_raw
+        )
+        lower.append(bottom_minimum - top_maximum)
+        upper.append(bottom_maximum - top_minimum)
+    return FiniteInterval(min(lower), max(upper))
 
 
 def _validate_frame_scopes(scopes):
@@ -65,21 +180,86 @@ def _validate_frame_scopes(scopes):
         raise ValueError('native Frame measurement domains overlap or collapse')
 
 
+def _validate_member_fit_ledger(scopes, member_fits):
+    """Validate frozen per-scope fit containers without selecting donors."""
+    if (not isinstance(member_fits, tuple) or len(member_fits) != len(scopes)
+            or any(not isinstance(fits, tuple) or not fits for fits in member_fits)):
+        raise ValueError('native H input omitted a complete Frame interpretation set')
+    for scope, fits in zip(scopes, member_fits, strict=True):
+        for fit in fits:
+            if (not isinstance(fit, CrossFit)
+                    or fit.measurement_scope_id != scope.scope_id
+                    or fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                    or any(trace not in scope.registered_trace_coordinates_px
+                           for binding in fit.direct_bindings
+                           for trace in binding.effective_trace_coordinates_px)):
+                raise ValueError('native H input borrowed a global or foreign Frame fit')
+
+
+def _member_trace_vertex_count(scopes, member_fits):
+    """Count retained direct-binding raw traces and physical vertices."""
+    trace_count = 0
+    vertex_count = 0
+    for scope, fits in zip(scopes, member_fits, strict=True):
+        for fit in fits:
+            for binding in fit.direct_bindings:
+                trace_count += len(binding.effective_trace_coordinates_px)
+                vertex_count += sum(
+                    len(region.vertices)
+                    for region in _physical_line_regions(binding)
+                )
+    return trace_count + vertex_count
+
+
+def _member_height_projection_visit_count(scopes, member_fits):
+    """Bound common-trace projection visits.
+
+    Each fit visits the two span endpoints plus one event per effective raw
+    trace.  At every event the helper evaluates eight TOP/BOTTOM marginal
+    states and every retained original/effective physical vertex.
+    """
+
+    visits = 0
+    for fits in member_fits:
+        for fit in fits:
+            trace_count = 0
+            vertex_count = 0
+            for binding in fit.direct_bindings:
+                trace_count += len(binding.effective_trace_coordinates_px)
+                vertex_count += sum(
+                    len(region.vertices)
+                    for region in _physical_line_regions(binding)
+                )
+            visits += (2 + trace_count) * (8 + vertex_count)
+    return visits
+
+
+def native_photo_frame_height_measurement_bounds(scopes, member_fits):
+    """Forecast bounded native-H indexing and retained proof state."""
+    _validate_frame_scopes(scopes)
+    _validate_member_fit_ledger(scopes, member_fits)
+    scope_count = len(scopes)
+    member_count = sum(map(len, member_fits))
+    trace_vertices = _member_trace_vertex_count(scopes, member_fits)
+    projection_visits = _member_height_projection_visit_count(scopes, member_fits)
+    projection_index_entries = member_count + trace_vertices
+    return (
+        4096 + 256 * scope_count + 512 * member_count
+        + 128 * (trace_vertices + projection_visits),
+        16384 + 2048 * scope_count + 4096 * member_count
+        + 256 * projection_index_entries,
+    )
+
+
 def native_frame_height_members(scopes,member_fits):
     """Measure all eligible actual native pairs, preserving every alternative."""
     _validate_frame_scopes(scopes)
-    if len(member_fits)!=len(scopes) or any(not fits for fits in member_fits):
-        raise ValueError('native H input omitted a complete Frame interpretation set')
+    _validate_member_fit_ledger(scopes, member_fits)
     records=[]
     for scope,fits in zip(scopes,member_fits,strict=True):
         left,right=scope.domain.projected_boundaries_px
         span=FiniteInterval(left.minimum,right.maximum)
         for fit in fits:
-            if (not isinstance(fit,CrossFit) or fit.measurement_scope_id!=scope.scope_id
-                    or fit.boundary_use!=OutputBoundaryUse.APERTURE_PAIR
-                    or any(trace not in scope.registered_trace_coordinates_px
-                           for binding in fit.direct_bindings for trace in binding.effective_trace_coordinates_px)):
-                raise ValueError('native H input borrowed a global or foreign Frame fit')
             if not fit.direct_pair:
                 continue
             if any(binding.evidence!=CrossEvidence.DIRECT or not binding.has_aperture_role_authority
@@ -92,9 +272,9 @@ def native_frame_height_members(scopes,member_fits):
                 continue
             top=next(binding for binding in fit.direct_bindings if binding.role==BoundaryRole.TOP)
             bottom=next(binding for binding in fit.direct_bindings if binding.role==BoundaryRole.BOTTOM)
-            low=frame_binding_projection(top,fit.lane_reference_trace_px,span)
-            high=frame_binding_projection(bottom,fit.lane_reference_trace_px,span)
-            height=FiniteInterval(high.minimum-low.maximum,high.maximum-low.minimum)
+            height=frame_pair_height_interval(
+                top, bottom, fit.lane_reference_trace_px, span
+            )
             if height.minimum<=0:
                 raise ValueError('native H donor has no positively ordered complete pair')
             record=(scope.domain.frame_ordinal,(top.observation_id,bottom.observation_id),height)

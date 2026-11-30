@@ -43,6 +43,7 @@ from .template_cross_longitudinal import (
     covers_all_template_domains,
 )
 from .template_model import TemplateSpec
+from .template_photo_frame_measurement import PhotoFrameMeasurementScope
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ def _direct_candidate(
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...] = (),
     source_direction: SharedStripDirection | None = None,
     binding_domain_coverage: CrossBindingDomainCoverage | None = None,
+    photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None,
 ) -> tuple[_Candidate | None, CrossFailureKind | None]:
     # Aperture coordinates require photo-boundary role authority on both
     # sides. Role-unknown material/holder lines belong to the separate
@@ -191,7 +193,20 @@ def _direct_candidate(
             and covers_domains(top)
         ),
     )
-    if source_direction is None:
+    if photo_frame_measurement_scope is not None and not isinstance(
+            photo_frame_measurement_scope, PhotoFrameMeasurementScope):
+        raise TypeError('local pair direction requires its typed original photo scope')
+    independent_photo_pair = photo_frame_measurement_scope is not None and all(
+        binding.measurement_scope_id == photo_frame_measurement_scope.scope_id
+        and binding.independent_support_region_count == SPATIAL_SUPPORT_REGION_COUNT
+        and binding.effective_source_spanning_continuous
+        and binding.effective_physical_line_region is not None
+        for binding in (top, bottom))
+    if source_direction is None or independent_photo_pair:
+        # The complete local scope owns membership in this photo. Its two
+        # native sides close their own measured direction, including the
+        # existing full-direction treatment of locally bent strips. A coarse
+        # whole-strip statistical angle is not an additional local measurement.
         direction, direction_ready, contradiction = _direction_closure(
             top,
             bottom,

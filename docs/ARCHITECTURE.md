@@ -819,11 +819,24 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 它不授予长轴 rank、照片序号、终端或跨解释 winner。普通报告保存所消费的证明，development 报告
 从完整原登记账本重放整批计划、每份正证明及全部未通过观察，拒绝删成员、改核或以证明自授原生资格。
 
-原全图 Cross 不能完整获权时，resolved phase 可另建立 `PhotoFrameCrossCollection`。各照片范围由本解释
+原全图 Cross 不能完整获权，或原完整提案未通过固定窗口预算时，resolved phase 可另建立
+`PhotoFrameCrossCollection`。优先由本解释
 获权的实际原生边决定；仅缺一侧时，另一侧必须是独立原生坐标，补边 W 只能来自本解释其它完整照片的
 `INDEPENDENT_COMPLETE_FRAMES` authority。格式 W、Grid、自身单边或另一解释的 W 均不能补足范围。
 两侧完整位置／方向边际和联合域在整个 TIFF 短轴上投影，全部状态的严格内部交集才可接纳采样核。
 全部 requested Frame 必须同时存在、互不相交且无 Overlap；不接纳成功前缀。
+
+原生范围不足时，`template_lattice_photo_domain.py` 可为原 `DIRECT_ROLE_SYSTEM`、rank 3 解释建立有界
+测量范围。全部 anchor 均有独立坐标及原联合域时，复用该解释的完整模型区间；实际边继续投影完整原生
+线族，由本解释实测 W 推导的 opposite 另保护同一 native parent 的完整线族与完整 W。该范围不提升模型边
+的角色、rank、照片序号或终端权限。
+
+存在未独立获权的 anchor 时，`ORDERED_NATIVE_BOUNDARIES` 只用其余真实坐标的完整边际／联合域、原
+格式完整 W prior、原照片顺序及非重叠解释建立范围。不使用拟合 phase／pitch、模型坐标、partial separator
+位置或 local delta；照片间隔的下界为零、上界不设限。每个角色取所有真实 anchor 推出的必要界；任一角色
+仍无界或矛盾则整批不可用。非重叠是原离散解释的条件，不能将此范围改称独立拓扑证明。未知边按原 4°
+测量上限在整个 TIFF 短轴保守外扩，弱原生边只与该范围取 hull，不能缩窄。最终 phase、全部成员的边界
+资格、邻接、内容、预算与 Gate 仍须完整通过。
 
 全图 canonical tracker／fitter 冻结后，若 resolved phase 下仍有未完成归属的 conditional family，且原
 runs／solver observations 未超界，先登记全部独立照片视图，再让全图 membership 使用剩余共同额度。
@@ -838,6 +851,11 @@ owner，重新建立该照片的完整 canonical 和 conditional 竞争。原全
 局部 input 也拒绝不同照片的 trace、binding 或 scope。局部可组合性不能反向把全图线段宣布为真实边。
 每个 scope 保存原 query、原生边及角色 fact、完整 trace lattice；新增原始点引用保留原身份，派生观察
 使用单独命名域，不消耗原全图观察序号。
+
+同一 scope 的直接上下边均有原联合域、三区域及完整贯通连续性时，原局部方向闭合负责这对边的方向。
+局部统计方向不相交时，继续使用既有完整物理方向的相容性检查；真实完整方向冲突仍拒绝。原整源粗测
+方向完整保留，但不再以整源统计方向否决已独立定位照片内的完整局部边对。缺侧、范围不同、支撑不足或
+缺联合域时不适用此项；全图与其它 Cross 路径保持原方向准入。
 
 Top/bottom observation 的局部线段先保持独立。方向相同、坐标接近、残差较小或 trace 较多都不足以
 证明多个 fragment 属于同一物理 side track；必须有 source-spanning 连续性，或明确的空间连接和
@@ -1933,7 +1951,10 @@ Normal 校验要求非空域组数量与 phase 状态对应；development 校验
 
 逐照片 Cross 的 `NativePhotoFrameHeightCalibration` 在各照片完整解释集冻结后建立。只有完整直接
 TOP／BOTTOM、正确外侧角色、三区域及贯通连续性的成员可以提供高度；其它成员仍完整保留为输出义务。
-各直接边在整张原生照片的完整长轴范围投影，保留位置／方向边际、联合域和全部 raw 物理极值；全部合格
+高度在整张原生照片的完整长轴范围内按同一 trace 比较 TOP／BOTTOM，避免把左端上边与右端下边相减而
+重复混入共同倾斜。连续线族的高度极值由范围两端包住，双方全部域内 raw trace 另作为事件逐项保护；
+位置／完整方向边际、原始及有效联合域都保留，不假设两边同斜率。Cross 采用自身的 `+tan(angle)` 约定，
+不能复用 Sequence 的负号；部分长轴边的 Cross anchor 投影采用同一约定。全部合格
 donor 的高度取 OR hull，再与原 source H 相交，多照片至少需要两个不同 donor Frame。该集合只有覆盖
 整条源图实际 count 时才能改变统一尺寸；单 lane 不能借局部高度改变多 lane 源图。
 原 H 已含观察时不再追加此校准，新 H 仅用于固定输出尺寸，不回填原 Cross input 或重跑竞争。
@@ -2794,7 +2815,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 147。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 148。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -2846,7 +2867,12 @@ membership 仍在既有早期照片优先登记之后运行，resolved 与未 re
 raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储，包含可选 identity index 的保守量。
 预留量只用于准入，不伪装成已发生内存；随后粗测关联、密集连续性和照片支撑均扣除仍存的照片登记量。
 最终 collection 的预算绑定实际全图工作，轻量 `registration_checkpoint` 保存此前登记时的预算与工作。
-窗口物化前另预留完整成员、原始 trace、逐照片预算和投影存储，全部仍在原 `10N+32 MiB` 内。
+空间域构造前按全部原生顶点及角色数预规划访问与存储；有序链界的双次扫描为
+`O(native×roles²)`，新增区间只保留 `O(roles)`。成功 body 共用一次，失败访问也保留；
+`domain_proof_visit_bound`／`domain_proof_retained_byte_bound` 随原事实重放，不因无可用 scope 而消失。
+窗口物化前另预留完整成员、原始 trace、逐照片预算和投影存储。原生 H 的同 trace 投影在启动前按
+`events×(8+joint vertices)` 预留访问，存储仅按线族、raw 索引和事件的 `O(N+V)` 计算；未通过内存
+预检不测量，已启动但未取得校准的工作仍保留。全部仍在原 `10N+32 MiB` 内。
 普通及开发报告由 Common proof 独占成功集合；无 Common 时保存完整失败 collection，另存轻量输出
 attempt 工作，避免再复制成员证明。开发回读从原 query/raw、角色事实及原 canonical outer 重建全部
 registration、竞争、source H、共同窗口、预算和实际工作，恢复真实物理 key 对应的运行内 ID 后逐项比较。
@@ -3254,6 +3280,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |
+| `photo_geometry/template_lattice_photo_domain.py` | 原解释内的完整模型测量范围与真实坐标／完整格式 W／顺序的有序链范围；弱项只扩大保护，不授予角色或拓扑 |
 | `photo_geometry/template_photo_frame_registration.py`、`template_photo_frame_cross.py`、`template_photo_frame_collection.py` | 逐照片原 tracker／fitter 重用、完整竞争及整批共享剩余预算；不改写全图竞争 |
 | `photo_geometry/template_photo_frame_height.py`、`template_photo_frame_output.py` | 整源独立原生 H、部分角色 containment、完整逐照片共同窗口和启动工作账本 |
 | `photo_geometry/transition_peak_source.py`、`transition_peak_capture.py`、`transition_peak_validation.py` | 原峰完整来源、受限捕获及 field／baseline／query view／raw 引用对账 |

@@ -132,6 +132,10 @@ protection budget, and source-wide safety check to pass.
 When photo extents have independent evidence, the program checks each photo's top/bottom boundaries before
 continuing the whole-scan competing-evidence search. All checks share the same resource limits; any incomplete
 required proof still leads to manual review.
+Confirmed longitudinal boundaries, photo order, and the full width range can also bound a measurement area;
+an unconfirmed boundary cannot narrow that area by itself. Complete boundary pairs within one photo can establish
+their local direction on a bent strip. Source-wide height measurements compare top and bottom at the same position.
+Full original uncertainty and every competing interpretation remain protected; TIFF export requires all source-wide checks.
 Near a true TIFF edge, crop protection is checked against the pixels visible in the source. Off-image regions do not
 inflate protection in the other direction through boundary tilt. Full original uncertainty and safety checks remain;
 internal holder-lane boundaries cannot trim this protection.

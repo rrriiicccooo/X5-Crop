@@ -25,7 +25,6 @@ from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     validate_photo_frame_registration_parent,
 )
 from x5crop.detection.photo_geometry.template_photo_frame_measurement import (
-    PHOTO_FRAME_SCOPE_ID_PREFIX,
     PhotoFrameMeasurementScope,
 )
 from x5crop.detection.photo_geometry.template_photo_frame_output import (
@@ -153,7 +152,7 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
 
     for value in _walk((collection, attempt)):
         if isinstance(value, PhotoFrameMeasurementScope):
-            add(PHOTO_FRAME_SCOPE_ID_PREFIX, value.identity_key, value.scope_id)
+            add(value.identity_prefix, value.identity_key, value.scope_id)
         elif isinstance(value, CrossLongitudinalProjectionAuthority):
             key = _longitudinal_key(value)
             if key is not None:

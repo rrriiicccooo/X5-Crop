@@ -1,4 +1,4 @@
-"""Read-only views of complete original Cross queries inside native Frames.
+"""Read-only views of original Cross queries inside qualified Frame domains.
 
 The parent owns every pixel, normalization and peak identity. A view only
 changes the trace lattice on which the existing tracker and fitter measure
@@ -16,9 +16,31 @@ from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .native_background_texture import validate_native_background_textures
 from .physical_identity import physical_fact_id
 from .template_photo_frame_support import PhotoFrameDomain
+from .template_lattice_photo_domain import LatticePhotoFrameDomain, PhotoFrameSpatialDomainBasis
 
 
 PHOTO_FRAME_SCOPE_ID_PREFIX='native-photo-frame-cross-scope'
+LATTICE_PHOTO_FRAME_SCOPE_ID_PREFIX='direct-lattice-photo-frame-cross-scope'
+ORDERED_PHOTO_FRAME_SCOPE_ID_PREFIX='ordered-native-photo-frame-cross-scope'
+PhotoFrameDomainProof=PhotoFrameDomain | LatticePhotoFrameDomain
+_DOMAIN_TYPES=(PhotoFrameDomain,LatticePhotoFrameDomain)
+
+
+def _lattice_identity(domain):
+    if not isinstance(domain,LatticePhotoFrameDomain):
+        return ()
+    original=domain.lattice_input
+    return (original.basis.value, original.fit.template.template_id,
+        original.lattice_authority, original.direct_role_authority,
+        original.role_intervals_px, domain.projected_boundaries_px)
+
+
+def _domain_scope_prefix(domain):
+    if not isinstance(domain, LatticePhotoFrameDomain):
+        return PHOTO_FRAME_SCOPE_ID_PREFIX
+    return (ORDERED_PHOTO_FRAME_SCOPE_ID_PREFIX
+            if domain.lattice_input.basis == PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
+            else LATTICE_PHOTO_FRAME_SCOPE_ID_PREFIX)
 
 
 def _scope_identity_key(domain,top_query,bottom_query,traces):
@@ -26,7 +48,7 @@ def _scope_identity_key(domain,top_query,bottom_query,traces):
     return (domain.source_extent,domain.width_axis.value,domain.direction,domain.role_observation_ids,
         domain.phase_anchor_observation_ids,domain.integer_slot_offset,domain.frame_ordinal,
         top_query,bottom_query,traces,None if width is None else (width.authority_id,width.width_px),
-        domain.projected_boundaries_px)
+        domain.projected_boundaries_px,*_lattice_identity(domain))
 
 
 def _trace_indices(query, domain):
@@ -50,12 +72,12 @@ class PhotoFrameMeasurementView:
     """
 
     parent: PhotoBoundaryMeasurementSet
-    domain: PhotoFrameDomain
+    domain: PhotoFrameDomainProof
 
     def __post_init__(self):
         if (not isinstance(self.parent, PhotoBoundaryMeasurementSet)
-                or not isinstance(self.domain, PhotoFrameDomain)):
-            raise TypeError('Frame measurement view requires its complete original query and native domain')
+                or not isinstance(self.domain, _DOMAIN_TYPES)):
+            raise TypeError('Frame measurement view requires its complete original query and qualified domain')
         query, coverage = self.parent.query, self.parent.coverage
         height_axis = BoundaryAxis.Y if self.domain.width_axis == BoundaryAxis.X else BoundaryAxis.X
         if (query.purpose not in (QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR)
@@ -117,12 +139,13 @@ class PhotoFrameMeasurementView:
     def scope_id(self):
         domain = self.domain
         width = domain.source_width_authority
-        return physical_fact_id('native-photo-frame-measurement', self.parent.query.query_id,
+        prefix=(_domain_scope_prefix(domain).replace('-cross-scope', '-measurement'))
+        return physical_fact_id(prefix, self.parent.query.query_id,
             domain.source_extent, domain.width_axis.value, domain.direction,
             domain.role_observation_ids, domain.phase_anchor_observation_ids,
             domain.integer_slot_offset, domain.frame_ordinal,
             None if width is None else (width.authority_id, width.width_px),
-            self.query.trace_positions_px)
+            self.query.trace_positions_px,*_lattice_identity(domain))
 
     @property
     def additional_pixel_query_count(self):
@@ -133,12 +156,15 @@ def photo_frame_measurement_views(top_measurement, bottom_measurement, domains):
     """Build the complete requested collection or expose no local prefix."""
     if not domains:
         return ()
-    if any(not isinstance(domain, PhotoFrameDomain) for domain in domains):
-        raise TypeError('Frame measurement collection requires typed native domains')
+    if any(not isinstance(domain, _DOMAIN_TYPES) for domain in domains):
+        raise TypeError('Frame measurement collection requires typed qualified domains')
     first = domains[0]
     count = len(first.role_observation_ids)//2
     if (len(domains) != count
             or tuple(domain.frame_ordinal for domain in domains) != tuple(range(1, count+1))
+            or any(type(domain) is not type(first) for domain in domains)
+            or isinstance(first,LatticePhotoFrameDomain)
+                and any(domain.lattice_input!=first.lattice_input for domain in domains)
             or any((domain.source_extent, domain.width_axis, domain.direction,
                     domain.role_observation_ids, domain.phase_anchor_observation_ids,
                     domain.integer_slot_offset)
@@ -166,7 +192,7 @@ class PhotoFrameMeasurementScope:
     """Explicit coordinate/support scope; never a replacement source count."""
 
     scope_id: str
-    domain: PhotoFrameDomain
+    domain: PhotoFrameDomainProof
     original_top_query: PhotoBoundaryMeasurementQuery
     original_bottom_query: PhotoBoundaryMeasurementQuery
     registered_trace_coordinates_px: tuple[int, ...]
@@ -176,9 +202,13 @@ class PhotoFrameMeasurementScope:
         return _scope_identity_key(self.domain,self.original_top_query,self.original_bottom_query,
                                    self.registered_trace_coordinates_px)
 
+    @property
+    def identity_prefix(self):
+        return _domain_scope_prefix(self.domain)
+
     def __post_init__(self):
         if (not isinstance(self.scope_id,str) or not self.scope_id
-                or not isinstance(self.domain,PhotoFrameDomain)
+                or not isinstance(self.domain,_DOMAIN_TYPES)
                 or not isinstance(self.original_top_query,PhotoBoundaryMeasurementQuery)
                 or not isinstance(self.original_bottom_query,PhotoBoundaryMeasurementQuery)
                 or self.original_top_query.purpose != QueryPurpose.TOP_CORRIDOR
@@ -198,6 +228,7 @@ class PhotoFrameMeasurementScope:
         if (not isinstance(top,PhotoFrameMeasurementView) or not isinstance(bottom,PhotoFrameMeasurementView)
                 or top.domain != bottom.domain):
             raise ValueError('Frame measurement scope borrowed another photo view')
-        return cls(physical_fact_id(PHOTO_FRAME_SCOPE_ID_PREFIX,
+        prefix=_domain_scope_prefix(top.domain)
+        return cls(physical_fact_id(prefix,
             *_scope_identity_key(top.domain,top.parent.query,bottom.parent.query,top.query.trace_positions_px)),
             top.domain,top.parent.query,bottom.parent.query,top.query.trace_positions_px)

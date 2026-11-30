@@ -632,13 +632,13 @@ class NativePhotoFrameHeightContractTest(unittest.TestCase):
         projected = frame_binding_projection(binding, 10.0, trace_domain)
         marginal = (
             min(
-                position - math.tan(math.radians(angle)) * (trace - 10.0)
+                position + math.tan(math.radians(angle)) * (trace - 10.0)
                 for position in (99.0, 101.0)
                 for angle in (-0.1, 0.1)
                 for trace in (0.0, 100.0)
             ),
             max(
-                position - math.tan(math.radians(angle)) * (trace - 10.0)
+                position + math.tan(math.radians(angle)) * (trace - 10.0)
                 for position in (99.0, 101.0)
                 for angle in (-0.1, 0.1)
                 for trace in (0.0, 100.0)
