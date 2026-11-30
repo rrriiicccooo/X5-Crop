@@ -1959,11 +1959,16 @@ donor 的高度取 OR hull，再与原 source H 相交，多照片至少需要�
 整条源图实际 count 时才能改变统一尺寸；单 lane 不能借局部高度改变多 lane 源图。
 原 H 已含观察时不再追加此校准，新 H 仅用于固定输出尺寸，不回填原 Cross input 或重跑竞争。
 
-部分高度长轴边的 aperture containment 仍消费完整原角色 fact。直接双侧 Cross 沿用原 owner；单侧
-Cross 另须该照片的完整独立直接 anchor，以及至少两张其它 donor Frame 的上述原生 H 证明。
-长轴边在其未经裁窄的实际 trace 支撑范围投影全部原位置／方向／联合域，再与 anchor 和独立 H 的全部
-状态检查包含，basis 为 `INDEPENDENT_NATIVE_FRAME_HEIGHT`。格式 H、同照片循环校准和有利 trace 子集
-均不能代替此证明；该项不增加 rank、终端或照片序号权限。
+部分高度长轴边的 aperture containment 仍消费完整原角色 fact。逐照片直接双侧 aperture 先运行原
+owner；原拒绝保持。原证明通过后，还须核验同 scope、直接角色、三区域、连续支撑与完整 native joint。
+长轴位置保留原 Sequence binding 和 native 完整区间的 hull，沿完整 fact trace 跨度及两端半像素投影
+原始／连接联合域；TOP／BOTTOM 分别在所得 X 域投影自身完整位置／方向、原始／有效联合域和全部域内
+raw。保证的内部范围与原 aperture 域取交，只能收紧；越界、塌缩或缺证继续拒绝。原角色位置字段、
+Cross 来源和 basis 保持，不修改全局 owner 或 enclosing-support 路径。
+单侧 Cross 另须该照片的完整独立直接 anchor，以及至少两张其它 donor Frame 的上述原生 H 证明。
+它同样保留原角色完整范围与原生完整投影，用 anchor 和独立 H 的全部状态检查包含，basis 为
+`INDEPENDENT_NATIVE_FRAME_HEIGHT`。格式 H、同照片循环校准和有利 trace 子集均不能代替此证明；
+该项不增加 rank、终端或照片序号权限。
 
 ### 8.2 `ENCLOSING_SUPPORT_PAIR`
 
@@ -2815,7 +2820,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 148。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 149。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -2873,6 +2878,14 @@ raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储
 窗口物化前另预留完整成员、原始 trace、逐照片预算和投影存储。原生 H 的同 trace 投影在启动前按
 `events×(8+joint vertices)` 预留访问，存储仅按线族、raw 索引和事件的 `O(N+V)` 计算；未通过内存
 预检不测量，已启动但未取得校准的工作仍保留。全部仍在原 `10N+32 MiB` 内。
+部分角色物理投影另由 `native_photo_frame_partial_projection_bounds` 按完整 batch 预留；已有 H 或
+多 lane 不跳过该项。设每 scope 有 P 份原 partial fact，U 为它们的 trace 与原始／连接顶点数量上界，
+C 为成员 Cross 的完整 raw 与原始／有效顶点数量上界，每成员预留 `128P(64+U+C)` 次访问，
+`2048P+256(U+C)` bytes，并加完整 scope／角色扫描、4096 次固定访问和 16384 bytes 固定存储。
+连接顶点使用 `V_original+2N_constraint` 上界，不为规划构造新的联合域。无 partial 时两项为 0。
+`native_partial_projection_visit_bound`／`native_partial_projection_retained_byte_bound` 由 Plan 和 Common
+工作分别保存并按原完整账本重算，存储只计一次；H 提前失败仍保留完整计划。原
+`partial_role_evaluation_count` 继续只记录实际调用次数，不能代替访问预留；global Common 两项均为 0。
 普通及开发报告由 Common proof 独占成功集合；无 Common 时保存完整失败 collection，另存轻量输出
 attempt 工作，避免再复制成员证明。开发回读从原 query/raw、角色事实及原 canonical outer 重建全部
 registration、竞争、source H、共同窗口、预算和实际工作，恢复真实物理 key 对应的运行内 ID 后逐项比较。

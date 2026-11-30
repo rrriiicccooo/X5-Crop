@@ -23,6 +23,8 @@ from .template_direct_role_aperture_domain import (
 )
 from .template_direct_role_authority import DirectRoleAuthorityBasis, DirectRoleBindingAuthority
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
+from .template_model import SequenceRoleBinding
+from .template_photo_frame_support import PhotoFrameNativeInput
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope
 from .template_photo_support import native_sequence_projection
 from .trace_support import PIXEL_CENTER_HALF_EXTENT_PX
@@ -34,8 +36,8 @@ def frame_binding_projection(binding,reference_trace_px,trace_domain):
         raise ValueError('native Frame metrology requires a complete measured direction')
     box=_cross_full_line_projection(binding.full_interval_px,
         binding.full_direction_interval_degrees,reference_trace_px,trace_domain)
-    joint=binding.effective_physical_line_region
-    projected=() if joint is None else tuple(joint.project(trace)
+    projected=tuple(region.project(trace)
+        for region in _physical_line_regions(binding)
         for trace in (trace_domain.minimum,trace_domain.maximum))
     # A measured boundary may bend within its original departure allowance.
     # Its actual raw intervals remain protection even when no exact straight
@@ -160,6 +162,70 @@ def frame_pair_height_interval(top, bottom, reference_trace_px, trace_domain):
     return FiniteInterval(min(lower), max(upper))
 
 
+def frame_partial_native_edge_projection(role_binding, native, trace_domain):
+    """Project one partial native edge into its complete observed X interval.
+
+    The native edge's original fact owns the Y trace span.  Its original and
+    connection-effective joint regions are both retained; only identical
+    regions are deduplicated.  Sequence edge projection keeps its established
+    ``x(y)=p-tan(angle)*(y-reference)`` convention.
+    """
+
+    if (not isinstance(role_binding, SequenceRoleBinding)
+            or not isinstance(native, PhotoFrameNativeInput)):
+        raise TypeError('partial native projection requires typed role and native inputs')
+    fact = native.fact
+    edge = native.observation
+    if (fact is None
+            or fact.observation_id != role_binding.observation_id
+            or fact.role_index != native.role_index
+            or not fact.trace_coordinates_px
+            or edge.observation_id != role_binding.observation_id):
+        raise ValueError('partial native projection borrowed another role or lost its fact')
+    expected_trace_domain = FiniteInterval(
+        float(min(fact.trace_coordinates_px)) - PIXEL_CENTER_HALF_EXTENT_PX,
+        float(max(fact.trace_coordinates_px)) + PIXEL_CENTER_HALF_EXTENT_PX,
+    )
+    if trace_domain != expected_trace_domain:
+        raise ValueError('partial native projection changed its complete fact trace span')
+    position = FiniteInterval(
+        min(role_binding.full_position_interval_px.minimum,
+            edge.effective_full_position_interval_px.minimum),
+        max(role_binding.full_position_interval_px.maximum,
+            edge.effective_full_position_interval_px.maximum),
+    )
+    regions = []
+    for region in (
+        edge.physical_line_region,
+        None if edge.sequence_connection_constraint is None
+        else edge.sequence_connection_constraint.physical_line_region,
+    ):
+        if region is not None and region not in regions:
+            regions.append(region)
+    projections = tuple(
+        native_sequence_projection(
+            position,
+            edge.full_direction_interval_degrees,
+            edge.reference_trace_px,
+            region,
+            trace_domain,
+        )
+        for region in regions
+    )
+    if not projections:
+        projections = (native_sequence_projection(
+            position,
+            edge.full_direction_interval_degrees,
+            edge.reference_trace_px,
+            None,
+            trace_domain,
+        ),)
+    return FiniteInterval(
+        min(item.minimum for item in projections),
+        max(item.maximum for item in projections),
+    )
+
+
 def _validate_frame_scopes(scopes):
     if not scopes or any(not isinstance(scope,PhotoFrameMeasurementScope) for scope in scopes):
         raise ValueError('native Frame evidence requires every typed measurement scope')
@@ -194,6 +260,57 @@ def _validate_member_fit_ledger(scopes, member_fits):
                            for binding in fit.direct_bindings
                            for trace in binding.effective_trace_coordinates_px)):
                 raise ValueError('native H input borrowed a global or foreign Frame fit')
+
+
+def _native_projection_size_bound(observation, constraint):
+    """Count original inputs without constructing a connection's joint region."""
+    original = observation.physical_line_region
+    vertices = 0 if original is None else len(original.vertices)
+    # Each of the two interval half-planes can add at most one vertex.
+    # The original measurement owner has already paid for constructing this
+    # region; the forecast need not read a lazy projection to bound its size.
+    connected_vertices = (0 if constraint is None else
+                          vertices + 2 * len(constraint.trace_coordinates_px))
+    return vertices + connected_vertices
+
+
+def native_photo_frame_partial_projection_bounds(scopes, member_fits):
+    """Reserve every original partial-role projection before output starts.
+
+    Both AP pairs and independent-H single anchors can consume partial facts.
+    The forecast keeps all members, including those later rejected by the old
+    aperture check. Raw payloads are borrowed; this bound covers new fact and
+    interval objects plus the full vertex-projection workspace.
+    """
+    _validate_frame_scopes(scopes)
+    _validate_member_fit_ledger(scopes, member_fits)
+    visits = retained = 0
+    for scope, fits in zip(scopes, member_fits, strict=True):
+        partials = tuple(
+            native for native in (scope.domain.start, scope.domain.end)
+            if native is not None and native.fact is not None
+            and DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR in native.fact.bases
+        )
+        if not partials:
+            continue
+        native_size = sum(
+            len(native.fact.trace_coordinates_px)
+            + _native_projection_size_bound(
+                native.observation, native.observation.sequence_connection_constraint)
+            for native in partials
+        )
+        visits += 128 * (len(scope.domain.role_observation_ids)
+                         + len(scope.registered_trace_coordinates_px) + len(fits))
+        for fit in fits:
+            cross_size = sum(
+                len(binding.effective_trace_coordinates_px)
+                + _native_projection_size_bound(binding, binding.native_continuity_constraint)
+                for binding in fit.direct_bindings
+            )
+            units = len(partials) * (64 + native_size + cross_size)
+            visits += 128 * units
+            retained += 2048 * len(partials) + 256 * (native_size + cross_size)
+    return (4096 + visits, 16384 + retained) if visits else (0, 0)
 
 
 def _member_trace_vertex_count(scopes, member_fits):
@@ -344,10 +461,192 @@ def native_photo_frame_height_calibration(source,scopes,member_fits):
         tuple(value for _,_,value in records),len(records),height,_source_with_native_heights(source,records,height))
 
 
+def _partial_cross_guaranteed_aperture(anchor, reference_trace_px, trace_domain, height):
+    projected = frame_binding_projection(
+        anchor,
+        reference_trace_px,
+        trace_domain,
+    )
+    if anchor.role == BoundaryRole.TOP:
+        low = projected.maximum
+        high = projected.minimum + height.minimum
+    else:
+        low = projected.maximum - height.minimum
+        high = projected.minimum
+    if low >= high:
+        return None
+    return FiniteInterval(low, high)
+
+
+def _scoped_direct_pair_physical_authority(
+    sequence,
+    scope,
+    cross,
+    original,
+):
+    """Add Frame-native physical protection to an already supported AP pair.
+
+    The global direct-role owner remains the first gate.  This scoped owner
+    can only preserve or shrink its supported interval; it never reopens an
+    unavailable or contradicted result and never changes the global owner.
+    """
+
+    if (cross.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or original.state != EvidenceState.SUPPORTED):
+        return original
+
+    def unavailable(reason):
+        facts = tuple(
+            replace(
+                item,
+                guaranteed_aperture_interval_px=None,
+                basis=None,
+                state=EvidenceState.UNAVAILABLE,
+                failure_kind=(
+                    DirectRoleApertureDomainFailureKind
+                    .TWO_SIDED_CROSS_DOMAIN_UNAVAILABLE
+                ),
+            )
+            for item in original.facts
+        )
+        return DirectRoleApertureDomainAuthority(
+            EvidenceState.UNAVAILABLE,
+            facts,
+            tuple(item.role_index for item in facts),
+            reason,
+        )
+
+    bindings = tuple(cross.direct_bindings)
+    top = tuple(item for item in bindings if item.role == BoundaryRole.TOP)
+    bottom = tuple(item for item in bindings if item.role == BoundaryRole.BOTTOM)
+    if (len(bindings) != 2 or len(top) != 1 or len(bottom) != 1):
+        return unavailable('scoped direct pair lost its top/bottom bindings')
+    top_binding, bottom_binding = top[0], bottom[0]
+    if any(
+        item.measurement_scope_id != scope.scope_id
+        or item.evidence != CrossEvidence.DIRECT
+        or not item.has_aperture_role_authority
+        or item.independent_support_region_count != 3
+        or not item.effective_source_spanning_continuous
+        or item.full_direction_interval_degrees is None
+        or item.physical_line_region is None
+        or item.effective_physical_line_region is None
+        for item in (top_binding, bottom_binding)
+    ):
+        return unavailable('scoped direct pair lacks same-Frame complete role support')
+
+    projected_facts = []
+    for original_fact in original.facts:
+        binding = sequence.role_bindings[original_fact.role_index]
+        native = (scope.domain.start if original_fact.role_index % 2 == 0
+                  else scope.domain.end)
+        if (binding is None or native is None
+                or native.fact is None
+                or native.fact.role_index != original_fact.role_index
+                or native.fact.observation_id != original_fact.observation_id
+                or binding.observation_id != original_fact.observation_id
+                or native.observation.observation_id != binding.observation_id):
+            return unavailable('scoped direct pair lost its same-Frame native fact')
+        native_positions = frame_partial_native_edge_projection(
+            binding,
+            native,
+            original_fact.support_trace_interval_px,
+        )
+        top_projected = frame_binding_projection(
+            top_binding,
+            cross.lane_reference_trace_px,
+            native_positions,
+        )
+        bottom_projected = frame_binding_projection(
+            bottom_binding,
+            cross.lane_reference_trace_px,
+            native_positions,
+        )
+        physical_domain = (
+            None
+            if top_projected.maximum >= bottom_projected.minimum
+            else FiniteInterval(top_projected.maximum, bottom_projected.minimum)
+        )
+        old_domain = original_fact.guaranteed_aperture_interval_px
+        if old_domain is None or physical_domain is None:
+            projected_facts.append(
+                replace(
+                    original_fact,
+                    guaranteed_aperture_interval_px=None,
+                    state=EvidenceState.CONTRADICTED,
+                    failure_kind=(
+                        DirectRoleApertureDomainFailureKind.APERTURE_DOMAIN_COLLAPSED
+                    ),
+                )
+            )
+            continue
+        lower = max(old_domain.minimum, physical_domain.minimum)
+        upper = min(old_domain.maximum, physical_domain.maximum)
+        if lower >= upper:
+            projected_facts.append(
+                replace(
+                    original_fact,
+                    guaranteed_aperture_interval_px=None,
+                    state=EvidenceState.CONTRADICTED,
+                    failure_kind=(
+                        DirectRoleApertureDomainFailureKind.APERTURE_DOMAIN_COLLAPSED
+                    ),
+                )
+            )
+            continue
+        domain = FiniteInterval(lower, upper)
+        contained = (
+            domain.contains(original_fact.support_trace_interval_px.minimum,
+                            epsilon=1.0e-9)
+            and domain.contains(original_fact.support_trace_interval_px.maximum,
+                                epsilon=1.0e-9)
+        )
+        projected_facts.append(
+            replace(
+                original_fact,
+                guaranteed_aperture_interval_px=domain,
+                state=(EvidenceState.SUPPORTED
+                       if contained else EvidenceState.CONTRADICTED),
+                failure_kind=(
+                    None
+                    if contained
+                    else DirectRoleApertureDomainFailureKind
+                    .SUPPORT_OUTSIDE_APERTURE_DOMAIN
+                ),
+            )
+        )
+
+    facts = tuple(projected_facts)
+    contradicted = tuple(
+        item.role_index for item in facts
+        if item.state == EvidenceState.CONTRADICTED
+    )
+    state = (
+        EvidenceState.CONTRADICTED
+        if contradicted
+        else EvidenceState.SUPPORTED
+    )
+    reason = (
+        'scoped native physical edge leaves the guaranteed aperture domain at '
+        + ', '.join(map(str, contradicted))
+        if contradicted
+        else None
+    )
+    return DirectRoleApertureDomainAuthority(
+        state,
+        facts,
+        tuple(item.role_index for item in facts if item.state != EvidenceState.SUPPORTED),
+        reason,
+    )
+
+
 def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_calibration):
     """Qualify only this Frame's original partial roles with independent facts."""
-    if (not isinstance(scope,PhotoFrameMeasurementScope) or not scope.domain.matches_sequence(sequence)
-            or cross.measurement_scope_id!=scope.scope_id):
+    if (not isinstance(scope,PhotoFrameMeasurementScope)
+            or not scope.domain.matches_sequence(sequence)):
+        raise ValueError('partial-role aperture proof borrowed another Frame interpretation')
+    if (cross.measurement_scope_id != scope.scope_id
+            and not (cross.direct_pair and cross.measurement_scope_id is None)):
         raise ValueError('partial-role aperture proof borrowed another Frame interpretation')
     first=2*(scope.domain.frame_ordinal-1)
     relevant=tuple(fact for fact in direct.facts if first<=fact.role_index<first+2)
@@ -364,7 +663,13 @@ def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_cal
     subset=DirectRoleBindingAuthority(subset_state,relevant,unsupported_relevant,
         None if not unsupported_relevant else direct.reason)
     if cross.direct_pair:
-        return assess_direct_role_aperture_domain_authority(sequence,cross,subset)
+        original = assess_direct_role_aperture_domain_authority(sequence,cross,subset)
+        return _scoped_direct_pair_physical_authority(
+            sequence,
+            scope,
+            cross,
+            original,
+        )
     independent=(isinstance(height_calibration,NativePhotoFrameHeightCalibration)
         and scope in height_calibration.frame_scopes
         and len(set(height_calibration.donor_frame_ordinals)-{scope.domain.frame_ordinal})>=2)
@@ -393,25 +698,42 @@ def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_cal
             # partial edge, not an extrapolation to unobserved source tails.
             # The span comes only from the unchanged role fact above; no
             # candidate, fitted H or favorable trace subset chooses it.
-            edge=native.observation
-            region=(edge.physical_line_region if edge.sequence_connection_constraint is None
-                    else edge.sequence_connection_constraint.physical_line_region)
-            native_positions=native_sequence_projection(edge.effective_full_position_interval_px,
-                edge.full_direction_interval_degrees,edge.reference_trace_px,region,traces)
-            projected=frame_binding_projection(anchor,cross.lane_reference_trace_px,native_positions)
             height=height_calibration.height_px
-            top,bottom=((projected,FiniteInterval(projected.minimum+height.minimum,projected.maximum+height.maximum))
-                if anchor.role==BoundaryRole.TOP else
-                (FiniteInterval(projected.minimum-height.maximum,projected.maximum-height.minimum),projected))
+            # Keep the prior role-full aperture guarantee, then intersect it
+            # with the complete native edge/joint projection. Neither source
+            # can widen the other or erase an original physical state.
+            old_domain = _partial_cross_guaranteed_aperture(
+                anchor,
+                cross.lane_reference_trace_px,
+                binding.full_position_interval_px,
+                height,
+            )
+            native_positions = frame_partial_native_edge_projection(
+                binding,
+                native,
+                traces,
+            )
+            physical_domain = _partial_cross_guaranteed_aperture(
+                anchor,
+                cross.lane_reference_trace_px,
+                native_positions,
+                height,
+            )
             basis=DirectRoleApertureDomainBasis.INDEPENDENT_NATIVE_FRAME_HEIGHT
-            if top.maximum>=bottom.minimum:
+            if old_domain is None or physical_domain is None:
                 state=EvidenceState.CONTRADICTED
                 failure=DirectRoleApertureDomainFailureKind.APERTURE_DOMAIN_COLLAPSED
             else:
-                domain=FiniteInterval(top.maximum,bottom.minimum)
-                contained=domain.contains(traces.minimum,epsilon=1e-9) and domain.contains(traces.maximum,epsilon=1e-9)
-                state=EvidenceState.SUPPORTED if contained else EvidenceState.CONTRADICTED
-                failure=None if contained else DirectRoleApertureDomainFailureKind.SUPPORT_OUTSIDE_APERTURE_DOMAIN
+                lower=max(old_domain.minimum,physical_domain.minimum)
+                upper=min(old_domain.maximum,physical_domain.maximum)
+                if lower>=upper:
+                    state=EvidenceState.CONTRADICTED
+                    failure=DirectRoleApertureDomainFailureKind.APERTURE_DOMAIN_COLLAPSED
+                else:
+                    domain=FiniteInterval(lower,upper)
+                    contained=domain.contains(traces.minimum,epsilon=1e-9) and domain.contains(traces.maximum,epsilon=1e-9)
+                    state=EvidenceState.SUPPORTED if contained else EvidenceState.CONTRADICTED
+                    failure=None if contained else DirectRoleApertureDomainFailureKind.SUPPORT_OUTSIDE_APERTURE_DOMAIN
         facts.append(DirectRoleApertureDomainFact(fact.role_index,fact.observation_id,binding.full_position_interval_px,
             traces,domain,basis,identities,state,failure))
     unsupported=tuple(fact.role_index for fact in facts if fact.state!=EvidenceState.SUPPORTED)

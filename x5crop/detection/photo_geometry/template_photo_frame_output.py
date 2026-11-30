@@ -19,6 +19,7 @@ from .template_output import common_h_output_footprint,output_footprint_from_tem
 from .template_photo_frame_height import (
     frame_partial_role_aperture_authority,native_photo_frame_height_calibration,
     native_photo_frame_height_measurement_bounds,
+    native_photo_frame_partial_projection_bounds,
 )
 from .template_placement import compose_format_placement
 
@@ -33,6 +34,8 @@ class PhotoFrameOutputPlan:
     maximum_temporary_bytes: int
     native_height_measurement_visit_bound: int = 0
     native_height_measurement_retained_byte_bound: int = 0
+    native_partial_projection_visit_bound: int = 0
+    native_partial_projection_retained_byte_bound: int = 0
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in vars(self).values())
@@ -40,18 +43,19 @@ class PhotoFrameOutputPlan:
                 or self.source_frame_count<self.frame_count
                 or self.maximum_temporary_bytes<=0
                 or bool(self.native_height_measurement_visit_bound) != bool(self.native_height_measurement_retained_byte_bound)
+                or bool(self.native_partial_projection_visit_bound) != bool(self.native_partial_projection_retained_byte_bound)
                 or self.source_frame_count != self.frame_count and self.native_height_measurement_visit_bound):
             raise ValueError('Frame output plan lost its complete member universe or source memory limit')
 
     @property
     def member_storage_bound(self):
         return photo_frame_output_storage_bounds(self.member_count,self.frame_count,self.maximum_trace_count,
-            self.native_height_measurement_retained_byte_bound)[0]
+            self.native_height_measurement_retained_byte_bound,self.native_partial_projection_retained_byte_bound)[0]
 
     @property
     def retained_byte_bound(self):
         return photo_frame_output_storage_bounds(self.member_count,self.frame_count,self.maximum_trace_count,
-            self.native_height_measurement_retained_byte_bound)[1]
+            self.native_height_measurement_retained_byte_bound,self.native_partial_projection_retained_byte_bound)[1]
 
     @property
     def peak_temporary_byte_bound(self):
@@ -94,6 +98,8 @@ class PhotoFrameOutputAttempt:
                     self.plan.native_height_measurement_visit_bound if self.height_measurement_started else 0)
                 or common.work.native_height_measurement_retained_byte_bound != (
                     self.plan.native_height_measurement_retained_byte_bound if self.height_measurement_started else 0)
+                or common.work.native_partial_projection_visit_bound != self.plan.native_partial_projection_visit_bound
+                or common.work.native_partial_projection_retained_byte_bound != self.plan.native_partial_projection_retained_byte_bound
                 or self.authority.placement_id!=common.placement_id or self.authority.failure!=self.failure):
             raise ValueError('Frame output attempt changed its planned complete output or authority')
         if common is not None:
@@ -107,6 +113,10 @@ class PhotoFrameOutputAttempt:
                     self.plan.native_height_measurement_visit_bound,
                     self.plan.native_height_measurement_retained_byte_bound)):
                 raise ValueError('Frame output attempt changed native H admission for its actual whole-source count')
+            if native_photo_frame_partial_projection_bounds(batch.frame_scopes,batch.frozen_member_fits) != (
+                    self.plan.native_partial_projection_visit_bound,
+                    self.plan.native_partial_projection_retained_byte_bound):
+                raise ValueError('Frame output attempt changed its complete partial-role projection plan')
 
 
 def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
@@ -120,9 +130,10 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     height_possible=(source_output_count==batch.budget.frame_count and not source_geometry.height_state.observation_ids)
     height_bounds=(native_photo_frame_height_measurement_bounds(batch.frame_scopes,batch.frozen_member_fits)
                    if height_possible else (0,0))
+    partial_bounds=native_photo_frame_partial_projection_bounds(batch.frame_scopes,batch.frozen_member_fits)
     plan=PhotoFrameOutputPlan(len(frozen),phase.template.count,source_output_count,
         max((len(binding.effective_trace_coordinates_px) for fit in frozen for binding in fit.direct_bindings),default=0),
-        batch.work.peak_temporary_byte_bound,batch.budget.maximum_temporary_bytes,*height_bounds)
+        batch.work.peak_temporary_byte_bound,batch.budget.maximum_temporary_bytes,*height_bounds,*partial_bounds)
     if not plan.admitted:
         return PhotoFrameOutputAttempt(plan,False,None,None,failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
             detail='complete native photo output exceeds the existing source memory allowance'))
@@ -202,7 +213,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             sum(len(indices) for indices in frame_indices[:common_count]),tuple(map(len,frame_indices)),
             plan.retained_byte_bound,plan.peak_temporary_byte_bound,
             0 if calibration is None else calibration.member_height_evaluation_count,partial_count,
-            height_bounds[0] if height_started else 0,height_bounds[1] if height_started else 0),
+            height_bounds[0] if height_started else 0,height_bounds[1] if height_started else 0,*partial_bounds),
         frame_member_indices=tuple(frame_indices),photo_frame_cross=batch,
         native_photo_height_calibration=calibration,outer_placement=outer_placement)
     authority_failure=failure

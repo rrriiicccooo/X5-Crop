@@ -136,6 +136,8 @@ Confirmed longitudinal boundaries, photo order, and the full width range can als
 an unconfirmed boundary cannot narrow that area by itself. Complete boundary pairs within one photo can establish
 their local direction on a bent strip. Source-wide height measurements compare top and bottom at the same position.
 Full original uncertainty and every competing interpretation remain protected; TIFF export requires all source-wide checks.
+Partial longitudinal edges must also stay inside the guaranteed top/bottom aperture over their complete original sampling
+span. Passing a narrower statistical box does not replace the full uncertainty check.
 Near a true TIFF edge, crop protection is checked against the pixels visible in the source. Off-image regions do not
 inflate protection in the other direction through boundary tilt. Full original uncertainty and safety checks remain;
 internal holder-lane boundaries cannot trim this protection.
