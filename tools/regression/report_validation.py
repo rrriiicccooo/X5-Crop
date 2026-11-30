@@ -2783,7 +2783,8 @@ def _validate_independent_phase_attempt(
     for ordinal, output in enumerate(outputs, 1):
         envelope = joint_placement_envelope(placement, projection, ordinal)
         envelope = replace(envelope, projection_id=output["envelope"]["projection_id"])
-        mandatory = _footprint(placement, placement.frames[ordinal - 1], projection, apply_residual=True)
+        mandatory = _footprint(placement, placement.frames[ordinal - 1], projection,
+                               apply_residual=True, source_extent=expected_source_extent)
         if (typed_read_model(envelope) != output["envelope"]
                 or typed_read_model(mandatory) != output["mandatory_source_footprint"]):
             raise ValueError("independent phase Review lost complete physical protection")

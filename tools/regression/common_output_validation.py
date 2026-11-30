@@ -67,7 +67,8 @@ def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceE
         # Projection IDs come from a process-local allocator. Cached runtime
         # projections can have different counters from offline replay.
         expected_envelope = replace(expected_envelope, projection_id=envelope["projection_id"])
-        expected_mandatory = _footprint(physical, physical.frames[ordinal - 1], projection, apply_residual=True)
+        expected_mandatory = _footprint(physical, physical.frames[ordinal - 1], projection,
+                                        apply_residual=True, source_extent=extent)
         if (member["envelope"] != typed_read_model(expected_envelope)
                 or member["mandatory_source_footprint"] != typed_read_model(expected_mandatory)):
             raise ValueError("common H member does not reproduce its complete physical protection")

@@ -48,7 +48,7 @@ from .template_cross_model import (
     CrossLineProjectionBasis,
     CrossRoleBinding,
 )
-from .trace_support import PIXEL_CENTER_EXTENT_PX
+from .trace_support import PIXEL_CENTER_EXTENT_PX, PIXEL_CENTER_HALF_EXTENT_PX
 from .robust_line_fit import physical_line_region_at_positions
 
 
@@ -137,6 +137,7 @@ def _footprint(
     *,
     apply_residual: bool = False,
     protected_states: tuple[dict[BoundaryRole, float], ...] | None = None,
+    source_extent: WorkspaceExtent | None = None,
 ) -> ConvexPolygon:
     """Materialize only same-state boundary intersections."""
 
@@ -146,7 +147,7 @@ def _footprint(
     if protected_states is not None and not apply_residual:
         raise ValueError("prepared protection requires a protected footprint")
     residuals = protected_states if protected_states is not None else (
-        _frame_boundary_residuals(placement, frame, states)
+        _frame_boundary_residuals(placement, frame, states, source_extent=source_extent)
         if apply_residual else (None,) * len(states)
     )
     return convex_hull(
@@ -438,10 +439,24 @@ def _aperture_protection_closure(
     return dx, dy
 
 
+def _visible_projection_span(span: FiniteInterval, source_length: int) -> FiniteInterval:
+    """Bound observable line support before taking its orthogonal hull.
+
+    For overlapping intervals, (A + padding) intersect S is contained in
+    (A intersect S) + padding. The ordinary outward closure still supplies
+    the entire padding. If A misses S, padding may bridge that gap, so retain
+    the original span. Only true TIFF pixel-cell limits enter this bound.
+    """
+    lower = max(span.minimum, -PIXEL_CENTER_HALF_EXTENT_PX)
+    upper = min(span.maximum, source_length-PIXEL_CENTER_HALF_EXTENT_PX)
+    return FiniteInterval(lower, upper) if lower <= upper else span
+
+
 def _frame_boundary_residuals(
     placement: FormatPlacement,
     frame: TemplateFrame,
     states: tuple[JointFrameState, ...],
+    *, source_extent: WorkspaceExtent | None = None,
 ) -> tuple[dict[BoundaryRole, float], ...]:
     """Close protective spans without another geometry solver.
 
@@ -468,6 +483,11 @@ def _frame_boundary_residuals(
             for trace in (sequence_span.minimum, sequence_span.maximum)
         )
         cross_span = FiniteInterval(min(cross_positions), max(cross_positions))
+    if not enclosing and source_extent is not None:
+        sequence_span = _visible_projection_span(sequence_span,
+            source_extent.width if placement.width_axis == BoundaryAxis.X else source_extent.height)
+        cross_span = _visible_projection_span(cross_span,
+            source_extent.height if placement.height_axis == BoundaryAxis.Y else source_extent.width)
     reachable_positions = {
         BoundaryRole.START: FiniteInterval(min(state.sequence_start_px for state in states),
                                           max(state.sequence_start_px for state in states)),
@@ -479,6 +499,9 @@ def _frame_boundary_residuals(
     aperture_extents: dict[tuple[BoundaryRole, FiniteInterval], tuple[float, ...]] = {}
 
     def aperture_extent(role: BoundaryRole, support: FiniteInterval) -> tuple[float, ...]:
+        if source_extent is not None:
+            support = _visible_projection_span(support,
+                source_extent.width if placement.width_axis == BoundaryAxis.X else source_extent.height)
         key = role, support
         if key not in aperture_extents:
             positions = _aperture_binding_positions(
@@ -942,10 +965,11 @@ def output_footprint_from_template_placement(
         raise ValueError("source-lane authority disagrees with placement")
     envelope = joint_placement_envelope(placement, projection, lane_ordinal)
     parameter_footprint = envelope.feasible_source_footprint
-    protected = _frame_boundary_residuals(placement, frame, projection.states_for_frame(lane_ordinal))
+    source_extent = _source_canvas_extent(lane, layout)
+    protected = _frame_boundary_residuals(placement, frame, projection.states_for_frame(lane_ordinal),
+                                          source_extent=source_extent)
     local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
-    source_extent = _source_canvas_extent(lane, layout)
     scope = placement.photo_frame_measurement_scope
     if scope is not None and source_extent != scope.domain.source_extent:
         raise ValueError("scoped output source extent disagrees with Frame measurement scope")

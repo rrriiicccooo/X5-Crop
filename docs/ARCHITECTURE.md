@@ -2237,7 +2237,14 @@ direction 保持。关联在原 coarse 位置／共享方向域内，按原 coar
 的 hull 保护外推。完整物理交集为空时不生成该关联，不以窄统计 fit 补救。
 
 `APERTURE_PAIR` 的两轴保护相互影响：短轴外扩会增加 sequence 斜线在角点处的位移，
-长轴外扩也会增加 top/bottom 的位移。先在原完整 frame span 求逐边 signed departure，
+长轴外扩也会增加 top/bottom 的位移。先建立原完整 frame span；实际输出具备真实 TIFF extent 时，
+将用于另一轴线族投影的跨度限制到相交的真实像素单元域，再求逐边 signed departure；
+闭合后的最终 aperture 投影也使用同一真实源域。
+对相交区间 A、源域 S 和包含零的外扩 D，有 `(A+D)∩S ⊆ (A∩S)+D`；后续仍执行原完整外扩闭合，
+因此图外支撑不会在另一轴形成虚假可见需求。初始跨度与源域不相交时保留原跨度，因为外扩仍可能
+跨越间隔进入源域。source extent 只来自真实 TIFF，不能使用内部 lane、模型框、统计位置窄带或预期输出窗口。
+原位置／角度、联合域、H、所有 raw 与角色权限保持；可见保护不替代范围准入、source-clipped 分类或 Gate。
+Enclosing 支撑继续使用自己的完整 span 与原保护合同。没有 source 上下文的纯物理投影也保留原完整跨度。
 保留已经由位置包络覆盖的负余量。每个 aperture state 使用各边自己的 signed departure 和完整绝对
 斜率：令 `k=PIXEL_CENTER_EXTENT_PX`，长轴侧为 `a_s=k+d_s, m_s`，短轴侧为 `b_t=k+d_t, n_t`。
 两轴最大保护量满足 `X=max(k, max_s(a_s+m_s*Y))`、`Y=max(k, max_t(b_t+n_t*X))`。

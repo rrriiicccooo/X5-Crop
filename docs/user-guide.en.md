@@ -129,6 +129,9 @@ protection budget, and source-wide safety check to pass.
 When photo extents have independent evidence, the program checks each photo's top/bottom boundaries before
 continuing the whole-scan competing-evidence search. All checks share the same resource limits; any incomplete
 required proof still leads to manual review.
+Near a true TIFF edge, crop protection is checked against the pixels visible in the source. Off-image regions do not
+inflate protection in the other direction through boundary tilt. Full original uncertainty and safety checks remain;
+internal holder-lane boundaries cannot trim this protection.
 When coarse and fine measurements are proven to share the same original boundary peaks, and an independently
 continuous edge and every competing continuation pass validation, the program can use the fuller measured span
 to protect output. Original intervals and local variation remain protected. Extrapolation beyond that span still
