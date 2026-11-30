@@ -387,6 +387,70 @@ class SequenceSignalEnclosureContractTest(unittest.TestCase):
                 evidence.parents, guarded, evidence.measurements, evidence.signal_batch
             )
 
+    def test_complete_admission_does_not_spend_an_unstarted_row_proof(self):
+        case = _case(broken=True)
+        with patch('x5crop.detection.photo_geometry.sequence_signal_enclosure._row_enclosure',
+                   side_effect=AssertionError('a failed complete connection cannot start row proof')):
+            evidence = _prepare_enclosure(case)
+        field, _, _ = case
+        visits, memory = sequence._counts(evidence.parents, evidence.measurements)
+        original = sequence.sequence_connection_requests(evidence.parents, evidence.measurements,
+                                                         source_extent=field.source_extent)
+        plans = sequence.sequence_connection_plans(field, original, evidence.measurements)
+        mode, reservation = sequence._measurement_reservation(evidence.parents, original, plans,
+            evidence.measurements, visits, memory, evidence.budget)
+        self.assertEqual(mode, SequenceConnectionMode.CONNECTED_SIGNAL_ENCLOSURE)
+        context_work = 4096 + sequence._guard_value_bound(evidence.parents, original, plans,
+                                                         evidence.measurements)
+        row_bound = sequence._enclosure_row_value_bound(evidence.parents, original, plans)
+        self.assertGreater(row_bound, 0)
+        self.assertEqual(reservation.proof_visits, context_work + row_bound)
+        signal = evidence.signal_batch
+        completed = (reservation.planning_visits + signal.completed_value_visit_bound
+                     + signal.preflight_value_visit_bound + context_work)
+        self.assertEqual(evidence.work.value_visit_bound, completed)
+        self.assertFalse(evidence.work.bound_exceeded)
+        self.assertEqual(evidence.parents, (case[1],))
+        self.assertIsNone(evidence.assessments[0].constraint)
+        _validate(case, evidence)
+        # Completion cannot be used as an optimistic admission estimate.
+        # The unstarted worst-case stage is still reserved before any pixels.
+        with (patch.object(sequence, 'measure_native_trace_bridges',
+                           side_effect=AssertionError('unreserved pixels')),
+              patch.object(sequence, 'measure_native_trace_signals',
+                           side_effect=AssertionError('unreserved cached pixels'))):
+            denied = _prepare_enclosure(case, maximum_value_visits=completed + signal.pixel_query_count)
+        self.assertEqual(denied.mode, SequenceConnectionMode.UNAVAILABLE)
+        self.assertTrue(denied.work.bound_exceeded)
+        self.assertEqual(denied.work.pixel_query_count, 0)
+        _validate(case, denied)
+
+    def test_started_row_stage_keeps_its_full_charge_even_when_localization_fails(self):
+        case = _case()
+        evidence = _prepare_enclosure(case)
+        signal = evidence.signal_batch
+        strips = []
+        for strip in signal.strips:
+            sites = ((strip.trace_stop_px-strip.trace_start_px)
+                     *(strip.coordinate_stop_px-strip.coordinate_start_px))
+            strips.append(replace(strip, gradient_tail_mask_hex=np.packbits(
+                np.ones(sites, dtype=np.uint8), bitorder='little').tobytes().hex()))
+        unbounded_tail = replace(signal, strips=tuple(strips))
+        _, completed = sequence._assess_signal_enclosure_batch(evidence.parents, evidence.requests,
+                                                               evidence.measurements, unbounded_tail)
+        plans = sequence.sequence_connection_plans(case[0], evidence.requests, evidence.measurements)
+        reserved, _, _ = sequence._enclosure_proof_bounds(evidence.parents, evidence.requests, plans,
+                                                         evidence.measurements)
+        assessments = sequence.assess_sequence_signal_enclosures(evidence.parents, evidence.requests,
+                                                                  evidence.measurements, unbounded_tail)
+        self.assertEqual(assessments[0].failure_kind, 'dense_localization_unavailable')
+        self.assertIsNone(assessments[0].constraint)
+        self.assertEqual(completed, reserved)
+        # A positive proof pays the same complete row-stage bound.
+        _, successful = sequence._assess_signal_enclosure_batch(evidence.parents, evidence.requests,
+                                                                evidence.measurements, signal)
+        self.assertEqual(successful, reserved)
+
     def test_mode_basis_tail_and_complete_budget_replay_tampering_are_rejected(self):
         case = _case()
         evidence = _prepare_enclosure(case)

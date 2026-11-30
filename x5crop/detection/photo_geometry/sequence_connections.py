@@ -381,18 +381,29 @@ def assess_sequence_connections(parents,requests,measurements,batch):
 
 def assess_sequence_signal_enclosures(parents,requests,measurements,batch):
     """A separate complete proof; ordinary signal guards remain insufficient."""
+    return _assess_signal_enclosure_batch(parents,requests,measurements,batch)[0]
+
+
+def _assess_signal_enclosure_batch(parents,requests,measurements,batch):
     from .sequence_signal_enclosure import enclosure_from_context
     if (batch is None or batch.bound_exceeded or any(p.record_peaks or p.retain_responses
             or not p.record_gradient_tail for p in batch.plans)):
         raise ValueError('signal enclosure requires its complete independently measured tail envelopes')
     assessments = []
+    completed_rows = 0
     for parent,request in zip(parents,requests,strict=True):
         if request.failure_kind is not None:
             assessments.append(SequenceConnectionAssessment(parent.observation_id,request.failure_kind,None))
             continue
         context = _connection_context(parent,request,measurements,batch)
+        if context[0] is None:
+            # This stage starts only after a complete necessary connection.
+            # Charge every row and the full joint-domain bound once started,
+            # including failed groups and unavailable final constraints.
+            completed_rows += _enclosure_row_value_bound((parent,),(request,),batch.plans)
         assessments.append(enclosure_from_context(parent,request,measurements,batch,context))
-    return tuple(assessments)
+    completed = 4096+_guard_value_bound(parents,requests,batch.plans,measurements)+completed_rows
+    return tuple(assessments),completed
 
 
 @dataclass(frozen=True)
@@ -445,23 +456,30 @@ class _EnclosureReservation:
     admitted: bool
 
 
-def _enclosure_proof_bounds(parents,requests,plans,measurements):
-    # One context only: signed labels, complete OR runs, auxiliary tail runs,
-    # whole-group compatibility and full localization protection. 64/site
-    # bounds their linear scans; joint clipping retains the original N^2 fee.
-    visits,retained,memory = _proof_bounds(parents,requests,plans,site_coefficient=64)
+def _enclosure_row_value_bound(parents,requests,plans):
+    """Unconditional row-stage bound after the necessary context succeeds."""
     widths = {p.original_query_id:math.floor(p.coordinate_interval_px.maximum)
               -math.ceil(p.coordinate_interval_px.minimum)+1 for p in plans}
     sites = sum((r.trace_interval_px[1]-r.trace_interval_px[0])*widths[r.query_id]
                 for r in requests if r.failure_kind is None)
-    # Preserve complete hex/context lookup charges, without repeating the
-    # 32/site label pass that the single proof context already owns.
-    metadata = _guard_value_bound(parents,requests,plans,measurements)-32*sites
+    domain = sum(128*(r.trace_interval_px[1]-r.trace_interval_px[0])*(len(p.physical_line_region.vertices)+1)
+        +64*(r.trace_interval_px[1]-r.trace_interval_px[0])*(r.trace_interval_px[1]-r.trace_interval_px[0]+8)
+        for p,r in zip(parents,requests,strict=True) if r.failure_kind is None)
+    return 32*sites+domain
+
+
+def _enclosure_proof_bounds(parents,requests,plans,measurements):
+    # Reserve every possible stage before pixels. The complete signed context
+    # owns 32/site; complete OR/tail rows own 32/site plus the original joint
+    # clipping bound. Completion never refunds an executed row stage.
+    _,retained,memory = _proof_bounds(parents,requests,plans)
+    visits = 4096+_guard_value_bound(parents,requests,plans,measurements)
+    visits += _enclosure_row_value_bound(parents,requests,plans)
     # The auxiliary localization ledger retains a second interval per row.
     # Charge its objects/tuple entries even for parents that later fail.
     localization_bytes = 256*sum(r.trace_interval_px[1]-r.trace_interval_px[0]
         for r in requests if r.failure_kind is None)
-    return visits+metadata,retained+localization_bytes,memory+localization_bytes
+    return visits,retained+localization_bytes,memory+localization_bytes
 
 
 def _measurement_reservation(parents,requests,plans,measurements,visits,memory,budget):
@@ -569,11 +587,14 @@ def _finish(parents,measures,requests,signal,batch,planning_memory,budget,reserv
 def _finish_enclosure(parents,measures,requests,signal,planning_memory,budget,reservation):
     proof_fits = (not signal.bound_exceeded and budget.persistent_input_bytes+planning_memory
         +signal.retained_bytes+reservation.proof_memory <= budget.maximum_temporary_bytes)
-    assessments = (assess_sequence_signal_enclosures(parents,requests,measures,signal) if proof_fits else
-        tuple(SequenceConnectionAssessment(r.observation_id,r.failure_kind or 'proof_bound_exceeded',None)
-              for r in requests))
+    if proof_fits:
+        assessments,completed_proof = _assess_signal_enclosure_batch(parents,requests,measures,signal)
+    else:
+        assessments = tuple(SequenceConnectionAssessment(r.observation_id,r.failure_kind or 'proof_bound_exceeded',None)
+                            for r in requests)
+        completed_proof = 0
     visits = (reservation.planning_visits+signal.completed_value_visit_bound+signal.preflight_value_visit_bound
-              +(reservation.proof_visits if proof_fits else 0))
+              +completed_proof)
     retained = planning_memory+signal.retained_bytes+(reservation.proof_retained if proof_fits else 0)
     peak = max(planning_memory,planning_memory+signal.peak_temporary_bytes,
         planning_memory+signal.retained_bytes+reservation.proof_memory if proof_fits else retained)
