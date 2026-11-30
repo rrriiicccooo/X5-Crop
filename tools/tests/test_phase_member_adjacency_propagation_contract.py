@@ -63,11 +63,7 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
     def _fixture(kind: str, *, missing: tuple[int, ...] = (), conflict: bool = False):
         spec = phase_template(3)
         if kind == "narrow":
-            coordinates = (
-                (100.0, 200.0, 220.0, 320.0, 340.0, 440.0)
-                if conflict
-                else (100.0, 200.0, 215.0, 315.0, 335.0, 435.0)
-            )
+            coordinates = (100.0, 200.0, 215.0, 315.0, 335.0, 435.0)
             prefix = "narrow"
         elif kind == "overlap":
             coordinates = (100.0, 200.0, 195.0, 295.0, 315.0, 415.0)
@@ -173,7 +169,10 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
             calibrated_nominal_grid_prior=calibrated_nominal_grid_prior(spec),
             scale_px_per_mm=None,
             holder_span_px=FiniteInterval(0.0, 500.0),
-            phase_authority_px=FiniteInterval.exact(100.0),
+            # Keep the separator consistent with its actual native endpoints.
+            # A separate absolute-phase constraint supplies a real conflict;
+            # the band's statistical gap is not an independent physical veto.
+            phase_authority_px=FiniteInterval.exact(110.0 if conflict else 100.0),
             sequence_measurement_sets=(
                 phase_sequence_measurement(
                     f"{prefix}:projection",

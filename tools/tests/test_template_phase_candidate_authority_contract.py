@@ -553,6 +553,14 @@ class TemplatePhaseCandidateAuthorityContractTest(unittest.TestCase):
 
     def test_grid_refit_rechecks_current_residuals_in_both_directions(self) -> None:
         spec = template(2)
+        # A fully positive physical separator must survive before the Grid
+        # refit is reached. Keep the wide absolute-position errors needed to
+        # distinguish LP feasibility from the current statistical residual.
+        spec = replace(spec,
+            pitch_px=PositiveInterval.exact(160.0),
+            phase_lattice_authority=replace(spec.phase_lattice_authority,
+                period_px=PositiveInterval.exact(160.0)),
+            nominal_gap_px=FiniteInterval.exact(60.0))
         observations = tuple(
             replace(
                 edge(f"grid-residual:{index}", coordinate),
@@ -560,11 +568,11 @@ class TemplatePhaseCandidateAuthorityContractTest(unittest.TestCase):
                     coordinate - 20.0, coordinate + 20.0
                 ),
             )
-            for index, coordinate in enumerate((10.0, 110.0, 128.0, 228.0))
+            for index, coordinate in enumerate((10.0, 110.0, 168.0, 268.0))
         )
         measurements = (
             phase_sequence_measurement(
-                "grid-residual", FiniteInterval(0.0, 260.0)
+                "grid-residual", FiniteInterval(0.0, 300.0)
             ),
         )
         initial = fit_template_phase(
@@ -573,14 +581,16 @@ class TemplatePhaseCandidateAuthorityContractTest(unittest.TestCase):
         assert initial.best is not None
         band = separator(
             "grid-residual:band", observations[1], observations[2],
-            FiniteInterval(17.8, 18.2),
+            FiniteInterval(57.8, 58.2),
         )
         authority = assess_direct_role_binding_authority(
             initial.best, observations, (band,), measurements
         )
         relations = derive_candidate_separator_relations(
-            initial.best, authority, (band,), FiniteInterval.exact(120.0)
+            initial.best, authority, (band,), FiniteInterval.exact(160.0)
         )
+        self.assertEqual(len(relations), 1)
+        self.assertGreater(relations[0].signed_gap_interval_px.minimum, 0.0)
         for old_verdict, phase_authority, expected in (
             (False, None, True),
             (True, FiniteInterval.exact(25.0), False),
@@ -589,7 +599,7 @@ class TemplatePhaseCandidateAuthorityContractTest(unittest.TestCase):
                 projected, receipt = project_candidate_to_authorized_direct_roles(
                     _BoundFit(initial.best, old_verdict), authority,
                     _facts(observations), (), spec.roles, spec, relations,
-                    FiniteInterval.exact(120.0), phase_authority, None,
+                    FiniteInterval.exact(160.0), phase_authority, None,
                     calibrated_nominal_grid_prior(spec),
                 )
                 self.assertEqual(
