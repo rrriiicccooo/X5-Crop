@@ -383,8 +383,7 @@
   S048 实际写出 1 张正式裁切 TIFF，报告回读为 `header_validated`；本轮未增加像素级回读结论。
   照片范围、完整原峰／核、原生角色、缺员、未知投票、断续、资源整批失败及报告篡改均有专项反例；
   独立 Review 不借用另一解释的照片范围。正常 Hook 完成 1,889 项测试（2 项跳过）；
-  [CI 平台矩阵](https://github.com/rrriiicccooo/X5-Crop/actions/runs/46440298362)已有 10 组合通过，
-  macOS ARM／Python 3.13、3.14 尚缺有效完成记录；GitHub 报告 hosted runner 容量不足。
+  [CI 平台矩阵](https://github.com/rrriiicccooo/X5-Crop/actions/runs/46440298362)的 12 项检查全部通过。
   24-source 正式生产平均为 4.291 秒，p95 为 6.121 秒，最慢 S096 为 7.334 秒，最大进程
   RSS 约 1.32 GB。该固定性能集合包含 S048／S062，不包含 S015。计时包含正式 TIFF 采样、写出、回读及最终
   输出事务；Review 的原图副本不计为正式裁切输出。
