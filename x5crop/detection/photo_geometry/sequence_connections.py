@@ -18,12 +18,13 @@ from .native_trace_bridge_measurement import (
     native_trace_bridge_normalization_domain, native_trace_bridge_preflight_value_visit_bound,
     validate_native_trace_bridge_batch,
     native_trace_bridge_retained_byte_bound,
-    measure_native_trace_signals, refine_native_trace_responses, native_trace_response_cache_byte_bound,
+    measure_native_trace_signals, measure_native_trace_bridges, refine_native_trace_responses, native_trace_response_cache_byte_bound,
     native_trace_response_consumption_work, validate_native_trace_response_reuse,
     _prepare as _bridge_reservation,
 )
 from .native_trace_continuity import _bridge_context, _dense_group_complete
-from .sequence_connection_model import SequenceConnectionConstraint, SequenceConnectionWork, SequenceConnectionBudget
+from .sequence_connection_model import (SequenceConnectionConstraint, SequenceConnectionWork, SequenceConnectionBudget,
+    SequenceConnectionMode,SequenceConnectionBasis)
 from .trace_support import trace_support_is_one_connected_run
 from .transition_peak_source import same_transition_peak
 from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX
@@ -61,10 +62,11 @@ class SequenceConnectionEvidence:
     planning_completed: bool
     budget: SequenceConnectionBudget
     signal_batch: NativeTraceBridgeBatch | None = None
+    mode: SequenceConnectionMode = SequenceConnectionMode.UNAVAILABLE
 
     def __post_init__(self):
         ids = tuple(p.observation_id for p in self.parents)
-        if (not isinstance(self.budget,SequenceConnectionBudget)
+        if (not isinstance(self.mode,SequenceConnectionMode) or not isinstance(self.budget,SequenceConnectionBudget)
                 or self.work.value_visit_bound+self.work.pixel_query_count > self.budget.maximum_value_visits
                 or self.work.persistent_input_bytes+self.work.peak_temporary_bytes > self.budget.maximum_temporary_bytes
                 or len(set(ids)) != len(ids) or any(p.sequence_connection_constraint is not None for p in self.parents)
@@ -76,6 +78,21 @@ class SequenceConnectionEvidence:
                 or self.signal_batch is not None and any(p.record_peaks for p in self.signal_batch.plans)
                 or self.work.bound_exceeded and any(a.constraint is not None for a in self.assessments)):
             raise ValueError("Sequence connection changed its complete parent ledger")
+        if self.mode == SequenceConnectionMode.UNAVAILABLE:
+            if self.signal_batch is not None or self.batch is not None or any(a.constraint for a in self.assessments):
+                raise ValueError('unavailable Sequence measurement cannot carry a measured prefix')
+        elif self.mode == SequenceConnectionMode.CONNECTED_SIGNAL_ENCLOSURE:
+            if (self.batch is not None or self.signal_batch is None
+                    or any(p.record_peaks or p.retain_responses or not p.record_gradient_tail
+                           for p in self.signal_batch.plans)
+                    or any(a.constraint is not None and a.constraint.basis != SequenceConnectionBasis.CONNECTED_SIGNAL_ENCLOSURE
+                           for a in self.assessments)):
+                raise ValueError('signal enclosure changed its complete measurement basis')
+        elif (self.signal_batch is None
+                or any(not p.retain_responses or p.record_gradient_tail for p in self.signal_batch.plans)
+                or any(a.constraint is not None and a.constraint.basis != SequenceConnectionBasis.PEAK_CORRESPONDENCE
+                       for a in self.assessments)):
+            raise ValueError('peak correspondence omitted its complete signal stage or changed its basis')
 
 
 def eligible_sequence_connection_parent(parent):
@@ -188,7 +205,7 @@ def sequence_connection_plans(field, requests, measurements):
     return tuple(plans)
 
 
-def _proof_bounds(parents, requests, plans):
+def _proof_bounds(parents, requests, plans, *, site_coefficient=56):
     widths = {p.original_query_id:math.floor(p.coordinate_interval_px.maximum)-math.ceil(p.coordinate_interval_px.minimum)+1
               for p in plans}
     sites = sum((r.trace_interval_px[1]-r.trace_interval_px[0])*widths[r.query_id]
@@ -201,7 +218,7 @@ def _proof_bounds(parents, requests, plans):
     # Project all original vertices afresh per row; never a selected prefix.
     domain_work = sum(128*(r.trace_interval_px[1]-r.trace_interval_px[0])*(len(p.physical_line_region.vertices)+1)
                       for p,r in zip(parents,requests,strict=True) if r.failure_kind is None)
-    visits = 4096+56*sites+domain_work+sum(64*n*(n+8) for n in sizes)
+    visits = 4096+site_coefficient*sites+domain_work+sum(64*n*(n+8) for n in sizes)
     retained = 4096+512*sum(sizes)+1024*sum(len(p.transition_ids) for p in parents)
     # One request helper owns all decoded arrays; it returns plain tuples
     # before the next helper allocates another context. All constraints and
@@ -362,6 +379,22 @@ def assess_sequence_connections(parents,requests,measurements,batch):
     return tuple(_assess_one(p,r,measurements,batch) for p,r in zip(parents,requests,strict=True))
 
 
+def assess_sequence_signal_enclosures(parents,requests,measurements,batch):
+    """A separate complete proof; ordinary signal guards remain insufficient."""
+    from .sequence_signal_enclosure import enclosure_from_context
+    if (batch is None or batch.bound_exceeded or any(p.record_peaks or p.retain_responses
+            or not p.record_gradient_tail for p in batch.plans)):
+        raise ValueError('signal enclosure requires its complete independently measured tail envelopes')
+    assessments = []
+    for parent,request in zip(parents,requests,strict=True):
+        if request.failure_kind is not None:
+            assessments.append(SequenceConnectionAssessment(parent.observation_id,request.failure_kind,None))
+            continue
+        context = _connection_context(parent,request,measurements,batch)
+        assessments.append(enclosure_from_context(parent,request,measurements,batch,context))
+    return tuple(assessments)
+
+
 @dataclass(frozen=True)
 class _PhasedReservation:
     signal_plans: tuple[NativeTraceBridgePlan,...]
@@ -374,7 +407,7 @@ class _PhasedReservation:
     admitted: bool
 
 
-def _phased_reservation(parents,requests,plans,measurements,visits,memory,budget):
+def _phased_reservation(parents,requests,plans,measurements,visits,memory,budget,*,planning_surcharge=0):
     signals = tuple(replace(p,record_peaks=False,retain_responses=True) for p in plans)
     proof_visits,_,guard_memory = _proof_bounds(parents,requests,plans)
     guard_visits = _guard_value_bound(parents,requests,plans,measurements)
@@ -382,7 +415,7 @@ def _phased_reservation(parents,requests,plans,measurements,visits,memory,budget
     full_preflight = native_trace_bridge_preflight_value_visit_bound(plans,signals)
     # Length-only estimates belong to the complete metadata planning charge.
     # Reserve the two actual bridge preparations before either is executed.
-    planning = visits+signal_preflight+full_preflight
+    planning = visits+signal_preflight+full_preflight+planning_surcharge
     available = max(0,budget.maximum_temporary_bytes-budget.persistent_input_bytes-memory)
     signal_retained = native_trace_bridge_retained_byte_bound(signals)
     response_cache = native_trace_response_cache_byte_bound(signals)
@@ -398,6 +431,66 @@ def _phased_reservation(parents,requests,plans,measurements,visits,memory,budget
         and signal_peak <= available and signal_retained+response_cache+guard_memory <= available)
     return _PhasedReservation(signals,planning,guard_visits,guard_memory,available,full_memory,
                               signal_budget,admitted)
+
+
+@dataclass(frozen=True)
+class _EnclosureReservation:
+    signal_plans: tuple[NativeTraceBridgePlan,...]
+    planning_visits: int
+    signal_memory: int
+    signal_value_budget: int
+    proof_visits: int
+    proof_retained: int
+    proof_memory: int
+    admitted: bool
+
+
+def _enclosure_proof_bounds(parents,requests,plans,measurements):
+    # One context only: signed labels, complete OR runs, auxiliary tail runs,
+    # whole-group compatibility and full localization protection. 64/site
+    # bounds their linear scans; joint clipping retains the original N^2 fee.
+    visits,retained,memory = _proof_bounds(parents,requests,plans,site_coefficient=64)
+    widths = {p.original_query_id:math.floor(p.coordinate_interval_px.maximum)
+              -math.ceil(p.coordinate_interval_px.minimum)+1 for p in plans}
+    sites = sum((r.trace_interval_px[1]-r.trace_interval_px[0])*widths[r.query_id]
+                for r in requests if r.failure_kind is None)
+    # Preserve complete hex/context lookup charges, without repeating the
+    # 32/site label pass that the single proof context already owns.
+    metadata = _guard_value_bound(parents,requests,plans,measurements)-32*sites
+    # The auxiliary localization ledger retains a second interval per row.
+    # Charge its objects/tuple entries even for parents that later fail.
+    localization_bytes = 256*sum(r.trace_interval_px[1]-r.trace_interval_px[0]
+        for r in requests if r.failure_kind is None)
+    return visits+metadata,retained+localization_bytes,memory+localization_bytes
+
+
+def _measurement_reservation(parents,requests,plans,measurements,visits,memory,budget):
+    enclosure_plans = tuple(replace(p,record_peaks=False,retain_responses=False,
+        record_gradient_tail=True) for p in plans)
+    enclosure_preflight = native_trace_bridge_preflight_value_visit_bound(enclosure_plans)
+    peak = _phased_reservation(parents,requests,plans,measurements,visits,memory,budget,
+                               planning_surcharge=enclosure_preflight)
+    expected_planning = (visits+enclosure_preflight
+        +native_trace_bridge_preflight_value_visit_bound(peak.signal_plans)
+        +native_trace_bridge_preflight_value_visit_bound(plans,peak.signal_plans))
+    if expected_planning > budget.maximum_value_visits:
+        return SequenceConnectionMode.UNAVAILABLE,peak
+    # Both complete strategies are prepared before any pixel access. The
+    # original peak proof remains preferred whenever it fits its full pool.
+    available = max(0,budget.maximum_temporary_bytes-budget.persistent_input_bytes-memory)
+    _,pixels,values,_,signal_peak,_,signal_fits = _bridge_reservation(enclosure_plans,available)
+    proof,retained,proof_memory = _enclosure_proof_bounds(parents,requests,plans,measurements)
+    value_budget = max(0,budget.maximum_value_visits-expected_planning-proof)
+    admitted = (signal_fits and signal_peak<=available
+        and pixels+values+enclosure_preflight<=value_budget
+        and native_trace_bridge_retained_byte_bound(enclosure_plans)+proof_memory<=available)
+    enclosure = _EnclosureReservation(enclosure_plans,expected_planning,available,value_budget,
+        proof,retained,proof_memory,admitted)
+    if peak.admitted:
+        return SequenceConnectionMode.PEAK_CORRESPONDENCE,peak
+    if enclosure.admitted:
+        return SequenceConnectionMode.CONNECTED_SIGNAL_ENCLOSURE,enclosure
+    return SequenceConnectionMode.UNAVAILABLE,peak
 
 
 def _unadmitted(parents,measures,requests,memory,budget,reservation):
@@ -429,9 +522,13 @@ def prepare_sequence_connections(field, edges, measurements, *, maximum_value_vi
             4096,0,8192,8192,persistent_input_bytes,True),False,budget)
     requests = sequence_connection_requests(parents,measures,source_extent=field.source_extent)
     plans = sequence_connection_plans(field,requests,measures)
-    reservation = _phased_reservation(parents,requests,plans,measures,visits,planning_memory,budget)
-    if not reservation.admitted:
+    mode,reservation = _measurement_reservation(parents,requests,plans,measures,visits,planning_memory,budget)
+    if mode == SequenceConnectionMode.UNAVAILABLE:
         return _unadmitted(parents,measures,requests,planning_memory,budget,reservation)
+    if mode == SequenceConnectionMode.CONNECTED_SIGNAL_ENCLOSURE:
+        signal = measure_native_trace_bridges(field,reservation.signal_plans,
+            maximum_pixel_queries=reservation.signal_value_budget,maximum_temporary_bytes=reservation.signal_memory)
+        return _finish_enclosure(parents,measures,requests,signal,planning_memory,budget,reservation)
     signal,cache = measure_native_trace_signals(field,reservation.signal_plans,
         maximum_pixel_queries=reservation.signal_value_budget,maximum_temporary_bytes=reservation.signal_memory)
     requests = guard_sequence_connections(parents,requests,measures,signal)
@@ -466,7 +563,23 @@ def _finish(parents,measures,requests,signal,batch,planning_memory,budget,reserv
     return SequenceConnectionEvidence(parents,measures,requests,batch,assessments,
         SequenceConnectionWork(actual_visits,signal.pixel_query_count+(0 if batch is None else batch.pixel_query_count),
             retained,peak,persistent_input_bytes,batch is not None and (batch.bound_exceeded or not proof_fits)),
-        True,budget,signal)
+        True,budget,signal,SequenceConnectionMode.PEAK_CORRESPONDENCE)
+
+
+def _finish_enclosure(parents,measures,requests,signal,planning_memory,budget,reservation):
+    proof_fits = (not signal.bound_exceeded and budget.persistent_input_bytes+planning_memory
+        +signal.retained_bytes+reservation.proof_memory <= budget.maximum_temporary_bytes)
+    assessments = (assess_sequence_signal_enclosures(parents,requests,measures,signal) if proof_fits else
+        tuple(SequenceConnectionAssessment(r.observation_id,r.failure_kind or 'proof_bound_exceeded',None)
+              for r in requests))
+    visits = (reservation.planning_visits+signal.completed_value_visit_bound+signal.preflight_value_visit_bound
+              +(reservation.proof_visits if proof_fits else 0))
+    retained = planning_memory+signal.retained_bytes+(reservation.proof_retained if proof_fits else 0)
+    peak = max(planning_memory,planning_memory+signal.peak_temporary_bytes,
+        planning_memory+signal.retained_bytes+reservation.proof_memory if proof_fits else retained)
+    return SequenceConnectionEvidence(parents,measures,requests,None,assessments,
+        SequenceConnectionWork(visits,signal.pixel_query_count,retained,peak,budget.persistent_input_bytes,
+                               not proof_fits),True,budget,signal,SequenceConnectionMode.CONNECTED_SIGNAL_ENCLOSURE)
 
 
 def _validate_bridge_reservation(batch,plans,values,memory,response_sources=None):
@@ -504,9 +617,18 @@ def validate_sequence_connection_evidence(evidence, *, source_id, source_extent,
     requests = sequence_connection_requests(evidence.parents,measures,source_extent=source_extent)
     field = SimpleNamespace(source_id=source_id,source_extent=source_extent)
     plans = sequence_connection_plans(field,requests,measures)
-    reservation = _phased_reservation(evidence.parents,requests,plans,measures,visits,memory,budget)
-    if not reservation.admitted:
+    mode,reservation = _measurement_reservation(evidence.parents,requests,plans,measures,visits,memory,budget)
+    if evidence.mode != mode:
+        raise ValueError('Sequence connection changed its fully reserved measurement basis')
+    if mode == SequenceConnectionMode.UNAVAILABLE:
         expected = _unadmitted(evidence.parents,measures,requests,memory,budget,reservation)
+    elif mode == SequenceConnectionMode.CONNECTED_SIGNAL_ENCLOSURE:
+        signal = evidence.signal_batch
+        if signal is None or evidence.batch is not None:
+            raise ValueError('Sequence enclosure omitted or invented a complete measurement phase')
+        _validate_bridge_reservation(signal,reservation.signal_plans,reservation.signal_value_budget,
+                                      reservation.signal_memory)
+        expected = _finish_enclosure(evidence.parents,measures,requests,signal,memory,budget,reservation)
     else:
         signal = evidence.signal_batch
         if signal is None:

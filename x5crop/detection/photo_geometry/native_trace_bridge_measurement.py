@@ -22,6 +22,7 @@ from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .registered_measurement import _slice_trace_measurement
 from .registered_transition_measurement import (
     TraceMeasurement, TracePeakSignals, measure_trace_rows, measured_transition_peak_geometry, transition_peak_support,
+    PEAK_LOCALIZATION_PROMINENCE_FRACTION,
 )
 from .transition_peak_source import TransitionPeakTraceSource
 
@@ -68,6 +69,7 @@ class NativeTraceBridgePlan:
     split_gradient_reversals: bool = True
     record_peaks: bool = True
     retain_responses: bool = False
+    record_gradient_tail: bool = False
 
     def __post_init__(self):
         for name in ("source_id", "original_query_id", "baseline_query_id"):
@@ -85,6 +87,8 @@ class NativeTraceBridgePlan:
             raise ValueError("bridge measurement must declare its complete peak stage")
         if type(self.retain_responses) is not bool or self.retain_responses and self.record_peaks:
             raise ValueError('response retention belongs only to the complete signal stage')
+        if type(self.record_gradient_tail) is not bool:
+            raise ValueError('gradient-tail observation requires an explicit boolean')
         _finite(self.coordinate_scale_px_per_mm, "coordinate scale", minimum=0.0)
         if self.coordinate_scale_px_per_mm <= 0:
             raise ValueError("coordinate scale must be positive")
@@ -215,6 +219,7 @@ class NativeTraceBridgeStrip:
     peak_row_offsets: tuple[int, ...]
     original_trace_sources: tuple[TransitionPeakTraceSource, ...]
     localization_widths_hex: str = ''
+    gradient_tail_mask_hex: str = ''
 
     def __post_init__(self):
         for name in ("plan_index", "trace_start_px", "trace_stop_px", "coordinate_start_px", "coordinate_stop_px"):
@@ -231,6 +236,13 @@ class NativeTraceBridgeStrip:
             raise ValueError("bridge positive and negative masks overlap")
         if np.any((positive | negative) & ~credible):
             raise ValueError("bridge connected signal leaves its original OR grouping support")
+        if type(self.gradient_tail_mask_hex) is not str:
+            raise ValueError('bridge gradient-tail payload must be hexadecimal text')
+        if self.gradient_tail_mask_hex:
+            _validate_mask_hex(self.gradient_tail_mask_hex, rows * columns)
+            tail = np.frombuffer(bytes.fromhex(self.gradient_tail_mask_hex),dtype=np.uint8)
+            if np.any((positive | negative) & ~tail):
+                raise ValueError('bridge connected signal leaves its gradient-tail envelope')
         del positive,negative,credible
         if (type(self.peak_records_hex) is not str
                 or self.peak_records_hex.strip("0123456789abcdef")
@@ -301,6 +313,12 @@ def decode_credible_mask(strip: NativeTraceBridgeStrip, *, trace_interval_px=Non
     return _decode_checked_mask(strip, strip.credible_mask_hex, trace_interval_px)
 
 
+def decode_gradient_tail_mask(strip: NativeTraceBridgeStrip, *, trace_interval_px=None) -> np.ndarray:
+    if not isinstance(strip,NativeTraceBridgeStrip) or not strip.gradient_tail_mask_hex:
+        raise ValueError('bridge omitted its requested gradient-tail observation')
+    return _decode_checked_mask(strip,strip.gradient_tail_mask_hex,trace_interval_px)
+
+
 def _decode_checked_mask(strip, encoded, trace_interval_px=None):
     rows = strip.trace_stop_px - strip.trace_start_px
     columns = strip.coordinate_stop_px - strip.coordinate_start_px
@@ -368,6 +386,8 @@ class NativeTraceBridgeBatch:
             if strip.plan_index >= len(self.plans):
                 raise ValueError("bridge strip references an unknown plan")
             plan = self.plans[strip.plan_index]
+            if bool(strip.gradient_tail_mask_hex) != plan.record_gradient_tail:
+                raise ValueError('bridge changed its complete gradient-tail observation request')
             if not plan.record_peaks and (strip.peak_records_hex or strip.localization_widths_hex
                                          or any(strip.peak_row_offsets)):
                 raise ValueError('signal-only bridge cannot claim measured peak records')
@@ -512,7 +532,7 @@ def _storage_reservation(plans):
     metadata = (8192 + 4096*len(plans)+256*sum(len(p.trace_intervals_px) for p in plans)
                 +128*sum(len(p.original_trace_coordinates_px) for p in plans)
                 +4*sum(len(p.source_id)+len(p.original_query_id)+len(p.baseline_query_id) for p in plans))
-    mask_hex = 6*sum(sum(b-a for a,b in p.trace_intervals_px)
+    mask_hex = sum((6+2*int(p.record_gradient_tail))*sum(b-a for a,b in p.trace_intervals_px)
                     *((_corridor_domain(p)[1]-_corridor_domain(p)[0]+7)//8) for p in plans)
     return metadata,metadata+1120*rows+128*peaks+16*localization_peaks+mask_hex+1024*original_count
 
@@ -532,6 +552,10 @@ def _value_reservation(plans,hash_work=0,*,reuse_masks=False):
     # from responses. 16 visits/site covers unpack/repack and packed validation;
     # the original response comparisons and mask construction require 32.
     mask_work = (16 if reuse_masks else 32)*sites(lambda p:True)+96*rows
+    # Includes finite/nonnegative checks, thresholding, packing, complete
+    # payload validation and copies of the auxiliary observability mask.
+    mask_work += 16*sites(lambda p:p.record_gradient_tail)
+    mask_work += 64*sum(b-a for p in plans if p.record_gradient_tail for a,b in p.trace_intervals_px)
     visits = (hash_work+320*sites(lambda p:p.record_peaks)+384*peaks(lambda p:True)
         +64*peaks(lambda p:not p.split_gradient_reversals)+160*rows+mask_work
         +128*(len(plans)+sum(len(p.trace_intervals_px) for p in plans)
@@ -581,7 +605,7 @@ def _prepare_refinement(plans,sources,maximum_temporary_bytes):
         mixed += 1024*rows
         cached = 32*width
         peak_count = _peak_row_count_bound(p)
-        encoded = 1120+128*peak_count+(0 if p.split_gradient_reversals else 16*peak_count)+6*((width+7)//8)+1024
+        encoded = 1120+128*peak_count+(0 if p.split_gradient_reversals else 16*peak_count)+(6+2*int(p.record_gradient_tail))*((width+7)//8)+1024
         mixed += rows*max(cached,encoded)+4*width
         low,high = _normalization_domain(p)
         groups.append(_Group((i,),p.trace_intervals_px,_axis_lengths(p.source_extent,p.boundary_axis)[0],
@@ -638,6 +662,8 @@ def _prepare(plans, maximum_temporary_bytes, response_source_plans=None):
         # The third OR mask and its encoding/validation buffers stay live
         # beside both AND masks and packed peak construction.
         per_row = 256 * (length + 1) + 112 * width
+        if any(plans[i].record_gradient_tail for i in group.plan_indices):
+            per_row += 16*width
         if any(plans[i].record_peaks and not plans[i].split_gradient_reversals for i in group.plan_indices):
             per_row += 32*width
         streaming_rows = SPEC.maximum_streaming_block_pixels // length
@@ -681,6 +707,7 @@ def _strip(measured, block_start, start, stop, index, plan, sources, response_ca
     positive = np.empty((stop-start, right-left), dtype=np.uint8)
     negative = np.empty_like(positive)
     credible = np.empty_like(positive)
+    tail = np.empty_like(positive) if plan.record_gradient_tail else None
     peak_records = bytearray()
     localization_widths = bytearray()
     row_offsets = [0]
@@ -693,13 +720,21 @@ def _strip(measured, block_start, start, stop, index, plan, sources, response_ca
         positive[trace-start] = connected & (view.signed_gradient > 0.0)
         negative[trace-start] = connected & (view.signed_gradient < 0.0)
         credible[trace-start] = group_support
+        if tail is not None:
+            if not np.all(np.isfinite(view.gradient_z)) or np.any(view.gradient_z < 0.):
+                raise ValueError('gradient-tail observation requires finite nonnegative gradient scores')
+            # local_noise >= 0 implies half_height >= fraction*peak_score.
+            # This is an observability bound, not a detection threshold.
+            tail[trace-start] = (view.gradient_z >=
+                SPEC.gradient_z_minimum*PEAK_LOCALIZATION_PROMINENCE_FRACTION)
         if plan.record_peaks:
             _append_peak_records(view,plan,peak_records,localization_widths)
         row_offsets.append(len(peak_records) // _PEAK_RECORD.size)
     masks = tuple(np.packbits(mask,bitorder='little').tobytes().hex() for mask in (positive,negative,credible))
     return NativeTraceBridgeStrip(index, start, stop, left, right,
         *masks, peak_records.hex(), tuple(row_offsets),
-        tuple(sources[t] for t in _original_in_strip(plan, start, stop)),localization_widths.hex())
+        tuple(sources[t] for t in _original_in_strip(plan, start, stop)),localization_widths.hex(),
+        '' if tail is None else np.packbits(tail,bitorder='little').tobytes().hex())
 
 
 def _mask_row_hex(strip,encoded,trace):
@@ -720,6 +755,7 @@ def _retained_strip_bytes(metadata, strips):
     return metadata + sum(1024 + 48 * len(strip.peak_row_offsets) + len(strip.peak_records_hex)
         + len(strip.localization_widths_hex)
         + len(strip.positive_mask_hex) + len(strip.negative_mask_hex) + len(strip.credible_mask_hex)
+        + len(strip.gradient_tail_mask_hex)
         + 1024 * len(strip.original_trace_sources) for strip in strips)
 
 
@@ -886,8 +922,10 @@ def refine_native_trace_responses(signal,cache,plans,*,maximum_pixel_queries,max
                 _append_peak_records(view,plan,records,widths)
                 left,right = _corridor_domain(plan)
                 origins = () if not _original_in_strip(plan,trace,trace+1) else (origin,)
+                tail = (_mask_row_hex(original,original.gradient_tail_mask_hex,trace)
+                        if plan.record_gradient_tail else '')
                 strips.append(NativeTraceBridgeStrip(index,trace,trace+1,left,right,*masks,records.hex(),
-                    (0,len(records)//_PEAK_RECORD.size),origins,widths.hex()))
+                    (0,len(records)//_PEAK_RECORD.size),origins,widths.hex(),tail))
                 del matrix,view,origin
     cache.release()
     frozen = tuple(strips)
@@ -909,6 +947,8 @@ def validate_native_trace_response_reuse(batch,signal):
         for original in signal.strips:
             if original.plan_index!=source:continue
             fields = ('positive_mask_hex','negative_mask_hex','credible_mask_hex')
+            if signal.plans[source].record_gradient_tail:
+                fields += ('gradient_tail_mask_hex',)
             decoded = tuple(_decode_checked_mask(original,getattr(original,f)) for f in fields)
             origins = {s.trace_coordinate_px:s for s in original.original_trace_sources}
             for trace in range(original.trace_start_px,original.trace_stop_px):
@@ -925,4 +965,4 @@ __all__ = ["NativeTraceBridgePlan", "NativeTraceBridgePeak", "NativeTraceBridgeS
            "native_trace_bridge_preflight_value_visit_bound", "measure_native_trace_bridges", "decode_mask", "decode_credible_mask", "peaks_at_row",
            "validate_native_trace_bridge_batch", "native_trace_bridge_normalization_domain",
            "native_trace_bridge_retained_byte_bound", "native_trace_response_cache_byte_bound",
-           "measure_native_trace_signals", "refine_native_trace_responses"]
+           "measure_native_trace_signals", "refine_native_trace_responses", "decode_gradient_tail_mask"]

@@ -428,7 +428,7 @@ Sequence corridor 使用原 query 的完整整数坐标域与同一 baseline 的
 physical interval 不在交集内、原组缺侧翼或交集为空时仍拒绝。不能按 parent、响应分量、模板或有利
 前缀裁窄该域；密集分量触及交集边界及密集 OR 组缺侧翼仍拒绝。共享 BridgePlan 与 Cross continuity
 的 kernel 可观察性合同不变。
-连接测量分两阶段：先按完整原域保存三份密集响应 mask、原 trace SHA 和原 corridor 的只读数值响应，
+原峰对应的连接测量分两阶段：先按完整原域保存三份密集响应 mask、原 trace SHA 和原 corridor 的只读数值响应，
 不提取密集峰；完整重放原点分量及源上下文后，仅为必要连接仍成立的父边执行原查询的完整提峰。
 精测消费同次保存的响应和原三份 mask，不重新读取源行、归一化或计算完整域 SHA；四个选峰数值字段、
 原 normalization／query／scale／trace 上下文和单峰选择器保持。首像素前即预留信号测量、
@@ -437,7 +437,7 @@ physical interval 不在交集内、原组缺侧翼或交集为空时仍拒绝�
 信号失败及精测失败均在完整父账本中保留。Guard 只解码实际请求行的有符号 mask，不解码未使用的
 OR mask，不执行峰组或物理直线裁剪；精测后的完整证明仍分别完成这些核验。信号通过不产生约束；全部信号失败时，精测义务为空，
 这是已完成的 unavailable，不是工作超界，更不是解释的物理反证。
-全部原始点须落在同一个四连通有符号响应分量，分量不能碰 corridor 坐标边界；逐行必须只有一个
+原峰对应证明要求全部原始点落在同一个四连通有符号响应分量，分量不能碰 corridor 坐标边界；逐行必须只有一个
 相容原峰，无重叠别名，完整 OR 可信组两侧均可观察，且该峰的完整 physical interval 正好覆盖原单峰组。
 每条原 trace 的信号 SHA 与原 baseline 一致，原峰与完整物理区间不得替换。
 相容性先使用父边原始 `PhysicalLineRegion` 在该 trace 的投影：仅排除完整峰区间严格落在该域外、
@@ -447,13 +447,29 @@ OR mask，不执行峰组或物理直线裁剪；精测后的完整证明仍分�
 域外原峰仍完整保存在 batch 和其它解释中；这里只否定其属于当前 parent，不排除其物理存在或照片解释。
 筛选后仍核验全 query 的原峰别名和完整 OR 组，不把所选 raw 区间裁成与父域投影的交集。
 
+两种完整测量策略在首像素前共同规划，原峰对应策略完整准入时优先沿用；只有它不能完整容纳、而
+`connected_signal_enclosure` 的整批工作与内存均能容纳时，才使用独立的完整信号包络证明。该策略
+不保存四路数值缓存、不提密集峰；同次完整原域测量额外保存梯度尾部 mask。因原可靠梯度峰
+`peak_z >= gradient_z_minimum`、非负 `local_noise` 及半高比例 f，半高阈值必不低于
+`f * gradient_z_minimum`；额外 mask 只记录不低于该下界的梯度支持，用于检验所有可能半高尾部是否
+观察完整，不降低原检测阈值。原父资格、原点、来源 SHA、原查询与别名检查保持。
+全部原始点仍须位于同一个不接触 corridor 边界的四连通有符号 AND 分量。每行保留触及该分量的完整
+credible OR 组；任何所触及组缺少侧翼仍拒绝，仅可按原父完整联合域投影排除严格不相容的整组。
+原 trace 的完整组必须与原 raw 区间完全相同。相容的多个组全部取 hull，不能选较窄分支或截成投影交集。
+包络涵盖物理 hull 及与之相交的全部完整梯度尾部 run；尾部触及原 corridor 边界时保持
+`dense_localization_unavailable`。全部密集行仍与原父域求同一个非空直线联合域；逐行各自可行不足以通过。
+该证明与普通 signal guard 分开，constraint 明确保存 `basis` 和逐行完整 localization 包络；普通
+guard 仍不能授予约束，Cross 原峰证明也不接受该替代基础。它不增加角色、rank、边对、照片序号或终端权限。
+
 成功时把全部密集行的完整物理区间与父边原 `PhysicalLineRegion` 求共同域；空集保持 unavailable。
 逐行投影相交不能代替该完整联合域检验。共同域收窄也不能抵消新增实测误差；新密集统计保护可能扩大，
 必须完整进入有效位置范围和 mandatory 保护，不能据域收窄直接宣称输出预算恢复。
 有效位置范围取该共同域在原 reference 的投影、原 residual/localization 保护、材料中心保护和新密集
 残差保护的 hull。新保护以原 canonical 直线为代表，半径为所有密集点的
-`max(abs(residual) + localization_width / 2) + line_connection_allowance`。父边原 full、物理域、
-canonical、fit、raw 与身份保持，新增约束同时进入 placement 与 topology 观察，实际供 phase、W、
+`max(abs(residual) + localization_width / 2) + line_connection_allowance`。
+完整信号包络证明的半径则覆盖所有逐行 localization 包络端点到同一原 canonical 直线的最大距离，
+并增加同一个 connection allowance；原统计与材料保护同样继续取 hull。
+父边原 full、物理域、canonical、fit、raw 与身份保持，新增约束同时进入 placement 与 topology 观察，实际供 phase、W、
 邻接和输出使用。连接不新增角色、独立 rank、照片边对、序号、终端或物理反证权限；失败不删除旧解释。
 
 同一份 registered 灰度窄带一次产生 gradient、tone、texture、polarity 与纵向一致性等 typed
@@ -2678,7 +2694,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 141。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 142。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -2806,7 +2822,10 @@ TOP／BOTTOM 输入，不把新增 Sequence 来源重复计入无关关联。所
 `NativeTraceBridgePlan` 冻结 `split_gradient_reversals`，相同归一化行可服务两类选择器；响应 mask、原峰
 及完整物理区间分别保留。Cross 连续证明只接受原反向分峰规则，Sequence 单峰重放不取得 Cross 资格。
 `record_peaks` 默认为 true；false 只表示完整信号阶段，保留每行全零峰 offsets，并要求峰与定位 payload
-均为空。Cross 及 Sequence 正约束入口显式拒绝该阶段，不能把“未提峰”当成“提峰后没有候选”。
+均为空。Cross 及 Sequence 原峰对应入口显式拒绝该阶段，不能把“未提峰”当成“提峰后没有候选”。
+`record_gradient_tail` 使用严格 bool，默认 false；仅在明确请求时保存第四份 mask，positive／negative
+AND 必须包含于该尾部支持中。完整信号包络策略必须同时声明不提峰、不保留数值缓存和记录尾部，
+并独立完成第 6.1 节的全部证明；不能仅凭信号阶段完成取得正约束。
 `retain_responses` 只允许用于信号阶段。`NativeTraceResponseCache` 是同次调用内的临时 owner，
 按整个原 corridor 只复制 gradient／tone／texture z 与 signed gradient 四份 float64 行，不保留完整
 baseline 数组的 view；坐标每 query 只复制一次。完整 kernel 和正常 registered／cross-height／coarse
@@ -2872,6 +2891,16 @@ Guard 与完整物理证明分别准入，不再把未执行的半平面裁剪�
 和物理域裁剪费用，另为父域相容性计入每峰两项区间差值的值读取／比较，以及逐行原顶点投影；完整上界为
 `4096+56C+Σ[128n(V+1)+64n(n+8)]`，V 是该 parent 原联合域顶点数，n 是其完整待证行数。
 所有失败义务和原共同资源上限保持。
+
+完整信号包络的第四份 mask 额外按每行 `2*ceil(W/8)` bytes hex 预留，值访问增加 `16C+64T`，
+流式 scratch 每行增加 `16W`；编码、padding、AND 子集、存在标记及缓存复用上下文均须严格重放。
+两策略规划先预留三次完整 bridge prepare 的 metadata 工作，不按像素结果选择策略；原峰策略完整
+准入时始终优先。包络证明不执行原峰 guard 或精测，用一次完整 context 保留同一来源、连通、OR 组、
+梯度尾部及整组相容性，上界为 `4096+64C+Σ[128n(V+1)+64n(n+8)]`，另加原 guard 的完整 hex／
+来源／索引 metadata 费用（不重复其 `32C` 分量扫描）。每行额外的 localization 区间按 256 bytes
+计入持续保留及证明峰值；完整信号账本、全部父义务、失败工作与原 persistent input 仍共同计量。
+读取前无法容纳任何完整策略时维持 unavailable，不能先试部分父边；所有成功约束必须以相同策略和
+冻结预算重放，报告中不得在两种 basis 之间改名借权。
 
 原生连续桥接是原 TOP／BOTTOM intent 的有界子测量，至多两份 corridor plan、每份至多两个合并尾段，
 不更改原 sparse query／trace 的完成计数。全部 plan 和整个 batch 的工作／内存在读取前共同预检；
@@ -3087,7 +3116,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/transition_peak_source.py`、`transition_peak_capture.py`、`transition_peak_validation.py` | 原峰完整来源、受限捕获及 field／baseline／query view／raw 引用对账 |
 | `photo_geometry/coarse_native_association.py`、`coarse_native_association_model.py` | 候选无关的 coarse／native 原峰对应、完整延续集合的共同必要约束及一次性联合物理域 |
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |
-| `photo_geometry/sequence_connection_model.py`、`sequence_connections.py` | 原生长轴父集合的独立密集连接、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
+| `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |
 | `photo_geometry/registered_*.py`、`observations.py`、`separator_*.py` | 一次性 measurement、role-free edge 与 material band |
 | `photo_geometry/cross_height_transition_measurement.py`、`broad_material_transition_measurement.py`、`broad_material_association.py` | 同一 registered baseline 上的三区域局部弱信号、逐线双尺度宽缓 material 测量及有界完整关联 |
