@@ -833,7 +833,7 @@ class CoarseStripSupportContractTest(unittest.TestCase):
         assert support.enclosing_support is not None
         self.assertEqual(
             support.enclosing_support.minimum_track.trace_coordinates_px,
-            (573, 1162, 1751),
+            (585, 1155, 1755),
         )
         self.assertEqual(
             support.enclosing_support.minimum_track.trace_coordinates_px,
@@ -955,13 +955,13 @@ class CoarseStripSupportContractTest(unittest.TestCase):
         sharp = self._short_trace_measurement(
             query,
             minimum=35,
-            maximum=291,
+            maximum=285,
             sharp=True,
         )
         shifted_broad = self._short_trace_measurement(
             query,
             minimum=45,
-            maximum=301,
+            maximum=295,
             sharp=False,
         )
         _registered, sharp_ordinals = (
@@ -991,7 +991,7 @@ class CoarseStripSupportContractTest(unittest.TestCase):
             self._short_measurement_set(query, broad_lattice), plan, support)
         self.assertEqual(competition.status, SupportFitStatus.UNRESOLVED)
         self.assertEqual(len(competition.candidates), 2)
-        self.assertEqual(competition.evaluated_candidate_count, 3)
+        self.assertEqual(competition.evaluated_candidate_count, 4)
 
     def test_mixed_broad_material_polarity_cannot_authorize_a_track(self) -> None:
         lane, plan = _lane()

@@ -18,8 +18,12 @@ from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult,
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof, build_complete_phase_output
 from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence, register_cross_evidence
+from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
 from x5crop.detection.photo_geometry.template_cross_geometry import cross_direction_id
 from x5crop.detection.photo_geometry.coarse_native_association_model import CoarseNativeLineAssociation
+from .photo_frame_report_validation import (
+    read_photo_frame_registration_stage, validate_photo_frame_membership_initial_state,
+)
 
 
 _ALLOCATED_PREFIXES = frozenset({
@@ -204,6 +208,11 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     width_authority = axis_interval(lane_box, width_axis)
     height_authority = axis_interval(lane_box, height_axis)
     base = read_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
+    early_registration = read_photo_frame_registration_stage(lane, read_proof=read_proof)
+    validate_photo_frame_membership_initial_state(early_registration, base.membership_receipt)
+    initial_visits = MAXIMUM_MEMBERSHIP_VISITS - (
+        0 if early_registration is None else early_registration.own_membership_visit_count)
+    initial_prefix = 0 if early_registration is None else early_registration.started_retained_byte_bound
     top = next(item for item in queries if item.query.purpose == QueryPurpose.TOP_CORRIDOR)
     bottom = next(item for item in queries if item.query.purpose == QueryPurpose.BOTTOM_CORRIDOR)
     from x5crop.detection.photo_geometry.lane_preparation import _physical_transition_regions
@@ -221,7 +230,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         replay_base = register_cross_evidence(profile=profile,
             top_measurement=top, bottom_measurement=bottom, width_axis=width_axis, height_axis=height_axis,
             height_scale_px_per_mm=scales.height_axis_px_per_mm, lane_reference_trace_px=width_authority.center,
-            maximum_runs_per_role=cross_input.maximum_registered_runs_per_role)
+            maximum_runs_per_role=cross_input.maximum_registered_runs_per_role,
+            maximum_membership_visits=initial_visits, initial_retained_scope_prefix_bytes=initial_prefix)
     assert_replayed_facts(typed_read_model(replay_base), typed_read_model(base))
     bounds = SimpleNamespace(**{name: getattr(cross_input, other) for name, other in (
         ("max_registered_runs_per_role", "maximum_registered_runs_per_role"),

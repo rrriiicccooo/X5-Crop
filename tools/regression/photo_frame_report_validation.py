@@ -243,7 +243,7 @@ def _requires_early_registration(prepared):
                     else frozenset(base.membership_receipt.original_observation_ids))
     canonical = tuple(item for item in (*base.top_bindings, *base.bottom_bindings)
                       if original_ids is None or item.observation_id in original_ids)
-    return ((phase.status == PhaseFitStatus.RESOLVED or demoted)
+    return ((photo_frame_interpretation_scope(phase) is not None or demoted)
         and base.registered_top_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and base.registered_bottom_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and len(project_cross_solver_bindings(canonical)) <= prepared.cross_input.maximum_fitted_observations

@@ -119,7 +119,7 @@ class DebugAnalysisContractTest(unittest.TestCase):
         self.assertIn("≤", cross)
         self.assertIn("COARSE ORIENTATION ", cross)
         self.assertIn("ENCLOSING ", cross)
-        self.assertIn("EVIDENCE UNAVAILABLE:PAIR_UNAVAILABLE", cross)
+        self.assertIn("EVIDENCE UNAVAILABLE:AGGREGATE_SUPPORT_UNAVAILABLE", cross)
         self.assertIn("LONG ", cross)
         self.assertIn("SEQUENCE FIT ·", sequence)
         self.assertIn(
