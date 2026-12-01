@@ -104,12 +104,15 @@ Scale／factor／direct observation 元数据仍取交集或合并身份，但�
 
 Format 的 `actual_W / actual_H` 是强物理先验，但不是零不确定性的常量。当前
 `ApertureAspectRatioAuthority` 使用各 format 的合格 source-level 中位比例与设计比例形成
-`R_raw` 包络，再把第 2 节两轴混合 guard 传播成该 format 自己的 `R_guarded`：
+`R_raw` 包络。每份人工 Frame 先按已声明扫描区域的两轴比例分别换算 W_mm、H_mm，再计算
+`W_mm/H_mm`；不能把像素比当作物理比例后又在运行时重复消费 `scale_H/scale_W`。同一冻结 cohort 的
+105 个 source、494 个 Frame 及原资格不变，再把第 2 节两轴混合 guard 传播成各 format 的 `R_guarded`：
 
 ```text
 W_px = actual_W × scale_W
 H_px = actual_H × scale_H
 R = actual_W / actual_H
+R_gold = (gold_W_px / scale_W) / (gold_H_px / scale_H)
 gW = guard_W / nominal_W
 gH = guard_H / nominal_H
 R_min = R_raw_min × (1 - gW) / (1 + gH)

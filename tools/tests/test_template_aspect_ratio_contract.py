@@ -152,6 +152,25 @@ def _derive(
 
 
 class TemplateAspectRatioContractTest(unittest.TestCase):
+    def test_declared_axis_ratio_is_consumed_once_without_direct_height_rank(self) -> None:
+        original = _source(1.48, 1.52)
+        scales = replace(original.scale_authority,
+            height_axis_px_per_mm=PositiveInterval.exact(100.1),
+            scale_height_over_width=PositiveInterval.exact(100.1 / 100.0))
+        source = SourceScanGeometry.create(original.frame_spec, scale_authority=scales)
+        width = source.width_state.intersect_observed_extent(FiniteInterval.exact(3600.0),
+            observation_ids=original.width_state.observation_ids)
+        source = SourceScanGeometry.from_axis_states(source.frame_spec, width, source.height_state,
+            scale_authority=scales)
+        authority = _derive(source)
+        self.assertEqual(authority.state, EvidenceState.SUPPORTED)
+        self.assertEqual(authority.scale_height_over_width, scales.scale_height_over_width)
+        self.assertEqual(authority.inferred_height_px, FiniteInterval(
+            3600.0 * (100.1 / 100.0) / authority.guarded_width_over_height.maximum,
+            3600.0 * (100.1 / 100.0) / authority.guarded_width_over_height.minimum))
+        self.assertEqual(authority.independent_constraint_rank, 0)
+        self.assertEqual(source.height_state.observation_ids, ())
+
     def test_direct_width_derives_correlated_height_without_rank(self) -> None:
         source = _source(1.48, 1.52)
 

@@ -90,6 +90,34 @@ class GoldAnalysisContractTest(unittest.TestCase):
         self.assertEqual(irregular["stage"], "stage2_harder_nominal")
         self.assertIn("gold_lattice_residual_over_2_percent", irregular["reasons"])
 
+    def test_aperture_ratio_uses_each_declared_axis_scale(self) -> None:
+        diagnostic = gold_analysis._physical_prior_diagnostic(self.records["S051"])
+        self.assertNotEqual(diagnostic["sequence_scale_px_per_nominal_mm"],
+                            diagnostic["cross_scale_px_per_nominal_mm"])
+        physical_ratios = [width / height for width, height in zip(
+            diagnostic["holder_normalized_frame_width_estimates_mm"],
+            diagnostic["holder_normalized_frame_height_estimates_mm"], strict=True)]
+        self.assertTrue(physical_ratios)
+        self.assertEqual(diagnostic["frame_ratio_measurements"], physical_ratios)
+
+    def test_all_registered_aperture_ratios_reproduce_the_frozen_physical_cohort(self) -> None:
+        records = tuple({**record,
+            "physical_prior_diagnostic": gold_analysis._physical_prior_diagnostic(record)}
+            for record in self.records.values())
+        diagnostics = gold_analysis._unique_source_physical_diagnostics(records)
+        calibrated_formats = set()
+        for format_id in sorted({item["format_id"] for item in diagnostics}):
+            if format_spec(format_id).frame.aperture_aspect_ratio is None:
+                continue
+            with self.subTest(format_id=format_id):
+                result = gold_analysis._physical_format_summary(format_id,
+                    tuple(item for item in diagnostics if item["format_id"] == format_id),
+                    cohort_sha256=None, nominal_pitch_diagnostics=())
+                calibration = result["aperture_aspect_ratio_calibration"]
+                self.assertTrue(calibration["registered_matches_derived"])
+                calibrated_formats.add(format_id)
+        self.assertEqual(calibrated_formats, {"135", "half", "120-66", "120-67"})
+
     def test_sequence_diagnostic_separates_binding_from_observation(self) -> None:
         geometry = self.records["S001"]["confirmed_geometry"]
         pool = {line["line_id"]: line for line in geometry["boundary_pool"]}

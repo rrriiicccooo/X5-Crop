@@ -59,8 +59,8 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v37"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v40"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v38"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v41"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_and_complete_common_output"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -332,17 +332,15 @@ def _physical_prior_diagnostic(record: dict[str, Any]) -> dict[str, Any]:
         height = abs(bottom - top)
         if min(width, height) <= 0.0:
             raise ValueError("gold frame has non-positive physical extent")
-        frame_ratio_measurements.append(width / height)
         if (
             sequence_scale_px_per_nominal_mm is not None
             and cross_scale_px_per_nominal_mm is not None
         ):
-            frame_width_estimates_mm.append(
-                width / sequence_scale_px_per_nominal_mm
-            )
-            frame_height_estimates_mm.append(
-                height / cross_scale_px_per_nominal_mm
-            )
+            width_mm = width / sequence_scale_px_per_nominal_mm
+            height_mm = height / cross_scale_px_per_nominal_mm
+            frame_width_estimates_mm.append(width_mm)
+            frame_height_estimates_mm.append(height_mm)
+            frame_ratio_measurements.append(width_mm / height_mm)
         if source_geometry is not None:
             frame_width_prior_containment.append(
                 source_geometry.width_state.extent_projection_px().contains(
@@ -2262,9 +2260,10 @@ def _physical_format_summary(
         "directly_visible_frame_ratio": _distribution(frame_ratios),
         "source_center_frame_ratio": _distribution(source_ratio_centers),
         "aperture_aspect_ratio_calibration": {
+            "measurement_basis": "aperture_width_mm_over_height_mm_from_declared_axis_scales",
             "eligibility": (
                 "source median of slot_kind=image Frames whose START/END and "
-                "shared edges are directly_visible"
+                "shared edges are directly_visible, with a matched declared scan window"
             ),
             "eligible_source_count": len(source_ratio_centers),
             "eligible_frame_count": len(frame_ratios),

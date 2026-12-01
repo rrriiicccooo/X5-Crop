@@ -110,7 +110,7 @@ APERTURE_COMPATIBILITY_SPEC = ApertureCompatibilitySpec(
 
 @dataclass(frozen=True, order=True)
 class ApertureAspectRatioSpec:
-    """Source-centred raw aperture W/H interval for one frame format."""
+    """Source-centred physical aperture W_mm/H_mm for one frame format."""
 
     calibration_id: str
     raw_width_over_height_minimum: float
@@ -442,7 +442,7 @@ class FormatSpec:
         return max(item.full_count for item in self.scan_canvas_fits)
 
 ASPECT_RATIO_CALIBRATION_METHOD = (
-    "development_gold_source_median_direct_frame_and_design_hull_v1"
+    "development_gold_source_median_direct_frame_physical_axis_ratio_and_design_hull_v2"
 )
 
 NOMINAL_PITCH_CALIBRATION_ELIGIBILITY_REVISION = (
@@ -502,8 +502,8 @@ FRAME_135 = FramePhysicalSpec(
     2.0,
     aperture_aspect_ratio=_aspect_ratio_spec(
         "135",
-        1.4644888926698973,
-        1.5075456582394127,
+        1.4645491762256135,
+        1.5075298605204104,
         source_count=57,
         frame_count=289,
     ),
@@ -544,7 +544,7 @@ _FORMAT_SPECS: dict[str, FormatSpec] = {
             1.0,
             aperture_aspect_ratio=_aspect_ratio_spec(
                 "half",
-                0.6987076104149175,
+                0.6979980717999401,
                 0.75,
                 source_count=14,
                 frame_count=108,
@@ -591,8 +591,8 @@ _FORMAT_SPECS: dict[str, FormatSpec] = {
             None,
             aperture_aspect_ratio=_aspect_ratio_spec(
                 "120-66",
-                0.9922863201007389,
-                1.0081672375873374,
+                0.992181939191663,
+                1.0080925326022105,
                 source_count=31,
                 frame_count=88,
             ),
@@ -620,7 +620,7 @@ _FORMAT_SPECS: dict[str, FormatSpec] = {
             None,
             aperture_aspect_ratio=_aspect_ratio_spec(
                 "120-67",
-                1.2211302564012225,
+                1.2211599972023306,
                 1.25,
                 source_count=3,
                 frame_count=9,
