@@ -27,6 +27,7 @@ from x5crop.detection.photo_geometry.template_phase_review import (
     IndependentPhaseReviewKind,
     IndependentPhaseReviewFailureKind,
     build_independent_phase_review,
+    independent_phase_cross_input,
     projection_input_review_capacity,
 )
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -702,32 +703,32 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
             scale_authority=lane.lane.scan_canvas.axis_scales,
         )
         height = source.height_state.extent_projection_px()
-        lane = replace(
-            lane,
-            source_scan_geometry=source,
-            cross_input=replace(
+        # Isolate the Compose/refit control boundary with a valid typed Cross
+        # input; never mutate a frozen lane to bypass its source checks.
+        independent_input = independent_phase_cross_input(
+            replace(
                 lane.cross_input,
                 fixed_height_px=height,
                 canonical_fixed_height_px=height.center,
-            ),
-        )
-        object.__setattr__(
-            lane,
-            "cross_input",
-            replace(
-                lane.cross_input,
                 top_bindings=(placement_binding(BoundaryRole.TOP, "top", 10.0),),
                 bottom_bindings=(
                     placement_binding(BoundaryRole.BOTTOM, "bottom", 250.0),
                 ),
                 fitted_observation_count=2,
             ),
+            source,
+            fit,
         )
+        original_cross_input = lane.cross_input
         cross_competition = (
             native_review_contract_support.NativeReviewContractTests()._cross_competition(lane)
         )
 
         with (
+            patch(
+                "x5crop.detection.photo_geometry.template_phase_review.independent_phase_cross_input",
+                return_value=independent_input,
+            ),
             patch(
                 "x5crop.detection.photo_geometry.template_phase_review.fit_template_cross",
                 return_value=cross_competition,
@@ -759,6 +760,7 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
         )
         self.assertEqual(review.work.compose_call_count, 1)
         refit.assert_not_called()
+        self.assertIs(lane.cross_input, original_cross_input)
 
 
 if __name__ == "__main__":
