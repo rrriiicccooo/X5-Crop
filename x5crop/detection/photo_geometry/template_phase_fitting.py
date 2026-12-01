@@ -684,7 +684,11 @@ def _bounded_lattice_least_squares(
             target_gap = None
         if target_gap is not None:
             snapped[2] = snapped[1] + target_gap
-            if target_gap == gap_authority.minimum:
+            if gap_authority.minimum == gap_authority.maximum:
+                # A rounded sum need not subtract back to the same float.
+                # A singleton has no interior to enter with nextafter.
+                pass
+            elif target_gap == gap_authority.minimum:
                 while snapped[2] - snapped[1] < target_gap:
                     snapped[2] = math.nextafter(snapped[2], math.inf)
             else:
@@ -709,9 +713,12 @@ def _bounded_lattice_least_squares(
         )
 
     def inside_authorities(candidate: np.ndarray) -> bool:
-        return inside_box(candidate) and gap_authority.contains(
-            float(candidate[2] - candidate[1])
-        )
+        width, pitch = float(candidate[1]), float(candidate[2])
+        gap = float(pitch - width)
+        singleton_relation = (gap_authority.minimum == gap_authority.maximum
+            and (pitch == width + gap_authority.minimum
+                 or width == pitch - gap_authority.minimum))
+        return inside_box(candidate) and (gap_authority.contains(gap) or singleton_relation)
 
     def box_fit(
         design: np.ndarray,

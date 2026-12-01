@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 import unittest
 from unittest.mock import patch
 
@@ -479,6 +480,35 @@ class TemplatePhaseRefinementContractTest(unittest.TestCase):
             ** 2
         )
         self.assertLess(bounded_residual, nominal_residual)
+
+    def test_nonrepresentable_singleton_gap_retains_its_exact_coupled_solve(self) -> None:
+        matrix = np.asarray(((1., 0., 0.), (1., 1., 0.), (1., 0., 1.),
+                             (1., 1., 1.), (1., 0., 2.), (1., 1., 2.)))
+        values = matrix @ np.asarray((-11147.18, 2697.93, 2857.75))
+        gap = 2.0 * (17263.0/232.0)
+        with patch.object(phase_fitting, 'lsq_linear', wraps=phase_fitting.lsq_linear) as solve:
+            phase, width, pitch, basis = _bounded_lattice_least_squares(matrix, values,
+                width_authority=PositiveInterval(2600., 2800.),
+                pitch_authority=FiniteInterval(2600.+gap, 2800.+gap),
+                gap_authority=FiniteInterval.exact(gap), phase_authority=None)
+        expected = np.linalg.lstsq(np.column_stack((matrix[:, 0], matrix[:, 1]+matrix[:, 2])),
+                                  values-matrix[:, 2]*gap, rcond=None)[0]
+        self.assertEqual(solve.call_count, 1)
+        self.assertAlmostEqual(phase, expected[0], places=8)
+        self.assertAlmostEqual(width, expected[1], places=8)
+        self.assertEqual(pitch, width+gap)
+        self.assertNotEqual(pitch-width, gap)
+        self.assertLessEqual(abs((pitch-width)-gap), math.ulp(pitch))
+        self.assertEqual(basis, LatticeParameterFitBasis.BOUNDED_DIRECT_LEAST_SQUARES)
+
+    def test_singleton_gap_does_not_admit_a_physically_infeasible_box(self) -> None:
+        matrix = np.asarray(((1., 0., 0.), (1., 1., 0.), (1., 0., 1.)))
+        values = matrix @ np.asarray((0., 2700., 2850.))
+        with self.assertRaisesRegex(RuntimeError, 'no feasible fit'):
+            _bounded_lattice_least_squares(matrix, values,
+                width_authority=PositiveInterval.exact(2700.),
+                pitch_authority=FiniteInterval.exact(2850.),
+                gap_authority=FiniteInterval.exact(200.), phase_authority=None)
 
     def test_snapping_into_box_still_refits_its_free_parameters(self) -> None:
         matrix = np.asarray(((1., 0., 0.), (1., 10., 0.), (1., 11., 1.)))

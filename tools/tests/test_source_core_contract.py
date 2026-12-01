@@ -256,26 +256,11 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
         )
         self.assertEqual(evidence.outcome, ScanCanvasOutcome.SUPPORTED)
         assert evidence.axis_scales is not None
-        self.assertTrue(
-            math.isclose(
-                evidence.axis_scales.width_axis_px_per_mm.minimum,
-                500.0
-                / (
-                    50.0
-                    * (1.0 + scan_configuration.profile_scale_tolerance_ratio)
-                ),
-            )
-        )
-        self.assertTrue(
-            math.isclose(
-                evidence.axis_scales.width_axis_px_per_mm.maximum,
-                500.0
-                / (
-                    50.0
-                    * (1.0 - scan_configuration.profile_scale_tolerance_ratio)
-                ),
-            )
-        )
+        self.assertEqual(evidence.axis_scales.width_axis_px_per_mm, PositiveInterval.exact(500.0/50.0))
+        self.assertEqual(evidence.axis_scales.height_axis_px_per_mm, PositiveInterval.exact(100.0/10.0))
+        self.assertEqual(evidence.axis_scales.scale_height_over_width, PositiveInterval.exact(1.0))
+        match_scale = evidence.matches[0].shared_scale_px_per_mm
+        self.assertGreater(match_scale.maximum - match_scale.minimum, 0.0)
         self.assertEqual(
             tuple(item.name for item in fields(SourceLaneEvidence)),
             ("domain", "scan_canvas"),

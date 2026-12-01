@@ -987,18 +987,21 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             with self.subTest(receipt_value=value), self.assertRaises(ValueError):
                 replace(refined.work_receipt, local_refinement_scope_count=value)
 
-    def test_source_scale_evidence_intersects_without_lane_identity(self) -> None:
+    def test_scale_constraints_intersect_under_one_original_source_authority(self) -> None:
         frame = FramePhysicalSpec(36.0, 24.0, 2.0)
-        first = shared_source_geometry(
+        parent = shared_source_geometry(
             frame,
-            width_scale_px_per_mm=PositiveInterval(9.0, 10.0),
-            height_scale_px_per_mm=PositiveInterval(9.0, 10.0),
+            width_scale_px_per_mm=PositiveInterval(9.0, 10.5),
+            height_scale_px_per_mm=PositiveInterval(9.0, 10.5),
         )
-        second = shared_source_geometry(
-            frame,
-            width_scale_px_per_mm=PositiveInterval(9.5, 10.5),
-            height_scale_px_per_mm=PositiveInterval(9.25, 10.25),
-        )
+        def constrained(interval, identity):
+            states = tuple(state.intersect_affine_observation(interval, q_coefficient=0.0,
+                scale_coefficient=1.0, observation_ids=(ObservationId(identity),))
+                for state in (parent.width_state, parent.height_state))
+            return SourceScanGeometry.from_axis_states(frame, *states,
+                scale_authority=parent.scale_authority)
+        first = constrained(FiniteInterval(9.0, 10.0), 'scale:first')
+        second = constrained(FiniteInterval(9.5, 10.25), 'scale:second')
 
         shared = first.intersect_source_state(second)
 
@@ -1011,6 +1014,7 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             PositiveInterval(9.5, 10.0),
         )
         self.assertFalse(hasattr(shared, "lane_id"))
+        self.assertEqual(shared.scale_authority, parent.scale_authority)
 
     def test_width_observation_does_not_recalibrate_source_height(self) -> None:
         frame = FramePhysicalSpec(70.0, 56.0, None)
