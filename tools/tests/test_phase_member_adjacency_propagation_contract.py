@@ -221,10 +221,7 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
             coarse_support=SimpleNamespace(enclosing_side_facts=()),
             lane=SimpleNamespace(
                 scan_canvas=SimpleNamespace(
-                    axis_scales=SimpleNamespace(
-                        width_axis_px_per_mm=scale,
-                        height_axis_px_per_mm=scale,
-                    )
+                    axis_scales=source.scale_authority,
                 )
             ),
             base_cross_registration=base_cross_registration,

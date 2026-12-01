@@ -184,6 +184,7 @@ class NativeReviewContractTests(TestCase):
         )
         lane = replace(
             lane,
+            source_scan_geometry=source,
             cross_input=replace(
                 lane.cross_input,
                 fixed_height_px=height,
@@ -384,16 +385,27 @@ class NativeReviewContractTests(TestCase):
                 matched_holder=None,
             )
         with self.assertRaisesRegex(ValueError, "inherited calibrated"):
-            center_scale = 0.5 * (
+            center_width_scale = 0.5 * (
                 scales.width_axis_px_per_mm.minimum + scales.width_axis_px_per_mm.maximum
+            )
+            center_height_scale = 0.5 * (
+                scales.height_axis_px_per_mm.minimum + scales.height_axis_px_per_mm.maximum
             )
             narrowed_scales = replace(
                 scales,
-                width_axis_px_per_mm=PositiveInterval.exact(center_scale),
-                height_axis_px_per_mm=PositiveInterval.exact(center_scale),
+                width_axis_px_per_mm=PositiveInterval.exact(center_width_scale),
+                height_axis_px_per_mm=PositiveInterval.exact(center_height_scale),
+                scale_height_over_width=PositiveInterval.exact(
+                    center_height_scale / center_width_scale
+                ),
             )
+            narrowed_source = SourceScanGeometry.create(
+                source.frame_spec, scale_authority=narrowed_scales,
+            )
+            inherited_record = dict(record)
+            inherited_record["source_scan_geometry"] = typed_read_model(narrowed_source)
             _validate_independent_phase_review(
-                record, expected_source_extent=WorkspaceExtent(2320, 322),
+                inherited_record, expected_source_extent=WorkspaceExtent(2320, 322),
                 matched_holder=replace(holder, axis_scales=narrowed_scales),
             )
 

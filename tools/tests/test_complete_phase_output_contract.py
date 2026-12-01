@@ -35,8 +35,8 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         lane = SimpleNamespace(phase_competition=SimpleNamespace(status=PhaseFitStatus.BOUND_EXCEEDED,
             competition_scopes=(scope,)), phase_input=SimpleNamespace(source_domain=None, observations=()),
             source_scan_geometry=source, coarse_support=SimpleNamespace(enclosing_side_facts=()),
-            lane=SimpleNamespace(scan_canvas=SimpleNamespace(axis_scales=SimpleNamespace(
-                width_axis_px_per_mm=scale, height_axis_px_per_mm=scale))))
+            lane=SimpleNamespace(scan_canvas=SimpleNamespace(
+                axis_scales=source.scale_authority)))
         raw = SimpleNamespace(reserve_bytes=lambda facts: 0, reserved_bytes=0, retained_bytes=0,
                               lookup_count=0, preparation_count=0)
         with patch("x5crop.detection.photo_geometry.template_phase_output.prove_common_source_size",

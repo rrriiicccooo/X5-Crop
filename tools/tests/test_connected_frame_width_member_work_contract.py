@@ -38,8 +38,8 @@ def _member_attempt(*, alias_raw_parents=False):
         width_scale_px_per_mm=scale, height_scale_px_per_mm=scale)
     lane = SimpleNamespace(phase_competition=phase, phase_input=phase_input,
         source_scan_geometry=source, base_cross_registration=None,
-        lane=SimpleNamespace(scan_canvas=SimpleNamespace(axis_scales=SimpleNamespace(
-            width_axis_px_per_mm=scale, height_axis_px_per_mm=scale))))
+        lane=SimpleNamespace(scan_canvas=SimpleNamespace(
+            axis_scales=source.scale_authority)))
     return assess_phase_member_output(lane, scope, member,
         maximum_photo_support_temporary_bytes=10_000_000)
 
