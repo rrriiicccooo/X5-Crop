@@ -5,6 +5,7 @@ from unittest import TestCase
 
 from tools.regression.report_validation import (
     _read_common_proof,
+    _validate_independent_phase_context,
     _validate_independent_phase_review,
     _validate_projection_input_retention,
 )
@@ -450,3 +451,45 @@ class ProjectionInputReviewReplayContractTests(TestCase):
                 expected_source_extent=WorkspaceExtent(2320, 322),
                 matched_holder=None,
             )
+
+    def test_deleting_portfolio_does_not_hide_a_bad_current_template_identity(self):
+        _lane, phase = self._phase_fixture()
+        record = {
+            "independent_phase_review": None,
+            "phase_competition_scopes": typed_read_model(phase.competition_scopes),
+            "phase_status": phase.status.value,
+            "template_id": "forged-current-template-id",
+            "template_spec": typed_read_model(phase.template),
+            "lane_id": "lane:0",
+        }
+        with self.assertRaisesRegex(ValueError, "scalar identity"):
+            _validate_independent_phase_review(
+                record,
+                expected_source_extent=WorkspaceExtent(2320, 322),
+                matched_holder=None,
+            )
+
+    def test_deleted_portfolio_still_requires_current_template_between_reports(self):
+        _lane, phase = self._phase_fixture()
+        template = typed_read_model(phase.template)
+        development = {
+            "lane_id": "lane:0",
+            "phase_competition": typed_read_model(phase),
+            "template_spec": template,
+        }
+        production = {
+            "independent_phase_review": None,
+            "phase_competition_scopes": typed_read_model(phase.competition_scopes),
+            "template_spec": template,
+        }
+        for missing in (development, production):
+            value = missing.pop("template_spec")
+            try:
+                with self.subTest(missing="development" if missing is development else "production"):
+                    with self.assertRaisesRegex(ValueError, "current template changed between reports"):
+                        _validate_independent_phase_context(
+                            development, production, measurement={}, layout="horizontal",
+                            source_extent=WorkspaceExtent(2320, 322),
+                        )
+            finally:
+                missing["template_spec"] = value

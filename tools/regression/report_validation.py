@@ -3073,16 +3073,7 @@ def _validate_independent_phase_review(
         raise ValueError("projection-input phase status is invalid") from error
     current_template = _read_common_proof(lane["template_spec"], TemplateSpec)
     if current_template.template_id != lane.get("template_id"):
-        if has_projection_input:
-            raise ValueError("projection-input current template disagrees with its scalar identity")
-        if portfolio is None:
-            return None
-        for review in value["reviews"]:
-            _validate_independent_phase_attempt(
-                lane, review, expected_source_extent=expected_source_extent,
-                matched_holder=matched_holder,
-            )
-        return portfolio
+        raise ValueError("projection-input current template disagrees with its scalar identity")
     projection_evaluation_count = sum(
         scope.receipt.candidate_direct_role_projection_evaluation_count
         for scope in scopes
@@ -3119,13 +3110,12 @@ def _validate_independent_phase_context(
     if raw_scopes != typed_read_model(phase.competition_scopes):
         raise ValueError("projection-input source scopes changed between reports")
     portfolio = None if value is None else _read_common_proof(value, IndependentPhaseReviewPortfolio)
-    if portfolio is not None and _portfolio_contains_projection_input(portfolio):
-        expected_template = typed_read_model(phase.template)
-        if (
-            lane.get("template_spec") != expected_template
-            or production_lane.get("template_spec") != expected_template
-        ):
-            raise ValueError("projection-input current template changed between reports")
+    expected_template = typed_read_model(phase.template)
+    if (
+        lane.get("template_spec") != expected_template
+        or production_lane.get("template_spec") != expected_template
+    ):
+        raise ValueError("projection-input current template changed between reports")
     _validate_projection_input_retention(
         portfolio,
         scopes=phase.competition_scopes,
@@ -3306,6 +3296,11 @@ def _validate_geometry(
         lane_id = lane.get("lane_id")
         if not isinstance(lane_id, str) or not lane_id:
             raise ValueError("source lane identity is invalid")
+        if not isinstance(lane.get("template_spec"), dict):
+            raise ValueError("source lane lost its current complete template")
+        current_template = _read_common_proof(lane["template_spec"], TemplateSpec)
+        if current_template.template_id != lane.get("template_id"):
+            raise ValueError("source lane current template disagrees with its scalar identity")
         if "cross_runner_proposal_placement_id" not in lane:
             raise ValueError("source lane lost its cross runner identity")
         raw_scopes = lane.get("phase_competition_scopes")
