@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 import math
 from operator import attrgetter
@@ -165,6 +166,8 @@ def _track_transition_regions(
     ),
     spec: PhotoBoundaryMeasurementSpec = PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     measurement_basis: TransitionRegionMeasurementBasis,
+    _direct_polarity: int | None = None,
+    _charge: Callable[[int], None] | None = None,
 ) -> tuple[SideTransitionRegion, ...]:
     """Track one typed transition source without assigning boundary roles.
 
@@ -173,6 +176,32 @@ def _track_transition_regions(
     region: a local continuous segment is its minimum observation unit, while
     the cross-edge-family owner later proves repetition in a second region.
     """
+
+    if _charge is not None and not callable(_charge):
+        raise TypeError("transition tracking charge must be callable")
+    if _direct_polarity is not None and (
+        type(_direct_polarity) is not int
+        or _direct_polarity not in {-1, 1}
+    ):
+        raise ValueError("direct transition polarity must be exactly -1 or +1")
+    if (
+        _direct_polarity is not None
+        and measurement_basis != TransitionRegionMeasurementBasis.DIRECT_TRACE
+    ):
+        raise ValueError("direct polarity filtering requires direct traces")
+
+    def charge(units: int) -> None:
+        if _charge is not None:
+            _charge(units)
+
+    if _charge is not None:
+        input_count = len(measurement_sets)
+        for measurement in measurement_sets:
+            input_count += len(measurement.query.trace_positions_px)
+            input_count += len(measurement.transitions)
+            input_count += len(measurement.cross_height_transitions)
+            input_count += len(measurement.broad_material_transitions)
+        charge(64 * max(1, input_count))
 
     if (
         not 1
@@ -197,6 +226,12 @@ def _track_transition_regions(
             else item.broad_material_transitions
         )
     }
+    if _charge is not None:
+        transition_count = len(transition_by_id)
+        charge(
+            32 * transition_count * max(1, transition_count.bit_length())
+            + 64
+        )
     transitions = tuple(
         sorted(
             (
@@ -206,6 +241,10 @@ def _track_transition_regions(
                     measurement_basis
                     != TransitionRegionMeasurementBasis.CROSS_HEIGHT_AGGREGATE
                     or transition.polarity != 0
+                )
+                and (
+                    _direct_polarity is None
+                    or transition.polarity == _direct_polarity
                 )
                 if support_interval_px is None
                 or support_interval_px.contains(
@@ -221,6 +260,8 @@ def _track_transition_regions(
         )
     )
     if measurement_basis == TransitionRegionMeasurementBasis.CROSS_HEIGHT_AGGREGATE:
+        if _charge is not None:
+            charge(64 * max(1, len(measurement_sets)))
         trace_lattices = {
             item.query.trace_positions_px for item in measurement_sets
         }
@@ -243,6 +284,8 @@ def _track_transition_regions(
                 }
             )
         )
+    if _charge is not None:
+        charge(64 * max(1, len(source_traces)))
     queried_traces = tuple(
         trace
         for trace in source_traces
@@ -253,9 +296,13 @@ def _track_transition_regions(
     )
     if not transitions or not queried_traces:
         return ()
+    if _charge is not None:
+        charge(64 * max(1, len(queried_traces)))
     trace_to_index = {
         trace: index for index, trace in enumerate(queried_traces)
     }
+    if _charge is not None:
+        charge(64 * max(1, len(transitions)))
     by_trace: dict[int, list[TransitionPoint]] = defaultdict(list)
     for transition in transitions:
         by_trace[transition.trace_coordinate_px].append(
@@ -276,12 +323,14 @@ def _track_transition_regions(
     if measurement_basis == TransitionRegionMeasurementBasis.BROAD_MATERIAL_TRACE:
         completed = []
         for measurement in measurement_sets:
+            charge(64)
             association = measurement.broad_material_association
             if association is None:
                 continue
             if association.state != BroadAssociationState.COMPLETE:
                 return ()
             for path in association.paths:
+                charge(64 * max(1, len(path)))
                 points = [
                     TransitionPoint(
                         transition_by_id[str(identity)],
@@ -299,15 +348,23 @@ def _track_transition_regions(
         active: list[_SideTrack] = []
         completed: list[_SideTrack] = []
         for trace in queried_traces:
+            charge(64)
             trace_index = trace_to_index[trace]
+            current_points = by_trace.get(trace, ())
+            current_count = len(current_points)
+            charge(
+                32 * current_count * max(1, current_count.bit_length())
+                + 64
+            )
             current = sorted(
-                by_trace.get(trace, ()),
+                current_points,
                 key=lambda point: (
                     point.coordinate,
                     str(point.transition.transition_id),
                 ),
             )
             eligible: list[_SideTrack] = []
+            charge(64 * max(1, len(active)))
             for track in active:
                 if (
                     trace_index - track.last_trace_index
@@ -318,6 +375,12 @@ def _track_transition_regions(
                     completed.append(track)
             active = eligible
             connected_points: set[int] = set()
+            active_count = len(active)
+            charge(
+                64 * max(1, active_count)
+                + 32 * active_count * max(1, active_count.bit_length())
+                + 64
+            )
             gaps = tuple(
                 sorted(
                     {
@@ -332,6 +395,7 @@ def _track_transition_regions(
             # one ambiguous fork from leaving an older ghost track that blocks
             # the same physical edge on every later trace.
             for gap in gaps:
+                charge(64 * max(1, len(active)))
                 track_indices = tuple(
                     index
                     for index, track in enumerate(active)
@@ -342,6 +406,7 @@ def _track_transition_regions(
                 )
                 nearest_by_track: dict[int, int | None] = {}
                 for track_index in track_indices:
+                    charge(64 * max(1, len(current)))
                     track = active[track_index]
                     last = track.points[-1]
                     allowance = (
@@ -367,6 +432,11 @@ def _track_transition_regions(
                         )
                         <= distance_limit
                     ]
+                    distance_count = len(distances)
+                    charge(
+                        32 * distance_count * max(1, distance_count.bit_length())
+                        + 64
+                    )
                     nearest = _unique_nearest(distances, tie_tolerance)
                     nearest_by_track[track_index] = nearest
                     if nearest is not None:
@@ -376,10 +446,19 @@ def _track_transition_regions(
                         proposed_by_point[nearest].append(
                             (distance, track_index)
                         )
+                proposal_count = sum(
+                    len(proposals) for proposals in proposed_by_point.values()
+                )
+                charge(
+                    64 * max(1, proposal_count)
+                    + 32 * proposal_count * max(1, proposal_count.bit_length())
+                    + 64
+                )
                 nearest_track_by_point = {
                     point_index: _unique_nearest(proposals, tie_tolerance)
                     for point_index, proposals in proposed_by_point.items()
                 }
+                charge(64 * max(1, len(track_indices)))
                 for track_index in track_indices:
                     point_index = nearest_by_track[track_index]
                     if (
@@ -390,6 +469,7 @@ def _track_transition_regions(
                         active[track_index].points.append(current[point_index])
                         active[track_index].last_trace_index = trace_index
                         connected_points.add(point_index)
+            charge(64 * max(1, len(current)))
             for point_index, point in enumerate(current):
                 if point_index not in connected_points:
                     active.append(_SideTrack([point], trace_index))
@@ -403,6 +483,7 @@ def _track_transition_regions(
                 else:
                     completed.append(track)
             active = still_active
+        charge(64 * max(1, len(active)))
         completed.extend(active)
 
     # One local segment needs at least two distinct traces.  Repeated support
@@ -411,6 +492,12 @@ def _track_transition_regions(
     minimum_support = max(2, minimum_independent_support_regions)
     regions: dict[tuple[str, ...], SideTransitionRegion] = {}
     for track in completed:
+        point_count = len(track.points)
+        charge(
+            64 * max(1, point_count)
+            + 32 * point_count * max(1, point_count.bit_length())
+            + 64
+        )
         points = tuple(
             sorted(
                 track.points,
@@ -421,6 +508,7 @@ def _track_transition_regions(
                 ),
             )
         )
+        charge(64 * max(1, len(points)))
         traces = tuple(point.trace for point in points)
         independent_regions = independent_spatial_support_count(
             queried_traces,
@@ -467,6 +555,7 @@ def _track_transition_regions(
             # Localization peaks may curve within wide physical intervals;
             # maximum localization coverage cannot discard those raw facts or
             # turn a competing family into a shorter, more convenient one.
+            charge(128 * max(1, len(points)) + 64)
             physical = physical_line_region(
                 tuple((point.trace, point.transition.physical_position_interval_px)
                       for point in points),
@@ -478,6 +567,7 @@ def _track_transition_regions(
             alternatives = ((frozenset(range(len(points))),
                              physical.project(reference_trace_px)),)
         else:
+            charge(64 * max(1, len(points)))
             projected = tuple(
                 provisional_cross_projection_interval(
                     point.transition.localization_interval_px,
@@ -490,6 +580,7 @@ def _track_transition_regions(
                 )
                 for point in points
             )
+            charge(512 + 128 * len(projected) * len(projected))
             coverage, alternatives = _maximum_coverage_intervals(projected)
             if coverage < minimum_support or not alternatives:
                 continue
@@ -497,6 +588,7 @@ def _track_transition_regions(
         # alternative.  Template fitting may resolve it with W, H, ordinal and
         # the other axis; lexical order may not choose one here.
         for selected_indices, position in alternatives:
+            charge(64 * max(1, len(selected_indices)))
             selected = tuple(points[index] for index in sorted(selected_indices))
             selected_traces = tuple(point.trace for point in selected)
             independent_count = independent_spatial_support_count(
@@ -511,6 +603,11 @@ def _track_transition_regions(
                 )
             ):
                 continue
+            transition_count = len(selected)
+            charge(
+                32 * transition_count * max(1, transition_count.bit_length())
+                + 64
+            )
             transition_ids = tuple(
                 sorted(
                     (point.transition.transition_id for point in selected),
@@ -518,15 +615,23 @@ def _track_transition_regions(
                 )
             )
             signature = tuple(map(str, transition_ids))
+            charge(64 * max(1, len(selected)))
             centers = np.asarray(
                 [point.coordinate for point in selected], dtype=np.float64
             )
             residual = float(
                 np.median(np.abs(centers - np.median(centers)))
             )
-            region_id = physical_observation_id(
-                "side-region", *(str(item) for item in transition_ids)
-            )
+            if _direct_polarity is None:
+                region_id = physical_observation_id(
+                    "side-region", *(str(item) for item in transition_ids)
+                )
+            else:
+                region_id = physical_observation_id(
+                    "sequence-polarity-region",
+                    _direct_polarity,
+                    *(str(item) for item in transition_ids),
+                )
             regions[signature] = SideTransitionRegion(
                 region_id=str(region_id),
                 position_interval_px=position,
@@ -566,6 +671,11 @@ def _track_transition_regions(
                 ambiguous=False,
                 measurement_basis=measurement_basis,
             )
+    region_count = len(regions)
+    charge(
+        32 * region_count * max(1, region_count.bit_length())
+        + 64
+    )
     return tuple(
         sorted(
             regions.values(),
