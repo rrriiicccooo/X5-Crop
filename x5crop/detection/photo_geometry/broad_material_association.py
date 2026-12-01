@@ -672,6 +672,8 @@ def associate_broad_material(
                 # index-container scratch scales with this entry cardinality.
                 words()
                 entry_count = mask.bit_count()
+                entry_required_count = len(required)
+                entry_range_count = len(ranges or ())
                 # Every suspended frame retains its own scratch reservation.
                 scratch_references = 8 * entry_count + 2 * t
                 references = scratch_references + 2 * mask_references + len(required) + 3 * len(ranges or ())
@@ -838,6 +840,26 @@ def associate_broad_material(
                                 completed_references -= _mask_numeric_slots(len(old_component))
                             if len(completed) == p:
                                 raise _BoundExceeded("completed_path_bound")
+                            # Complete-path handoff: release every local index
+                            # buffer before its mask enters completed storage.
+                            # Rebind rather than mutate branch dictionaries:
+                            # suspended callers may still own the entry state.
+                            pool = by_trace = required_set = required = bounds = ranges = None
+                            forced = optional = conflict = indices = duplicates = region_counts = remove = None
+                            updated = child_ranges = old_component = None
+                            base = removed = difference = old = child_mask = 0
+                            _ = index = rank = dominance_forced = None
+                            # Parent descend arguments can retain the original
+                            # required tuple, three slots per range entry, its
+                            # mask and up to six bound/endpoint-owner slots.
+                            # Reserve the terminal mask independently as well;
+                            # tail updates may have replaced every entry owner.
+                            terminal_references = (
+                                entry_required_count + 3 * entry_range_count
+                                + 2 * mask_references + 6
+                            )
+                            frame_references += terminal_references - references
+                            references = terminal_references
                             completed.append((component, mask))
                             completed_references += mask_references
                             counters['peak_completed_path_count'] = max(
