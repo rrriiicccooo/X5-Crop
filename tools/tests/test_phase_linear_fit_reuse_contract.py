@@ -104,8 +104,8 @@ class PhaseLinearFitReuseContractTest(unittest.TestCase):
             independent = fit_template_phase(observations, template)
         contexts = []
         factory = fitting._PhaseLinearFitPreparation
-        def capture(index):
-            value = factory(index)
+        def capture(index, *, additional_temporary_bytes=0):
+            value = factory(index, additional_temporary_bytes=additional_temporary_bytes)
             contexts.append(value)
             return value
         with patch.object(fitting, '_PhaseLinearFitPreparation', side_effect=capture):
@@ -120,8 +120,8 @@ class PhaseLinearFitReuseContractTest(unittest.TestCase):
         self.assertLess(result.receipt.lattice_fit_evaluation_count,
                         independent.receipt.lattice_fit_evaluation_count)
         self.assertTrue(all(not value._results for value in contexts))
-        def capture_populated(index):
-            value = capture(index)
+        def capture_populated(index, *, additional_temporary_bytes=0):
+            value = capture(index, additional_temporary_bytes=additional_temporary_bytes)
             value.fit(tuple(zip(index.roles, index.direct, strict=True)), **self.arguments)
             self.assertTrue(value._results)
             return value
