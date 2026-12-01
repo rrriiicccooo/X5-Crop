@@ -33,6 +33,7 @@ from tools.regression.gold_analysis import (
     _source_variation_summary,
     _source_manifest_identity,
     _summary,
+    enclosing_support_aperture_center_observation,
     line_axis_position,
     main as gold_analysis_main,
     optimization_stage_index,
@@ -995,6 +996,119 @@ class GoldAnalysisContractTest(unittest.TestCase):
             {"minimum": 37.65, "maximum": 38.2},
         )
         self.assertTrue(calibration["configured_matches_calibration"])
+
+    def _canonical_enclosing_calibration_lane(self):
+        cross = {
+            "boundary_use": "enclosing_support_pair",
+            "top_canonical_px": 0.0,
+            "bottom_canonical_px": 2473.687356971089,
+            "enclosing_support_pair": {
+                "reference_trace_px": 4949.0,
+                "top_canonical_px": 0.0,
+                "bottom_canonical_px": 2.0 * 1382.6172078604454,
+            },
+        }
+        sequence = {"template_id": "canonical-phase"}
+        placement = {
+            "placement_id": "native-canonical",
+            "photo_frame_measurement_scope": None,
+            "cross_fit": deepcopy(cross),
+            "sequence_fit": deepcopy(sequence),
+        }
+        return deepcopy(self.records["S070"]["confirmed_geometry"]), {
+            "cross_competition": {
+                "status": "resolved",
+                "winner_basis": "unique_enclosing_support",
+                "runner_up": None,
+                "best": cross,
+            },
+            "phase_competition": {"best": sequence},
+            "placement_competition": {
+                "placements": [placement],
+                "selected_placement_id": placement["placement_id"],
+            },
+        }
+
+    def test_enclosing_center_observation_survives_common_output_selection(self):
+        geometry, lane = self._canonical_enclosing_calibration_lane()
+        native = enclosing_support_aperture_center_observation(geometry, lane)
+        self.assertIsNotNone(native)
+        self.assertEqual(native["center_offset_ratio"], -0.002498000552055282)
+        lane["placement_competition"]["selected_placement_id"] = "common-output"
+        # Deliberately different output size and center: neither is metrology.
+        lane["common_h_output"] = {
+            "placement_id": "common-output",
+            "fixed_height_px": 9000.0,
+            "support_midpoint_px": 9999.0,
+        }
+        self.assertEqual(
+            enclosing_support_aperture_center_observation(geometry, lane), native
+        )
+        lane["placement_competition"]["selected_placement_id"] = None
+        self.assertEqual(
+            enclosing_support_aperture_center_observation(geometry, lane), native
+        )
+
+    def test_enclosing_center_observation_requires_original_unique_cross(self):
+        for field, value in (
+            ("status", "unresolved"),
+            ("winner_basis", "direct_pair"),
+            ("runner_up", {"boundary_use": "enclosing_support_pair"}),
+            ("best", None),
+        ):
+            with self.subTest(field=field):
+                geometry, lane = self._canonical_enclosing_calibration_lane()
+                lane["cross_competition"][field] = value
+                self.assertIsNone(
+                    enclosing_support_aperture_center_observation(geometry, lane)
+                )
+        geometry, lane = self._canonical_enclosing_calibration_lane()
+        lane["cross_competition"]["best"]["boundary_use"] = "aperture_pair"
+        self.assertIsNone(
+            enclosing_support_aperture_center_observation(geometry, lane)
+        )
+
+    def test_enclosing_center_observation_rejects_scoped_or_other_native(self):
+        for change in ("scope", "cross", "sequence", "missing_sequence"):
+            with self.subTest(change=change):
+                geometry, lane = self._canonical_enclosing_calibration_lane()
+                placement = lane["placement_competition"]["placements"][0]
+                if change == "scope":
+                    placement["photo_frame_measurement_scope"] = {"ordinal": 1}
+                elif change == "cross":
+                    placement["cross_fit"]["top_canonical_px"] = 1.0
+                elif change == "sequence":
+                    placement["sequence_fit"]["template_id"] = "other-phase"
+                else:
+                    lane["phase_competition"]["best"] = None
+                self.assertIsNone(
+                    enclosing_support_aperture_center_observation(geometry, lane)
+                )
+
+    def test_enclosing_center_observation_rejects_duplicate_native_identity(self):
+        geometry, lane = self._canonical_enclosing_calibration_lane()
+        placements = lane["placement_competition"]["placements"]
+        duplicate = deepcopy(placements[0])
+        duplicate["placement_id"] = "other-native-id"
+        placements.append(duplicate)
+        with self.assertRaisesRegex(ValueError, "calibration placement is not unique"):
+            enclosing_support_aperture_center_observation(geometry, lane)
+
+    def test_enclosing_center_observation_requires_directly_visible_gold(self):
+        geometry, lane = self._canonical_enclosing_calibration_lane()
+        geometry["shared_edges"][0]["review_basis"] = "unresolved"
+        self.assertIsNone(
+            enclosing_support_aperture_center_observation(geometry, lane)
+        )
+
+    def test_enclosing_center_observation_rejects_missing_native_support(self):
+        geometry, lane = self._canonical_enclosing_calibration_lane()
+        lane["cross_competition"]["best"]["enclosing_support_pair"] = None
+        lane["placement_competition"]["placements"][0]["cross_fit"] = deepcopy(
+            lane["cross_competition"]["best"]
+        )
+        with self.assertRaisesRegex(ValueError, "calibration lost its support pair"):
+            enclosing_support_aperture_center_observation(geometry, lane)
 
     def test_enclosing_support_center_calibration_is_source_bound(
         self,

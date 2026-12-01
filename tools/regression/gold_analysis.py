@@ -927,17 +927,39 @@ def enclosing_support_aperture_center_observation(
     geometry: dict[str, Any],
     lane: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Recompute one eligible gold aperture-center offset observation."""
+    """Measure the canonical unique support pair, before output selection.
 
-    selected = _selected_native_placement(lane)
-    if selected is None:
+    A later common output has no single native line, but does not invalidate
+    the independently resolved native support measurement.  Calibration must
+    never borrow a common member, its output-only size, or its center prior.
+    """
+
+    competition = lane["cross_competition"]
+    cross = competition.get("best")
+    sequence = lane["phase_competition"].get("best")
+    if (
+        competition["status"] != "resolved"
+        or competition.get("winner_basis") != "unique_enclosing_support"
+        or competition.get("runner_up") is not None
+        or cross is None
+        or cross["boundary_use"] != "enclosing_support_pair"
+        or sequence is None
+    ):
         return None
-    cross = selected["cross_fit"]
-    if cross["boundary_use"] != "enclosing_support_pair":
+    matches = tuple(
+        placement
+        for placement in lane["placement_competition"]["placements"]
+        if placement.get("photo_frame_measurement_scope") is None
+        and placement["cross_fit"] == cross
+        and placement["sequence_fit"] == sequence
+    )
+    if not matches:
         return None
+    if len(matches) != 1:
+        raise ValueError("canonical enclosing calibration placement is not unique")
     support = cross["enclosing_support_pair"]
     if not isinstance(support, dict):
-        raise ValueError("selected enclosing output lost its support pair")
+        raise ValueError("canonical enclosing calibration lost its support pair")
     shared = geometry["shared_edges"]
     if (
         len(shared) != 2
@@ -2511,7 +2533,8 @@ def _enclosing_support_aperture_center_calibration(
     )
     return {
         "method": (
-            "selected unique enclosing-support pair; directly visible gold "
+            "canonical unique enclosing-support pair before output selection; "
+            "directly visible gold "
             "top/bottom; source median center offset divided by canonical H; "
             "source hull; outward quantization"
         ),
