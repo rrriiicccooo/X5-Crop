@@ -10,7 +10,12 @@ from tools.tests.template_test_support import (
     placement_sequence,
 )
 from x5crop.detection.photo_geometry.model import BoundaryRole
-from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
+from x5crop.detection.photo_geometry.template_model import (
+    SequenceBindingUse,
+    adjacency_prefix_positions,
+    phase_lattice_fit_from_absolute,
+    template_role_position,
+)
 from x5crop.detection.photo_geometry.template_phase_observations import (
     _refine_local_role_bindings,
 )
@@ -22,13 +27,32 @@ def _fit(
     count: int = 2,
     missing: tuple[int, ...] = (0, 1),
     width: tuple[float, float] = (99.0, 101.0),
+    pitch: tuple[float, float] | None = None,
+    nominal_gap: tuple[float, float] | None = None,
     direction: int = 1,
 ):
     """Build a typed fixed-grid fit, including the reverse direction."""
 
+    base_template = template(count)
+    pitch_interval = (
+        base_template.pitch_px
+        if pitch is None
+        else PositiveInterval(*pitch)
+    )
+    nominal_gap_interval = (
+        base_template.nominal_gap_px
+        if nominal_gap is None
+        else FiniteInterval(*nominal_gap)
+    )
     spec = replace(
-        template(count),
+        base_template,
         frame_width_px=PositiveInterval(*width),
+        pitch_px=pitch_interval,
+        phase_lattice_authority=replace(
+            base_template.phase_lattice_authority,
+            period_px=pitch_interval,
+        ),
+        nominal_gap_px=nominal_gap_interval,
         direction=direction,
     )
     if direction == 1:
@@ -66,14 +90,34 @@ def _fit(
         )
         for index, binding in enumerate(original.role_bindings)
     )
-    lattice = replace(
-        original.phase_lattice_fit,
-        authority=spec.phase_lattice_authority,
-        direction=-1,
-        canonical_absolute_phase_px=-100.0,
-        absolute_phase_interval_px=FiniteInterval.exact(-100.0),
+    lattice = phase_lattice_fit_from_absolute(
+        spec,
+        absolute_phase_px=100.0,
+        period_px=pitch,
+        uncertainty_px=0.0,
     )
-    return replace(
+    if lattice is None:
+        raise AssertionError("reverse fixture phase did not project")
+    prefixes = adjacency_prefix_positions((), spec.count)
+    expected_positions = tuple(
+        template_role_position(
+            role,
+            phase=lattice.canonical_absolute_phase_px,
+            width=frame_width,
+            pitch=pitch,
+            direction=spec.direction,
+            prefixes=prefixes,
+        )
+        for role in spec.roles
+    )
+    if any(
+        abs(actual - expected) > 1.0e-9
+        for actual, expected in zip(positions, expected_positions, strict=True)
+    ):
+        raise AssertionError(
+            "reverse fixture model positions disagree with its phase lattice"
+        )
+    fit = replace(
         original,
         template=spec,
         phase_lattice_fit=lattice,
@@ -82,6 +126,11 @@ def _fit(
         model_full_role_intervals_px=intervals,
         role_bindings=bindings,
     )
+    if fit.model_role_positions_px != expected_positions:
+        raise AssertionError(
+            "reverse fixture did not retain phase-derived model positions"
+        )
+    return fit
 
 
 def _line(
@@ -331,7 +380,13 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
         self.assertEqual(refined.binding_count, 1)
 
     def test_same_evidence_group_cannot_self_authorize_a_pair(self):
-        fit = _fit(count=2, missing=(0, 1))
+        fit = _fit(
+            count=2,
+            missing=(0, 1),
+            width=(97.0, 99.0),
+            pitch=(195.0, 197.0),
+            nominal_gap=(98.0, 100.0),
+        )
         start = _line(
             "full-width:group:start",
             100.0,
@@ -341,24 +396,30 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
             "full-width:group:end",
             198.0,
             BoundaryRole.END,
-            full=FiniteInterval(198.0, 202.0),
+            full=FiniteInterval.exact(198.0),
         )
         correlated_band = separator(
             "full-width:group:band",
             start,
             end,
-            FiniteInterval(19.0, 21.0),
+            FiniteInterval.exact(98.0),
             region_count=2,
         )
 
-        refined = _refine_local_role_bindings(
+        correlated = _refine_local_role_bindings(
             fit,
             (start, end),
             (correlated_band,),
         )
+        independent = _refine_local_role_bindings(fit, (start, end), ())
 
-        self.assertEqual(refined.fit, fit)
-        self.assertEqual(refined.binding_count, 0)
+        self.assertEqual(correlated.fit, fit)
+        self.assertEqual(correlated.binding_count, 0)
+        self.assertEqual(
+            independent.fit.binding_observation_ids[:2],
+            (start.observation_id, end.observation_id),
+        )
+        self.assertEqual(independent.binding_count, 2)
 
     def test_local_refinement_preserves_native_phase_and_pitch_authority(self):
         fit = _fit(count=2, missing=(2, 3))
