@@ -19,6 +19,9 @@ from x5crop.detection.photo_geometry.template_direct_role_authority import (
 )
 from x5crop.detection.photo_geometry.template_lattice_authority import direct_role_constraint_rank
 from x5crop.detection.photo_geometry.template_model import (
+    ContactRelation,
+    SeparatorRelation,
+    SeparatorRelationKind,
     SequenceBindingUse,
     TemplateSearchReceipt,
     phase_lattice_fit_from_absolute,
@@ -118,6 +121,22 @@ def _select(records, domain=None):
     return select_source_clipped_phase_retention(records, source_domain=domain or _domain())
 
 
+def _contact_fit():
+    fit = _fit((1, 2, 5))
+    shared = fit.role_bindings[1]
+    positions = (-50.0, 50.0, 50.0, 150.0, 170.0, 270.0)
+    intervals = tuple(FiniteInterval.exact(value) for value in positions)
+    return replace(fit, role_bindings=(None, shared, shared, None, None,
+        replace(fit.role_bindings[5], canonical_position_px=270.0,
+                fit_position_interval_px=intervals[5], full_position_interval_px=intervals[5])),
+        model_role_positions_px=positions, model_role_intervals_px=intervals,
+        model_full_role_intervals_px=intervals,
+        adjacency_relations=(ContactRelation(1, ObservationId("contact:first"),
+            shared.evidence_group_id, shared.observation_id, FiniteInterval.exact(-20.0),
+            -20.0, (shared.observation_id,)),
+            SeparatorRelation(2, SeparatorRelationKind.NOMINAL, FiniteInterval.exact(0.0), 0.0)))
+
+
 def _phase_result(fit):
     return PhaseFitResult(fit.template, fit, None, PhaseFitStatus.UNRESOLVED, "synthetic unresolved",
         TemplateSearchReceipt(len(fit.bound_observation_ids), 6, 0, 0, 0, 0, 0, 0, 0, 0, 0),
@@ -125,6 +144,49 @@ def _phase_result(fit):
 
 
 class SourceClippedRetentionContractTests(unittest.TestCase):
+    def test_spare_capacity_keeps_distinct_contact_below_stronger_native_winner(self):
+        contact = _record(_contact_fit())
+        ordinary = _record(_fit((0, 2, 4)))
+        for records in ((contact, ordinary), (ordinary, contact)):
+            retained = _select(records)
+            self.assertEqual(retained.class_indices, (None, 0, None, None, None, None))
+            self.assertEqual(len(retained.diagnostics), 2)
+            self.assertIs(retained.diagnostics[0].fit, ordinary[0].fit)
+            self.assertIs(retained.diagnostics[1].fit, contact[0].fit)
+            self.assertEqual(retained.diagnostics[0].constraint_rank, 2)
+            self.assertEqual(retained.diagnostics[1].constraint_rank, 2)
+            self.assertNotEqual(retained.diagnostics[0].topology_key, retained.diagnostics[1].topology_key)
+
+    def test_carry_preserves_alternative_topology_without_changing_class_winner(self):
+        contact = _select((_record(_contact_fit()),))
+        ordinary = _select((_record(_fit((0, 2, 4))),))
+        for prior, current in ((contact, ordinary), (ordinary, contact)):
+            carried = carry_source_clipped_phase_retention(prior, current)
+            self.assertEqual(len(carried.diagnostics), 2)
+            self.assertEqual(carried.class_indices, ordinary.class_indices)
+            self.assertEqual(carried.diagnostics[0], ordinary.diagnostics[0])
+            self.assertEqual(carried.diagnostics[1], contact.diagnostics[0])
+            again = carry_source_clipped_phase_retention(carried, ordinary)
+            self.assertEqual(again.diagnostics, carried.diagnostics)
+
+    def test_all_six_primary_classes_keep_the_original_total_capacity(self):
+        records = tuple(_record(_fit(roles, phase=phase))
+            for phase in (-50.0, 50.0) for roles in ((0,), (0, 1), (0, 1, 2)))
+        for order in (records, tuple(reversed(records))):
+            retained = _select((*order, _record(_contact_fit())))
+            self.assertEqual(retained.class_indices, tuple(range(6)))
+            self.assertEqual(len(retained.diagnostics), 6)
+            self.assertEqual(tuple(d.class_memberships for d in retained.diagnostics),
+                             tuple((index,) for index in range(6)))
+
+    def test_unreferenced_same_topology_cannot_be_forged_as_diversity(self):
+        low = _record(_fit((0,), residual=9.0))
+        high = _record(_fit((0,), residual=1.0))
+        retained = _select((low, high))
+        self.assertEqual(len(retained.diagnostics), 1)
+        with self.assertRaisesRegex(ValueError, "distinct represented topology"):
+            replace(retained, diagnostics=(*retained.diagnostics, _select((low,)).diagnostics[0]))
+
     def test_fixed_six_classes_and_both_clipped_complete_deduplication(self):
         records = tuple(_record(_fit(roles)) for roles in ((0,), (0, 1), (0, 1, 2)))
         retained = _select(records, _domain(250))
@@ -263,7 +325,7 @@ class SourceClippedRetentionContractTests(unittest.TestCase):
         second = _select((_record(_fit((0,), residual=1.0)),))
         combined = carry_source_clipped_phase_retention(first, second)
         self.assertIs(combined.diagnostics[0], second.diagnostics[0])
-        self.assertEqual(combined.carry_comparison_count, 1)
+        self.assertEqual(combined.carry_comparison_count, 3)
         tie_fit = replace(first.diagnostics[0].fit, model_full_role_intervals_px=tuple(
             FiniteInterval(value.minimum - 1.0, value.maximum + 1.0)
             for value in first.diagnostics[0].fit.model_full_role_intervals_px))
@@ -288,13 +350,13 @@ class SourceClippedRetentionContractTests(unittest.TestCase):
         self.assertEqual(retained.source_role_check_count, 12)
         self.assertEqual(retained.fact_check_count, 2)
         self.assertEqual(retained.class_membership_count, 4)
-        self.assertEqual(retained.class_comparison_count, 2)
+        self.assertEqual(retained.class_comparison_count, 4)
         self.assertGreater(retained.peak_temporary_bytes, 0)
         for name, value in (
             ("source_role_check_count", 13), ("fact_check_count", 13),
             ("constraint_rank_check_count", 3), ("class_membership_count", 5),
-            ("class_comparison_count", 5), ("carry_comparison_count", 7),
-            ("deduplication_comparison_count", 46), ("peak_temporary_bytes", 0),
+            ("class_comparison_count", 17), ("carry_comparison_count", 79),
+            ("deduplication_comparison_count", 154), ("peak_temporary_bytes", 0),
             ("record_scan_count", True),
         ):
             with self.subTest(name=name), self.assertRaises(ValueError):

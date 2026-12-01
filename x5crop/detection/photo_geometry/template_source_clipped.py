@@ -23,14 +23,14 @@ _INTRINSIC_BASES = frozenset({
 def _temporary_byte_bound(role_count: int, *, carry: bool = False) -> int:
     """Conservative logical allowance, not a process-memory measurement.
 
-    Six role-sized validation/rank/fact indices, the current record, three
-    class maps and complete-equality deduplication references fit O(6R).
+    Two six-class maps preserve a primary and a distinct topology, before
+    deduplication fills at most six output slots. Fits remain shared.
     Full immutable fits and authority ledgers are referenced, never copied.
     """
 
     return (
         1024
-        + SOURCE_CLIPPED_CLASS_COUNT * (256 + role_count * 256)
+        + 2 * SOURCE_CLIPPED_CLASS_COUNT * (256 + role_count * 256)
         + (12 if carry else 7) * 1024
         + 3 * SOURCE_CLIPPED_CLASS_COUNT * 128
         + 256 + SOURCE_CLIPPED_CLASS_COUNT * 128
@@ -133,10 +133,15 @@ class SourceClippedPhaseDiagnostic:
             *_rank(_BoundFit(self.fit, self.residual_compatible)),
         )
 
+    @property
+    def topology_key(self) -> tuple[str, ...]:
+        # This schedules diagnostic diversity, never proves two fits equal.
+        return tuple(relation.kind.value for relation in self.fit.adjacency_relations)
+
 
 @dataclass(frozen=True)
 class SourceClippedPhaseRetention:
-    """At most six complete diagnostics, in first-class reference order.
+    """At most six complete diagnostics, primaries followed by alternatives.
 
     Receipts count producer scans/comparisons. Typed construction rechecks the
     same predicates in O(MR); it introduces no search or geometry mutation.
@@ -182,8 +187,7 @@ class SourceClippedPhaseRetention:
                 if index != len(referenced):
                     raise ValueError("source-clipped retention changed first-class order")
                 referenced.add(index)
-        if len(referenced) != len(self.diagnostics):
-            raise ValueError("source-clipped retention has an unreferenced diagnostic")
+        primary_count = len(referenced)
         for index, diagnostic in enumerate(self.diagnostics):
             if any(diagnostic == prior for prior in self.diagnostics[:index]):
                 raise ValueError("source-clipped retention repeats a complete diagnostic")
@@ -191,6 +195,12 @@ class SourceClippedPhaseRetention:
                 raise ValueError("source-clipped retention mixed registered domains")
             if any(self.class_indices[member] is None for member in diagnostic.class_memberships):
                 raise ValueError("source-clipped retention lost a represented class")
+            if index >= primary_count and not any(
+                diagnostic.topology_key != self.diagnostics[self.class_indices[member]].topology_key
+                and diagnostic.selection_key <= self.diagnostics[self.class_indices[member]].selection_key
+                for member in diagnostic.class_memberships
+            ):
+                raise ValueError("source-clipped alternative lacks a distinct represented topology")
         values = (
             self.record_scan_count, self.source_role_check_count, self.fact_check_count,
             self.constraint_rank_check_count, self.class_membership_count,
@@ -215,15 +225,15 @@ class SourceClippedPhaseRetention:
         if (
             self.class_membership_count > 2 * self.record_scan_count
             or self.class_membership_count > 2 * self.constraint_rank_check_count
-            or self.class_comparison_count > self.class_membership_count
+            or self.class_comparison_count > 4 * self.class_membership_count
             or self.class_membership_count < sum(index is not None for index in self.class_indices)
             or bool(self.diagnostics) != bool(self.class_membership_count)
             or len(self.diagnostics) > self.constraint_rank_check_count
         ):
             raise ValueError("source-clipped retention membership bound is invalid")
-        if self.carry_comparison_count > 6 * (self.record_scan_count - 1):
+        if self.carry_comparison_count > 78 * (self.record_scan_count - 1):
             raise ValueError("source-clipped retention carry bound is invalid")
-        if self.deduplication_comparison_count > 15 * (2 * self.record_scan_count - 1):
+        if self.deduplication_comparison_count > 51 * (2 * self.record_scan_count - 1):
             raise ValueError("source-clipped retention deduplication bound is invalid")
         if not _temporary_byte_bound(self.role_count) <= self.peak_temporary_bytes <= _temporary_byte_bound(self.role_count, carry=True):
             raise ValueError("source-clipped retention memory allowance is invalid")
@@ -252,6 +262,60 @@ def _deduplicate_classes(
     return tuple(diagnostics), tuple(indices), comparisons
 
 
+def _retain_class_pair(
+    primary: SourceClippedPhaseDiagnostic | None,
+    alternative: SourceClippedPhaseDiagnostic | None,
+    candidate: SourceClippedPhaseDiagnostic,
+) -> tuple[SourceClippedPhaseDiagnostic, SourceClippedPhaseDiagnostic | None, int]:
+    """Keep the original winner and the best other discrete topology."""
+
+    if primary is None:
+        return candidate, alternative, 0
+    comparisons = 1
+    if candidate.selection_key > primary.selection_key:
+        candidate, primary = primary, candidate
+    comparisons += 1
+    if candidate.topology_key != primary.topology_key:
+        if alternative is not None:
+            comparisons += 1
+            if alternative.topology_key == primary.topology_key:
+                alternative = None
+        if alternative is None:
+            alternative = candidate
+        else:
+            comparisons += 1
+            if candidate.selection_key > alternative.selection_key:
+                alternative = candidate
+    return primary, alternative, comparisons
+
+
+def _fill_diverse_capacity(
+    diagnostics: tuple[SourceClippedPhaseDiagnostic, ...],
+    alternatives: Sequence[SourceClippedPhaseDiagnostic | None],
+) -> tuple[tuple[SourceClippedPhaseDiagnostic, ...], int, int]:
+    """Use only spare slots; never displace one of the six class winners."""
+
+    if len(diagnostics) == SOURCE_CLIPPED_CLASS_COUNT:
+        return diagnostics, 0, 0
+    retained = list(diagnostics)
+    pending = [item for item in alternatives if item is not None]
+    equality_checks = order_checks = 0
+    while pending and len(retained) < SOURCE_CLIPPED_CLASS_COUNT:
+        best = 0
+        for index in range(1, len(pending)):
+            order_checks += 1
+            if pending[index].selection_key > pending[best].selection_key:
+                best = index
+        candidate = pending.pop(best)
+        for existing in retained:
+            equality_checks += 1
+            if candidate == existing:
+                break
+        else:
+            retained.append(candidate)
+    return tuple(retained), equality_checks, order_checks
+
+
 def select_source_clipped_phase_retention(
     projection_records: Sequence[tuple] | None,
     *,
@@ -270,6 +334,7 @@ def select_source_clipped_phase_retention(
     if source_domain is None or not projection_records:
         return SourceClippedPhaseRetention()
     selected: list[SourceClippedPhaseDiagnostic | None] = [None] * SOURCE_CLIPPED_CLASS_COUNT
+    alternatives: list[SourceClippedPhaseDiagnostic | None] = [None] * SOURCE_CLIPPED_CLASS_COUNT
     records = source_checks = fact_checks = rank_checks = memberships = comparisons = 0
     expected_template = template
     for record in projection_records:
@@ -306,14 +371,13 @@ def select_source_clipped_phase_retention(
         )
         for role_class in diagnostic.class_memberships:
             memberships += 1
-            previous = selected[role_class]
-            if previous is None:
-                selected[role_class] = diagnostic
-            else:
-                comparisons += 1
-                if diagnostic.selection_key > previous.selection_key:
-                    selected[role_class] = diagnostic
+            selected[role_class], alternatives[role_class], count = _retain_class_pair(
+                selected[role_class], alternatives[role_class], diagnostic,
+            )
+            comparisons += count
     diagnostics, indices, deduplication = _deduplicate_classes(selected)
+    diagnostics, extra_deduplication, diversity = _fill_diverse_capacity(diagnostics, alternatives)
+    deduplication += extra_deduplication
     return SourceClippedPhaseRetention(
         diagnostics=diagnostics,
         class_indices=indices,
@@ -322,7 +386,7 @@ def select_source_clipped_phase_retention(
         fact_check_count=fact_checks,
         constraint_rank_check_count=rank_checks,
         class_membership_count=memberships,
-        class_comparison_count=comparisons,
+        class_comparison_count=comparisons + diversity,
         deduplication_comparison_count=deduplication,
         peak_temporary_bytes=_temporary_byte_bound(2 * expected_template.count),
         role_count=2 * expected_template.count,
@@ -338,7 +402,7 @@ def carry_source_clipped_phase_retention(
     template: TemplateSpec | None = None,
     registered_direct_observation_ids: tuple[ObservationId, ...] | None = None,
 ) -> SourceClippedPhaseRetention:
-    """Carry only same-template/domain class representatives; prior wins ties."""
+    """Carry same-template/domain winners and spare-slot topologies; prior wins ties."""
 
     if template is not None and not isinstance(template, TemplateSpec):
         raise TypeError("source-clipped carry template is invalid")
@@ -376,6 +440,24 @@ def carry_source_clipped_phase_retention(
                 representative = right
         selected.append(representative)
     diagnostics, indices, deduplication = _deduplicate_classes(selected)
+    alternatives = [None] * SOURCE_CLIPPED_CLASS_COUNT
+    for retention in active:
+        for diagnostic in retention.diagnostics:
+            for role_class in diagnostic.class_memberships:
+                primary = selected[role_class]
+                comparisons += 1
+                if diagnostic.topology_key == primary.topology_key:
+                    continue
+                previous = alternatives[role_class]
+                if previous is None:
+                    alternatives[role_class] = diagnostic
+                else:
+                    comparisons += 1
+                    if diagnostic.selection_key > previous.selection_key:
+                        alternatives[role_class] = diagnostic
+    diagnostics, extra_deduplication, diversity = _fill_diverse_capacity(diagnostics, alternatives)
+    deduplication += extra_deduplication
+    comparisons += diversity
     return SourceClippedPhaseRetention(
         diagnostics=diagnostics, class_indices=indices,
         record_scan_count=sum(item.record_scan_count for item in active),

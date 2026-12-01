@@ -618,6 +618,8 @@ prefix/suffix 支撑数筛去不可能属于合格路径的 raw。该筛选只�
 不重复扫描同一集合；各分支仍独立拥有新增集合，不改变必选身份、范围或实际计费。原分量存在
 同 trace 竞争时，物理闭集裁剪先处理当前完整路径两端，再处理其余原约束；无竞争分量保持原 trace
 顺序。该顺序只减少临时 polygon 工作，不省略半平面或改变 epsilon，最终资格仍由完整共同域拥有。
+裁剪确已失败后，有竞争分量的向外保守冲突证书先检查失败 raw 与路径两端，再检查其余原点对；
+索引映射不新增集合或缓存。未得到小证书时仍返回原完整池，无竞争分量保持原顺序。
 
 每份 query 的 P 是全部实际 broad 峰数，T 是完整 registered trace 数，不按局部边界裁小预算输入。
 点对检查、半平面顶点距离计算及 raw 成员检查合计最多 `5P²`，每次操作前预留额度；三区域 quota 检查
@@ -2772,7 +2774,12 @@ outer terminal、获权 intrinsic phase anchor 的独立 evidence-group 数、�
 `_rank`，相同键保留首条。较完整的直接事实不能只因 calibrated model 投影失败而被较弱的成功投影
 替换；unsupported/local binding 与同一 Contact 的双角色不增加独立组。该顺序只决定 Review 诊断，
 不重新排序 canonical candidate、不清除失败或取得资格。完整记录按类顺序去重；
-跨 pass 只携带同模板、同源域的对应类。Rank 0、仅 local、仅 partial 或仅矛盾事实不能取得该保留资格；
+每类同时暂存同一规则下最优的另一种邻接 kind 序列，六类首选不被替换。去重后尚有空余时，
+按原 selection key 填入这些不同拓扑的完整记录，总数仍至多六份；相同 key 保留先出现者。
+拓扑序列仅决定诊断多样性，不证明同类其它 fit 等价或已被排除，完整历史账本保持。
+`class_indices` 仍只引用按类顺序排列的首选前缀；尾部补充记录须属于已表示的类、拓扑不同且不优于该类首选。
+跨 pass 只携带同模板、同源域的对应类及这些补充解释，仍优先保留各类首选。
+Rank 0、仅 local、仅 partial 或仅矛盾事实不能取得该保留资格；
 混合记录中的反证与 projection 失败保持，不恢复任何权限。
 
 真实源边截断只说明该解释与 TIFF 外缘的几何关系，不独立证明首末照片的绝对序号；
@@ -2927,7 +2934,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 154。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 155。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3040,8 +3047,10 @@ direct-role 与 global-lattice 评估。正交 Cross runner 与有条件 Cross �
 为 O(12R)，same-template carry 每类
 最多比较 prior/current 两份。每份解释最多一次 Cross 调用，沿用原 4096-fit 上限；compose/projection
 各最多一次，extreme evaluations 不超过 `130F + 64`，output/budget 各不超过 F，placement 特征为 30 项。
-源截断分类同为 O(MR)，保留与索引为 O(6R)，每条至多两个类成员、carry 至多 `6(M−1)` 次完整比较，
-完整去重至多 `15(2M−1)` 次；原 rank 重算与全部事实检查单独计数。原生十二类 carry 至多
+源截断分类同为 O(MR)，保留的诊断仍至多六份；暂存首选／备选及索引为 O(12R)，每条至多两个类成员，
+逐类比较及补位排名合计至多四倍类成员数，carry 至多 `78(M−1)` 次比较，完整去重至多 `51(2M−1)` 次。
+拓扑序列比较至多访问 R 项；新增临时量进入原 source 上限，不扩大像素、候选、拟合或六份输出容量。
+原 rank 重算与全部事实检查单独计数。原生十二类 carry 至多
 `12(M−1)` 次，完整去重至多 `66(2M−1)` 次；固定重拟合至多十二次，每次
 `_fit_seed` 一次、内部 matching 至多四轮，重建既有 observations/pairs 与完整反证的工作及 O(N+P+R)
 临时量保存独立 receipt。完整解释的 Cross/compose/projection 各至多三十次；分类工作只记录一次，

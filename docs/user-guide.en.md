@@ -63,6 +63,8 @@ Position anchors, common width, and pitch vary together while retaining the comp
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not
 exclude another interpretation. When position or contact relations remain ambiguous, each interpretation keeps its own
 native boundaries and allowed position ranges for review.
+Source-clipped diagnostic proposals also retain distinct contact or separator interpretations within the existing count
+limit, with their protection ranges and output margins assessed separately.
 When position remains ambiguous, the program can also check the complete top and bottom boundary set within each
 photo of a retained interpretation and provide a full crop proposal. The report marks this proposal for manual
 review. Passing its window budget does not resolve placement ambiguity or permit automatic TIFF output.
