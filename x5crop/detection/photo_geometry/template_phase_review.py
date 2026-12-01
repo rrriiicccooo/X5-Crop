@@ -79,6 +79,17 @@ MAX_INDEPENDENT_PHASE_REVIEWS = (
 )
 
 
+def projection_input_review_capacity(completed_review_count: int) -> int:
+    """Return the shared quota after all original Review sources complete."""
+    if (type(completed_review_count) is not int
+            or not 0 <= completed_review_count <= MAX_INDEPENDENT_PHASE_REVIEWS):
+        raise ValueError("completed independent Reviews exceed the existing total bound")
+    return min(
+        MAX_PROJECTION_INPUT_PHASE_REVIEWS,
+        MAX_INDEPENDENT_PHASE_REVIEWS - completed_review_count,
+    )
+
+
 def _review_peak_temporary_bound(
     *,
     cross_call_count: int,
@@ -939,10 +950,7 @@ class IndependentPhaseReviewPortfolio:
             item.diagnostic for item in self.intrinsic_refits if item.diagnostic is not None
         )
         if raw is not None and (
-            raw.maximum_diagnostics != min(
-                MAX_PROJECTION_INPUT_PHASE_REVIEWS,
-                MAX_INDEPENDENT_PHASE_REVIEWS - len(completed_diagnostics),
-            )
+            raw.maximum_diagnostics != projection_input_review_capacity(len(completed_diagnostics))
             or raw.represented_fit_count != len(completed_diagnostics)
         ):
             raise ValueError("projection-input retention changed spare Review capacity")
@@ -1006,9 +1014,7 @@ def build_independent_phase_review(
         for item in refits if item.diagnostic is not None
     )
     completed_reviews = native_reviews + clipped_reviews + refit_reviews
-    spare = MAX_INDEPENDENT_PHASE_REVIEWS - len(completed_reviews)
-    if spare < 0:
-        raise ValueError("independent Review classes exceed their existing total bound")
+    raw_capacity = projection_input_review_capacity(len(completed_reviews))
     raw = (
         None
         if (lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED
@@ -1016,7 +1022,7 @@ def build_independent_phase_review(
         else select_projection_input_phase_retention(
             lane.phase_competition.competition_scopes,
             template=lane.template_spec,
-            maximum_diagnostics=min(MAX_PROJECTION_INPUT_PHASE_REVIEWS, spare),
+            maximum_diagnostics=raw_capacity,
             represented_fits=tuple(item.phase_diagnostic.fit for item in completed_reviews),
         )
     )
@@ -1042,6 +1048,7 @@ __all__ = [
     "IndependentPhaseReviewFailure",
     "IndependentPhaseReviewFailureKind",
     "IndependentPhaseReviewWorkReceipt",
+    "projection_input_review_capacity",
     "build_independent_phase_review",
     "independent_phase_cross_input",
 ]
