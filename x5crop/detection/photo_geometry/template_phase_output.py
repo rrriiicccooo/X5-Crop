@@ -278,6 +278,7 @@ class PhaseMemberOutputWork:
     physical_refutation_check_count: int = 0
     peak_temporary_bytes: int = 0
     local_width_interval_index_work_bound: int = 0
+    raw_group_resolution_work_bound: int = 0
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.__dict__.values()):
@@ -305,6 +306,7 @@ class PhaseMemberOutputWork:
 
 def _member_work_units(work, role_count):
     return (work.role_lookup_count + work.local_binding_count + work.local_width_interval_index_work_bound
+        + work.raw_group_resolution_work_bound
         + work.phase_authority_check_bound * role_count
         + work.cross_evaluated_fit_count + work.output_evaluation_count
         + work.budget_evaluation_count + work.cross_local_fit_count
@@ -551,6 +553,27 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     outputs = budgets = ()
     native_before = (0, 0) if direct_role_input_preparation is None else (
         direct_role_input_preparation.lookup_count, direct_role_input_preparation.preparation_count)
+    group_before = (0 if direct_role_input_preparation is None else
+                    direct_role_input_preparation.group_resolution_work_bound)
+    local_group_work = 0
+    projection_calls = adjacency_calls = None
+
+    def group_work():
+        if direct_role_input_preparation is not None:
+            return direct_role_input_preparation.group_resolution_work_bound-group_before
+        return (local_group_work
+            + (0 if projection_calls is None else projection_calls.raw_group_resolution_work_bound)
+            + (0 if adjacency_calls is None else adjacency_calls.raw_group_resolution_work_bound))
+
+    def current_work_units():
+        return _member_work_units(work,len(fit.role_bindings)) + group_work()
+
+    def pending_group_work(template=None):
+        if direct_role_input_preparation is not None:
+            return direct_role_input_preparation.pending_group_work_bound(phase_input.template if template is None else template)
+        from .sequence_raw_groups import phase_raw_group_resolution_work_bound
+        return (phase_raw_group_resolution_work_bound(len(phase_input.observations)+3*len(phase_input.separator_bands))
+                if phase_input.separator_bands or any(item.raw_evidence_group_id is not None for item in phase_input.observations) else 0)
 
     def result():
         own_admission = admission or assess_phase_member_admission(member.input_fit, fit,
@@ -569,7 +592,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         chain_bytes = (0 if width is None or width.connected_native_evidence is None
                        else width.connected_native_evidence.retained_byte_bound)
         measured_work = replace(work, physical_refutation_check_count=refutation_checks,
+            raw_group_resolution_work_bound=group_work(),
             peak_temporary_bytes=max(work.peak_temporary_bytes,
+            0 if projection_calls is None else projection_calls.raw_group_peak_temporary_bytes,
+            0 if adjacency_calls is None else adjacency_calls.raw_group_peak_temporary_bytes,
             4096 + work.role_lookup_count * 32 + work.cross_evaluated_fit_count * 1024
             + work.output_evaluation_count * 4096)
             + admission_proof_bytes_bound(len(fit.role_bindings)) + 256 + len(fit.role_bindings) * 32
@@ -619,7 +645,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         from .local_width_intervals import local_width_interval_stage_work_bound
         refine_bound += local_width_interval_stage_work_bound(
             len(phase_input.observations) + 2 * len(phase_input.separator_bands), len(fit.role_bindings))
-    if _member_work_units(work, len(fit.role_bindings)) + refine_bound > available_work_units:
+    if current_work_units() + refine_bound + pending_group_work(fit.template) > available_work_units:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = "complete phase native refinement work bound exceeded"
         return result()
@@ -629,10 +655,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         intrinsic_coordinate_authority_ids=frozenset(intrinsic),
         direct_role_input_preparation=direct_role_input_preparation)
     local = refined.fit
+    local_group_work = refined.raw_group_resolution_work_bound
     work = replace(work, role_lookup_count=refined.role_lookup_count,
         local_binding_count=refined.binding_count,
         local_width_interval_index_work_bound=refined.width_interval_index_work_bound,
-        peak_temporary_bytes=max(work.peak_temporary_bytes, refined.width_interval_peak_temporary_bytes))
+        peak_temporary_bytes=max(work.peak_temporary_bytes, refined.width_interval_peak_temporary_bytes,
+                                 refined.raw_group_peak_temporary_bytes))
     registered_fact_bound = (len(phase_input.observations) + len(phase_input.separator_bands)
         + sum(len(item.transitions) for item in phase_input.sequence_measurement_sets) + len(fit.role_bindings))
     projection_calls = CandidateProjectionWork()
@@ -640,7 +668,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         projected, late = _project_late_local_candidate(local, phase_input, allow_direct_rank=True,
             direct_role_input_preparation=direct_role_input_preparation, projection_work=projection_calls,
             available_projection_work_units=max(0, available_work_units
-                - _member_work_units(work, len(fit.role_bindings))
+                - current_work_units()
                 - _pre_cross_work_reserve(local, phase_input)))
     except CandidateProjectionWorkBoundError as error:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
@@ -656,7 +684,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         detail = None if late is None else late.reason
         return result()
     fit = projected
-    if _member_work_units(work, len(fit.role_bindings)) + _pre_cross_work_reserve(fit, phase_input) > available_work_units:
+    if current_work_units() + _pre_cross_work_reserve(fit, phase_input) > available_work_units:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = "complete phase prerequisite work bound exceeded"
         return result()
@@ -672,21 +700,22 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     relation_checks = analysis.evaluated_adjacency_count
     if _physical_relation_identities(analysis.relations) - _physical_relation_identities(fit.adjacency_relations):
         refit_bound = candidate_projection_work_bound(fit, len(phase_input.observations), len(phase_input.separator_bands))
+        refit_group_bound = pending_group_work()
         # The refit adds one authority/fact pass, one adjacency scan, one
         # coverage lookup/preparation pass and three raw-input preparations.
         remaining_base = _pre_cross_work_reserve(fit, phase_input) - 4 * registered_fact_bound - 4 * len(fit.role_bindings)
         refit_followup = registered_fact_bound + len(fit.role_bindings) + 3 * (fit.template.count - 1) + 9
-        if (_member_work_units(work, len(fit.role_bindings)) + remaining_base
-                + refit_followup + refit_bound > available_work_units):
+        if (current_work_units() + remaining_base
+                + refit_followup + refit_bound + refit_group_bound > available_work_units):
             gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
             detail = "complete phase adjacency propagation work bound exceeded"
             work = replace(work, adjacency_relation_check_count=relation_checks)
             return result()
-        calls = CandidateProjectionWork()
+        calls = adjacency_calls = CandidateProjectionWork()
         propagated, projection = _project_late_local_candidate(fit, phase_input, allow_direct_rank=True,
             direct_role_input_preparation=direct_role_input_preparation,
             adjacency_relations=analysis.relations, projection_work=calls,
-            available_projection_work_units=refit_bound)
+            available_projection_work_units=refit_bound+refit_group_bound)
         if projection is None:
             raise ValueError("new registered adjacency fact did not enter fixed-member projection")
         propagation = PhaseMemberAdjacencyPropagation(fit, analysis, projection, propagated)
@@ -713,7 +742,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         scale_authority=scales)
     source, width = calibrate_source_frame_width(source, phase, phase_input.observations, phase_input.separator_bands,
         maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
-        maximum_work_units=max(0, available_work_units - _member_work_units(work, len(fit.role_bindings))))
+        maximum_work_units=max(0, available_work_units - current_work_units()))
     chain = width.connected_native_evidence
     chain_bytes = 0 if chain is None else chain.retained_byte_bound
     if chain is not None:
@@ -773,7 +802,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if direct_role_input_preparation is not None:
         pending_work += (direct_role_input_preparation.lookup_count - native_before[0]
             + direct_role_input_preparation.preparation_count - native_before[1])
-    if _member_work_units(work, len(fit.role_bindings)) + pending_work + 2 * len(fit.role_bindings) > available_work_units:
+    if current_work_units() + pending_work + 2 * len(fit.role_bindings) > available_work_units:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = "native/Grid input scan work bound exceeded"
         return result()
@@ -781,7 +810,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     ordinals = native_grid_relation_ordinals(fit)
     if ordinals:
         projection_bound = native_grid_work_bound(len(fit.role_bindings))
-        if (_member_work_units(work, len(fit.role_bindings)) + pending_work
+        if (current_work_units() + pending_work
                 + projection_bound + len(ordinals) * 3 > available_work_units):
             gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
             detail = "native/Grid association projection work bound exceeded"
@@ -810,7 +839,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             photo_support_maximum_temporary_bytes=(None if maximum_photo_support_temporary_bytes is None
                 else max(0, maximum_photo_support_temporary_bytes-chain_bytes)),
             photo_support_maximum_work_units=max(0,available_work_units
-                -_member_work_units(work,len(fit.role_bindings))-3*MAX_CROSS_PAIRS))
+                -current_work_units()-3*MAX_CROSS_PAIRS))
     except ValueError as error:
         gaps.append(PhaseMemberOutputGap.CROSS_CONTEXT_UNAVAILABLE)
         detail = str(error)
@@ -1110,6 +1139,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
             or sum(proof.work.coarse_geometry_preparation_count for proof in proofs) != preparation.preparation_count
             or sum(proof.work.direct_role_input_lookup_count for proof in proofs) != direct_preparation.lookup_count
             or sum(proof.work.direct_role_input_preparation_count for proof in proofs) != direct_preparation.preparation_count
+            or sum(proof.work.raw_group_resolution_work_bound for proof in proofs) != direct_preparation.group_resolution_work_bound
             or preparation.retained_bytes + direct_preparation.retained_bytes > preparation_reserve):
         raise ValueError("complete phase output lost shared raw geometry work")
     scales = lane.lane.scan_canvas.axis_scales

@@ -103,6 +103,7 @@ class BoundaryEdgeObservation:
     physical_line_region: PhysicalLineRegion | None = None
     position_protection_interval_px: FiniteInterval | None = None
     sequence_connection_constraint: SequenceConnectionConstraint | None = None
+    raw_evidence_group_id: ObservationId | None = None
 
     @property
     def effective_full_position_interval_px(self):
@@ -116,6 +117,8 @@ class BoundaryEdgeObservation:
                               max(protection.maximum,dense.maximum,physical.maximum))
 
     def __post_init__(self) -> None:
+        if self.raw_evidence_group_id is not None and not isinstance(self.raw_evidence_group_id, ObservationId):
+            raise TypeError("native raw correlation requires its typed source group")
         protection, constraint = self.position_protection_interval_px, self.sequence_connection_constraint
         if protection is not None and (not isinstance(protection,FiniteInterval)
                 or protection.minimum < self.full_position_interval_px.minimum-1.e-9

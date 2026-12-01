@@ -25,6 +25,8 @@ from .local_width_intervals import (
     local_width_interval_index_peak_bytes,
     local_width_interval_stage_base_bytes,
 )
+from .sequence_raw_groups import (resolve_phase_raw_evidence_groups, phase_raw_group_resolution_temporary_bytes,
+                                  phase_raw_group_resolution_work_bound)
 from .separator_material import normal_separator_material_bands
 from .template_contact import ContactEdgeObservation
 from .template_overlap import OverlapEdgePairObservation
@@ -56,24 +58,57 @@ def _facts(
     separator_support_ids: dict[ObservationId, ObservationId] | None = None,
     registered_trace_positions_px: tuple[float, ...] = (),
     relational_coordinate_candidate_masks: Mapping[ObservationId, int] | None = None,
+    evidence_group_work: list[int] | None = None,
+    evidence_group_peak: list[int] | None = None,
+    separator_support_resolution: SeparatorSupportResolution | None = None,
 ) -> tuple[_candidate_model._AnchorFact, ...]:
     from .template_direct_role_authority import intrinsic_coordinate_bases_for_observation
 
     separator_support_ids = separator_support_ids or {}
-    result: list[_candidate_model._AnchorFact] = []
     for observation in observations:
         if not isinstance(observation, BoundaryEdgeObservation):
             raise TypeError("phase input requires typed boundary observations")
+    grouped_support_ids = separator_support_ids
+    group_members = {}
+    if (any(observation.raw_evidence_group_id is not None for observation in observations)
+            or separator_support_resolution is not None and any(
+                len(component.band_observation_ids)>1 for component in separator_support_resolution.components)):
+        from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
+        alias_count = (0 if separator_support_resolution is None else sum(
+            len(component.band_observation_ids) for component in separator_support_resolution.components))
+        group_size = len(observations)+alias_count
+        group_peak = (_candidate_model.phase_fact_metadata_byte_bound(len(observations))
+                      + phase_raw_group_resolution_temporary_bytes(group_size))
+        if group_peak > MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES:
+            raise MemoryError("native source groups exceed the original phase metadata allowance")
+        if evidence_group_work is not None:
+            evidence_group_work.append(phase_raw_group_resolution_work_bound(group_size))
+        if evidence_group_peak is not None:
+            evidence_group_peak.append(group_peak)
+        aliases = ({} if separator_support_resolution is None else {
+            identity:component.component_id for component in separator_support_resolution.components
+            for identity in component.band_observation_ids})
+        grouped_support_ids, group_work = resolve_phase_raw_evidence_groups(tuple(observations),separator_support_ids,
+            separator_group_aliases=aliases,group_members=group_members)
+        if group_work != phase_raw_group_resolution_work_bound(group_size):
+            raise ValueError("phase group aliases changed their reserved complete work")
+    result: list[_candidate_model._AnchorFact] = []
+    for observation in observations:
         region_count = (independent_spatial_support_count(
             registered_trace_positions_px, observation.trace_coordinates_px)
             if observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE else 0)
         result.append(
             _candidate_model._AnchorFact(
                 observation_id=observation.observation_id,
-                evidence_group_id=separator_support_ids.get(
+                evidence_group_id=grouped_support_ids.get(
                     observation.observation_id,
                     observation.observation_id,
                 ),
+                binding_group_id=(separator_support_ids.get(observation.observation_id,observation.observation_id)
+                    if separator_support_ids.get(observation.observation_id,observation.observation_id)
+                    != grouped_support_ids.get(observation.observation_id,observation.observation_id) else None),
+                correlated_binding_group_ids=(group_members[grouped_support_ids[observation.observation_id]]
+                    if group_members and len(group_members[grouped_support_ids[observation.observation_id]])>1 else ()),
                 interval_px=observation.fit_position_interval_px,
                 full_interval_px=observation.effective_full_position_interval_px,
                 direct=(
@@ -715,13 +750,17 @@ def prepare_projection_facts(
     *,
     maximum_material_gap_px: float,
     registered_trace_positions_px: tuple[float, ...],
+    evidence_group_work: list[int] | None = None,
+    evidence_group_peak: list[int] | None = None,
 ):
     """Compile immutable native inputs, without a selected mapping or W."""
     support = prepare_phase_separator_support(observations, separator_bands,
         maximum_material_gap_px=maximum_material_gap_px)
     facts = _facts(support.observations,
         separator_support_ids=support.resolution.edge_component_ids,
-        registered_trace_positions_px=registered_trace_positions_px)
+        separator_support_resolution=support.resolution,
+        registered_trace_positions_px=registered_trace_positions_px,
+        evidence_group_work=evidence_group_work,evidence_group_peak=evidence_group_peak)
     pairs = _separator_pair_facts(support.bands,
         tuple(item for item in facts if item.direct),
         maximum_material_gap_px=maximum_material_gap_px)
@@ -755,17 +794,22 @@ def _refine_local_role_bindings(
     """
 
     registered_observations = tuple(observations)
+    raw_group_work, raw_group_peak = [], []
     if direct_role_input_preparation is None:
         separator_support = prepare_phase_separator_support(
             registered_observations, separator_bands,
             maximum_material_gap_px=fit.template.gap_prior_px.maximum)
         facts = _facts(separator_support.observations,
-            separator_support_ids=separator_support.resolution.edge_component_ids)
+            separator_support_ids=separator_support.resolution.edge_component_ids,
+            separator_support_resolution=separator_support.resolution,
+            evidence_group_work=raw_group_work,evidence_group_peak=raw_group_peak)
     else:
         # Local completion does not consume source_spanning_direct_line;
         # projection retains its trace-aware fact for its own seed checks.
+        group_before = direct_role_input_preparation.group_resolution_work_bound
         facts, _pairs, separator_support = direct_role_input_preparation.local_facts_for(
             fit, registered_observations, separator_bands)
+        raw_group_work.append(direct_role_input_preparation.group_resolution_work_bound-group_before)
     eligible_bands = separator_support.bands
     observations = separator_support.observations
     support_resolution = separator_support.resolution
@@ -859,6 +903,8 @@ def _refine_local_role_bindings(
             use=SequenceBindingUse.LOCAL_REFINEMENT,
             observation_id=fact.observation_id,
             evidence_group_id=fact.evidence_group_id,
+            binding_group_id=fact.binding_group_id,
+            correlated_binding_group_ids=fact.correlated_binding_group_ids,
             canonical_position_px=fact.coordinate_px,
             fit_position_interval_px=fact.interval_px,
             full_position_interval_px=fact.full_interval_px,
@@ -899,7 +945,7 @@ def _refine_local_role_bindings(
         other = bindings[other_index]
         if other is None:
             return True
-        if other.evidence_group_id == fact.evidence_group_id:
+        if other.binding_support_id == fact.binding_support_id:
             return False
         if role_index % 2 == 0:
             return width_compatible(
@@ -954,7 +1000,7 @@ def _refine_local_role_bindings(
             or right is None
             or left.line_evidence is None
             or right.line_evidence is None
-            or left.evidence_group_id != right.evidence_group_id
+            or left.binding_support_id != right.binding_support_id
         ):
             continue
         left_roles = (
@@ -1028,7 +1074,7 @@ def _refine_local_role_bindings(
             return None
         assert position is not None
         selected = candidates[position]
-        if selected.evidence_group_id == other.evidence_group_id:
+        if selected.binding_support_id == other.binding_support_id:
             return None
         return selected
 
@@ -1051,7 +1097,7 @@ def _refine_local_role_bindings(
                 continue
             assert position is not None
             candidate = ends[position]
-            if candidate.evidence_group_id == start.evidence_group_id:
+            if candidate.binding_support_id == start.binding_support_id:
                 continue
             if selected is not None:
                 return None
@@ -1137,6 +1183,7 @@ def _refine_local_role_bindings(
             0,
             width_interval_work,
             width_interval_peak,
+            sum(raw_group_work),max(raw_group_peak,default=0),
         )
     added_ids = {item.observation_id for item in added}
     role_intervals = list(fit.model_role_intervals_px)
@@ -1180,4 +1227,5 @@ def _refine_local_role_bindings(
         len(added),
         width_interval_work,
         width_interval_peak,
+        sum(raw_group_work),max(raw_group_peak,default=0),
     )

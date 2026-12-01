@@ -427,7 +427,7 @@ class OptionalRoleCoordinateEligibilityContractTest(unittest.TestCase):
 
     def test_metadata_bound_is_admitted_before_fit_and_receipt_retains_cost(self):
         self.assertEqual(phase_fact_metadata_byte_bound(0), 1024)
-        self.assertEqual(phase_fact_metadata_byte_bound(3), 1792)
+        self.assertEqual(phase_fact_metadata_byte_bound(3), 1888)
         for invalid in (-1, True, 1.0):
             with self.subTest(invalid=invalid):
                 with self.assertRaises(ValueError):

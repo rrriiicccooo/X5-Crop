@@ -40,7 +40,7 @@ def validate_sequence_connections(record, *, read_proof):
                     if value['sequence_connection_constraint'] != constraints.get(value['observation_id']):
                         raise ValueError(f'Sequence geometry lost its independent native connection: {path} / {value["observation_id"]}')
                 for key,child in value.items():
-                    if key != 'sequence_connections':
+                    if key not in {'sequence_connections', 'sequence_polarity_views'}:
                         visit(child,path+'.'+key)
             elif isinstance(value,list):
                 for index,child in enumerate(value):
@@ -74,6 +74,12 @@ def validate_development_sequence_connections(lane, production, measurements, *,
     pixels = exterior.work.pixel_query_count+sum(m.coverage.pixel_query_count for m in measurements)
     visits = sum(m.coverage.peak_source_value_visit_bound for m in measurements)
     persistent = sequence_connection_persistent_input_bound(measurements,len(original),exterior.query.work_box.height)
+    from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
+    polarity = (None if production['sequence_polarity_work'] is None else
+                read_proof(production['sequence_polarity_work'],SequencePolarityWork))
+    if polarity is not None:
+        visits += polarity.value_visit_bound
+        persistent += polarity.retained_bytes
     budget = evidence.budget
     if (budget.maximum_value_visits != max(0,bounds.max_pixel_queries-pixels-visits)
             or budget.maximum_temporary_bytes != bounds.max_peak_temporary_bytes

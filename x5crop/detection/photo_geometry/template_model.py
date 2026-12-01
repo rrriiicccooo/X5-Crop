@@ -1178,17 +1178,29 @@ class SequenceRoleBinding:
     fit_position_interval_px: FiniteInterval
     full_position_interval_px: FiniteInterval
     line_evidence: SequenceRoleLineEvidence | None
+    binding_group_id: ObservationId | None = None
+    correlated_binding_group_ids: tuple[ObservationId, ...] = ()
+
+    @property
+    def binding_support_id(self) -> ObservationId:
+        return self.evidence_group_id if self.binding_group_id is None else self.binding_group_id
 
     def __post_init__(self) -> None:
         if (
             not isinstance(self.use, SequenceBindingUse)
             or not isinstance(self.observation_id, ObservationId)
             or not isinstance(self.evidence_group_id, ObservationId)
+            or self.binding_group_id is not None and not isinstance(self.binding_group_id, ObservationId)
             or not math.isfinite(self.canonical_position_px)
             or not isinstance(self.fit_position_interval_px, FiniteInterval)
             or not isinstance(self.full_position_interval_px, FiniteInterval)
         ):
             raise ValueError("sequence role binding is invalid")
+        members = self.correlated_binding_group_ids
+        if (not isinstance(members,tuple) or any(not isinstance(identity,ObservationId) for identity in members)
+                or tuple(sorted(set(members),key=str)) != members
+                or members and self.binding_support_id not in members):
+            raise ValueError("sequence role binding lost its complete correlated physical groups")
         if not self.fit_position_interval_px.contains(
             self.canonical_position_px,
             epsilon=1.0e-9,
@@ -1545,8 +1557,9 @@ class SequenceFit:
             right = self.role_bindings[expected[1]]
             assert left is not None and right is not None
             if (
-                left.evidence_group_id != contact.physical_edge_id
-                or right.evidence_group_id != contact.physical_edge_id
+                left.evidence_group_id != right.evidence_group_id
+                or left.binding_support_id != contact.physical_edge_id
+                or right.binding_support_id != contact.physical_edge_id
                 or left.fit_position_interval_px != right.fit_position_interval_px
                 or left.full_position_interval_px != right.full_position_interval_px
                 or abs(
@@ -1616,8 +1629,8 @@ class SequenceFit:
                 != expected_end_id
                 or start_binding.observation_id
                 != expected_start_id
-                or end_binding.evidence_group_id
-                == start_binding.evidence_group_id
+                or end_binding.binding_support_id
+                == start_binding.binding_support_id
                 and isinstance(relation, OverlapRelation)
                 or not relation.signed_gap_interval_px.contains(
                     signed_gap,
@@ -1682,6 +1695,7 @@ class TemplateSearchReceipt:
     lattice_fit_reuse_count: int = 0
     lattice_fit_cache_peak_entry_count: int = 0
     local_width_interval_index_work_bound: int = 0
+    raw_group_resolution_work_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (
@@ -1718,11 +1732,14 @@ class TemplateSearchReceipt:
             self.lattice_fit_reuse_count,
             self.lattice_fit_cache_peak_entry_count,
             self.local_width_interval_index_work_bound,
+            self.raw_group_resolution_work_bound,
         )
         if any(not isinstance(value, int) or value < 0 for value in values):
             raise ValueError("template work receipt values must be non-negative integers")
         if type(self.local_width_interval_index_work_bound) is not int:
             raise ValueError("local width interval work must be an integer")
+        if type(self.raw_group_resolution_work_bound) is not int:
+            raise ValueError("native raw group work must be an integer")
         if self.local_width_interval_index_work_bound and not self.local_refinement_lookup_count:
             raise ValueError("local width interval work requires a completed local input scan")
         if self.role_count == 0 and self.role_binding_count:
@@ -1819,6 +1836,9 @@ class TemplateSearchReceipt:
             raise ValueError("template work dimensions are inconsistent")
         if self.observation_count != h or self.role_count != r:
             raise ValueError("receipt dimensions do not match the requested bound")
+        from .sequence_raw_groups import phase_raw_group_resolution_work_bound
+        if self.raw_group_resolution_work_bound > 8*max(1,self.fit_pass_count)*phase_raw_group_resolution_work_bound(h):
+            raise ValueError("native raw group work exceeds its original fit-pass structure")
         from .local_width_intervals import local_width_interval_stage_work_bound
         if self.local_width_interval_index_work_bound > (
                 self.fit_pass_count * local_width_interval_stage_work_bound(h, r)):

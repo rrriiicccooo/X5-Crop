@@ -30,6 +30,32 @@ from x5crop.detection.photo_geometry.template_phase_model import (
 
 
 class TemplateContactContractTest(unittest.TestCase):
+    def test_contact_identity_is_distinct_from_its_correlated_raw_group(self) -> None:
+        shared = replace(phase_edge('shared',110.0),
+                         raw_evidence_group_id=ObservationId('correlated-source-group'),
+                         qualified_anchor_roles=(BoundaryRole.START,))
+        observations = (phase_edge('outer:start',10.0),shared,phase_edge('outer:end',210.0))
+        measured = phase_sequence_measurement('correlated-contact',FiniteInterval(0.0,220.0))
+        contacts = observe_contact_edges(observations,(),(measured,))
+        result = fit_template_phase(observations,phase_template(2),contact_edge_observations=contacts,
+                                    holder_span_px=FiniteInterval(0.0,220.0))
+        self.assertEqual(result.status,PhaseFitStatus.RESOLVED)
+        fit = result.best
+        contact = next(item for item in fit.adjacency_relations if isinstance(item,ContactRelation))
+        self.assertEqual(contact.physical_edge_id,shared.observation_id)
+        self.assertEqual(fit.role_bindings[1].observation_id,shared.observation_id)
+        self.assertEqual(fit.role_bindings[2].observation_id,shared.observation_id)
+        self.assertEqual(fit.role_bindings[1].evidence_group_id,shared.raw_evidence_group_id)
+        self.assertEqual(fit.role_bindings[2].evidence_group_id,shared.raw_evidence_group_id)
+        self.assertEqual(fit.role_bindings[1].binding_support_id,shared.observation_id)
+        authority = assess_direct_role_binding_authority(fit,observations,(),(measured,))
+        shared_end = next(fact for fact in authority.facts if fact.role_index == 1)
+        self.assertEqual(shared_end.bases,(DirectRoleAuthorityBasis.SHARED_CONTACT_EDGE,))
+        bindings = list(fit.role_bindings)
+        bindings[2] = replace(bindings[2],evidence_group_id=ObservationId('different-source-group'))
+        with self.assertRaisesRegex(ValueError,'contact bindings lost their shared edge'):
+            replace(fit,role_bindings=tuple(bindings))
+
     def test_proven_contact_keeps_coordinates_without_borrowing_native_role_authority(self) -> None:
         measurement = phase_sequence_measurement(
             "one-sided-contact-hint", FiniteInterval(0.0, 220.0),

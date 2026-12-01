@@ -9,7 +9,7 @@ projection and every original authority fact stay attached to the diagnostic.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 
 from ...domain import FiniteInterval, ObservationId
@@ -33,6 +33,9 @@ from .template_phase_observations import (
 from .template_phase_projection import _projected_role_counterevidence_conflicts
 from .template_phase_model import NativeEndpointPhaseDiagnostic, TemplatePhaseInput
 from . import template_phase_fitting as _phase_fitting
+from .sequence_raw_groups import phase_raw_group_resolution_temporary_bytes
+from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
+from .template_phase_candidate_model import phase_fact_metadata_byte_bound
 
 
 _INTRINSIC_BASES = frozenset(
@@ -91,6 +94,7 @@ class IntrinsicPhaseRefitWorkReceipt:
     fit_iteration_bound: int
     counterevidence_check_count: int
     peak_temporary_bytes: int
+    raw_group_resolution_work_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (
@@ -104,6 +108,7 @@ class IntrinsicPhaseRefitWorkReceipt:
             self.fit_iteration_bound,
             self.counterevidence_check_count,
             self.peak_temporary_bytes,
+            self.raw_group_resolution_work_bound,
         )
         if any(type(value) is not int or value < 0 for value in values):
             raise ValueError("intrinsic phase refit work is invalid")
@@ -394,6 +399,20 @@ def build_intrinsic_phase_refit(
     phase_input: TemplatePhaseInput,
     original: NativeEndpointPhaseDiagnostic,
 ) -> IntrinsicPhaseRefitResult:
+    group_work: list[int] = []
+    group_peak: list[int] = []
+    result = _build_intrinsic_phase_refit(phase_input, original, group_work, group_peak)
+    return replace(result, work=replace(result.work,
+        raw_group_resolution_work_bound=sum(group_work),
+        peak_temporary_bytes=max((result.work.peak_temporary_bytes, *group_peak))))
+
+
+def _build_intrinsic_phase_refit(
+    phase_input: TemplatePhaseInput,
+    original: NativeEndpointPhaseDiagnostic,
+    group_work: list[int],
+    group_peak: list[int],
+) -> IntrinsicPhaseRefitResult:
     """Replay one retained diagnostic using the fixed intrinsic recipe."""
 
     if not isinstance(phase_input, TemplatePhaseInput):
@@ -503,6 +522,19 @@ def build_intrinsic_phase_refit(
         eligible_bands = separator_support.bands
         support_resolution = separator_support.resolution
         qualified_observations = separator_support.observations
+        if (any(edge.raw_evidence_group_id is not None for edge in qualified_observations)
+                or any(len(component.band_observation_ids)>1 for component in support_resolution.components)):
+            # Reserve the live refit containers together with the complete
+            # group construction, before allocating its union/find maps.
+            peak = (_temporary_byte_bound(len(phase_input.observations),
+                        len(qualified_observations), len(eligible_bands),
+                        role_count, len(validation_facts))
+                    + phase_fact_metadata_byte_bound(len(qualified_observations))
+                    + phase_raw_group_resolution_temporary_bytes(len(qualified_observations)+sum(
+                        len(component.band_observation_ids) for component in support_resolution.components)))
+            if peak > MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES:
+                raise ValueError("intrinsic raw groups exceed the original phase allowance")
+            group_peak.append(peak)
         registered_trace_positions = (
             phase_input.sequence_measurement_sets[0].query.trace_positions_px
             if phase_input.sequence_measurement_sets
@@ -511,7 +543,9 @@ def build_intrinsic_phase_refit(
         facts = _facts(
             qualified_observations,
             separator_support_ids=support_resolution.edge_component_ids,
+            separator_support_resolution=support_resolution,
             registered_trace_positions_px=registered_trace_positions,
+            evidence_group_work=group_work,
         )
         direct = tuple(item for item in facts if item.direct)
         direct_by_id = {item.observation_id: item for item in direct}

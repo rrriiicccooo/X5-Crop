@@ -78,6 +78,7 @@ def build_sequence_edge_observations(
     boundary_axis_scale_px_per_mm: PositiveInterval,
     measurement_basis: BoundaryEdgeMeasurementBasis,
     queried_trace_coordinates_px: tuple[int | float, ...],
+    _fit_attempt_callback=None,
 ) -> tuple[BoundaryEdgeObservation, ...]:
     """Fit role-free sequence runs without measuring separator material."""
 
@@ -103,6 +104,7 @@ def build_sequence_edge_observations(
             boundary_axis_scale_px_per_mm=(
                 boundary_axis_scale_px_per_mm.maximum
             ),
+            _fit_attempt_callback=_fit_attempt_callback,
         )
         if line is None:
             continue

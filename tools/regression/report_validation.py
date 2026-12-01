@@ -2297,6 +2297,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     )
     from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
+    from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
     from x5crop.detection.photo_geometry.template_photo_support import PhotoDomainSupport
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
@@ -2314,7 +2315,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      RegisteredCrossEvidence, SourceLaneEvidence, BasicAxisProfile,
                      CoarseNativeAssociationWork, CoarseNativeLineAssociation,
                      NativeTraceContinuityEvidence, NativeTraceContinuityWork,
-                     SequenceConnectionEvidence, SequenceConnectionWork, PhotoDomainSupport,
+                     SequenceConnectionEvidence, SequenceConnectionWork, SequencePolarityProof, SequencePolarityWork, PhotoDomainSupport,
                      PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
                      TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact):
         raise ValueError("unsupported common-output proof root")
@@ -4040,9 +4041,10 @@ def _validate_connected_source_width_provenance(lane, production_lane, query_rec
     # W, ordinal assignment, final member facts or inferred role enters it.
     ledger = preparation.ledger_for(SimpleNamespace(template=phase_input.template), edges, bands, measurements, outer)
     intrinsic = intrinsic_direct_role_authority_bases(edges, measurements)
-    _, _, native = prepare_projection_facts(edges, bands,
+    native_facts, _, native = prepare_projection_facts(edges, bands,
         maximum_material_gap_px=phase_input.template.gap_prior_px.maximum,
         registered_trace_positions_px=measurements[0].query.trace_positions_px)
+    native_groups = {item.observation_id:item.evidence_group_id for item in native_facts}
     facts = {item.role_index: item for item in proof.role_facts}
     contact_roles = {index for relation in proof.adjacency_relations if isinstance(relation, ContactRelation)
                      for index in (2*relation.relation_ordinal-1, 2*relation.relation_ordinal)}
@@ -4055,7 +4057,7 @@ def _validate_connected_source_width_provenance(lane, production_lane, query_rec
         if (edge is None or anchor is not None and anchor != fact.observation_id
                 or supporting is not None and supporting != fact.observation_id
                 or fact.has_topology_independent_coordinate_authority
-                and fact.evidence_group_id != native.resolution.edge_component_ids.get(edge.observation_id, edge.observation_id)
+                and fact.evidence_group_id != native_groups[edge.observation_id]
                 or fact.independent_support_region_count != ledger.support_region_counts[edge.observation_id]
                 or fact.trace_coordinates_px != edge.trace_coordinates_px):
             raise ValueError("connected source W changed its original role mapping or native support")
@@ -4227,6 +4229,7 @@ def _validate_phase_competition(value: object) -> None:
         "local_refinement_lookup_count",
         "local_refinement_binding_count",
         "local_width_interval_index_work_bound",
+        "raw_group_resolution_work_bound",
         "phase_hypothesis_count",
         "phase_offset_lookup_count",
         "direct_observation_count",
@@ -4482,6 +4485,10 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                          _read_common_proof(work['sequence_connection_work'],SequenceConnectionWork))
         sequence_pixels = 0 if sequence_work is None else sequence_work.pixel_query_count
         sequence_visits = 0 if sequence_work is None else sequence_work.value_visit_bound
+        from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
+        polarity_work = (None if work['sequence_polarity_work'] is None else
+                         _read_common_proof(work['sequence_polarity_work'],SequencePolarityWork))
+        polarity_visits = 0 if polarity_work is None else polarity_work.value_visit_bound
         chain_retained = work["source_width_chain_retained_bytes"]
         chain_visits = work["source_width_chain_value_visit_bound"]
         receipts = [item["coverage"] for item in members]
@@ -4493,7 +4500,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["completed_query_count"] != sum(item["complete"] for item in receipts) + 1
             or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + dense.pixel_query_count + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
-                dense,sequence_work,association_work,continuity_work,chain_retained)
+                dense,sequence_work,association_work,continuity_work,chain_retained,polarity_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
@@ -4503,7 +4510,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or sum(max(1, int(math.ceil(i.width))+1) for q in queries for i in q.search_intervals_px)
                 + dense.coordinate_sample_count > bounds.max_coordinate_samples
             or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"] for item in receipts)
-                + association_visits + continuity_visits + sequence_visits + chain_visits > bounds.max_pixel_queries
+                + association_visits + continuity_visits + sequence_visits + chain_visits + polarity_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -4515,11 +4522,14 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         validate_peak_source_measurements(decoded_measurements, source_id=source_id, source_extent=extent)
         if "work" in lane and lane["work"]["peak_source_value_visit_bound"] != (
                 sum(item["peak_source_value_visit_bound"] for item in receipts)
-                + association_visits + continuity_visits + sequence_visits + chain_visits):
+                + association_visits + continuity_visits + sequence_visits + chain_visits + polarity_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
             production = next(item for item in record["photo_geometry"]["lanes"] if item["lane_id"] == lane_id)
+            from .sequence_polarity_validation import validate_development_sequence_polarity
+            validate_development_sequence_polarity(lane,production,tuple(decoded_measurements),bounds=bounds,
+                exterior=exterior[lane_id],read_proof=_read_common_proof)
             from .sequence_connection_validation import validate_development_sequence_connections
             validate_development_sequence_connections(lane,production,tuple(decoded_measurements),bounds=bounds,
                 exterior=exterior[lane_id],read_proof=_read_common_proof)
@@ -4980,6 +4990,8 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     validate_native_continuity(record, read_proof=_read_common_proof)
     from .sequence_connection_validation import validate_sequence_connections
     validate_sequence_connections(record,read_proof=_read_common_proof)
+    from .sequence_polarity_validation import validate_sequence_polarity
+    validate_sequence_polarity(record,read_proof=_read_common_proof)
     from .photo_domain_support_validation import validate_photo_domain_support
     validate_photo_domain_support(record,read_proof=_read_common_proof,source_extent=source_extent)
     _validate_geometry(record, source_extent)

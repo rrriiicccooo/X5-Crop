@@ -136,12 +136,14 @@ def close_separator_phase_hypothesis(
         or not projection.eligible
         or not any(
             fact.state == EvidenceState.SUPPORTED
-            and fact.evidence_group_id not in calibration.direct_separator_ids
             and fit.role_bindings[fact.role_index] is not None
             and fit.role_bindings[fact.role_index].observation_id
             == fact.observation_id
             and fit.role_bindings[fact.role_index].use
             == SequenceBindingUse.PHASE_ANCHOR
+            and not set(calibration.direct_separator_ids).intersection(
+                fit.role_bindings[fact.role_index].correlated_binding_group_ids
+                or (fit.role_bindings[fact.role_index].binding_support_id,))
             for fact in projection.input_direct_role_authority.facts
         )
     ):
@@ -231,54 +233,42 @@ def _independent_separator_centers(
 ) -> tuple[tuple[ObservationId, FiniteInterval], ...]:
     """Collapse measurements of one material structure to one support fact.
 
-    Bands that share either raw edge belong to the same physical structure.
-    They may improve one location only when all measured center intervals
-    intersect.  A contradictory component is not allowed to manufacture a
-    broad center or several independent votes.
+    Bands sharing an edge or its raw source class cannot supply independent
+    lattice locations. Retain one location only when all complete centers
+    intersect; this does not merge the physical material observations.
     """
 
     eligible = tuple(
         band
         for band in bands
         if (
-            band.material_support_region_count
-            >= SPATIAL_SUPPORT_REGION_COUNT
-            and band.gap_interval_px.minimum <= maximum_normal_gap_px
+            band.gap_interval_px.minimum <= maximum_normal_gap_px
         )
     )
+    supports = tuple(frozenset(identity for edge_id in (
+        band.left_edge_observation_id,band.right_edge_observation_id)
+        for identity in (edge_id,by_id[edge_id].raw_evidence_group_id)
+        if identity is not None) for band in eligible)
     remaining = set(range(len(eligible)))
     result: list[tuple[ObservationId, FiniteInterval]] = []
     while remaining:
         component = {remaining.pop()}
-        edge_ids = {
-            eligible[index].left_edge_observation_id
-            for index in component
-        } | {
-            eligible[index].right_edge_observation_id
-            for index in component
-        }
+        edge_ids = set().union(*(supports[index] for index in component))
         changed = True
         while changed:
             changed = False
             for index in tuple(remaining):
                 band = eligible[index]
-                if not edge_ids.intersection(
-                    (
-                        band.left_edge_observation_id,
-                        band.right_edge_observation_id,
-                    )
-                ):
+                if not edge_ids.intersection(supports[index]):
                     continue
                 remaining.remove(index)
                 component.add(index)
-                edge_ids.update(
-                    (
-                        band.left_edge_observation_id,
-                        band.right_edge_observation_id,
-                    )
-                )
+                edge_ids.update(supports[index])
                 changed = True
-        ordered = tuple(sorted(component))
+        ordered = tuple(index for index in sorted(component)
+                        if eligible[index].material_support_region_count >= SPATIAL_SUPPORT_REGION_COUNT)
+        if not ordered:
+            continue
         center = _separator_center_interval(eligible[ordered[0]], by_id)
         for index in ordered[1:]:
             common = _intersect(

@@ -220,7 +220,8 @@ def _replay_registration_stage(prepared, saved_stage):
         maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         prior_peak_temporary_bytes=max(combined_measurement_peak(measurement.coverage_receipts,
             measurement.exterior_work, measurement.sequence_connection_work,
-            source_width_chain_retained_bytes=source_width_chain_bytes),
+            source_width_chain_retained_bytes=source_width_chain_bytes,
+            sequence_polarity=measurement.sequence_polarity_work),
             prepared.phase_competition.receipt.peak_temporary_bytes + source_width_chain_bytes),
         following_reserved_temporary_bytes=cross_membership_storage_bound(
             prepared.base_cross_registration, top, bottom))

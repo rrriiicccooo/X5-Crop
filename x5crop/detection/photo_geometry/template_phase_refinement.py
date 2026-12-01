@@ -201,9 +201,12 @@ def _with_local_role_refinement(
             result.receipt.local_width_interval_index_work_bound
             + sum(item.width_interval_index_work_bound for item in refinements)
         ),
+        raw_group_resolution_work_bound=result.receipt.raw_group_resolution_work_bound
+            + sum(item.raw_group_resolution_work_bound for item in refinements),
         peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,
             sum(scope.retained_bytes for scope in result.competition_scopes)
-            + max((item.width_interval_peak_temporary_bytes for item in refinements), default=0)),
+            + max((max(item.width_interval_peak_temporary_bytes,item.raw_group_peak_temporary_bytes)
+                   for item in refinements), default=0)),
         inferred_role_count=len(refinements[0].fit.unbound_role_indices),
     )
     receipt.validate_bounds()
@@ -432,19 +435,34 @@ def _project_late_local_candidate(
 
     projection_bound = _projection.candidate_projection_work_bound(
         fit, len(phase_input.observations), len(phase_input.separator_bands))
-    if available_projection_work_units is not None and projection_bound > available_projection_work_units:
+    if direct_role_input_preparation is None:
+        from .sequence_raw_groups import phase_raw_group_resolution_work_bound
+        group_bound = (phase_raw_group_resolution_work_bound(
+            len(phase_input.observations) + 3*len(phase_input.separator_bands))
+            if phase_input.separator_bands or any(item.raw_evidence_group_id is not None for item in phase_input.observations) else 0)
+    else:
+        group_bound = direct_role_input_preparation.pending_group_work_bound(phase_input.template)
+    if available_projection_work_units is not None and projection_bound+group_bound > available_projection_work_units:
         raise _projection.CandidateProjectionWorkBoundError("late candidate projection work bound exceeded")
     if projection_work is not None:
         projection_work.projection_work_bound = projection_bound
     template = phase_input.template
+    group_work, group_peak = [], []
     if direct_role_input_preparation is None:
         facts, separator_pairs, _support = _observations.prepare_projection_facts(
             phase_input.observations, phase_input.separator_bands,
             maximum_material_gap_px=template.gap_prior_px.maximum,
             registered_trace_positions_px=(phase_input.sequence_measurement_sets[0].query.trace_positions_px
-                if phase_input.sequence_measurement_sets else ()))
+                if phase_input.sequence_measurement_sets else ()),
+            evidence_group_work=group_work,evidence_group_peak=group_peak)
     else:
+        group_before = direct_role_input_preparation.group_resolution_work_bound
         facts, separator_pairs, _support = direct_role_input_preparation.projection_facts_for(phase_input)
+        group_work.append(direct_role_input_preparation.group_resolution_work_bound-group_before)
+    if projection_work is not None:
+        projection_work.raw_group_resolution_work_bound += sum(group_work)
+        projection_work.raw_group_peak_temporary_bytes = max(projection_work.raw_group_peak_temporary_bytes,
+                                                            max(group_peak,default=0))
     width = FiniteInterval(
         template.frame_width_px.minimum,
         template.frame_width_px.maximum,
@@ -544,7 +562,14 @@ def _project_retained_late_local_refinements(
         projection for _fit, projection in records if projection is not None
     )
     if not projections:
-        return result
+        group_work = sum(item.raw_group_resolution_work_bound for item in projection_calls)
+        group_peak = max((item.raw_group_peak_temporary_bytes for item in projection_calls),default=0)
+        if not group_work:
+            return result
+        return replace(result,receipt=replace(result.receipt,
+            raw_group_resolution_work_bound=result.receipt.raw_group_resolution_work_bound+group_work,
+            peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,
+                sum(scope.retained_bytes for scope in result.competition_scopes)+group_peak)))
     retained_fits = tuple(
         original if projected is None else projected
         for original, (projected, _projection) in zip(
@@ -555,6 +580,11 @@ def _project_retained_late_local_refinements(
     nominal_solve_count = sum(item.nominal_grid_solve_count for item in projection_calls)
     receipt = replace(
         result.receipt,
+        raw_group_resolution_work_bound=result.receipt.raw_group_resolution_work_bound
+            + sum(item.raw_group_resolution_work_bound for item in projection_calls),
+        peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,
+            sum(scope.retained_bytes for scope in result.competition_scopes)
+            + max((item.raw_group_peak_temporary_bytes for item in projection_calls),default=0)),
         selected_direct_role_projection_evaluation_count=(
             result.receipt.selected_direct_role_projection_evaluation_count
             + len(projections)

@@ -1002,7 +1002,7 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
 这不是强度或距离排序的新加权；其它原生弱线、所有 required seed 与原始登记反证完整保留，可能位置
 上界不授予坐标、ordinal 或 rank，最终仍由原 direct-role owner 逐项核验。缺少登记测量或已有
 phase-anchor ceiling 时不启用该初始筛选，固定 mapping 不据此扩权；跨 pass 的输入变化须重新编译。
-新资格编译和 fact 字段以 `1024+256N` bytes 计入阶段峰值，N 为原完整 observation 数；拟合前与原
+新资格编译和 fact 字段以 `1024+288N` bytes 计入阶段峰值，N 为原完整 observation 数；拟合前与原
 数值缓存共同核验固定 32 MiB allowance，不增加查询、seed、拟合 pass 或 LP 上限。
 
 初次 seed 拟合的终端 outlier 筛选使用当前几何的 `max(3 px, 3.5% W)`。剔除后重拟合必须再次核查
@@ -2959,7 +2959,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 157。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 158。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3142,6 +3142,45 @@ baseline 缓冲相加。Coverage 分别保存登记／完成窗口数、实际�
 `128 × source_pixels`，峰值临时内存上限为 `10 × source_pixels + 32 MiB`。不得恢复通用 DP、
 beam、未校准的第二套 Grid/phase vote 搜索、候选笛卡尔积、完整链 materialization/cache、逐帧尺寸、
 candidate-dependent query 或 content-driven placement；概率层也只能消费已经生成且硬合法的有界候选。
+
+Sequence 原生追踪另按原始极性 `-1`、`+1` 各编译一次完整视图，复用全部原登记窗口、trace lattice、
+测点、连接走廊和强度门槛；零极性点显式留在原始全集账本。原混合追踪、合并后的 native 测量及完整
+保护全部保留，新视图不进入旧 family merge。原 region 已含相同测点，或一份已有合法物理 native
+完整包含该测点集合时，仅登记其具名见证；不追加更弱的重复测量。其它新 region 必须完整跨越三区、
+全部原点均达到原强度门槛、背景方向一致、沿原 lattice 连续且完整物理直线域非空，才运行原 native
+数值 owner。每 region 至多请求原 kernel 两次，保留实际调用与全部失败；数值结果改变 raw 成员或缺少
+物理域时不得据已成功前缀自动批准。Profile 的 trace 仍精确等于实际 run 支持的并集，完整查询 lattice 另存证明。
+
+该视图先按全部输入整批预检并计费。P／Q／T 为全部原点、query、trace 数，K 为原完整索引窗口内的
+连接机会数；规划上界为 `128+512(P+Q+T)max(1,bit_length(P))`。每 query 的 metadata 上界另含
+`256K max(1,bit_length(P))+512P(T+1)²+512(P+T+1)max(1,bit_length(P))`，原 region 的完整扫描
+另计。数值阶段按每份完整 n 点 region 预留
+`4096+2(E+1)(1024+256n)+1024n²`，E 为原稳健拟合评估上限；不得按缓存命中或最后成功点数免除
+预留。完整 source 相关性分组另计 `128+32L max(1,bit_length(L))`，L 为全部 native 数及 raw 引用数。
+规划、淘汰、失败、数值与分组费用进入原 `128N`；完整元数据、baseline 快照、数值 scratch 和相关性
+保留量与既有输入共同进入原 `10N+32 MiB`，任何超界均撤销新增输出，保留已发生的费用和原测量。
+后续 connection、source W、association、continuity 与 Frame 输出使用扣除本阶段后的同一剩余资源。
+
+共享原始 transition ID 的 native 仅用连通相关性组避免独立 rank 重计，不合并或相交其物理域、不删除
+竞争，也不授予坐标、角色或照片序号。该组与每次 phase 原 separator component 合成证据组身份；
+`binding_group_id` 则单独保留原 observation／material 绑定身份。Required seed、可选匹配、局部 W
+配对和 Overlap 的物理同组守卫只使用该原身份，不能凭相关性拒绝其它角色上仍合法的不同原生边。
+完整相关类另保存全部原物理组及材料别名；二材料 phase 闭合比较这些成员，不能按类的代表名把共享
+材料误认成独立锚点。Pitch lattice 的材料位置也按原 raw 类合并独立计数；中心不相交的相关组不提供
+新的独立校准位置，原材料记录及物理几何仍保留。
+原材料具有多个名称时，同样编译完整成员；只有单名材料且没有 raw 相关性时沿用零费用快速路径。
+弱线的 direct 准入仍只查询原 separator 映射。Contact 的物理身份继续是同一 observation，两个角色
+必须具有相同相关性组和完全相同原测量；相关性组名称不充当物理边身份。每次实际 phase 分组构造按
+`128+24L max(1,bit_length(L))` 计费，L 为原观察与完整材料别名数；构造前将 `512+768L` bytes 与原 fact metadata 一起核验
+32 MiB allowance。完整成员内的 miss、早退和关系重传播均进入原六百万池；显式准备对象的命中不
+重复计费，满额后实际 miss 仍计费。Review intrinsic 单次 refit 在自己的原 recipe 中保留同一费用与
+前置存储检查。以上不增加 phase、Cross、LP 或保留成员的上限。
+
+普通与开发报告保存同一原生视图证明及工作：完整原 query／normalization baseline、旧 region/profile、
+原 native 快照、全部正负分区、零点、失败和相关性身份。专用 validator 恢复物理 key 后完整重放，
+开发报告再绑定真实 lane、原查询和执行前资源；最终 native 全集只允许既有 aggregate 标记和后置
+connection，原几何及 raw 不得丢失或替换。视图超界阻断 producer；完整数值资格不足仍阻断自动批准，
+不伪装成已完成的独立证据。
 
 原峰来源沿用上述资源池。完整信号摘要按每条 Q 个坐标预留 `5Q+32` 次值访问，每份峰组捕获按
 查询坐标数预留 `256Q+32`，覆盖捕获、typed query／替换检查与最终来源对账，包含最终丢弃的组；
@@ -3429,7 +3468,7 @@ source-W 的资格仍逐次独立核验。不同输入拒绝复用，满额后�
 原生补边、晚期投影和关系传播也在该准备对象内复用最多六份按完整 template 区分的全部原生 fact、
 完整 separator support 与 projection pair 输入，不包含成员映射、source W 或求解结果。补边保留弱线、
 原子 component 资格和唯一性核验，不把 projection pair 当作其原子资格。每份保留上界为
-`4096 + 4096H + 1024S` 字节，执行前
+`4096 + 4096H + 4096S` 字节，执行前
 预留六份保留量及一份当前准备量；满额继续原编译，权限与连续拟合仍逐成员执行。
 Coverage 的闭整数区间先按原浮点邻接判据合并，再建立最终 typed 区间；取整、query identity 和完整
 坐标计数保持，避免为每个临时交集重复构造区间。
@@ -3482,6 +3521,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/coarse_native_association.py`、`coarse_native_association_model.py` | 候选无关的 coarse／native 原峰对应、完整延续集合的共同必要约束及一次性联合物理域 |
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
+| `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |
 | `photo_geometry/registered_*.py`、`observations.py`、`separator_*.py` | 一次性 measurement、role-free edge 与 material band |
 | `photo_geometry/cross_height_transition_measurement.py`、`broad_material_transition_measurement.py`、`broad_material_association.py` | 同一 registered baseline 上的三区域局部弱信号、逐线双尺度宽缓 material 测量及有界完整关联 |

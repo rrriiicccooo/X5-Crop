@@ -86,6 +86,8 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/report_sequence_validation.py",
     "tools/regression/report_validation.py",
     "tools/regression/report_value_validation.py",
+    "tools/regression/sequence_connection_validation.py",
+    "tools/regression/sequence_polarity_validation.py",
 )
 
 

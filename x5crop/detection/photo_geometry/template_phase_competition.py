@@ -288,14 +288,19 @@ def fit_template_phase(
         overlap_pairs,
     ) if phase_anchor_authority_ceiling is None and sequence_measurement_sets
          and len(observations) <= max_observations else None)
+    raw_group_work = []
+    raw_group_peak = []
     facts = _observations._facts(
         observations,
         separator_support_ids=separator_support_ids,
+        separator_support_resolution=separator_support.resolution,
         registered_trace_positions_px=(
             sequence_measurement_sets[0].query.trace_positions_px
             if sequence_measurement_sets else ()
         ),
         relational_coordinate_candidate_masks=relational_coordinate_masks,
+        evidence_group_work=raw_group_work,
+        evidence_group_peak=raw_group_peak,
     )
     del relational_coordinate_masks
     direct = tuple(item for item in facts if item.direct)
@@ -340,6 +345,9 @@ def fit_template_phase(
     effective_phase_anchor_authority_ceiling = phase_anchor_authority_ceiling
 
     def finish(result: PhaseFitResult) -> PhaseFitResult:
+        result = replace(result,receipt=replace(result.receipt,
+            raw_group_resolution_work_bound=result.receipt.raw_group_resolution_work_bound+sum(raw_group_work),
+            peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,max(raw_group_peak,default=0))))
         from .template_phase_membership import (
             PhaseCompetitionInputContext, PhaseCompetitionMember, build_phase_competition_scope,
         )

@@ -426,6 +426,7 @@ def _selected_output_gate_fact(
     reconstruction = SimpleNamespace(
         prepared=SimpleNamespace(
             measurement_sets=(),
+            sequence_polarity_views=None,
             measurement_work=SimpleNamespace(
                 completed_query_count=1,
                 measurement_query_count=1,

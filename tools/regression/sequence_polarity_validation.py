@@ -1,0 +1,132 @@
+"""Replay complete signed native views without borrowing candidate authority."""
+
+from x5crop.domain import WorkspaceExtent
+from x5crop.report.read_models import typed_read_model
+from x5crop.run_local_identity import source_identity_scope
+from x5crop.detection.photo_geometry.model import QueryPurpose
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
+from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
+from x5crop.detection.photo_geometry.sequence_polarity_views import prepare_sequence_polarity_views
+from x5crop.detection.photo_geometry.sequence_connections import sequence_connection_persistent_input_bound
+from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
+
+
+def replay_sequence_polarity(proof):
+    """Restore physical keys, then replay all admitted and rejected obligations."""
+    source = proof.source
+    if source is None:
+        if proof.registered_query_ids:
+            raise ValueError('native polarity proof omitted its original source')
+        return None
+    keys = []
+    regions = {}
+    for query in proof.query_proofs:
+        for view in query.views:
+            for assessment in view.assessments:
+                region = assessment.region
+                keys.append(('sequence-polarity-region',
+                    (view.polarity, *map(str, sorted(region.transition_ids,key=str))), region.region_id))
+                regions[region.region_id] = region
+    raw = {point.transition_id:point for measured in source.measurements for point in measured.transitions}
+    for item in proof.edge_assessments:
+        if item.observation is None:
+            continue
+        region = regions[item.region_id]
+        total = sum(raw[identity].polarity for identity in region.transition_ids)
+        polarity = 1 if total > 0 else -1 if total < 0 else 0
+        keys.append(('boundary-edge', (region.region_id,
+            float(region.position_interval_px.minimum).hex(), float(region.position_interval_px.maximum).hex(),
+            polarity), str(item.observation.observation_id)))
+    for group in proof.raw_identity_groups:
+        keys.append(('sequence-raw-source-group', tuple(map(str,group.transition_ids)),str(group.group_id)))
+    with source_identity_scope(registered_keys=keys,
+            reserved_ids=(str(edge.observation_id) for edge in proof.baseline_observations)):
+        replayed = prepare_sequence_polarity_views(source.measurements, source.original_regions,
+            source.baseline_profile, proof.baseline_observations,
+            reference_trace_px=source.reference_trace_px,
+            boundary_axis_scale_px_per_mm=source.boundary_axis_scale_px_per_mm,
+            maximum_value_visits=source.maximum_value_visits,
+            maximum_temporary_bytes=source.maximum_temporary_bytes,
+            persistent_input_bytes=proof.work.persistent_input_bytes,
+            normalization_baseline=source.normalization_baseline)
+    if replayed.proof != proof:
+        raise ValueError('native polarity changed its complete raw, failed alternatives, physical proof or work')
+    return replayed
+
+
+def validate_sequence_polarity(record, *, read_proof):
+    extent = WorkspaceExtent(**record['measurement']['source_extent'])
+    source_id = record['measurement']['source_id']
+    development = {} if record['development'] is None else {
+        lane['lane_id']:lane for lane in record['development']['lanes']}
+    for lane in record['photo_geometry']['lanes']:
+        raw, raw_work = lane['sequence_polarity_views'],lane['sequence_polarity_work']
+        if raw is None:
+            if raw_work is not None:
+                raise ValueError('native polarity lost its complete source proof')
+            groups = {}
+            replayed = None
+        else:
+            proof = read_proof(raw,SequencePolarityProof)
+            if typed_read_model(proof.work) != raw_work or proof.source is None:
+                raise ValueError('native polarity changed its ordinary work or source')
+            source = proof.source
+            if (source.maximum_value_visits > 128*extent.width*extent.height
+                    or source.maximum_temporary_bytes > 10*extent.width*extent.height+32*1024*1024):
+                raise ValueError('native polarity exceeded the original shared source ceiling')
+            measurements = source.measurements
+            if source.normalization_baseline is not None:
+                measurements = (source.normalization_baseline,*measurements)
+            if any(item.query.lane_id != lane['lane_id'] for item in measurements):
+                raise ValueError('native polarity borrowed another source lane')
+            validate_peak_source_measurements(measurements,source_id=source_id,source_extent=extent)
+            replayed = replay_sequence_polarity(proof)
+            groups = {str(edge.observation_id):typed_read_model(edge.raw_evidence_group_id)
+                      for edge in replayed.sequence_edges}
+
+        def visit(value):
+            if isinstance(value,dict):
+                if ('raw_evidence_group_id' in value
+                        and value['raw_evidence_group_id'] != groups.get(value['observation_id'])):
+                    raise ValueError('native raw correlation changed in a geometry consumer')
+                for key,child in value.items():
+                    if key not in {'sequence_polarity_views','sequence_connections'}:
+                        visit(child)
+            elif isinstance(value,list):
+                for child in value:
+                    visit(child)
+        visit(lane)
+        if lane['lane_id'] in development:
+            detail = development[lane['lane_id']]
+            if (detail['sequence_polarity_views'] != raw
+                    or detail['measurement_work']['sequence_polarity_work'] != raw_work):
+                raise ValueError('development native polarity changed production facts')
+            visit(detail)
+            if replayed is not None and (
+                    detail['observations']['side_transition_regions'] != typed_read_model(replayed.side_regions)
+                    or detail['search']['sequence_profile'] != typed_read_model(replayed.sequence_profile)):
+                raise ValueError('native polarity changed its original profiles or published a partial view')
+            if replayed is not None:
+                proof.validate_native_observations(tuple(read_proof(edge,BoundaryEdgeObservation)
+                    for edge in detail['observations']['sequence_edges']))
+
+
+def validate_development_sequence_polarity(lane, production, measurements, *, bounds, exterior, read_proof):
+    raw = production['sequence_polarity_views']
+    if raw is None:
+        raise ValueError('registered lane omitted its native polarity obligations')
+    proof = read_proof(raw,SequencePolarityProof)
+    source = proof.source
+    windows = tuple(item for item in measurements if item.query.purpose == QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
+    baseline = next(item for item in measurements if item.query.purpose == QueryPurpose.SEQUENCE_BASELINE)
+    if source is None or source.measurements != windows or source.normalization_baseline != baseline:
+        raise ValueError('native polarity changed its complete registered original queries')
+    pixels = exterior.work.pixel_query_count+sum(item.coverage.pixel_query_count for item in measurements)
+    visits = sum(item.coverage.peak_source_value_visit_bound for item in measurements)
+    count = (len(proof.baseline_observations)+len(lane['observations']['cross_height_edges'])
+             +len(lane['observations']['broad_material_edges']))
+    persistent = sequence_connection_persistent_input_bound(measurements,count,exterior.query.work_box.height)
+    if (source.maximum_value_visits != max(0,bounds.max_pixel_queries-pixels-visits)
+            or source.maximum_temporary_bytes != bounds.max_peak_temporary_bytes
+            or proof.work.persistent_input_bytes != persistent):
+        raise ValueError('native polarity changed its original shared-pool admission')

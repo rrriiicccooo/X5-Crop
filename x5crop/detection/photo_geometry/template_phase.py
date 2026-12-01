@@ -57,6 +57,7 @@ def _aggregate_phase_work(
         local_width_interval_index_work_bound=sum(
             item.local_width_interval_index_work_bound for item in receipts
         ),
+        raw_group_resolution_work_bound=sum(item.raw_group_resolution_work_bound for item in receipts),
         phase_hypothesis_count=sum(
             item.phase_hypothesis_count for item in receipts
         ),

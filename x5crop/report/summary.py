@@ -101,6 +101,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "native_continuity_work": lane.prepared.measurement_work.native_continuity_work,
                 "sequence_connections": lane.prepared.sequence_connections,
                 "sequence_connection_work": lane.prepared.measurement_work.sequence_connection_work,
+                "sequence_polarity_work": lane.prepared.measurement_work.sequence_polarity_work,
+                "sequence_polarity_views": lane.prepared.sequence_polarity_views,
                 "source_frame_width_authority": (
                     lane.prepared.source_frame_width_authority
                 ),

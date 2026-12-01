@@ -67,6 +67,7 @@ from .template_runtime_model import (
 )
 from .sequence_connections import (prepare_sequence_connections, apply_sequence_connections,
                                    sequence_connection_persistent_input_bound)
+from .sequence_polarity_views import prepare_sequence_polarity_views
 from .template_measurement_plan import compile_template_measurement_plan
 from .template_registration import (
     RegisteredCrossEvidence,
@@ -741,6 +742,24 @@ def prepare_template_lane(
             BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
         ),
     )
+    coverage = tuple(item.coverage for item in measurement_sets)
+    original_pixels = (sum(item.pixel_query_count for item in coverage)
+                       + exterior_region_measurement.work.pixel_query_count)
+    polarity_views = prepare_sequence_polarity_views(
+        sequence_measurement_sets, side_regions, direct_sequence_profile, direct_sequence_edges,
+        reference_trace_px=height_authority.center,
+        boundary_axis_scale_px_per_mm=scales.width_axis_px_per_mm,
+        maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
+            - original_pixels - sum(item.peak_source_value_visit_bound for item in coverage)),
+        maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        persistent_input_bytes=sequence_connection_persistent_input_bound(measurement_sets,
+            len(direct_sequence_edges) + len(cross_height_edges) + len(broad_material_edges),
+            measurement_plan.exterior_region_query.work_box.height),
+        normalization_baseline=sequence_baseline)
+    side_regions = polarity_views.side_regions
+    direct_sequence_profile = polarity_views.sequence_profile
+    direct_sequence_edges = polarity_views.sequence_edges
+    polarity_work = polarity_views.proof.work
     direct_separator_bands = build_format_separator_bands(
         direct_sequence_profile,
         direct_sequence_edges,
@@ -890,16 +909,16 @@ def prepare_template_lane(
             observation.exterior_edge_observation_id,
         }.issubset(placement_sequence_edge_ids)
     )
-    coverage = tuple(item.coverage for item in measurement_sets)
     validate_peak_source_measurements(measurement_sets, source_id=field.source_id,
                                       source_extent=field.source_extent, coarse_support=coarse_support)
-    original_pixels = sum(item.pixel_query_count for item in coverage)+exterior_region_measurement.work.pixel_query_count
     sequence_connections = prepare_sequence_connections(field,placement_sequence_edges,measurement_sets,
         maximum_value_visits=max(0,measurement_plan.pixel_bounds.max_pixel_queries-original_pixels
-                                 -sum(c.peak_source_value_visit_bound for c in coverage)),
+                                 -sum(c.peak_source_value_visit_bound for c in coverage)
+                                 -polarity_work.value_visit_bound),
         maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         persistent_input_bytes=sequence_connection_persistent_input_bound(measurement_sets,
-            len(placement_sequence_edges),measurement_plan.exterior_region_query.work_box.height))
+            len(placement_sequence_edges),measurement_plan.exterior_region_query.work_box.height)
+            +polarity_work.retained_bytes)
     sequence_work = None if sequence_connections is None else sequence_connections.work
     placement_sequence_edges = apply_sequence_connections(placement_sequence_edges,sequence_connections)
     topology_sequence_edges = apply_sequence_connections(topology_sequence_edges,sequence_connections)
@@ -907,10 +926,12 @@ def prepare_template_lane(
         measurement_query_count=len(coverage) + 1,
         pixel_query_count=original_pixels+(0 if sequence_work is None else sequence_work.pixel_query_count),
         completed_query_count=sum(item.complete for item in coverage) + 1,
-        peak_temporary_bytes=combined_measurement_peak(coverage,exterior_region_measurement.work,sequence_work),
+        peak_temporary_bytes=combined_measurement_peak(coverage,exterior_region_measurement.work,sequence_work,
+                                                      sequence_polarity=polarity_work),
         coverage_receipts=coverage,
         exterior_work=exterior_region_measurement.work,
         sequence_connection_work=sequence_work,
+        sequence_polarity_work=polarity_work,
     )
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
@@ -958,6 +979,7 @@ def prepare_template_lane(
         measurement_work=work,
         measurement_plan=measurement_plan,
         sequence_connections=sequence_connections,
+        sequence_polarity_views=polarity_views.proof,
     )
     template = measurement_plan.template_spec
     provisional_phase = fit_template_phase(
@@ -1068,7 +1090,7 @@ def prepare_template_lane(
                     *(
                         ()
                         if base_phase.best is None
-                        else base_phase.best.evidence_group_ids
+                        else base_phase.best.phase_anchor_observation_ids
                     ),
                 )
             )
@@ -1174,7 +1196,7 @@ def prepare_template_lane(
         source_width_chain_value_visit_bound=0 if width_chain is None else width_chain.value_visit_bound,
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
-            width_chain_bytes))
+            width_chain_bytes,work.sequence_polarity_work))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1288,7 +1310,7 @@ def prepare_template_lane(
     work = replace(work, coarse_native_association_work=association_work,
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                        work.sequence_connection_work,association_work,work.native_continuity_work,
-                       width_chain_bytes))
+                       width_chain_bytes,work.sequence_polarity_work))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1300,7 +1322,7 @@ def prepare_template_lane(
             pixel_query_count=work.pixel_query_count + continuity.work.pixel_query_count,
             peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
-                width_chain_bytes))
+                width_chain_bytes,work.sequence_polarity_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)

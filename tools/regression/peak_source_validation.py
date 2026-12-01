@@ -81,13 +81,19 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     source_width_chain_visits = work.get("source_width_chain_value_visit_bound", 0)
     base_visits = sum(item.coverage.peak_source_value_visit_bound for item in measurements)
     base_visits += source_width_chain_visits
-    base_peak = max(work["exterior_work"]["peak_temporary_bytes"],
-                    *(item.coverage.peak_temporary_bytes for item in measurements))
-    sequence_work = work['sequence_connection_work']
-    if sequence_work is not None:
-        base_visits += sequence_work['value_visit_bound']
-        base_peak = max(base_peak,sequence_work['persistent_input_bytes'])+sequence_work['retained_bytes']
-    base_peak += source_width_chain_bytes
+    from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
+    from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
+    from x5crop.detection.photo_geometry.template_runtime_model import late_measurement_peak
+    from x5crop.detection.photo_geometry.exterior_region_measurement import ExteriorRegionWork
+    sequence_work = (None if work['sequence_connection_work'] is None else
+                     read_proof(work['sequence_connection_work'],SequenceConnectionWork))
+    polarity = (None if work['sequence_polarity_work'] is None else
+                read_proof(work['sequence_polarity_work'],SequencePolarityWork))
+    base_visits += (0 if sequence_work is None else sequence_work.value_visit_bound)
+    base_visits += (0 if polarity is None else polarity.value_visit_bound)
+    base_peak = late_measurement_peak(tuple(item.coverage for item in measurements),
+        ExteriorRegionWork(**work['exterior_work']), sequence_work,
+        source_width_chain_retained_bytes=source_width_chain_bytes, sequence_polarity=polarity)
     proofs, association_work = associate_coarse_native_lines(coarse, measurements, base,
         maximum_value_visits=max(0, bounds.max_pixel_queries - work["pixel_query_count"]
                                 + (0 if work["native_continuity_work"] is None else

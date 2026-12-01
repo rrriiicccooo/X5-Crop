@@ -259,12 +259,25 @@ class DirectRoleInputPreparation:
         self._projection_facts = {}
         self._intrinsic = None
         self.lookup_count = self.preparation_count = self.retained_bytes = 0
+        self.group_resolution_work_bound = 0
+        self.group_resolution_peak_temporary_bytes = 0
         self.ledger_bytes = 4096 + 8192 * sum(len(items) for items in (
             observations, separator_bands, outer_material_boundaries))
         self.intrinsic_bytes = 1024 * len(observations)
         self.projection_facts_bytes = 4096 + 4096 * len(observations) + 1024 * len(separator_bands)
+        if separator_bands or any(item.raw_evidence_group_id is not None for item in observations):
+            # Include complete material aliases, correlation members, and
+            # construction scratch for at most two aggregate facts per band.
+            self.projection_facts_bytes += 3072 * len(separator_bands)
         self.reserved_bytes = (MAX_TEMPLATE_FIT_PASSES * self.ledger_bytes + self.intrinsic_bytes
             + (MAX_TEMPLATE_FIT_PASSES + 1) * self.projection_facts_bytes)
+
+    def pending_group_work_bound(self, template):
+        if template in self._projection_facts or (not self.inputs[1]
+                and not any(item.raw_evidence_group_id is not None for item in self.inputs[0])):
+            return 0
+        from .sequence_raw_groups import phase_raw_group_resolution_work_bound
+        return phase_raw_group_resolution_work_bound(len(self.inputs[0]) + 3*len(self.inputs[1]))
 
     def intrinsic_bases(self):
         self.lookup_count += 1
@@ -295,9 +308,16 @@ class DirectRoleInputPreparation:
             return facts
         from .template_phase_observations import prepare_projection_facts
         self.preparation_count += 1
-        facts = prepare_projection_facts(self.inputs[0], self.inputs[1],
-            maximum_material_gap_px=template.gap_prior_px.maximum,
-            registered_trace_positions_px=(self.inputs[2][0].query.trace_positions_px if self.inputs[2] else ()))
+        group_work, group_peak = [], []
+        try:
+            facts = prepare_projection_facts(self.inputs[0], self.inputs[1],
+                maximum_material_gap_px=template.gap_prior_px.maximum,
+                registered_trace_positions_px=(self.inputs[2][0].query.trace_positions_px if self.inputs[2] else ()),
+                evidence_group_work=group_work,evidence_group_peak=group_peak)
+        finally:
+            self.group_resolution_work_bound += sum(group_work)
+            self.group_resolution_peak_temporary_bytes = max(self.group_resolution_peak_temporary_bytes,
+                                                            max(group_peak,default=0))
         if len(self._projection_facts) < MAX_TEMPLATE_FIT_PASSES:
             self._projection_facts[template] = facts
             self.retained_bytes += self.projection_facts_bytes
@@ -759,7 +779,7 @@ def _assess_direct_role_binding_authority(
             and left.observation_id == right.observation_id
             == relation.shared_edge_observation_id
             and left.evidence_group_id == right.evidence_group_id
-            == relation.physical_edge_id
+            and left.binding_support_id == right.binding_support_id == relation.physical_edge_id
             and abs(left.canonical_position_px - right.canonical_position_px)
             <= 1.0e-9
         ):

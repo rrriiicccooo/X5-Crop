@@ -69,6 +69,9 @@ Source-clipped diagnostic proposals also retain distinct contact or separator in
 limit, with their protection ranges and output margins assessed separately.
 Local boundary completion checks photo width against the full measured error ranges. Multiple possible boundaries
 still require manual review.
+Boundary tracking checks both light-to-dark and dark-to-light transitions while retaining original measurements and
+their full uncertainty. Boundaries sharing measured points do not add independent evidence; recovered boundaries
+must still pass qualification and safety checks.
 After model projection, original boundary interpretations may also be retained for manual review, with their full
 protection ranges and margins checked independently. Missing role or position evidence remains explicit.
 When position remains ambiguous, the program can also check the complete top and bottom boundary set within each

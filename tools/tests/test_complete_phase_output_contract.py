@@ -38,7 +38,7 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
             lane=SimpleNamespace(scan_canvas=SimpleNamespace(
                 axis_scales=source.scale_authority)))
         raw = SimpleNamespace(reserve_bytes=lambda facts: 0, reserved_bytes=0, retained_bytes=0,
-                              lookup_count=0, preparation_count=0)
+                              lookup_count=0, preparation_count=0, group_resolution_work_bound=0)
         with patch("x5crop.detection.photo_geometry.template_phase_output.prove_common_source_size",
                    side_effect=AssertionError("raw reconstruction ran after exhaustion")):
             proof = _build_complete_phase_output(lane, retained_review_bytes=0,

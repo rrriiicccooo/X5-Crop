@@ -255,7 +255,7 @@ def _match_roles(
             item
             for item in direct[begin:end]
             if item.observation_id not in used
-            and item.evidence_group_id not in used_supports
+            and item.binding_support_id not in used_supports
             and (
                 fit_residual_limit_px is None
                 or item.fit_residual_px <= fit_residual_limit_px
@@ -351,7 +351,7 @@ def _match_roles(
         list[tuple[TemplateRole, _candidate_model._AnchorFact]],
     ] = {}
     for item in required:
-        required_by_support.setdefault(item[1].evidence_group_id, []).append(
+        required_by_support.setdefault(item[1].binding_support_id, []).append(
             item
         )
     for group in required_by_support.values():
@@ -417,7 +417,7 @@ def _match_roles(
             for left, right in optional_separator_pairs
             if left.observation_id in end_candidates
             and right.observation_id in start_candidates
-            and left.evidence_group_id not in used_supports
+            and left.binding_support_id not in used_supports
         )
         selected_pair = unique_dominant(
             compatible_pairs,
@@ -430,7 +430,7 @@ def _match_roles(
             continue
         left, right = selected_pair
         used.update((left.observation_id, right.observation_id))
-        used_supports.add(left.evidence_group_id)
+        used_supports.add(left.binding_support_id)
         used_roles.update((end_role.role_index, start_role.role_index))
         selected.extend(((end_role, left), (start_role, right)))
 
@@ -488,7 +488,7 @@ def _match_roles(
             start, end = selected_pair
             used.update((start.observation_id, end.observation_id))
             used_supports.update(
-                (start.evidence_group_id, end.evidence_group_id)
+                (start.binding_support_id, end.binding_support_id)
             )
             used_roles.update((start_role.role_index, end_role.role_index))
             selected.extend(((start_role, start), (end_role, end)))
@@ -517,7 +517,7 @@ def _match_roles(
             ):
                 continue
             used.add(chosen.observation_id)
-            used_supports.add(chosen.evidence_group_id)
+            used_supports.add(chosen.binding_support_id)
             used_roles.add(role.role_index)
             selected.append((role, chosen))
     return tuple(sorted(selected, key=lambda item: item[0].role_index))
@@ -1179,6 +1179,8 @@ def _fit_seed(
                     use=binding_use,
                     observation_id=observed.observation_id,
                     evidence_group_id=observed.evidence_group_id,
+                    binding_group_id=observed.binding_group_id,
+                    correlated_binding_group_ids=observed.correlated_binding_group_ids,
                     canonical_position_px=observed.coordinate_px,
                     fit_position_interval_px=observed.interval_px,
                     full_position_interval_px=observed.full_interval_px,

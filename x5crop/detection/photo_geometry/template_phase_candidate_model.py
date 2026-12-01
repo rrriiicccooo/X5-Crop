@@ -20,10 +20,10 @@ _NUMERIC_RESIDUAL_EPSILON_PX = 1.0e-9
 
 
 def phase_fact_metadata_byte_bound(observation_count: int) -> int:
-    """Bound eligibility compilation and the two retained fact fields."""
+    """Bound eligibility compilation and physical/correlation identities."""
     if type(observation_count) is not int or observation_count < 0:
         raise ValueError("phase fact metadata requires a nonnegative count")
-    return 1024 + 256 * observation_count
+    return 1024 + 288 * observation_count
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,12 @@ class _AnchorFact:
     source_spanning_direct_line: bool = False
     intrinsic_coordinate_basis: bool = False
     potential_coordinate_role_mask: int | None = None
+    binding_group_id: ObservationId | None = None
+    correlated_binding_group_ids: tuple[ObservationId, ...] = ()
+
+    @property
+    def binding_support_id(self) -> ObservationId:
+        return self.evidence_group_id if self.binding_group_id is None else self.binding_group_id
 
     @property
     def coordinate_px(self) -> float:
@@ -78,6 +84,8 @@ class _LocalRoleRefinement:
     binding_count: int
     width_interval_index_work_bound: int = 0
     width_interval_peak_temporary_bytes: int = 0
+    raw_group_resolution_work_bound: int = 0
+    raw_group_peak_temporary_bytes: int = 0
 
 
 @dataclass(frozen=True, eq=False)

@@ -99,13 +99,16 @@ from .template_family_membership import MembershipAtom
 from .observations import validate_broad_material_edge_provenance
 from .sequence_connection_model import SequenceConnectionWork
 from .sequence_connections import SequenceConnectionEvidence
+from .sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
 
 
 def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
-                          source_width_chain_retained_bytes=0):
+                          source_width_chain_retained_bytes=0, sequence_polarity=None):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
-    return (max(original,0 if sequence is None else sequence.persistent_input_bytes)
+    polarity_persistent = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes
+                          else sequence_polarity.persistent_input_bytes + sequence_polarity.retained_bytes)
+    return (max(original,0 if sequence is None else sequence.persistent_input_bytes,polarity_persistent)
             +(0 if sequence is None else sequence.retained_bytes)
             +(0 if association is None else association.peak_temporary_bytes)
             +(0 if continuity is None else continuity.peak_temporary_bytes)
@@ -113,10 +116,12 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
 
 
 def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
-                              source_width_chain_retained_bytes=0):
+                              source_width_chain_retained_bytes=0, sequence_polarity=None):
     late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
-                               source_width_chain_retained_bytes)
-    return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes)
+                               source_width_chain_retained_bytes,sequence_polarity)
+    polarity_peak = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes else
+                     sequence_polarity.persistent_input_bytes + sequence_polarity.peak_temporary_bytes)
+    return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes,polarity_peak)
 
 
 @dataclass(frozen=True)
@@ -134,11 +139,13 @@ class TemplateMeasurementWorkReceipt:
     sequence_connection_work: SequenceConnectionWork | None = None
     source_width_chain_retained_bytes: int = 0
     source_width_chain_value_visit_bound: int = 0
+    sequence_polarity_work: SequencePolarityWork | None = None
 
     @property
     def late_stage_peak_temporary_bytes(self):
         return late_measurement_peak(self.coverage_receipts,self.exterior_work,self.sequence_connection_work,
-            self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes)
+            self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes,
+            self.sequence_polarity_work)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
@@ -147,7 +154,8 @@ class TemplateMeasurementWorkReceipt:
                    self.coarse_native_association_work.value_visit_bound)
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.value_visit_bound)
                 + (0 if self.sequence_connection_work is None else self.sequence_connection_work.value_visit_bound)
-                + self.source_width_chain_value_visit_bound)
+                + self.source_width_chain_value_visit_bound
+                + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.value_visit_bound))
 
     @property
     def peak_source_retained_bytes(self) -> int:
@@ -155,9 +163,12 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.coarse_native_association_work is None else
                    self.coarse_native_association_work.retained_bytes)
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.retained_bytes)
-                + (0 if self.sequence_connection_work is None else self.sequence_connection_work.retained_bytes))
+                + (0 if self.sequence_connection_work is None else self.sequence_connection_work.retained_bytes)
+                + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.retained_bytes))
 
     def __post_init__(self) -> None:
+        if self.sequence_polarity_work is not None and not isinstance(self.sequence_polarity_work,SequencePolarityWork):
+            raise TypeError("native polarity work requires its complete typed source receipt")
         if any(type(value) is not int or value < 0 for value in (
                 self.source_width_chain_retained_bytes, self.source_width_chain_value_visit_bound)):
             raise ValueError("native chain work must retain nonnegative integer bounds")
@@ -197,7 +208,7 @@ class TemplateMeasurementWorkReceipt:
             raise TypeError("measurement work requires typed native association work")
         if self.peak_temporary_bytes != combined_measurement_peak(self.coverage_receipts,self.exterior_work,
                 self.sequence_connection_work,association,self.native_continuity_work,
-                self.source_width_chain_retained_bytes):
+                self.source_width_chain_retained_bytes,self.sequence_polarity_work):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -256,8 +267,18 @@ class RegisteredTemplateLane:
     coarse_native_associations: tuple[CoarseNativeLineAssociation, ...] = field(default=(), kw_only=True)
     native_continuity: NativeTraceContinuityEvidence | None = field(default=None, kw_only=True)
     sequence_connections: SequenceConnectionEvidence | None = field(default=None, kw_only=True)
+    sequence_polarity_views: SequencePolarityProof | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        if ((self.sequence_polarity_views is None) != (self.measurement_work.sequence_polarity_work is None)
+                or self.sequence_polarity_views is not None and (
+                    not isinstance(self.sequence_polarity_views,SequencePolarityProof)
+                    or self.sequence_polarity_views.work != self.measurement_work.sequence_polarity_work)):
+            raise ValueError("registered native polarity evidence lost its complete source work")
+        if self.sequence_polarity_views is None and any(edge.raw_evidence_group_id is not None for edge in self.sequence_edges):
+            raise ValueError("native raw correlation cannot outlive its registered source proof")
+        if self.sequence_polarity_views is not None:
+            self.sequence_polarity_views.validate_native_observations(self.sequence_edges)
         if ((self.sequence_connections is None) != (self.measurement_work.sequence_connection_work is None)
                 or self.sequence_connections is not None and self.sequence_connections.work != self.measurement_work.sequence_connection_work):
             raise ValueError("registered Sequence connection lost its complete work")

@@ -144,6 +144,7 @@ def _sequence_run_fit(
     queried_trace_coordinates_px: tuple[int, ...],
     boundary_axis_scale_px_per_mm: float,
     spec: PhotoBoundaryMeasurementSpec,
+    _fit_attempt_callback=None,
 ) -> tuple[TransitionLineFit, FiniteInterval | None, bool] | None:
     values = tuple(
         transitions[str(identity)]
@@ -161,6 +162,8 @@ def _sequence_run_fit(
         )
         for item in values
     )
+    if _fit_attempt_callback is not None:
+        _fit_attempt_callback()
     fitted = fit_transition_line(
         points,
         boundary_axis_scale_px_per_mm,
@@ -226,6 +229,8 @@ def _sequence_run_fit(
         )
     ):
         return None
+    if _fit_attempt_callback is not None:
+        _fit_attempt_callback()
     fitted = fit_transition_line(
         inliers,
         boundary_axis_scale_px_per_mm,
@@ -304,6 +309,7 @@ def sequence_run_line_measurement(
     queried_trace_coordinates_px: tuple[int, ...],
     boundary_axis_scale_px_per_mm: float,
     spec: PhotoBoundaryMeasurementSpec = PHOTO_BOUNDARY_MEASUREMENT_SPEC,
+    _fit_attempt_callback=None,
 ) -> SequenceRunLineMeasurement | None:
     """Refine one already-tracked edge without another pixel query."""
 
@@ -315,6 +321,7 @@ def sequence_run_line_measurement(
         queried_trace_coordinates_px=queried_trace_coordinates_px,
         boundary_axis_scale_px_per_mm=boundary_axis_scale_px_per_mm,
         spec=spec,
+        _fit_attempt_callback=_fit_attempt_callback,
     )
     if measured is None:
         return None

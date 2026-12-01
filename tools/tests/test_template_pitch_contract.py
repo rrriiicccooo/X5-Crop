@@ -31,6 +31,7 @@ from x5crop.detection.photo_geometry.template_pitch import (
     resolve_separator_pitch_hypothesis,
     refine_placement_pitch_interval,
     TemplatePitchCalibration,
+    _independent_separator_centers,
 )
 from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
@@ -123,6 +124,28 @@ def separator(
 
 
 class TemplatePitchContractTest(unittest.TestCase):
+    def test_correlated_material_positions_cannot_supply_independent_lattice_votes(self):
+        observations = tuple(edge(f'edge:{index}',position)
+                             for index,position in enumerate((100.0,120.0,220.0,240.0,340.0,360.0)))
+        observations = tuple(replace(item,raw_evidence_group_id=ObservationId('shared-source'))
+                             if index in (0,2) else item for index,item in enumerate(observations))
+        bands = tuple(separator(f'band:{index}',observations[2*index],observations[2*index+1]) for index in range(3))
+        centers = _independent_separator_centers(bands,{item.observation_id:item for item in observations},
+                                                maximum_normal_gap_px=30.0)
+        self.assertEqual(tuple(identity for identity,_ in centers),(bands[2].observation_id,))
+
+    def test_partial_material_link_still_prevents_duplicate_lattice_votes(self):
+        observations = tuple(edge(f'edge:{index}',position)
+                             for index,position in enumerate((100.0,120.0,220.0,240.0,340.0,360.0,130.0)))
+        observations = tuple(replace(item,raw_evidence_group_id=ObservationId('shared-source'))
+                             if index in (2,6) else item for index,item in enumerate(observations))
+        bands = tuple(separator(f'band:{index}',observations[2*index],observations[2*index+1]) for index in range(3))
+        weak = separator('partial-link',observations[1],observations[6])
+        weak = replace(weak,material_support_region_count=2,material_regions=weak.material_regions[:2])
+        centers = _independent_separator_centers((*bands,weak),{item.observation_id:item for item in observations},
+                                                maximum_normal_gap_px=30.0)
+        self.assertEqual(tuple(identity for identity,_ in centers),(bands[2].observation_id,))
+
     def test_lane_preserves_phase_producer_bounds_without_retry(self) -> None:
         from tools.tests.photo_geometry_support import make_native_test_field
         from tools.tests.template_runtime_test_support import runtime_lane
@@ -308,6 +331,25 @@ class TemplatePitchContractTest(unittest.TestCase):
             ),
             calibrated.phase_hypothesis_px,
         )
+        shared = ObservationId('correlated-source')
+        weak_alias = replace(bands[0],observation_id=ObservationId('a-weak-material'),
+                             material_support_region_count=2,material_regions=bands[0].material_regions[:2])
+        correlated = fit_template_phase(
+            (replace(phase_edges[0],raw_evidence_group_id=shared),
+             replace(band_edges[0],raw_evidence_group_id=shared),*band_edges[1:]),
+            calibrated.template,separator_bands=(weak_alias,*bands),
+            phase_authority_px=calibrated.phase_hypothesis_px,
+            sequence_measurement_sets=measurements,calibrated_nominal_grid_prior=prior)
+        self.assertEqual(correlated.status,PhaseFitStatus.RESOLVED)
+        self.assertTrue(correlated.best_phase_candidate_authority_projection.eligible)
+        self.assertIsNone(close_separator_phase_hypothesis(calibrated,correlated))
+        material_alias_only = fit_template_phase(
+            band_edges,calibrated.template,separator_bands=(weak_alias,*bands),
+            phase_authority_px=calibrated.phase_hypothesis_px,
+            sequence_measurement_sets=measurements,calibrated_nominal_grid_prior=prior)
+        self.assertEqual(material_alias_only.status,PhaseFitStatus.RESOLVED)
+        self.assertTrue(material_alias_only.best_phase_candidate_authority_projection.eligible)
+        self.assertIsNone(close_separator_phase_hypothesis(calibrated,material_alias_only))
         weak_independent = fit_template_phase(
             (
                 replace(

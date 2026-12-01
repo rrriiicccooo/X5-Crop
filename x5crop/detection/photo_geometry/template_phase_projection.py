@@ -52,6 +52,8 @@ class CandidateProjectionWork:
     nominal_grid_solve_count: int = 0
     nominal_grid_solve_success_count: int = 0
     projection_work_bound: int = 0
+    raw_group_resolution_work_bound: int = 0
+    raw_group_peak_temporary_bytes: int = 0
 
 
 class CandidateProjectionWorkBoundError(ValueError):
