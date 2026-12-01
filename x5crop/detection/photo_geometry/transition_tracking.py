@@ -198,9 +198,15 @@ def _track_transition_regions(
         input_count = len(measurement_sets)
         for measurement in measurement_sets:
             input_count += len(measurement.query.trace_positions_px)
-            input_count += len(measurement.transitions)
-            input_count += len(measurement.cross_height_transitions)
-            input_count += len(measurement.broad_material_transitions)
+            input_count += len(
+                measurement.transitions
+                if measurement_basis
+                == TransitionRegionMeasurementBasis.DIRECT_TRACE
+                else measurement.cross_height_transitions
+                if measurement_basis
+                == TransitionRegionMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+                else measurement.broad_material_transitions
+            )
         charge(64 * max(1, input_count))
 
     if (
@@ -351,11 +357,13 @@ def _track_transition_regions(
             charge(64)
             trace_index = trace_to_index[trace]
             current_points = by_trace.get(trace, ())
-            current_count = len(current_points)
-            charge(
-                32 * current_count * max(1, current_count.bit_length())
-                + 64
-            )
+            if _charge is not None:
+                current_count = len(current_points)
+                charge(
+                    32 * current_count
+                    * max(1, current_count.bit_length())
+                    + 64
+                )
             current = sorted(
                 current_points,
                 key=lambda point: (
@@ -375,12 +383,15 @@ def _track_transition_regions(
                     completed.append(track)
             active = eligible
             connected_points: set[int] = set()
-            active_count = len(active)
-            charge(
-                64 * max(1, active_count)
-                + 32 * active_count * max(1, active_count.bit_length())
-                + 64
-            )
+            if _charge is not None:
+                active_count = len(active)
+                charge(
+                    64 * max(1, active_count)
+                    + 32
+                    * active_count
+                    * max(1, active_count.bit_length())
+                    + 64
+                )
             gaps = tuple(
                 sorted(
                     {
@@ -406,7 +417,10 @@ def _track_transition_regions(
                 )
                 nearest_by_track: dict[int, int | None] = {}
                 for track_index in track_indices:
-                    charge(64 * max(1, len(current)))
+                    if _charge is not None:
+                        charge(
+                            16 + 4 * max(1, len(current).bit_length())
+                        )
                     track = active[track_index]
                     last = track.points[-1]
                     allowance = (
@@ -414,11 +428,14 @@ def _track_transition_regions(
                         + connection_px
                     )
                     distance_limit = allowance + 1.0e-12
+                    candidate_range = _coordinate_window(
+                        current, last.coordinate, distance_limit,
+                    )
+                    if _charge is not None:
+                        charge(64 * max(1, len(candidate_range)))
                     distances = [
                         (distance, point_index)
-                        for point_index in _coordinate_window(
-                            current, last.coordinate, distance_limit,
-                        )
+                        for point_index in candidate_range
                         if point_index not in connected_points
                         and (
                             is_direct_trace
@@ -432,11 +449,13 @@ def _track_transition_regions(
                         )
                         <= distance_limit
                     ]
-                    distance_count = len(distances)
-                    charge(
-                        32 * distance_count * max(1, distance_count.bit_length())
-                        + 64
-                    )
+                    if _charge is not None:
+                        distance_count = len(distances)
+                        charge(
+                            32 * distance_count
+                            * max(1, distance_count.bit_length())
+                            + 64
+                        )
                     nearest = _unique_nearest(distances, tie_tolerance)
                     nearest_by_track[track_index] = nearest
                     if nearest is not None:
@@ -446,14 +465,18 @@ def _track_transition_regions(
                         proposed_by_point[nearest].append(
                             (distance, track_index)
                         )
-                proposal_count = sum(
-                    len(proposals) for proposals in proposed_by_point.values()
-                )
-                charge(
-                    64 * max(1, proposal_count)
-                    + 32 * proposal_count * max(1, proposal_count.bit_length())
-                    + 64
-                )
+                if _charge is not None:
+                    proposal_count = sum(
+                        len(proposals)
+                        for proposals in proposed_by_point.values()
+                    )
+                    charge(
+                        64 * max(1, proposal_count)
+                        + 32
+                        * proposal_count
+                        * max(1, proposal_count.bit_length())
+                        + 64
+                    )
                 nearest_track_by_point = {
                     point_index: _unique_nearest(proposals, tie_tolerance)
                     for point_index, proposals in proposed_by_point.items()
@@ -492,12 +515,13 @@ def _track_transition_regions(
     minimum_support = max(2, minimum_independent_support_regions)
     regions: dict[tuple[str, ...], SideTransitionRegion] = {}
     for track in completed:
-        point_count = len(track.points)
-        charge(
-            64 * max(1, point_count)
-            + 32 * point_count * max(1, point_count.bit_length())
-            + 64
-        )
+        if _charge is not None:
+            point_count = len(track.points)
+            charge(
+                64 * max(1, point_count)
+                + 32 * point_count * max(1, point_count.bit_length())
+                + 64
+            )
         points = tuple(
             sorted(
                 track.points,
@@ -603,11 +627,14 @@ def _track_transition_regions(
                 )
             ):
                 continue
-            transition_count = len(selected)
-            charge(
-                32 * transition_count * max(1, transition_count.bit_length())
-                + 64
-            )
+            if _charge is not None:
+                transition_count = len(selected)
+                charge(
+                    32
+                    * transition_count
+                    * max(1, transition_count.bit_length())
+                    + 64
+                )
             transition_ids = tuple(
                 sorted(
                     (point.transition.transition_id for point in selected),
@@ -671,11 +698,12 @@ def _track_transition_regions(
                 ambiguous=False,
                 measurement_basis=measurement_basis,
             )
-    region_count = len(regions)
-    charge(
-        32 * region_count * max(1, region_count.bit_length())
-        + 64
-    )
+    if _charge is not None:
+        region_count = len(regions)
+        charge(
+            32 * region_count * max(1, region_count.bit_length())
+            + 64
+        )
     return tuple(
         sorted(
             regions.values(),

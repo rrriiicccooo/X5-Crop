@@ -11,7 +11,8 @@ from x5crop.detection.photo_geometry.transition_tracking import (
     _track_transition_regions,
     track_side_transition_regions,
 )
-from x5crop.domain import PositiveInterval
+from x5crop.domain import ObservationId, PositiveInterval
+from x5crop.run_local_identity import source_identity_scope
 
 
 def _track(measurements, **kwargs):
@@ -45,6 +46,38 @@ def _mixed_measurement(*, extra_short_track: bool = False):
             ),
         )
         for transition in measurement.transitions
+    )
+    return replace(measurement, transitions=transitions)
+
+
+def _fresh_raw_signature(measurement):
+    transitions = tuple(
+        replace(
+            transition,
+            transition_id=ObservationId(f"transition:new:{index}"),
+        )
+        for index, transition in enumerate(measurement.transitions)
+    )
+    return replace(measurement, transitions=transitions)
+
+
+def _weak_measurement(measurement):
+    transitions = tuple(
+        replace(
+            transition,
+            gradient_z=0.0,
+            tone_z=0.0,
+            texture_z=0.0,
+        )
+        for transition in measurement.transitions
+    )
+    return replace(measurement, transitions=transitions)
+
+
+def _support_limited_measurement(measurement):
+    transitions = tuple(
+        replace(transition, polarity=1 if index == 0 else 0)
+        for index, transition in enumerate(measurement.transitions)
     )
     return replace(measurement, transitions=transitions)
 
@@ -148,6 +181,56 @@ class SequencePolarityTrackingContractTest(unittest.TestCase):
         )
         self.assertTrue(regions[0].region_id.startswith("sequence-polarity-region:"))
         self.assertNotIn("side-region:", regions[0].region_id)
+
+    def test_polarity_views_do_not_consume_side_region_identity_numbers(self):
+        base = _mixed_measurement()
+        fresh_raw = _fresh_raw_signature(base)
+        weak = _weak_measurement(base)
+        support_limited = _support_limited_measurement(base)
+
+        with source_identity_scope():
+            expected_base = _track((base,))
+            expected_fresh_raw = _track((fresh_raw,))
+
+        with source_identity_scope():
+            for polarity in (1, -1):
+                with self.subTest(polarity=polarity):
+                    polarity_view = _track(
+                        (base,), _direct_polarity=polarity
+                    )
+                    self.assertEqual(len(polarity_view), 1)
+                    self.assertTrue(
+                        polarity_view[0].region_id.startswith(
+                            "sequence-polarity-region:"
+                        )
+                    )
+                    self.assertEqual(
+                        _track((weak,), _direct_polarity=polarity),
+                        (),
+                    )
+                    self.assertEqual(
+                        _track((support_limited,), _direct_polarity=polarity),
+                        (),
+                    )
+            actual_base = _track((base,))
+            actual_fresh_raw = _track((fresh_raw,))
+
+        self.assertEqual(actual_base, expected_base)
+        self.assertEqual(actual_fresh_raw, expected_fresh_raw)
+        self.assertNotEqual(
+            expected_base[0].transition_ids,
+            expected_fresh_raw[0].transition_ids,
+        )
+        self.assertNotEqual(
+            expected_base[0].region_id,
+            expected_fresh_raw[0].region_id,
+        )
+        self.assertTrue(
+            all(
+                region.region_id.startswith("side-region:")
+                for region in actual_base + actual_fresh_raw
+            )
+        )
 
     def test_polarity_is_strict_and_only_direct_trace_accepts_it(self):
         measurement = _mixed_measurement()
