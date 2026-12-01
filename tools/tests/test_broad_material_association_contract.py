@@ -115,7 +115,7 @@ def _oracle_maximal_sets(
 
 def _live_broad_index_storage(frame, module_name: str, *,
                              temporary_masks=(), temporary_mask_slots=0,
-                             returned_required=None):
+                             returned_required=None, returned_conflict=None):
     """Count live index containers without consulting the association receipt."""
     slots, seen, entries, receipt = 0, set(), [], None
 
@@ -196,6 +196,9 @@ def _live_broad_index_storage(frame, module_name: str, *,
                 slots += count_ranges(values.get("ranges"))
                 slots += count_bounds(values.get("bounds"))
                 slots += count_container(values.get("cached"))
+            elif cursor.f_code.co_name == "physical_conflict":
+                for name in ("pool", "lo_owners", "hi_owners", "conflict"):
+                    slots += count_container(values.get(name))
             elif cursor.f_code.co_name == "members":
                 slots += count_numeric(values.get("mask"))
                 slots += count_container(values.get("result"))
@@ -227,12 +230,13 @@ def _live_broad_index_storage(frame, module_name: str, *,
         cursor = cursor.f_back
     slots += sum(count_numeric(value) for value in temporary_masks)
     slots += temporary_mask_slots + count_updated(returned_required)
+    slots += count_container(returned_conflict)
     return slots, tuple(entries), receipt
 
 
 def _broad_storage_snapshot(frame, event, argument, module_name):
     """Include returned objects and the binary result beside a bit operand."""
-    temporary_masks, temporary_slots, returned_required = (), 0, None
+    temporary_masks, temporary_slots, returned_required, returned_conflict = (), 0, None, None
     if event == "return" and frame.f_code.co_name == "bit":
         temporary_masks = (argument,)
         raw_count = len(frame.f_locals["ranks"])
@@ -243,9 +247,12 @@ def _broad_storage_snapshot(frame, event, argument, module_name):
         temporary_slots = (digits * sys.int_info.sizeof_digit + 7) // 8
     elif event == "return" and frame.f_code.co_name == "add_required":
         returned_required = argument
+    elif event == "return" and frame.f_code.co_name == "physical_conflict":
+        returned_conflict = argument
     return _live_broad_index_storage(
         frame, module_name, temporary_masks=temporary_masks,
         temporary_mask_slots=temporary_slots, returned_required=returned_required,
+        returned_conflict=returned_conflict,
     )
 
 
@@ -811,6 +818,77 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             self.assertEqual(result.state, BroadAssociationState.COMPLETE)
             self.assertEqual(_path_sets(result), expected)
             self.assertLessEqual(result.work.charged_work, 5 * len(points) ** 2)
+            self.assertGreater(peak_live_slots, 0)
+            self.assertLessEqual(peak_live_slots, result.work.peak_point_reference_count)
+            self.assertLessEqual(result.work.peak_point_reference_count,
+                                 2 * len(points) * len(traces) + 2 * len(traces))
+
+    def test_failed_clip_owner_scheduling_completes_all_material_paths(self) -> None:
+        traces = tuple(289 + 176 * index for index in range(14))
+        rows = (
+            (0, 37.0, 30.5, 44.5, 1, "left"),
+            (0, 55.5, 48.5, 62.5, -1, "right"),
+            (1, 50.0, 40.5, 59.5, -1, "right"),
+            (2, 47.5, 37.5, 58.5, -1, "right"),
+            (3, 44.5, 35.5, 55.5, -1, "right"),
+            (4, 42.5, 32.5, 54.5, -1, "right"),
+            (5, 41.0, 31.5, 50.5, -1, "right"),
+            (6, 40.0, 30.5, 49.5, -1, "right"),
+            (7, 40.5, 33.5, 46.5, -1, "right"),
+            (9, 45.5, 36.5, 54.5, -1, "right"),
+            (10, 32.5, 29.5, 35.5, 1, "left"),
+            (10, 44.0, 41.5, 46.5, -1, "right"),
+            (10, 52.0, 47.5, 63.5, -1, "right"),
+            (11, 35.5, 33.5, 37.5, 1, "left"),
+            (11, 38.5, 37.5, 40.5, 1, "right"),
+            (11, 47.5, 45.5, 49.5, -1, "right"),
+            (11, 56.0, 51.5, 66.5, -1, "right"),
+            (12, 59.5, 55.5, 69.5, -1, "right"),
+            (13, 38.0, 35.5, 43.5, 1, "right"),
+            (13, 46.0, 45.5, 46.5, -1, "right"),
+            (13, 61.5, 57.5, 72.5, -1, "right"),
+        )
+        points = tuple(_broad_point(traces, ordinal, coordinate,
+            identity=f"material-peak:{index}", physical=(low, high),
+            polarity=polarity, background=MaterialBackgroundSide(side))
+            for index, (ordinal, coordinate, low, high, polarity, side) in enumerate(rows))
+        bounds = dict(connection_px=5.409354120267261,
+                      maximum_slope=0.06992681194351041,
+                      maximum_missing_lattice_steps=1)
+        # The oracle enumerates every one-or-none choice. Only polarity and
+        # background, which cannot coexist in any path, partition its work.
+        classes = {(point.transition.polarity, point.transition.background_side) for point in points}
+        expected = set().union(*(
+            _oracle_maximal_sets(tuple(point for point in points
+                                       if (point.transition.polarity, point.transition.background_side) == kind),
+                                 traces, **bounds)
+            for kind in classes
+        ))
+        self.assertEqual(len(expected), 3)
+        for ordered in (points, tuple(reversed(points))):
+            peak_live_slots = 0
+
+            def inspect_live(frame, event, argument):
+                nonlocal peak_live_slots
+                if (event in ("line", "return")
+                        and frame.f_globals.get("__name__") == associate_broad_material.__module__
+                        and frame.f_code.co_name in (
+                            "visit", "reference_peak", "propagate", "descend", "add_required",
+                            "members", "viability", "bit", "physical_conflict", "certificate_owner")):
+                    slots, _entries, _receipt = _broad_storage_snapshot(
+                        frame, event, argument, associate_broad_material.__module__)
+                    peak_live_slots = max(peak_live_slots, slots)
+                return inspect_live
+
+            previous_trace = sys.gettrace()
+            sys.settrace(inspect_live)
+            try:
+                result = self._associate(ordered, traces, **bounds)
+            finally:
+                sys.settrace(previous_trace)
+            self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+            self.assertEqual(_path_sets(result), expected)
+            self.assertLess(result.work.charged_work, 5 * len(points) ** 2)
             self.assertGreater(peak_live_slots, 0)
             self.assertLessEqual(peak_live_slots, result.work.peak_point_reference_count)
             self.assertLessEqual(result.work.peak_point_reference_count,

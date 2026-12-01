@@ -374,10 +374,33 @@ def associate_broad_material(
                     # Pairwise intercept intervals characterize the slope
                     # interval. Only after actual clipping failed do we seek
                     # a smaller outward-certified conflict (at most 4 raw).
+                    # The new raw made the previously clipped prefix empty.
+                    # In a competing component, try that raw and the full
+                    # trace-span endpoints before unrelated physical pairs.
+                    # This only schedules the same outward certificates;
+                    # one-peak-per-trace components keep their original order.
+                    failed_rank = (0 if unique_traces else len(pool) - 1 if rank == 1
+                                   else max(0, rank - 1))
+
+                    def certificate_owner(position):
+                        if not failed_rank:
+                            return pool[position]
+                        if not position:
+                            return pool[failed_rank]
+                        if position == 1:
+                            return pool[0]
+                        if failed_rank == len(pool) - 1:
+                            return pool[position - 1]
+                        if position == 2:
+                            return pool[-1]
+                        original = position - 2
+                        return pool[original + (original >= failed_rank)]
+
                     lo_bound, hi_bound, lo_owners, hi_owners = base_bounds
-                    for rank, current in enumerate(pool):
-                        for previous_rank in range(rank):
-                            prior = pool[previous_rank]
+                    for pair_rank in range(len(pool)):
+                        current = certificate_owner(pair_rank)
+                        for previous_rank in range(pair_rank):
+                            prior = certificate_owner(previous_rank)
                             lo, hi = pair_bounds(prior, current)
                             if lo > lo_bound:
                                 lo_bound, lo_owners = lo, (prior, current)
