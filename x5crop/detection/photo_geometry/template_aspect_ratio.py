@@ -39,13 +39,7 @@ def derive_aperture_aspect_ratio_authority(
     width_ids = source_geometry.width_state.observation_ids
     if width_ids != source_frame_width_authority.observation_ids:
         raise ValueError("source geometry and canonical W authority disagree")
-    if (
-        source_geometry.width_state.scale_authority
-        != source_geometry.height_state.scale_authority
-    ):
-        return unavailable_aperture_aspect_ratio_authority(
-            "source axes do not share one scan-scale identity"
-        )
+    source_geometry.validate_scale_authority()
     raw_ratio = PositiveInterval(
         spec.raw_width_over_height_minimum,
         spec.raw_width_over_height_maximum,
@@ -70,9 +64,9 @@ def derive_aperture_aspect_ratio_authority(
     height_guard_ratio = (
         height_guard_mm / source_geometry.frame_spec.frame_height_mm
     )
-    # SourceScanGeometry proves one shared scale identity.  This exact 1 is a
-    # correlation fact, not the forbidden recombination of two scale ranges.
-    scale_ratio = PositiveInterval.exact(1.0)
+    # Keep the original declared relation, not a ratio reconstructed from
+    # axis states subsequently clipped by photograph measurements.
+    scale_ratio = source_geometry.scale_authority.scale_height_over_width
     width = source_geometry.width_state.extent_projection_px()
     inferred = FiniteInterval(
         width.minimum * scale_ratio.minimum / ratio.maximum,
@@ -219,6 +213,7 @@ def apply_inferred_aperture_height(
         source_geometry.frame_spec,
         source_geometry.width_state,
         height_state,
+        scale_authority=source_geometry.scale_authority,
     )
 
 

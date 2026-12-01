@@ -174,8 +174,10 @@ def build_placement_acceptability_features(
     }
     width = pitch.canonical_frame_width_px
     height = cross.bottom_canonical_px - cross.top_canonical_px
-    scale_authority = placement.source_scan_geometry.width_state.scale_authority
-    scale = (scale_authority.minimum + scale_authority.maximum) / 2.0
+    width_scale_authority = placement.source_scan_geometry.width_state.scale_authority
+    height_scale_authority = placement.source_scan_geometry.height_state.scale_authority
+    width_scale = (width_scale_authority.minimum + width_scale_authority.maximum) / 2.0
+    height_scale = (height_scale_authority.minimum + height_scale_authority.maximum) / 2.0
     template_pitch = (sequence.template.pitch_px.minimum + sequence.template.pitch_px.maximum) / 2.0
     if height <= 0.0:
         raise ValueError("placement features require a positive cross span")
@@ -199,9 +201,9 @@ def build_placement_acceptability_features(
         "phase_support_coverage_fraction": sequence.phase_support_coverage / (count + 1),
         "sequence_residual_relative": sequence.residual_sum_px / (len(bound) * width),
         "sequence_contradiction_count": float(sequence.contradicted_observation_count),
-        "width_absolute_relative_deviation": abs(width / (scale * placement.frame_spec.frame_width_mm) - 1.0),
+        "width_absolute_relative_deviation": abs(width / (width_scale * placement.frame_spec.frame_width_mm) - 1.0),
         "width_relative_uncertainty": (pitch.frame_width_px.maximum - pitch.frame_width_px.minimum) / width,
-        "cross_span_absolute_relative_deviation": abs(height / (scale * placement.frame_spec.frame_height_mm) - 1.0),
+        "cross_span_absolute_relative_deviation": abs(height / (height_scale * placement.frame_spec.frame_height_mm) - 1.0),
         "cross_height_relative_uncertainty": cross.fixed_height_px.width / height,
         "pitch_absolute_relative_deviation": abs(pitch.canonical_pitch_px / template_pitch - 1.0),
         "pitch_relative_uncertainty": (pitch.pitch_interval_px.maximum - pitch.pitch_interval_px.minimum) / pitch.canonical_pitch_px,

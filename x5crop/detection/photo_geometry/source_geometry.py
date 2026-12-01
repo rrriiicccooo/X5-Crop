@@ -8,6 +8,7 @@ from ...domain import FiniteInterval, PositiveInterval
 from ...formats import FramePhysicalSpec, OUTPUT_PROTECTION_SPEC
 from .joint_axis_geometry import JointAxisGeometry
 from .physical_identity import physical_fact_id
+from ..evidence.scan_canvas import CanvasAxisScaleIntervals
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ def centered_short_axis_authority_px(
 class SourceScanGeometry:
     geometry_id: str
     frame_spec: FramePhysicalSpec
+    scale_authority: CanvasAxisScaleIntervals
     width_state: JointAxisGeometry
     height_state: JointAxisGeometry
 
@@ -83,23 +85,10 @@ class SourceScanGeometry:
         cls,
         frame_spec: FramePhysicalSpec,
         *,
-        width_scale_px_per_mm: PositiveInterval,
-        height_scale_px_per_mm: PositiveInterval,
+        scale_authority: CanvasAxisScaleIntervals,
     ) -> "SourceScanGeometry":
-        shared_scale_minimum = max(
-            width_scale_px_per_mm.minimum,
-            height_scale_px_per_mm.minimum,
-        )
-        shared_scale_maximum = min(
-            width_scale_px_per_mm.maximum,
-            height_scale_px_per_mm.maximum,
-        )
-        if shared_scale_maximum < shared_scale_minimum:
-            raise ValueError("holder axes do not provide one source scan scale")
-        shared_scale = PositiveInterval(
-            shared_scale_minimum,
-            shared_scale_maximum,
-        )
+        if not isinstance(scale_authority, CanvasAxisScaleIntervals):
+            raise TypeError('source geometry requires its complete scan-window authority')
         width_factor_minimum, width_factor_maximum = (
             frame_spec.width_factor_bounds
         )
@@ -109,7 +98,7 @@ class SourceScanGeometry:
         width = JointAxisGeometry.create(
             axis_name="width",
             design_extent_mm=frame_spec.frame_width_mm,
-            scale_interval_px_per_mm=shared_scale,
+            scale_interval_px_per_mm=scale_authority.width_axis_px_per_mm,
             factor_interval=PositiveInterval(
                 width_factor_minimum,
                 width_factor_maximum,
@@ -118,7 +107,7 @@ class SourceScanGeometry:
         height = JointAxisGeometry.create(
             axis_name="height",
             design_extent_mm=frame_spec.frame_height_mm,
-            scale_interval_px_per_mm=shared_scale,
+            scale_interval_px_per_mm=scale_authority.height_axis_px_per_mm,
             factor_interval=PositiveInterval(
                 height_factor_minimum,
                 height_factor_maximum,
@@ -128,10 +117,10 @@ class SourceScanGeometry:
             geometry_id=physical_fact_id(
                 "source-scan-geometry",
                 frame_spec.identity_fields,
-                width_scale_px_per_mm,
-                height_scale_px_per_mm,
+                scale_authority,
             ),
             frame_spec=frame_spec,
+            scale_authority=scale_authority,
             width_state=width,
             height_state=height,
         )
@@ -144,10 +133,15 @@ class SourceScanGeometry:
             or self.width_state.design_extent_mm != self.frame_spec.frame_width_mm
             or self.height_state.design_extent_mm
             != self.frame_spec.frame_height_mm
-            or self.width_state.scale_authority
-            != self.height_state.scale_authority
         ):
             raise ValueError("source scan geometry is invalid")
+        self.validate_scale_authority()
+
+    def validate_scale_authority(self):
+        if (not isinstance(self.scale_authority, CanvasAxisScaleIntervals)
+                or self.width_state.scale_authority != self.scale_authority.width_axis_px_per_mm
+                or self.height_state.scale_authority != self.scale_authority.height_axis_px_per_mm):
+            raise ValueError('source axes changed their original scan-window authority')
 
     @classmethod
     def from_axis_states(
@@ -155,11 +149,13 @@ class SourceScanGeometry:
         frame_spec: FramePhysicalSpec,
         width_state: JointAxisGeometry,
         height_state: JointAxisGeometry,
+        *,
+        scale_authority: CanvasAxisScaleIntervals,
     ) -> "SourceScanGeometry":
         """Create one source owner for shared W_px and H_px feasibility.
 
-        The holder establishes one nominal scan scale when ``create`` is
-        called.  Once photograph edges are observed, a small camera-aperture
+        The declared window establishes paired axis authority in ``create``.
+        Once photograph edges are observed, a small camera-aperture
         difference and a small scan-scale difference are indistinguishable to
         this cropper.  Direct width evidence therefore narrows W_px and direct
         height evidence narrows H_px.  This constructor never turns one into
@@ -173,19 +169,20 @@ class SourceScanGeometry:
             or height_state.axis_name != "height"
             or width_state.design_extent_mm != frame_spec.frame_width_mm
             or height_state.design_extent_mm != frame_spec.frame_height_mm
-            or width_state.scale_authority != height_state.scale_authority
         ):
-            raise ValueError("source W/H states do not share holder authority")
+            raise ValueError("source W/H states describe different frame physics")
         return cls(
             geometry_id=physical_fact_id(
                 "source-scan-geometry",
                 frame_spec.identity_fields,
+                scale_authority,
                 width_state.vertices,
                 height_state.vertices,
                 width_state.observation_ids,
                 height_state.observation_ids,
             ),
             frame_spec=frame_spec,
+            scale_authority=scale_authority,
             width_state=width_state,
             height_state=height_state,
         )
@@ -194,10 +191,11 @@ class SourceScanGeometry:
         self,
         other: "SourceScanGeometry",
     ) -> "SourceScanGeometry":
-        if self.frame_spec != other.frame_spec:
-            raise ValueError("source geometries use different frame specs")
+        if self.frame_spec != other.frame_spec or self.scale_authority != other.scale_authority:
+            raise ValueError("source geometries use different frame specs or scan-window authority")
         return SourceScanGeometry.from_axis_states(
             self.frame_spec,
             self.width_state.intersect_state(other.width_state),
             self.height_state.intersect_state(other.height_state),
+            scale_authority=self.scale_authority,
         )

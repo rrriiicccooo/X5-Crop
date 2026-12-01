@@ -29,6 +29,7 @@ class CanvasAxisScaleIntervals:
     holder_profile_id: str
     width_axis_px_per_mm: PositiveInterval
     height_axis_px_per_mm: PositiveInterval
+    scale_height_over_width: PositiveInterval
     source_width_axis: str
     source_height_axis: str
 
@@ -41,6 +42,14 @@ class CanvasAxisScaleIntervals:
             or self.source_width_axis == self.source_height_axis
         ):
             raise ValueError("photo width/height axes must map to distinct source axes")
+        if any(not isinstance(value, PositiveInterval) for value in (
+                self.width_axis_px_per_mm, self.height_axis_px_per_mm, self.scale_height_over_width)):
+            raise TypeError('canvas scale requires typed axis intervals and their joint ratio')
+        implied_minimum = self.height_axis_px_per_mm.minimum / self.width_axis_px_per_mm.maximum
+        implied_maximum = self.height_axis_px_per_mm.maximum / self.width_axis_px_per_mm.minimum
+        if (self.scale_height_over_width.minimum < implied_minimum - 1e-12
+                or self.scale_height_over_width.maximum > implied_maximum + 1e-12):
+            raise ValueError('canvas scale ratio contradicts its original axis intervals')
 
 
 @dataclass(frozen=True)
@@ -179,7 +188,7 @@ def observe_scan_canvas(
             provenance=provenance,
         )
     observed_aspect = float(work_width_px) / float(work_height_px)
-    physical_tolerance = configuration.physical_extent_tolerance_ratio
+    physical_tolerance = configuration.profile_scale_tolerance_ratio
 
     def _scale_interval(
         observed_px: int,
@@ -259,6 +268,10 @@ def observe_scan_canvas(
             provenance=provenance,
         )
     profile = selected.profile
+    # Declared extents own the axis scales. Matching allowance does not
+    # become a physical measurement interval.
+    width_scale = float(work_width_px) / profile.long_axis_mm
+    height_scale = float(work_height_px) / profile.short_axis_mm
     return ScanCanvasEvidence(
         outcome=ScanCanvasOutcome.SUPPORTED,
         observed_long_axis_px=work_width_px,
@@ -267,8 +280,9 @@ def observe_scan_canvas(
         selected_profile=profile,
         axis_scales=CanvasAxisScaleIntervals(
             holder_profile_id=profile.profile_id,
-            width_axis_px_per_mm=selected.shared_scale_px_per_mm,
-            height_axis_px_per_mm=selected.shared_scale_px_per_mm,
+            width_axis_px_per_mm=PositiveInterval(width_scale, width_scale),
+            height_axis_px_per_mm=PositiveInterval(height_scale, height_scale),
+            scale_height_over_width=PositiveInterval.exact(height_scale / width_scale),
             source_width_axis="x" if is_horizontal_layout(layout) else "y",
             source_height_axis="y" if is_horizontal_layout(layout) else "x",
         ),

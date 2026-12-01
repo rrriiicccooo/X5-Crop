@@ -9,10 +9,9 @@ from ..utils import require_unit_interval
 @dataclass(frozen=True)
 class ScanCanvasDetectionConfiguration:
     profiles: tuple[ScanCanvasPhysicalSpec, ...]
-    # Holder catalogue dimensions are nominal mould/scan extents, not a
-    # calibration ruler.  This interval is the scale authority used by
-    # physical feasibility and missing-edge inference.
-    physical_extent_tolerance_ratio: float = 0.035
+    # Matches a raster to a registered holder profile. This allowance does
+    # not add uncertainty to the declared scan-window dimensions.
+    profile_scale_tolerance_ratio: float = 0.035
 
     def __post_init__(self) -> None:
         profile_ids = tuple(profile.profile_id for profile in self.profiles)
@@ -21,10 +20,10 @@ class ScanCanvasDetectionConfiguration:
                 "scan-canvas detection profiles must be unique"
             )
         require_unit_interval(
-            "scan-canvas physical extent tolerance",
-            self.physical_extent_tolerance_ratio,
+            "scan-canvas profile matching tolerance",
+            self.profile_scale_tolerance_ratio,
         )
-        if self.physical_extent_tolerance_ratio <= 0.0:
+        if self.profile_scale_tolerance_ratio <= 0.0:
             raise ValueError(
-                "scan-canvas physical extent tolerance must be positive"
+                "scan-canvas profile matching tolerance must be positive"
             )

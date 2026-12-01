@@ -62,7 +62,12 @@ SlotCountRequest
 | `120-66` | 56 × 56 mm | 无 | 3 |
 | `120-67` | 70 × 56 mm | 无 | 普通片夹 3，短片夹 2 |
 
-片夹画布提供大致 px/mm、有效区域和 format/count 相容性，不提供照片组长轴中心。Frame 兼容范围由
+片夹扫描区域使用用户登记的物理尺寸，按实际 raster 的长、短轴分别换算 px/mm；它提供有效区域和
+format/count 相容性，不提供照片组长轴中心。Profile 匹配容差只用于匹配，不加入已登记尺寸的测量区间。
+`CanvasAxisScaleIntervals` 保存同一来源的两轴比例、原 TIFF 轴映射及 `scale_height_over_width` 关联；
+当前声明窗口的两轴比例是 point interval。`SourceScanGeometry` 必须保留整份 authority，各轴状态分别
+回链自己的比例，跨 lane 合并须具有相同 authority。数值区间相等不能替代来源身份，也不能自行证明比例为 1。
+Frame 兼容范围由
 `ApertureCompatibilitySpec` 以同一混合物理模型计算，不为 format 或样片保存独立 tolerance：
 
 ```text
@@ -70,7 +75,8 @@ guard_W = max(0.95 mm, 2.4% × nominal_W)
 guard_H = max(0.70 mm, 1.8% × nominal_H)
 W compatibility = nominal_W ± guard_W
 H compatibility = nominal_H ± guard_H
-holder extent = 物理名义范围 ±3.5%
+scale_W = source_long_px / declared_scan_long_mm
+scale_H = source_short_px / declared_scan_short_mm
 ```
 
 W 与 H 使用不同参数，但所有 format 共用公式与 owner。当前数值使用 105 个合格 source、494 个完整
@@ -138,8 +144,8 @@ Direct H 存在时优先承担 cross；ratio authority 的 unavailable 或 physi
 Separator 不复用 aperture compatibility。`G_format` 是理论搜索中心；实际 separator gap 由 material
 两侧直接 START/END 与 local advance 拥有。黄金 gap 的局部与跨 source 变化远大于 aperture 轴尺寸，
 用名义 gap 周围的对称混合 guard 会同时过窄又接近零下界；后续如需扩大召回，应单独校准非对称的
-候选无关搜索 coverage，不改变已观察 gap。Holder extent 目前只有独立的片夹设计范围 ±3.5%；同一批
-holder-normalized 黄金尺寸不能反过来独立校准它，除非以后取得外部 holder metrology。`1.1H` enclosing
+候选无关搜索 coverage，不改变已观察 gap。已声明扫描区域的比例与照片 aperture 的变化分别拥有权限；
+同一批黄金不能反过来把 profile 匹配容差变成物理尺寸误差。`1.1H` enclosing
 support、lattice residual 与固定 `1.1W × 1.1H` 输出框分别拥有物理搜索范围、统计残差和产品留边，
 不能合并成 aperture tolerance。
 
@@ -2888,7 +2894,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 153。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 154。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
