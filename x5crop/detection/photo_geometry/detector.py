@@ -476,10 +476,14 @@ def reconstruct_photo_geometry(
             and proposal is not None and proposal.state == TemplateProposalState.GENERATED
             and any(assessment.state != EvidenceState.SUPPORTED
                     for assessment in proposal.direct_use_budget_assessments))
-        # A unique global fit can still lack a usable fixed window. Consume
-        # the already registered complete photo measurements in that case.
-        if (members is None and lane.phase_competition.status==PhaseFitStatus.RESOLVED
-                and (lane.cross_competition.status==CrossFitStatus.UNRESOLVED or resolved_budget_failure)
+        # A retained ambiguous interpretation can supply Review proposals.
+        # Its local measurements never grant the phase a canonical winner.
+        retained_phase_review = (lane.phase_competition.status == PhaseFitStatus.AMBIGUOUS
+            and lane.phase_competition.best is not None
+            and lane.cross_competition.status != CrossFitStatus.BOUND_EXCEEDED)
+        if (members is None
+                and (retained_phase_review or lane.phase_competition.status==PhaseFitStatus.RESOLVED
+                     and (lane.cross_competition.status==CrossFitStatus.UNRESOLVED or resolved_budget_failure))
                 and lane.phase_input.source_domain is not None):
             photo_frame_cross=build_photo_frame_cross_collection(
                 phase=lane.phase_competition,source_width_authority=lane.source_frame_width_authority,

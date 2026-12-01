@@ -59,6 +59,9 @@ Position anchors, common width, and pitch vary together while retaining the comp
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not
 exclude another interpretation. When position or contact relations remain ambiguous, each interpretation keeps its own
 native boundaries and allowed position ranges for review.
+When position remains ambiguous, the program can also check the complete top and bottom boundary set within each
+photo of a retained interpretation and provide a full crop proposal. The report marks this proposal for manual
+review. Passing its window budget does not resolve placement ambiguity or permit automatic TIFF output.
 Reports retain direct-boundary proposals, calibrated-template proposals, and diagnostic proposals blocked by evidence,
 with each proposal's geometric basis and unresolved reason. Counterevidence remains attached to diagnostic proposals,
 which still require manual review.

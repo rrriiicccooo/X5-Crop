@@ -257,7 +257,7 @@ class LatticePhotoFrameCollectionReplayContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_photo_frame_registration_replay(case.prepared, decoded)
 
-    def test_final_collection_still_requires_a_resolved_phase(self):
+    def test_final_collection_rejects_an_unresolved_phase_without_a_retained_review_scope(self):
         case = SimpleNamespace(**vars(self.case))
         case.prepared = SimpleNamespace(**vars(self.case.prepared))
         case.prepared.phase_competition = SimpleNamespace(**vars(self.case.prepared.phase_competition))

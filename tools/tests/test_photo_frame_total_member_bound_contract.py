@@ -16,7 +16,7 @@ class PhotoFrameTotalMemberBoundContractTest(unittest.TestCase):
         stage=_stage(inputs,baseline.budget)
         count=sum(len(item.member_fits) for item in baseline.assessments)
         with patch.object(owner,'MAX_CROSS_PAIRS',count):
-            actual=owner.assess_photo_frame_cross_stage(stage,
+            actual=owner.assess_photo_frame_cross_stage(stage,phase=inputs.phase,
                 original_cross_input=inputs.original_input,coarse_bindings=())
         self.assertTrue(actual.complete)
         self.assertEqual(sum(len(item.member_fits) for item in actual.assessments),count)
@@ -28,7 +28,7 @@ class PhotoFrameTotalMemberBoundContractTest(unittest.TestCase):
         count=sum(len(item.member_fits) for item in baseline.assessments)
         with patch.object(owner,'MAX_CROSS_PAIRS',count-1), patch.object(
                 owner,'assess_photo_frame_cross',wraps=owner.assess_photo_frame_cross) as solve:
-            actual=owner.assess_photo_frame_cross_stage(stage,
+            actual=owner.assess_photo_frame_cross_stage(stage,phase=inputs.phase,
                 original_cross_input=inputs.original_input,coarse_bindings=())
             self.assertFalse(actual.complete)
             self.assertEqual(actual.failure_kind,owner.PhotoFrameCrossFailureKind.CROSS_BOUND_EXCEEDED)

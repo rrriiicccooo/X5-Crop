@@ -23,6 +23,7 @@ from .template_photo_frame_height import (
     native_photo_frame_height_measurement_bounds,
     native_photo_frame_partial_projection_bounds,
 )
+from .template_photo_frame_collection import photo_frame_interpretation_scope
 from .template_placement import compose_format_placement
 from .template_photo_frame_output_size import (
     native_photo_frame_output_size_assessment, native_photo_frame_output_size_bounds,
@@ -149,8 +150,9 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     """One fixed source size; complete separate uncertainty sets for every slot."""
     if not batch.complete:
         raise ValueError('Frame common output requires the entire independent Cross batch')
-    if any(not scope.domain.matches_sequence(phase.best) for scope in batch.frame_scopes):
-        raise ValueError('Frame common output changed its resolved phase interpretation')
+    if (batch.interpretation_scope != photo_frame_interpretation_scope(phase)
+            or any(not scope.domain.matches_sequence(phase.best) for scope in batch.frame_scopes)):
+        raise ValueError('Frame common output changed its original interpretation scope')
     frozen=tuple(fit for members in batch.frozen_member_fits for fit in members)
     enclosing=any(assessment.enclosing_member_indices for assessment in batch.assessments)
     whole_source=(source_output_count==batch.budget.frame_count and not source_geometry.height_state.observation_ids)

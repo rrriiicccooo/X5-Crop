@@ -35,6 +35,21 @@ class PhotoFrameCrossFailureKind(str,Enum):
     METADATA_BOUND_EXCEEDED='metadata_bound_exceeded'
 
 
+class PhotoFrameInterpretationScope(str, Enum):
+    RESOLVED_PHASE = 'resolved_phase'
+    RETAINED_BEST_REVIEW = 'retained_best_review'
+
+
+def photo_frame_interpretation_scope(phase):
+    """Measurement under a retained fit never confirms that interpretation."""
+    if phase.best is None:
+        return None
+    return {
+        PhaseFitStatus.RESOLVED: PhotoFrameInterpretationScope.RESOLVED_PHASE,
+        PhaseFitStatus.AMBIGUOUS: PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW,
+    }.get(phase.status)
+
+
 @dataclass(frozen=True)
 class PhotoFrameCrossBudget:
     frame_count: int
@@ -219,6 +234,7 @@ class PhotoFrameRegistrationCheckpoint:
 @dataclass(frozen=True)
 class PhotoFrameCrossCollection:
     budget: PhotoFrameCrossBudget
+    interpretation_scope: PhotoFrameInterpretationScope
     frame_scopes: tuple[PhotoFrameMeasurementScope,...]
     registrations: tuple[PhotoFrameCrossRegistration,...]
     assessments: tuple[PhotoFrameCrossAssessment,...]
@@ -258,6 +274,8 @@ class PhotoFrameCrossCollection:
                                                          for item in self.assessments)
 
     def __post_init__(self):
+        if not isinstance(self.interpretation_scope, PhotoFrameInterpretationScope):
+            raise TypeError('Frame Cross collection requires its original interpretation scope')
         budget=self.budget
         stage = self.early_registration_stage
         registration_budget = budget if stage is None else stage.budget
@@ -356,8 +374,9 @@ def validate_photo_frame_collection_parent(prepared,batch):
         original.maximum_compatible_pairs,original.maximum_evaluated_fits,
         prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes)
     if (not isinstance(batch,PhotoFrameCrossCollection) or batch.budget!=expected
-            or phase.status!=PhaseFitStatus.RESOLVED or prepared.phase_input.source_domain is None):
-        raise ValueError('Frame Cross collection changed its original lane budget or resolved phase')
+            or batch.interpretation_scope != photo_frame_interpretation_scope(phase)
+            or prepared.phase_input.source_domain is None):
+        raise ValueError('Frame Cross collection changed its original lane budget or interpretation scope')
     if batch.early_registration_stage is not None:
         validate_photo_frame_registration_parent(prepared, batch.early_registration_stage)
     if batch.early_registration_stage is None:
@@ -480,7 +499,7 @@ def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_e
         source_extent,width_axis,original_cross_input,original_cross,original_registration_work,
         coarse_bindings,maximum_temporary_bytes,prior_peak_temporary_bytes,registration_stage=None):
     """Use one remaining lane budget; no successful Frame prefix is output."""
-    if phase.status!=PhaseFitStatus.RESOLVED or phase.best is None:
+    if photo_frame_interpretation_scope(phase) is None:
         return None
     measurements={item.query.purpose:item for item in measurement_sets
                   if item.query.purpose in (QueryPurpose.TOP_CORRIDOR,QueryPurpose.BOTTOM_CORRIDOR)}
@@ -497,12 +516,12 @@ def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_e
         original.maximum_fitted_observations,original.maximum_compatible_pairs,original.maximum_evaluated_fits,
         maximum_temporary_bytes)
     if registration_stage is not None:
-        return assess_photo_frame_cross_stage(registration_stage, original_cross_input=original,
+        return assess_photo_frame_cross_stage(registration_stage, phase=phase, original_cross_input=original,
             coarse_bindings=coarse_bindings, solver_budget=budget, following_membership=membership)
     stage = register_photo_frame_cross_stage(phase=phase, source_width_authority=source_width_authority,
         sequence_edges=sequence_edges, measurement_sets=measurement_sets, source_extent=source_extent,
         width_axis=width_axis, budget=budget)
-    return assess_photo_frame_cross_stage(stage, original_cross_input=original, coarse_bindings=coarse_bindings)
+    return assess_photo_frame_cross_stage(stage, phase=phase, original_cross_input=original, coarse_bindings=coarse_bindings)
 
 
 def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_edges, measurement_sets,
@@ -597,13 +616,17 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     return result(None)
 
 
-def assess_photo_frame_cross_stage(stage, *, original_cross_input, coarse_bindings, solver_budget=None,
+def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse_bindings, solver_budget=None,
                                   following_membership=None):
     """Solve a frozen registration once, consuming the later remaining budget."""
     if stage is None:
         return None
     if not isinstance(stage, PhotoFrameCrossRegistrationStage):
         raise TypeError('Frame Cross assessment lost its complete registration stage')
+    interpretation_scope = photo_frame_interpretation_scope(phase)
+    if interpretation_scope is None or any(not scope.domain.matches_sequence(phase.best)
+                                          for scope in stage.frame_scopes):
+        raise ValueError('Frame Cross assessment changed its original retained interpretation')
     budget = stage.budget if solver_budget is None else solver_budget
     registration_fields = ('frame_count', 'initial_top_run_count', 'initial_bottom_run_count',
         'initial_membership_visit_count', 'initial_retained_scope_bytes', 'prior_peak_temporary_bytes',
@@ -634,7 +657,7 @@ def assess_photo_frame_cross_stage(stage, *, original_cross_input, coarse_bindin
         started_peak = max(started_peak, peak)
 
     def result(failure):
-        return PhotoFrameCrossCollection(budget, scopes, registrations, tuple(assessments),
+        return PhotoFrameCrossCollection(budget, interpretation_scope, scopes, registrations, tuple(assessments),
             PhotoFrameCrossWork(planning, tracking, tracked, bounds, retained, peak, solver_retained, started_peak,
                 work.domain_proof_visit_bound,work.domain_proof_retained_byte_bound),
             failure, checkpoint, stage.lattice_domain_input)

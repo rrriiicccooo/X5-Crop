@@ -824,7 +824,13 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 从完整原登记账本重放整批计划、每份正证明及全部未通过观察，拒绝删成员、改核或以证明自授原生资格。
 
 原全图 Cross 不能完整获权，或原完整提案未通过固定窗口预算时，resolved phase 可另建立
-`PhotoFrameCrossCollection`。优先由本解释
+`PhotoFrameCrossCollection`。尚有竞争但保留 best 的 ambiguous phase，也可在全图求解结束后，用剩余
+共同预算为该原解释建立完整候选。Collection 的 `interpretation_scope` 明确区分 `resolved_phase` 与
+`retained_best_review`；后者只提供人工检查方案，不确认 phase、照片序号或跨解释共同输出资格。
+父校验和输出重放从原 phase 状态及原 best 独立重建此 scope；删改 scope、借用其它解释或将其选择为
+canonical 输出均拒绝。Unresolved、phase／Cross bound-exceeded 不触发该追加候选流程。
+原始 registration 只保存测量事实，仍可在后续 phase 降级后保留；它不承担输出 scope 的权限。
+优先由本解释
 获权的实际原生边决定；仅缺一侧时，另一侧必须是独立原生坐标，补边 W 只能来自本解释其它完整照片的
 `INDEPENDENT_COMPLETE_FRAMES` authority。格式 W、Grid、自身单边或另一解释的 W 均不能补足范围。
 两侧完整位置／方向边际和联合域在整个 TIFF 短轴上投影，全部状态的严格内部交集才可接纳采样核。
@@ -2878,7 +2884,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 152。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 153。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner

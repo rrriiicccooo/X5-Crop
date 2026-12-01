@@ -29,7 +29,7 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
             complete = _build_collection(inputs)
         with source_identity_scope():
             stage = _stage(inputs, complete.budget)
-            replayed = owner.assess_photo_frame_cross_stage(stage,
+            replayed = owner.assess_photo_frame_cross_stage(stage, phase=inputs.phase,
                 original_cross_input=inputs.original_input, coarse_bindings=())
         self.assertTrue(stage.complete)
         self.assertEqual(typed_read_model(complete), typed_read_model(replayed))
@@ -52,7 +52,7 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
                           side_effect=AssertionError('repeated tracker')) as tracker, \
              patch.object(owner, 'register_prepared_photo_frame_cross',
                           side_effect=AssertionError('repeated registration')) as fitter:
-            complete = owner.assess_photo_frame_cross_stage(stage,
+            complete = owner.assess_photo_frame_cross_stage(stage, phase=inputs.phase,
                 original_cross_input=inputs.original_input, coarse_bindings=())
         self.assertTrue(complete.complete)
         tracker.assert_not_called()
@@ -62,7 +62,7 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
         inputs = _build_inputs()
         stage = _stage(inputs, _build_collection(inputs).budget)
         with self.assertRaises(ValueError):
-            owner.assess_photo_frame_cross_stage(stage,
+            owner.assess_photo_frame_cross_stage(stage, phase=inputs.phase,
                 original_cross_input=inputs.original_input, coarse_bindings=(),
                 solver_budget=replace(stage.budget, initial_top_run_count=0))
 
@@ -73,7 +73,7 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
         self.assertFalse(stage.complete)
         with patch.object(owner, 'assess_photo_frame_cross',
                           side_effect=AssertionError('solved rejected batch')) as solver:
-            complete = owner.assess_photo_frame_cross_stage(stage,
+            complete = owner.assess_photo_frame_cross_stage(stage, phase=inputs.phase,
                 original_cross_input=inputs.original_input, coarse_bindings=())
         self.assertFalse(complete.complete)
         self.assertEqual(complete.assessments, ())
@@ -107,7 +107,7 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
             initial_visit_budget=4096-stage.own_membership_visit_count,
             initial_retained_scope_prefix_bytes=stage.started_retained_byte_bound)
         budget = replace(complete.budget, initial_membership_visit_count=0, initial_retained_scope_bytes=0)
-        result = owner.assess_photo_frame_cross_stage(stage, original_cross_input=inputs.original_input,
+        result = owner.assess_photo_frame_cross_stage(stage, phase=inputs.phase, original_cross_input=inputs.original_input,
             coarse_bindings=(), solver_budget=budget, following_membership=receipt)
         self.assertTrue(result.complete)
         self.assertEqual(result.early_registration_stage, stage)

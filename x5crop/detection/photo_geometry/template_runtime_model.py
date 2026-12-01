@@ -61,6 +61,7 @@ from .template_cross_model import (
 )
 from .template_common_output import CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, common_h_fit_members
 from .template_photo_frame_collection import (
+    PhotoFrameInterpretationScope,
     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage,
     validate_photo_frame_collection_parent, validate_photo_frame_registration_parent,
     photo_frame_following_support_memory_bound,
@@ -996,6 +997,8 @@ class TemplatePlacementCompetition:
             raise ValueError("selected placement is outside its competition")
         if common_id is not None and self.selected_placement_id == common_id and (
             common.failure is not None or authority.state != EvidenceState.SUPPORTED
+            or common.photo_frame_cross is not None
+            and common.photo_frame_cross.interpretation_scope == PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW
         ):
             raise ValueError("selected common output lacks complete member authority")
         if self.runner_up_placement_id not in ({None} | set(ids)):
@@ -1274,7 +1277,7 @@ class TemplateLaneReconstruction:
                 if common is not None and (common.photo_frame_cross!=frame_batch
                         or common.lane_id!=self.lane_id
                         or any(placement.sequence_fit!=self.prepared.phase_competition.best for placement in common.placements)):
-                    raise ValueError('Frame common output changed its original resolved phase or collection')
+                    raise ValueError('Frame common output changed its original retained phase or collection')
                 output_peak=(frame_attempt.plan.peak_temporary_byte_bound if frame_attempt.height_measurement_started
                              or frame_attempt.output_size_measurement_started
                              or frame_attempt.common_output is not None else 0)

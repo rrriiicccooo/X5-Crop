@@ -21,6 +21,7 @@ from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_fo
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFailureKind, PhaseFitResult, PhaseFitStatus, TemplatePhaseInput
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, validate_photo_frame_following_membership,
+    photo_frame_interpretation_scope,
 )
 from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFrameOutputAttempt, PhotoFrameOutputPlan
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement, compose_format_placement
@@ -172,10 +173,13 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
             if min(lane["work"]["peak_temporary_bytes"], production["peak_temporary_bytes"]) < stage.work.started_peak_temporary_byte_bound:
                 raise ValueError("native Frame report dropped started early registration memory")
         cross = prepared.cross_competition
-        if phase.status == PhaseFitStatus.RESOLVED and cross.status == CrossFitStatus.UNRESOLVED:
+        if (phase.status == PhaseFitStatus.RESOLVED and cross.status == CrossFitStatus.UNRESOLVED
+                or phase.status == PhaseFitStatus.AMBIGUOUS and phase.best is not None
+                and cross.status != CrossFitStatus.BOUND_EXCEEDED):
             purposes = {item.query.purpose.value for item in queries}
             if (prepared.phase_input.source_domain is not None and {"top_corridor", "bottom_corridor"} <= purposes
-                    and (lane["placement_proposal"]["placement_id"] is None
+                    and (phase.status == PhaseFitStatus.AMBIGUOUS
+                         or lane["placement_proposal"]["placement_id"] is None
                          or common_h_fit_members(cross, prepared.cross_registration_work) is None)):
                 raise ValueError("native Frame report omitted an applicable complete attempt ledger")
         return
@@ -188,8 +192,10 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
             or lane["work"]["peak_temporary_bytes"] < started_peak
             or production["peak_temporary_bytes"] < started_peak):
         raise ValueError("native Frame report dropped started output work or memory")
-    if phase.status != PhaseFitStatus.RESOLVED:
-        raise ValueError("native Frame output borrowed an unresolved phase interpretation")
+    if batch.interpretation_scope != photo_frame_interpretation_scope(phase):
+        raise ValueError("native Frame output changed its original interpretation scope")
+    if phase.status != PhaseFitStatus.RESOLVED and production['selected_placement_id'] is not None:
+        raise ValueError("retained native Frame interpretation acquired canonical output authority")
     lattice = phase.global_lattice_authority
     if lattice is not None and lattice.state != EvidenceState.SUPPORTED:
         lattice = None
