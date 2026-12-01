@@ -266,6 +266,12 @@ def fit_template_phase(
             tuple(sequence_measurement_sets),
         )
     registered_observations = tuple(observations)
+    contact_edges = tuple(contact_edge_observations)
+    if any(not isinstance(item, ContactEdgeObservation) for item in contact_edges):
+        raise TypeError("phase contact observations must be typed")
+    overlap_pairs = tuple(overlap_edge_pair_observations)
+    if any(not isinstance(item, OverlapEdgePairObservation) for item in overlap_pairs):
+        raise TypeError("phase overlap observations must be typed")
     separator_support = _observations.prepare_phase_separator_support(
         registered_observations,
         separator_bands,
@@ -274,6 +280,14 @@ def fit_template_phase(
     phase_separator_bands = separator_support.bands
     separator_support_ids = separator_support.resolution.edge_component_ids
     observations = separator_support.observations
+    fact_metadata_bytes = _candidate_model.phase_fact_metadata_byte_bound(len(observations))
+    from .template_direct_role_authority import potential_aggregate_coordinate_role_masks
+    relational_coordinate_masks = (potential_aggregate_coordinate_role_masks(
+        template, frozenset(item.observation_id for item in observations),
+        separator_bands, outer_material_boundaries, contact_edges,
+        overlap_pairs,
+    ) if phase_anchor_authority_ceiling is None and sequence_measurement_sets
+         and len(observations) <= max_observations else None)
     facts = _observations._facts(
         observations,
         separator_support_ids=separator_support_ids,
@@ -281,7 +295,9 @@ def fit_template_phase(
             sequence_measurement_sets[0].query.trace_positions_px
             if sequence_measurement_sets else ()
         ),
+        relational_coordinate_candidate_masks=relational_coordinate_masks,
     )
+    del relational_coordinate_masks
     direct = tuple(item for item in facts if item.direct)
     separator_pairs = _observations._separator_pair_facts(
         phase_separator_bands,
@@ -304,18 +320,6 @@ def fit_template_phase(
         ):
             raise ValueError("phase-anchor authority ceiling is invalid")
     relations = _observations._relations(adjacency_relations, template.count)
-    contact_edges = tuple(contact_edge_observations)
-    if any(
-        not isinstance(item, ContactEdgeObservation)
-        for item in contact_edges
-    ):
-        raise TypeError("phase contact observations must be typed")
-    overlap_pairs = tuple(overlap_edge_pair_observations)
-    if any(
-        not isinstance(item, OverlapEdgePairObservation)
-        for item in overlap_pairs
-    ):
-        raise TypeError("phase overlap observations must be typed")
     base = TemplateSearchReceipt(
         observation_count=len(facts),
         role_count=len(roles),
@@ -328,6 +332,7 @@ def fit_template_phase(
         phase_offset_lookup_count=0,
         direct_observation_count=len(direct),
         inferred_role_count=0,
+        peak_temporary_bytes=fact_metadata_bytes,
     )
     direct_ids = tuple(item.observation_id for item in direct)
     candidates = ()
@@ -715,7 +720,7 @@ def fit_template_phase(
             phase_offset_lookup_count=rejected_seed_count,
             direct_observation_count=len(direct),
             inferred_role_count=0,
-            peak_temporary_bytes=seed_peak_bytes,
+            peak_temporary_bytes=seed_peak_bytes + fact_metadata_bytes,
         )
         return finish(PhaseFitResult(
             template,
@@ -730,7 +735,8 @@ def fit_template_phase(
     # The admission scan is at most R coordinates per existing fitted seed:
     # O(H * R), without new hypotheses, queries, lookups or fit passes.
     matching_index = _fitting._PhaseMatchingIndex(direct, roles, separator_pairs)
-    linear_preparation = _fitting._PhaseLinearFitPreparation(matching_index)
+    linear_preparation = _fitting._PhaseLinearFitPreparation(
+        matching_index, additional_temporary_bytes=fact_metadata_bytes)
     try:
         local_candidates = tuple(
             value
@@ -1042,7 +1048,7 @@ def fit_template_phase(
             len(seeds) * len(roles) * 32 + len(ordered) * len(roles) * 96,
             overlap_validation_peak_bytes,
         ) + (len(roles) * 128 if terminal_records else 0)
-        + 8 * len(canonical_projection_records),
+        + 8 * len(canonical_projection_records) + fact_metadata_bytes,
         candidate_direct_role_authority_evaluation_count=len(
             candidate_authorities
         ),

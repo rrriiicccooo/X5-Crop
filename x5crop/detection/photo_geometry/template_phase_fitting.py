@@ -40,6 +40,7 @@ from .template_model import (
     template_role_refinement_radius_px,
 )
 from .template_pitch import refine_placement_pitch_interval
+from .template_direct_role_authority import potential_coordinate_role_matches
 from . import (
     template_phase_candidate_model as _candidate_model,
     template_phase_observations as _observations,
@@ -117,6 +118,7 @@ class _PhaseLinearFitPreparation:
     """Exact numerical results for one fixed matching input, never permissions."""
 
     index: _PhaseMatchingIndex
+    additional_temporary_bytes: int = 0
     _results: dict[tuple[object, ...], tuple[float, float, float, LatticeParameterFitBasis]] = field(
         default_factory=dict, init=False, repr=False)
     lookup_count: int = field(default=0, init=False)
@@ -126,7 +128,10 @@ class _PhaseLinearFitPreparation:
 
     def __post_init__(self) -> None:
         from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
-        if phase_lattice_fit_cache_bytes(len(self.index.roles), MAX_PHASE_LATTICE_FIT_CACHE_ENTRIES) > MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES:
+        if type(self.additional_temporary_bytes) is not int or self.additional_temporary_bytes < 0:
+            raise ValueError("lattice-fit preparation requires a nonnegative metadata bound")
+        if (phase_lattice_fit_cache_bytes(len(self.index.roles), MAX_PHASE_LATTICE_FIT_CACHE_ENTRIES)
+                + self.additional_temporary_bytes > MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES):
             raise ValueError("lattice-fit preparation exceeds the original source memory allowance")
 
     @property
@@ -246,7 +251,7 @@ def _match_roles(
             return ()
         begin = bisect_left(centers, expected - corridor)
         end = bisect_right(centers, expected + corridor)
-        return tuple(
+        values = tuple(
             item
             for item in direct[begin:end]
             if item.observation_id not in used
@@ -260,6 +265,15 @@ def _match_roles(
                 or role.role in item.qualified_anchor_roles
             )
         )
+        # A role-free statistical guide cannot displace an independently
+        # measured native coordinate from the same already-registered role
+        # corridor. Retain every native alternative and atomic separator
+        # endpoint; only search-only aggregate guides yield here.
+        if any(item.intrinsic_coordinate_basis for item in values):
+            values = tuple(item for item in values
+                           if potential_coordinate_role_matches(
+                               item.potential_coordinate_role_mask, role.role_index, len(roles)))
+        return values
 
     def compatibility_axes(
         role: TemplateRole,

@@ -337,6 +337,47 @@ def _ordered_separator_edge_pair(
     )
 
 
+def potential_aggregate_coordinate_role_masks(
+    template, observation_ids, separator_bands, outer_material_boundaries,
+    contact_edge_observations=(), overlap_edge_pair_observations=(),
+):
+    """Conservative optional-matching eligibility, never coordinate authority.
+
+    Four fixed bits describe first START, internal START, internal END and
+    last END. Keep every registered material pair, even one that may later
+    fail qualification; Contact/Overlap are also retained conservatively.
+    The complete role assessor still owns all positive and negative proofs.
+    """
+    masks = {}
+
+    def add(identity, mask):
+        if identity in observation_ids:
+            masks[identity] = masks.get(identity, 0) | mask
+
+    if template.count > 1:
+        for band in separator_bands:
+            end, start = _ordered_separator_edge_pair(band, template.direction)
+            add(end, 4)
+            add(start, 2)
+        for item in contact_edge_observations:
+            add(item.shared_edge_observation_id, 6)
+        for item in overlap_edge_pair_observations:
+            add(item.end_edge_observation_id, 6)
+            add(item.next_start_edge_observation_id, 6)
+    for item in outer_material_boundaries:
+        add(item.boundary_edge_observation_id, 1 if item.role == BoundaryRole.START else 8)
+    return masks
+
+
+def potential_coordinate_role_matches(mask, role_index, role_count):
+    """Unknown eligibility retains the original matching behavior."""
+    if mask is None:
+        return True
+    bit = (1 if role_index == 0 else 8 if role_index == role_count - 1
+           else 2 if role_index % 2 == 0 else 4)
+    return bool(mask & bit)
+
+
 def _trace_lattice_and_support_region_counts(
     observations: tuple[BoundaryEdgeObservation, ...],
     measurement_sets: tuple[PhotoBoundaryMeasurementSet, ...],
@@ -383,27 +424,30 @@ def intrinsic_direct_role_authority_bases(
     return _intrinsic_direct_role_bases(observations, region_counts)
 
 
+def intrinsic_coordinate_bases_for_observation(observation, region_count):
+    """Return only the observation-intrinsic basis, without assigning a role."""
+    return tuple(
+        basis
+        for basis, eligible in (
+            (
+                DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE,
+                region_count == SPATIAL_SUPPORT_REGION_COUNT
+                and observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+            ),
+            (
+                DirectRoleAuthorityBasis.AGGREGATE_UNION,
+                observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE,
+            ),
+        )
+        if eligible
+    )
+
+
 def _intrinsic_direct_role_bases(observations, region_counts):
     result: dict[ObservationId, tuple[DirectRoleAuthorityBasis, ...]] = {}
     for observation in observations:
-        bases = tuple(
-            basis
-            for basis, eligible in (
-                (
-                    DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE,
-                    region_counts[observation.observation_id]
-                    == SPATIAL_SUPPORT_REGION_COUNT
-                    and observation.measurement_basis
-                    == BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
-                ),
-                (
-                    DirectRoleAuthorityBasis.AGGREGATE_UNION,
-                    observation.measurement_basis
-                    == BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE,
-                ),
-            )
-            if eligible
-        )
+        bases = intrinsic_coordinate_bases_for_observation(
+            observation, region_counts[observation.observation_id])
         if bases:
             result[observation.observation_id] = bases
     return result

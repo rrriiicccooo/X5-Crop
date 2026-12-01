@@ -947,6 +947,17 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
   权限，不能改变 lineage、ordinal、winner 或 runner。受约束后仍存在另一离散
   ordinal/edge 解释时保留 runner 并产生 `discrete_phase_ambiguous`；连续最小二乘不能充当 best-score。
 
+初始 optional matching 从原登记输入编译聚合坐标的可能位置上界：首 START、内部 START、内部 END 与
+末 END 用四个固定 bit 表示，不展开 observation／role 笛卡尔积。材料两端保留相应内部位置，outer
+只保留其原边界身份及对应末端；Contact／Overlap 保守保留内部可能性，不因此取得新的聚合坐标权限。
+只有同一原走廊内已经存在 observation-intrinsic 坐标，且原 residual／角色 hint 门槛均通过时，当前位置
+不可能获权的纯 cross-height aggregate 才让位，避免较近的粗测先占位、随后被投影删除而遮住原生边线。
+这不是强度或距离排序的新加权；其它原生弱线、所有 required seed 与原始登记反证完整保留，可能位置
+上界不授予坐标、ordinal 或 rank，最终仍由原 direct-role owner 逐项核验。缺少登记测量或已有
+phase-anchor ceiling 时不启用该初始筛选，固定 mapping 不据此扩权；跨 pass 的输入变化须重新编译。
+新资格编译和 fact 字段以 `1024+256N` bytes 计入阶段峰值，N 为原完整 observation 数；拟合前与原
+数值缓存共同核验固定 32 MiB allowance，不增加查询、seed、拟合 pass 或 LP 上限。
+
 初次 seed 拟合的终端 outlier 筛选使用当前几何的 `max(3 px, 3.5% W)`。剔除后重拟合必须再次核查
 同一阈值，直到保留子集闭合；每轮只能删除原 optional binding，不重新匹配已退出的 identity，不改变
 required seed、投影权限 ceiling 或 template 的硬区间。Optional 联合拟合若使 required 越界，至多一次

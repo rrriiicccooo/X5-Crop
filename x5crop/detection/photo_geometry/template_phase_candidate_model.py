@@ -19,6 +19,13 @@ from .template_model import (
 _NUMERIC_RESIDUAL_EPSILON_PX = 1.0e-9
 
 
+def phase_fact_metadata_byte_bound(observation_count: int) -> int:
+    """Bound eligibility compilation and the two retained fact fields."""
+    if type(observation_count) is not int or observation_count < 0:
+        raise ValueError("phase fact metadata requires a nonnegative count")
+    return 1024 + 256 * observation_count
+
+
 @dataclass(frozen=True)
 class _AnchorFact:
     observation_id: ObservationId
@@ -32,6 +39,8 @@ class _AnchorFact:
     polarity: int
     qualified_anchor_roles: tuple[BoundaryRole, ...]
     source_spanning_direct_line: bool = False
+    intrinsic_coordinate_basis: bool = False
+    potential_coordinate_role_mask: int | None = None
 
     @property
     def coordinate_px(self) -> float:

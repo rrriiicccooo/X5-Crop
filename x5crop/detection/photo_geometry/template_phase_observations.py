@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Sequence
 
@@ -50,12 +51,18 @@ def _facts(
     *,
     separator_support_ids: dict[ObservationId, ObservationId] | None = None,
     registered_trace_positions_px: tuple[float, ...] = (),
+    relational_coordinate_candidate_masks: Mapping[ObservationId, int] | None = None,
 ) -> tuple[_candidate_model._AnchorFact, ...]:
+    from .template_direct_role_authority import intrinsic_coordinate_bases_for_observation
+
     separator_support_ids = separator_support_ids or {}
     result: list[_candidate_model._AnchorFact] = []
     for observation in observations:
         if not isinstance(observation, BoundaryEdgeObservation):
             raise TypeError("phase input requires typed boundary observations")
+        region_count = (independent_spatial_support_count(
+            registered_trace_positions_px, observation.trace_coordinates_px)
+            if observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE else 0)
         result.append(
             _candidate_model._AnchorFact(
                 observation_id=observation.observation_id,
@@ -93,16 +100,19 @@ def _facts(
                 source_spanning_direct_line=(
                     observation.measurement_basis
                     == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
-                    and independent_spatial_support_count(
-                        registered_trace_positions_px,
-                        observation.trace_coordinates_px,
-                    ) == SPATIAL_SUPPORT_REGION_COUNT
+                    and region_count == SPATIAL_SUPPORT_REGION_COUNT
                     and source_spanning_continuous_trace_support(
                         registered_trace_positions_px,
                         observation.trace_coordinates_px,
                         spec=PHOTO_BOUNDARY_MEASUREMENT_SPEC,
                     )
                 ),
+                intrinsic_coordinate_basis=bool(intrinsic_coordinate_bases_for_observation(
+                    observation, region_count)),
+                potential_coordinate_role_mask=(relational_coordinate_candidate_masks.get(observation.observation_id, 0)
+                    if relational_coordinate_candidate_masks is not None
+                    and observation.measurement_basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+                    else None),
             )
         )
     if len({item.observation_id for item in result}) != len(result):
