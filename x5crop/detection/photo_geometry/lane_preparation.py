@@ -549,8 +549,7 @@ def prepare_template_lane(
         raise ValueError("template registration requires scan-canvas scales")
     source_geometry = SourceScanGeometry.create(
         configuration.physical_spec.frame,
-        width_scale_px_per_mm=scales.width_axis_px_per_mm,
-        height_scale_px_per_mm=scales.height_axis_px_per_mm,
+        scale_authority=scales,
     )
     holder_full_count = _profile_capacity(configuration, lane)
     measurement_plan = compile_template_measurement_plan(

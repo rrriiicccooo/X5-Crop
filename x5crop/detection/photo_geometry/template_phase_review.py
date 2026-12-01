@@ -663,8 +663,7 @@ def _build_independent_phase_review(
         raise ValueError("independent phase review requires scan-canvas scales")
     source = SourceScanGeometry.create(
         lane.source_scan_geometry.frame_spec,
-        width_scale_px_per_mm=scales.width_axis_px_per_mm,
-        height_scale_px_per_mm=scales.height_axis_px_per_mm,
+        scale_authority=scales,
     )
     cross_input: TemplateCrossInput | None = None
     cross_best: CrossFit | None = None

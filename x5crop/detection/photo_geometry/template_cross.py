@@ -83,6 +83,7 @@ def calibrate_source_frame_height(
         source_geometry.frame_spec,
         source_geometry.width_state,
         height_state,
+        scale_authority=source_geometry.scale_authority,
     )
 
 

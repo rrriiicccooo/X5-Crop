@@ -703,8 +703,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     ordinals = tuple(fact.relation_ordinal for fact in analysis.adjacency_facts)
     scales = lane.lane.scan_canvas.axis_scales
     source = SourceScanGeometry.create(lane.source_scan_geometry.frame_spec,
-        width_scale_px_per_mm=scales.width_axis_px_per_mm,
-        height_scale_px_per_mm=scales.height_axis_px_per_mm)
+        scale_authority=scales)
     source, width = calibrate_source_frame_width(source, phase, phase_input.observations, phase_input.separator_bands,
         maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
         maximum_work_units=max(0, available_work_units - _member_work_units(work, len(fit.role_bindings))))
@@ -1108,8 +1107,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         raise ValueError("complete phase output lost shared raw geometry work")
     scales = lane.lane.scan_canvas.axis_scales
     initial = SourceScanGeometry.create(lane.source_scan_geometry.frame_spec,
-        width_scale_px_per_mm=scales.width_axis_px_per_mm,
-        height_scale_px_per_mm=scales.height_axis_px_per_mm)
+        scale_authority=scales)
 
     size_reserved_bytes = 0
     # Every historical key remains in proofs. Only explicit native physical

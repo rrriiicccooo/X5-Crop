@@ -438,7 +438,8 @@ def native_frame_member_height_protection_intervals(scopes, member_fits):
 def _source_with_native_heights(source,records,height):
     identities=tuple(sorted({identity for _,pair,_ in records for identity in pair},key=str))
     return SourceScanGeometry.from_axis_states(source.frame_spec,source.width_state,
-        source.height_state.intersect_observed_extent(height,observation_ids=identities))
+        source.height_state.intersect_observed_extent(height,observation_ids=identities),
+        scale_authority=source.scale_authority)
 
 
 @dataclass(frozen=True)

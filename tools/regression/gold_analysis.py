@@ -252,8 +252,7 @@ def _physical_prior_diagnostic(record: dict[str, Any]) -> dict[str, Any]:
         if scale_authority is None
         else SourceScanGeometry.create(
             frame,
-            width_scale_px_per_mm=scale_authority.width_axis_px_per_mm,
-            height_scale_px_per_mm=scale_authority.height_axis_px_per_mm,
+            scale_authority=scale_authority,
         )
     )
     plan = None

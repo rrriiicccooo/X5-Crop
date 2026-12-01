@@ -88,7 +88,8 @@ def _source_from_measurements(initial, pairs, height):
         for identity in (pair.start_observation_id, pair.end_observation_id)}, key=str))
     return SourceScanGeometry.from_axis_states(initial.frame_spec,
         initial.width_state.intersect_observed_extent(width, observation_ids=ids),
-        initial.height_state.intersect_observed_extent(height.height_px, observation_ids=height.observation_ids))
+        initial.height_state.intersect_observed_extent(height.height_px, observation_ids=height.observation_ids),
+        scale_authority=initial.scale_authority)
 
 
 def common_source_size_work_bound(phases, contexts, observation_count):

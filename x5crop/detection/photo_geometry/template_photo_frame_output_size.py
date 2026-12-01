@@ -56,7 +56,8 @@ def _sizing_source(source, donors, height):
     identities = tuple(sorted({binding.observation_id for donor in donors
         for binding in (donor.top, donor.bottom)}, key=str))
     return SourceScanGeometry.from_axis_states(source.frame_spec, source.width_state,
-        source.height_state.intersect_observed_extent(height, observation_ids=identities))
+        source.height_state.intersect_observed_extent(height, observation_ids=identities),
+        scale_authority=source.scale_authority)
 
 
 @dataclass(frozen=True)

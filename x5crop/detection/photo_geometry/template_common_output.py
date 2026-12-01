@@ -89,7 +89,8 @@ class CompleteCrossHeightCalibration:
 def _source_from_complete_heights(source, pairs, height):
     return SourceScanGeometry.from_axis_states(source.frame_spec, source.width_state,
         source.height_state.intersect_observed_extent(height,
-            observation_ids=tuple(sorted({identity for pair in pairs for identity in pair}, key=str))))
+            observation_ids=tuple(sorted({identity for pair in pairs for identity in pair}, key=str)),
+        ), scale_authority=source.scale_authority)
 
 
 def complete_cross_height_calibration(

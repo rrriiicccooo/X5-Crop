@@ -2494,7 +2494,9 @@ def _validate_common_authority_provenance(lane, production_lane, query_records) 
         raise ValueError("common H member authority or membership coverage is not reproducible")
 
 
-def _validate_complete_height_source(lane, *, holder) -> None:
+def _validate_complete_height_source(
+    lane, *, holder: MatchedHolder | None
+) -> None:
     if "complete_height_calibration" not in lane:
         raise ValueError("source lost its complete Cross height calibration record")
     raw = lane["complete_height_calibration"]
@@ -2506,12 +2508,14 @@ def _validate_complete_height_source(lane, *, holder) -> None:
     proof = _read_common_proof(raw, CompleteCrossHeightCalibration)
     if proof.source_geometry != source or holder is None:
         raise ValueError("complete Cross height changed its source identity")
-    scales = holder["axis_scales"]
-    initial = SourceScanGeometry.create(source.frame_spec,
-        width_scale_px_per_mm=PositiveInterval(**scales["width_axis_px_per_mm"]),
-        height_scale_px_per_mm=PositiveInterval(**scales["height_axis_px_per_mm"]))
+    if source.scale_authority != holder.axis_scales:
+        raise ValueError("source geometry changed its original holder scale authority")
+    initial = SourceScanGeometry.create(
+        source.frame_spec, scale_authority=holder.axis_scales
+    )
     if (proof.initial_source_geometry.height_state != initial.height_state
-            or proof.initial_source_geometry.width_state != source.width_state):
+            or proof.initial_source_geometry.width_state != source.width_state
+            or proof.initial_source_geometry.scale_authority != initial.scale_authority):
         raise ValueError("complete Cross height changed its initial physical source state")
     common = lane["common_h_output"]
     if common is not None:
@@ -2527,10 +2531,13 @@ def _validate_complete_height_provenance(lane, production_lane) -> None:
     if raw != production_lane.get("complete_height_calibration"):
         raise ValueError("development complete Cross height changed production facts")
     source = _read_common_proof(production_lane["source_scan_geometry"], SourceScanGeometry)
-    prior = SourceScanGeometry.create(source.frame_spec,
-        width_scale_px_per_mm=source.width_state.scale_authority,
-        height_scale_px_per_mm=source.height_state.scale_authority)
-    initial = SourceScanGeometry.from_axis_states(source.frame_spec, source.width_state, prior.height_state)
+    prior = SourceScanGeometry.create(
+        source.frame_spec, scale_authority=source.scale_authority
+    )
+    initial = SourceScanGeometry.from_axis_states(
+        source.frame_spec, source.width_state, prior.height_state,
+        scale_authority=source.scale_authority,
+    )
     cross = _read_common_proof(lane["cross_competition"], CrossFitCompetition)
     inputs = _read_common_proof(lane["cross_input"], TemplateCrossInput)
     if (inputs.fixed_height_px != initial.height_state.extent_projection_px()
@@ -2713,9 +2720,10 @@ def _validate_independent_phase_attempt(
     scales = matched_holder.axis_scales
     initial = SourceScanGeometry.create(
         source.frame_spec,
-        width_scale_px_per_mm=scales.width_axis_px_per_mm,
-        height_scale_px_per_mm=scales.height_axis_px_per_mm,
+        scale_authority=scales,
     )
+    if source.scale_authority != scales:
+        raise ValueError("independent phase Review changed its holder scale authority")
     native_source = review.source_scan_geometry
     if (native_source.frame_spec != initial.frame_spec
             or native_source.width_state != initial.width_state
@@ -3010,10 +3018,13 @@ def _validate_geometry(
         raise ValueError("source placement selection state is inconsistent")
     resolved = geometry.get("resolved_slot_count")
     holder = geometry.get("matched_holder")
+    matched_holder = (
+        None if holder is None else _read_common_proof(holder, MatchedHolder)
+    )
     if resolved is not None and (
-        holder is None
-        or resolved["matched_holder_profile_id"] != holder["profile"]["profile_id"]
-        or resolved["holder_full_count"] != holder["full_count"]
+        matched_holder is None
+        or resolved["matched_holder_profile_id"] != matched_holder.profile.profile_id
+        or resolved["holder_full_count"] != matched_holder.full_count
         or resolved["output_count"] != geometry["output_slot_count"]
         or (
             resolved["authority"] == "matched_holder_default_count"
@@ -3032,6 +3043,10 @@ def _validate_geometry(
     shared = geometry["shared_scan_geometry"]
     sources = tuple(_read_common_proof(lane["source_scan_geometry"], SourceScanGeometry)
                     for lane in geometry["lanes"])
+    if matched_holder is not None and any(
+        source.scale_authority != matched_holder.axis_scales for source in sources
+    ):
+        raise ValueError("source geometry changed its original holder scale authority")
     expected_shared = sources[0] if sources else None
     try:
         for source in sources[1:]:
@@ -3057,7 +3072,8 @@ def _validate_geometry(
         actual_shared = _read_common_proof(shared, SourceScanGeometry)
         if (expected_selected_shared is None or actual_shared.frame_spec != expected_selected_shared.frame_spec
                 or actual_shared.width_state != expected_selected_shared.width_state
-                or actual_shared.height_state != expected_selected_shared.height_state):
+                or actual_shared.height_state != expected_selected_shared.height_state
+                or actual_shared.scale_authority != expected_selected_shared.scale_authority):
             raise ValueError("shared scan geometry does not reproduce all lane states")
     if source_selected and shared is None:
         raise ValueError("selected source requires shared scan geometry")
@@ -3093,7 +3109,7 @@ def _validate_geometry(
         common = lane["common_h_output"]
         validate_common_h_output(common, expected_source_extent=expected_source_extent)
         _common_authority_record(lane)
-        _validate_complete_height_source(lane, holder=holder)
+        _validate_complete_height_source(lane, holder=matched_holder)
         if common is not None:
             expected_source = frame_output_sources[lane_id]
             for placement in common["placements"]:
@@ -3102,7 +3118,8 @@ def _validate_geometry(
                         or shared is not None and placement["source_scan_geometry"] != shared
                         or member_source.frame_spec != expected_source.frame_spec
                         or member_source.width_state != expected_source.width_state
-                        or member_source.height_state != expected_source.height_state):
+                        or member_source.height_state != expected_source.height_state
+                        or member_source.scale_authority != expected_source.scale_authority):
                     raise ValueError("common H output changed lane or source authority")
         proposal_outputs = _validate_placement_proposal(
             lane.get("placement_proposal"),
@@ -3145,7 +3162,7 @@ def _validate_geometry(
                 raise ValueError("alternative proposal identity or slot count is invalid")
         _validate_independent_phase_review(
             lane, expected_source_extent=expected_source_extent,
-            matched_holder=None if holder is None else _read_common_proof(holder, MatchedHolder),
+            matched_holder=matched_holder,
         )
         lane_ids.append(lane_id)
         source_lane_proposal = next(

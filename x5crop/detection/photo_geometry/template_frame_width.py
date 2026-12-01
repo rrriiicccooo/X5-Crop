@@ -896,6 +896,7 @@ def calibrate_source_frame_width(
         source_geometry.frame_spec,
         width_state,
         source_geometry.height_state,
+        scale_authority=source_geometry.scale_authority,
     )
     width_px = width_state.extent_projection_px()
     _scale, normalized, _factor = width_state.canonical_state()
