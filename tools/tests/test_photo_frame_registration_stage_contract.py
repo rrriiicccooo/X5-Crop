@@ -45,6 +45,22 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
         self.assertEqual(stage.work.solver_retained_byte_bound, 0)
         solver.assert_not_called()
 
+    def test_retained_ambiguous_phase_keeps_the_same_raw_stage_and_review_scope(self):
+        inputs = _build_inputs()
+        budget = _build_collection(inputs).budget
+        with source_identity_scope():
+            resolved_stage = _stage(inputs, budget)
+        inputs.phase.status = PhaseFitStatus.AMBIGUOUS
+        with source_identity_scope():
+            retained_stage = _stage(inputs, budget)
+        self.assertEqual(retained_stage, resolved_stage)
+        result = owner.assess_photo_frame_cross_stage(retained_stage, phase=inputs.phase,
+            original_cross_input=inputs.original_input, coarse_bindings=())
+        self.assertTrue(result.complete)
+        self.assertEqual(result.interpretation_scope, owner.PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW)
+        self.assertEqual(result.budget, budget)
+        self.assertEqual(inputs.phase.status, PhaseFitStatus.AMBIGUOUS)
+
     def test_late_assessment_does_not_repeat_registration(self):
         inputs = _build_inputs()
         stage = _stage(inputs, _build_collection(inputs).budget)

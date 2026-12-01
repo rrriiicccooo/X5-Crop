@@ -82,7 +82,7 @@ from .template_common_output import CompleteCrossHeightCalibration, complete_cro
 from .template_cross_model import TemplateCrossInput, CrossFitCompetition, CrossRoleBinding, CrossBoundaryFamilyUse
 from .template_photo_frame_collection import (
     photo_frame_registration_budget, register_photo_frame_cross_stage,
-    photo_frame_following_support_memory_bound,
+    photo_frame_following_support_memory_bound, photo_frame_interpretation_scope,
 )
 from .template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
 from .template_contact import observe_contact_edges
@@ -1244,7 +1244,7 @@ def prepare_template_lane(
     )
     frame_registration = None
     limits = measurement_plan.cross_bounds
-    if (phase.status == PhaseFitStatus.RESOLVED
+    if (photo_frame_interpretation_scope(phase) is not None
             and cross.registered_top_run_count <= limits.max_registered_runs_per_role
             and cross.registered_bottom_run_count <= limits.max_registered_runs_per_role):
         if (len(project_cross_solver_bindings((*cross.top_bindings, *cross.bottom_bindings)))

@@ -861,8 +861,10 @@ candidate projection 和 direct-role authority 各自通过；不能只因 lane 
 测量上限在整个 TIFF 短轴保守外扩，弱原生边只与该范围取 hull，不能缩窄。最终 phase、全部成员的边界
 资格、邻接、内容、预算与 Gate 仍须完整通过。
 
-全图 canonical tracker／fitter 冻结后，若 resolved phase 下仍有未完成归属的 conditional family，且原
-runs／solver observations 未超界，先登记全部独立照片视图，再让全图 membership 使用剩余共同额度。
+全图 canonical tracker／fitter 冻结后，若 resolved phase 或带 retained best 的 ambiguous phase 下仍有
+未完成归属的 conditional family，且原 runs／solver observations 未超界，先登记全部独立照片视图，
+再让全图 membership 使用剩余共同额度。歧义解释的原始登记仍不确认 phase，后续只按同一
+`retained_best_review` 权限消费；不能等全图耗尽共同额度后才为同一原始事实登记。
 `PhotoFrameCrossRegistrationStage` 只保存原始登记事实，不求解 Cross 或授予输出资格。全图归属、粗测
 关联、连续性、局部精修与全图 Cross 随后沿用原 owner；需要逐照片输出时复用已经冻结的 registration，
 仅执行剩余 Cross assessment。最终 phase 被后续检查降级时，已发生的原始登记仍保留，不能恢复最终资格。
