@@ -824,8 +824,10 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 从完整原登记账本重放整批计划、每份正证明及全部未通过观察，拒绝删成员、改核或以证明自授原生资格。
 
 原全图 Cross 不能完整获权，或原完整提案未通过固定窗口预算时，resolved phase 可另建立
-`PhotoFrameCrossCollection`。尚有竞争但保留 best 的 ambiguous phase，也可在全图求解结束后，用剩余
-共同预算为该原解释建立完整候选。Collection 的 `interpretation_scope` 明确区分 `resolved_phase` 与
+`PhotoFrameCrossCollection`。尚有竞争但保留 best 的 ambiguous phase，在原 Cross 或固定窗口预算
+仍未通过时，也可在全图求解结束后用剩余共同预算为该原解释建立完整候选。只有定位歧义、短轴与原窗口
+预算已通过时，不重复该测量；生产与报告重放共用 `photo_frame_collection_required` 核对启动及缺失账本。
+Collection 的 `interpretation_scope` 明确区分 `resolved_phase` 与
 `retained_best_review`；后者只提供人工检查方案，不确认 phase、照片序号或跨解释共同输出资格。
 父校验和输出重放从原 phase 状态及原 best 独立重建此 scope；删改 scope、借用其它解释或将其选择为
 canonical 输出均拒绝。Unresolved、phase／Cross bound-exceeded 不触发该追加候选流程。

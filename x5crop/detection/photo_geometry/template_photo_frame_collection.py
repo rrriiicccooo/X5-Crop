@@ -13,6 +13,7 @@ from .template_lattice_photo_domain import (
     lattice_photo_frame_input_bounds, prepare_lattice_photo_frame_domains,
 )
 from .template_phase_model import PhaseFitStatus
+from .template_cross_model import CrossFitStatus
 from .template_photo_frame_cross import PhotoFrameCrossAssessment, assess_photo_frame_cross, photo_frame_cross_input
 from .template_photo_frame_height import _validate_frame_scopes
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, photo_frame_measurement_views
@@ -48,6 +49,15 @@ def photo_frame_interpretation_scope(phase):
         PhaseFitStatus.RESOLVED: PhotoFrameInterpretationScope.RESOLVED_PHASE,
         PhaseFitStatus.AMBIGUOUS: PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW,
     }.get(phase.status)
+
+
+def photo_frame_collection_required(phase, cross, *, native_budget_failed):
+    """Recover an unfinished Cross or window, without redoing a completed axis."""
+    if type(native_budget_failed) is not bool:
+        raise TypeError('Frame recovery requires the actual native budget outcome')
+    return photo_frame_interpretation_scope(phase) is not None and (
+        cross.status == CrossFitStatus.UNRESOLVED
+        or cross.status == CrossFitStatus.RESOLVED and native_budget_failed)
 
 
 @dataclass(frozen=True)

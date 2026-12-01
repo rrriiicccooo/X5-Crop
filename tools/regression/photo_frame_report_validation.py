@@ -23,6 +23,7 @@ from x5crop.detection.photo_geometry.template_phase_model import best_placement_
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, validate_photo_frame_following_membership,
     photo_frame_interpretation_scope,
+    photo_frame_collection_required,
 )
 from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFrameOutputAttempt, PhotoFrameOutputPlan
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement, compose_format_placement
@@ -168,15 +169,19 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     required_stage = _requires_early_registration(prepared)
     if required_stage != (stage is not None):
         raise ValueError("native Frame report changed its applicable pre-membership registration ledger")
+    proposal = lane['placement_proposal']
+    native_budget_failed = (prepared.cross_competition.status == CrossFitStatus.RESOLVED
+        and proposal['state'] == 'generated' and any(
+        item['state'] != EvidenceState.SUPPORTED.value for item in proposal['direct_use_budget_assessments']))
+    required_collection = photo_frame_collection_required(
+        phase, prepared.cross_competition, native_budget_failed=native_budget_failed)
     if batch is None:
         if stage is not None:
             validate_photo_frame_registration_replay(prepared, stage)
             if min(lane["work"]["peak_temporary_bytes"], production["peak_temporary_bytes"]) < stage.work.started_peak_temporary_byte_bound:
                 raise ValueError("native Frame report dropped started early registration memory")
         cross = prepared.cross_competition
-        if (phase.status == PhaseFitStatus.RESOLVED and cross.status == CrossFitStatus.UNRESOLVED
-                or phase.status == PhaseFitStatus.AMBIGUOUS and phase.best is not None
-                and cross.status != CrossFitStatus.BOUND_EXCEEDED):
+        if required_collection:
             purposes = {item.query.purpose.value for item in queries}
             if (prepared.phase_input.source_domain is not None and {"top_corridor", "bottom_corridor"} <= purposes
                     and (phase.status == PhaseFitStatus.AMBIGUOUS
@@ -184,6 +189,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
                          or common_h_fit_members(cross, prepared.cross_registration_work) is None)):
                 raise ValueError("native Frame report omitted an applicable complete attempt ledger")
         return
+    if not required_collection:
+        raise ValueError('native Frame collection has no unfinished original Cross or native window budget')
     expected_compositions = 0 if attempt is None else attempt.composition_attempt_count
     started_peak = batch.work.started_peak_temporary_byte_bound
     if attempt is not None and (attempt.height_measurement_started or attempt.output_size_measurement_started
