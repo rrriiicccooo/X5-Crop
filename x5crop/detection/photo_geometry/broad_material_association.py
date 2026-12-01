@@ -816,6 +816,23 @@ def associate_broad_material(
                             counters['extension_attempt_count'] += 1
                             continue
                         if duplicates:
+                            # A wider physical alternative can retain a larger
+                            # child pool. Leave it to the existing tail branch,
+                            # which reuses this frame rather than suspending it.
+                            # Charge the actual width reads; a rank mapping
+                            # preserves every other choice without another list.
+                            charge('dominance_member_check_count', len(duplicates))
+                            # On equal widths keep the latest existing choice.
+                            last_choice = max(range(len(duplicates) - 1, -1, -1), key=lambda rank: (
+                                ordered[duplicates[rank]].transition.physical_position_interval_px.maximum
+                                - ordered[duplicates[rank]].transition.physical_position_interval_px.minimum
+                            ))
+
+                            def duplicate_choice(position):
+                                rank = (last_choice if position == len(duplicates) - 1 else position
+                                        if position < last_choice else position + 1)
+                                return duplicates[rank]
+
                             removed = 0
                             for index in duplicates:
                                 words()
@@ -830,7 +847,7 @@ def associate_broad_material(
                             indices = ()
                             region_counts = ()
                             for rank in range(len(duplicates) - 1):
-                                index = duplicates[rank]
+                                index = duplicate_choice(rank)
                                 updated = add_required(required, bounds, (index,), ranges)
                                 if updated is None:
                                     continue
@@ -847,11 +864,11 @@ def associate_broad_material(
                             # case. Its frame is reused, so only branches that
                             # require a new trace increase the search depth.
                             words()
-                            mask = base | bit(duplicates[-1])
+                            mask = base | bit(duplicate_choice(len(duplicates) - 1))
                             if ranges is not None:
                                 charge('dominance_member_check_count', len(duplicates) - 1)
                                 for rank in range(len(duplicates) - 1):
-                                    del ranges[duplicates[rank]]
+                                    del ranges[duplicate_choice(rank)]
                             counters['extension_attempt_count'] += 1
                             continue
                         conflict = next(((first, second) for first, second in zip(pool, pool[1:])

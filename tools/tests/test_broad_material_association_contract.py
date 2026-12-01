@@ -25,6 +25,7 @@ from x5crop.detection.photo_geometry.measurement_model import (
 from x5crop.detection.photo_geometry.measurement_points import TransitionPoint
 from x5crop.detection.photo_geometry.model import spatial_support_region_index
 from tools.tests.measurement_fixture_support import _broad_point
+from tools.tests.broad_association_fixture_support import broad_material_tail_fixture
 
 
 def _path_sets(result: BroadAssociationResult) -> set[frozenset[ObservationId]]:
@@ -823,6 +824,42 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             self.assertLessEqual(result.work.peak_point_reference_count,
                                  2 * len(points) * len(traces) + 2 * len(traces))
 
+    def test_widest_same_trace_choice_reuses_tail_and_keeps_all_material_paths(self) -> None:
+        points, traces, bounds = broad_material_tail_fixture()
+        classes = {(point.transition.polarity, point.transition.background_side) for point in points}
+        expected = set().union(*(
+            _oracle_maximal_sets(tuple(point for point in points
+                                       if (point.transition.polarity, point.transition.background_side) == kind),
+                                 traces, **bounds)
+            for kind in classes
+        ))
+        self.assertEqual(len(expected), 5)
+        for ordered in (points, tuple(reversed(points))):
+            peak_live_slots = 0
+
+            def inspect_live(frame, event, argument):
+                nonlocal peak_live_slots
+                if (event in ("line", "return")
+                        and frame.f_globals.get("__name__") == associate_broad_material.__module__):
+                    slots, _entries, _receipt = _broad_storage_snapshot(
+                        frame, event, argument, associate_broad_material.__module__)
+                    peak_live_slots = max(peak_live_slots, slots)
+                return inspect_live
+
+            previous_trace = sys.gettrace()
+            sys.settrace(inspect_live)
+            try:
+                result = self._associate(ordered, traces, **bounds)
+            finally:
+                sys.settrace(previous_trace)
+            self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+            self.assertEqual(_path_sets(result), expected)
+            self.assertLess(result.work.charged_work, 5 * len(points) ** 2)
+            self.assertGreater(peak_live_slots, 0)
+            self.assertLessEqual(peak_live_slots, result.work.peak_point_reference_count)
+            self.assertLessEqual(result.work.peak_point_reference_count,
+                                 2 * len(points) * len(traces) + 2 * len(traces))
+
     def test_failed_clip_owner_scheduling_completes_all_material_paths(self) -> None:
         traces = tuple(289 + 176 * index for index in range(14))
         rows = (
@@ -1102,7 +1139,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
         )
         module_name = associate_broad_material.__module__
 
-        def run_case(points, bounds, *, expect_sparse, expect_full, expect_legacy_overflow):
+        def run_case(points, bounds, *, expect_sparse, expect_full):
             cap = 2 * len(points) * len(traces) + 2 * len(traces)
             observed = []
             legacy_values = []
@@ -1124,8 +1161,8 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                     # test's correctness proof is the live-object count and
                     # the independent exhaustive oracle below.
                     legacy_values.append(
-                        frame.f_locals["value"]
-                        + sum(8 * (len(points) - entry) for entry, _, _ in entries)
+                        (frame.f_locals["value"], frame.f_locals["value"]
+                         + sum(8 * (len(points) - entry) for entry, _, _ in entries))
                     )
                 return inspect_live
 
@@ -1158,14 +1195,16 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                     for _, _, entries in observed
                     for entry, _, current in entries
                 ))
+                # A different choice schedule can avoid the old hypothetical
+                # q-wide overflow. Keep proving actual entry-size savings,
+                # independently of whether that counterfactual exceeds cap.
+                self.assertTrue(any(q_wide > actual for actual, q_wide in legacy_values))
             if expect_full:
                 self.assertTrue(any(
                     entry == len(points) and current == entry
                     for _, _, entries in observed
                     for entry, _, current in entries
                 ))
-            if expect_legacy_overflow:
-                self.assertGreater(max(legacy_values), cap)
             return result
 
         bounds = dict(connection_px=2.0, maximum_slope=0.03,
@@ -1191,7 +1230,6 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                     bounds,
                     expect_sparse=True,
                     expect_full=False,
-                    expect_legacy_overflow=not reverse and not mirror,
                 )
 
         full_points = self._straight(traces, slope=0.01,
@@ -1202,7 +1240,6 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                  maximum_missing_lattice_steps=1),
             expect_sparse=False,
             expect_full=True,
-            expect_legacy_overflow=False,
         )
 
     def test_live_parent_index_storage_stays_within_original_budget(self) -> None:

@@ -7,6 +7,7 @@ import types
 import unittest
 
 from tools.tests.measurement_fixture_support import _broad_point
+from tools.tests.broad_association_fixture_support import broad_material_tail_fixture
 from x5crop.detection.photo_geometry import broad_material_association as association
 from x5crop.detection.photo_geometry.cross_height_transition_measurement import spatial_region_trace_ordinals
 
@@ -32,7 +33,7 @@ def _storage_snapshot(frame, event, argument, module_name):
         return True
 
     def container(value, holder):
-        if isinstance(value, (list, tuple, set)):
+        if isinstance(value, (list, tuple, set, frozenset)):
             owner(value, len(value), 'index_container', holder)
 
     def mask(value, holder):
@@ -324,25 +325,45 @@ class BroadTerminalHandoffContractTest(unittest.TestCase):
                 self.assert_live_contract(result, probe, parameters)
 
     def test_terminal_handoff_accounts_for_parent_aliases_after_tail_updates(self):
-        parameters = _parameters(PARENT_ROWS, 11, PARENT_BOUNDS)
-        probe = LiveStorageProbe(association)
-        result = probe.run(parameters)
-        self.assertEqual(result.state, association.BroadAssociationState.COMPLETE)
-        self.assertEqual({frozenset(path) for path in result.paths}, _oracle_maximal_sets(
-            parameters['points'], parameters['queried_traces'], **PARENT_BOUNDS))
-        self.assert_live_contract(result, probe, parameters)
-        self.assertTrue(probe.suspended_parent_seen)
-        self.assertTrue(probe.tail_updated_entry_seen)
+        points, traces, bounds = broad_material_tail_fixture()
+        cases = (
+            _parameters(PARENT_ROWS, 11, PARENT_BOUNDS),
+            dict(points=points, queried_traces=traces,
+                 reference_trace_px=(traces[0]+traces[-1])/2, **bounds),
+        )
         retained_parent_ranges = False
-        for terminal in probe.terminals:
-            current = terminal['entries'][0]
-            self.assertTrue(current['required_is_released'])
-            self.assertTrue(current['ranges_is_released'])
-            self.assertEqual(current['references'], current['entry_required_count']
-                             + 3*current['entry_range_count']+2*current['mask_slots']+6)
-            retained_parent_ranges |= bool(current['entry_range_count']) and any(
-                '.child_ranges' in holder and ':descend.' in holder
-                for owner in terminal['owners'] for holder in owner['holders'])
+        for parameters in cases:
+            with self.subTest(point_count=len(parameters['points'])):
+                probe = LiveStorageProbe(association)
+                result = probe.run(parameters)
+                points, traces = parameters['points'], parameters['queried_traces']
+                bounds = {key: parameters[key] for key in (
+                    'connection_px', 'maximum_slope', 'maximum_missing_lattice_steps')}
+                classes = {(point.transition.polarity, point.transition.background_side) for point in points}
+                # Only impossible polarity/background mixtures partition this
+                # independent exhaustive oracle, never the production search.
+                expected = set().union(*(
+                    _oracle_maximal_sets(tuple(point for point in points
+                                               if (point.transition.polarity, point.transition.background_side) == kind),
+                                         traces, **bounds)
+                    for kind in classes
+                ))
+                self.assertEqual(result.state, association.BroadAssociationState.COMPLETE)
+                self.assertEqual({frozenset(path) for path in result.paths}, expected)
+                self.assert_live_contract(result, probe, parameters)
+                self.assertTrue(probe.suspended_parent_seen)
+                self.assertTrue(probe.tail_updated_entry_seen)
+                for terminal in probe.terminals:
+                    current = terminal['entries'][0]
+                    self.assertTrue(current['required_is_released'])
+                    self.assertTrue(current['ranges_is_released'])
+                    self.assertEqual(current['references'], current['entry_required_count']
+                                     + 3*current['entry_range_count']+2*current['mask_slots']+6)
+                    retained_parent_ranges |= bool(current['entry_range_count']) and any(
+                        '.child_ranges' in holder and ':descend.' in holder
+                        for owner in terminal['owners'] for holder in owner['holders'])
+        # Tail scheduling can avoid this alias pattern in the original shape.
+        # Keep an actual retained-parent witness across both complete cases.
         self.assertTrue(retained_parent_ranges)
 
     def test_true_capacity_failure_still_discards_every_path(self):
