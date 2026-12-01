@@ -58,6 +58,7 @@ from .template_phase_model import (
     PhaseCandidateProjectionOutcome,
     PhaseFailureKind,
     PhaseFitStatus,
+    best_placement_lattice_authority,
 )
 from .template_placement import FormatPlacement, compose_format_placement
 from .template_runtime_model import (
@@ -160,21 +161,7 @@ def _placements(
         PhaseCandidateProjectionOutcome.PROJECTED,
         PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
     }
-    primary_projection = phase.best_phase_candidate_authority_projection
-    best_lattice_authority = (
-        phase.global_lattice_authority
-        if phase.global_lattice_authority is not None
-        and phase.global_lattice_authority.state == EvidenceState.SUPPORTED
-        and (
-            phase.status == PhaseFitStatus.RESOLVED
-            or conditional
-            and primary_projection is not None
-            and primary_projection.outcome in legal_projection_outcomes
-            and phase.direct_role_binding_authority is not None
-            and phase.direct_role_binding_authority.state == EvidenceState.SUPPORTED
-        )
-        else None
-    )
+    best_lattice_authority = best_placement_lattice_authority(phase)
     best = _compose(
         prepared,
         sequence_fit=phase.best,

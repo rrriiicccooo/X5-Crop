@@ -24,6 +24,7 @@ from .template_photo_frame_height import (
     native_photo_frame_partial_projection_bounds,
 )
 from .template_photo_frame_collection import photo_frame_interpretation_scope
+from .template_phase_model import best_placement_lattice_authority
 from .template_placement import compose_format_placement
 from .template_photo_frame_output_size import (
     native_photo_frame_output_size_assessment, native_photo_frame_output_size_bounds,
@@ -186,8 +187,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     aspects=[];domains=[];membership=[]
     partial_count=composition_count=0
     direct=phase.direct_role_binding_authority
-    lattice=(phase.global_lattice_authority if phase.global_lattice_authority is not None
-             and phase.global_lattice_authority.state==EvidenceState.SUPPORTED else None)
+    lattice=best_placement_lattice_authority(phase)
     try:
         for assessment in batch.assessments:
             scope=assessment.registration.scope

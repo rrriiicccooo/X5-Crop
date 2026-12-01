@@ -829,6 +829,8 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 `retained_best_review`；后者只提供人工检查方案，不确认 phase、照片序号或跨解释共同输出资格。
 父校验和输出重放从原 phase 状态及原 best 独立重建此 scope；删改 scope、借用其它解释或将其选择为
 canonical 输出均拒绝。Unresolved、phase／Cross bound-exceeded 不触发该追加候选流程。
+Native best、逐照片成员及报告 outer 重建复用同一 `best_placement_lattice_authority`：未确认解释还须原
+candidate projection 和 direct-role authority 各自通过；不能只因 lane 存有 supported lattice 就移入当前提案。
 原始 registration 只保存测量事实，仍可在后续 phase 降级后保留；它不承担输出 scope 的权限。
 优先由本解释
 获权的实际原生边决定；仅缺一侧时，另一侧必须是独立原生坐标，补边 W 只能来自本解释其它完整照片的

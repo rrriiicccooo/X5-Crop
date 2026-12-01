@@ -1331,6 +1331,29 @@ class PhaseFitResult:
             )
 
 
+def best_placement_lattice_authority(phase):
+    """Use the best fit's existing projection permission in every consumer."""
+    authority = getattr(phase, 'global_lattice_authority', None)
+    if authority is None or authority.state != EvidenceState.SUPPORTED:
+        return None
+    if phase.status == PhaseFitStatus.RESOLVED:
+        return authority
+    projection = phase.best_phase_candidate_authority_projection
+    direct = phase.direct_role_binding_authority
+    if (phase.status == PhaseFitStatus.AMBIGUOUS
+            and phase.failure_kind in {PhaseFailureKind.DISCRETE_PHASE_AMBIGUOUS,
+                                       PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS}
+            and projection is not None and projection.outcome in {
+                PhaseCandidateProjectionOutcome.UNCHANGED,
+                PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+                PhaseCandidateProjectionOutcome.PROJECTED,
+                PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
+            }
+            and direct is not None and direct.state == EvidenceState.SUPPORTED):
+        return authority
+    return None
+
+
 @dataclass(frozen=True)
 class TemplatePhaseCandidateCompetition:
     """One discrete/local competition before placement-bound W is consumed."""

@@ -19,6 +19,7 @@ from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_M
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
 from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFailureKind, PhaseFitResult, PhaseFitStatus, TemplatePhaseInput
+from x5crop.detection.photo_geometry.template_phase_model import best_placement_lattice_authority
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, validate_photo_frame_following_membership,
     photo_frame_interpretation_scope,
@@ -196,9 +197,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         raise ValueError("native Frame output changed its original interpretation scope")
     if phase.status != PhaseFitStatus.RESOLVED and production['selected_placement_id'] is not None:
         raise ValueError("retained native Frame interpretation acquired canonical output authority")
-    lattice = phase.global_lattice_authority
-    if lattice is not None and lattice.state != EvidenceState.SUPPORTED:
-        lattice = None
+    lattice = best_placement_lattice_authority(phase)
     outer = None
     if prepared.cross_competition.best is not None:
         try:
