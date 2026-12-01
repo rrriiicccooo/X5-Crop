@@ -165,18 +165,18 @@ class AffineFoundationContractTest(unittest.TestCase):
         source = rng.integers(0, 65536, size=(640, 337, 3), dtype=np.uint16)
         original = source[:281]
         cases = [(original, AffineCoordinateTransform.expanded_rotation(337, 281, 1.7),
-                  Box(11, 9, 330, 279), Box(7, 5, 331, 277), None)]
+                  Box(11, 9, 330, 279), Box(7, 5, 331, 277))]
         cases.append((source.transpose(1, 0, 2),
                       AffineCoordinateTransform.expanded_rotation(640, 337, -1.7),
-                      Box(30, 20, 610, 320), Box(0, 0, 640, 337), None))
+                      Box(30, 20, 610, 320), Box(0, 0, 640, 337)))
         for angle in (-1.7, 1.7):
             transform = AffineCoordinateTransform.expanded_rotation(337, 640, angle)
             for rows in (255, 256, 257, 513):
                 cases.append((source[:, ::-1], transform, Box(30, 30, 307, 30 + rows),
-                              Box(0, 0, 337, 640), {"constant"}))
+                              Box(0, 0, 337, 640)))
             cases.append((source, transform, Box(30, 0, 307, transform.output_extent.height),
-                          Box(0, 0, 337, 640), {"constant", "grid-constant"}))
-        for array, transform, box, authority_box, modes in cases:
+                          Box(0, 0, 337, 640)))
+        for array, transform, box, authority_box in cases:
             with self.subTest(angle=transform.matrix, rows=box.height):
                 inverse = transform.inverse_matrix
                 x = np.arange(box.left, box.right, dtype=np.float64)[None, :]
@@ -191,11 +191,8 @@ class AffineFoundationContractTest(unittest.TestCase):
                         mode="grid-constant", cval=0.0, prefilter=False, output=np.float64), 0, 65535).astype(np.uint16)
                     for channel in range(3)
                 ], axis=2)
-                with patch("scipy.ndimage.map_coordinates", wraps=map_coordinates) as sampling:
-                    actual = sample_affine_roi(array, transform, box, sampling_authority_box=authority_box)
+                actual = sample_affine_roi(array, transform, box, sampling_authority_box=authority_box)
                 self.assertTrue(np.array_equal(actual, expected))
-                if modes is not None:
-                    self.assertEqual({call.kwargs["mode"] for call in sampling.call_args_list}, modes)
 
     def test_internal_sampling_rejects_even_one_ulp_outside_authority(self) -> None:
         from scipy.ndimage import map_coordinates

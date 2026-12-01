@@ -51,6 +51,8 @@ measured, they can also establish a correlated common width while retaining the 
 does not add independent evidence or resolve photo order or placement competition.
 Separator gaps retain the full measurement uncertainty of both boundaries. If that full range cannot distinguish a
 positive gap from contact, manual review remains required.
+Common-height checks across individual photos retain each boundary's complete native uncertainty and correlated ranges.
+Physical conflicts, missing evidence, or insufficient output margins still require manual review.
 Position anchors, common width, and pitch vary together while retaining the complete measurement ranges of direct
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not
 exclude another interpretation. When position or contact relations remain ambiguous, each interpretation keeps its own

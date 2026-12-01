@@ -12,6 +12,94 @@ AFFINE_ROW_CHUNK_SIZE = 256
 # rotated, already-safe source polygon; deskew never changes crop authority.
 AFFINE_BACKGROUND_VALUE = 0
 
+# The shared-weight kernel reuses its coordinate storage after weights and
+# indices are frozen.  Include the temporary uint16 advanced-index gather in
+# the bound, although it exists only during a single multiplication.
+_AFFINE_RGB_ROW_CHUNK_SIZE = 64
+_AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL = (
+    7 * np.dtype("float64").itemsize
+    + 2 * np.dtype("intp").itemsize
+    + np.dtype("uint16").itemsize
+)
+
+
+def _flat_spatial_rgb(
+    arr: np.ndarray,
+) -> tuple[tuple[np.ndarray, ...], int, int, int] | None:
+    """Borrow flat channel views only when spatial strides prove no copy."""
+    # SciPy samples np.asarray(input), including the underlying data of masked
+    # arrays.  Strip subclass dispatch with the same borrowed ndarray view.
+    positive = np.asarray(arr)
+    height, width = positive.shape[:2]
+    reverse_rows = positive.strides[0] < 0
+    reverse_columns = positive.strides[1] < 0
+    if reverse_rows:
+        positive = positive[::-1]
+    if reverse_columns:
+        positive = positive[:, ::-1]
+    if positive.strides[1] > 0 and positive.strides[0] == width * positive.strides[1]:
+        row_step, column_step = width, 1
+    elif positive.strides[0] > 0 and positive.strides[1] == height * positive.strides[0]:
+        positive = positive.transpose(1, 0, 2)
+        row_step, column_step = 1, height
+    else:
+        return None
+    # Each channel now has strides (N*s, s), so reshape only combines two
+    # adjacent spatial dimensions; channel spacing and alignment are arbitrary.
+    planes = tuple(positive[..., channel].reshape(-1) for channel in range(3))
+    origin = 0
+    if reverse_rows:
+        origin += (height - 1) * row_step
+        row_step = -row_step
+    if reverse_columns:
+        origin += (width - 1) * column_step
+        column_step = -column_step
+    return planes, row_step, column_step, origin
+
+
+def _sample_interior_rgb(
+    planes: tuple[np.ndarray, ...],
+    row_step: int,
+    column_step: int,
+    origin: int,
+    coordinates: np.ndarray,
+    weights: np.ndarray,
+    indices: np.ndarray,
+    term: np.ndarray,
+    output: np.ndarray,
+) -> None:
+    """Evaluate SciPy's order-1 operations with shared RGB weights/indices."""
+    np.floor(coordinates[0], out=weights[0])
+    np.floor(coordinates[1], out=weights[1])
+    np.copyto(indices[0], weights[0], casting="unsafe")
+    np.copyto(indices[1], weights[1], casting="unsafe")
+    for axis in range(2):
+        np.subtract(coordinates[axis], weights[axis], out=weights[axis])
+        np.subtract(1.0, weights[axis], out=weights[axis])
+        # SciPy obtains the last weight by subtraction from the first one,
+        # rather than reusing the original fractional coordinate.
+        np.subtract(1.0, weights[axis], out=weights[axis + 2])
+    indices[0] *= row_step
+    indices[1] *= column_step
+    indices[0] += indices[1]
+    indices[0] += origin
+    value = coordinates[0]
+    for channel, plane in enumerate(planes):
+        value.fill(0.0)
+        # Preserve source * row weight * column weight, then the C-order tap
+        # sum.  Combining weights first changes truncation at integer ties.
+        for offset, row_weight, column_weight in (
+            (0, weights[0], weights[1]),
+            (column_step, weights[0], weights[3]),
+            (row_step, weights[2], weights[1]),
+            (row_step + column_step, weights[2], weights[3]),
+        ):
+            np.add(indices[0], offset, out=indices[1])
+            np.multiply(plane[indices[1]], row_weight, out=term)
+            term *= column_weight
+            value += term
+        output[..., channel] = value
+
 
 def sample_affine_roi(
     arr: np.ndarray,
@@ -74,14 +162,40 @@ def sample_affine_roi(
         box.right,
         dtype=np.float64,
     )[None, :]
-    maximum_chunk_rows = min(AFFINE_ROW_CHUNK_SIZE, box.height)
+    # A smaller arange chunk has the same coordinates only while integer row
+    # origins are exactly representable.  Retain the original arange blocks
+    # for unusually large legal output domains as well as unsupported strides.
+    flat_rgb = _flat_spatial_rgb(arr) if box.bottom <= 2**53 else None
+    chunk_rows = AFFINE_ROW_CHUNK_SIZE
+    if flat_rgb is not None:
+        # Stay within the former two float64 coordinate planes plus one value
+        # plane.  Tiny ROIs without room for one kernel row keep that path.
+        kernel_rows = min(
+            _AFFINE_RGB_ROW_CHUNK_SIZE,
+            24 * min(AFFINE_ROW_CHUNK_SIZE, box.height)
+            // _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL,
+        )
+        if kernel_rows:
+            chunk_rows = kernel_rows
+        else:
+            flat_rgb = None
+    maximum_chunk_rows = min(chunk_rows, box.height)
     coordinates = np.empty(
         (2, maximum_chunk_rows, box.width),
         dtype=np.float64,
     )
     value = np.empty((maximum_chunk_rows, box.width), dtype=np.float64)
-    for output_row in range(0, box.height, AFFINE_ROW_CHUNK_SIZE):
-        row_end = min(box.height, output_row + AFFINE_ROW_CHUNK_SIZE)
+    weights = indices = None
+    if flat_rgb is not None:
+        weights = np.empty((4, maximum_chunk_rows, box.width), dtype=np.float64)
+        indices = np.empty((2, maximum_chunk_rows, box.width), dtype=np.intp)
+        planes, row_step, column_step, origin = flat_rgb
+        origin += (
+            sampling_authority_box.top * row_step
+            + sampling_authority_box.left * column_step
+        )
+    for output_row in range(0, box.height, chunk_rows):
+        row_end = min(box.height, output_row + chunk_rows)
         row_count = row_end - output_row
         expanded_y = np.arange(
             box.top + output_row,
@@ -105,6 +219,26 @@ def sample_affine_roi(
         chunk_coordinates[1] += inverse[0][1] * expanded_y
         chunk_coordinates[1] += inverse[0][2]
         chunk_coordinates[1] -= sampling_authority_box.left
+        chunk_value = value[:row_count]
+        if flat_rgb is not None and all(
+            0.0 <= plane[row, column] < size - 1
+            for plane, size in zip(chunk_coordinates, authority.shape[:2], strict=True)
+            for row in (0, -1) for column in (0, -1)
+        ):
+            # Strict upper bounds prove every floor+1 tap is inside authority;
+            # even zero-weight neighbours at its last row/column stay in SciPy.
+            _sample_interior_rgb(
+                planes,
+                row_step,
+                column_step,
+                origin,
+                chunk_coordinates,
+                weights[:, :row_count],
+                indices[:, :row_count],
+                chunk_value,
+                output[output_row:row_end],
+            )
+            continue
         # Each affine coordinate is monotone in each raster axis, including
         # rounding. Actual corners bound the entire block without a new scan.
         # Constant and grid-constant are identical inside the pixel-centre
@@ -114,7 +248,6 @@ def sample_affine_roi(
             for plane, size in zip(chunk_coordinates, authority.shape[:2], strict=True)
             for row in (0, -1) for column in (0, -1)
         )
-        chunk_value = value[:row_count]
         for channel in range(arr.shape[2]):
             map_coordinates(
                 authority[..., channel],

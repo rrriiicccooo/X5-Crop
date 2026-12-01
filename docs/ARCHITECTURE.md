@@ -1969,6 +1969,13 @@ TOP／BOTTOM、正确外侧角色、三区域及贯通连续性的成员可以�
 donor 的高度取 OR hull，再与原 source H 相交，多照片至少需要两个不同 donor Frame。该集合只有覆盖
 整条源图实际 count 时才能改变统一尺寸；单 lane 不能借局部高度改变多 lane 源图。
 原 H 已含观察时不再追加此校准，新 H 仅用于固定输出尺寸，不回填原 Cross input 或重跑竞争。
+校准的 `member_height_protection_intervals_px` 按原 scope／成员顺序保存完整必要相容范围。直接 aperture
+边对在该成员自己的同一 reference 比较上下边：保留完整边际、原始／有效 joint 的参考坐标投影及该处
+原生 raw，不能仅用原 `height_compatibility_px` 的较窄登记范围取消已保存 joint 允许的状态。原登记字段
+与全部成员保持；单侧及 enclosing 仍使用自身原模型范围，不产生新的双侧高度观察。
+保护范围缺失或与观测 H 不相交仍拒绝；相交仅表示未在这一必要条件中冲突，不证明双侧同状态可行、
+新增 donor 或输出资格，也不筛掉任何竞争。报告从同一原生父证据重放完整有序区间，拒绝删项、替换或
+缩窄保护；最终共同窗口继续逐成员核验全部物理需求和固定预算。
 
 部分高度长轴边的 aperture containment 仍消费完整原角色 fact。逐照片直接双侧 aperture 先运行原
 owner；原拒绝保持。原证明通过后，还须核验同 scope、直接角色、三区域、连续支撑与完整 native joint。
@@ -2831,7 +2838,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 150。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 151。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -2887,7 +2894,8 @@ raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储
 `O(native×roles²)`，新增区间只保留 `O(roles)`。成功 body 共用一次，失败访问也保留；
 `domain_proof_visit_bound`／`domain_proof_retained_byte_bound` 随原事实重放，不因无可用 scope 而消失。
 窗口物化前另预留完整成员、原始 trace、逐照片预算和投影存储。原生 H 的同 trace 投影在启动前按
-`events×(8+joint vertices)` 预留访问，存储仅按线族、raw 索引和事件的 `O(N+V)` 计算；未通过内存
+`events×(8+joint vertices)` 预留访问，events 上界包括两端、成员 reference 和全部有效 raw；每成员另
+保留一份高度保护区间。存储按成员、线族、raw 索引和事件的 `O(M+N+V)` 计算；未通过内存
 预检不测量，已启动但未取得校准的工作仍保留。全部仍在原 `10N+32 MiB` 内。
 部分角色物理投影另由 `native_photo_frame_partial_projection_bounds` 按完整 batch 预留；已有 H 或
 多 lane 不跳过该项。设每 scope 有 P 份原 partial fact，U 为它们的 trace 与原始／连接顶点数量上界，
@@ -3188,10 +3196,18 @@ Affine sampler 独占每格 contiguous 输出缓冲，writer 完成一格后才�
 存活；vertical 工作区统计与 deskew 使用灰度转置 view，registered interval 使用连续 slice view。Transition-line
 cache 只在单个 source 内复用并在 source 结束时清空。这些优化不得改变 observation、placement、
 winner/runner、provenance、footprint 或输出像素。
-每个 affine 分块只读取已生成坐标的四角，利用逐轴单调性界定整块；全部角点位于 authority
-像素中心闭域 `[0,width-1] × [0,height-1]` 内时，使用与原路径等价的 SciPy `constant` mode，
-其余继续使用 `grid-constant` 保留部分越界 tap。比较不加 epsilon，不重算坐标或增加图像／mask
-缓冲；分块、`order=1`、`cval=0`、float64 中间值与 uint16 截断顺序保持。
+每个 affine 分块只读取已生成坐标的四角，利用逐轴单调性界定整块。源 RGB 的空间 stride 能证明
+通道平坦 view 无需复制，且全部角点位于 authority 的 `[0,width-1) × [0,height-1)` 时，三个通道
+共享双线性权重与索引；严格上界保证四个 tap 均在已授权源域内。包括转置、负 stride 与只读映射
+在内的合法连续空间布局只借用原数据，不构造完整浮点 RGB、旋转图或 mask。其它布局、边界块和
+无法精确表示整数行起点的大坐标继续使用原 SciPy owner：全部角点位于像素中心闭域时为
+`constant`，其余为 `grid-constant`，保留部分越界 tap。比较不加 epsilon，不重算坐标。
+共享 kernel 保留 SciPy `order=1` 的逐次浮点顺序：第二权重由 `1-(1-frac)` 生成，每个 tap 先乘
+行权重再乘列权重，按 `00,01,10,11` 顺序累加，再截断为 uint16；不能预乘权重或改为四舍五入。
+坐标和数值始终使用 float64，黑色 `cval=0` 与恒等直接 slice 保持。共享 kernel 每块最多 64 行，
+按每像素 `7×8+2×sizeof(intp)+2` bytes 预留坐标、权重、索引、累加／乘积和一次 uint16 gather；
+实际行数进一步收紧，确保不超过原 `24×min(256,ROI高度)×ROI宽度` scratch 上界。连一行也无法
+容纳时使用原 256 行策略；行起点超过 `2**53` 时同样保留原分块，避免改变 `arange` 的量化结果。
 单次 lattice fit 内，同一 slot 的不可变 adjacency prefix 系数只计算一次，供 START/END、矩阵、
 固定 delta 与低秩 offset 复用；空 prefix 直接返回原空求和结果。缓存随该次 fit 释放，不跨候选或 source。
 `TemplateSpec.roles` 只在该不可变模板实例首次访问时构造；角色顺序与 count 绑定，不缓存拟合结果。

@@ -331,9 +331,9 @@ def _member_trace_vertex_count(scopes, member_fits):
 def _member_height_projection_visit_count(scopes, member_fits):
     """Bound common-trace projection visits.
 
-    Each fit visits the two span endpoints plus one event per effective raw
-    trace.  At every event the helper evaluates eight TOP/BOTTOM marginal
-    states and every retained original/effective physical vertex.
+    Each fit reserves the two span endpoints, its original reference, and one
+    event per effective raw trace. At every event the helper evaluates eight
+    TOP/BOTTOM marginal states and every original/effective physical vertex.
     """
 
     visits = 0
@@ -347,7 +347,7 @@ def _member_height_projection_visit_count(scopes, member_fits):
                     len(region.vertices)
                     for region in _physical_line_regions(binding)
                 )
-            visits += (2 + trace_count) * (8 + vertex_count)
+            visits += (3 + trace_count) * (8 + vertex_count)
     return visits
 
 
@@ -359,7 +359,7 @@ def native_photo_frame_height_measurement_bounds(scopes, member_fits):
     member_count = sum(map(len, member_fits))
     trace_vertices = _member_trace_vertex_count(scopes, member_fits)
     projection_visits = _member_height_projection_visit_count(scopes, member_fits)
-    projection_index_entries = member_count + trace_vertices
+    projection_index_entries = 2 * member_count + trace_vertices
     return (
         4096 + 256 * scope_count + 512 * member_count
         + 128 * (trace_vertices + projection_visits),
@@ -400,6 +400,38 @@ def native_frame_height_members(scopes,member_fits):
     return tuple(records)
 
 
+def native_frame_member_height_protection_intervals(scopes, member_fits):
+    """Keep each frozen member's complete H protection at its own reference.
+
+    A direct aperture pair's registered compatibility range does not include
+    every state of its separately retained native joints. Those states remain
+    physical protection when checking a later independent source-H size.
+    This necessary interval check grants no new same-state, role or donor
+    authority. Single-side and enclosing members keep their original model
+    ranges; they cannot provide a new two-sided measurement here.
+    """
+    _validate_frame_scopes(scopes)
+    _validate_member_fit_ledger(scopes, member_fits)
+    records = []
+    for fits in member_fits:
+        intervals = []
+        for fit in fits:
+            if fit.direct_pair and fit.boundary_use == OutputBoundaryUse.APERTURE_PAIR:
+                bindings = tuple(fit.direct_bindings)
+                top = tuple(item for item in bindings if item.role == BoundaryRole.TOP)
+                bottom = tuple(item for item in bindings if item.role == BoundaryRole.BOTTOM)
+                if len(bindings) != 2 or len(top) != 1 or len(bottom) != 1:
+                    raise ValueError('native H compatibility lost its complete direct pair')
+                intervals.append(frame_pair_height_interval(
+                    top[0], bottom[0], fit.lane_reference_trace_px,
+                    FiniteInterval.exact(fit.lane_reference_trace_px),
+                ))
+            else:
+                intervals.append(fit.height_compatibility_px)
+        records.append(tuple(intervals))
+    return tuple(records)
+
+
 def _source_with_native_heights(source,records,height):
     identities=tuple(sorted({identity for _,pair,_ in records for identity in pair},key=str))
     return SourceScanGeometry.from_axis_states(source.frame_spec,source.width_state,
@@ -417,6 +449,7 @@ class NativePhotoFrameHeightCalibration:
     member_height_evaluation_count: int
     height_hull_px: FiniteInterval
     source_geometry: SourceScanGeometry
+    member_height_protection_intervals_px: tuple[tuple[FiniteInterval | None, ...], ...]
 
     def __post_init__(self):
         if (not isinstance(self.initial_source_geometry,SourceScanGeometry)
@@ -437,11 +470,15 @@ class NativePhotoFrameHeightCalibration:
         source=_source_with_native_heights(self.initial_source_geometry,records,expected)
         if replace(source,geometry_id=self.source_geometry.geometry_id)!=self.source_geometry:
             raise ValueError('native photo H changed the independent source state or representative')
+        protections = native_frame_member_height_protection_intervals(
+            self.frame_scopes, self.frozen_member_fits)
+        if self.member_height_protection_intervals_px != protections:
+            raise ValueError('native photo H lost complete member physical protection')
         observed=source.height_state.extent_projection_px()
-        if any(fit.height_compatibility_px is None
-               or fit.height_compatibility_px.maximum<observed.minimum
-               or fit.height_compatibility_px.minimum>observed.maximum
-               for fits in self.frozen_member_fits for fit in fits):
+        if any(interval is None
+               or interval.maximum<observed.minimum
+               or interval.minimum>observed.maximum
+               for intervals in protections for interval in intervals):
             raise ValueError('native photo H conflicts with a retained complete interpretation')
 
     @property
@@ -458,7 +495,8 @@ def native_photo_frame_height_calibration(source,scopes,member_fits):
     height=FiniteInterval(min(value.minimum for _,_,value in records),max(value.maximum for _,_,value in records))
     return NativePhotoFrameHeightCalibration(source,scopes,member_fits,
         tuple(ordinal for ordinal,_,_ in records),tuple(pair for _,pair,_ in records),
-        tuple(value for _,_,value in records),len(records),height,_source_with_native_heights(source,records,height))
+        tuple(value for _,_,value in records),len(records),height,_source_with_native_heights(source,records,height),
+        native_frame_member_height_protection_intervals(scopes, member_fits))
 
 
 def _partial_cross_guaranteed_aperture(anchor, reference_trace_px, trace_domain, height):
