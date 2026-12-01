@@ -303,7 +303,7 @@ class PlacementRankingContractTest(unittest.TestCase):
                 validate_development_ranking(altered, records)
 
     def test_independent_phase_review_roles_rank_without_changing_canonical_metrics(self):
-        for role in ("source_clipped_terminal", "intrinsic_refit"):
+        for role in ("source_clipped_terminal", "intrinsic_refit", "projection_input"):
             with self.subTest(role=role):
                 records = self._records()
                 for record in records:

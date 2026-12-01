@@ -842,6 +842,17 @@ class GoldAnalysisContractTest(unittest.TestCase):
         self.assertEqual(_retained_placement_summary((record,))["placement_label_counts"],
                          {"safe": 12, "unsafe": 21})
 
+        spare_roles = (
+            roles[:3] + ["native_endpoint"] * 12 + ["source_clipped_terminal"] * 6
+            + ["intrinsic_refit"] * 10 + ["projection_input"] * 2
+        )
+        record["retained_placement_gold_labels"] = [label(role) for role in spare_roles]
+        for index, item in enumerate(record["retained_placement_gold_labels"]):
+            item["placement_id"] += f":{index}"
+            item["acceptability_features"]["placement_id"] = item["placement_id"]
+        self.assertEqual(_retained_placement_summary((record,))["placement_label_counts"],
+                         {"safe": 12, "unsafe": 21})
+
         for invalid_roles in (
             ["primary", "native_endpoint", "runner"],
             ["primary", "runner", "runner"],
@@ -851,6 +862,11 @@ class GoldAnalysisContractTest(unittest.TestCase):
             ["intrinsic_refit"] * 13,
             ["source_clipped_terminal", "native_endpoint"],
             ["intrinsic_refit", "source_clipped_terminal"],
+            ["projection_input"] * 3,
+            ["projection_input", "intrinsic_refit"],
+            # Unused canonical slots cannot enlarge the independent total.
+            ["native_endpoint"] * 12 + ["source_clipped_terminal"] * 6
+            + ["intrinsic_refit"] * 12 + ["projection_input"],
             ["primary", "unknown_phase_kind"],
             ["primary", "cross_runner"],
         ):
