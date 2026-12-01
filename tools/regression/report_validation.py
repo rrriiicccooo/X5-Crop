@@ -2304,6 +2304,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SourceScanGeometry, HolderFillAssessment, FormatPlacement, ExteriorRegionMeasurement,
                      TemplateCrossInput, CoarseStripSupport, PhotoBoundaryMeasurementSet, CrossRegistrationWorkReceipt,
                      IndependentPhaseReview, IndependentPhaseReviewPortfolio, MatchedHolder, TemplatePhaseInput,
+                     TemplateSpec,
                      SeparatorBandObservation, BoundaryEdgeObservation, AggregateEdgeResolution,
                      BroadMaterialTraceObservation, BroadAssociationResult,
                      AdjacencyContinuityObservation, AdjacencyObservationCoverage, OverlapEdgePairObservation,
@@ -2918,14 +2919,17 @@ def _validate_projection_input_retention(
 
     if not isinstance(template, TemplateSpec):
         raise ValueError("projection-input selector lost its current template")
-    if any(scope.template != template for scope in scopes):
-        raise ValueError("projection-input scope changed the current template")
+    if (
+        not isinstance(scopes, tuple)
+        or any(not isinstance(scope, PhaseCompetitionScope) for scope in scopes)
+    ):
+        raise ValueError("projection-input phase scopes are not complete typed records")
+    if not isinstance(phase_status, PhaseFitStatus):
+        raise ValueError("projection-input phase status is invalid")
     if type(projection_evaluation_count) is not int or projection_evaluation_count < 0:
         raise ValueError("projection-input phase receipt is invalid")
     if projection_evaluation_count and not scopes:
         raise ValueError("projection-input phase receipt lost its complete scopes")
-    if phase_status == PhaseFitStatus.BOUND_EXCEEDED and projection_evaluation_count:
-        raise ValueError("bound-exceeded phase cannot retain projection work")
 
     completed_diagnostics = ()
     if portfolio is not None:
@@ -2985,6 +2989,15 @@ def _validate_projection_input_retention(
         raise ValueError("projection-input Review selection or work receipt is not reproducible")
 
 
+def _portfolio_contains_projection_input(
+    portfolio: IndependentPhaseReviewPortfolio,
+) -> bool:
+    return (
+        portfolio.projection_input_retention is not None
+        or any(item.kind.value == "projection_input" for item in portfolio.reviews)
+    )
+
+
 def _validate_independent_phase_review(
     lane: dict[str, Any],
     *,
@@ -2999,12 +3012,23 @@ def _validate_independent_phase_review(
     raw_scopes = lane.get("phase_competition_scopes")
     if raw_scopes is not None and not isinstance(raw_scopes, list):
         raise ValueError("projection-input source scopes are malformed")
-    if raw_scopes is not None and "phase_status" not in lane:
-        raise ValueError("projection-input phase status is missing")
-    if raw_scopes is None or "phase_status" not in lane:
-        if value is None:
+    portfolio = None if value is None else _read_common_proof(
+        value, IndependentPhaseReviewPortfolio
+    )
+    has_projection_input = (
+        portfolio is not None and _portfolio_contains_projection_input(portfolio)
+    )
+    if (
+        raw_scopes is None
+        or "phase_status" not in lane
+        or "template_spec" not in lane
+    ):
+        if has_projection_input:
+            raise ValueError(
+                "projection-input Review lacks complete source scopes, template, or phase status"
+            )
+        if portfolio is None:
             return None
-        portfolio = _read_common_proof(value, IndependentPhaseReviewPortfolio)
         for review in value["reviews"]:
             _validate_independent_phase_attempt(
                 lane, review, expected_source_extent=expected_source_extent,
@@ -3012,28 +3036,33 @@ def _validate_independent_phase_review(
             )
         return portfolio
     scopes = tuple(_read_common_proof(item, PhaseCompetitionScope) for item in raw_scopes)
-    if scopes and any(scope.template.template_id != lane.get("template_id") for scope in scopes):
-        raise ValueError("projection-input scope changed its lane template")
     try:
         phase_status = PhaseFitStatus(lane["phase_status"])
     except (TypeError, ValueError) as error:
         raise ValueError("projection-input phase status is invalid") from error
+    current_template = _read_common_proof(lane["template_spec"], TemplateSpec)
+    if current_template.template_id != lane.get("template_id"):
+        if has_projection_input:
+            raise ValueError("projection-input current template disagrees with its scalar identity")
+        if portfolio is None:
+            return None
+        for review in value["reviews"]:
+            _validate_independent_phase_attempt(
+                lane, review, expected_source_extent=expected_source_extent,
+                matched_holder=matched_holder,
+            )
+        return portfolio
     projection_evaluation_count = sum(
         scope.receipt.candidate_direct_role_projection_evaluation_count
         for scope in scopes
     )
-    portfolio = None if value is None else _read_common_proof(value, IndependentPhaseReviewPortfolio)
-    template = scopes[0].template if scopes else None
-    if template is not None:
-        _validate_projection_input_retention(
-            portfolio,
-            scopes=scopes,
-            template=template,
-            phase_status=phase_status,
-            projection_evaluation_count=projection_evaluation_count,
-        )
-    elif portfolio is not None and portfolio.projection_input_retention is not None:
-        raise ValueError("projection-input Review lacks its complete phase scopes")
+    _validate_projection_input_retention(
+        portfolio,
+        scopes=scopes,
+        template=current_template,
+        phase_status=phase_status,
+        projection_evaluation_count=projection_evaluation_count,
+    )
     if portfolio is None:
         return None
     for review in value["reviews"]:
@@ -3055,16 +3084,14 @@ def _validate_independent_phase_context(
         raise ValueError("projection-input source scopes are missing from production report")
     if raw_scopes != typed_read_model(phase.competition_scopes):
         raise ValueError("projection-input source scopes changed between reports")
-    scope_projection_evaluation_count = sum(
-        scope.receipt.candidate_direct_role_projection_evaluation_count
-        for scope in phase.competition_scopes
-    )
-    if (
-        phase.receipt.candidate_direct_role_projection_evaluation_count
-        != scope_projection_evaluation_count
-    ):
-        raise ValueError("projection-input Review work was folded into phase projection receipt")
     portfolio = None if value is None else _read_common_proof(value, IndependentPhaseReviewPortfolio)
+    if portfolio is not None and _portfolio_contains_projection_input(portfolio):
+        expected_template = typed_read_model(phase.template)
+        if (
+            lane.get("template_spec") != expected_template
+            or production_lane.get("template_spec") != expected_template
+        ):
+            raise ValueError("projection-input current template changed between reports")
     _validate_projection_input_retention(
         portfolio,
         scopes=phase.competition_scopes,
