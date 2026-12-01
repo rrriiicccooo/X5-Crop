@@ -110,6 +110,9 @@ class ProjectionInputReviewReplayContractTests(TestCase):
             projection_evaluation_count=(
                 phase.receipt.candidate_direct_role_projection_evaluation_count
             ),
+            source_lane_id="lane:0",
+            source_extent=WorkspaceExtent(2320, 322),
+            source_width_axis=BoundaryAxis.X,
         )
         raw = decoded.projection_input_retention
         assert raw is not None
@@ -147,6 +150,37 @@ class ProjectionInputReviewReplayContractTests(TestCase):
                 projection_evaluation_count=(
                     phase.receipt.candidate_direct_role_projection_evaluation_count
                 ),
+            )
+
+    def test_selected_raw_scope_must_match_lane_extent_and_width_axis(self):
+        lane, phase = self._phase_fixture()
+        portfolio = build_independent_phase_review(
+            replace(lane, phase_competition=phase)
+        )
+        assert portfolio is not None
+        decoded = _read_common_proof(
+            typed_read_model(portfolio), IndependentPhaseReviewPortfolio
+        )
+        selector_args = {
+            "portfolio": decoded,
+            "scopes": phase.competition_scopes,
+            "template": phase.template,
+            "phase_status": phase.status,
+            "projection_evaluation_count": (
+                phase.receipt.candidate_direct_role_projection_evaluation_count
+            ),
+        }
+        with self.assertRaisesRegex(ValueError, "lane, extent, or width axis"):
+            _validate_projection_input_retention(
+                **selector_args, source_lane_id="foreign:0"
+            )
+        with self.assertRaisesRegex(ValueError, "lane, extent, or width axis"):
+            _validate_projection_input_retention(
+                **selector_args, source_extent=WorkspaceExtent(300, 300)
+            )
+        with self.assertRaisesRegex(ValueError, "lane, extent, or width axis"):
+            _validate_projection_input_retention(
+                **selector_args, source_width_axis=BoundaryAxis.Y
             )
 
         value = typed_read_model(portfolio)
@@ -317,12 +351,14 @@ class ProjectionInputReviewReplayContractTests(TestCase):
             "phase_status": PhaseFitStatus.UNRESOLVED.value,
             "template_id": phase.template.template_id,
             "template_spec": typed_read_model(phase.template),
+            "lane_id": "lane:0",
         }
         self.assertIsNotNone(
             _validate_independent_phase_review(
                 production_record,
                 expected_source_extent=WorkspaceExtent(2320, 322),
                 matched_holder=None,
+                source_width_axis=BoundaryAxis.X,
             )
         )
 
@@ -371,6 +407,9 @@ class ProjectionInputReviewReplayContractTests(TestCase):
             projection_evaluation_count=(
                 scope.receipt.candidate_direct_role_projection_evaluation_count
             ),
+            source_lane_id="lane:0",
+            source_extent=WorkspaceExtent(2320, 322),
+            source_width_axis=BoundaryAxis.X,
         )
         self.assertEqual(decoded.reviews, ())
         self.assertIsNotNone(decoded.projection_input_retention)

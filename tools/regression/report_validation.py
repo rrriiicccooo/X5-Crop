@@ -2908,6 +2908,9 @@ def _validate_projection_input_retention(
     template: TemplateSpec,
     phase_status: PhaseFitStatus,
     projection_evaluation_count: int,
+    source_lane_id: str | None = None,
+    source_extent: WorkspaceExtent | None = None,
+    source_width_axis: BoundaryAxis | None = None,
 ) -> None:
     """Replay the raw projection-input selector against complete phase scopes.
 
@@ -2926,6 +2929,14 @@ def _validate_projection_input_retention(
         raise ValueError("projection-input phase scopes are not complete typed records")
     if not isinstance(phase_status, PhaseFitStatus):
         raise ValueError("projection-input phase status is invalid")
+    if source_lane_id is not None and (
+        not isinstance(source_lane_id, str) or not source_lane_id
+    ):
+        raise ValueError("projection-input source lane identity is invalid")
+    if source_extent is not None and not isinstance(source_extent, WorkspaceExtent):
+        raise ValueError("projection-input source extent is invalid")
+    if source_width_axis is not None and not isinstance(source_width_axis, BoundaryAxis):
+        raise ValueError("projection-input source width axis is invalid")
     if type(projection_evaluation_count) is not int or projection_evaluation_count < 0:
         raise ValueError("projection-input phase receipt is invalid")
     if projection_evaluation_count and not scopes:
@@ -2978,6 +2989,21 @@ def _validate_projection_input_retention(
             represented_fits=represented_fits,
         )
 
+    if expected is not None:
+        scope_by_id = {scope.scope_id: scope for scope in scopes}
+        for diagnostic in expected.diagnostics:
+            scope = scope_by_id.get(diagnostic.scope_id)
+            source = None if scope is None else scope.source_domain
+            if (
+                source is None
+                or source_lane_id is not None and source.lane_id != source_lane_id
+                or source_extent is not None and source.source_extent != source_extent
+                or source_width_axis is not None and source.width_axis != source_width_axis
+            ):
+                raise ValueError(
+                    "projection-input source scope changed its lane, extent, or width axis"
+                )
+
     actual = None if portfolio is None else portfolio.projection_input_retention
     if expected is None:
         if actual is not None:
@@ -3003,6 +3029,7 @@ def _validate_independent_phase_review(
     *,
     expected_source_extent: WorkspaceExtent,
     matched_holder: MatchedHolder | None,
+    source_width_axis: BoundaryAxis | None = None,
 ) -> IndependentPhaseReviewPortfolio | None:
     """Validate every complete physical endpoint class without selecting it."""
 
@@ -3062,6 +3089,9 @@ def _validate_independent_phase_review(
         template=current_template,
         phase_status=phase_status,
         projection_evaluation_count=projection_evaluation_count,
+        source_lane_id=lane.get("lane_id"),
+        source_extent=expected_source_extent,
+        source_width_axis=source_width_axis,
     )
     if portfolio is None:
         return None
@@ -3099,6 +3129,11 @@ def _validate_independent_phase_context(
         phase_status=phase.status,
         projection_evaluation_count=(
             phase.receipt.candidate_direct_role_projection_evaluation_count
+        ),
+        source_lane_id=lane["lane_id"],
+        source_extent=source_extent,
+        source_width_axis=(
+            BoundaryAxis.X if layout == "horizontal" else BoundaryAxis.Y
         ),
     )
     if value is None:
@@ -3349,6 +3384,13 @@ def _validate_geometry(
         _validate_independent_phase_review(
             lane, expected_source_extent=expected_source_extent,
             matched_holder=matched_holder,
+            source_width_axis=(
+                BoundaryAxis.X
+                if record["measurement"].get("layout") == "horizontal"
+                else BoundaryAxis.Y
+                if record["measurement"].get("layout") == "vertical"
+                else None
+            ),
         )
         lane_ids.append(lane_id)
         source_lane_proposal = next(
