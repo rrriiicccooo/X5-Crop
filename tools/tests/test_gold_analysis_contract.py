@@ -1022,7 +1022,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
                 "runner_up": None,
                 "best": cross,
             },
-            "phase_competition": {"best": sequence},
+            "phase_competition": {"status": "resolved", "best": sequence},
             "placement_competition": {
                 "placements": [placement],
                 "selected_placement_id": placement["placement_id"],
@@ -1064,6 +1064,13 @@ class GoldAnalysisContractTest(unittest.TestCase):
                 )
         geometry, lane = self._canonical_enclosing_calibration_lane()
         lane["cross_competition"]["best"]["boundary_use"] = "aperture_pair"
+        self.assertIsNone(
+            enclosing_support_aperture_center_observation(geometry, lane)
+        )
+
+    def test_enclosing_center_observation_requires_resolved_native_phase(self):
+        geometry, lane = self._canonical_enclosing_calibration_lane()
+        lane["phase_competition"]["status"] = "ambiguous"
         self.assertIsNone(
             enclosing_support_aperture_center_observation(geometry, lane)
         )

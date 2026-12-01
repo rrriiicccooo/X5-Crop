@@ -927,18 +927,20 @@ def enclosing_support_aperture_center_observation(
     geometry: dict[str, Any],
     lane: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Measure the canonical unique support pair, before output selection.
+    """Measure the unique support pair of a resolved native phase.
 
     A later common output has no single native line, but does not invalidate
     the independently resolved native support measurement.  Calibration must
     never borrow a common member, its output-only size, or its center prior.
     """
 
+    phase = lane["phase_competition"]
     competition = lane["cross_competition"]
     cross = competition.get("best")
-    sequence = lane["phase_competition"].get("best")
+    sequence = phase.get("best")
     if (
-        competition["status"] != "resolved"
+        phase["status"] != "resolved"
+        or competition["status"] != "resolved"
         or competition.get("winner_basis") != "unique_enclosing_support"
         or competition.get("runner_up") is not None
         or cross is None
@@ -2533,7 +2535,8 @@ def _enclosing_support_aperture_center_calibration(
     )
     return {
         "method": (
-            "canonical unique enclosing-support pair before output selection; "
+            "resolved native phase; canonical unique enclosing-support pair "
+            "before output selection; "
             "directly visible gold "
             "top/bottom; source median center offset divided by canonical H; "
             "source hull; outward quantization"
