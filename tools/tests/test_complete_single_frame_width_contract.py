@@ -5,6 +5,7 @@ from copy import deepcopy
 import unittest
 
 from tools.tests.template_test_support import phase_edge, phase_template
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -59,7 +60,7 @@ class CompleteSingleFrameWidthContractTest(unittest.TestCase):
             None,
             aperture_aspect_ratio=aperture,
         )
-        return SourceScanGeometry.create(
+        return shared_source_geometry(
             frame,
             width_scale_px_per_mm=width_scale,
             height_scale_px_per_mm=PositiveInterval.exact(10.0),

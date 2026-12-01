@@ -9,6 +9,7 @@ from tools.tests.template_test_support import (
     phase_edge,
     phase_template,
 )
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -61,7 +62,7 @@ def _source(
             12,
         ),
     )
-    source = SourceScanGeometry.create(
+    source = shared_source_geometry(
         frame,
         width_scale_px_per_mm=PositiveInterval.exact(100.0),
         height_scale_px_per_mm=PositiveInterval.exact(100.0),
@@ -77,6 +78,7 @@ def _source(
         frame,
         width,
         source.height_state,
+        scale_authority=source.scale_authority,
     )
 
 
@@ -208,12 +210,12 @@ class TemplateAspectRatioContractTest(unittest.TestCase):
 
     def test_missing_calibration_or_direct_width_is_typed_unavailable(self) -> None:
         frame = FramePhysicalSpec(20.0, 10.0, None)
-        uncalibrated = SourceScanGeometry.create(
+        uncalibrated = shared_source_geometry(
             frame,
             width_scale_px_per_mm=PositiveInterval.exact(100.0),
             height_scale_px_per_mm=PositiveInterval.exact(100.0),
         )
-        without_width = SourceScanGeometry.create(
+        without_width = shared_source_geometry(
             _source(1.48, 1.52).frame_spec,
             width_scale_px_per_mm=PositiveInterval.exact(100.0),
             height_scale_px_per_mm=PositiveInterval.exact(100.0),
@@ -283,7 +285,7 @@ class TemplateAspectRatioContractTest(unittest.TestCase):
         self,
     ) -> None:
         unavailable = _derive(
-            SourceScanGeometry.create(
+            shared_source_geometry(
                 FramePhysicalSpec(20.0, 10.0, None),
                 width_scale_px_per_mm=PositiveInterval.exact(100.0),
                 height_scale_px_per_mm=PositiveInterval.exact(100.0),
@@ -423,7 +425,7 @@ class TemplateAspectRatioContractTest(unittest.TestCase):
 
     def test_missing_ratio_does_not_create_a_ratio_gate_failure(self) -> None:
         unavailable = _derive(
-            SourceScanGeometry.create(
+            shared_source_geometry(
                 FramePhysicalSpec(20.0, 10.0, None),
                 width_scale_px_per_mm=PositiveInterval.exact(100.0),
                 height_scale_px_per_mm=PositiveInterval.exact(100.0),

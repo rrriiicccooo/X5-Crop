@@ -13,6 +13,7 @@ from tools.tests.template_test_support import (
     placement_sequence as _sequence,
     placement_template as _template,
 )
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 from x5crop.formats import FramePhysicalSpec
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
@@ -482,7 +483,7 @@ class TemplatePlacementContractTest(unittest.TestCase):
         self.assertFalse(hasattr(placement, "direction"))
         good_spec = FramePhysicalSpec(36.0, 24.0, 2.0)
         bad_spec = FramePhysicalSpec(35.0, 24.0, 2.0)
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             good_spec,
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),

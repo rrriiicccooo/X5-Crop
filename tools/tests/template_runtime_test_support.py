@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from tools.tests.photo_geometry_support import make_native_test_field
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.configuration.registry import get_detection_configuration
 from x5crop.detection.evidence.scan_canvas import observe_scan_canvas
 from x5crop.detection.photo_geometry.coarse_strip_support import (
@@ -289,7 +290,7 @@ def prepared_template_lane() -> PreparedTemplateLane:
         ),
         measurement_plan=plan,
     )
-    source = SourceScanGeometry.create(
+    source = shared_source_geometry(
         FramePhysicalSpec(36.0, 24.0, 2.0),
         width_scale_px_per_mm=PositiveInterval.exact(10.0),
         height_scale_px_per_mm=PositiveInterval.exact(10.0),

@@ -336,6 +336,7 @@ class NativePhotoOutputSizeFactoryContractTest(unittest.TestCase):
                 FiniteInterval(59.0, 61.0),
                 observation_ids=(ObservationId("preexisting:height"),),
             ),
+            scale_authority=source.scale_authority,
         )
         self.assertIsNone(native_photo_frame_output_size_proof(observed, batch))
 

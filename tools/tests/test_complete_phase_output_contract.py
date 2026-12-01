@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from tools.regression.phase_output_validation import assert_replayed_facts
 from tools.tests import test_template_phase_membership_contract as membership_fixture
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import placement_sequence, placement_template
 from x5crop.domain import EvidenceState
 from x5crop.run_local_identity import run_local_id, source_identity_scope
@@ -29,7 +30,7 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         scope = fixture._scope(fit.template, tuple(fixture._member(fit, index) for index in range(3)),
                                fixture._receipt(hypotheses=3))
         scale = PositiveInterval.exact(10.0)
-        source = SourceScanGeometry.create(FramePhysicalSpec(36.0, 24.0, 2.0),
+        source = shared_source_geometry(FramePhysicalSpec(36.0, 24.0, 2.0),
             width_scale_px_per_mm=scale, height_scale_px_per_mm=scale)
         lane = SimpleNamespace(phase_competition=SimpleNamespace(status=PhaseFitStatus.BOUND_EXCEEDED,
             competition_scopes=(scope,)), phase_input=SimpleNamespace(source_domain=None, observations=()),

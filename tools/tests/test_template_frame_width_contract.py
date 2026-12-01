@@ -15,6 +15,7 @@ from tools.tests.template_test_support import (
     placement_template,
     unavailable_nominal_grid_prior,
 )
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.detection.photo_geometry.template_contact import observe_contact_edges
 from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
 from x5crop.detection.photo_geometry.template_frame_width import (
@@ -536,7 +537,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
         )
         phase = fit_template_phase(observations, template)
         self.assertEqual(phase.status, PhaseFitStatus.RESOLVED)
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -614,7 +615,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             fit_template_phase(observations, phase_template(3)),
             observations,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -677,7 +678,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             ),
             observations,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval(9.0, 11.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -757,7 +758,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
                 constraints=contradictory,
             ),
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval(9.0, 11.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -818,7 +819,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
                 constraints=constraints,
             ),
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -872,7 +873,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             phase.global_lattice_authority.direct_role_constraint_rank,
             3,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1032,7 +1033,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
                 observations[2].full_position_interval_px.maximum - 25.0,
             ),
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1460,7 +1461,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             phase,
             observations,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1518,7 +1519,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             phase,
             observations,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1554,7 +1555,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
                 ),
             ),
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1610,7 +1611,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             failure_kind=PhaseFailureKind.DISCRETE_PHASE_AMBIGUOUS,
             winner_basis=None,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1668,7 +1669,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             fit_template_phase(observations, phase_template(3)),
             observations,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1738,7 +1739,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
                 direct_role_authority=phase.direct_role_binding_authority,
             ),
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1771,7 +1772,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             winner_basis=None,
             global_lattice_authority=None,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1816,7 +1817,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
                 reason="first role is contradicted",
             ),
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1850,7 +1851,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             replace(phase, best=replace(phase.best, role_bindings=tuple(bindings))),
             observations,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1884,7 +1885,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
         phase = replace(phase, direct_role_binding_authority=replace(
             direct, facts=(outer, *direct.facts[1:]),
         ))
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1903,7 +1904,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
         phase = self._with_selected_width_prerequisites(
             fit_template_phase(observations, phase_template(2)), observations,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -1986,7 +1987,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
                 coverage,
             ),
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -2034,7 +2035,7 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
             phase,
             direct_role_binding_authority=contradicted,
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),

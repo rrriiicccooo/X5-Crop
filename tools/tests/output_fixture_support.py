@@ -377,6 +377,7 @@ def _lane(
         holder_profile_id=profile.profile_id,
         width_axis_px_per_mm=shared_scale,
         height_axis_px_per_mm=shared_scale,
+        scale_height_over_width=PositiveInterval.exact(1.0),
         source_width_axis="x",
         source_height_axis="y",
     )

@@ -12,6 +12,7 @@ from tools.regression.report_validation import (
     _validate_cross_measurement_support,
 )
 from tools.tests.photo_geometry_support import make_side_measurement_set
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
 from x5crop.domain import (
@@ -988,12 +989,12 @@ class TemplateRegistrationContractTest(unittest.TestCase):
 
     def test_source_scale_evidence_intersects_without_lane_identity(self) -> None:
         frame = FramePhysicalSpec(36.0, 24.0, 2.0)
-        first = SourceScanGeometry.create(
+        first = shared_source_geometry(
             frame,
             width_scale_px_per_mm=PositiveInterval(9.0, 10.0),
             height_scale_px_per_mm=PositiveInterval(9.0, 10.0),
         )
-        second = SourceScanGeometry.create(
+        second = shared_source_geometry(
             frame,
             width_scale_px_per_mm=PositiveInterval(9.5, 10.5),
             height_scale_px_per_mm=PositiveInterval(9.25, 10.25),
@@ -1013,7 +1014,7 @@ class TemplateRegistrationContractTest(unittest.TestCase):
 
     def test_width_observation_does_not_recalibrate_source_height(self) -> None:
         frame = FramePhysicalSpec(70.0, 56.0, None)
-        geometry = SourceScanGeometry.create(
+        geometry = shared_source_geometry(
             frame,
             width_scale_px_per_mm=PositiveInterval(64.0, 69.0),
             height_scale_px_per_mm=PositiveInterval(64.0, 69.0),
@@ -1028,6 +1029,7 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             frame,
             narrowed_width,
             geometry.height_state,
+            scale_authority=geometry.scale_authority,
         )
 
         self.assertEqual(

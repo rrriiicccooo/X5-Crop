@@ -6,6 +6,7 @@ import unittest
 from tools.tests.template_test_support import (
     phase_edge, phase_separator, phase_template, unavailable_nominal_grid_prior,
 )
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.photo_geometry_support import make_side_measurement_set
 from tools.regression.material_registration_validation import _derived_physical_records, validate_registered_material_evidence
 from x5crop.detection.photo_geometry.model import BoundaryRole
@@ -45,7 +46,7 @@ def _source_kwargs(edges):
 
 
 def _source_geometry(gap=20.):
-    return SourceScanGeometry.create(FramePhysicalSpec(100., 240., gap),
+    return shared_source_geometry(FramePhysicalSpec(100., 240., gap),
         width_scale_px_per_mm=PositiveInterval.exact(1.), height_scale_px_per_mm=PositiveInterval.exact(1.))
 
 

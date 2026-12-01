@@ -6,6 +6,7 @@ import unittest
 
 from tools.tests.test_connected_frame_width_report_contract import _fixture
 from tools.tests import test_template_phase_membership_contract as membership_fixture
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.regression.report_validation import _read_common_proof
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_frame_width import (
@@ -33,7 +34,7 @@ def _member_attempt(*, alias_raw_parents=False):
                       role_count=4, direct_observation_count=4)
     scope = helper._scope(phase.best.template, (member,), receipt)
     scale = PositiveInterval.exact(10.0)
-    source = SourceScanGeometry.create(FramePhysicalSpec(10.0, 24.0, None),
+    source = shared_source_geometry(FramePhysicalSpec(10.0, 24.0, None),
         width_scale_px_per_mm=scale, height_scale_px_per_mm=scale)
     lane = SimpleNamespace(phase_competition=phase, phase_input=phase_input,
         source_scan_geometry=source, base_cross_registration=None,

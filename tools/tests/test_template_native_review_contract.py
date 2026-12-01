@@ -5,6 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.tests.template_runtime_test_support import prepared_template_lane
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import (
     placement_binding,
     placement_cross,
@@ -173,8 +174,7 @@ class NativeReviewContractTests(TestCase):
         self.assertIs(retention.diagnostics[0].fit, fit)
         source = SourceScanGeometry.create(
             lane.source_scan_geometry.frame_spec,
-            width_scale_px_per_mm=lane.lane.scan_canvas.axis_scales.width_axis_px_per_mm,
-            height_scale_px_per_mm=lane.lane.scan_canvas.axis_scales.height_axis_px_per_mm,
+            scale_authority=lane.lane.scan_canvas.axis_scales,
         )
         height = source.height_state.extent_projection_px()
         phase = replace(
@@ -221,8 +221,7 @@ class NativeReviewContractTests(TestCase):
     def _cross_competition(self, lane):
         source = SourceScanGeometry.create(
             lane.source_scan_geometry.frame_spec,
-            width_scale_px_per_mm=lane.lane.scan_canvas.axis_scales.width_axis_px_per_mm,
-            height_scale_px_per_mm=lane.lane.scan_canvas.axis_scales.height_axis_px_per_mm,
+            scale_authority=lane.lane.scan_canvas.axis_scales,
         )
         height = source.height_state.extent_projection_px()
         cross = placement_cross(lane.template_spec)
@@ -348,8 +347,7 @@ class NativeReviewContractTests(TestCase):
         self.assertIsNone(review.placement)
         original_source = SourceScanGeometry.create(
             review.source_scan_geometry.frame_spec,
-            width_scale_px_per_mm=original_scales.width_axis_px_per_mm,
-            height_scale_px_per_mm=original_scales.height_axis_px_per_mm,
+            scale_authority=original_scales,
         )
         review = replace(review, source_scan_geometry=replace(
             original_source, geometry_id="source-scan-geometry:999",
@@ -357,8 +355,7 @@ class NativeReviewContractTests(TestCase):
         source = review.source_scan_geometry
         canonical_initial = SourceScanGeometry.create(
             source.frame_spec,
-            width_scale_px_per_mm=source.width_state.scale_authority,
-            height_scale_px_per_mm=source.height_state.scale_authority,
+            scale_authority=source.scale_authority,
         )
         self.assertEqual(source.width_state, canonical_initial.width_state)
         self.assertNotEqual(source.geometry_id, canonical_initial.geometry_id)
@@ -402,7 +399,7 @@ class NativeReviewContractTests(TestCase):
 
     def test_cross_input_reconstructs_direct_only_and_rejects_initial_h_drift(self):
         template = placement_template(1)
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(36.0, 24.0, 2.0),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -442,7 +439,7 @@ class NativeReviewContractTests(TestCase):
             rebuilt.aperture_aspect_ratio_authority.state,
             EvidenceState.UNAVAILABLE,
         )
-        mismatched_source = SourceScanGeometry.create(
+        mismatched_source = shared_source_geometry(
             source.frame_spec,
             width_scale_px_per_mm=PositiveInterval.exact(9.9),
             height_scale_px_per_mm=PositiveInterval.exact(9.9),

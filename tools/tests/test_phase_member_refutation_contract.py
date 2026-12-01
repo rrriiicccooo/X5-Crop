@@ -9,6 +9,7 @@ from tools.tests.test_template_adjacency_topology_contract import _unbound_separ
 from tools.tests import test_template_phase_membership_contract as membership_fixture
 from tools.tests import test_common_source_size_contract as size_fixture
 from tools.tests.output_fixture_support import _lane
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.test_native_grid_association_contract import _phase
 from tools.tests.template_test_support import phase_edge, phase_separator, phase_sequence_measurement, unavailable_nominal_grid_prior
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
@@ -94,7 +95,8 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
                 direct_role_authority=adjacency.direct_role_authority),
                 outer_frame_observation_authority=assess_outer_frame_observation_authority(fit))
             own_initial = SourceScanGeometry.from_axis_states(initial.frame_spec,
-                placement.source_scan_geometry.width_state, initial.height_state)
+                placement.source_scan_geometry.width_state, initial.height_state,
+                scale_authority=initial.scale_authority)
             cross = placement.cross_fit
             context = PhaseMemberCrossContext(placement.source_scan_geometry, own_initial,
                 PhaseMemberCrossInput(fit.template, own_initial.height_state.extent_projection_px(),
@@ -196,7 +198,7 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
         refuted = replace(seed, scope_id=scope.scope_id)
         members = (refuted, _unknown_member(scope.scope_id, 1), _unknown_member(scope.scope_id, 2))
         scale = PositiveInterval.exact(10.)
-        initial = SourceScanGeometry.create(FramePhysicalSpec(36., 24., 2.),
+        initial = shared_source_geometry(FramePhysicalSpec(36., 24., 2.),
             width_scale_px_per_mm=scale, height_scale_px_per_mm=scale)
         keys = ((scope.scope_id, 1), (scope.scope_id, 2))
         size = prove_common_source_size(initial, keys, (None, None), (None, None), (None, None), ())
@@ -218,7 +220,7 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
 
     def test_empty_remainder_cannot_vacuously_prove_a_common_window(self):
         scale = PositiveInterval.exact(10.)
-        initial = SourceScanGeometry.create(FramePhysicalSpec(36., 24., 2.),
+        initial = shared_source_geometry(FramePhysicalSpec(36., 24., 2.),
             width_scale_px_per_mm=scale, height_scale_px_per_mm=scale)
         proof = prove_common_source_size(initial, (), (), (), (), ())
         self.assertEqual(proof.state, EvidenceState.UNAVAILABLE)

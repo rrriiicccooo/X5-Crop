@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 
 from tools.tests.output_fixture_support import _lane, native_output
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import (
     phase_edge, phase_sequence_measurement, placement_compose, placement_cross, placement_direction,
     placement_sequence, placement_template,
@@ -35,7 +36,7 @@ class CommonSourceSizeContractTest(unittest.TestCase):
         cross = replace(placement_cross(template, direction=placement_direction()),
                         height_compatibility_px=FiniteInterval.exact(240))
         first = placement_compose(template, sequence, cross, frame_spec=FramePhysicalSpec(10.0, 24.0, None))
-        initial = SourceScanGeometry.create(first.frame_spec,
+        initial = shared_source_geometry(first.frame_spec,
             width_scale_px_per_mm=first.source_scan_geometry.width_state.scale_authority,
             height_scale_px_per_mm=first.source_scan_geometry.height_state.scale_authority)
         observations = tuple(phase_edge(binding.observation_id, binding.canonical_position_px)
@@ -50,7 +51,8 @@ class CommonSourceSizeContractTest(unittest.TestCase):
             measured = calibrate_source_frame_height(initial, competition)
             source = SourceScanGeometry.from_axis_states(initial.frame_spec,
                 initial.width_state.intersect_observed_extent(extent,
-                    observation_ids=tuple(item.observation_id for item in observations)), measured.height_state)
+                    observation_ids=tuple(item.observation_id for item in observations)), measured.height_state,
+                scale_authority=initial.scale_authority)
             placement = replace(placement, placement_id=f"common-size:{index}", source_scan_geometry=source)
             placements.append(placement)
             contexts.append(SimpleNamespace(source_scan_geometry=source, competition=competition,

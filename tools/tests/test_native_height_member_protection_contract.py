@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.regression.report_validation import _read_common_proof
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.test_native_photo_frame_height_contract import _binding, _direct_fit, _frame_fixture, _single_side_fit, _source
 from tools.tests.test_physical_line_region_contract import _points
 from tools.tests.test_photo_frame_output_replay_contract import _changed, _fixture, _produce, _validate
@@ -86,7 +87,7 @@ def _fit(scope,top,bottom,source,reference,*,name):
 def _case(*,target_bottom=154.0,target_physical=None,alternatives=True,whole_span_only=False):
     _,_,_,scopes = _frame_fixture()
     base_source = _source()
-    source = SourceScanGeometry.create(base_source.frame_spec,width_scale_px_per_mm=PositiveInterval.exact(10.0),
+    source = shared_source_geometry(base_source.frame_spec,width_scale_px_per_mm=PositiveInterval.exact(10.0),
         height_scale_px_per_mm=PositiveInterval(5.0,11.5))
     members = []
     raw = {}

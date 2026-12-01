@@ -9,6 +9,7 @@ import numpy as np
 
 from x5crop.configuration.registry import get_detection_configuration
 from x5crop.configuration.scan_canvas import ScanCanvasDetectionConfiguration
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.detection.evidence.scan_canvas import (
     ScanCanvasOutcome,
     observe_scan_canvas,
@@ -215,7 +216,7 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
         self,
     ) -> None:
         spec = format_spec("135")
-        geometry = SourceScanGeometry.create(
+        geometry = shared_source_geometry(
             spec.frame,
             width_scale_px_per_mm=PositiveInterval(10.0, 11.0),
             height_scale_px_per_mm=PositiveInterval(9.0, 10.0),
@@ -261,7 +262,7 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
                 500.0
                 / (
                     50.0
-                    * (1.0 + scan_configuration.physical_extent_tolerance_ratio)
+                    * (1.0 + scan_configuration.profile_scale_tolerance_ratio)
                 ),
             )
         )
@@ -271,7 +272,7 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
                 500.0
                 / (
                     50.0
-                    * (1.0 - scan_configuration.physical_extent_tolerance_ratio)
+                    * (1.0 - scan_configuration.profile_scale_tolerance_ratio)
                 ),
             )
         )

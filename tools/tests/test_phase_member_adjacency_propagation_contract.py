@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from tools.tests import test_template_phase_membership_contract as membership_fixture
 from tools.tests.phase_test_support import _continuity_for_residual
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import (
     calibrated_nominal_grid_prior,
     phase_edge,
@@ -204,7 +205,7 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
             fixture._receipt(hypotheses=1),
         )
         scale = PositiveInterval.exact(10.0)
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(36.0, 24.0, 2.0),
             width_scale_px_per_mm=scale,
             height_scale_px_per_mm=scale,

@@ -37,6 +37,7 @@ def _authorities(
         holder_profile_id=profile_id,
         width_axis_px_per_mm=PositiveInterval.exact(scale),
         height_axis_px_per_mm=PositiveInterval.exact(scale),
+        scale_height_over_width=PositiveInterval.exact(1.0),
         source_width_axis="x",
         source_height_axis="y",
     )
@@ -225,6 +226,7 @@ class TemplateMeasurementPlanContractTest(unittest.TestCase):
             holder_profile_id=profile_id,
             width_axis_px_per_mm=PositiveInterval.exact(44.0),
             height_axis_px_per_mm=PositiveInterval.exact(44.0),
+            scale_height_over_width=PositiveInterval.exact(1.0),
             source_width_axis="y",
             source_height_axis="x",
         )
@@ -272,6 +274,7 @@ class TemplateMeasurementPlanContractTest(unittest.TestCase):
             holder_profile_id="foreign-profile",
             width_axis_px_per_mm=scales.width_axis_px_per_mm,
             height_axis_px_per_mm=scales.height_axis_px_per_mm,
+            scale_height_over_width=PositiveInterval.exact(1.0),
             source_width_axis="x",
             source_height_axis="y",
         )

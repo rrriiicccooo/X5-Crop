@@ -19,6 +19,7 @@ from tools.tests.template_test_support import (
     phase_template as template,
     unavailable_nominal_grid_prior,
 )
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.template_frame_width import (
     calibrate_source_frame_width,
@@ -260,7 +261,7 @@ class TemplatePhaseRetainedDiagnosticsContractTest(unittest.TestCase):
                           side_effect=reject_local):
             candidate = fit_template_phase_candidate_with_adjacency_relations(phase_input)
         result = candidate.result
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),

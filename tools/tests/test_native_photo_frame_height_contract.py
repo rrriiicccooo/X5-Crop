@@ -16,6 +16,7 @@ from tools.tests.template_test_support import (
     phase_edge,
     placement_direction,
 )
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval, WorkspaceExtent
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementQuery
@@ -443,7 +444,7 @@ def _single_side_fit(
 
 
 def _source() -> SourceScanGeometry:
-    return SourceScanGeometry.create(
+    return shared_source_geometry(
         SOURCE_SPEC,
         width_scale_px_per_mm=PositiveInterval.exact(10.0),
         height_scale_px_per_mm=PositiveInterval.exact(10.0),
@@ -679,7 +680,8 @@ class NativePhotoFrameHeightContractTest(unittest.TestCase):
             observation_ids=(ObservationId("native-height:foreign-width"),),
         )
         foreign_source = SourceScanGeometry.from_axis_states(
-            source.frame_spec, changed_width, source.height_state
+            source.frame_spec, changed_width, source.height_state,
+            scale_authority=source.scale_authority,
         )
         with self.assertRaises(ValueError):
             replace(calibration, source_geometry=foreign_source)
@@ -694,6 +696,7 @@ class NativePhotoFrameHeightContractTest(unittest.TestCase):
                 FiniteInterval(59.0, 61.0),
                 observation_ids=(ObservationId("native-height:preexisting-h"),),
             ),
+            scale_authority=source.scale_authority,
         )
         self.assertIsNone(
             native_photo_frame_height_calibration(

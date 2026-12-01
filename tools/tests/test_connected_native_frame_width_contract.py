@@ -11,6 +11,7 @@ from dataclasses import replace
 import unittest
 
 from tools.tests.template_test_support import phase_edge, phase_separator, phase_template
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.detection.photo_geometry.template_frame_width import (
     SourceFrameWidthAuthorityBasis,
     apply_placement_source_frame_width,
@@ -46,7 +47,7 @@ class ConnectedNativeFrameWidthContractTest(unittest.TestCase):
 
     @staticmethod
     def _source() -> SourceScanGeometry:
-        return SourceScanGeometry.create(
+        return shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),

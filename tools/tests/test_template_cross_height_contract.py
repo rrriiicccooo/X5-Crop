@@ -30,6 +30,7 @@ from tools.tests.cross_fixture_support import (
     binding,
     template,
 )
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 
 
 class TemplateCrossHeightContractTest(unittest.TestCase):
@@ -734,7 +735,7 @@ class TemplateCrossHeightContractTest(unittest.TestCase):
             FiniteInterval.exact(240.0),
         )
 
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),

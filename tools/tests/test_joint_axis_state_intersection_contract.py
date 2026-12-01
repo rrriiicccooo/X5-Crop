@@ -8,6 +8,7 @@ import unittest
 
 from scipy.optimize import linprog
 
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 from x5crop.formats import FramePhysicalSpec
 from x5crop.detection.photo_geometry.detector import _shared_geometry
@@ -621,7 +622,7 @@ class JointAxisStateIntersectionContractTest(unittest.TestCase):
     def test_two_source_lanes_keep_inferred_width_height_and_fixed_dimensions(self) -> None:
         frame = FramePhysicalSpec(36.0, 24.0, 2.0)
         shared_scale = PositiveInterval(10.0, 11.0)
-        initial = SourceScanGeometry.create(
+        initial = shared_source_geometry(
             frame,
             width_scale_px_per_mm=shared_scale,
             height_scale_px_per_mm=shared_scale,
@@ -654,8 +655,14 @@ class JointAxisStateIntersectionContractTest(unittest.TestCase):
             scale_interval=shared_scale,
             factor_interval=PositiveInterval(*frame.height_factor_bounds),
         )
-        lane_one = SourceScanGeometry.from_axis_states(frame, width_one, height_one)
-        lane_two = SourceScanGeometry.from_axis_states(frame, width_two, height_two)
+        lane_one = SourceScanGeometry.from_axis_states(
+            frame, width_one, height_one,
+            scale_authority=initial.scale_authority,
+        )
+        lane_two = SourceScanGeometry.from_axis_states(
+            frame, width_two, height_two,
+            scale_authority=initial.scale_authority,
+        )
         shared = lane_one.intersect_source_state(lane_two)
 
         _assert_matches_oracle(
@@ -690,7 +697,7 @@ class JointAxisStateIntersectionContractTest(unittest.TestCase):
     def test_detector_drops_conflicting_inferred_lanes_without_rebuilding_metadata(self) -> None:
         frame = FramePhysicalSpec(36.0, 24.0, 2.0)
         shared_scale = PositiveInterval(10.0, 11.0)
-        initial = SourceScanGeometry.create(
+        initial = shared_source_geometry(
             frame,
             width_scale_px_per_mm=shared_scale,
             height_scale_px_per_mm=shared_scale,
@@ -710,7 +717,10 @@ class JointAxisStateIntersectionContractTest(unittest.TestCase):
                 FiniteInterval(230.0, 280.0),
                 observation_ids=(height_id,),
             ).intersect_inferred_extent(height_interval)
-            return SourceScanGeometry.from_axis_states(frame, width, height)
+            return SourceScanGeometry.from_axis_states(
+                frame, width, height,
+                scale_authority=initial.scale_authority,
+            )
 
         conflicting_left = lane(
             FiniteInterval(360.0, 365.0),

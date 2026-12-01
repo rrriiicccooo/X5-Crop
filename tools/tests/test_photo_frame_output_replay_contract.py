@@ -14,6 +14,7 @@ import unittest
 from tools.regression.photo_frame_output_validation import validate_photo_frame_output_replay
 from tools.tests.measurement_fixture_support import _broad_point
 from tools.tests.output_fixture_support import _lane
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import phase_template, placement_sequence
 from tools.tests.test_photo_domain_support_contract import _measurement
 from tools.tests.test_photo_frame_cross_scope_contract import _rename_bottom_measurement
@@ -117,7 +118,7 @@ def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridg
             role_bindings=raw_sequence.role_bindings)
         if partial:
             direct = replace(direct, facts=(replace(direct.facts[0], trace_coordinates_px=(40, 50)), *direct.facts[1:]))
-        source = SourceScanGeometry.create(FramePhysicalSpec(10.0, 6.0, None),
+        source = shared_source_geometry(FramePhysicalSpec(10.0, 6.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0), height_scale_px_per_mm=PositiveInterval.exact(10.0))
         width = None
         if partial:
@@ -125,7 +126,8 @@ def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridg
                 supporting_frame_ordinals=(2, 3), width_px=FiniteInterval(99.6, 100.4), canonical_width_px=100.0)
             source = SourceScanGeometry.from_axis_states(source.frame_spec,
                 source.width_state.intersect_observed_extent(width.width_px, observation_ids=width.observation_ids),
-                source.height_state)
+                source.height_state,
+                scale_authority=source.scale_authority)
         _, top = _measurement(TRACES, source_extent=EXTENT, boundary=20, role=BoundaryRole.TOP)
         _, bottom = _measurement(TRACES, source_extent=EXTENT, boundary=80, role=BoundaryRole.BOTTOM)
         top, bottom = _rename_top(top), _rename_bottom_measurement(bottom)
@@ -308,7 +310,8 @@ class PhotoFrameOutputReplayContractTest(unittest.TestCase):
         height_geometry = common.native_photo_height_calibration.source_geometry
         changed_height = SourceScanGeometry.from_axis_states(height_geometry.frame_spec, height_geometry.width_state,
             height_geometry.height_state.intersect_observed_extent(FiniteInterval(59.0, 60.0),
-                observation_ids=height_geometry.height_state.observation_ids))
+                observation_ids=height_geometry.height_state.observation_ids),
+            scale_authority=height_geometry.scale_authority)
         changed_height = replace(changed_height, geometry_id="source-scan-geometry:999")
         self.assertNotEqual(changed_height.fixed_output_size.frame_height_px, height_geometry.fixed_output_size.frame_height_px)
         for attempt in (
@@ -325,7 +328,8 @@ class PhotoFrameOutputReplayContractTest(unittest.TestCase):
                 _validate(self.case, self.batch, attempt)
         observed = SourceScanGeometry.from_axis_states(self.case.source.frame_spec, self.case.source.width_state,
             self.case.source.height_state.intersect_observed_extent(FiniteInterval(59.0, 61.0),
-                observation_ids=(ObservationId("photo:replay:preexisting-height"),)))
+                observation_ids=(ObservationId("photo:replay:preexisting-height"),)),
+            scale_authority=self.case.source.scale_authority)
         with self.assertRaises(ValueError):
             _validate(self.case, self.batch, self.attempt, source=observed)
 

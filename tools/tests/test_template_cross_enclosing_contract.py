@@ -17,6 +17,7 @@ from x5crop.detection.photo_geometry.template_cross_model import (
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
 from x5crop.formats import FramePhysicalSpec
 from tools.tests.cross_fixture_support import aspect_input, binding, template
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 
 
 class TemplateCrossEnclosingContractTest(unittest.TestCase):
@@ -74,7 +75,7 @@ class TemplateCrossEnclosingContractTest(unittest.TestCase):
         self.assertFalse(
             result.aperture_aspect_ratio_authority.consumed_for_cross_inference
         )
-        source = SourceScanGeometry.create(
+        source = shared_source_geometry(
             FramePhysicalSpec(10.0, 24.0, None),
             width_scale_px_per_mm=PositiveInterval.exact(10.0),
             height_scale_px_per_mm=PositiveInterval.exact(10.0),

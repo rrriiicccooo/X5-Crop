@@ -29,6 +29,7 @@ from x5crop.detection.photo_geometry.output_model import (
     SharedStripDirection,
 )
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
+from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.detection.photo_geometry.template_cross_model import (
     CrossEvidence,
     CrossFit,
@@ -610,7 +611,7 @@ def placement_compose(
     global_lattice_authority=None,
 ) -> FormatPlacement:
     spec = frame_spec or FramePhysicalSpec(36.0, 24.0, 2.0)
-    source = SourceScanGeometry.create(
+    source = shared_source_geometry(
         spec,
         width_scale_px_per_mm=PositiveInterval.exact(10.0),
         height_scale_px_per_mm=PositiveInterval.exact(10.0),

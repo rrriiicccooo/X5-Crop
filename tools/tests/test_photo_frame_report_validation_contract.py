@@ -68,7 +68,8 @@ def _foreign_height_source(source) -> SourceScanGeometry:
         observation_ids=(ObservationId("report:foreign-height"),),
     )
     return SourceScanGeometry.from_axis_states(
-        source.frame_spec, source.width_state, height
+        source.frame_spec, source.width_state, height,
+        scale_authority=source.scale_authority,
     )
 
 
