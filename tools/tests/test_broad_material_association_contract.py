@@ -736,6 +736,65 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             "old_and_new_ranges", "stale_descend_ranges", "stale_descend_mask",
         })
 
+    def test_competing_material_paths_complete_with_the_original_quadratic_budget(self) -> None:
+        traces = (716, 964, 1212, 1460, 1708, 1956, 2204, 2452, 2700, 2948, 3196, 3403)
+        rows = (
+            (0, 22066.5, 22005.5, 22080.5, "left"),
+            (0, 22115.0, 22091.5, 22161.5, "right"),
+            (1, 22066.5, 22022.5, 22080.5, "left"),
+            (1, 22133.0, 22132.5, 22133.5, "right"),
+            (1, 22152.0, 22134.5, 22196.5, "right"),
+            (2, 22057.5, 22010.5, 22081.5, "left"),
+            (2, 22102.0, 22099.5, 22104.5, "right"),
+            (2, 22136.5, 22105.5, 22191.5, "right"),
+            (3, 22064.5, 22023.5, 22079.5, "left"),
+            (3, 22083.0, 22082.5, 22083.5, "left"),
+            (3, 22088.0, 22085.5, 22090.5, "left"),
+            (3, 22092.0, 22091.5, 22092.5, "left"),
+            (3, 22150.0, 22128.5, 22197.5, "right"),
+            (4, 22082.5, 22017.5, 22095.5, "left"),
+            (4, 22123.0, 22107.5, 22168.5, "right"),
+            (5, 22041.5, 22001.5, 22049.5, "left"),
+            (5, 22078.0, 22077.5, 22078.5, "left"),
+            (5, 22084.0, 22079.5, 22088.5, "left"),
+            (5, 22126.5, 22114.5, 22171.5, "right"),
+            (6, 22035.0, 22007.5, 22041.5, "left"),
+            (6, 22073.5, 22058.5, 22084.5, "left"),
+            (6, 22116.0, 22104.5, 22154.5, "right"),
+            (7, 22091.5, 22021.5, 22111.5, "left"),
+            (7, 22152.0, 22134.5, 22193.5, "right"),
+            (8, 22109.0, 22027.5, 22118.5, "left"),
+            (8, 22151.5, 22138.5, 22193.5, "right"),
+            (9, 22100.5, 22045.5, 22114.5, "left"),
+            (9, 22147.5, 22130.5, 22189.5, "right"),
+            (10, 22095.5, 22026.5, 22118.5, "left"),
+            (10, 22145.5, 22127.5, 22194.5, "right"),
+            (11, 22100.5, 22034.5, 22126.5, "left"),
+            (11, 22150.0, 22149.5, 22150.5, "right"),
+            (11, 22168.5, 22151.5, 22208.5, "right"),
+        )
+        points = tuple(_broad_point(traces, ordinal, coordinate,
+            identity=f"bounded-material:{index}", physical=(low, high),
+            background=MaterialBackgroundSide(side))
+            for index, (ordinal, coordinate, low, high, side) in enumerate(rows))
+        bounds = dict(connection_px=13.401724137931035, maximum_slope=0.06992681194351041,
+                      maximum_missing_lattice_steps=1)
+        # Different material-background sides cannot share a path. Partition
+        # only that independent oracle to avoid enumerating impossible mixes.
+        expected = set().union(*(
+            _oracle_maximal_sets(tuple(point for point in points
+                                       if point.transition.background_side == side), traces, **bounds)
+            for side in MaterialBackgroundSide
+        ))
+        self.assertEqual(len(expected), 11)
+        for ordered in (points, tuple(reversed(points))):
+            result = self._associate(ordered, traces, **bounds)
+            self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+            self.assertEqual(_path_sets(result), expected)
+            self.assertLessEqual(result.work.charged_work, 5 * len(points) ** 2)
+            self.assertLessEqual(result.work.peak_point_reference_count,
+                                 2 * len(points) * len(traces) + 2 * len(traces))
+
     def test_pairwise_physical_fits_do_not_replace_common_line_feasibility(self) -> None:
         traces = tuple(range(12))
         points = tuple(_broad_point(

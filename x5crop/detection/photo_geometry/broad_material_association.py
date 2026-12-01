@@ -342,7 +342,9 @@ def associate_broad_material(
             changed.append(index)
             charge('dominance_member_check_count')
             changed_set.add(index)
-        return tuple(sorted(changed)), (lower, upper, lower_owners, upper_owners)
+        # The immutable membership is shared by propagation and child entry;
+        # rebuilding it there would scan the same required identities again.
+        return frozenset(changed), (lower, upper, lower_owners, upper_owners)
 
     def physical_conflict(pool):
         first = ordered[pool[0]]
@@ -351,7 +353,13 @@ def associate_broad_material(
         lower, upper = interval.minimum - allowance, interval.maximum + allowance
         vertices = ((lower, -maximum_slope), (upper, -maximum_slope),
                     (upper, maximum_slope), (lower, maximum_slope))
-        for index in pool:
+        # Competing peaks benefit from constraining the full trace span first.
+        # This only permutes the original half-planes; every raw is still
+        # clipped, and an unambiguous component keeps its original order.
+        for rank in range(len(pool)):
+            index = pool[rank]
+            if not unique_traces and rank:
+                index = pool[-1] if rank == 1 else pool[rank - 1]
             point = ordered[index]
             interval = point.transition.physical_position_interval_px
             delta = point.trace - reference_trace_px
@@ -627,8 +635,7 @@ def associate_broad_material(
                 # set, so the next visit can consume the dictionary directly.
                 # A surviving pairwise range never certifies a common line;
                 # final physical feasibility stays with physical_conflict().
-                charge('dominance_member_check_count', len(required))
-                required_set = set(required)
+                required_set = required
                 result = {}
                 result_mask = mask
                 selected_order = orders[selected] if selected is not None else None
@@ -704,8 +711,7 @@ def associate_broad_material(
                         counters['created_path_count'] += 1
                         counters['peak_search_depth'] = max(counters['peak_search_depth'], depth)
                         reference_peak()
-                        charge('dominance_member_check_count', len(required))
-                        required_set = set(required)
+                        required_set = required
                         dominance_forced = None
                         for rank in range(component_start, len(completed)):
                             old = completed[rank][1]
@@ -795,7 +801,7 @@ def associate_broad_material(
                             base = mask ^ removed
                             removed = 0
                             by_trace.clear()
-                            required_set.clear()
+                            required_set = None
                             forced = ()
                             optional = conflict = ()
                             indices = ()
@@ -850,7 +856,7 @@ def associate_broad_material(
                             base = removed = difference = old = child_mask = 0
                             _ = index = rank = dominance_forced = None
                             # Parent descend arguments can retain the original
-                            # required tuple, three slots per range entry, its
+                            # immutable required set, three slots per range entry, its
                             # mask and up to six bound/endpoint-owner slots.
                             # Reserve the terminal mask independently as well;
                             # tail updates may have replaced every entry owner.
@@ -881,7 +887,7 @@ def associate_broad_material(
                             orders[index], index,
                         )))
                         by_trace.clear()
-                        required_set.clear()
+                        required_set = None
                         forced = ()
                         conflict = ()
                         indices = ()
@@ -943,7 +949,7 @@ def associate_broad_material(
                 for index in viable:
                     words()
                     initial_mask |= bit(index)
-            visit(initial_mask, (), base_bounds, 1)
+            visit(initial_mask, frozenset(), base_bounds, 1)
         output_references = 0
         for component, mask in completed:
             charge('dominance_member_check_count', (
