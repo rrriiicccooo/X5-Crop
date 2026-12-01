@@ -2769,6 +2769,9 @@ competition、alternatives、source proposal、共同 H、selected output 与两
 相近几何。先冻结最多两份的原始排名前缀，已被前三类物化的相同完整 fit 不重复生成，也不补选更弱候选。
 原 scope ID 与完整 member 一同保存，外部报告必须回链原账本并复算选择、容量与全部费用；即使没有
 新增提案，也保留已执行的 metadata 工作。
+Production lane 的 `template_spec` 保存当前完整模板，并与原 `template_id` 引用一致；development 的
+同名字段及 phase 当前模板必须逐值相等。历史 scope 可以属于先前模板，不能按首个 scope 推断当前
+模板，也不能要求历史模板全部相同来代替当前模板的来源证明。
 
 原生端点记录在既有 phase authority projection 池压缩前单次扫描选出：成功 projection 取其 output fit，失败
 取原 input fit 与原失败 projection；首末 Frame 各须至少有一条相同 role/observation identity 的原始
