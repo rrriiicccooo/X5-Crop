@@ -27,7 +27,7 @@ from .gold_analysis import (
 from .report_validation import validate_placement_feature_record
 
 
-RANKING_SCHEMA = "x5crop_development_placement_ranking_v7"
+RANKING_SCHEMA = "x5crop_development_placement_ranking_v8"
 CONDITIONAL_ROLE_SCOPE = "development_label_and_score_only"
 INDEPENDENT_PHASE_ROLE_SCOPE = "development_label_and_score_only"
 MODEL_SPEC = "source_balanced_standardized_ridge_ranking_v2"
@@ -62,6 +62,7 @@ class RankingExample:
                 "native_endpoint",
                 "source_clipped_terminal",
                 "intrinsic_refit",
+                "projection_input",
             }
             or type(self.gold_safe) is not bool
             or len(self.features) != _FEATURE_COUNT
@@ -347,6 +348,9 @@ def _evaluate(
             item["sample_id"]
             for item in tasks
             if item["ranked_role"] == "intrinsic_refit"
+        ],
+        "projection_input_ranked_task_ids": [
+            item["sample_id"] for item in tasks if item["ranked_role"] == "projection_input"
         ],
         "canonical_improvement_task_ids": [item["sample_id"] for item in tasks if item["primary_geometry_conformance"] != "safe" and item["canonical_ranked_geometry_conformance"] == "safe"],
         "canonical_regression_task_ids": [item["sample_id"] for item in tasks if item["primary_geometry_conformance"] == "safe" and item["canonical_ranked_geometry_conformance"] != "safe"],

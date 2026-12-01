@@ -40,6 +40,13 @@ from .template_phase_model import (
     NativeEndpointPhaseDiagnostic,
     NativePhaseRetention,
     NATIVE_PHASE_RETENTION_CLASS_COUNT,
+    PhaseFitStatus,
+)
+from .template_projection_input_review import (
+    MAX_PROJECTION_INPUT_PHASE_REVIEWS,
+    ProjectionInputPhaseReviewDiagnostic,
+    ProjectionInputPhaseRetention,
+    select_projection_input_phase_retention,
 )
 from .template_intrinsic_review_refit import (
     IntrinsicPhaseRefitResult,
@@ -98,12 +105,14 @@ class IndependentPhaseReviewKind(str, Enum):
     NATIVE_ENDPOINT = "native_endpoint"
     SOURCE_CLIPPED_TERMINAL = "source_clipped_terminal"
     INTRINSIC_REFIT = "intrinsic_refit"
+    PROJECTION_INPUT = "projection_input"
 
 
 PhaseReviewDiagnostic = (
     NativeEndpointPhaseDiagnostic
     | SourceClippedPhaseDiagnostic
     | IntrinsicPhaseReviewDiagnostic
+    | ProjectionInputPhaseReviewDiagnostic
 )
 
 
@@ -114,6 +123,8 @@ def _phase_review_kind(diagnostic: PhaseReviewDiagnostic) -> IndependentPhaseRev
         return IndependentPhaseReviewKind.SOURCE_CLIPPED_TERMINAL
     if isinstance(diagnostic, IntrinsicPhaseReviewDiagnostic):
         return IndependentPhaseReviewKind.INTRINSIC_REFIT
+    if isinstance(diagnostic, ProjectionInputPhaseReviewDiagnostic):
+        return IndependentPhaseReviewKind.PROJECTION_INPUT
     raise TypeError("independent phase review diagnostic is invalid")
 
 
@@ -122,6 +133,7 @@ def _review_placement_prefix(kind: IndependentPhaseReviewKind) -> str:
         IndependentPhaseReviewKind.NATIVE_ENDPOINT: "native-endpoint-review-placement",
         IndependentPhaseReviewKind.SOURCE_CLIPPED_TERMINAL: "source-clipped-review-placement",
         IndependentPhaseReviewKind.INTRINSIC_REFIT: "intrinsic-phase-review-placement",
+        IndependentPhaseReviewKind.PROJECTION_INPUT: "projection-input-review-placement",
     }[kind]
 
 
@@ -290,6 +302,17 @@ def _review_placement_id(
     cross_input: TemplateCrossInput,
     cross_fit: CrossFit,
 ) -> str:
+    if isinstance(diagnostic, ProjectionInputPhaseReviewDiagnostic):
+        # The original scope digest already binds the complete member body.
+        # Do not serialize both input/output fits again just to build this ID.
+        return run_local_id(
+            _review_placement_prefix(IndependentPhaseReviewKind.PROJECTION_INPUT),
+            lane.lane.domain.lane_id,
+            repr(source),
+            (diagnostic.scope_id, diagnostic.member.record_ordinal),
+            repr(cross_input),
+            repr(cross_fit),
+        )
     if not isinstance(diagnostic, NativeEndpointPhaseDiagnostic):
         return run_local_id(
             _review_placement_prefix(_phase_review_kind(diagnostic)),
@@ -875,19 +898,24 @@ class IndependentPhaseReviewPortfolio:
     reviews: tuple[IndependentPhaseReview, ...]
     source_clipped_phase_retention: SourceClippedPhaseRetention | None = None
     intrinsic_refits: tuple[IntrinsicPhaseRefitResult, ...] = ()
+    projection_input_retention: ProjectionInputPhaseRetention | None = None
     scope: str = field(default="review_only", init=False)
     peak_temporary_bytes: int = field(init=False)
 
     def __post_init__(self) -> None:
         native = self.native_phase_retention
         clipped = self.source_clipped_phase_retention
+        raw = self.projection_input_retention
         if native is not None and not isinstance(native, NativePhaseRetention):
             raise TypeError("independent phase portfolio native retention is invalid")
         if clipped is not None and not isinstance(clipped, SourceClippedPhaseRetention):
             raise TypeError("independent phase portfolio source retention is invalid")
+        if raw is not None and not isinstance(raw, ProjectionInputPhaseRetention):
+            raise TypeError("independent phase portfolio input retention is invalid")
         if (
             not isinstance(self.reviews, tuple)
-            or not 1 <= len(self.reviews) <= MAX_INDEPENDENT_PHASE_REVIEWS
+            or not 0 <= len(self.reviews) <= MAX_INDEPENDENT_PHASE_REVIEWS
+            or (not self.reviews and raw is None)
             or any(not isinstance(item, IndependentPhaseReview) for item in self.reviews)
             or not isinstance(self.intrinsic_refits, tuple)
             or len(self.intrinsic_refits) > NATIVE_PHASE_RETENTION_CLASS_COUNT
@@ -907,9 +935,18 @@ class IndependentPhaseReviewPortfolio:
         )
         if tuple(item.original_diagnostic for item in self.intrinsic_refits) != expected_refit_origins:
             raise ValueError("intrinsic refit lost its original failed composition")
-        expected_diagnostics = base_diagnostics + tuple(
+        completed_diagnostics = base_diagnostics + tuple(
             item.diagnostic for item in self.intrinsic_refits if item.diagnostic is not None
         )
+        if raw is not None and (
+            raw.maximum_diagnostics != min(
+                MAX_PROJECTION_INPUT_PHASE_REVIEWS,
+                MAX_INDEPENDENT_PHASE_REVIEWS - len(completed_diagnostics),
+            )
+            or raw.represented_fit_count != len(completed_diagnostics)
+        ):
+            raise ValueError("projection-input retention changed spare Review capacity")
+        expected_diagnostics = completed_diagnostics + (() if raw is None else raw.diagnostics)
         if tuple(item.phase_diagnostic for item in self.reviews) != expected_diagnostics:
             raise ValueError("independent phase portfolio lost complete class representatives")
         placement_ids = tuple(
@@ -927,12 +964,13 @@ class IndependentPhaseReviewPortfolio:
             + len(item.phase_diagnostic.fit.role_bindings) * 256
             + item.work.output_count * _REVIEW_OUTPUT_TEMPORARY_BYTES
             for item in self.reviews
-        )
+        ) + (0 if raw is None else raw.retained_bytes)
         object.__setattr__(self, "peak_temporary_bytes", max(
             0 if native is None else native.peak_temporary_bytes,
             0 if clipped is None else clipped.peak_temporary_bytes,
             retained_bytes + max(
-                tuple(item.work.peak_temporary_bytes for item in self.reviews)
+                (0, 0 if raw is None else raw.peak_temporary_bytes)
+                + tuple(item.work.peak_temporary_bytes for item in self.reviews)
                 + tuple(item.work.peak_temporary_bytes for item in self.intrinsic_refits)
             ),
         ))
@@ -949,8 +987,6 @@ def build_independent_phase_review(
     clipped = lane.phase_competition._source_clipped_phase_retention
     native = native if native is not None and native.diagnostics else None
     clipped = clipped if clipped is not None and clipped.diagnostics else None
-    if native is None and clipped is None:
-        return None
     native_reviews = tuple(
         _build_independent_phase_review(lane, diagnostic)
         for diagnostic in (() if native is None else native.diagnostics)
@@ -969,11 +1005,33 @@ def build_independent_phase_review(
         _build_independent_phase_review(lane, item.diagnostic)
         for item in refits if item.diagnostic is not None
     )
+    completed_reviews = native_reviews + clipped_reviews + refit_reviews
+    spare = MAX_INDEPENDENT_PHASE_REVIEWS - len(completed_reviews)
+    if spare < 0:
+        raise ValueError("independent Review classes exceed their existing total bound")
+    raw = (
+        None
+        if (lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED
+            or not lane.phase_competition.receipt.candidate_direct_role_projection_evaluation_count)
+        else select_projection_input_phase_retention(
+            lane.phase_competition.competition_scopes,
+            template=lane.template_spec,
+            maximum_diagnostics=min(MAX_PROJECTION_INPUT_PHASE_REVIEWS, spare),
+            represented_fits=tuple(item.phase_diagnostic.fit for item in completed_reviews),
+        )
+    )
+    raw_reviews = tuple(
+        _build_independent_phase_review(lane, diagnostic)
+        for diagnostic in (() if raw is None else raw.diagnostics)
+    )
+    if not completed_reviews and raw is None:
+        return None
     return IndependentPhaseReviewPortfolio(
         native_phase_retention=native,
         source_clipped_phase_retention=clipped,
         intrinsic_refits=refits,
-        reviews=native_reviews + clipped_reviews + refit_reviews,
+        projection_input_retention=raw,
+        reviews=completed_reviews + raw_reviews,
     )
 
 

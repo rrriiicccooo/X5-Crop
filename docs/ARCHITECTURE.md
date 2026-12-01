@@ -2172,7 +2172,8 @@ runner；primary phase 与已有 Cross runner 独立组成一份备选，使用 
 不能选择没有完整 footprint 的方案，也不因此晋升 runner。报告和黄金分析只读取这些同次 runtime facts，不重新求解几何。物化次数与实际逐 slot
 输出评估次数进入工作量 receipt，分别不超过 4 与全部保留 placement 的 slot 总数。
 黄金逐候选标签仍由唯一方向性 comparator 产生；保留集合中没有安全候选，不能外推为所有潜在裁切均不可用。
-第 11 节的独立 phase Review 记录另计，保留集合总上限为三十四份，不能进入 canonical selection。
+第 11 节的独立 phase Review 记录另计，单 placement 保留集合上限为三十四份，完整共同输出另计一份；
+独立 Review 不能进入 canonical selection。
 Gold record 在同一 source SHA、format/count 身份下保存每份 placement ID、canonical 或独立 Review 角色、实际
 footprint、typed generation failure 与带 physical frame ID 的逐帧诊断。集合按 task 计数，不将不同 count
 的同源任务混成一个答案；多正例不归一化，unavailable 不产生负例。可用但有 placement 歧义的统计只消费
@@ -2752,9 +2753,22 @@ Broad 原子与关联、Cross line／family receipt 共用 typed 解码，核对
 
 每条 lane 可另存一份 `independent_phase_review`，含最多三十份完整解释。它属于固定 `review_only` scope，独立于 canonical
 competition、alternatives、source proposal、共同 H、selected output 与两级 Gate；普通与 development
-报告保存相同的完整记录。黄金保留集合上限为三十四份；canonical selection 两份与额外 Cross 提案的
+报告保存相同的完整记录。黄金单 placement 保留集合上限为三十四份，完整共同输出另计一份；canonical selection 两份与额外 Cross 提案的
 边界由第 9 节定义，独立 Review 不占用这些位置。
-记录按 `native_endpoint → source_clipped_terminal → intrinsic_refit` 排序，各自上限为十二、六、十二份。
+记录按 `native_endpoint → source_clipped_terminal → intrinsic_refit → projection_input` 排序；前三类各自
+上限为十二、六、十二份。前三类完成后，原三十份总量有空位时，最多追加两份原 projection input 的
+独立 Review。追加记录不挤占前三类，不改变 canonical／Gate，也不触发 intrinsic 重拟合。
+
+原始解释不会因一次 authority projection 成功而自动获得物理反证。追加来源仅扫描当前 template 的
+完整既有 `competition_scopes`，要求该 scope 已完成 projection、未超界且有真实 source domain；
+原成员必须 holder/source-domain admitted、raw residual compatible，并至少有一个同 role/observation 的
+原 `supported source_wide_edge | aggregate_union` phase anchor。其余原角色、反证及成功／失败 projection
+完整保留，不因生成 Review 提案恢复坐标、照片序号、rank、Grid 或自动输出资格。最终 producer 超界或
+未执行 projection 时不申请该追加流程；没有源端点资格的原始解释不能冒充 native-endpoint 或源截断类。
+选择使用既有 raw `_rank`，同键保留先来者；只按完整 input fit 与 projection 身份去重，不重拟合或合并
+相近几何。先冻结最多两份的原始排名前缀，已被前三类物化的相同完整 fit 不重复生成，也不补选更弱候选。
+原 scope ID 与完整 member 一同保存，外部报告必须回链原账本并复算选择、容量与全部费用；即使没有
+新增提案，也保留已执行的 metadata 工作。
 
 原生端点记录在既有 phase authority projection 池压缩前单次扫描选出：成功 projection 取其 output fit，失败
 取原 input fit 与原失败 projection；首末 Frame 各须至少有一条相同 role/observation identity 的原始
@@ -2938,7 +2952,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 155。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 156。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3059,6 +3073,17 @@ direct-role 与 global-lattice 评估。正交 Cross runner 与有条件 Cross �
 `_fit_seed` 一次、内部 matching 至多四轮，重建既有 observations/pairs 与完整反证的工作及 O(N+P+R)
 临时量保存独立 receipt。完整解释的 Cross/compose/projection 各至多三十次；分类工作只记录一次，
 各构建单独保存 receipt。峰值还计入前序完整提案与重拟合的保留结构。
+投影原输入选择只借用既有完整账本。S 为 scope 数（至多六）、M 为当前 template 已完成 projection 的
+实际成员数、R 为角色数、E 为已完成 Review 数、D 为剩余位置允许的原输入数（至多二）。先按长度
+规划 M，再单次分类成员；scope 访问为 `2S`，成员访问为 M，原 fact 访问至多 MR。每次既有 raw rank
+都单独计数，并记录其完整 R 次 role 访问；临时 support-location set／排序序列包含在空间上界中。
+新 diagnostic 构造至多 M 次，构造验证的 fact 访问另计；完整 fit/projection 比较至多
+`(D+2)M+DE` 次，排名比较至多 D 倍 rank 调用。失败、被替换及已物化输入的费用全部保留，不计入
+producer 的 projection evaluation 或既有 retention 扫描数。
+固定选择列表及 rank scratch 在构造前按 `2048+(D+1)(512+128R)+256+64R+64E` bytes 预留；
+原成员不复制，原输入 retention 另计 `1024+K(512+128R)` bytes，K 是最终新增诊断数。E 至多三十、
+D 至多二时，新选择临时上界不超过原 native 分类已释放的临时 allowance。新增 retained 与选择峰值
+仍完整进入 portfolio，再进入既有 source 上限和 complete 验证的剩余额度；全部 Review 总量维持三十。
 没有新像素、query、注册或搜索组合。独立失败与工作量不写回 canonical receipt；
 临时内存仍受同一 source 总上限约束。
 两个已有 phase fit 的 local completion 各记录一次 `H × R` lookup 和实际新增 binding，第二次消耗一份
@@ -3477,6 +3502,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_runtime_model.py`、`detector.py` | `TemplatePlacementProposal` / `TemplateSourceProposal`、eligibility/selection handoff 与顶层编排；proposal 不授权正式输出 |
 | `photo_geometry/template_source_domain.py` | 已登记 lane 与真实 TIFF 外缘的 phase 源域及终端截断判定；不授予裁切权限 |
 | `photo_geometry/template_native_retention.py`、`template_source_clipped.py` | 从既有 projection 记录按十二个原生依据/端点类与六个源截断类保留完整解释及分类工作量 |
+| `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |
 | `photo_geometry/template_intrinsic_review_refit.py`、`template_phase_review.py` | 原 compose 失败后的单次固定 intrinsic 重拟合、完整反证、独立初始 source/Cross Review 上下文与有界物化；不参与 canonical competition 或 Gate |
 | `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员账本、独立成员 W/H/Cross 条件几何证明、完整集合共同窗口验证及独立工作 receipt；不选择 winner 或授予自动批准 |
 | `photo_geometry/template_member_refutation.py` | 归约本成员的明确原生物理反证；保留完整记录，解除具名条件解释的共同窗口义务；不将缺证当排除或选择 winner |
@@ -3725,7 +3751,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   metadata 预留为 `4096+128(Q+L)+256P+512R` 次访问、`8192+1024(Q+L+P+2R)` bytes；值访问加入
   原 `128N` 总池，索引／锚点保留量加入原内存预检。先按长度预检，再建索引与读像素，失败整批不读。
   所需预留量与是否完成处理分别记录，不把失败的预留值声称为已测量工作。
-  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 38／41。
+  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 39／42。
   它们帮助区分测量缺口与关联缺口，不改变黄金包含判据、Gate 或共同窗口资格。
   `tools/verify accuracy` 继续负责完整 release detection gate。
 - 边界特征研究使用 `tools/verify diagnostic --gold-boundary-features --axes HW --output-root <new-root>`。

@@ -27,6 +27,7 @@ from x5crop.detection.photo_geometry.template_measurement_plan import (
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_phase_model import NATIVE_PHASE_RETENTION_CLASS_COUNT
 from x5crop.detection.photo_geometry.template_phase_review import MAX_INDEPENDENT_PHASE_REVIEWS
+from x5crop.detection.photo_geometry.template_projection_input_review import MAX_PROJECTION_INPUT_PHASE_REVIEWS
 from x5crop.detection.photo_geometry.template_source_clipped import SOURCE_CLIPPED_CLASS_COUNT
 from x5crop.detection.source_core import SourceStripValidationDomain
 from x5crop.domain import Box
@@ -59,8 +60,8 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v38"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v41"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v39"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v42"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_and_complete_common_output"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -1130,7 +1131,9 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         roles = [item["role"] for item in labels]
         common_count = roles.count("common_output")
         native_roles = roles[:-1] if common_count == 1 and roles[-1] == "common_output" else roles
-        independent_kinds = ("native_endpoint", "source_clipped_terminal", "intrinsic_refit")
+        independent_kinds = (
+            "native_endpoint", "source_clipped_terminal", "intrinsic_refit", "projection_input",
+        )
         independent_start = next(
             (index for index, role in enumerate(native_roles) if role in independent_kinds),
             len(native_roles),
@@ -1140,13 +1143,15 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         if (
             common_count > 1 or common_count == 1 and roles[-1] != "common_output"
             or len(labels) > 4 + MAX_INDEPENDENT_PHASE_REVIEWS + common_count or len(set(ids)) != len(ids)
+            or len(independent_roles) > MAX_INDEPENDENT_PHASE_REVIEWS
             or independent_roles != [
                 kind for kind in independent_kinds
                 for role in independent_roles if role == kind
             ]
             or any(independent_roles.count(kind) > limit for kind, limit in
                    zip(independent_kinds, (NATIVE_PHASE_RETENTION_CLASS_COUNT,
-                       SOURCE_CLIPPED_CLASS_COUNT, NATIVE_PHASE_RETENTION_CLASS_COUNT), strict=True))
+                       SOURCE_CLIPPED_CLASS_COUNT, NATIVE_PHASE_RETENTION_CLASS_COUNT,
+                       MAX_PROJECTION_INPUT_PHASE_REVIEWS), strict=True))
             or any(not isinstance(identity, str) or not identity for identity in ids)
             or canonical_roles
             not in ([], ["primary"], ["runner"], ["primary", "runner"],
