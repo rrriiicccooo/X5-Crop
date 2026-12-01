@@ -251,9 +251,13 @@ class MixedPhotoFrameOutputContractTest(unittest.TestCase):
         self.assertIsNotNone(common.placements[0].photo_frame_measurement_scope)
         self.assertIsNone(common.placements[4].photo_frame_measurement_scope)
         self.assertIsNone(common.placements[4].cross_fit.measurement_scope_id)
+        actual_center = common.placements[4].enclosing_support_aperture_authority
+        expected_center = common_member_center_authority(common.placements[4].cross_fit)
+        # A fresh unavailable authority receives its own run-local ID. Its
+        # complete physical state must still match the retained member.
         self.assertEqual(
-            common.placements[4].enclosing_support_aperture_authority,
-            common_member_center_authority(common.placements[4].cross_fit),
+            actual_center,
+            replace(expected_center, authority_id=actual_center.authority_id),
         )
         self.assertEqual(common.placements[4].enclosing_support_aperture_authority.state,
                          EvidenceState.UNAVAILABLE)
