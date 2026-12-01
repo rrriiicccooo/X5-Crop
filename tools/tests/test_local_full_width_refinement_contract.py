@@ -1,0 +1,425 @@
+from __future__ import annotations
+
+from dataclasses import replace
+import unittest
+
+from tools.tests.phase_test_support import _local_line
+from tools.tests.template_test_support import (
+    phase_separator as separator,
+    phase_template as template,
+    placement_sequence,
+)
+from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
+from x5crop.detection.photo_geometry.template_phase_observations import (
+    _refine_local_role_bindings,
+)
+from x5crop.domain import FiniteInterval, PositiveInterval
+
+
+def _fit(
+    *,
+    count: int = 2,
+    missing: tuple[int, ...] = (0, 1),
+    width: tuple[float, float] = (99.0, 101.0),
+    direction: int = 1,
+):
+    """Build a typed fixed-grid fit, including the reverse direction."""
+
+    spec = replace(
+        template(count),
+        frame_width_px=PositiveInterval(*width),
+        direction=direction,
+    )
+    if direction == 1:
+        return placement_sequence(spec, missing=missing)
+
+    # The shared fixture intentionally constructs only the forward direction;
+    # mirror its complete typed ledger instead of bypassing SequenceFit checks.
+    placement_template = replace(spec, direction=1)
+    original = placement_sequence(placement_template, missing=missing)
+    frame_width = (
+        placement_template.frame_width_px.minimum
+        + placement_template.frame_width_px.maximum
+    ) / 2.0
+    pitch = (
+        placement_template.pitch_px.minimum
+        + placement_template.pitch_px.maximum
+    ) / 2.0
+    positions = tuple(
+        value
+        for ordinal in range(spec.count)
+        for value in (
+            100.0 - ordinal * pitch,
+            100.0 - ordinal * pitch - frame_width,
+        )
+    )
+    intervals = tuple(FiniteInterval.exact(value) for value in positions)
+    bindings = tuple(
+        None
+        if binding is None
+        else replace(
+            binding,
+            canonical_position_px=positions[index],
+            fit_position_interval_px=intervals[index],
+            full_position_interval_px=intervals[index],
+        )
+        for index, binding in enumerate(original.role_bindings)
+    )
+    lattice = replace(
+        original.phase_lattice_fit,
+        authority=spec.phase_lattice_authority,
+        direction=-1,
+        canonical_absolute_phase_px=-100.0,
+        absolute_phase_interval_px=FiniteInterval.exact(-100.0),
+    )
+    return replace(
+        original,
+        template=spec,
+        phase_lattice_fit=lattice,
+        model_role_positions_px=positions,
+        model_role_intervals_px=intervals,
+        model_full_role_intervals_px=intervals,
+        role_bindings=bindings,
+    )
+
+
+def _line(
+    name: str,
+    canonical: float,
+    role: BoundaryRole,
+    *,
+    full: FiniteInterval | None = None,
+):
+    observation = _local_line(name, canonical, role)
+    if full is None:
+        return observation
+    return replace(
+        observation,
+        fit_position_interval_px=FiniteInterval.exact(canonical),
+        full_position_interval_px=full,
+    )
+
+
+def _widen_binding_full(fit, role_index: int, full: FiniteInterval):
+    binding = fit.role_bindings[role_index]
+    assert binding is not None
+    bindings = list(fit.role_bindings)
+    bindings[role_index] = replace(
+        binding,
+        full_position_interval_px=full,
+    )
+    return replace(fit, role_bindings=tuple(bindings))
+
+
+class LocalFullWidthRefinementContractTest(unittest.TestCase):
+    def test_unique_missing_end_uses_full_native_width_for_both_directions(self):
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                fit = _fit(
+                    missing=(1,),
+                    direction=direction,
+                )
+                start = _widen_binding_full(
+                    fit,
+                    0,
+                    FiniteInterval(98.0, 104.0)
+                    if direction == 1
+                    else FiniteInterval(96.0, 102.0),
+                )
+                expected_end = start.model_role_positions_px[1]
+                canonical_end = expected_end + direction * 2.0
+                full_end = (
+                    FiniteInterval(201.0, 203.0)
+                    if direction == 1
+                    else FiniteInterval(-3.0, 1.0)
+                )
+                candidate = _line(
+                    f"full-width:end:{direction}",
+                    canonical_end,
+                    BoundaryRole.END,
+                    full=full_end,
+                )
+
+                refined = _refine_local_role_bindings(start, (candidate,), ())
+
+                self.assertEqual(
+                    refined.fit.binding_observation_ids[:2],
+                    (
+                        start.role_bindings[0].observation_id,
+                        candidate.observation_id,
+                    ),
+                )
+                binding = refined.fit.role_bindings[1]
+                assert binding is not None
+                self.assertEqual(binding.use, SequenceBindingUse.LOCAL_REFINEMENT)
+                self.assertEqual(binding.canonical_position_px, canonical_end)
+                self.assertEqual(binding.full_position_interval_px, full_end)
+
+    def test_unique_missing_start_uses_full_native_width_for_both_directions(self):
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                fit = _fit(
+                    missing=(0,),
+                    direction=direction,
+                )
+                end = _widen_binding_full(
+                    fit,
+                    1,
+                    FiniteInterval(196.0, 202.0)
+                    if direction == 1
+                    else FiniteInterval(-4.0, 2.0),
+                )
+                expected_start = end.model_role_positions_px[0]
+                canonical_start = expected_start + direction * 2.0
+                full_start = FiniteInterval(97.0, 103.0)
+                candidate = _line(
+                    f"full-width:start:{direction}",
+                    canonical_start,
+                    BoundaryRole.START,
+                    full=full_start,
+                )
+
+                refined = _refine_local_role_bindings(end, (candidate,), ())
+
+                self.assertEqual(
+                    refined.fit.binding_observation_ids[:2],
+                    (
+                        candidate.observation_id,
+                        end.role_bindings[1].observation_id,
+                    ),
+                )
+                binding = refined.fit.role_bindings[0]
+                assert binding is not None
+                self.assertEqual(binding.use, SequenceBindingUse.LOCAL_REFINEMENT)
+                self.assertEqual(binding.canonical_position_px, canonical_start)
+                self.assertEqual(binding.full_position_interval_px, full_start)
+
+    def test_full_native_width_without_w_intersection_is_rejected(self):
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                fit = _fit(missing=(1,), direction=direction)
+                expected_end = fit.model_role_positions_px[1]
+                canonical_end = expected_end + direction * 2.0
+                full_end = (
+                    FiniteInterval(202.0, 206.0)
+                    if direction == 1
+                    else FiniteInterval(-6.0, -2.0)
+                )
+                candidate = _line(
+                    f"full-width:reject:{direction}",
+                    canonical_end,
+                    BoundaryRole.END,
+                    full=full_end,
+                )
+
+                refined = _refine_local_role_bindings(fit, (candidate,), ())
+
+                self.assertEqual(refined.fit, fit)
+                self.assertEqual(refined.binding_count, 0)
+
+    def test_two_full_candidates_remain_ambiguous_when_only_one_canonical_width_is_legal(self):
+        fit = _fit(missing=(1,))
+        candidates = (
+            _line(
+                "full-width:canonical-legal",
+                200.0,
+                BoundaryRole.END,
+                full=FiniteInterval(198.0, 202.0),
+            ),
+            _line(
+                "full-width:canonical-outside",
+                198.0,
+                BoundaryRole.END,
+                full=FiniteInterval(198.0, 202.0),
+            ),
+        )
+
+        refined = _refine_local_role_bindings(fit, candidates, ())
+
+        self.assertEqual(refined.fit, fit)
+        self.assertEqual(refined.binding_count, 0)
+
+    def test_unique_both_missing_pair_uses_full_native_width(self):
+        fit = _fit(count=2, missing=(0, 1))
+        start = _line(
+            "full-width:pair:start",
+            100.0,
+            BoundaryRole.START,
+            full=FiniteInterval(100.0, 100.0),
+        )
+        end = _line(
+            "full-width:pair:end",
+            198.0,
+            BoundaryRole.END,
+            full=FiniteInterval(198.0, 202.0),
+        )
+
+        refined = _refine_local_role_bindings(fit, (start, end), ())
+
+        self.assertEqual(
+            refined.fit.binding_observation_ids[:2],
+            (start.observation_id, end.observation_id),
+        )
+        self.assertEqual(refined.binding_count, 2)
+        self.assertEqual(
+            tuple(binding.use for binding in refined.fit.role_bindings[:2]),
+            (
+                SequenceBindingUse.LOCAL_REFINEMENT,
+                SequenceBindingUse.LOCAL_REFINEMENT,
+            ),
+        )
+
+    def test_multiple_full_pairs_remain_ambiguous(self):
+        fit = _fit(count=2, missing=(0, 1))
+        starts = (
+            _line(
+                "full-width:multi:start:canonical-legal",
+                100.0,
+                BoundaryRole.START,
+                full=FiniteInterval(98.0, 102.0),
+            ),
+            _line(
+                "full-width:multi:start:canonical-outside",
+                98.0,
+                BoundaryRole.START,
+                full=FiniteInterval(98.0, 102.0),
+            ),
+        )
+        end = _line(
+            "full-width:multi:end",
+            198.0,
+            BoundaryRole.END,
+            full=FiniteInterval(198.0, 202.0),
+        )
+
+        refined = _refine_local_role_bindings(fit, (*starts, end), ())
+
+        self.assertEqual(refined.fit, fit)
+        self.assertEqual(refined.binding_count, 0)
+
+    def test_independent_source_width_uses_its_own_full_domain(self):
+        fit = _fit(
+            missing=(1,),
+            width=(90.0, 110.0),
+        )
+        source_width = FiniteInterval(99.0, 101.0)
+        source_candidate = _line(
+            "full-width:source:possible",
+            198.0,
+            BoundaryRole.END,
+            full=FiniteInterval(198.0, 202.0),
+        )
+        template_only_candidate = _line(
+            "full-width:source:template-only",
+            194.0,
+            BoundaryRole.END,
+            full=FiniteInterval(189.0, 198.0),
+        )
+
+        refined = _refine_local_role_bindings(
+            fit,
+            (source_candidate, template_only_candidate),
+            (),
+            frame_width_authority_px=source_width,
+        )
+
+        self.assertEqual(
+            refined.fit.binding_observation_ids[:2],
+            (fit.role_bindings[0].observation_id, source_candidate.observation_id),
+        )
+        self.assertEqual(refined.binding_count, 1)
+
+    def test_same_evidence_group_cannot_self_authorize_a_pair(self):
+        fit = _fit(count=2, missing=(0, 1))
+        start = _line(
+            "full-width:group:start",
+            100.0,
+            BoundaryRole.START,
+        )
+        end = _line(
+            "full-width:group:end",
+            198.0,
+            BoundaryRole.END,
+            full=FiniteInterval(198.0, 202.0),
+        )
+        correlated_band = separator(
+            "full-width:group:band",
+            start,
+            end,
+            FiniteInterval(19.0, 21.0),
+            region_count=2,
+        )
+
+        refined = _refine_local_role_bindings(
+            fit,
+            (start, end),
+            (correlated_band,),
+        )
+
+        self.assertEqual(refined.fit, fit)
+        self.assertEqual(refined.binding_count, 0)
+
+    def test_local_refinement_preserves_native_phase_and_pitch_authority(self):
+        fit = _fit(count=2, missing=(2, 3))
+        start = _line(
+            "full-width:preserve:start",
+            220.0,
+            BoundaryRole.START,
+        )
+        end = _line(
+            "full-width:preserve:end",
+            318.0,
+            BoundaryRole.END,
+            full=FiniteInterval(318.0, 322.0),
+        )
+
+        refined = _refine_local_role_bindings(fit, (start, end), ())
+
+        self.assertEqual(refined.fit.model_role_positions_px, fit.model_role_positions_px)
+        self.assertEqual(refined.fit.phase_lattice_fit, fit.phase_lattice_fit)
+        self.assertEqual(refined.fit.pitch_fit, fit.pitch_fit)
+        self.assertEqual(refined.fit.role_bindings[:2], fit.role_bindings[:2])
+        self.assertEqual(
+            tuple(binding.use for binding in refined.fit.role_bindings[:2]),
+            (
+                SequenceBindingUse.PHASE_ANCHOR,
+                SequenceBindingUse.PHASE_ANCHOR,
+            ),
+        )
+        self.assertEqual(
+            refined.fit.binding_observation_ids[2:],
+            (start.observation_id, end.observation_id),
+        )
+        self.assertEqual(
+            refined.fit.role_bindings[3].full_position_interval_px,
+            end.full_position_interval_px,
+        )
+
+    def test_empty_and_already_bound_edges_are_not_rewritten(self):
+        empty_fit = _fit(count=2, missing=(0, 1))
+        empty = _refine_local_role_bindings(empty_fit, (), ())
+        self.assertIs(empty.fit, empty_fit)
+        self.assertEqual(empty.binding_count, 0)
+
+        bound_fit = _fit(missing=(1,))
+        already_bound = _line(
+            "sequence:0",
+            200.0,
+            BoundaryRole.END,
+        )
+        unchanged = _refine_local_role_bindings(
+            bound_fit,
+            (already_bound,),
+            (),
+        )
+        self.assertIs(unchanged.fit, bound_fit)
+        self.assertEqual(
+            unchanged.fit.binding_observation_ids,
+            bound_fit.binding_observation_ids,
+        )
+        self.assertEqual(unchanged.binding_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
