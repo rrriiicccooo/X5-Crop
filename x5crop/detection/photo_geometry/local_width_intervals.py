@@ -24,6 +24,28 @@ def local_width_interval_index_peak_bytes(interval_count: int) -> int:
     return 1024 + 512 * interval_count
 
 
+def local_width_interval_stage_work_bound(observation_count: int, role_count: int) -> int:
+    """Bound all interval indexes and queries in one fixed local pass.
+
+    Each eligible observation belongs to at most one role.  Its intrinsic
+    and complete candidate views index it at most twice; a pair query scans
+    starts only, never a start/end product.
+    """
+    if (type(observation_count) is not int or observation_count < 0
+            or type(role_count) is not int or role_count <= 0 or role_count % 2):
+        raise ValueError("local width work requires bounded observation/role counts")
+    depth = max(1, observation_count.bit_length())
+    return (256 * role_count + 32 * observation_count * depth
+            + (2 * observation_count + 2 * role_count) * (16 + 4 * depth))
+
+
+def local_width_interval_stage_base_bytes(observation_count: int, role_count: int) -> int:
+    local_width_interval_stage_work_bound(observation_count, role_count)
+    # Existing facts, candidate-role membership, both retained fits and
+    # local maps stay live while the next index is constructed.
+    return 4096 + 256 * observation_count + 2048 * role_count + 64 * observation_count * role_count
+
+
 @dataclass(frozen=True)
 class LocalWidthIntervalIndex:
     """An immutable overlap-count index over one existing candidate tuple.

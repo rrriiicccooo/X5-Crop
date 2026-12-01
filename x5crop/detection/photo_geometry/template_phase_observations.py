@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Sequence
@@ -21,6 +20,11 @@ from .observation_types import (
     SeparatorBandObservation,
 )
 from .trace_support import source_spanning_continuous_trace_support
+from .local_width_intervals import (
+    LocalWidthIntervalIndex,
+    local_width_interval_index_peak_bytes,
+    local_width_interval_stage_base_bytes,
+)
 from .separator_material import normal_separator_material_bands
 from .template_contact import ContactEdgeObservation
 from .template_overlap import OverlapEdgePairObservation
@@ -767,6 +771,15 @@ def _refine_local_role_bindings(
     support_resolution = separator_support.resolution
     by_id = {item.observation_id: item for item in facts}
     roles = fit.template.roles
+    from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
+    width_interval_base_bytes = local_width_interval_stage_base_bytes(len(facts), len(roles))
+    width_interval_available_bytes = (
+        MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES - width_interval_base_bytes
+    )
+    if (fit.unbound_role_indices and local_width_interval_index_peak_bytes(len(facts))
+            > width_interval_available_bytes):
+        raise MemoryError("local width intervals exceed the original source metadata allowance")
+    width_interval_work = width_interval_peak = 0
     # Local observations must be allowed to contradict the current Grid fit.
     # The calibrated physical template bounds legal Frame widths unless an
     # independently observed source-level W has already been established.
@@ -852,13 +865,34 @@ def _refine_local_role_bindings(
             line_evidence=fact.line_evidence,
         )
 
-    def width_compatible(start_px: float, end_px: float) -> bool:
-        width = fit.template.direction * (end_px - start_px)
-        return (
-            frame_width.minimum - 1.0e-9
-            <= width
-            <= frame_width.maximum + 1.0e-9
+    def normalized_interval(interval: FiniteInterval) -> FiniteInterval:
+        return (interval if fit.template.direction > 0 else
+                FiniteInterval(-interval.maximum, -interval.minimum))
+
+    def width_compatible(start: FiniteInterval, end: FiniteInterval) -> bool:
+        start, end = normalized_interval(start), normalized_interval(end)
+        return (end.maximum - start.minimum >= frame_width.minimum - 1.0e-9
+                and end.minimum - start.maximum <= frame_width.maximum + 1.0e-9)
+
+    def width_index(candidates):
+        nonlocal width_interval_work, width_interval_peak
+        peak = local_width_interval_index_peak_bytes(len(candidates))
+        if peak > width_interval_available_bytes:
+            raise MemoryError("local width index exceeds its reserved source allowance")
+        index = LocalWidthIntervalIndex(
+            tuple(normalized_interval(item.full_interval_px) for item in candidates),
+            maximum_temporary_bytes=width_interval_available_bytes,
         )
+        width_interval_work += index.build_work_bound
+        width_interval_peak = max(width_interval_peak, width_interval_base_bytes + peak)
+        return index
+
+    def possible_in(index, minimum, maximum):
+        nonlocal width_interval_work
+        width_interval_work += index.lookup_work_bound
+        # The old physical comparison epsilon affects lookup equality only;
+        # neither the native intervals nor the physical W are rewritten.
+        return index.overlapping(FiniteInterval(minimum - 1.0e-9, maximum + 1.0e-9))
 
     def fact_fits_bound_frame(role_index: int, fact: _candidate_model._AnchorFact) -> bool:
         other_index = role_index + 1 if role_index % 2 == 0 else role_index - 1
@@ -869,12 +903,12 @@ def _refine_local_role_bindings(
             return False
         if role_index % 2 == 0:
             return width_compatible(
-                fact.coordinate_px,
-                other.canonical_position_px,
+                fact.full_interval_px,
+                other.full_position_interval_px,
             )
         return width_compatible(
-            other.canonical_position_px,
-            fact.coordinate_px,
+            other.full_position_interval_px,
+            fact.full_interval_px,
         )
 
     def bind(role_index: int, fact: _candidate_model._AnchorFact) -> None:
@@ -974,28 +1008,26 @@ def _refine_local_role_bindings(
             if item.observation_id not in bound_ids
         )
 
-    def normalized(value: float) -> float:
-        return fit.template.direction * value
-
     def unique_missing(
         candidates: tuple[_candidate_model._AnchorFact, ...],
         *,
         other: SequenceRoleBinding,
         missing_start: bool,
     ) -> _candidate_model._AnchorFact | None:
-        values = tuple(normalized(item.coordinate_px) for item in candidates)
-        other_px = normalized(other.canonical_position_px)
-        if missing_start:
-            minimum = other_px - frame_width.maximum
-            maximum = other_px - frame_width.minimum
-        else:
-            minimum = other_px + frame_width.minimum
-            maximum = other_px + frame_width.maximum
-        begin = bisect_left(values, minimum - 1.0e-9)
-        end = bisect_right(values, maximum + 1.0e-9)
-        if end - begin != 1:
+        if not candidates:
             return None
-        selected = candidates[begin]
+        other_interval = normalized_interval(other.full_position_interval_px)
+        if missing_start:
+            minimum = other_interval.minimum - frame_width.maximum
+            maximum = other_interval.maximum - frame_width.minimum
+        else:
+            minimum = other_interval.minimum + frame_width.minimum
+            maximum = other_interval.maximum + frame_width.maximum
+        count, position = possible_in(width_index(candidates), minimum, maximum)
+        if count != 1:
+            return None
+        assert position is not None
+        selected = candidates[position]
         if selected.evidence_group_id == other.evidence_group_id:
             return None
         return selected
@@ -1004,23 +1036,21 @@ def _refine_local_role_bindings(
         starts: tuple[_candidate_model._AnchorFact, ...],
         ends: tuple[_candidate_model._AnchorFact, ...],
     ) -> tuple[_candidate_model._AnchorFact, _candidate_model._AnchorFact] | None:
-        end_values = tuple(normalized(item.coordinate_px) for item in ends)
+        if not starts or not ends:
+            return None
+        index = width_index(ends)
         selected: tuple[_candidate_model._AnchorFact, _candidate_model._AnchorFact] | None = None
         for start in starts:
-            start_px = normalized(start.coordinate_px)
-            begin = bisect_left(
-                end_values,
-                start_px + frame_width.minimum - 1.0e-9,
-            )
-            end = bisect_right(
-                end_values,
-                start_px + frame_width.maximum + 1.0e-9,
-            )
-            if end - begin > 1:
+            interval = normalized_interval(start.full_interval_px)
+            count, position = possible_in(index,
+                interval.minimum + frame_width.minimum,
+                interval.maximum + frame_width.maximum)
+            if count > 1:
                 return None
-            if end == begin:
+            if count == 0:
                 continue
-            candidate = ends[begin]
+            assert position is not None
+            candidate = ends[position]
             if candidate.evidence_group_id == start.evidence_group_id:
                 continue
             if selected is not None:
@@ -1105,6 +1135,8 @@ def _refine_local_role_bindings(
             fit,
             len(roles) * len(facts),
             0,
+            width_interval_work,
+            width_interval_peak,
         )
     added_ids = {item.observation_id for item in added}
     role_intervals = list(fit.model_role_intervals_px)
@@ -1146,4 +1178,6 @@ def _refine_local_role_bindings(
         refined,
         len(roles) * len(facts),
         len(added),
+        width_interval_work,
+        width_interval_peak,
     )

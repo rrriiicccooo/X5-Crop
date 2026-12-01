@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 import unittest
 
 from x5crop.domain import FiniteInterval
 from x5crop.detection.photo_geometry.local_width_intervals import (
     LocalWidthIntervalIndex,
     local_width_interval_index_peak_bytes,
+    local_width_interval_stage_work_bound,
 )
+from x5crop.detection.photo_geometry.template_model import TemplateSearchReceipt
 
 
 class LocalWidthIntervalIndexContractTest(unittest.TestCase):
@@ -69,6 +72,24 @@ class LocalWidthIntervalIndexContractTest(unittest.TestCase):
                             <= min(interval.maximum, domain.maximum)]
                 self.assertEqual(index.overlapping(domain),
                     (len(expected), expected[0] if len(expected) == 1 else None))
+
+    def test_phase_receipt_bounds_and_retains_unsuccessful_index_work(self):
+        bound = local_width_interval_stage_work_bound(4, 4)
+        receipt = TemplateSearchReceipt(
+            observation_count=4, role_count=4, phase_lookup_count=0,
+            role_binding_count=0, adjacency_relation_evaluation_count=0,
+            local_refinement_lookup_count=16, local_refinement_binding_count=0,
+            phase_hypothesis_count=0, phase_offset_lookup_count=0,
+            direct_observation_count=0, inferred_role_count=4,
+            local_width_interval_index_work_bound=bound,
+        )
+        receipt.validate_bounds()
+        with self.assertRaises(ValueError):
+            replace(receipt, local_width_interval_index_work_bound=bound + 1).validate_bounds()
+        with self.assertRaises(ValueError):
+            replace(receipt, local_width_interval_index_work_bound=True)
+        with self.assertRaises(ValueError):
+            replace(receipt, local_refinement_lookup_count=0)
 
 
 if __name__ == "__main__":

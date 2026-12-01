@@ -277,6 +277,7 @@ class PhaseMemberOutputWork:
     budget_evaluation_count: int = 0
     physical_refutation_check_count: int = 0
     peak_temporary_bytes: int = 0
+    local_width_interval_index_work_bound: int = 0
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.__dict__.values()):
@@ -303,7 +304,7 @@ class PhaseMemberOutputWork:
 
 
 def _member_work_units(work, role_count):
-    return (work.role_lookup_count + work.local_binding_count
+    return (work.role_lookup_count + work.local_binding_count + work.local_width_interval_index_work_bound
         + work.phase_authority_check_bound * role_count
         + work.cross_evaluated_fit_count + work.output_evaluation_count
         + work.budget_evaluation_count + work.cross_local_fit_count
@@ -614,6 +615,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     # Separator support can add at most two aggregate edges per band.
     refine_bound = len(fit.role_bindings) * (len(phase_input.observations)
         + 2 * len(phase_input.separator_bands) + 1) + 4
+    if fit.unbound_role_indices:
+        from .local_width_intervals import local_width_interval_stage_work_bound
+        refine_bound += local_width_interval_stage_work_bound(
+            len(phase_input.observations) + 2 * len(phase_input.separator_bands), len(fit.role_bindings))
     if _member_work_units(work, len(fit.role_bindings)) + refine_bound > available_work_units:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = "complete phase native refinement work bound exceeded"
@@ -625,7 +630,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         direct_role_input_preparation=direct_role_input_preparation)
     local = refined.fit
     work = replace(work, role_lookup_count=refined.role_lookup_count,
-        local_binding_count=refined.binding_count)
+        local_binding_count=refined.binding_count,
+        local_width_interval_index_work_bound=refined.width_interval_index_work_bound,
+        peak_temporary_bytes=max(work.peak_temporary_bytes, refined.width_interval_peak_temporary_bytes))
     registered_fact_bound = (len(phase_input.observations) + len(phase_input.separator_bands)
         + sum(len(item.transitions) for item in phase_input.sequence_measurement_sets) + len(fit.role_bindings))
     projection_calls = CandidateProjectionWork()

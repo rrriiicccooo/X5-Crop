@@ -1681,6 +1681,7 @@ class TemplateSearchReceipt:
     lattice_fit_evaluation_count: int = 0
     lattice_fit_reuse_count: int = 0
     lattice_fit_cache_peak_entry_count: int = 0
+    local_width_interval_index_work_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (
@@ -1716,9 +1717,14 @@ class TemplateSearchReceipt:
             self.lattice_fit_evaluation_count,
             self.lattice_fit_reuse_count,
             self.lattice_fit_cache_peak_entry_count,
+            self.local_width_interval_index_work_bound,
         )
         if any(not isinstance(value, int) or value < 0 for value in values):
             raise ValueError("template work receipt values must be non-negative integers")
+        if type(self.local_width_interval_index_work_bound) is not int:
+            raise ValueError("local width interval work must be an integer")
+        if self.local_width_interval_index_work_bound and not self.local_refinement_lookup_count:
+            raise ValueError("local width interval work requires a completed local input scan")
         if self.role_count == 0 and self.role_binding_count:
             raise ValueError("role bindings require roles")
         if self.direct_observation_count > self.observation_count:
@@ -1813,6 +1819,10 @@ class TemplateSearchReceipt:
             raise ValueError("template work dimensions are inconsistent")
         if self.observation_count != h or self.role_count != r:
             raise ValueError("receipt dimensions do not match the requested bound")
+        from .local_width_intervals import local_width_interval_stage_work_bound
+        if self.local_width_interval_index_work_bound > (
+                self.fit_pass_count * local_width_interval_stage_work_bound(h, r)):
+            raise ValueError("local width interval work exceeded its structural bound")
         if max_fit_passes <= 0 or self.fit_pass_count > max_fit_passes:
             raise ValueError("template fit pass bound exceeded")
         max_hypotheses = h * max(6, r) * self.fit_pass_count

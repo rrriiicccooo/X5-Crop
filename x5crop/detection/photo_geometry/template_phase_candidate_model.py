@@ -76,6 +76,8 @@ class _LocalRoleRefinement:
     fit: SequenceFit
     role_lookup_count: int
     binding_count: int
+    width_interval_index_work_bound: int = 0
+    width_interval_peak_temporary_bytes: int = 0
 
 
 @dataclass(frozen=True, eq=False)

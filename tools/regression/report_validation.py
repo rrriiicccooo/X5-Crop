@@ -4226,6 +4226,7 @@ def _validate_phase_competition(value: object) -> None:
         "adjacency_relation_evaluation_count",
         "local_refinement_lookup_count",
         "local_refinement_binding_count",
+        "local_width_interval_index_work_bound",
         "phase_hypothesis_count",
         "phase_offset_lookup_count",
         "direct_observation_count",

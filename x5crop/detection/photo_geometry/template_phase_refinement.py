@@ -197,6 +197,13 @@ def _with_local_role_refinement(
             result.receipt.local_refinement_binding_count
             + sum(item.binding_count for item in refinements)
         ),
+        local_width_interval_index_work_bound=(
+            result.receipt.local_width_interval_index_work_bound
+            + sum(item.width_interval_index_work_bound for item in refinements)
+        ),
+        peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,
+            sum(scope.retained_bytes for scope in result.competition_scopes)
+            + max((item.width_interval_peak_temporary_bytes for item in refinements), default=0)),
         inferred_role_count=len(refinements[0].fit.unbound_role_indices),
     )
     receipt.validate_bounds()

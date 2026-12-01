@@ -54,6 +54,9 @@ def _aggregate_phase_work(
         local_refinement_binding_count=sum(
             item.local_refinement_binding_count for item in receipts
         ),
+        local_width_interval_index_work_bound=sum(
+            item.local_width_interval_index_work_bound for item in receipts
+        ),
         phase_hypothesis_count=sum(
             item.phase_hypothesis_count for item in receipts
         ),

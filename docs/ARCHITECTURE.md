@@ -1144,6 +1144,10 @@ source pitch、base relation、direct separator refit、双候选 local completi
 - 离散 placement 与 local topology 必须先在没有 source W evidence 的候选空间中完成有界竞争。普通 local
   refinement 必须使用 format 编译的完整物理 W interval，不能用正在受检验的 fitted Grid W 过滤自己的
   反证；source-wide 与跨高度联合 edge 优先尝试唯一闭合，不能唯一时仍保留全部注册观察参与冲突判断。
+  宽度相容性使用两端 native full interval 的有向差与完整物理 W 相交；代表宽度越界不能单独排除
+  完整区间仍可能成立的边对。单边或双边补全只接受完整可能集合中的唯一解；多份区间相容时继续
+  保留未决，不按代表点择优。原 native canonical、完整区间、角色资格与 global phase／pitch 不改写，
+  W 交集只用于资格判断，不裁小原始测量或自行增加 rank。
   共同 W 的校准先验从模板生成时即生效；可靠配对形成后，不论 retained proposal 是否已取得 placement
   资格，唯一 `SourceFrameWidthAuthority` 都可以从局部直接事实测量该 source 的 W。恢复 pre-local
   proposal 后，先按恢复的 native binding 重评直接角色、lattice 与 coverage，再测量 W；不能用恢复前
@@ -2955,7 +2959,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 156。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 157。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3091,6 +3095,14 @@ D 至多二时，新选择临时上界不超过原 native 分类已释放的临�
 临时内存仍受同一 source 总上限约束。
 两个已有 phase fit 的 local completion 各记录一次 `H × R` lookup 和实际新增 binding，第二次消耗一份
 既有 fit-pass 预算；晚期弱线 projection/nominal solve 按各候选实际调用计数，不扩大 6-pass 上限。
+完整宽度区间索引复用原候选集合，每个 observation 至多属于一份 role；intrinsic 与完整视图合计
+索引至多 `2H` 项、执行至多 `2H+2R` 次查询。每份索引分别排序 minimum／maximum，并用两个
+前缀 identity 和的差只恢复恰好一份相容成员；嵌套区间及同位置的不同 identity 均保留，不枚举
+START×END 组合。N 项索引在读值及归一化前预留 `1024+512N` bytes；同阶段已有 metadata 另计
+`4096+256H+2048R+64HR` bytes，合计继续受原 32 MiB allowance 约束。令 `L=max(1,H.bit_length())`，
+单次局部处理的新增逻辑工作上界为 `256R+32HL+(2H+2R)(16+4L)`；实际构造及查询的工作上界之和
+保存在 `local_width_interval_index_work_bound`，失败或未补出边界也保留。普通 phase receipt 汇总
+该字段和实际峰值；完整历史成员在同一六百万工作池中先预留再执行，不增加原 cap。
 完整成员账本的记录不重新生成 seed 或拟合；每作用域 `M ≤ H × max(6,R)`，最多沿用六个 producer pass，
 保留量为 O(ΣMR)。完整集合条件验证不新增像素、query、phase seed 或离散搜索。每成员至多一次
 原生补边、晚期 projection、已登记关系传播、W、Cross、compose 和 envelope projection，沿用各 owner 的数值上限；
@@ -3482,7 +3494,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_aspect_ratio_model.py`、`template_aspect_ratio.py` | 校准 W/H 比例的 typed authority、相关 H 推断与 direct H 物理对账 |
 | `photo_geometry/template_model.py` | Sequence coordinate/evidence identity、`AdjacencyRelation` sum type、measured separator 的直接 gap identity 与相关 delta realization，以及统一 O(count) prefix |
 | `photo_geometry/template_phase_model.py`、`template_phase_candidate_model.py` | phase 的 typed input/outcome、role binding、projection authority ceiling 与有界候选数值类型 |
-| `photo_geometry/template_phase_observations.py` | 已登记 fact、离散 seed、单次 separator 准备与固定 placement 的 native-edge 局部绑定 |
+| `photo_geometry/template_phase_observations.py`、`local_width_intervals.py` | 已登记 fact、离散 seed、单次 separator 准备、完整宽度区间索引与固定 placement 的 native-edge 局部绑定 |
 | `photo_geometry/template_phase_fitting.py`、`template_phase_projection.py` | 有界 matching/连续拟合，以及同一离散 identity 的 direct-role/nominal Grid 投影重拟合 |
 | `photo_geometry/template_phase_state.py`、`template_phase_competition.py` | 连续 placement identity、lineage/failure、holder/source admission 与 Contact/Overlap/Separator 初始竞争和保留 |
 | `photo_geometry/template_phase_refinement.py` | local/late correction、selected-only 权限、placement-bound source-W 消费、最终 lattice 合同与两份 retained fit 的最终邻接重放 |
