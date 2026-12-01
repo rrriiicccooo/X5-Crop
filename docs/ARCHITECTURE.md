@@ -1992,6 +1992,19 @@ donor 的高度取 OR hull，再与原 source H 相交，多照片至少需要�
 新增 donor 或输出资格，也不筛掉任何竞争。报告从同一原生父证据重放完整有序区间，拒绝删项、替换或
 缩窄保护；最终共同窗口继续逐成员核验全部物理需求和固定预算。
 
+逐照片完整集合含 `ENCLOSING_SUPPORT_PAIR` 时，不用局部直接 H 改写全部成员的物理 source H。
+`NativePhotoFrameOutputSizeProof` 只确定共同输出尺寸：从全部逐照片结果中取已唯一 resolved、仅有一份
+完整直接 aperture 解释、且没有任何 enclosing 竞争的照片。每对边须有自身 scope、完整原生联合域、
+三区域及贯通连续性、无 conditional family，原始 raw 必须由该登记独立拥有；多格至少两张不同照片，
+所有符合条件的 donor 都须保留。每个 donor 在原 fit reference 比较 TOP／BOTTOM 的完整边际、
+原始／有效联合域和该处 raw；全部高度取 OR hull，与原初始 H 仅组成独立的 sizing source，尺寸代表
+仍由原轴顶点重心 owner 产生。选择 donor、reference、hull 和代表均早于窗口及预算，不试探有利尺寸。
+该 sizing source 只供固定尺寸 owner 使用，不进入任一 placement、Cross、比例、原生相容检查或 partial
+role 的 H 准入。所有成员继续使用完全原 source W/H、方向、joint 与 raw，包括不与 donor H 相交的
+解释；它们必须逐一进入完整 mandatory OR 和新的公共窗口预算，不能当作物理反证排除。
+原 H 已有观察、多 lane 未覆盖整源 count 或独立 donor 不足时不产生该尺寸证明。完整父集合、全部
+donor 来源、尺寸及实际测量费用由报告重新构造；删除未改变 hull 极值的 donor 也不能通过完整父核验。
+
 部分高度长轴边的 aperture containment 仍消费完整原角色 fact。逐照片直接双侧 aperture 先运行原
 owner；原拒绝保持。原证明通过后，还须核验同 scope、直接角色、三区域、连续支撑与完整 native joint。
 长轴位置保留原 Sequence binding 和 native 完整区间的 hull，沿完整 fact trace 跨度及两端半像素投影
@@ -2234,7 +2247,9 @@ holder 准入排除、权限缺口、连续吸收与相对选择须分别保留�
 共同中心取可见 mandatory 并集的轴对齐包围框中心，成员换序不改变框。每个成员分别重算实际共同
 窗口对其完整可见 mandatory 的包含，不复用 native 评价、不删除无法容纳的成员，也不扩大输出尺寸。
 源域、TIFF 截断和内部 lane 越界复用 native output 的同一合同。
-输入数量受原 `MAX_CROSS_PAIRS` 限制，缺项、重复、不同 W/slot/source 权限或混合边界用途均拒绝。
+输入数量受原 `MAX_CROSS_PAIRS` 限制，缺项、重复、不同 W/slot/source 权限均拒绝。全图共同解释
+仍保持单一边界用途；逐照片集合可以保留同一照片的完整 aperture／enclosing 竞争，各成员预算保留
+自身边界用途，摘要只要包含 enclosing 就使用 enclosing，不能借首成员的 aperture 语义。
 该核算只证明所给集合的需求与预算。`template_common_output` 现从同一 Cross 求解器的两种完整分组
 视图生成共同输出：固定已确定的 W，完整 `CrossFit` 相同才复用；任一组支持不足、归属搜索未完整
 结束或边界用途不一致时不生成共同解释集。`local_refinement_scope_count` 记录实际进入的精修作用域，
@@ -2270,9 +2285,14 @@ holder fill、最终采样和报告均绑定共同身份；holder outer 覆盖�
 诊断，不冒充共同输出。最终仍须通过原 source、预算、内容及整张 Gate；黄金仅离线比较最终 polygon。
 
 逐照片模式复用同一 `CommonHOutput` 和正式输出 owner：`frame_member_indices` 为每个 ordinal 保存
-该照片的完整 canonical／conditional 集，统一 W/H 和长轴解释保持，逐照片求共同固定窗口，避免枚举
+该照片的完整 canonical／conditional 集和独立 `enclosing_member_indices`，不因原 best 为 enclosing
+而遗失其它 aperture 解释。统一长轴解释保持，逐照片求共同固定窗口，避免枚举
 各照片解释的笛卡尔积。单成员集合也使用同一完整 mandatory hull 中心规则。每份 scoped placement
 保留原完整长轴系统，但联合投影与输出只允许其具名 ordinal；其它 slot 不能借用它的局部 Cross。
+纯 coarse enclosing 成员保持原无局部 scope 身份及完整投影，由完整父 assessment 与照片索引绑定
+其实际输出 ordinal，不伪造原生测量 scope。其中心继续使用未校准的完整物理范围。原 AP-only 校准
+路径保持；含 enclosing 时，独立输出尺寸证明可确定公共窗口而不改变任何成员 source。共同 authority
+保留有序 `member_boundary_uses`，全部成员的比例、部分角色、中心、源域与预算各自核验。
 完整映射、每个成员自身的范围／比例／保护和实际共同窗口预算全部通过后，才以独立共同身份参与原
 Gate；原全图 Cross 状态保持。Holder fill／真实终端仅复用未改变的原 canonical outer placement，
 原 W 不确定性保持；没有该独立 outer 时不能自动批准。
@@ -2357,12 +2377,14 @@ Y = max(k, max_t(b_t+n_t*X))
 每帧只增加每状态一次完整线族和原始区间投影，复杂度 `O(N_state * (N_vertex + N_raw))`，
 不增加状态、查询、拟合或通用 solver。
 
-固定输出尺寸由最终共享 `SourceScanGeometry.fixed_output_size` 唯一产生。W/H 分别取对应
+固定输出尺寸由 `SourceScanGeometry.fixed_output_size` 唯一产生。原生输出的 W/H 分别取对应
 `JointAxisGeometry.canonical_state()` 的可行顶点重心对应的源像素 extent；不用每格 END−START、
 support span、独立区间中点或黄金坐标重新估计。所有 lane、slot、retained placement 与共同输出
-复用同一 `SourceFixedOutputSize`：`source_geometry_id`、`frame_width_px`、`frame_height_px`、
+各自绑定同一 `SourceFixedOutputSize`：`source_geometry_id`、`frame_width_px`、`frame_height_px`、
 `margin_ratio_per_side=0.05`。Source 状态无法共同闭合时不能获得整张自动输出权限。
 唯一直接 H 与第 8.1 节的完整直接 H 解释集合都可在输出组成前校准 source H；校准不读取输出预算。
+第 8.1 节的独立逐照片 sizing source 只替换完整共同输出的固定尺寸身份；各原生成员仍绑定原尺寸和
+物理 source。共同包含预算对实际公共窗口重新计算，不能用改写 native 固定尺寸绕过原生归属校验。
 
 ```text
 requested W = 1.1 × source W
@@ -2853,7 +2875,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 151。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 152。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -2912,6 +2934,12 @@ raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储
 `events×(8+joint vertices)` 预留访问，events 上界包括两端、成员 reference 和全部有效 raw；每成员另
 保留一份高度保护区间。存储按成员、线族、raw 索引和事件的 `O(M+N+V)` 计算；未通过内存
 预检不测量，已启动但未取得校准的工作仍保留。全部仍在原 `10N+32 MiB` 内。
+独立输出尺寸由 `native_photo_frame_output_size_bounds` 对完整 batch 单独预留：包含全部登记 observation／
+raw 索引、全部成员 trace／联合顶点及同 reference 高度访问；不只计最终 donor。连接顶点沿用原始
+顶点与 constraint trace 的保守上界，规划不构造 lazy 联合域。`native_output_size_measurement_*` 保存访问
+与保留字节，`native_output_size_pair_evaluation_count` 记录已测独立边对，donor 不足而无 proof 时也保持
+实际次数。已启动失败的整批计划、成功 sizing source 和全部成员存储进入同一 source 峰值；不新增资源池、
+像素查询、Cross 拟合、候选组合或尺寸试探。
 部分角色物理投影另由 `native_photo_frame_partial_projection_bounds` 按完整 batch 预留；已有 H 或
 多 lane 不跳过该项。设每 scope 有 P 份原 partial fact，U 为它们的 trace 与原始／连接顶点数量上界，
 C 为成员 Cross 的完整 raw 与原始／有效顶点数量上界，每成员预留 `128P(64+U+C)` 次访问，
@@ -3338,6 +3366,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_lattice_photo_domain.py` | 原解释内的完整模型测量范围与真实坐标／完整格式 W／顺序的有序链范围；弱项只扩大保护，不授予角色或拓扑 |
 | `photo_geometry/template_photo_frame_registration.py`、`template_photo_frame_cross.py`、`template_photo_frame_collection.py` | 逐照片原 tracker／fitter 重用、完整竞争及整批共享剩余预算；不改写全图竞争 |
 | `photo_geometry/template_photo_frame_height.py`、`template_photo_frame_output.py` | 整源独立原生 H、部分角色 containment、完整逐照片共同窗口和启动工作账本 |
+| `photo_geometry/template_photo_frame_output_size.py` | 从完整逐照片父账本独立确定公共输出尺寸，保持原物理 source 与全部竞争；不授予角色或缩窄成员 H |
 | `photo_geometry/transition_peak_source.py`、`transition_peak_capture.py`、`transition_peak_validation.py` | 原峰完整来源、受限捕获及 field／baseline／query view／raw 引用对账 |
 | `photo_geometry/coarse_native_association.py`、`coarse_native_association_model.py` | 候选无关的 coarse／native 原峰对应、完整延续集合的共同必要约束及一次性联合物理域 |
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |

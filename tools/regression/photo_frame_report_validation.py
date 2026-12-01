@@ -107,6 +107,10 @@ def photo_frame_output_source(common, initial_source, *, source_output_count):
     if common is None or common.photo_frame_cross is None:
         return initial_source
     calibration = common.native_photo_height_calibration
+    size_proof=common.native_photo_output_size_proof
+    if size_proof is not None and (len(size_proof.frame_scope_ids)!=source_output_count
+            or size_proof.physical_source_geometry!=initial_source):
+        raise ValueError('native output-only size borrowed another source or incomplete Frame universe')
     if calibration is not None:
         if (len(calibration.frame_scopes) != source_output_count
                 or calibration.initial_source_geometry != initial_source):
@@ -177,7 +181,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         return
     expected_compositions = 0 if attempt is None else attempt.composition_attempt_count
     started_peak = batch.work.started_peak_temporary_byte_bound
-    if attempt is not None and (attempt.height_measurement_started or attempt.common_output is not None):
+    if attempt is not None and (attempt.height_measurement_started or attempt.output_size_measurement_started
+                                or attempt.common_output is not None):
         started_peak = max(started_peak, attempt.plan.peak_temporary_byte_bound)
     if (lane["work"]["common_h_composition_count"] != expected_compositions
             or lane["work"]["peak_temporary_bytes"] < started_peak

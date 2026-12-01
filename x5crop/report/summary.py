@@ -285,7 +285,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "selected_cross_boundary_use": (
                     None
                     if not lane.output_footprints
-                    else lane.output_footprints[0].boundary_use.value
+                    else 'enclosing_support_pair' if any(output.boundary_use.value=='enclosing_support_pair'
+                        for output in lane.output_footprints) else 'aperture_pair'
                 ),
                 "common_h_output": lane.common_h_output,
                 "common_h_authority": lane.placement_competition.common_h_authority,

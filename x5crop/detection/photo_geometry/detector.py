@@ -722,6 +722,7 @@ def reconstruct_photo_geometry(
                         0 if values.photo_frame_cross is None else values.photo_frame_cross.work.started_peak_temporary_byte_bound,
                         0 if values.photo_frame_output_attempt is None or not (
                             values.photo_frame_output_attempt.height_measurement_started
+                            or values.photo_frame_output_attempt.output_size_measurement_started
                             or values.photo_frame_output_attempt.common_output is not None)
                             else values.photo_frame_output_attempt.plan.peak_temporary_byte_bound,
                     ),

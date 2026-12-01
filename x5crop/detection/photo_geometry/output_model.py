@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .template_common_source_size import CommonSourceSizeProof
+    from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof
 
 from ...domain import Box, EvidenceState, FiniteInterval, ObservationId, WorkspaceExtent
 from ...geometry.convex import (
@@ -663,6 +664,7 @@ class CommonOutputFootprint:
     source_extent: WorkspaceExtent
     authority_profile_id: str
     source_size_proof: CommonSourceSizeProof | None = None
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None
 
     def __post_init__(self) -> None:
         if not self.members or any(not isinstance(member, OutputFootprint) for member in self.members):
@@ -676,11 +678,11 @@ class CommonOutputFootprint:
         if any(
             member.envelope.lane_id != first.lane_id
             or member.envelope.lane_ordinal != first.lane_ordinal
-            or member.envelope.boundary_use != first.boundary_use
             or member.sampling_authority_box != self.sampling_authority_box
             or member.source_extent != self.source_extent
             or member.authority_profile_id != self.authority_profile_id
-            or (self.source_size_proof is None and member.fixed_size != self.fixed_size)
+            or (self.source_size_proof is None and self.native_photo_output_size_proof is None
+                and member.fixed_size != self.fixed_size)
             or member.width_axis != self.members[0].width_axis
             or member.sequence_direction != self.members[0].sequence_direction
             for member in self.members
@@ -693,14 +695,25 @@ class CommonOutputFootprint:
                     or proof.source_geometry.fixed_output_size != self.fixed_size
                     or proof.placement_ids != tuple(p for p, _ in identities)):
                 raise ValueError("common output borrowed an incomplete or unrelated source size proof")
+        if self.native_photo_output_size_proof is not None:
+            from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof
+            proof = self.native_photo_output_size_proof
+            if (self.source_size_proof is not None
+                    or not isinstance(proof, NativePhotoFrameOutputSizeProof)
+                    or self.fixed_size != proof.fixed_size
+                    or not 1 <= first.lane_ordinal <= len(proof.frame_member_counts)
+                    or len(self.members) != proof.frame_member_counts[first.lane_ordinal - 1]
+                    or any(member.fixed_size != proof.physical_source_geometry.fixed_output_size
+                           for member in self.members)):
+                raise ValueError('common output borrowed unrelated native output-only size evidence')
         expected = convex_hull(tuple(point for member in self.members for point in member.mandatory_source_footprint))
         if self.mandatory_source_footprint != expected:
             raise ValueError("common output lost a native member requirement")
         if (
             tuple((b.placement_id, b.native_geometry_id) for b in self.member_budgets) != identities
             or any(b.assessment.geometry_id != self.geometry_id
-                   or b.assessment.boundary_use != first.boundary_use
-                   for b in self.member_budgets)
+                   or b.assessment.boundary_use != member.envelope.boundary_use
+                   for b, member in zip(self.member_budgets, self.members, strict=True))
         ):
             raise ValueError("common output budgets do not cover every native member")
         _validate_source_requirement(self)
@@ -731,7 +744,11 @@ class CommonOutputFootprint:
 
     @property
     def boundary_use(self) -> OutputBoundaryUse:
-        return self.members[0].envelope.boundary_use
+        # A mixed crop still carries every member's own boundary semantics.
+        # Its summary uses enclosing protection whenever any member needs it.
+        return (OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR if any(
+            member.envelope.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+            for member in self.members) else OutputBoundaryUse.APERTURE_PAIR)
 
 
 @dataclass(frozen=True)

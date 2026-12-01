@@ -135,6 +135,9 @@ boundaries for each photo, retain every complete interpretation, and protect the
 the source-wide size. Independent pairs from complete photos may establish the source-wide height; partial boundaries
 still require independent position and height evidence. Official TIFFs require every photo, competing member,
 protection budget, and source-wide safety check to pass.
+Complete boundary pairs from unambiguous photos may independently establish the common crop size. Direct-boundary
+and enclosing-support interpretations of every other photo remain intact, including their full measurement uncertainty.
+Each interpretation must fit the same fixed window; insufficient space or any failed safety check still requires review.
 When photo extents have independent evidence, the program checks each photo's top/bottom boundaries before
 continuing the whole-scan competing-evidence search. All checks share the same resource limits; any incomplete
 required proof still leads to manual review.

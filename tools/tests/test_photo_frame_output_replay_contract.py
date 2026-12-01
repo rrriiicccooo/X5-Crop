@@ -195,7 +195,9 @@ def _produce(case, *, source_count=3, warm=0):
     original_ids = (case.source.geometry_id,
         *((case.outer.placement_id,) if case.outer is not None else ()),
         *(group.fit.longitudinal_projection_authority.authority_id
-          for group in (*prepared.cross_competition.fit_groups, *prepared.cross_competition.conditional_fit_groups)))
+          for group in (*prepared.cross_competition.fit_groups, *prepared.cross_competition.conditional_fit_groups)),
+        *(fit.longitudinal_projection_authority.authority_id
+          for fit in prepared.cross_competition.enclosing_support_fits))
     with source_identity_scope(reserved_ids=original_ids):
         for prefix in (PHOTO_FRAME_SCOPE_ID_PREFIX, "cross-longitudinal-projection", "source-scan-geometry",
                 "photo-frame-member-placement", "photo-frame-common-output", "joint-placement-projection",

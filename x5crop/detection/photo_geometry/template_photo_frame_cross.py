@@ -46,7 +46,7 @@ def photo_frame_cross_input(original,registration,coarse_bindings,*,maximum_comp
 
 
 def photo_frame_fit_members(cross,registration,inputs):
-    """Cover every independent canonical/conditional group or grant nothing."""
+    """Cover every independent AP group and original enclosing fit or grant nothing."""
     if (not isinstance(cross,CrossFitCompetition) or not isinstance(registration,PhotoFrameCrossRegistration)
             or inputs.photo_frame_measurement_scope!=registration.scope
             or cross.template_id!=inputs.template.template_id):
@@ -81,9 +81,27 @@ def photo_frame_fit_members(cross,registration,inputs):
                 members.append(fit)
             indices.append(members.index(fit))
         mapping.append(tuple(indices))
+    support_indices=[]
+    for fit in cross.enclosing_support_fits:
+        # These fits were already materialized by this exact scoped solver.
+        # Original coarse support keeps its global measurement identity; the
+        # assessment ledger, not a forged native scope, owns its Frame use.
+        if (fit.boundary_use!=OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+                or fit.measurement_scope_id not in (None,registration.scope.scope_id)
+                or fit.selected_direction is None
+                or fit.line_projection_basis!=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
+                or fit.height_projection_basis!=CrossHeightProjectionBasis.COMPLETE_PHYSICAL_INTERVAL
+                or fit.longitudinal_projection_authority.state!=EvidenceState.SUPPORTED
+                or any(binding.measurement_scope_id not in (None,registration.scope.scope_id)
+                       or binding.measurement_scope_id is None and binding.coarse_side_fact is None
+                       for binding in fit.direct_bindings)):
+            return None
+        if fit not in members:
+            members.append(fit)
+        support_indices.append(members.index(fit))
     if not 1<=len(members)<=MAX_CROSS_PAIRS or cross.best not in members:
         return None
-    return tuple(members),(mapping[0],mapping[1]),coverage
+    return tuple(members),(mapping[0],mapping[1]),coverage,tuple(support_indices)
 
 
 @dataclass(frozen=True)
@@ -94,11 +112,12 @@ class PhotoFrameCrossAssessment:
     member_fits: tuple[CrossFit,...] | None
     group_member_indices: tuple[tuple[int,...],tuple[int,...]]
     membership_coverage: tuple[MembershipProjectionCoverage,...] | None
+    enclosing_member_indices: tuple[int,...] = ()
 
     def __post_init__(self):
         expected=photo_frame_fit_members(self.competition,self.registration,self.cross_input)
-        actual=(self.member_fits,self.group_member_indices,self.membership_coverage)
-        if actual!=((None,((),()),None) if expected is None else expected):
+        actual=(self.member_fits,self.group_member_indices,self.membership_coverage,self.enclosing_member_indices)
+        if actual!=((None,((),()),None,()) if expected is None else expected):
             raise ValueError('Frame Cross assessment changed its complete retained interpretation set')
 
 
@@ -109,4 +128,4 @@ def assess_photo_frame_cross(original,registration,coarse_bindings,*,maximum_com
     expected=photo_frame_fit_members(cross,registration,inputs)
     return PhotoFrameCrossAssessment(registration,inputs,cross,
         None if expected is None else expected[0],((),()) if expected is None else expected[1],
-        None if expected is None else expected[2])
+        None if expected is None else expected[2],() if expected is None else expected[3])

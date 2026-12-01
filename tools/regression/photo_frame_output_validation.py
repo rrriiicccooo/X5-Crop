@@ -163,11 +163,18 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
         if calibration is not None:
             add("source-scan-geometry", _geometry_key(calibration.source_geometry),
                 calibration.source_geometry.geometry_id)
+        size_proof=common.native_photo_output_size_proof
+        if size_proof is not None:
+            add('source-scan-geometry',_geometry_key(size_proof.sizing_source_geometry),
+                size_proof.sizing_source_geometry.geometry_id)
         placements = {placement.placement_id: placement for placement in common.placements}
         if len(placements) != len(common.placements):
             raise ValueError("photo-frame output replay repeats a member placement identity")
+        ownership={common.placements[index].placement_id:assessment.registration.scope
+            for indices,assessment in zip(common.frame_member_indices,collection.assessments,strict=True)
+            for index in indices}
         for placement in common.placements:
-            scope = placement.photo_frame_measurement_scope
+            scope = ownership[placement.placement_id]
             if not isinstance(scope, PhotoFrameMeasurementScope):
                 raise ValueError("photo-frame output replay lost a member measurement scope")
             add("photo-frame-member-placement", (
@@ -185,10 +192,11 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
                 constraints = (() if authority is None
                     else tuple(item.constraint_id for item in authority.constraints))
                 add("joint-placement-projection", (placement.placement_id, basis.value, constraints,
-                    scope.scope_id, scope.domain.frame_ordinal), native.envelope.projection_id)
-                add("template-output-footprint", (placement.placement_id, scope.domain.frame_ordinal),
+                    *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal))), native.envelope.projection_id)
+                add("template-output-footprint", (placement.placement_id, native.envelope.lane_ordinal),
                     native.geometry_id)
-            add("common-h-footprint", tuple(sorted(native.geometry_id for native in output.members)),
+            add("common-h-footprint", (*sorted(native.geometry_id for native in output.members),
+                *(() if size_proof is None else (size_proof.sizing_source_geometry.geometry_id,))),
                 output.geometry_id)
     return reserved, tuple((prefix, parts, identity) for (prefix, parts), identity in keys.items())
 

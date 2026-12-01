@@ -290,6 +290,7 @@ class PhotoFrameCrossCollection:
             fits-=item.competition.receipt.evaluated_fit_count
         if self.failure_kind is None and (
                 len(self.assessments)!=budget.frame_count or any(item.member_fits is None for item in self.assessments)
+                or sum(len(item.member_fits) for item in self.assessments if item.member_fits is not None)>MAX_CROSS_PAIRS
                 or any(item.registered.membership_receipt.state!=MembershipState.COMPLETE for item in self.registrations)
                 or top>budget.maximum_registered_runs_per_role or bottom>budget.maximum_registered_runs_per_role
                 or observations>budget.maximum_fitted_observations or remaining<0 or pairs<0 or fits<0
@@ -669,5 +670,8 @@ def assess_photo_frame_cross_stage(stage, *, original_cross_input, coarse_bindin
         fits-=assessed.competition.receipt.evaluated_fit_count
         if pairs<0 or fits<0:
             return result(PhotoFrameCrossFailureKind.CROSS_BOUND_EXCEEDED)
-    return result(None if all(item.member_fits is not None for item in assessments)
-                  else PhotoFrameCrossFailureKind.MEMBER_AUTHORITY_UNAVAILABLE)
+    if any(item.member_fits is None for item in assessments):
+        return result(PhotoFrameCrossFailureKind.MEMBER_AUTHORITY_UNAVAILABLE)
+    if sum(len(item.member_fits) for item in assessments)>MAX_CROSS_PAIRS:
+        return result(PhotoFrameCrossFailureKind.CROSS_BOUND_EXCEEDED)
+    return result(None)

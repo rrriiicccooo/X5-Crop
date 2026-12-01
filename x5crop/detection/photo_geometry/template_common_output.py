@@ -41,6 +41,10 @@ from .template_photo_frame_height import (
     NativePhotoFrameHeightCalibration,native_photo_frame_height_measurement_bounds,
     native_photo_frame_partial_projection_bounds,
 )
+from .template_photo_frame_output_size import (
+    NativePhotoFrameOutputSizeProof, native_photo_frame_output_size_assessment,
+    native_photo_frame_output_size_bounds,
+)
 
 
 @dataclass(frozen=True)
@@ -134,10 +138,10 @@ def common_member_center_authority_matches(placement: FormatPlacement) -> bool:
 
 
 def photo_frame_output_storage_bounds(member_count,frame_count,maximum_trace_count,height_retained_bytes,
-                                      partial_retained_bytes=0):
+                                      partial_retained_bytes=0,output_size_retained_bytes=0):
     """One storage formula shared by Frame planning and completed bodies."""
     member = 65536+8192*frame_count+512*maximum_trace_count
-    return member,member_count*member+65536*frame_count+height_retained_bytes+partial_retained_bytes
+    return member,member_count*member+65536*frame_count+height_retained_bytes+partial_retained_bytes+output_size_retained_bytes
 
 
 @dataclass(frozen=True)
@@ -157,6 +161,9 @@ class CommonHOutputWork:
     native_height_measurement_retained_byte_bound: int = 0
     native_partial_projection_visit_bound: int = 0
     native_partial_projection_retained_byte_bound: int = 0
+    native_output_size_measurement_visit_bound: int = 0
+    native_output_size_measurement_retained_byte_bound: int = 0
+    native_output_size_pair_evaluation_count: int = 0
 
     def __post_init__(self) -> None:
         values = (self.member_count,self.reused_projection_count,self.projection_count,
@@ -165,6 +172,8 @@ class CommonHOutputWork:
             self.native_height_pair_evaluation_count,self.partial_role_evaluation_count,
             self.native_height_measurement_visit_bound,self.native_height_measurement_retained_byte_bound,
             self.native_partial_projection_visit_bound,self.native_partial_projection_retained_byte_bound,
+            self.native_output_size_measurement_visit_bound,self.native_output_size_measurement_retained_byte_bound,
+            self.native_output_size_pair_evaluation_count,
             *self.frame_member_counts)
         if any(type(value) is not int or value < 0 for value in values) or (
             not 1 <= self.member_count <= MAX_CROSS_PAIRS
@@ -172,8 +181,10 @@ class CommonHOutputWork:
             or self.peak_temporary_byte_bound<self.retained_byte_bound
             or bool(self.native_height_measurement_visit_bound) != bool(self.native_height_measurement_retained_byte_bound)
             or bool(self.native_partial_projection_visit_bound) != bool(self.native_partial_projection_retained_byte_bound)
+            or bool(self.native_output_size_measurement_visit_bound) != bool(self.native_output_size_measurement_retained_byte_bound)
             or (self.native_height_measurement_retained_byte_bound
-                + self.native_partial_projection_retained_byte_bound) > self.retained_byte_bound
+                + self.native_partial_projection_retained_byte_bound
+                + self.native_output_size_measurement_retained_byte_bound) > self.retained_byte_bound
             or self.frame_member_counts and (any(value<=0 for value in self.frame_member_counts)
                 or sum(self.frame_member_counts)!=self.member_count
                 or self.common_output_evaluation_count>len(self.frame_member_counts))
@@ -202,6 +213,8 @@ class CommonHOutput:
     photo_frame_cross: PhotoFrameCrossCollection | None = None
     native_photo_height_calibration: NativePhotoFrameHeightCalibration | None = None
     outer_placement: FormatPlacement | None = None
+    enclosing_member_indices: tuple[int,...] = ()
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None
 
     def __post_init__(self) -> None:
         ids = tuple(p.placement_id for p in self.placements)
@@ -210,7 +223,10 @@ class CommonHOutput:
                 or len(self.group_member_indices) != 2
                 or any(type(i) is not int or not 0 <= i < len(ids)
                        for view in self.group_member_indices for i in view)
-                or set(i for view in self.group_member_indices for i in view) != set(range(len(ids)))):
+                or any(type(i) is not int or not 0 <= i < len(ids) for i in self.enclosing_member_indices)
+                or len(set(self.enclosing_member_indices)) != len(self.enclosing_member_indices)
+                or (set(i for view in self.group_member_indices for i in view)
+                    | set(self.enclosing_member_indices)) != set(range(len(ids)))):
             raise ValueError("common H output lost its complete group mapping")
         first = self.placements[0]
         frame_mode=self.photo_frame_cross is not None
@@ -225,7 +241,9 @@ class CommonHOutput:
             for ordinal,(indices,assessment) in enumerate(zip(self.frame_member_indices,batch.assessments,strict=True),1):
                 if (tuple(self.placements[index].cross_fit for index in indices)!=assessment.member_fits
                         or any(self.placements[index].photo_frame_measurement_scope!=assessment.registration.scope
-                               or self.placements[index].photo_frame_measurement_scope.domain.frame_ordinal!=ordinal
+                               and not (self.placements[index].cross_fit.boundary_use==OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+                                        and self.placements[index].photo_frame_measurement_scope is None
+                                        and self.placements[index].cross_fit.measurement_scope_id is None)
                                for index in indices)):
                     raise ValueError('Frame common output borrowed a member from another photo')
             expected_groups = tuple(tuple(
@@ -235,6 +253,11 @@ class CommonHOutput:
             ) for view in range(2))
             if self.group_member_indices != expected_groups:
                 raise ValueError('Frame common output changed a complete local group mapping')
+            expected_enclosing=tuple(self.frame_member_indices[ordinal][index]
+                for ordinal,assessment in enumerate(batch.assessments)
+                for index in assessment.enclosing_member_indices)
+            if self.enclosing_member_indices != expected_enclosing:
+                raise ValueError('Frame common output omitted or borrowed an enclosing member')
             calibration=self.native_photo_height_calibration
             if calibration is not None and (
                     not isinstance(calibration,NativePhotoFrameHeightCalibration)
@@ -250,6 +273,27 @@ class CommonHOutput:
             if self.work.native_height_pair_evaluation_count != (
                     0 if calibration is None else calibration.member_height_evaluation_count):
                 raise ValueError('Frame common output changed its actual native H pair evaluations')
+            size_proof=self.native_photo_output_size_proof
+            size_bounds=(self.work.native_output_size_measurement_visit_bound,
+                         self.work.native_output_size_measurement_retained_byte_bound)
+            expected_size,actual_size_pair_count=(native_photo_frame_output_size_assessment(
+                first.source_scan_geometry,batch) if any(size_bounds) else (None,0))
+            if size_proof is not None and (
+                    calibration is not None
+                    or size_proof.physical_source_geometry!=first.source_scan_geometry):
+                raise ValueError('Frame common output changed independent output-only metrology')
+            if expected_size is not None and size_proof is not None:
+                # Run-local names are independently restored by full replay;
+                # this structural check preserves every physical source field.
+                expected_size=replace(expected_size,sizing_source_geometry=replace(
+                    expected_size.sizing_source_geometry,
+                    geometry_id=size_proof.sizing_source_geometry.geometry_id))
+            if size_proof!=expected_size:
+                raise ValueError('Frame common output omitted or changed complete output-size metrology')
+            if (size_proof is not None or any(size_bounds)) and size_bounds != native_photo_frame_output_size_bounds(batch):
+                raise ValueError('Frame common output lost complete output-size measurement work')
+            if self.work.native_output_size_pair_evaluation_count != actual_size_pair_count:
+                raise ValueError('Frame common output changed actual independent output-size pair work')
             if (self.work.native_partial_projection_visit_bound,
                     self.work.native_partial_projection_retained_byte_bound) != (
                     native_photo_frame_partial_projection_bounds(batch.frame_scopes,batch.frozen_member_fits)):
@@ -258,7 +302,8 @@ class CommonHOutput:
                 for members in batch.frozen_member_fits for fit in members for binding in fit.direct_bindings),default=0)
             member_storage,retained = photo_frame_output_storage_bounds(len(ids),first.output_slot_count,
                 trace_count,self.work.native_height_measurement_retained_byte_bound,
-                self.work.native_partial_projection_retained_byte_bound)
+                self.work.native_partial_projection_retained_byte_bound,
+                self.work.native_output_size_measurement_retained_byte_bound)
             if (self.work.retained_byte_bound != retained
                     or self.work.peak_temporary_byte_bound != batch.work.peak_temporary_byte_bound+retained+member_storage
                     or self.work.peak_temporary_byte_bound > batch.budget.maximum_temporary_bytes):
@@ -274,6 +319,10 @@ class CommonHOutput:
                 or self.work.native_partial_projection_visit_bound or self.work.native_partial_projection_retained_byte_bound
                 or self.work.native_height_pair_evaluation_count
                 or self.native_photo_height_calibration is not None or self.outer_placement is not None
+                or self.enclosing_member_indices or self.native_photo_output_size_proof is not None
+                or self.work.native_output_size_measurement_visit_bound
+                or self.work.native_output_size_measurement_retained_byte_bound
+                or self.work.native_output_size_pair_evaluation_count
                 or len(ids)<=1 or any(p.photo_frame_measurement_scope is not None for p in self.placements)):
             raise ValueError('global common H output cannot consume Frame-scoped placement evidence')
         if any(p.lane_id != first.lane_id or p.output_slot_count != first.output_slot_count
@@ -281,6 +330,8 @@ class CommonHOutput:
                or p.global_lattice_authority != first.global_lattice_authority
                for p in self.placements):
             raise ValueError("common H output requires fixed W and shared source authority")
+        if not frame_mode and any(p.cross_fit.boundary_use!=first.cross_fit.boundary_use for p in self.placements):
+            raise ValueError('global common output cannot borrow mixed Frame boundary membership')
         if self.failure is None:
             if (len(self.output_footprints) != first.output_slot_count
                     or self.work.common_output_evaluation_count != first.output_slot_count
@@ -290,7 +341,8 @@ class CommonHOutput:
             for ordinal, output in enumerate(self.output_footprints, 1):
                 expected_ids=(tuple(ids[index] for index in self.frame_member_indices[ordinal-1]) if frame_mode else ids)
                 if (tuple(m.envelope.placement_id for m in output.members) != expected_ids
-                        or any(m.envelope.lane_ordinal != ordinal for m in output.members)):
+                        or any(m.envelope.lane_ordinal != ordinal for m in output.members)
+                        or output.native_photo_output_size_proof!=self.native_photo_output_size_proof):
                     raise ValueError("common H output changed member or slot ownership")
         elif not isinstance(self.failure, DetectionFailureFact) or self.output_footprints:
             raise ValueError("failed common H output cannot expose a partial crop")
@@ -348,6 +400,7 @@ class CommonHOutputAuthority:
     state: EvidenceState
     failure: DetectionFailureFact | None
     photo_frame_scope_ids: tuple[str,...] = ()
+    member_boundary_uses: tuple[OutputBoundaryUse,...] = ()
 
     def __post_init__(self) -> None:
         count = len(self.member_placement_ids)
@@ -363,7 +416,12 @@ class CommonHOutputAuthority:
                 or len(self.enclosing_support_aperture_authorities) != count
                 or len(self.enclosing_support_competitions) != (
                     count if self.boundary_use == OutputBoundaryUse.APERTURE_PAIR and not frame_mode else 0)
-                or frame_mode and (self.boundary_use!=OutputBoundaryUse.APERTURE_PAIR
+                or self.member_boundary_uses and (not frame_mode or len(self.member_boundary_uses)!=count
+                    or any(not isinstance(use,OutputBoundaryUse) for use in self.member_boundary_uses)
+                    or self.boundary_use!=(OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+                        if OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR in self.member_boundary_uses
+                        else OutputBoundaryUse.APERTURE_PAIR))
+                or frame_mode and (self.boundary_use!=OutputBoundaryUse.APERTURE_PAIR and not self.member_boundary_uses
                     or len(set(self.photo_frame_scope_ids))!=len(self.photo_frame_scope_ids)
                     or len(self.photo_frame_scope_ids)>count
                     or any(not isinstance(identity,str) or not identity for identity in self.photo_frame_scope_ids))
@@ -376,7 +434,7 @@ class CommonHOutputAuthority:
             self.membership_coverage is None
             or any(item.status != SupportFitStatus.UNRESOLVED or item.best is not None
                    for item in self.enclosing_support_competitions)
-            or (self.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+            or ((self.boundary_use == OutputBoundaryUse.APERTURE_PAIR or frame_mode)
                 and any(item.blocks_cross_resolution for item in self.aperture_aspect_ratio_authorities))
             or any(item.state == EvidenceState.CONTRADICTED for item in self.enclosing_support_aperture_authorities)
             or any(item is not None and item.state != EvidenceState.SUPPORTED

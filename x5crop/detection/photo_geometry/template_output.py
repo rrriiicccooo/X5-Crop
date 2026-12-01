@@ -44,6 +44,7 @@ from .output_model import (
 from .template_placement import FormatPlacement, TemplateFrame
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_common_source_size import CommonSourceSizeProof
+from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof
 from .template_cross_model import (
     CrossLineProjectionBasis,
     CrossRoleBinding,
@@ -1093,6 +1094,7 @@ def common_h_output_footprint(
     placements: tuple[FormatPlacement, ...],
     outputs: tuple[OutputFootprint, ...],
     *, projections: tuple[FeasiblePlacementProjection, ...] = (),
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None,
 ) -> CommonOutputFootprint:
     """Keep the existing same-sequence H-competition contract."""
     if not placements:
@@ -1103,7 +1105,7 @@ def common_h_output_footprint(
            for placement in placements):
         raise ValueError("common H output requires identical W ownership and source width authority")
     return _common_output_footprint(placements, outputs, projections=projections,
-                                   identity_prefix="common-h-footprint")
+        identity_prefix="common-h-footprint",native_photo_output_size_proof=native_photo_output_size_proof)
 
 
 def common_phase_output_footprint(
@@ -1118,6 +1120,8 @@ def common_phase_output_footprint(
     """
     if not 1 < len(placements) <= MAX_CROSS_PAIRS:
         raise ValueError("common phase output requires a bounded complete plural set")
+    if any(placement.cross_fit.boundary_use!=placements[0].cross_fit.boundary_use for placement in placements):
+        raise ValueError('common phase output cannot mix aperture and enclosing boundary uses')
     if source_size_proof is None:
         if any(placement.source_scan_geometry != placements[0].source_scan_geometry for placement in placements):
             raise ValueError("phase members do not establish the same fixed source W/H state")
@@ -1137,6 +1141,7 @@ def _common_output_footprint(
     *, projections: tuple[FeasiblePlacementProjection, ...] = (),
     identity_prefix: str,
     source_size_proof: CommonSourceSizeProof | None = None,
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None,
 ) -> CommonOutputFootprint:
     """Cover one slot under every supplied explanation with proven fixed size.
 
@@ -1149,6 +1154,11 @@ def _common_output_footprint(
         raise ValueError("common output requires a bounded, complete member list")
     first = placements[0]
     native = outputs[0]
+    if native_photo_output_size_proof is not None and (
+            source_size_proof is not None
+            or any(placement.source_scan_geometry != native_photo_output_size_proof.physical_source_geometry
+                   for placement in placements)):
+        raise ValueError('native common dimensions changed a member physical source state')
     same_w_fields = (
         "lane_id", "frame_spec", "output_slot_count", "width_axis", "height_axis",
         "width_authority_px", "height_authority_px",
@@ -1160,8 +1170,6 @@ def _common_output_footprint(
             and placement.source_scan_geometry.width_state != first.source_scan_geometry.width_state
         ):
             raise ValueError("common H output requires identical W ownership and source width authority")
-        if output.envelope.boundary_use != native.envelope.boundary_use:
-            raise ValueError("common H output cannot mix aperture and enclosing boundary uses")
         if (output.envelope.lane_ordinal != native.envelope.lane_ordinal
                 or output.sampling_authority_box != native.sampling_authority_box
                 or output.source_extent != native.source_extent
@@ -1171,6 +1179,8 @@ def _common_output_footprint(
         raise ValueError("common output repeats a placement")
     mandatory = convex_hull(tuple(point for output in outputs for point in output.mandatory_source_footprint))
     fixed_size = native.fixed_size if source_size_proof is None else source_size_proof.source_geometry.fixed_output_size
+    if native_photo_output_size_proof is not None:
+        fixed_size = native_photo_output_size_proof.fixed_size
     requested = fixed_output_rectangle(fixed_size, native.width_axis, mandatory, native.source_extent)
     saturation = _saturation_facts(requested, mandatory, native.sampling_authority_box, native.source_extent)
     required = (
@@ -1179,7 +1189,8 @@ def _common_output_footprint(
         else requested
     )
     geometry_id = run_local_id(identity_prefix, *sorted(output.geometry_id for output in outputs),
-        *(() if source_size_proof is None else (source_size_proof.source_geometry.geometry_id,)))
+        *(() if source_size_proof is None else (source_size_proof.source_geometry.geometry_id,)),
+        *(() if native_photo_output_size_proof is None else (native_photo_output_size_proof.sizing_source_geometry.geometry_id,)))
     if projections and (len(projections) != len(placements) or any(
             p.placement_id != placement.placement_id for p,placement in zip(projections, placements, strict=True))):
         raise ValueError("common H member projections changed identity or order")
@@ -1193,4 +1204,5 @@ def _common_output_footprint(
         saturation_facts=saturation, sampling_authority_box=native.sampling_authority_box,
         source_extent=native.source_extent, authority_profile_id=native.authority_profile_id,
         source_size_proof=source_size_proof,
+        native_photo_output_size_proof=native_photo_output_size_proof,
     )

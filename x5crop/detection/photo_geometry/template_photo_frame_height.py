@@ -246,17 +246,20 @@ def _validate_frame_scopes(scopes):
         raise ValueError('native Frame measurement domains overlap or collapse')
 
 
-def _validate_member_fit_ledger(scopes, member_fits):
+def _validate_member_fit_ledger(scopes, member_fits, *, allow_enclosing=False):
     """Validate frozen per-scope fit containers without selecting donors."""
     if (not isinstance(member_fits, tuple) or len(member_fits) != len(scopes)
             or any(not isinstance(fits, tuple) or not fits for fits in member_fits)):
         raise ValueError('native H input omitted a complete Frame interpretation set')
     for scope, fits in zip(scopes, member_fits, strict=True):
         for fit in fits:
+            enclosing=(isinstance(fit,CrossFit)
+                and fit.boundary_use==OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR and allow_enclosing)
             if (not isinstance(fit, CrossFit)
-                    or fit.measurement_scope_id != scope.scope_id
-                    or fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
-                    or any(trace not in scope.registered_trace_coordinates_px
+                    or (fit.measurement_scope_id != scope.scope_id
+                        and not (enclosing and fit.measurement_scope_id is None))
+                    or not enclosing and fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                    or not enclosing and any(trace not in scope.registered_trace_coordinates_px
                            for binding in fit.direct_bindings
                            for trace in binding.effective_trace_coordinates_px)):
                 raise ValueError('native H input borrowed a global or foreign Frame fit')
@@ -283,7 +286,7 @@ def native_photo_frame_partial_projection_bounds(scopes, member_fits):
     interval objects plus the full vertex-projection workspace.
     """
     _validate_frame_scopes(scopes)
-    _validate_member_fit_ledger(scopes, member_fits)
+    _validate_member_fit_ledger(scopes, member_fits, allow_enclosing=True)
     visits = retained = 0
     for scope, fits in zip(scopes, member_fits, strict=True):
         partials = tuple(

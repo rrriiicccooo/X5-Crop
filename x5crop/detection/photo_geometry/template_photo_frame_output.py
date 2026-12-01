@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState
 from ...run_local_identity import run_local_id
@@ -10,7 +10,9 @@ from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
 from .template_aspect_ratio import reconcile_direct_aperture_height
 from .template_common_output import (
     CommonHOutput,CommonHOutputAuthority,CommonHOutputWork,photo_frame_output_storage_bounds,
+    common_member_center_authority,
 )
+from .output_model import OutputBoundaryUse
 from .template_cross_model import CrossFit
 from .template_direct_role_authority import DirectRoleAuthorityBasis
 from .template_feasible_geometry import project_format_placement
@@ -22,6 +24,9 @@ from .template_photo_frame_height import (
     native_photo_frame_partial_projection_bounds,
 )
 from .template_placement import compose_format_placement
+from .template_photo_frame_output_size import (
+    native_photo_frame_output_size_assessment, native_photo_frame_output_size_bounds,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +41,8 @@ class PhotoFrameOutputPlan:
     native_height_measurement_retained_byte_bound: int = 0
     native_partial_projection_visit_bound: int = 0
     native_partial_projection_retained_byte_bound: int = 0
+    native_output_size_measurement_visit_bound: int = 0
+    native_output_size_measurement_retained_byte_bound: int = 0
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in vars(self).values())
@@ -44,18 +51,22 @@ class PhotoFrameOutputPlan:
                 or self.maximum_temporary_bytes<=0
                 or bool(self.native_height_measurement_visit_bound) != bool(self.native_height_measurement_retained_byte_bound)
                 or bool(self.native_partial_projection_visit_bound) != bool(self.native_partial_projection_retained_byte_bound)
-                or self.source_frame_count != self.frame_count and self.native_height_measurement_visit_bound):
+                or bool(self.native_output_size_measurement_visit_bound) != bool(self.native_output_size_measurement_retained_byte_bound)
+                or self.source_frame_count != self.frame_count and (
+                    self.native_height_measurement_visit_bound or self.native_output_size_measurement_visit_bound)):
             raise ValueError('Frame output plan lost its complete member universe or source memory limit')
 
     @property
     def member_storage_bound(self):
         return photo_frame_output_storage_bounds(self.member_count,self.frame_count,self.maximum_trace_count,
-            self.native_height_measurement_retained_byte_bound,self.native_partial_projection_retained_byte_bound)[0]
+            self.native_height_measurement_retained_byte_bound,self.native_partial_projection_retained_byte_bound,
+            self.native_output_size_measurement_retained_byte_bound)[0]
 
     @property
     def retained_byte_bound(self):
         return photo_frame_output_storage_bounds(self.member_count,self.frame_count,self.maximum_trace_count,
-            self.native_height_measurement_retained_byte_bound,self.native_partial_projection_retained_byte_bound)[1]
+            self.native_height_measurement_retained_byte_bound,self.native_partial_projection_retained_byte_bound,
+            self.native_output_size_measurement_retained_byte_bound)[1]
 
     @property
     def peak_temporary_byte_bound(self):
@@ -75,6 +86,7 @@ class PhotoFrameOutputAttempt:
     failure: DetectionFailureFact | None
     composition_attempt_count: int = 0
     partial_role_evaluation_count: int = 0
+    output_size_measurement_started: bool = False
 
     def __post_init__(self):
         if (not isinstance(self.plan,PhotoFrameOutputPlan) or type(self.height_measurement_started) is not bool
@@ -84,7 +96,10 @@ class PhotoFrameOutputAttempt:
                 or type(self.partial_role_evaluation_count) is not int or self.partial_role_evaluation_count<0
                 or self.common_output is None and self.failure is None
                 or self.height_measurement_started != (self.plan.admitted and bool(self.plan.native_height_measurement_visit_bound))
-                or not self.plan.admitted and (self.height_measurement_started or self.common_output is not None)):
+                or type(self.output_size_measurement_started) is not bool
+                or self.output_size_measurement_started != (self.plan.admitted and bool(self.plan.native_output_size_measurement_visit_bound))
+                or not self.plan.admitted and (self.height_measurement_started or self.output_size_measurement_started
+                                               or self.common_output is not None)):
             raise ValueError('Frame output attempt exposed an unadmitted or incomplete prefix')
         common=self.common_output
         if common is not None and (common.photo_frame_cross is None
@@ -100,19 +115,29 @@ class PhotoFrameOutputAttempt:
                     self.plan.native_height_measurement_retained_byte_bound if self.height_measurement_started else 0)
                 or common.work.native_partial_projection_visit_bound != self.plan.native_partial_projection_visit_bound
                 or common.work.native_partial_projection_retained_byte_bound != self.plan.native_partial_projection_retained_byte_bound
+                or common.work.native_output_size_measurement_visit_bound != self.plan.native_output_size_measurement_visit_bound
+                or common.work.native_output_size_measurement_retained_byte_bound != self.plan.native_output_size_measurement_retained_byte_bound
                 or self.authority.placement_id!=common.placement_id or self.authority.failure!=self.failure):
             raise ValueError('Frame output attempt changed its planned complete output or authority')
         if common is not None:
-            possible = (self.plan.source_frame_count == self.plan.frame_count and (
+            batch = common.photo_frame_cross
+            enclosing=any(assessment.enclosing_member_indices for assessment in batch.assessments)
+            possible = (not enclosing and self.plan.source_frame_count == self.plan.frame_count and (
                 common.native_photo_height_calibration is not None
                 or not common.source_scan_geometry.height_state.observation_ids))
-            batch = common.photo_frame_cross
             bounds = (native_photo_frame_height_measurement_bounds(batch.frame_scopes,batch.frozen_member_fits)
                       if possible else (0,0))
             if (self.height_measurement_started != possible or bounds != (
                     self.plan.native_height_measurement_visit_bound,
                     self.plan.native_height_measurement_retained_byte_bound)):
                 raise ValueError('Frame output attempt changed native H admission for its actual whole-source count')
+            size_possible=(enclosing and self.plan.source_frame_count==self.plan.frame_count
+                           and not common.source_scan_geometry.height_state.observation_ids)
+            size_bounds=native_photo_frame_output_size_bounds(batch) if size_possible else (0,0)
+            if self.output_size_measurement_started!=size_possible or size_bounds!=(
+                    self.plan.native_output_size_measurement_visit_bound,
+                    self.plan.native_output_size_measurement_retained_byte_bound):
+                raise ValueError('Frame output attempt changed independent output-size admission')
             if native_photo_frame_partial_projection_bounds(batch.frame_scopes,batch.frozen_member_fits) != (
                     self.plan.native_partial_projection_visit_bound,
                     self.plan.native_partial_projection_retained_byte_bound):
@@ -127,13 +152,17 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     if any(not scope.domain.matches_sequence(phase.best) for scope in batch.frame_scopes):
         raise ValueError('Frame common output changed its resolved phase interpretation')
     frozen=tuple(fit for members in batch.frozen_member_fits for fit in members)
-    height_possible=(source_output_count==batch.budget.frame_count and not source_geometry.height_state.observation_ids)
+    enclosing=any(assessment.enclosing_member_indices for assessment in batch.assessments)
+    whole_source=(source_output_count==batch.budget.frame_count and not source_geometry.height_state.observation_ids)
+    height_possible=whole_source and not enclosing
+    size_possible=whole_source and enclosing
     height_bounds=(native_photo_frame_height_measurement_bounds(batch.frame_scopes,batch.frozen_member_fits)
                    if height_possible else (0,0))
     partial_bounds=native_photo_frame_partial_projection_bounds(batch.frame_scopes,batch.frozen_member_fits)
+    size_bounds=native_photo_frame_output_size_bounds(batch) if size_possible else (0,0)
     plan=PhotoFrameOutputPlan(len(frozen),phase.template.count,source_output_count,
         max((len(binding.effective_trace_coordinates_px) for fit in frozen for binding in fit.direct_bindings),default=0),
-        batch.work.peak_temporary_byte_bound,batch.budget.maximum_temporary_bytes,*height_bounds,*partial_bounds)
+        batch.work.peak_temporary_byte_bound,batch.budget.maximum_temporary_bytes,*height_bounds,*partial_bounds,*size_bounds)
     if not plan.admitted:
         return PhotoFrameOutputAttempt(plan,False,None,None,failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
             detail='complete native photo output exceeds the existing source memory allowance'))
@@ -144,11 +173,14 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         # local observations may still use the already shared source size.
         calibration=(native_photo_frame_height_calibration(source_geometry,batch.frame_scopes,batch.frozen_member_fits)
                      if height_possible else None)
+        size_proof,size_pair_count=(native_photo_frame_output_size_assessment(source_geometry,batch)
+                                   if size_possible else (None,0))
     except ValueError as error:
         return PhotoFrameOutputAttempt(plan,height_started,None,None,
-            failure_fact(GateGap.CROSS_AUTHORITY_UNAVAILABLE,detail=str(error)))
+            failure_fact(GateGap.CROSS_AUTHORITY_UNAVAILABLE,detail=str(error)),
+            output_size_measurement_started=size_possible)
     geometry=source_geometry if calibration is None else calibration.source_geometry
-    placements=[];frame_indices=[];group_indices=[[],[]]
+    placements=[];frame_indices=[];group_indices=[[],[]];enclosing_indices=[];member_ordinals=[]
     aspects=[];domains=[];membership=[]
     partial_count=composition_count=0
     direct=phase.direct_role_binding_authority
@@ -160,7 +192,9 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             indices=[]
             offset=len(placements)
             for fit in assessment.member_fits:
-                if not isinstance(fit,CrossFit) or fit.measurement_scope_id!=scope.scope_id:
+                if (not isinstance(fit,CrossFit) or fit.measurement_scope_id!=scope.scope_id
+                        and not (fit.boundary_use==OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+                                 and fit.measurement_scope_id is None)):
                     raise ValueError('Frame output member borrowed another scope')
                 composition_count+=1
                 placements.append(compose_format_placement(lane_id=lane.domain.lane_id,
@@ -168,8 +202,12 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     sequence_fit=phase.best,global_lattice_authority=lattice,cross_fit=fit,
                     width_axis=scope.domain.width_axis,height_axis=assessment.cross_input.boundary_axis,
                     width_authority_px=width_authority_px,height_authority_px=height_authority_px,
-                    photo_frame_measurement_scope=scope,
+                    photo_frame_measurement_scope=scope if fit.measurement_scope_id is not None else None,
                     placement_id=run_local_id('photo-frame-member-placement',scope.scope_id,geometry.geometry_id,fit)))
+                if fit.boundary_use==OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR:
+                    placements[-1]=replace(placements[-1],
+                        enclosing_support_aperture_authority=common_member_center_authority(fit))
+                member_ordinals.append(scope.domain.frame_ordinal)
                 indices.append(len(placements)-1)
                 first=2*(scope.domain.frame_ordinal-1)
                 partial_count+=sum(first<=fact.role_index<first+2
@@ -177,31 +215,35 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                 authority=frame_partial_role_aperture_authority(phase.best,direct,scope,fit,calibration)
                 domains.append(authority)
                 aspects.append(reconcile_direct_aperture_height(assessment.competition.aperture_aspect_ratio_authority,
-                    fit.height_compatibility_px) if fit.direct_pair else assessment.competition.aperture_aspect_ratio_authority)
+                    fit.height_compatibility_px) if fit.direct_pair and fit.boundary_use==OutputBoundaryUse.APERTURE_PAIR
+                    else assessment.competition.aperture_aspect_ratio_authority)
             frame_indices.append(tuple(indices))
             for view,local_indices in enumerate(assessment.group_member_indices):
                 group_indices[view].extend(offset+index for index in local_indices)
+            enclosing_indices.extend(offset+index for index in assessment.enclosing_member_indices)
             membership.extend(assessment.membership_coverage)
     except ValueError as error:
         return PhotoFrameOutputAttempt(plan,height_started,None,None,
-            failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error)),composition_count,partial_count)
+            failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error)),composition_count,partial_count,
+            output_size_measurement_started=size_possible)
     if not 1<=len(placements)<=MAX_CROSS_PAIRS:
         raise ValueError('Frame common output exceeds the existing complete-member bound')
     outputs=[];native=[];projections=[]
     projection_count=output_count=common_count=0
     if failure is None:
         try:
-            for placement in placements:
+            for placement,ordinal in zip(placements,member_ordinals,strict=True):
                 projection_count+=1
                 projection=project_format_placement(placement)
                 projections.append(projection)
                 output_count+=1
                 native.append(output_footprint_from_template_placement(placement,projection,lane=lane,
-                    lane_ordinal=placement.photo_frame_measurement_scope.domain.frame_ordinal,layout=layout))
+                    lane_ordinal=ordinal,layout=layout))
             for indices in frame_indices:
                 common_count+=1
                 outputs.append(common_h_output_footprint(tuple(placements[index] for index in indices),
-                    tuple(native[index] for index in indices),projections=tuple(projections[index] for index in indices)))
+                    tuple(native[index] for index in indices),projections=tuple(projections[index] for index in indices),
+                    native_photo_output_size_proof=size_proof))
         except ValueError as error:
             failure=failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error))
             outputs=[]
@@ -213,9 +255,11 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             sum(len(indices) for indices in frame_indices[:common_count]),tuple(map(len,frame_indices)),
             plan.retained_byte_bound,plan.peak_temporary_byte_bound,
             0 if calibration is None else calibration.member_height_evaluation_count,partial_count,
-            height_bounds[0] if height_started else 0,height_bounds[1] if height_started else 0,*partial_bounds),
+            height_bounds[0] if height_started else 0,height_bounds[1] if height_started else 0,*partial_bounds,
+            *size_bounds,size_pair_count),
         frame_member_indices=tuple(frame_indices),photo_frame_cross=batch,
-        native_photo_height_calibration=calibration,outer_placement=outer_placement)
+        native_photo_height_calibration=calibration,outer_placement=outer_placement,
+        enclosing_member_indices=tuple(enclosing_indices),native_photo_output_size_proof=size_proof)
     authority_failure=failure
     state=EvidenceState.UNAVAILABLE if failure is not None else EvidenceState.SUPPORTED
     if authority_failure is None and outer_placement is None:
@@ -232,9 +276,11 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         authority_failure=failure_fact(GateGap.DIRECT_ROLE_APERTURE_DOMAIN_CONFLICT
             if state==EvidenceState.CONTRADICTED else GateGap.DIRECT_ROLE_APERTURE_DOMAIN_UNAVAILABLE,
             detail=unsupported.reason)
+    uses=tuple(placement.cross_fit.boundary_use for placement in placements)
+    summary_use=OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR if enclosing else OutputBoundaryUse.APERTURE_PAIR
     authority=CommonHOutputAuthority(common.placement_id,tuple(placement.placement_id for placement in placements),
-        tuple(membership),tuple(aspects),tuple(domains),(),placements[0].cross_fit.boundary_use,
+        tuple(membership),tuple(aspects),tuple(domains),(),summary_use,
         tuple(placement.enclosing_support_aperture_authority for placement in placements),state,authority_failure,
-        tuple(scope.scope_id for scope in batch.frame_scopes))
+        tuple(scope.scope_id for scope in batch.frame_scopes),uses if enclosing else ())
     return PhotoFrameOutputAttempt(plan,height_started,common,authority,authority_failure,
-                                   composition_count,partial_count)
+                                   composition_count,partial_count,output_size_measurement_started=size_possible)

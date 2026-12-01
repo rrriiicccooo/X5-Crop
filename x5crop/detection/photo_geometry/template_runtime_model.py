@@ -1276,6 +1276,7 @@ class TemplateLaneReconstruction:
                         or any(placement.sequence_fit!=self.prepared.phase_competition.best for placement in common.placements)):
                     raise ValueError('Frame common output changed its original resolved phase or collection')
                 output_peak=(frame_attempt.plan.peak_temporary_byte_bound if frame_attempt.height_measurement_started
+                             or frame_attempt.output_size_measurement_started
                              or frame_attempt.common_output is not None else 0)
                 if self.work.peak_temporary_bytes<max(frame_batch.work.started_peak_temporary_byte_bound,output_peak):
                     raise ValueError('Frame output work dropped a started metadata or output memory peak')

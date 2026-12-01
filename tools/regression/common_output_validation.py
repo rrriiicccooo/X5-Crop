@@ -78,7 +78,6 @@ def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceE
                 or envelope["placement_id"] != placement["placement_id"]
                 or envelope["lane_id"] != placement["lane_id"]
                 or type(envelope["lane_ordinal"]) is not int or envelope["lane_ordinal"] != ordinal
-                or envelope["boundary_use"] != placements[0]["cross_fit"]["boundary_use"]
                 or envelope["boundary_use"] != placement["cross_fit"]["boundary_use"]
                 or envelope["canonical_source_footprint"] != typed_read_model(convex_hull(tuple(
                     tuple(point) for point in _validate_polygon(

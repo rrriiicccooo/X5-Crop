@@ -2271,9 +2271,11 @@ def _validate_gate(record: dict[str, Any], stage: str) -> None:
 @lru_cache(maxsize=None)
 def _common_proof_field_types(model: type) -> dict[str, Any]:
     from x5crop.detection.photo_geometry.template_common_source_size import CommonSourceSizeProof
+    from x5crop.detection.photo_geometry.template_photo_frame_output_size import NativePhotoFrameOutputSizeProof
     return get_type_hints(model, localns={"BroadAssociationResult": BroadAssociationResult,
                                         "PhaseCompetitionScope": PhaseCompetitionScope,
-                                        "CommonSourceSizeProof": CommonSourceSizeProof})
+                                        "CommonSourceSizeProof": CommonSourceSizeProof,
+                                        "NativePhotoFrameOutputSizeProof": NativePhotoFrameOutputSizeProof})
 
 
 _PROOF_READ_CACHE: ContextVar[dict | None] = ContextVar("report_proof_read_cache", default=None)
@@ -3530,8 +3532,10 @@ def _validate_geometry(
             for output in outputs:
                 validate_output_footprint_authority(output, expected_source_extent=expected_source_extent)
         selected = lane["selected_placement_id"]
-        expected_boundary_use = None if not outputs else (
-            outputs[0]["members"][0]["envelope"]["boundary_use"] if selected_common else outputs[0]["envelope"]["boundary_use"])
+        boundary_uses=[member['envelope']['boundary_use'] for output in outputs
+            for member in (output['members'] if selected_common else [output])]
+        expected_boundary_use=(None if not boundary_uses else 'enclosing_support_pair'
+            if 'enclosing_support_pair' in boundary_uses else 'aperture_pair')
         if lane["selected_cross_boundary_use"] != expected_boundary_use:
             raise ValueError("selected Cross boundary use changed output ownership")
         lane_selected_ids.append(selected)
