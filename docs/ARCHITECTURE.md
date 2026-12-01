@@ -1098,6 +1098,10 @@ source pitch、base relation、direct separator refit、双候选 local completi
 | 受约束后两个离散 fit 均合法且不能等价合并 | 两者各保留自己的参数与证据 | `discrete_phase_ambiguous`，不得强选 |
 - Source pitch 必须由至少两个不同直接 separator 位置或独立同角色 advance 支持。一个 separator
   只能证明自己所在 adjacency。
+- Source pitch 的物理区间由原边 `effective_full_position_interval_px` 传播：材料 band 中心使用两侧
+  完整区间，同角色 advance 使用两端完整区间；最终 placement 的同角色 pitch 收紧同样使用完整
+  anchor 区间。统计 fit 区间和 native canonical coordinate 继续用于匹配与代表，不能替代完整物理范围
+  成为 Grid 或联合可行集合的硬边界。两点 phase 闭合、ordinal、原生联合约束、反证与预算检查保持独立。
 - 两个 separator 可以提出 pitch，但不能用同一对事实自证照片 ordinal 或 absolute phase。短片条先在
   该 pitch 编译的模板内执行既有两点 phase hypothesis 检查；只有该区间内的完整合法 fit 还绑定了
   不属于这两个 separator 的独立 direct support，才提交该 pitch 与 phase authority。这次既有检查必须

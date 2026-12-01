@@ -1113,7 +1113,7 @@ def _fit_seed(
     prefix_intervals = adjacency_prefix_intervals(relations, template.count)
     measured_pitch = refine_placement_pitch_interval(
         tuple(
-            (role.role, role.slot_index, anchor.interval_px)
+            (role.role, role.slot_index, anchor.full_interval_px)
             for role, anchor in matches
         ),
         canonical_pitch=pitch,

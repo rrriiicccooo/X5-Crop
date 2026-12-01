@@ -35,7 +35,7 @@ from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
     PhaseFitStatus,
 )
-from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 
 
 def edge(name: str, coordinate: float) -> BoundaryEdgeObservation:
@@ -199,6 +199,43 @@ class TemplatePitchContractTest(unittest.TestCase):
             calibrated.template.gap_prior_px,
             FiniteInterval(16.0, 24.0),
         )
+
+    def test_source_pitch_preserves_full_same_role_measurement_ranges(self) -> None:
+        observations = tuple(
+            replace(edge(f"full-start:{index}", coordinate),
+                full_position_interval_px=FiniteInterval(coordinate - 4.0, coordinate + 4.0))
+            for index, coordinate in enumerate((40.0, 160.0, 280.0))
+        )
+        phase = fit_template_phase(observations, template())
+        calibrated = calibrate_template_source_pitch(template(), phase, observations)
+        self.assertEqual(calibrated.template.pitch_px, PositiveInterval(112.0, 128.0))
+        self.assertEqual(calibrated.template.phase_lattice_authority.period_px,
+                         calibrated.template.pitch_px)
+        self.assertEqual(tuple(item.fit_position_interval_px for item in observations),
+                         tuple(FiniteInterval(x - 1.0, x + 1.0) for x in (40.0, 160.0, 280.0)))
+
+    def test_separator_pitch_uses_full_physical_centers_without_granting_phase(self) -> None:
+        compiled = template()
+        phase_edges = tuple(edge(f"phase-full:{index}", x)
+                            for index, x in enumerate((40.0, 160.0, 280.0)))
+        phase = fit_template_phase(phase_edges, compiled)
+        band_edges = tuple(
+            replace(edge(f"band-full:{index}", x),
+                    full_position_interval_px=FiniteInterval(x - 4.0, x + 4.0))
+            for index, x in enumerate((140.0, 160.0, 260.0, 280.0))
+        )
+        bands = (separator("full-separator:1", *band_edges[:2]),
+                 separator("full-separator:2", *band_edges[2:]))
+        calibrated = calibrate_template_source_pitch(
+            compiled, phase, (*phase_edges, *band_edges), bands)
+        self.assertEqual(calibrated.template.pitch_px, PositiveInterval(112.0, 128.0))
+        self.assertEqual(calibrated.phase_hypothesis_px, FiniteInterval(31.0, 49.0))
+        self.assertIsNone(calibrated.phase_authority_px)
+        self.assertEqual(calibrated.lattice_hypothesis_count, 1)
+        self.assertEqual(calibrated.direct_separator_ids,
+                         tuple(band.observation_id for band in bands))
+        self.assertEqual(tuple(item.canonical_position_px for item in band_edges),
+                         (140.0, 160.0, 260.0, 280.0))
 
     def test_one_advance_or_discrete_advances_do_not_rewrite_prior(self) -> None:
         compiled = template()

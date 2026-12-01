@@ -203,11 +203,11 @@ def _separator_center_interval(
     right = by_id.get(band.right_edge_observation_id)
     if left is None or right is None:
         raise ValueError("separator band references an unregistered edge")
+    left_full = left.effective_full_position_interval_px
+    right_full = right.effective_full_position_interval_px
     return FiniteInterval(
-        (left.fit_position_interval_px.minimum + right.fit_position_interval_px.minimum)
-        / 2.0,
-        (left.fit_position_interval_px.maximum + right.fit_position_interval_px.maximum)
-        / 2.0,
+        (left_full.minimum + right_full.minimum) / 2.0,
+        (left_full.maximum + right_full.maximum) / 2.0,
     )
 
 
@@ -609,8 +609,8 @@ def calibrate_template_source_pitch(
                 if left is None or right is None:
                     raise ValueError("bound pitch observation is not registered")
                 measured = _advance_interval(
-                    left.fit_position_interval_px,
-                    right.fit_position_interval_px,
+                    left.effective_full_position_interval_px,
+                    right.effective_full_position_interval_px,
                     template.direction,
                 )
                 if measured.minimum <= 0.0:

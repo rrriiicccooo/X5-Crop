@@ -535,6 +535,31 @@ class TemplatePhaseRefinementContractTest(unittest.TestCase):
         self.assertEqual(tuple(binding.observation_id for binding in fitted.fit.role_bindings),
                          tuple(observation.observation_id for observation in observations))
 
+    def test_seed_pitch_envelope_uses_full_ranges_while_preserving_native_fit(self) -> None:
+        base = template(3)
+        pitch_interval = FiniteInterval(110.0, 130.0)
+        spec = replace(base, pitch_px=pitch_interval,
+                       nominal_gap_px=FiniteInterval(10.0, 30.0),
+                       phase_lattice_authority=replace(base.phase_lattice_authority,
+                                                      period_px=pitch_interval))
+        observations = tuple(
+            replace(edge(f"full-pitch:{index}", coordinate),
+                    qualified_anchor_roles=(BoundaryRole.START,),
+                    full_position_interval_px=FiniteInterval(coordinate - 10.0, coordinate + 10.0))
+            for index, coordinate in enumerate((40.0, 160.0, 280.0))
+        )
+        seed = candidate_model._PhaseSeed(40.0, 120.0,
+            tuple((2 * index, observation.observation_id)
+                  for index, observation in enumerate(observations)))
+        fitted = phase_fitting._fit_seed(seed, _facts(observations), (), spec.roles, spec, (),
+                                      pitch_interval, None, None)
+        self.assertIsNotNone(fitted)
+        assert fitted is not None
+        self.assertEqual(fitted.fit.pitch_fit.pitch_interval_px, PositiveInterval(110.0, 130.0))
+        self.assertEqual(fitted.fit.pitch_fit.canonical_pitch_px, 120.0)
+        self.assertEqual(tuple(fitted.fit.model_role_positions_px[index] for index in (0, 2, 4)),
+                         (40.0, 160.0, 280.0))
+
     def test_snapping_into_box_still_refits_its_free_parameters(self) -> None:
         matrix = np.asarray(((1., 0., 0.), (1., 10., 0.), (1., 11., 1.)))
         values = np.asarray((1000., 1999.9999995, 2219.99999965))
