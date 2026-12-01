@@ -2948,6 +2948,9 @@ body 的原父证据和全部已执行费用均重放；预算不足在构造前
 `connected_native_chain_work_bound_exceeded`，raw 不独立则保留失败 body，不能以失败清零成本。
 候选无关的 Cross 原始登记只运行一次，先于 W 预检产生可准确预留的输入；phase-dependent
 membership 仍在既有早期照片优先登记之后运行，resolved 与未 resolved 的原流程均保留，额度不增加。
+W 证明的晚期内存准入扣除 `late_stage_peak_temporary_bytes`、原 phase 峰值和完整后续 membership
+预留；已经释放的 Sequence 响应矩阵不再占用晚期额度。原测量历史峰值仍单独保留并接受 source 上限
+核验，连接证明的保留量和成功／失败费用继续进入后续全部阶段，不减少原始输入或未来预留。
 
 照片范围空间证明不新增像素查询、直线拟合、搜索自由度或缓存。进入前按全部原登记边、联合域顶点、
 原始 transition、trace 和观察数规划整批 metadata 工作；观察数乘 requested Frame 数不得超过原

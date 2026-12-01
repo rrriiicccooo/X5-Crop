@@ -1161,7 +1161,8 @@ def prepare_template_lane(
             placement_sequence_edges,
             separator_bands,
             maximum_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
-                - max(work.peak_temporary_bytes, phase_candidate.result.receipt.peak_temporary_bytes)
+                - work.late_stage_peak_temporary_bytes
+                - phase_candidate.result.receipt.peak_temporary_bytes
                 - cross_membership_storage_bound(cross, top_measurement, bottom_measurement)),
             maximum_work_units=max(0, measurement_plan.pixel_bounds.max_pixel_queries
                 - work.pixel_query_count - work.peak_source_value_visit_bound),

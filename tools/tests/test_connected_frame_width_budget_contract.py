@@ -50,6 +50,56 @@ class ConnectedFrameWidthBudgetContractTest(unittest.TestCase):
         self.assertEqual(authority.connected_native_evidence.value_visit_bound, work)
         self.assertEqual(authority.connected_native_evidence.retained_byte_bound, retained)
 
+    def test_lane_reuses_released_measurement_memory_and_keeps_following_reserve(self):
+        import numpy as np
+        from tools.tests.photo_geometry_support import make_native_test_field
+        from tools.tests.template_runtime_test_support import runtime_lane
+        from x5crop.configuration.registry import get_detection_configuration
+        from x5crop.detection.photo_geometry import lane_preparation
+        from x5crop.detection.photo_geometry.sequence_connection_model import (
+            SequenceConnectionBudget, SequenceConnectionWork,
+        )
+        from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence
+
+        class WidthBudgetCaptured(Exception):
+            pass
+
+        fixture, _, _ = self.fixture_and_bounds()
+        for following_reserve, expected in ((0, EvidenceState.SUPPORTED),
+                                            (10**12, EvidenceState.UNAVAILABLE)):
+            with self.subTest(following_reserve=following_reserve):
+                attempts = []
+
+                def released_stage(_field, parents, _measurements, *, maximum_value_visits,
+                                   maximum_temporary_bytes, persistent_input_bytes):
+                    budget = SequenceConnectionBudget(maximum_value_visits,
+                        maximum_temporary_bytes, persistent_input_bytes)
+                    work = SequenceConnectionWork(retained_bytes=100,
+                        peak_temporary_bytes=maximum_temporary_bytes-persistent_input_bytes-1,
+                        persistent_input_bytes=persistent_input_bytes)
+                    return SequenceConnectionEvidence(parents, (), (), None, (), work, False, budget)
+
+                def capture_width_budget(*_args, **kwargs):
+                    attempts.append(calibrate_source_frame_width(fixture['source'], fixture['phase'],
+                        fixture['edges'], fixture['bands'], **kwargs)[1])
+                    raise WidthBudgetCaptured
+
+                with (
+                    patch.object(lane_preparation, 'prepare_sequence_connections', side_effect=released_stage),
+                    patch.object(lane_preparation, 'cross_membership_storage_bound', return_value=following_reserve),
+                    patch.object(lane_preparation, 'calibrate_source_frame_width', side_effect=capture_width_budget),
+                    self.assertRaises(WidthBudgetCaptured),
+                ):
+                    lane_preparation.prepare_template_lane(
+                        make_native_test_field(np.zeros((322, 2320), dtype=np.uint8), 'horizontal'),
+                        runtime_lane(), layout='horizontal', output_slot_count=3,
+                        measurement_slot_count=6, configuration=get_detection_configuration('135'))
+                self.assertEqual(len(attempts), 1)
+                self.assertEqual(attempts[0].state, expected)
+                if expected == EvidenceState.UNAVAILABLE:
+                    self.assertEqual(attempts[0].failure_kind,
+                        SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_WORK_BOUND_EXCEEDED)
+
     def test_unmeasured_nominal_adjacencies_are_not_added_to_the_original_chain(self):
         fixture, _, _ = self.fixture_and_bounds()
         _, authority = calibrate_source_frame_width(fixture['source'], fixture['phase'],
