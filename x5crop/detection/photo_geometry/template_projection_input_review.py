@@ -194,10 +194,12 @@ def select_projection_input_phase_retention(
     maximum_diagnostics: int,
     represented_fits: tuple[SequenceFit, ...] = (),
 ) -> ProjectionInputPhaseRetention | None:
-    """Keep the original raw rank prefix in spare existing Review capacity.
+    """Keep bounded raw rank prefixes for successful and failed projection.
 
-    A completed projection never claims to refute its input geometry.  The
-    strongest at most two distinct complete inputs are selected first; an
+    A completed projection never claims to refute its input geometry.
+    With two spare places, both projection outcomes retain their strongest
+    input when present. A single outcome or place keeps the original raw rank.
+    At most two distinct complete inputs are selected first; an
     identical fit already materialized by another Review source is omitted
     without backfilling with a weaker candidate.  Every producer member and
     every original authority result remain in their immutable source scope.
@@ -264,20 +266,34 @@ def select_projection_input_phase_retention(
             if duplicate:
                 continue
             position = len(selected)
-            for index, (_previous, previous_key) in enumerate(selected):
+            same_outcome_index = None
+            projected = member.projected_fit is not None
+            for index, (previous, previous_key) in enumerate(selected):
                 selection_comparison_count += 1
-                if key > previous_key:
+                if (previous.member.projected_fit is not None) == projected:
+                    same_outcome_index = index
+                if position == len(selected) and key > previous_key:
                     position = index
-                    break
-            if position >= maximum_diagnostics:
-                continue
+            replacement = None
+            if len(selected) == maximum_diagnostics:
+                if maximum_diagnostics == 2:
+                    # The last matching entry is the weaker member of this
+                    # outcome. Never let rank erase the other typed outcome.
+                    replacement = same_outcome_index if same_outcome_index is not None else len(selected)-1
+                else:
+                    replacement = len(selected)-1
+                if same_outcome_index is not None or maximum_diagnostics == 1:
+                    if key <= selected[replacement][1]:
+                        continue
             diagnostic = ProjectionInputPhaseReviewDiagnostic(scope.scope_id, member)
             diagnostic_construction_count += 1
             validation_fact_check_count += len(diagnostic.projection.input_direct_role_authority.facts)
             fit_comparison_count += 1  # typed diagnostic's unchanged-input check
+            if replacement is not None:
+                selected.pop(replacement)
+                if position > replacement:
+                    position -= 1
             selected.insert(position, (diagnostic, key))
-            if len(selected) > maximum_diagnostics:
-                selected.pop()
 
     diagnostics = []
     represented_input_count = 0

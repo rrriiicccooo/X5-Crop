@@ -74,6 +74,8 @@ their full uncertainty. Boundaries sharing measured points do not add independen
 must still pass qualification and safety checks.
 After model projection, original boundary interpretations may also be retained for manual review, with their full
 protection ranges and margins checked independently. Missing role or position evidence remains explicit.
+Within the review capacity, original interpretations from successful and failed authority projections are retained
+separately, with protection ranges and margins assessed independently.
 When position remains ambiguous, the program can also check the complete top and bottom boundary set within each
 photo of a retained interpretation and provide a full crop proposal. The report marks this proposal for manual
 review. Passing its window budget does not resolve placement ambiguity or permit automatic TIFF output.

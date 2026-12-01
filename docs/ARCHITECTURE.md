@@ -2770,7 +2770,10 @@ competition、alternatives、source proposal、共同 H、selected output 与两
 完整保留，不因生成 Review 提案恢复坐标、照片序号、rank、Grid 或自动输出资格。最终 producer 超界或
 未执行 projection 时不申请该追加流程；没有源端点资格的原始解释不能冒充 native-endpoint 或源截断类。
 选择使用既有 raw `_rank`，同键保留先来者；只按完整 input fit 与 projection 身份去重，不重拟合或合并
-相近几何。先冻结最多两份的原始排名前缀，已被前三类物化的相同完整 fit 不重复生成，也不补选更弱候选。
+相近几何。两个名额且两类均存在时，已取得 projected fit 与未取得 projected fit 的原始输入各保留一份
+本类排名首选；只有一类或一个名额时继续保留原始排名前缀。每项只扫描最多两个当前保留项，类型与
+排名比较共同计入原 selection 工作，不增加存储、拟合或三十份总量。冻结选择后，已被前三类物化的
+相同完整 fit 不重复生成，也不补选更弱候选。该类型划分不证明原输入安全或获权。
 原 scope ID 与完整 member 一同保存，外部报告必须回链原账本并复算选择、容量与全部费用；即使没有
 新增提案，也保留已执行的 metadata 工作。
 Production lane 的 `template_spec` 保存当前完整模板，并与原 `template_id` 引用一致；development 的
@@ -2959,7 +2962,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 158。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 159。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner

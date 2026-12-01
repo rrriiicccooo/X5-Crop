@@ -35,6 +35,41 @@ from x5crop.domain import EvidenceState
 
 
 class ProjectionInputReviewContractTests(unittest.TestCase):
+    def test_successful_inputs_cannot_displace_the_only_failed_projection_input(self):
+        template = review_template()
+        failed = review_member(review_fit(template,native_prefix='failed',residual_sum_px=9.0),0,
+                               failed_projection=True)
+        high = review_member(review_fit(template,native_prefix='high',residual_sum_px=0.0),1)
+        low = review_member(review_fit(template,native_prefix='low',residual_sum_px=1.0),2)
+        scope = review_scope(template,(failed,high,low),source_domain=review_source_domain())
+        retained = projection_review.select_projection_input_phase_retention((scope,),template=template,
+                                                                             maximum_diagnostics=2)
+        self.assertEqual(tuple(item.fit for item in retained.diagnostics),(high.input_fit,failed.input_fit))
+
+    def test_failed_inputs_cannot_displace_the_only_successful_projection_input(self):
+        template = review_template()
+        success = review_member(review_fit(template,native_prefix='success',residual_sum_px=9.0),0)
+        failed_high = review_member(review_fit(template,native_prefix='failed-high',residual_sum_px=0.0),1,
+                                    failed_projection=True)
+        failed_low = review_member(review_fit(template,native_prefix='failed-low',residual_sum_px=1.0),2,
+                                   failed_projection=True)
+        for order in ((success,failed_high,failed_low),(failed_low,failed_high,success)):
+            with self.subTest(order=tuple(item.input_fit.bound_observation_ids for item in order)):
+                members = tuple(replace(item,record_ordinal=index) for index,item in enumerate(order))
+                scope = review_scope(template,members,source_domain=review_source_domain())
+                retained = projection_review.select_projection_input_phase_retention((scope,),template=template,
+                                                                                     maximum_diagnostics=2)
+                self.assertEqual(tuple(item.fit for item in retained.diagnostics),
+                                 (failed_high.input_fit,success.input_fit))
+                self.assertLessEqual(retained.selection_comparison_count,2*retained.rank_evaluation_count)
+                single = projection_review.select_projection_input_phase_retention((scope,),template=template,
+                                                                                   maximum_diagnostics=1)
+                self.assertEqual(tuple(item.fit for item in single.diagnostics),(failed_high.input_fit,))
+                represented = projection_review.select_projection_input_phase_retention((scope,),template=template,
+                    maximum_diagnostics=2,represented_fits=(success.input_fit,))
+                self.assertEqual(tuple(item.fit for item in represented.diagnostics),(failed_high.input_fit,))
+                self.assertEqual(represented.represented_input_count,1)
+
     @staticmethod
     def _lane_for_scope(
         scope,
