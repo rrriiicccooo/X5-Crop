@@ -2469,12 +2469,12 @@ Enclosing support 本身只证明真实 aperture 位于两条 support 之间，�
 center_offset_ratio = (gold_aperture_center - support_midpoint) / H
 ```
 
-当前 v22 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
+当前 v23 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
 winner 为 `unique_enclosing_support`、无 runner-up，且黄金 top/bottom 均为 `directly_visible` 的 source。
 观测必须精确对应原 phase best 与 Cross best 的唯一未分照片 native placement；不能选取共同输出
 成员或借用输出尺寸。后续采用 native 或共同输出不改变该原始测量资格，也不按最终批准或预算筛选。
-当前仍为 3 个来源（135 一源、120-66 两源），完整观察摘要与数值范围保持；
-同源 count 先取中位数，再对 source hull 以 `0.001H` 向外量化，得到 `[-0.003H, +0.010H]`。
+登记 3 个来源（135 两源、120-66 一源）；
+同源 count 先取中位数，再对 source hull 以 `0.001H` 向外量化，得到 `[-0.023H, +0.001H]`。
 该先验只用于唯一已选 support，不适用于共同包络；有限 development 支持尚不证明 sealed 或未见来源泛化。Calibration
 同时绑定 development cohort SHA、eligibility revision 和精确 observation-set SHA；source 数量相同但成员、
 观测值或 detector 权限变化时同样视为 calibration drift。该 authority

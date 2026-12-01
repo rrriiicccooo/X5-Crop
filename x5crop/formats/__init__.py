@@ -291,19 +291,19 @@ ENCLOSING_SUPPORT_APERTURE_CALIBRATION_SPEC = (
     EnclosingSupportApertureCalibrationSpec(
         calibration_id=(
             "x5crop_enclosing_support_aperture_center:development_gold_"
-            "canonical_unique_pair_hull_outward_0p001ratio_v22"
+            "canonical_unique_pair_hull_outward_0p001ratio_v23"
         ),
         development_gold_cohort_sha256=(
             DEVELOPMENT_GOLD_CALIBRATION_COHORT_SHA256
         ),
         development_observation_set_sha256=(
-            "7f8f752284925a4b91ec95f18a72acf6ef22f3c9631030b7ed5d54f41d54ba76"
+            "5c137dd9150902e70aa0ee148b7ea2aecd6323d31eb6ee85f08af27032368158"
         ),
         eligibility_revision=(
             "x5crop_canonical_unique_enclosing_support_gold_aperture_center_v2"
         ),
-        minimum_center_offset_ratio=-0.003,
-        maximum_center_offset_ratio=0.010,
+        minimum_center_offset_ratio=-0.023,
+        maximum_center_offset_ratio=0.001,
         development_source_count=3,
         development_task_count=3,
         outward_rounding_ratio=0.001,
