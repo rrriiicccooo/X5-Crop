@@ -510,6 +510,31 @@ class TemplatePhaseRefinementContractTest(unittest.TestCase):
                 pitch_authority=FiniteInterval.exact(2850.),
                 gap_authority=FiniteInterval.exact(200.), phase_authority=None)
 
+    def test_seed_retains_the_nonrepresentable_singleton_gap_solved_on_its_face(self) -> None:
+        gap = 2.0 * (17263.0 / 232.0)
+        width, phase = 2700.0, 500.0
+        pitch = width + gap
+        base = template(3)
+        pitch_interval = PositiveInterval(2600.0 + gap, 2800.0 + gap)
+        spec = replace(base, frame_width_px=PositiveInterval(2600.0, 2800.0),
+            pitch_px=pitch_interval, nominal_gap_px=FiniteInterval.exact(gap),
+            phase_lattice_authority=replace(base.phase_lattice_authority, period_px=pitch_interval))
+        observations = tuple(edge(f"singleton-seed:{role.role_index}",
+            phase + role.slot_index * pitch + (width if role.role == BoundaryRole.END else 0.0))
+            for role in spec.roles)
+        seed = candidate_model._PhaseSeed(phase, pitch,
+            tuple((index, observation.observation_id) for index, observation in enumerate(observations)))
+        fitted = phase_fitting._fit_seed(seed, _facts(observations), (), spec.roles, spec, (),
+            FiniteInterval(pitch_interval.minimum, pitch_interval.maximum), None, None)
+        self.assertIsNotNone(fitted)
+        assert fitted is not None
+        self.assertTrue(fitted.residual_compatible)
+        actual = fitted.fit.pitch_fit
+        self.assertEqual(actual.canonical_pitch_px, actual.canonical_frame_width_px + gap)
+        self.assertNotEqual(actual.canonical_pitch_px - actual.canonical_frame_width_px, gap)
+        self.assertEqual(tuple(binding.observation_id for binding in fitted.fit.role_bindings),
+                         tuple(observation.observation_id for observation in observations))
+
     def test_snapping_into_box_still_refits_its_free_parameters(self) -> None:
         matrix = np.asarray(((1., 0., 0.), (1., 10., 0.), (1., 11., 1.)))
         values = np.asarray((1000., 1999.9999995, 2219.99999965))

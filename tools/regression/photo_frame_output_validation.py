@@ -109,7 +109,7 @@ def _longitudinal_key(authority: CrossLongitudinalProjectionAuthority):
 
 
 def _geometry_key(geometry: SourceScanGeometry):
-    return (geometry.frame_spec.identity_fields, geometry.width_state.vertices,
+    return (geometry.frame_spec.identity_fields, geometry.scale_authority, geometry.width_state.vertices,
             geometry.height_state.vertices, geometry.width_state.observation_ids,
             geometry.height_state.observation_ids)
 

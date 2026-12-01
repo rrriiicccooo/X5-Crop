@@ -4,6 +4,7 @@ from dataclasses import replace
 import unittest
 
 from tools.regression.report_validation import _read_common_proof
+from tools.regression.photo_frame_output_validation import _geometry_key
 from x5crop.configuration.scan_canvas import ScanCanvasDetectionConfiguration
 from x5crop.detection.evidence.scan_canvas import CanvasAxisScaleIntervals, observe_scan_canvas
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -11,6 +12,7 @@ from x5crop.domain import FiniteInterval, PositiveInterval
 from x5crop.formats import FramePhysicalSpec
 from x5crop.formats.scan_canvas import ScanCanvasPhysicalSpec
 from x5crop.report.read_models import typed_read_model
+from x5crop.run_local_identity import source_identity_scope
 
 
 def _authority(width=10.0, height=10.01, *, profile_id='declared-window'):
@@ -95,6 +97,22 @@ class DeclaredScanScaleAuthorityContractTest(unittest.TestCase):
             scale_authority=authority)
         self.assertEqual(changed.height_state, source.height_state)
         self.assertEqual(changed.scale_authority.scale_height_over_width, PositiveInterval.exact(1.0))
+
+    def test_replay_restores_source_identity_with_its_original_scan_window(self):
+        with source_identity_scope():
+            source = _source()
+            changed = SourceScanGeometry.from_axis_states(source.frame_spec,
+                source.width_state.intersect_inferred_extent(FiniteInterval(99.0, 101.0)),
+                source.height_state, scale_authority=source.scale_authority)
+        with source_identity_scope(registered_keys=(("source-scan-geometry", _geometry_key(changed),
+                                                    changed.geometry_id),)):
+            replayed = SourceScanGeometry.from_axis_states(changed.frame_spec,
+                changed.width_state, changed.height_state, scale_authority=changed.scale_authority)
+            self.assertEqual(replayed.geometry_id, changed.geometry_id)
+            foreign = SourceScanGeometry.from_axis_states(changed.frame_spec,
+                changed.width_state, changed.height_state,
+                scale_authority=replace(changed.scale_authority, holder_profile_id='foreign-window'))
+            self.assertNotEqual(foreign.geometry_id, changed.geometry_id)
 
 
 if __name__ == '__main__':

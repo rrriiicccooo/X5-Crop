@@ -616,6 +616,16 @@ def _linear_fit(
     return phase, width, pitch, fit_basis
 
 
+def _lattice_gap_within_authority(
+    width: float, pitch: float, authority: FiniteInterval,
+) -> bool:
+    """Check the original gap, including its constructed singleton face."""
+    return authority.contains(pitch - width) or (
+        authority.minimum == authority.maximum
+        and (pitch == width + authority.minimum or width == pitch - authority.minimum)
+    )
+
+
 def _bounded_lattice_least_squares(
     matrix: np.ndarray,
     values: np.ndarray,
@@ -714,11 +724,7 @@ def _bounded_lattice_least_squares(
 
     def inside_authorities(candidate: np.ndarray) -> bool:
         width, pitch = float(candidate[1]), float(candidate[2])
-        gap = float(pitch - width)
-        singleton_relation = (gap_authority.minimum == gap_authority.maximum
-            and (pitch == width + gap_authority.minimum
-                 or width == pitch - gap_authority.minimum))
-        return inside_box(candidate) and (gap_authority.contains(gap) or singleton_relation)
+        return inside_box(candidate) and _lattice_gap_within_authority(width, pitch, gap_authority)
 
     def box_fit(
         design: np.ndarray,
@@ -784,7 +790,7 @@ def _bounded_lattice_least_squares(
             )
         )
     gap = float(selected[2] - selected[1])
-    if not gap_authority.contains(gap):
+    if not _lattice_gap_within_authority(float(selected[1]), float(selected[2]), gap_authority):
         target_gap = (
             gap_authority.minimum
             if gap < gap_authority.minimum
@@ -1021,7 +1027,7 @@ def _fit_seed(
         prefixes = adjacency_prefix_positions(relations, template.count)
     if not matches:
         return None
-    if not template.gap_prior_px.contains(pitch - width):
+    if not _lattice_gap_within_authority(width, pitch, template.gap_prior_px):
         return None
     canonical_positions = tuple(
         template_role_position(

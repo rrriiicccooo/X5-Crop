@@ -961,7 +961,8 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
   返回同一解的 box 求解，直接求原 gap 边界面；由吸附才进入 box 时仍重新优化其自由参数。
   边界吸附、硬区间与参数依据不变，不跨候选保存拟合结果。
   Gap 退化为单点时，仍在原代数面联合求解 phase／W，并由 `pitch=W+gap` 构造机器代表；浮点加减
-  不能精确回减时按该构造关系核验。原 gap 区间保持单点，`nextafter` 只处理非退化区间的边界。
+  不能精确回减时，联合求解和 seed 准入使用同一构造关系核验。原 gap 区间保持单点，`nextafter`
+  只处理非退化区间的边界。
   同一离散 placement 经候选无关 source pitch 或 local advance 重拟合时，报告保留该连续
   lineage 中约束最强的一次参数依据；只有 template 身份、ordinal offset、phase 区间及共享
   observation-role 映射一致才允许继承，runner 之间不能串用。区间不会扩张，直接 role 的 native
