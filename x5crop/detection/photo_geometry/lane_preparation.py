@@ -1313,7 +1313,7 @@ def prepare_template_lane(
         source_extent=field.source_extent,
         photo_support_maximum_temporary_bytes=photo_frame_following_support_memory_bound(
             measurement_plan.pixel_bounds.max_peak_temporary_bytes, frame_registration,
-            work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes + width_chain_bytes,
+            work.late_stage_peak_temporary_bytes, phase.receipt.peak_temporary_bytes + width_chain_bytes,
             cross.work_receipt.membership_cache_peak_temporary_bytes + width_chain_bytes),
     )
     source_geometry = context.source_scan_geometry

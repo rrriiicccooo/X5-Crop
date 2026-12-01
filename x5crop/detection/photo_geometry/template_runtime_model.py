@@ -783,7 +783,7 @@ class PreparedTemplateLane(RegisteredTemplateLane):
                 photo_work.maximum_assessments != self.measurement_plan.cross_bounds.max_compatible_pairs
                 or photo_work.maximum_temporary_bytes != photo_frame_following_support_memory_bound(
                     self.measurement_plan.pixel_bounds.max_peak_temporary_bytes, self.photo_frame_registration_stage,
-                    self.measurement_work.peak_temporary_bytes,
+                    self.measurement_work.late_stage_peak_temporary_bytes,
                     self.phase_competition.receipt.peak_temporary_bytes + chain_bytes,
                     self.cross_registration_work.membership_cache_peak_temporary_bytes + chain_bytes)
                 or photo_work.maximum_work_units is not None):

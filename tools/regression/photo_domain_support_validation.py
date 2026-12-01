@@ -30,6 +30,7 @@ from x5crop.detection.photo_geometry.template_registration import (
     RegisteredCrossEvidence,
     apply_native_photo_domain_support,
 )
+from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasurementWorkReceipt
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
 
 
@@ -346,8 +347,10 @@ def _replay_development_lane(
             stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)
             source_width_chain_bytes = lane['measurement_work'].get(
                 'source_width_chain_retained_bytes', 0)
+            measurement_work = _read(read_proof, lane['measurement_work'],
+                TemplateMeasurementWorkReceipt, f'{lane["lane_id"]}.measurement_work')
             maximum_temporary_bytes = photo_frame_following_support_memory_bound(
-                maximum_temporary_bytes, stage, lane['measurement_work']['peak_temporary_bytes'],
+                maximum_temporary_bytes, stage, measurement_work.late_stage_peak_temporary_bytes,
                 phase.receipt.peak_temporary_bytes + source_width_chain_bytes,
                 recorded_work.membership_cache_peak_temporary_bytes + source_width_chain_bytes)
         top_measurement, bottom_measurement = _read_measurements(

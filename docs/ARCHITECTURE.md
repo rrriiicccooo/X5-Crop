@@ -2957,6 +2957,9 @@ membership 仍在既有早期照片优先登记之后运行，resolved 与未 re
 W 证明的晚期内存准入扣除 `late_stage_peak_temporary_bytes`、原 phase 峰值和完整后续 membership
 预留；已经释放的 Sequence 响应矩阵不再占用晚期额度。原测量历史峰值仍单独保留并接受 source 上限
 核验，连接证明的保留量和成功／失败费用继续进入后续全部阶段，不减少原始输入或未来预留。
+后续照片支撑的同一晚期预算也消费该保留量；生产、prepared lane 和外部报告回读均从完整
+`TemplateMeasurementWorkReceipt` 重建，不以已经释放的历史响应峰值扣减当前可用量。早期登记的
+原历史峰值、未来 membership 预留、已启动 scope 存储和独立照片域准入仍分别核验。
 
 照片范围空间证明不新增像素查询、直线拟合、搜索自由度或缓存。进入前按全部原登记边、联合域顶点、
 原始 transition、trace 和观察数规划整批 metadata 工作；观察数乘 requested Frame 数不得超过原
