@@ -2556,7 +2556,9 @@ def _validate_complete_height_provenance(lane, production_lane) -> None:
             for o in lane["observations"]["raw_top_bottom_lines"]),
         cross_input=inputs)
     if expected is None and actual is None:
-        if (initial.width_state != source.width_state or initial.height_state != source.height_state):
+        if (initial.width_state != source.width_state
+                or initial.height_state != source.height_state
+                or initial.scale_authority != source.scale_authority):
             raise ValueError("source H does not reproduce its original Cross authority")
         return
     if actual is None:
@@ -2727,7 +2729,8 @@ def _validate_independent_phase_attempt(
     native_source = review.source_scan_geometry
     if (native_source.frame_spec != initial.frame_spec
             or native_source.width_state != initial.width_state
-            or native_source.height_state != initial.height_state):
+            or native_source.height_state != initial.height_state
+            or native_source.scale_authority != initial.scale_authority):
         raise ValueError("independent phase Review inherited calibrated source geometry")
     # Source identities are allocated inside the original processing run.
     # Replay the complete physical state under that already validated identity.
