@@ -144,7 +144,7 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
                 separator_bands=(band,), sequence_measurement_sets=(measurement,)),
             source_scan_geometry=initial, coarse_support=SimpleNamespace(enclosing_side_facts=()), lane=_lane())
         preparation = SimpleNamespace(reserve_bytes=lambda facts: 0, reserved_bytes=0,
-            retained_bytes=0, lookup_count=0, preparation_count=0)
+            retained_bytes=0, lookup_count=0, preparation_count=0, group_resolution_work_bound=0)
         # Reuse the independently reconstructed witnesses above; run the actual
         # complete-ledger partition, common-size and common-window owners.
         with patch("x5crop.detection.photo_geometry.template_phase_output.assess_phase_member_output",

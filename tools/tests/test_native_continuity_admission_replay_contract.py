@@ -17,7 +17,8 @@ def _replay(case, evidence, values, memory):
     original = sum(c.pixel_query_count+c.peak_source_value_visit_bound for c in coverage)
     peak = max(c.peak_temporary_bytes for c in coverage)
     lane = {'base_cross_registration': typed_read_model(base), 'measurement_work': {
-        'sequence_connection_work': None, 'coarse_native_association_work': None}}
+        'sequence_connection_work': None, 'sequence_polarity_work': None,
+        'coarse_native_association_work': None}}
     validate_development_native_continuity(lane, {'native_continuity': typed_read_model(evidence)},
         measurements, bounds=SimpleNamespace(max_pixel_queries=original+values,
             max_peak_temporary_bytes=peak+memory),

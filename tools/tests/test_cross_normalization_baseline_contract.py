@@ -266,6 +266,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                 "coarse_native_association_work": None,
                 "native_continuity_work": None,
                 "sequence_connection_work": None,
+                "sequence_polarity_work": None,
                 "source_width_chain_retained_bytes": 0,
                 "source_width_chain_value_visit_bound": 0,
                 "measurement_query_count": len(receipts) + 1,
