@@ -868,6 +868,8 @@ candidate projection 和 direct-role authority 各自通过；不能只因 lane 
 `PhotoFrameCrossRegistrationStage` 只保存原始登记事实，不求解 Cross 或授予输出资格。全图归属、粗测
 关联、连续性、局部精修与全图 Cross 随后沿用原 owner；需要逐照片输出时复用已经冻结的 registration，
 仅执行剩余 Cross assessment。最终 phase 被后续检查降级时，已发生的原始登记仍保留，不能恢复最终资格。
+初始 `fixed_template_mismatch` 与后续 Cross 支撑域无法组成时的 `cross_support_domain_unavailable`
+分开记录。后者保留先前实际发生的登记；前者不能因保留了诊断 fit 就被误认为已经执行早期登记。
 
 `PhotoFrameMeasurementView` 只分区原已完整登记的 TOP／BOTTOM query，不读取新像素或移动 search、
 归一化、峰、纹理核和来源。某照片接纳的原 lattice trace 上全部原峰都进入原 tracker／fitter／family

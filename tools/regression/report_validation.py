@@ -2803,10 +2803,14 @@ def _validate_independent_phase_attempt(
                 or typed_read_model(mandatory) != output["mandatory_source_footprint"]):
             raise ValueError("independent phase Review lost complete physical protection")
     from x5crop.detection.photo_geometry.template_acceptability_features import build_placement_acceptability_features
-    features = build_placement_acceptability_features(
-        placement, review.proposal.output_footprints,
-        review.proposal.direct_use_budget_assessments,
-    )
+    features = None
+    if review.proposal.state.value == "generated":
+        features = build_placement_acceptability_features(
+            placement, review.proposal.output_footprints,
+            review.proposal.direct_use_budget_assessments,
+        )
+    elif review.work.feature_evaluation_count != 0:
+        raise ValueError("unavailable independent phase Review invented feature work")
     if features != review.proposal.acceptability_features:
         raise ValueError("independent phase Review feature facts are not reproducible")
     return review

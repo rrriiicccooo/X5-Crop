@@ -12,7 +12,7 @@ from tools.regression.photo_frame_output_validation import (
 )
 from tools.regression.photo_frame_report_validation import (
     read_photo_frame_registration_stage, validate_photo_frame_membership_initial_state,
-    validate_photo_frame_report,
+    validate_photo_frame_report, _requires_early_registration,
 )
 from tools.regression.report_validation import _read_common_proof
 from tools.tests.template_test_support import unavailable_nominal_grid_prior
@@ -227,6 +227,14 @@ class PhotoFrameRegistrationOrderReplayContractTest(unittest.TestCase):
         validate_photo_frame_registration_replay(case.prepared, case.stage)
         _output_replay(case)
 
+    def test_an_original_phase_mismatch_does_not_invent_an_early_stage(self):
+        prepared = SimpleNamespace(**vars(self.case.prepared))
+        prepared.phase_competition = replace(prepared.phase_competition,
+            status=PhaseFitStatus.UNRESOLVED, winner_basis=None,
+            failure_kind=PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
+            ambiguity_reason="no residual-compatible direct observation matched the fixed template")
+        self.assertFalse(_requires_early_registration(prepared))
+
     def test_stage_and_checkpoint_strict_roots_restore_runtime_names(self):
         case = _case(warm=23)
         self.assertNotEqual(case.stage.frame_scopes[0].scope_id, self.case.stage.frame_scopes[0].scope_id)
@@ -322,8 +330,9 @@ class PhotoFrameRegistrationOrderReplayContractTest(unittest.TestCase):
                 _changed(case.stage, registrations=(borrowed, *case.stage.registrations[1:])))
         prepared = SimpleNamespace(**vars(case.prepared))
         prepared.phase_competition = replace(prepared.phase_competition, status=PhaseFitStatus.UNRESOLVED,
-            winner_basis=None, failure_kind=PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
+            winner_basis=None, failure_kind=PhaseFailureKind.CROSS_SUPPORT_DOMAIN_UNAVAILABLE,
             ambiguity_reason="registered Cross domains are unavailable")
+        self.assertTrue(_requires_early_registration(prepared))
         validate_photo_frame_registration_replay(prepared, case.stage)
 
 

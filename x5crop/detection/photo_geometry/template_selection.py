@@ -118,6 +118,9 @@ def select_lane_template_placement(
             PhaseFailureKind.FIXED_TEMPLATE_MISMATCH: (
                 GateGap.PHASE_TEMPLATE_MISMATCH
             ),
+            PhaseFailureKind.CROSS_SUPPORT_DOMAIN_UNAVAILABLE: (
+                GateGap.PHASE_TEMPLATE_MISMATCH
+            ),
             PhaseFailureKind.DISCRETE_PHASE_AMBIGUOUS: (
                 GateGap.PHASE_PLACEMENT_AMBIGUOUS
             ),

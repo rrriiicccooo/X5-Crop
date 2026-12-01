@@ -246,7 +246,7 @@ def prepare_template_cross_context(
         except ValueError as error:
             if phase.status == PhaseFitStatus.RESOLVED:
                 phase = replace(phase, status=PhaseFitStatus.UNRESOLVED,
-                    ambiguity_reason=str(error), failure_kind=PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
+                    ambiguity_reason=str(error), failure_kind=PhaseFailureKind.CROSS_SUPPORT_DOMAIN_UNAVAILABLE,
                     winner_basis=None)
     else:
         domains = tuple(resolved_cross_support_domains_px(fit) for fit in sequence_fits)

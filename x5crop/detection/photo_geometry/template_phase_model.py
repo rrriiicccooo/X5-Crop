@@ -411,6 +411,7 @@ class PhaseFailureKind(str, Enum):
     )
     SOURCE_FRAME_WIDTH_CONFLICT = "source_frame_width_conflict"
     FIXED_TEMPLATE_MISMATCH = "fixed_template_mismatch"
+    CROSS_SUPPORT_DOMAIN_UNAVAILABLE = "cross_support_domain_unavailable"
     DISCRETE_PHASE_AMBIGUOUS = "discrete_phase_ambiguous"
     ADJACENCY_RELATION_AMBIGUOUS = "adjacency_relation_ambiguous"
     ADJACENCY_CONTINUITY_UNRESOLVED = (

@@ -237,7 +237,7 @@ def _requires_early_registration(prepared):
     phase, base = prepared.phase_competition, prepared.base_cross_registration
     if base is None:
         return False
-    demoted = (phase.failure_kind == PhaseFailureKind.FIXED_TEMPLATE_MISMATCH
+    demoted = (phase.failure_kind == PhaseFailureKind.CROSS_SUPPORT_DOMAIN_UNAVAILABLE
                and phase.best is not None and phase.direct_role_binding_authority is not None)
     original_ids = (None if base.membership_receipt is None
                     else frozenset(base.membership_receipt.original_observation_ids))

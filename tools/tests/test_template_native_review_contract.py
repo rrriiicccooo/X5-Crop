@@ -511,6 +511,41 @@ class NativeReviewContractTests(TestCase):
             ("family:review",),
         )
 
+    def test_unavailable_output_retains_placement_without_inventing_feature_work(self):
+        from tools.regression.report_validation import _validate_independent_phase_review
+        from x5crop.detection.evidence.scan_canvas import MatchedHolder
+        from x5crop.report.read_models import typed_read_model
+        from x5crop.domain import WorkspaceExtent
+
+        lane = self._retained_lane()
+        with patch("x5crop.detection.photo_geometry.template_phase_review.fit_template_cross",
+                   return_value=self._cross_competition(lane)), patch(
+            "x5crop.detection.photo_geometry.template_phase_review.output_footprint_from_template_placement",
+            side_effect=ValueError("fixture output unavailable")):
+            review = self._build_single_review(lane)
+        self.assertIsNotNone(review.placement)
+        self.assertEqual(review.failure.kind.value, "output_unavailable")
+        self.assertIsNone(review.proposal.placement_id)
+        self.assertEqual(review.proposal.output_footprints, ())
+        self.assertEqual(review.proposal.direct_use_budget_assessments, ())
+        self.assertIsNone(review.proposal.acceptability_features)
+        self.assertEqual(review.work.feature_evaluation_count, 0)
+        canvas = lane.lane.scan_canvas
+        holder = MatchedHolder(canvas.selected_profile, lane.template_spec.count,
+            canvas.matches[0].aspect_error_ratio, canvas.axis_scales)
+        record = {
+            "independent_phase_review": typed_read_model(self._portfolio(lane, review)),
+            "source_scan_geometry": typed_read_model(lane.source_scan_geometry),
+            "template_id": lane.template_spec.template_id,
+            "lane_id": lane.lane.domain.lane_id,
+            "placement_proposal": {"placement_id": None},
+            "alternative_placement_proposals": [],
+            "selected_placement_id": None, "runner_up_placement_id": None,
+            "conditional_proposal_placement_id": None, "common_h_output": None,
+        }
+        self.assertEqual(_validate_independent_phase_review(record,
+            expected_source_extent=WorkspaceExtent(2320, 322), matched_holder=holder).reviews[0], review)
+
     def test_build_runs_one_cross_one_projection_and_keeps_review_only_ids(self):
         lane = self._retained_lane()
         competition = self._cross_competition(lane)
