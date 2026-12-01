@@ -406,10 +406,11 @@ def _resolve_sequence_pair(
         template.frame_width_px.minimum,
         template.frame_width_px.maximum,
     )
+    native_pair = (start.source == PositionSource.OBSERVED_TRANSITION
+                   and end.source == PositionSource.OBSERVED_TRANSITION)
     if (
-        not template.frame_width_px.minimum - _EPSILON
-        <= width_value
-        <= template.frame_width_px.maximum + _EPSILON
+        width_value <= 0.0
+        or not native_pair and not frame_width.contains(width_value, epsilon=_EPSILON)
         or _intersect(oriented, frame_width) is None
     ):
         raise ValueError("sequence frame edges contradict fixed template width")

@@ -138,6 +138,49 @@ class TemplatePlacementContractTest(unittest.TestCase):
         self.assertTrue(all(abs(frame.canonical_source_polygon[1][0] - frame.canonical_source_polygon[0][0]) > 0 for frame in placement.frames))
         self.assertEqual(placement.frames[0].start.position_observation_ids, (ObservationId("sequence:0"),))
 
+    def test_native_pair_keeps_its_representatives_when_the_full_width_is_compatible(self) -> None:
+        template = replace(_template(1), frame_width_px=FiniteInterval(99.0, 101.0))
+        sequence = _sequence(template)
+        start, end = sequence.role_bindings
+        start = replace(start, full_position_interval_px=FiniteInterval(99.5, 100.5))
+        end = replace(end, canonical_position_px=198.5,
+            fit_position_interval_px=FiniteInterval.exact(198.5),
+            full_position_interval_px=FiniteInterval(198.0, 201.0))
+        sequence = replace(sequence, role_bindings=(start, end))
+        placement = _compose(template, sequence, _cross(template),
+                             frame_spec=FramePhysicalSpec(10.0, 24.0, None))
+        frame = placement.frames[0]
+        self.assertEqual(frame.start.canonical_position_px, 100.0)
+        self.assertEqual(frame.end.canonical_position_px, 198.5)
+        self.assertEqual(frame.end.full_position_interval_px, end.full_position_interval_px)
+        self.assertEqual(frame.end.position_observation_ids, (end.observation_id,))
+        self.assertEqual(placement.source_scan_geometry.fixed_output_size.frame_width_px, 100.0)
+
+    def test_native_pair_with_a_disjoint_full_width_is_rejected(self) -> None:
+        template = replace(_template(1), frame_width_px=FiniteInterval(99.0, 101.0))
+        sequence = _sequence(template)
+        start, end = sequence.role_bindings
+        end = replace(end, canonical_position_px=197.5,
+            fit_position_interval_px=FiniteInterval.exact(197.5),
+            full_position_interval_px=FiniteInterval(197.0, 198.0))
+        sequence = replace(sequence, role_bindings=(start, end))
+        with self.assertRaisesRegex(ValueError, "contradict fixed template width"):
+            _compose(template, sequence, _cross(template))
+
+    def test_reversed_native_representatives_do_not_gain_forward_orientation(self) -> None:
+        template = _template(1)
+        sequence = _sequence(template)
+        start, end = sequence.role_bindings
+        start = replace(start, canonical_position_px=200.0,
+            fit_position_interval_px=FiniteInterval.exact(200.0),
+            full_position_interval_px=FiniteInterval(0.0, 200.0))
+        end = replace(end, canonical_position_px=100.0,
+            fit_position_interval_px=FiniteInterval.exact(100.0),
+            full_position_interval_px=FiniteInterval(100.0, 300.0))
+        sequence = replace(sequence, role_bindings=(start, end))
+        with self.assertRaisesRegex(ValueError, "contradict fixed template width"):
+            _compose(template, sequence, _cross(template))
+
     def test_missing_sequence_role_uses_fixed_width_inference(self) -> None:
         template = _template(1)
         placement = _compose(template, _sequence(template, missing=(1,)), _cross(template, direction=_direction()))

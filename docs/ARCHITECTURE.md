@@ -2089,6 +2089,9 @@ Enclosing pair 以 source 已闭合的 `fixed_height_px` 与 canonical H 检查�
 最终 placement；Grid coordinate 只保留为模型诊断。Placement 仍保持 source-axis，不沿拟合直线旋转
 frame；实际可达位置与两轴保护的消费合同见第 10 节。只有一侧直接可见时，固定 W 推导 opposite，
 并平移同一条直线证据；两侧都直接可见时各自保留独立 observation，不把远处 model residual 复制到本 Frame。
+双侧 native 代表位置须保持正向跨度，完整原生宽度域须与 compiled physical W 相交；不能把代表差值当作
+额外的精确 W 约束而丢弃仍可行的完整域。单侧或推导位置仍按原 canonical W 核验，固定尺寸和完整联合
+可行集合继续由原输出保护及预算检查负责，不移动直接位置或缩窄其完整测量区间。
 
 共同 phase／W／pitch／local delta 的物理可行系统使用 `model_full_role_intervals_px` 约束角色表达式，
 同时保留原获权 native full anchor、实测 signed gap 和同状态尺度关系。较窄的
