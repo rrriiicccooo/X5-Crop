@@ -120,7 +120,7 @@ def _live_broad_index_storage(frame, module_name: str, *,
     slots, seen, entries, receipt = 0, set(), [], None
 
     def count_container(container):
-        if not isinstance(container, (list, tuple, set)) or id(container) in seen:
+        if not isinstance(container, (list, tuple, set, frozenset)) or id(container) in seen:
             return 0
         seen.add(id(container))
         return len(container)
@@ -788,10 +788,31 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
         ))
         self.assertEqual(len(expected), 11)
         for ordered in (points, tuple(reversed(points))):
-            result = self._associate(ordered, traces, **bounds)
+            peak_live_slots = 0
+
+            def inspect_live(frame, event, argument):
+                nonlocal peak_live_slots
+                if (event in ("line", "return")
+                        and frame.f_globals.get("__name__") == associate_broad_material.__module__
+                        and frame.f_code.co_name in (
+                            "visit", "reference_peak", "propagate", "descend",
+                            "add_required", "members", "viability", "bit")):
+                    slots, _entries, _receipt = _broad_storage_snapshot(
+                        frame, event, argument, associate_broad_material.__module__)
+                    peak_live_slots = max(peak_live_slots, slots)
+                return inspect_live
+
+            previous_trace = sys.gettrace()
+            sys.settrace(inspect_live)
+            try:
+                result = self._associate(ordered, traces, **bounds)
+            finally:
+                sys.settrace(previous_trace)
             self.assertEqual(result.state, BroadAssociationState.COMPLETE)
             self.assertEqual(_path_sets(result), expected)
             self.assertLessEqual(result.work.charged_work, 5 * len(points) ** 2)
+            self.assertGreater(peak_live_slots, 0)
+            self.assertLessEqual(peak_live_slots, result.work.peak_point_reference_count)
             self.assertLessEqual(result.work.peak_point_reference_count,
                                  2 * len(points) * len(traces) + 2 * len(traces))
 
