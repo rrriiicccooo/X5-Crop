@@ -777,15 +777,34 @@ def calibrate_source_frame_width(
             SourceFrameWidthAuthorityFailureKind.PHYSICAL_WIDTH_CONFLICT,
             "retained direct lattice W contradicts its fitted physical state",
         )
-    if lattice_projection is not None and not physical.contains(
-        lattice_projection[0].center, epsilon=1.0e-9
+    if lattice_projection is not None and (
+        lattice_projection[0].maximum < physical.minimum
+        or lattice_projection[0].minimum > physical.maximum
     ):
         return source_geometry, _failed_source_width_authority(
             phase,
             EvidenceState.CONTRADICTED,
             SourceFrameWidthAuthorityFailureKind.PHYSICAL_WIDTH_CONFLICT,
-            "direct lattice W estimate leaves the physical source distribution",
+            "direct lattice W interval has no physical source state",
         )
+    if lattice_projection is not None:
+        assert phase.global_lattice_authority is not None
+        direct_constraint_count = sum(
+            constraint.kind == GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE
+            for constraint in phase.global_lattice_authority.constraints
+        )
+        # Three independent rows invert the original coordinate interval box;
+        # its center is not an extra exact measurement. Overdetermined systems
+        # also propagate fitted residuals, so retain their estimator guard.
+        if direct_constraint_count > 3 and not physical.contains(
+            lattice_projection[0].center, epsilon=1.0e-9
+        ):
+            return source_geometry, _failed_source_width_authority(
+                phase,
+                EvidenceState.CONTRADICTED,
+                SourceFrameWidthAuthorityFailureKind.PHYSICAL_WIDTH_CONFLICT,
+                "direct lattice W estimate leaves the physical source distribution",
+            )
     connected_evidence = None
     native_chain_ordinals = ()
     if (complete_frame_projection is None and lattice_projection is None and not incomplete_pair_present

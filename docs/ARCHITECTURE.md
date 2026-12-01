@@ -1180,8 +1180,11 @@ source pitch、base relation、direct separator refit、双候选 local completi
   恰好三条约束时，W 是该满秩系统的精确区间投影；过定系统则只使用全部 direct coordinate 做一次
   direct-only 最小二乘，并让每条 coordinate interval 与其实际 fit residual 通过同一个线性 estimator
   传播到 W。真实 source 允许小幅 Frame-width 变化，因此过定系统不要求零 residual；但 calibrated prior
-  不参与求出 direct W，任何 retained line 也不能被静默丢弃。直接估计离开 source physical W 分布时产生
-  `physical_width_conflict`，不能回退到完整 Frame basis。
+  不参与求出 direct W，任何 retained line 也不能被静默丢弃。恰好三条独立约束的完整区间投影与
+  source physical W 分布不相交时产生 `physical_width_conflict`；其区间中点在分布外不构成整组反证。
+  测量保留原完整区间，轴状态按既有 owner 取完整交集；仍须通过下游相关状态、原生边、拓扑和预算
+  检查。过定系统另传播了拟合 residual，继续保留原 direct estimator 位于 source physical W 分布内的
+  条件，不能用 residual 扩张代替该条件。冲突不能回退到完整 Frame basis。
   当同一 retained placement hypothesis 同时拥有这两组合法 W 约束时，canonical owner 必须取二者交集并发布
   `reconciled_direct_constraints`；observation identity 与 constraint ID 都完整保留，但不把同一 direct system
   再登记为新的 Frame-width rank。交集为空产生 `physical_width_conflict`，不得选择有利的一组。

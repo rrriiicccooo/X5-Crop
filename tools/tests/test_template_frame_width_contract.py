@@ -701,6 +701,54 @@ class TemplateFrameWidthContractTest(unittest.TestCase):
         self.assertGreater(authority.width_px.minimum, 96.0)
         self.assertLess(authority.width_px.maximum, 104.0)
 
+    def test_direct_lattice_width_retains_physical_intersection_when_center_is_outside(self) -> None:
+        for measured_width, radius, expected_state in (
+            (88.0, 24.0, EvidenceState.SUPPORTED),
+            (112.0, 24.0, EvidenceState.SUPPORTED),
+            (88.0, 1.0, EvidenceState.CONTRADICTED),
+            (112.0, 1.0, EvidenceState.CONTRADICTED),
+        ):
+            with self.subTest(measured_width=measured_width, radius=radius):
+                template = replace(phase_template(3),
+                    frame_width_px=FiniteInterval(80.0, 118.0),
+                    nominal_gap_px=FiniteInterval(0.0, 46.0))
+                observations = (
+                    replace(phase_edge("full-width:start:1", 40.0),
+                            qualified_anchor_roles=(BoundaryRole.START,)),
+                    replace(phase_edge("full-width:start:2", 160.0),
+                            qualified_anchor_roles=(BoundaryRole.START,)),
+                    replace(phase_edge("full-width:end:3", 280.0 + measured_width),
+                            qualified_anchor_roles=(BoundaryRole.END,), polarity=-1,
+                            full_position_interval_px=FiniteInterval(
+                                280.0 + measured_width - radius,
+                                280.0 + measured_width + radius)),
+                )
+                phase = self._with_selected_width_prerequisites(
+                    fit_template_phase(observations, template,
+                                       phase_authority_px=FiniteInterval(39.0, 41.0)),
+                    observations)
+                source = shared_source_geometry(FramePhysicalSpec(10.0, 24.0, None),
+                    width_scale_px_per_mm=PositiveInterval.exact(10.0),
+                    height_scale_px_per_mm=PositiveInterval.exact(10.0))
+                physical = source.width_state.extent_projection_px()
+                self.assertFalse(physical.contains(measured_width))
+                original_fit = phase.best
+                calibrated, authority = calibrate_source_frame_width(source, phase, observations)
+                self.assertEqual(authority.state, expected_state)
+                self.assertEqual(phase.best, original_fit)
+                if expected_state == EvidenceState.CONTRADICTED:
+                    self.assertEqual(calibrated, source)
+                    self.assertEqual(authority.failure_kind,
+                                     SourceFrameWidthAuthorityFailureKind.PHYSICAL_WIDTH_CONFLICT)
+                    self.assertEqual(authority.reason,
+                                     "direct lattice W interval has no physical source state")
+                    continue
+                self.assertEqual(authority.basis, SourceFrameWidthAuthorityBasis.DIRECT_LATTICE_CLOSURE)
+                self.assertEqual(len(authority.supporting_constraint_ids), 3)
+                self.assertEqual(set(authority.observation_ids),
+                                 {observation.observation_id for observation in observations})
+                self.assertEqual(calibrated.width_state.extent_projection_px(), physical)
+
     def test_incompatible_retained_direct_constraint_is_width_conflict(
         self,
     ) -> None:
