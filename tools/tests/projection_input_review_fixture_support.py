@@ -170,7 +170,6 @@ def review_authority(
 def review_projection(
     fit: SequenceFit,
     *,
-    projected: bool,
     unavailable_role_indices: tuple[int, ...] = (),
     failed: bool = False,
     partial_role_indices: tuple[int, ...] = (),
@@ -208,11 +207,6 @@ def review_projection(
         )
 
     if unavailable_role_indices:
-        output_bindings = tuple(
-            None if index in unavailable_role_indices else binding
-            for index, binding in enumerate(fit.role_bindings)
-        )
-        output = replace(fit, role_bindings=output_bindings, residual_sum_px=fit.residual_sum_px + 1.0)
         projected_out = tuple(
             PhaseCandidateProjectedBinding(index, fit.role_bindings[index].observation_id)
             for index in unavailable_role_indices
@@ -226,7 +220,6 @@ def review_projection(
             reason=None,
         )
 
-    output = replace(fit, residual_sum_px=fit.residual_sum_px + 1.0)
     return PhaseCandidateAuthorityProjection(
         input_direct_role_authority=authority,
         outcome=PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
@@ -259,7 +252,6 @@ def review_member(
     if projected:
         projection = review_projection(
             fit,
-            projected=True,
             unavailable_role_indices=unavailable_role_indices,
             failed=failed_projection,
             partial_role_indices=partial_role_indices,

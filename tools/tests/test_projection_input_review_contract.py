@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from tools.tests.projection_input_review_fixture_support import (
     review_fit,
@@ -11,21 +11,85 @@ from tools.tests.projection_input_review_fixture_support import (
     review_source_domain,
     review_template,
 )
+from tools.tests import test_template_native_review_contract as native_review_contract_support
 from tools.tests.template_runtime_test_support import prepared_template_lane
+from tools.tests.template_test_support import placement_binding
 from x5crop.detection.photo_geometry import template_projection_input_review as projection_review
+from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.template_native_retention import _temporary_byte_bound
 from x5crop.detection.photo_geometry.template_native_retention import select_native_phase_retention
 from x5crop.detection.photo_geometry.template_phase_candidate_model import _BoundFit
-from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
-from x5crop.detection.photo_geometry.template_phase_model import PhaseFitStatus
+from x5crop.detection.photo_geometry.template_phase_model import (
+    PhaseFailureKind,
+    PhaseFitStatus,
+)
 from x5crop.detection.photo_geometry.template_phase_review import (
     IndependentPhaseReviewKind,
+    IndependentPhaseReviewFailureKind,
     build_independent_phase_review,
+    projection_input_review_capacity,
 )
+from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.domain import EvidenceState
 
 
 class ProjectionInputReviewContractTests(unittest.TestCase):
+    @staticmethod
+    def _lane_for_scope(
+        scope,
+        *,
+        status: PhaseFitStatus = PhaseFitStatus.UNRESOLVED,
+        failure_kind: PhaseFailureKind = PhaseFailureKind.DIRECT_PHASE_ANCHOR_UNAVAILABLE,
+    ):
+        """Attach one real producer scope to the existing typed lane fixture."""
+
+        lane = prepared_template_lane()
+        template = lane.template_spec
+        scope_receipt = scope.receipt
+        receipt = replace(
+            lane.phase_competition.receipt,
+            observation_count=scope_receipt.observation_count,
+            role_count=scope_receipt.role_count,
+            phase_lookup_count=scope_receipt.phase_lookup_count,
+            role_binding_count=scope_receipt.role_binding_count,
+            phase_hypothesis_count=scope_receipt.phase_hypothesis_count,
+            phase_offset_lookup_count=scope_receipt.phase_offset_lookup_count,
+            direct_observation_count=scope_receipt.direct_observation_count,
+            candidate_direct_role_authority_evaluation_count=(
+                scope_receipt.candidate_direct_role_authority_evaluation_count
+            ),
+            candidate_direct_role_authority_role_check_count=(
+                scope_receipt.candidate_direct_role_authority_role_check_count
+            ),
+            candidate_direct_role_projection_evaluation_count=(
+                scope_receipt.candidate_direct_role_projection_evaluation_count
+            ),
+            phase_producer_scope_count=1,
+            phase_producer_record_count=len(scope.members),
+        )
+        registered = tuple(
+            dict.fromkeys(
+                identity
+                for member in scope.members
+                for identity in member.input_fit.bound_observation_ids
+            )
+        )
+        phase = replace(
+            lane.phase_competition,
+            receipt=receipt,
+            competition_scopes=(scope,),
+            competition_scope_evaluations=(scope.scope_id,),
+            registered_direct_observation_ids=registered,
+            status=status,
+            best=None,
+            failure_kind=failure_kind,
+            ambiguity_reason="synthetic scope boundary",
+            winner_basis=None,
+        )
+        if template != scope.template:
+            raise AssertionError("scope helper changed the lane template identity")
+        return replace(lane, phase_competition=phase)
+
     def test_success_and_failed_projection_keep_original_fit_and_unavailable_facts(self):
         template = review_template()
         success_fit = review_fit(template, native_prefix="success")
@@ -80,6 +144,7 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
     def test_member_admission_rejects_holder_source_residual_and_non_intrinsic_inputs(self):
         template = review_template()
         valid = review_member(review_fit(template, native_prefix="valid"), 0)
+        unchanged_fit = review_fit(template, native_prefix="unchanged")
         rejected = (
             review_member(
                 review_fit(template, native_prefix="holder"),
@@ -92,13 +157,23 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
                 source_domain_admitted=False,
             ),
             review_member(
-                review_fit(template, native_prefix="residual"),
+                review_fit(template, native_prefix="source-none"),
                 3,
+                source_domain_admitted=None,
+            ),
+            review_member(
+                unchanged_fit,
+                4,
+                output_fit=unchanged_fit,
+            ),
+            review_member(
+                review_fit(template, native_prefix="residual"),
+                5,
                 input_residual_compatible=False,
             ),
             review_member(
                 review_fit(template, native_prefix="partial"),
-                4,
+                6,
                 partial_role_indices=tuple(range(len(template.roles))),
             ),
             review_member(
@@ -107,12 +182,12 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
                     native_prefix="local",
                     local_role_indices=(0,),
                 ),
-                5,
-                partial_role_indices=tuple(range(1, len(template.roles))),
+                7,
+                partial_role_indices=tuple(range(len(template.roles))),
             ),
             review_member(
                 review_fit(template, native_prefix="contradicted"),
-                6,
+                8,
                 failed_projection=True,
                 contradicted_role_indices=tuple(range(len(template.roles))),
             ),
@@ -185,6 +260,81 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
         self.assertEqual(retained.diagnostics, ())
         self.assertEqual(retained.planned_record_count, 0)
         self.assertEqual(retained.record_scan_count, 0)
+
+    def test_builder_rejects_bound_history_and_does_not_call_selector_for_zero_projection_count(self):
+        template = prepared_template_lane().template_spec
+        projected_fit = review_fit(template, native_prefix="bound-history")
+        projected_member = review_member(projected_fit, 0)
+        projected_scope = review_scope(
+            template,
+            (projected_member,),
+            source_domain=review_source_domain(),
+        )
+        bounded_lane = self._lane_for_scope(
+            projected_scope,
+            status=PhaseFitStatus.BOUND_EXCEEDED,
+            failure_kind=PhaseFailureKind.OBSERVATION_BOUND_EXCEEDED,
+        )
+        phase_before = bounded_lane.phase_competition
+        with patch(
+            "x5crop.detection.photo_geometry.template_phase_review.select_projection_input_phase_retention",
+            wraps=projection_review.select_projection_input_phase_retention,
+        ) as selector:
+            self.assertIsNone(build_independent_phase_review(bounded_lane))
+        selector.assert_not_called()
+        self.assertIs(bounded_lane.phase_competition, phase_before)
+        self.assertIsNotNone(projected_scope.members[0].projected_fit)
+        self.assertIs(projected_scope.members[0].projection, projected_member.projection)
+
+        unprojected_fit = review_fit(template, native_prefix="zero-count-history")
+        unprojected_member = review_member(unprojected_fit, 0, projected=False)
+        unprojected_scope = review_scope(
+            template,
+            (unprojected_member,),
+            source_domain=review_source_domain(),
+            projection_evaluated=False,
+        )
+        zero_count_lane = self._lane_for_scope(unprojected_scope)
+        phase_before = zero_count_lane.phase_competition
+        with patch(
+            "x5crop.detection.photo_geometry.template_phase_review.select_projection_input_phase_retention",
+            side_effect=AssertionError("projection-count zero must not call selector"),
+        ):
+            self.assertIsNone(build_independent_phase_review(zero_count_lane))
+        self.assertIs(zero_count_lane.phase_competition, phase_before)
+        self.assertIsNone(unprojected_scope.members[0].projection)
+
+    def test_builder_keeps_metadata_only_portfolio_and_scope_work_without_reviews(self):
+        lane_template = prepared_template_lane().template_spec
+        partial_member = review_member(
+            review_fit(lane_template, native_prefix="metadata-only"),
+            0,
+            partial_role_indices=tuple(range(len(lane_template.roles))),
+        )
+        scope = review_scope(
+            lane_template,
+            (partial_member,),
+            source_domain=review_source_domain(),
+        )
+        lane = self._lane_for_scope(scope)
+        phase_before = lane.phase_competition
+
+        portfolio = build_independent_phase_review(lane)
+
+        self.assertIsNotNone(portfolio)
+        assert portfolio is not None
+        self.assertEqual(portfolio.reviews, ())
+        self.assertIsNotNone(portfolio.projection_input_retention)
+        assert portfolio.projection_input_retention is not None
+        retention = portfolio.projection_input_retention
+        self.assertEqual(retention.planned_record_count, 1)
+        self.assertEqual(retention.record_scan_count, 1)
+        self.assertEqual(retention.fact_check_count, len(lane_template.roles))
+        self.assertGreater(retention.peak_temporary_bytes, 0)
+        self.assertGreater(portfolio.peak_temporary_bytes, 0)
+        self.assertIs(lane.phase_competition, phase_before)
+        self.assertIs(lane.phase_competition.competition_scopes[0], scope)
+        self.assertIs(scope.members[0], partial_member)
 
     def test_exact_duplicate_compresses_but_native_and_full_domain_variants_remain_distinct(self):
         template = review_template()
@@ -303,6 +453,40 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
         self.assertIs(retained.diagnostics[0].fit, strong)
         self.assertEqual(retained.maximum_diagnostics, 1)
 
+    def test_capacity_one_charges_replaced_weak_and_middle_records(self):
+        template = review_template()
+        weak = review_fit(template, native_prefix="weak-first", residual_sum_px=3.0)
+        middle = review_fit(template, native_prefix="middle-second", residual_sum_px=2.0)
+        strong = review_fit(template, native_prefix="strong-third", residual_sum_px=1.0)
+        scope = review_scope(
+            template,
+            (
+                review_member(weak, 0),
+                review_member(middle, 1),
+                review_member(strong, 2),
+            ),
+            source_domain=review_source_domain(),
+        )
+
+        retained = projection_review.select_projection_input_phase_retention(
+            (scope,),
+            template=template,
+            maximum_diagnostics=1,
+        )
+
+        assert retained is not None
+        self.assertEqual(tuple(item.fit for item in retained.diagnostics), (strong,))
+        self.assertEqual(retained.rank_evaluation_count, 3)
+        self.assertEqual(retained.rank_role_check_count, 3 * len(template.roles))
+        self.assertEqual(retained.diagnostic_construction_count, 3)
+        self.assertEqual(retained.fact_check_count, 3 * len(template.roles))
+        self.assertEqual(
+            retained.validation_fact_check_count,
+            3 * len(template.roles),
+        )
+        self.assertGreaterEqual(retained.selection_comparison_count, 2)
+        self.assertGreater(retained.fit_comparison_count, 0)
+
     def test_materialized_rank_prefix_is_not_backfilled_by_weaker_fit(self):
         template = review_template()
         high = review_fit(template, native_prefix="high", residual_sum_px=1.0)
@@ -365,14 +549,26 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
         self.assertGreater(retained.retained_bytes, 0)
 
     def test_temporary_bound_is_below_existing_native_classifier_scratch(self):
-        for role_count in (2, 4, 6, 8, 10, 12):
+        for role_count in range(2, 25, 2):
             with self.subTest(role_count=role_count):
                 self.assertLessEqual(
                     projection_review.projection_input_selection_temporary_bound(
-                        role_count, 2, 2,
+                        role_count, 30, 2,
                     ),
                     _temporary_byte_bound(role_count, role_count),
                 )
+
+    def test_shared_review_capacity_has_full_and_one_spare_boundaries(self):
+        for completed_count, expected in ((0, 2), (28, 2), (29, 1), (30, 0)):
+            with self.subTest(completed_count=completed_count):
+                self.assertEqual(
+                    projection_input_review_capacity(completed_count),
+                    expected,
+                )
+        for completed_count in (-1, 31):
+            with self.subTest(completed_count=completed_count):
+                with self.assertRaises(ValueError):
+                    projection_input_review_capacity(completed_count)
 
     def test_phase_review_builder_appends_projection_input_after_existing_review_classes(self):
         lane = prepared_template_lane()
@@ -469,7 +665,11 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
         )
         lane = replace(lane, phase_competition=phase)
 
-        portfolio = build_independent_phase_review(lane)
+        with patch(
+            "x5crop.detection.photo_geometry.template_phase_review.projection_input_review_capacity",
+            wraps=projection_input_review_capacity,
+        ) as capacity:
+            portfolio = build_independent_phase_review(lane)
 
         self.assertIsNotNone(portfolio)
         assert portfolio is not None
@@ -481,6 +681,84 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
         self.assertIs(portfolio.reviews[1].phase_diagnostic.member, raw_member)
         assert portfolio.projection_input_retention is not None
         self.assertEqual(portfolio.projection_input_retention.represented_fit_count, 1)
+        self.assertEqual(capacity.call_args_list, [call(1), call(1)])
+        self.assertEqual(
+            portfolio.projection_input_retention.maximum_diagnostics,
+            projection_input_review_capacity(1),
+        )
+
+    def test_raw_compose_failure_stays_review_only_without_intrinsic_refit(self):
+        lane = prepared_template_lane()
+        fit = review_fit(lane.template_spec, native_prefix="raw-compose-failure")
+        member = review_member(fit, 0)
+        scope = review_scope(
+            lane.template_spec,
+            (member,),
+            source_domain=review_source_domain(lane_id=lane.lane.domain.lane_id),
+        )
+        lane = self._lane_for_scope(scope)
+        source = SourceScanGeometry.create(
+            lane.source_scan_geometry.frame_spec,
+            scale_authority=lane.lane.scan_canvas.axis_scales,
+        )
+        height = source.height_state.extent_projection_px()
+        lane = replace(
+            lane,
+            source_scan_geometry=source,
+            cross_input=replace(
+                lane.cross_input,
+                fixed_height_px=height,
+                canonical_fixed_height_px=height.center,
+            ),
+        )
+        object.__setattr__(
+            lane,
+            "cross_input",
+            replace(
+                lane.cross_input,
+                top_bindings=(placement_binding(BoundaryRole.TOP, "top", 10.0),),
+                bottom_bindings=(
+                    placement_binding(BoundaryRole.BOTTOM, "bottom", 250.0),
+                ),
+                fitted_observation_count=2,
+            ),
+        )
+        cross_competition = (
+            native_review_contract_support.NativeReviewContractTests()._cross_competition(lane)
+        )
+
+        with (
+            patch(
+                "x5crop.detection.photo_geometry.template_phase_review.fit_template_cross",
+                return_value=cross_competition,
+            ),
+            patch(
+                "x5crop.detection.photo_geometry.template_phase_review.compose_format_placement",
+                side_effect=ValueError("synthetic raw Compose failure"),
+            ),
+            patch(
+                "x5crop.detection.photo_geometry.template_phase_review.build_intrinsic_phase_refit",
+                side_effect=AssertionError(
+                    "raw projection-input failure must not trigger intrinsic refit"
+                ),
+            ) as refit,
+        ):
+            portfolio = build_independent_phase_review(lane)
+
+        self.assertIsNotNone(portfolio)
+        assert portfolio is not None
+        self.assertEqual(portfolio.intrinsic_refits, ())
+        self.assertEqual(len(portfolio.reviews), 1)
+        review = portfolio.reviews[0]
+        self.assertEqual(review.kind, IndependentPhaseReviewKind.PROJECTION_INPUT)
+        self.assertIsNotNone(review.failure)
+        assert review.failure is not None
+        self.assertEqual(
+            review.failure.kind,
+            IndependentPhaseReviewFailureKind.COMPOSE_UNAVAILABLE,
+        )
+        self.assertEqual(review.work.compose_call_count, 1)
+        refit.assert_not_called()
 
 
 if __name__ == "__main__":
