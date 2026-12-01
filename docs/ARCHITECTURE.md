@@ -147,8 +147,9 @@ Direct H 存在时优先承担 cross；ratio authority 的 unavailable 或 physi
 Separator 不复用 aperture compatibility。`G_format` 是理论搜索中心；实际 separator gap 由 material
 两侧直接 START/END 与 local advance 拥有。黄金 gap 的局部与跨 source 变化远大于 aperture 轴尺寸，
 用名义 gap 周围的对称混合 guard 会同时过窄又接近零下界；后续如需扩大召回，应单独校准非对称的
-候选无关搜索 coverage，不改变已观察 gap。已声明扫描区域的比例与照片 aperture 的变化分别拥有权限；
-同一批黄金不能反过来把 profile 匹配容差变成物理尺寸误差。`1.1H` enclosing
+候选无关搜索 coverage，不改变已观察 gap。用户已登记扫描区域尺寸；±3.5% 是 profile 匹配的软件
+默认容差，未登记为独立实测的尺寸误差。各轴 source 比例按本轴声明尺寸换算，与照片 aperture 的变化
+分别拥有权限；同一批黄金不能反过来把匹配容差变成物理尺寸误差。`1.1H` enclosing
 support、lattice residual 与固定 `1.1W × 1.1H` 输出框分别拥有物理搜索范围、统计残差和产品留边，
 不能合并成 aperture tolerance。
 
