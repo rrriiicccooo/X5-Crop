@@ -42,14 +42,13 @@ from x5crop.detection.photo_geometry.template_holder_fill import HolderFillAsses
 from x5crop.detection.photo_geometry.template_model import TemplateSearchReceipt, TemplateSpec
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_phase_review import (
-    MAX_INDEPENDENT_PHASE_REVIEWS,
     IndependentPhaseReview, IndependentPhaseReviewPortfolio,
+    projection_input_review_capacity,
 )
 from x5crop.detection.photo_geometry.template_intrinsic_review_refit import (
     build_intrinsic_phase_refit,
 )
 from x5crop.detection.photo_geometry.template_projection_input_review import (
-    MAX_PROJECTION_INPUT_PHASE_REVIEWS,
     ProjectionInputPhaseReviewDiagnostic,
     ProjectionInputPhaseRetention,
     select_projection_input_phase_retention,
@@ -2954,11 +2953,8 @@ def _validate_projection_input_retention(
             if item.diagnostic is not None
         )
 
-    if len(completed_diagnostics) > MAX_INDEPENDENT_PHASE_REVIEWS:
-        raise ValueError("projection-input selector exceeded the complete Review capacity")
-    maximum_diagnostics = min(
-        MAX_PROJECTION_INPUT_PHASE_REVIEWS,
-        MAX_INDEPENDENT_PHASE_REVIEWS - len(completed_diagnostics),
+    maximum_diagnostics = projection_input_review_capacity(
+        len(completed_diagnostics)
     )
     represented_fits = tuple(item.fit for item in completed_diagnostics)
 
