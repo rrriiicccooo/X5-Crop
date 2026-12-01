@@ -59,6 +59,8 @@ Common-height checks across individual photos retain each boundary's complete na
 Physical conflicts, missing evidence, or insufficient output margins still require manual review.
 Crop proposals distinguish outer ends from internal photo boundaries. Support qualified only for an outer end does not
 mask an independently measured boundary at an internal position.
+Whole-strip spacing is calibrated from independently measured separators. Boundary pairs assigned within one
+interpretation constrain that interpretation's spacing.
 Position anchors, common width, and pitch vary together while retaining the complete measurement ranges of direct
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not
 exclude another interpretation. When position or contact relations remain ambiguous, each interpretation keeps its own

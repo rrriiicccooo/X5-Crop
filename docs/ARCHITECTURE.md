@@ -620,6 +620,8 @@ prefix/suffix 支撑数筛去不可能属于合格路径的 raw。该筛选只�
 顺序。该顺序只减少临时 polygon 工作，不省略半平面或改变 epsilon，最终资格仍由完整共同域拥有。
 裁剪确已失败后，有竞争分量的向外保守冲突证书先检查失败 raw 与路径两端，再检查其余原点对；
 索引映射不新增集合或缓存。未得到小证书时仍返回原完整池，无竞争分量保持原顺序。
+同一 trace 的多份候选按原顺序递归，最宽物理区间留到可复用尾分支，等宽保持原末选优先。
+全部候选的区间宽度访问逐项计费，索引映射不新建列表；尾分支仍包含原零峰情况，完整路径资格保持。
 
 每份 query 的 P 是全部实际 broad 峰数，T 是完整 registered trace 数，不按局部边界裁小预算输入。
 点对检查、半平面顶点距离计算及 raw 成员检查合计最多 `5P²`，每次操作前预留额度；三区域 quota 检查
@@ -1111,11 +1113,13 @@ source pitch、base relation、direct separator refit、双候选 local completi
 | rank = 3，最小二乘位于全部硬区间内 | `direct_least_squares` | 继续按既有物理支持比较 placement |
 | rank = 3，无约束解越界但联合可行集非空 | `bounded_direct_least_squares` | 继续保留所有合法 runner |
 | 受约束后两个离散 fit 均合法且不能等价合并 | 两者各保留自己的参数与证据 | `discrete_phase_ambiguous`，不得强选 |
-- Source pitch 必须由至少两个不同直接 separator 位置或独立同角色 advance 支持。一个 separator
-  只能证明自己所在 adjacency。
+- Source pitch 必须由至少两个不同直接 separator 位置建立候选无关的材料 lattice。一个 separator
+  只能证明自己所在 adjacency。同角色 advance 的照片序号来自当前候选，只能在该 placement 内
+  收紧相关 pitch；raw `RESOLVED`、相容区间形成多数交集或较高 coverage 都不能将它升级为
+  整条 lane 的硬模板。没有独立材料 lattice 时保留原编译模板，不用某一候选的序号排除其它解释。
 - Source pitch 的物理区间由原边 `effective_full_position_interval_px` 传播：材料 band 中心使用两侧
-  完整区间，同角色 advance 使用两端完整区间；最终 placement 的同角色 pitch 收紧同样使用完整
-  anchor 区间。统计 fit 区间和 native canonical coordinate 继续用于匹配与代表，不能替代完整物理范围
+  完整区间；placement 的同角色 advance 使用两端完整 anchor 区间及自身完整 adjacency prefix。
+  统计 fit 区间和 native canonical coordinate 继续用于匹配与代表，不能替代完整物理范围
   成为 Grid 或联合可行集合的硬边界。两点 phase 闭合、ordinal、原生联合约束、反证与预算检查保持独立。
 - 两个 separator 可以提出 pitch，但不能用同一对事实自证照片 ordinal 或 absolute phase。短片条先在
   该 pitch 编译的模板内执行既有两点 phase hypothesis 检查；只有该区间内的完整合法 fit 还绑定了

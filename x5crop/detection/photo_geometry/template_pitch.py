@@ -1,4 +1,4 @@
-"""Bounded source-pitch calibration from already bound template roles."""
+"""Independent material pitch and placement-scoped role-advance refinement."""
 
 from __future__ import annotations
 
@@ -462,31 +462,6 @@ def _separator_lattice_pitch_interval(
     )
 
 
-def _unique_supported_interval(
-    values: Sequence[FiniteInterval],
-) -> FiniteInterval | None:
-    """Return the sole interval group supported at two physical adjacencies."""
-
-    groups = {
-        tuple(
-            index
-            for index, interval in enumerate(values)
-            if interval.contains(point, epsilon=1.0e-9)
-        )
-        for interval in values
-        for point in (interval.minimum, interval.maximum)
-    }
-    maximum_support = max(map(len, groups), default=0)
-    winners = tuple(group for group in groups if len(group) == maximum_support)
-    if maximum_support < 2 or len(winners) != 1:
-        return None
-    winner = winners[0]
-    return FiniteInterval(
-        max(values[index].minimum for index in winner),
-        min(values[index].maximum for index in winner),
-    )
-
-
 def refine_placement_pitch_interval(
     bound_roles: Sequence[tuple[BoundaryRole, int, FiniteInterval]],
     *,
@@ -547,16 +522,14 @@ def calibrate_template_source_pitch(
     separator_bands: Sequence[SeparatorBandObservation] = (),
     *,
     holder_span_px: FiniteInterval | None = None,
-    refine_from_bound_roles: bool = False,
     max_lattice_hypotheses: int = 16384,
 ) -> TemplatePitchCalibration:
-    """Replace the format pitch prior only after two direct normal advances.
+    """Calibrate the search template from an independent separator lattice.
 
-    Format gap remains the bounded search seed used by the provisional fit.
-    Once two distinct adjacent slot relations support one source pitch, their
-    common interval becomes the lane's measured pitch authority.  Each
-    adjacency counts once even when both START and END observations exist.
-    Discrete or conflicting groups leave the compiled template unchanged.
+    A provisional fit's role ordinals are hypotheses, even when its raw
+    matching is resolved. Same-role advances belong to that placement and
+    cannot become a hard source-pitch interval for every other interpretation.
+    Their full intervals remain consumed by refine_placement_pitch_interval.
     """
 
     if (
@@ -590,58 +563,7 @@ def calibrate_template_source_pitch(
     band_pitch = (
         None if separator_lattice is None else separator_lattice.pitch_px
     )
-    fit = phase.best
-    if phase.status != PhaseFitStatus.RESOLVED or fit is None:
-        role_pitch = None
-    else:
-        adjacency_intervals: list[FiniteInterval] = []
-        for ordinal in range(template.count - 1):
-            relations: list[FiniteInterval] = []
-            for role_offset in (0, 1):
-                left_id = fit.binding_observation_ids[2 * ordinal + role_offset]
-                right_id = fit.binding_observation_ids[
-                    2 * (ordinal + 1) + role_offset
-                ]
-                if left_id is None or right_id is None:
-                    continue
-                left = by_id.get(left_id)
-                right = by_id.get(right_id)
-                if left is None or right is None:
-                    raise ValueError("bound pitch observation is not registered")
-                measured = _advance_interval(
-                    left.effective_full_position_interval_px,
-                    right.effective_full_position_interval_px,
-                    template.direction,
-                )
-                if measured.minimum <= 0.0:
-                    continue
-                relations.append(measured)
-            if not relations:
-                continue
-            relation = relations[0]
-            for other in relations[1:]:
-                common = _intersect(relation, other)
-                if common is None:
-                    relation = None
-                    break
-                relation = common
-            if relation is not None:
-                adjacency_intervals.append(relation)
-        role_pitch = _unique_supported_interval(adjacency_intervals)
-    # A direct material lattice owns source pitch.  Role-based advances are a
-    # secondary path only when no unique band lattice exists; a provisional
-    # role assignment must not veto the material relation it was meant to
-    # locate.
-    if (
-        refine_from_bound_roles
-        and phase.status == PhaseFitStatus.RESOLVED
-        and fit is not None
-    ):
-        measured_pitch = FiniteInterval(
-            fit.pitch_fit.pitch_interval_px.minimum,
-            fit.pitch_fit.pitch_interval_px.maximum,
-        )
-    elif band_pitch is not None:
+    if band_pitch is not None:
         if (
             template.count <= 3
             or separator_lattice is not None
@@ -657,11 +579,7 @@ def calibrate_template_source_pitch(
                 max(template.pitch_px.maximum, band_pitch.maximum),
             )
     else:
-        measured_pitch = (
-            None
-            if lattice_hypothesis_count > 0
-            else role_pitch
-        )
+        measured_pitch = None
     if measured_pitch is None:
         return TemplatePitchCalibration(
             template=template,

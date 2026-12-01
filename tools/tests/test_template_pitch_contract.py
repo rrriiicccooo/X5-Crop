@@ -29,6 +29,7 @@ from x5crop.detection.photo_geometry.template_pitch import (
     calibrate_template_source_pitch,
     close_separator_phase_hypothesis,
     resolve_separator_pitch_hypothesis,
+    refine_placement_pitch_interval,
     TemplatePitchCalibration,
 )
 from x5crop.detection.photo_geometry.template_phase_model import (
@@ -181,36 +182,37 @@ class TemplatePitchContractTest(unittest.TestCase):
                 self.assertEqual(phase.receipt.fit_pass_count,
                     sum(item.receipt.fit_pass_count for item in fits))
 
-    def test_two_adjacent_same_role_advances_authorize_source_pitch(self) -> None:
+    def test_raw_resolved_role_ordinals_cannot_authorize_source_pitch(self) -> None:
+        compiled = template()
         observations = (edge("start:1", 40.0), edge("start:2", 160.0), edge("start:3", 280.0))
-        phase = fit_template_phase(observations, template())
+        phase = fit_template_phase(observations, compiled)
+        self.assertEqual(phase.status, PhaseFitStatus.RESOLVED)
+        self.assertIsNone(phase.best_phase_candidate_authority_projection)
         calibrated = calibrate_template_source_pitch(
-            template(),
+            compiled,
             phase,
             observations,
         )
-        self.assertEqual(calibrated.template.pitch_px.minimum, 118.0)
-        self.assertEqual(calibrated.template.pitch_px.maximum, 122.0)
-        self.assertEqual(
-            calibrated.template.phase_lattice_authority.period_px,
-            calibrated.template.pitch_px,
-        )
-        self.assertEqual(
-            calibrated.template.gap_prior_px,
-            FiniteInterval(16.0, 24.0),
-        )
+        self.assertIs(calibrated.template, compiled)
+        self.assertIsNone(calibrated.phase_authority_px)
+        self.assertEqual(calibrated.pitch_observation_ids, ())
 
-    def test_source_pitch_preserves_full_same_role_measurement_ranges(self) -> None:
+    def test_full_same_role_ranges_refine_only_the_original_placement(self) -> None:
+        compiled = template()
         observations = tuple(
             replace(edge(f"full-start:{index}", coordinate),
                 full_position_interval_px=FiniteInterval(coordinate - 4.0, coordinate + 4.0))
             for index, coordinate in enumerate((40.0, 160.0, 280.0))
         )
-        phase = fit_template_phase(observations, template())
-        calibrated = calibrate_template_source_pitch(template(), phase, observations)
-        self.assertEqual(calibrated.template.pitch_px, PositiveInterval(112.0, 128.0))
-        self.assertEqual(calibrated.template.phase_lattice_authority.period_px,
-                         calibrated.template.pitch_px)
+        phase = fit_template_phase(observations, compiled)
+        calibrated = calibrate_template_source_pitch(compiled, phase, observations)
+        self.assertIs(calibrated.template, compiled)
+        refined = refine_placement_pitch_interval(
+            tuple((BoundaryRole.START, index, item.effective_full_position_interval_px)
+                  for index, item in enumerate(observations)),
+            canonical_pitch=120.0, pitch_authority=compiled.pitch_px, direction=1,
+            prefixes=(FiniteInterval.exact(0.0),) * 3)
+        self.assertEqual(refined, FiniteInterval(118.0, 124.0))
         self.assertEqual(tuple(item.fit_position_interval_px for item in observations),
                          tuple(FiniteInterval(x - 1.0, x + 1.0) for x in (40.0, 160.0, 280.0)))
 
