@@ -856,8 +856,19 @@ def _fit_seed(
         template.frame_width_px.minimum
         + template.frame_width_px.maximum
     ) / 2.0
-    seed_width = width
     pitch = seed.pitch_px
+    gap = template.gap_prior_px
+    if gap.minimum == gap.maximum and not _lattice_gap_within_authority(width, pitch, gap):
+        # Independent interval centers need not lie on a singleton coupled
+        # face. Construct the same physical W = pitch - gap before matching;
+        # this is a template representative, never another measured row.
+        coupled_width = pitch - gap.minimum
+        coupled_width = min(max(coupled_width, template.frame_width_px.minimum),
+                            template.frame_width_px.maximum)
+        if not _lattice_gap_within_authority(coupled_width, pitch, gap):
+            return None
+        width = coupled_width
+    seed_width = width
     phase = seed.phase_px
     fit_basis = LatticeParameterFitBasis.TEMPLATE_INTERVAL_CENTER
     relations = seed.adjacency_relations or relations

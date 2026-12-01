@@ -29,6 +29,42 @@ def anchor(name, coordinate, role):
 
 
 class PhaseSeedIdentityContractTest(unittest.TestCase):
+    def test_quantized_seed_identity_keeps_original_parameters_and_raw_identity(self):
+        first = candidate_model._PhaseSeed(10.12345678912, 120.12345678912,
+                                           ((0, ObservationId("first")),))
+        same = candidate_model._PhaseSeed(10.12345678918, 120.12345678918,
+                                          first.required_bindings)
+        self.assertEqual(first, same)
+        self.assertEqual(hash(first), hash(same))
+        self.assertEqual(len({first, same}), 1)
+        self.assertEqual(first.phase_px, 10.12345678912)
+        self.assertEqual(same.pitch_px, 120.12345678918)
+        self.assertNotEqual(first.phase_px, same.phase_px)
+        different = replace(same, required_bindings=((0, ObservationId("different")),))
+        self.assertNotEqual(first, different)
+        self.assertEqual(first.geometry_key, different.geometry_key)
+
+    def test_fixed_gap_keeps_unrounded_parameters_before_low_rank_fit(self):
+        for scale in (20140.0 / 232.0, 9134.0 / 232.0, 28772.0 / 232.0):
+            with self.subTest(scale=scale):
+                width = FiniteInterval(35.05 * scale, 36.95 * scale)
+                gap = FiniteInterval.exact(2.0 * scale)
+                pitch = FiniteInterval(width.minimum + gap.minimum,
+                                       width.maximum + gap.maximum)
+                base = phase_template(1)
+                spec = replace(base, frame_width_px=width, pitch_px=pitch, nominal_gap_px=gap,
+                    phase_lattice_authority=replace(base.phase_lattice_authority, period_px=pitch))
+                observations = (anchor("precise:start", 300.12577654, BoundaryRole.START),
+                    anchor("precise:end", 300.12577654 + width.center, BoundaryRole.END))
+                self.assertNotEqual(pitch.center, round(pitch.center, 9))
+                result = phase_competition.fit_template_phase(observations, spec)
+                self.assertIsNotNone(result.best)
+                assert result.best is not None
+                self.assertEqual(result.best.pitch_fit.canonical_pitch_px, pitch.center)
+                self.assertEqual(result.best.binding_observation_ids, ("precise:start", "precise:end"))
+                self.assertEqual(result.receipt.phase_hypothesis_count, 1)
+                result.receipt.validate_bounds()
+
     def test_compatible_recipes_still_merge_before_fitting(self):
         observations = (
             anchor("a", 10, BoundaryRole.START),
@@ -57,6 +93,21 @@ class PhaseSeedIdentityContractTest(unittest.TestCase):
                     {("a", "z"), ("b", "z")},
                 )
                 # Three generated recipes, no product of conflicting bindings.
+                self.assertEqual(fit.call_count, 3)
+                self.assertEqual(result.receipt.phase_hypothesis_count, 3)
+                result.receipt.validate_bounds()
+
+    def test_same_bucket_recipes_keep_distinct_native_observations_at_full_precision(self):
+        observations = (anchor("a", 10.12345678912, BoundaryRole.START),
+            anchor("b", 10.12345678918, BoundaryRole.START),
+            anchor("z", 110.12345678912, BoundaryRole.END))
+        for order in permutations(observations):
+            with self.subTest(order=tuple(str(item.observation_id) for item in order)):
+                with patch.object(phase_fitting, "_fit_seed", wraps=phase_fitting._fit_seed) as fit:
+                    result = phase_competition.fit_template_phase(order, phase_template(1))
+                self.assertEqual(result.status, PhaseFitStatus.AMBIGUOUS)
+                self.assertEqual({result.best.binding_observation_ids, result.runner_up.binding_observation_ids},
+                                 {("a", "z"), ("b", "z")})
                 self.assertEqual(fit.call_count, 3)
                 self.assertEqual(result.receipt.phase_hypothesis_count, 3)
                 result.receipt.validate_bounds()

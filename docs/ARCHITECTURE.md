@@ -186,11 +186,16 @@ Sequence 的坐标身份与证据相关性是两种不同事实。`observation_i
 | 不同 `observation_id`、相同 `evidence_group_id` | 两个物理坐标 | 相关，只计一组独立 evidence | 保留离散竞争，不得合并 |
 | 不同 `observation_id`、不同 `evidence_group_id` | 两个物理坐标 | 独立 | 保留离散竞争并分别计证据 |
 
-Phase seed 的几何桶 `(phase, pitch, adjacency relations)` 不能代表观察身份。桶内必要绑定全部相容时
+Phase seed 的九位小数几何桶 `(phase, pitch, adjacency relations)` 不能代表观察身份。量化只用于
+搜索 identity 和去重；`_PhaseSeed.phase_px/pitch_px` 保留原始浮点参数，hash/equality 仍按原量化值、
+required binding 和完整关系定义。相容桶以其中一份原始参数作为确定性代表，不把量化结果回写成物理值。
+桶内必要绑定全部相容时
 沿用原联合绑定；同一 role 出现不同 observation ID 时，重新遍历同一确定性生成器，只恢复该冲突桶
 原本生成的独立 seed，不合成角色组合。几何桶和最终待拟合 seed 都受原 `H × max(6,R)` 上限约束；
 任一超限在拟合前返回 typed failure，不输出前缀结果。相容桶不保存全部原始 recipe；桶与最终 seed
 同时存活的临时量计入 receipt，后续拟合前释放登记表。
+原始参数与几何 key 分离后，每个实际几何桶另预留 16 bytes，key 比较临时量另预留 64 bytes；
+它们进入原 seed 峰值及 32 MiB phase 数值 allowance，不增加 hypothesis 或内存上限。
 
 Normal separator 在至少两个独立高度区域成立时，其实测有序 pair 可以测试既有 required-pair seed，
 即使单边 texture hint 与材料角色相反。豁免只属于同一 adjacency 原子绑定的 `END → START` pair；
@@ -976,6 +981,8 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
   Gap 退化为单点时，仍在原代数面联合求解 phase／W，并由 `pitch=W+gap` 构造机器代表；浮点加减
   不能精确回减时，联合求解和 seed 准入使用同一构造关系核验。原 gap 区间保持单点，`nextafter`
   只处理非退化区间的边界。
+  低秩初始代表同样必须位于该单点约束面；独立 W／pitch 中点不满足时，只以原 pitch 构造
+  `W=pitch-gap` 并严格检查原 W 区间，不能增加 W observation、rank、宽度范围或删除 native binding。
   同一离散 placement 经候选无关 source pitch 或 local advance 重拟合时，报告保留该连续
   lineage 中约束最强的一次参数依据；只有 template 身份、ordinal offset、phase 区间及共享
   observation-role 映射一致才允许继承，runner 之间不能串用。区间不会扩张，直接 role 的 native

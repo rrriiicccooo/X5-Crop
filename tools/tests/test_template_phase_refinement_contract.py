@@ -510,6 +510,48 @@ class TemplatePhaseRefinementContractTest(unittest.TestCase):
                 pitch_authority=FiniteInterval.exact(2850.),
                 gap_authority=FiniteInterval.exact(200.), phase_authority=None)
 
+    def test_low_rank_representative_stays_on_the_original_singleton_gap_face(self) -> None:
+        base = template(2)
+        pitch_interval = FiniteInterval(120.0, 121.0)
+        spec = replace(base, frame_width_px=PositiveInterval(98.0, 101.0),
+            pitch_px=pitch_interval, nominal_gap_px=FiniteInterval.exact(20.0),
+            phase_lattice_authority=replace(base.phase_lattice_authority, period_px=pitch_interval))
+        observation = replace(edge("coupled-default", 10.0),
+                              qualified_anchor_roles=(BoundaryRole.START,))
+        for pitch, expected_width in ((120.0, 100.0), (121.0, 101.0), (122.0, None)):
+            with self.subTest(pitch=pitch):
+                seed = candidate_model._PhaseSeed(10.0, pitch, ((0, observation.observation_id),))
+                fitted = phase_fitting._fit_seed(seed, _facts((observation,)), (), spec.roles, spec, (),
+                                               pitch_interval, None, None)
+                if expected_width is None:
+                    self.assertIsNone(fitted)
+                    continue
+                self.assertIsNotNone(fitted)
+                assert fitted is not None
+                self.assertEqual(fitted.fit.pitch_fit.canonical_frame_width_px, expected_width)
+                self.assertEqual(fitted.fit.pitch_fit.frame_width_px, spec.frame_width_px)
+                self.assertEqual(fitted.fit.lattice_parameter_fit_basis,
+                                 LatticeParameterFitBasis.TEMPLATE_INTERVAL_CENTER)
+                self.assertIsNone(fitted.fit.frame_width_inference)
+
+    def test_low_rank_singleton_face_keeps_an_exact_constructed_width_boundary(self) -> None:
+        base = template(2)
+        scale = 4096.0
+        pitch_interval = FiniteInterval(0.3 * scale, 0.4 * scale)
+        spec = replace(base, frame_width_px=PositiveInterval(0.2 * scale, 0.3 * scale),
+            pitch_px=pitch_interval, nominal_gap_px=FiniteInterval.exact(0.1 * scale),
+            phase_lattice_authority=replace(base.phase_lattice_authority, period_px=pitch_interval))
+        observation = replace(edge("fractional-coupled-default", 10.0),
+                              qualified_anchor_roles=(BoundaryRole.START,))
+        self.assertGreater(0.4 * scale - 0.1 * scale, 0.3 * scale)
+        seed = candidate_model._PhaseSeed(10.0, 0.4 * scale, ((0, observation.observation_id),))
+        fitted = phase_fitting._fit_seed(seed, _facts((observation,)), (), spec.roles, spec, (),
+                                       pitch_interval, None, None)
+        self.assertIsNotNone(fitted)
+        assert fitted is not None
+        self.assertEqual(fitted.fit.pitch_fit.canonical_frame_width_px, 0.3 * scale)
+        self.assertEqual(fitted.fit.pitch_fit.canonical_pitch_px, 0.4 * scale)
+
     def test_seed_retains_the_nonrepresentable_singleton_gap_solved_on_its_face(self) -> None:
         gap = 2.0 * (17263.0 / 232.0)
         width, phase = 2700.0, 500.0

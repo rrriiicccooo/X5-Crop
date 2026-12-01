@@ -487,7 +487,7 @@ def fit_template_phase(
         seed = prepare_seed(seed)
         if seed is None:
             return
-        key = (seed.phase_px, seed.pitch_px, seed.adjacency_relations)
+        key = seed.geometry_key
         if key not in seed_values:
             if len(seed_values) >= maximum_hypotheses:
                 seed_registration_overflow = True
@@ -508,9 +508,10 @@ def fit_template_phase(
                 return
             role_to_observation[role_index] = observation_id
         try:
+            representative = min((current, seed), key=lambda item: (item.phase_px, item.pitch_px))
             seed_values[key] = _candidate_model._PhaseSeed(
-                seed.phase_px,
-                seed.pitch_px,
+                representative.phase_px,
+                representative.pitch_px,
                 tuple(
                     sorted(merged, key=lambda item: (item[0], str(item[1])))
                 ),
@@ -595,8 +596,8 @@ def fit_template_phase(
                         derived_pitch = pitch0
                     register_seed(
                         _candidate_model._PhaseSeed(
-                            round(first.coordinate_px, 9),
-                            round(derived_pitch, 9),
+                            first.coordinate_px,
+                            derived_pitch,
                             (
                                 (roles[0].role_index, first.observation_id),
                                 (roles[-1].role_index, last.observation_id),
@@ -631,8 +632,8 @@ def fit_template_phase(
                         derived_pitch = pitch0
                     register_seed(
                         _candidate_model._PhaseSeed(
-                            round(first.coordinate_px, 9),
-                            round(derived_pitch, 9),
+                            first.coordinate_px,
+                            derived_pitch,
                             (
                                 (roles[0].role_index, first.observation_id),
                                 (roles[-1].role_index, last.observation_id),
@@ -657,12 +658,8 @@ def fit_template_phase(
                     relative += width0
                 register_seed(
                     _candidate_model._PhaseSeed(
-                        round(
-                            anchor.coordinate_px
-                            - template.direction * relative,
-                            9,
-                        ),
-                        round(pitch0, 9),
+                        anchor.coordinate_px - template.direction * relative,
+                        pitch0,
                         ((role.role_index, anchor.observation_id),),
                         relations,
                     )
@@ -670,8 +667,8 @@ def fit_template_phase(
         if phase_authority_px is not None and ordinary_topology:
             register_seed(
                 _candidate_model._PhaseSeed(
-                    round(phase_authority_px.center, 9),
-                    round(pitch0, 9),
+                    phase_authority_px.center,
+                    pitch0,
                     adjacency_relations=relations,
                 )
             )
@@ -685,7 +682,7 @@ def fit_template_phase(
         seed = prepare_seed(seed)
         if seed is None:
             return
-        key = (seed.phase_px, seed.pitch_px, seed.adjacency_relations)
+        key = seed.geometry_key
         if key not in seed_values or seed_values[key] is not None:
             return
         if seed in retained_seeds:
@@ -703,7 +700,8 @@ def fit_template_phase(
     ):
         generate_seeds(retain_conflicting_seed)
     seeds = tuple(retained_seeds)
-    seed_peak_bytes = (len(seed_values) + len(seeds)) * len(roles) * 32
+    seed_peak_bytes = ((len(seed_values) + len(seeds)) * len(roles) * 32
+                       + 16 * len(seed_values) + 64)
     seed_values.clear()
     retained_seeds.clear()
     if seed_registration_overflow:

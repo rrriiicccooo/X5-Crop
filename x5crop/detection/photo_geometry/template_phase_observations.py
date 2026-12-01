@@ -222,8 +222,8 @@ def _contact_phase_seeds(
         phase = anchor.coordinate_px - template.direction * relative
         seeds.add(
             _candidate_model._PhaseSeed(
-                phase_px=round(phase, 9),
-                pitch_px=round(pitch.center, 9),
+                phase_px=phase,
+                pitch_px=pitch.center,
                 required_bindings=(
                     (end_role_index, anchor.observation_id),
                     (start_role_index, anchor.observation_id),
@@ -309,8 +309,8 @@ def _overlap_phase_seeds(
         phase = end.coordinate_px - template.direction * relative
         return (
             _candidate_model._PhaseSeed(
-                phase_px=round(phase, 9),
-                pitch_px=round(pitch.center, 9),
+                phase_px=phase,
+                pitch_px=pitch.center,
                 required_bindings=tuple(required_bindings),
                 adjacency_relations=base_relations,
             ),
@@ -386,8 +386,8 @@ def _overlap_phase_seeds(
         phase = end.coordinate_px - template.direction * relative
         seeds.add(
             _candidate_model._PhaseSeed(
-                phase_px=round(phase, 9),
-                pitch_px=round(pitch.center, 9),
+                phase_px=phase,
+                pitch_px=pitch.center,
                 required_bindings=(
                     (end_role_index, end.observation_id),
                     (start_role_index, next_start.observation_id),
@@ -658,8 +658,8 @@ def _separator_phase_seeds(
                 phase = anchor.coordinate_px - template.direction * relative
                 seeds.add(
                     _candidate_model._PhaseSeed(
-                        round(phase, 9),
-                        round(pitch, 9),
+                        phase,
+                        pitch,
                         required,
                     )
                 )

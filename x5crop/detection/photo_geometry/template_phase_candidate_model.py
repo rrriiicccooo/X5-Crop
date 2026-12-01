@@ -78,14 +78,31 @@ class _LocalRoleRefinement:
     binding_count: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class _PhaseSeed:
-    """One discrete phase hypothesis and the direct fact that created it."""
+    """One search identity with its original unrounded numerical parameters."""
 
     phase_px: float
     pitch_px: float
     required_bindings: tuple[tuple[int, ObservationId], ...] = ()
     adjacency_relations: tuple[AdjacencyRelation, ...] = ()
+
+    @property
+    def geometry_key(self):
+        return (round(self.phase_px, 9), round(self.pitch_px, 9), self.adjacency_relations)
+
+    @property
+    def identity_key(self):
+        return (round(self.phase_px, 9), round(self.pitch_px, 9),
+                self.required_bindings, self.adjacency_relations)
+
+    def __hash__(self):
+        return hash(self.identity_key)
+
+    def __eq__(self, other):
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        return self.identity_key == other.identity_key
 
     def __post_init__(self) -> None:
         role_indices = tuple(item[0] for item in self.required_bindings)
