@@ -220,6 +220,7 @@ class ProjectionInputReviewReplayContractTests(TestCase):
             "phase_status": PhaseFitStatus.BOUND_EXCEEDED.value,
             "template_id": phase.template.template_id,
             "template_spec": typed_read_model(phase.template),
+            "lane_id": "lane:0",
         }
         self.assertIsNone(
             _validate_independent_phase_review(
@@ -432,6 +433,7 @@ class ProjectionInputReviewReplayContractTests(TestCase):
             "phase_competition_scopes": typed_read_model(phase.competition_scopes),
             "phase_status": phase.status.value,
             "template_id": phase.template.template_id,
+            "lane_id": "lane:0",
         }
         with self.assertRaisesRegex(ValueError, "lacks complete source scopes"):
             _validate_independent_phase_review(

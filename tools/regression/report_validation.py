@@ -3062,6 +3062,10 @@ def _validate_independent_phase_review(
                 matched_holder=matched_holder,
             )
         return portfolio
+    if has_projection_input and (
+        not isinstance(lane.get("lane_id"), str) or not lane["lane_id"]
+    ):
+        raise ValueError("projection-input source lane identity is missing")
     scopes = tuple(_read_common_proof(item, PhaseCompetitionScope) for item in raw_scopes)
     try:
         phase_status = PhaseFitStatus(lane["phase_status"])
