@@ -14,6 +14,10 @@ are never salvaged.
 Cropping protects photograph content already visible in the input TIFF. Image content hidden by the holder and absent
 from the TIFF is outside the recovery scope. Visible content, including tilted corners, must be retained.
 
+The program uses the registered dimensions of the holder's scanned area to calculate a separate pixel scale for each
+TIFF axis. DPI tags are retained as file metadata; automatic cropping still requires boundary evidence and the full
+safety checks.
+
 ### Format and Count
 
 Format is always required. Count may be omitted or explicit:
