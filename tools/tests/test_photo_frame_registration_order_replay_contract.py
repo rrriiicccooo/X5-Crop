@@ -16,6 +16,7 @@ from tools.regression.photo_frame_report_validation import (
 )
 from tools.regression.report_validation import _read_common_proof
 from tools.tests.template_test_support import unavailable_nominal_grid_prior
+from tools.tests.test_photo_domain_support_contract import _texture_coverage
 from tools.tests.test_photo_frame_domain_contract import _failed_width_authority
 from tools.tests.test_photo_frame_output_replay_contract import EXTENT, _changed, _fixture
 from x5crop.domain import EvidenceState, FiniteInterval
@@ -74,10 +75,7 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
         points = tuple(replace(point, physical_position_interval_px=FiniteInterval(
             point.canonical_coordinate_px-physical_half_width, point.canonical_coordinate_px+physical_half_width))
             for point in points)
-        pixels = sum(point.native_background_texture.query.pixel_query_count for point in points)
-        top = replace(top, transitions=tuple(points), coverage=replace(top.coverage,
-            pixel_query_count=pixels, native_texture_query_count=len(points),
-            native_texture_completed_count=len(points), native_texture_pixel_query_count=pixels))
+        top = replace(top, transitions=tuple(points), coverage=_texture_coverage(top.coverage, points))
         prepared.measurement_sets = top, bottom
         regions = tuple(track_side_transition_regions((item,), reference_trace_px=70.0,
             boundary_axis_scale_px_per_mm=item.query.boundary_axis_scale_px_per_mm,

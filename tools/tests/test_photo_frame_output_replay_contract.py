@@ -16,7 +16,7 @@ from tools.tests.measurement_fixture_support import _broad_point
 from tools.tests.output_fixture_support import _lane
 from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import phase_template, placement_sequence
-from tools.tests.test_photo_domain_support_contract import _measurement
+from tools.tests.test_photo_domain_support_contract import _measurement, _texture_coverage
 from tools.tests.test_photo_frame_cross_scope_contract import _rename_bottom_measurement
 from tools.tests.test_photo_frame_domain_contract import _fixture as _domain_fixture, _width_authority
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval, WorkspaceExtent
@@ -90,10 +90,7 @@ def _alternative_top(parent, delta, offsets=None, bridge=False):
             texture_sample_coordinate_px=int(coordinate),
             native_background_texture=replace(point.native_background_texture,
                 query=replace(point.native_background_texture.query, boundary_coordinate_px=int(coordinate))))))
-    pixels = sum(point.native_background_texture.query.pixel_query_count for point in transitions)
-    return replace(parent, transitions=tuple(transitions), coverage=replace(parent.coverage,
-        pixel_query_count=pixels, native_texture_query_count=len(transitions),
-        native_texture_completed_count=len(transitions), native_texture_pixel_query_count=pixels))
+    return replace(parent, transitions=tuple(transitions), coverage=_texture_coverage(parent.coverage, transitions))
 
 
 def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridge=False, coarse=False,

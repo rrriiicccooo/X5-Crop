@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from tools.tests.test_photo_domain_support_contract import _measurement
+from tools.tests.test_photo_domain_support_contract import _measurement, _texture_coverage
 from tools.tests.test_photo_frame_domain_contract import _fixture
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, WorkspaceExtent
 from x5crop.detection.photo_geometry.measurement_model import (
@@ -174,10 +174,6 @@ def _rich_measurement(
         )
     )
 
-    texture_pixels = sum(
-        transition.native_background_texture.query.pixel_query_count
-        for transition in transitions
-    )
     retained_bytes = (
         sum(source.retained_bytes for source in sources)
         + sum(group.retained_bytes for group in groups)
@@ -191,12 +187,9 @@ def _rich_measurement(
             for group in groups
         )
     )
-    coverage = replace(
+    coverage = _texture_coverage(
         base.coverage,
-        pixel_query_count=texture_pixels,
-        native_texture_query_count=len(transitions),
-        native_texture_completed_count=len(transitions),
-        native_texture_pixel_query_count=texture_pixels,
+        transitions,
         peak_temporary_bytes=max(base.coverage.peak_temporary_bytes, retained_bytes),
         peak_source_value_visit_bound=value_visit_bound,
         peak_source_group_count=len(groups),
@@ -226,6 +219,7 @@ def _unsupported_parent(parent):
         native_texture_query_count=0,
         native_texture_completed_count=0,
         native_texture_pixel_query_count=0,
+        native_texture_value_visit_bound=0,
         peak_source_value_visit_bound=0,
         peak_source_group_count=0,
         peak_source_reference_count=0,

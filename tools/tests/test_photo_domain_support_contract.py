@@ -23,6 +23,11 @@ from x5crop.detection.photo_geometry.measurement_model import (
     PhotoBoundaryTransition,
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
+from x5crop.detection.photo_geometry.native_background_texture import (
+    native_texture_batch_metadata_bytes, native_texture_planning_visits,
+)
+
+
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionConstraint
 from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence, CrossRoleBinding
@@ -46,6 +51,22 @@ from x5crop.detection.photo_geometry.template_registration import (
     apply_native_photo_domain_support,
     photo_domain_support_work_plan,
 )
+
+
+def _texture_coverage(coverage, transitions, **updates):
+    """Price synthetic complete facts through the production metadata owners."""
+    count = len(transitions)
+    pixels = sum(t.native_background_texture.query.pixel_query_count for t in transitions)
+    scratch = max((t.native_background_texture.query.peak_temporary_bytes for t in transitions), default=0)
+    retained = updates.get('peak_source_retained_bytes', coverage.peak_source_retained_bytes)
+    peak = max(updates.pop('peak_temporary_bytes', coverage.peak_temporary_bytes),
+               retained + native_texture_batch_metadata_bytes(count, 1) + scratch)
+    return replace(coverage, **updates,
+        pixel_query_count=coverage.pixel_query_count-coverage.native_texture_pixel_query_count+pixels,
+        native_texture_query_count=count, native_texture_completed_count=count,
+        native_texture_pixel_query_count=pixels,
+        native_texture_value_visit_bound=native_texture_planning_visits(count),
+        peak_temporary_bytes=peak)
 
 
 def _edge(name, coordinate, *, slope=0.0, half_width=1.0):
@@ -270,7 +291,7 @@ def _measurement(
         EvidenceState.SUPPORTED,
         tuple(transitions),
         (),
-        coverage,
+        _texture_coverage(coverage, transitions),
     )
     transition_ids = tuple(item.transition_id for item in transitions)
     observation = PhotoBoundaryObservation(

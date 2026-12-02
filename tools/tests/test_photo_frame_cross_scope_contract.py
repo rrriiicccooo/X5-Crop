@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from tools.tests.test_photo_domain_support_contract import _measurement
+from tools.tests.test_photo_domain_support_contract import _measurement, _texture_coverage
 from tools.tests.test_photo_frame_domain_contract import SOURCE_EXTENT as DOMAIN_EXTENT
 from tools.tests.test_photo_frame_measurement_view_contract import (
     FULL_TRACES,
@@ -139,16 +139,9 @@ def _multi_measurement(
         transitions.extend((transition, second))
 
     transitions = tuple(transitions)
-    texture_pixels = sum(
-        item.native_background_texture.query.pixel_query_count
-        for item in transitions
-    )
-    coverage = replace(
+    coverage = _texture_coverage(
         base.coverage,
-        pixel_query_count=texture_pixels,
-        native_texture_query_count=len(transitions),
-        native_texture_completed_count=len(transitions),
-        native_texture_pixel_query_count=texture_pixels,
+        transitions,
     )
     return PhotoBoundaryMeasurementSet(
         base.query,
