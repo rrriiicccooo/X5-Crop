@@ -1,11 +1,10 @@
 """Measure both texture directions at already registered native transitions."""
 
-import numpy as np
-
 from ...domain import EvidenceState
-from ...image.gray import BaseGrayParameters, _luma_u16
 from .measurement_model import NativeBackgroundTexture, NativeBackgroundTextureQuery
 from .model import BoundaryAxis, QueryPurpose
+from .native_texture_batch import plan_native_texture_batch
+from .native_texture_profile import native_texture_profile
 from .transition_peak_source import PEAK_REFERENCE_RETAINED_BYTES
 
 
@@ -14,12 +13,15 @@ NATIVE_BACKGROUND_TEXTURE_PURPOSES = frozenset((QueryPurpose.TOP_CORRIDOR,
 
 
 def native_texture_planning_visits(count):
-    return 64 + 128 * count
+    # Linear query/group construction plus a conservative key-comparison
+    # allowance for the complete sort, including an empty/failed plan.
+    return 64 + 256 * count + 32 * count * max(1, count.bit_length())
 
 
 def native_texture_batch_metadata_bytes(count, query_count):
-    # All query/results plus the simultaneously live plan/output references.
-    return 128 * count + 16 * count + 32 * query_count
+    # Sixteen retained query/result slots; another twenty-four slots cover
+    # sorted keys/indices, run records, output and the original query index.
+    return 128 * count + 192 * count + 64 * query_count
 
 
 def native_background_texture_query(source_extent, query, transition, spec):
@@ -41,12 +43,7 @@ def measure_native_background_texture(field, query):
     patch = field.source_rgb[box.top:box.bottom, box.left:box.right]
     if query.boundary_axis == BoundaryAxis.X:
         patch = patch.transpose(1, 0, 2)
-    luma = np.empty(patch.shape[:2], dtype=np.float32)
-    scratch = np.empty_like(luma)
-    _luma_u16(patch, luma, scratch, BaseGrayParameters())
-    longitudinal = np.abs(np.diff(luma, axis=1)).mean(axis=1, dtype=np.float64)
-    cross = np.abs(np.diff(luma, axis=0)).mean(axis=1, dtype=np.float64)
-    texture = 0.5 * (longitudinal[:-1] + longitudinal[1:]) + cross
+    texture = native_texture_profile(patch)
     center = query.window_px + query.gap_px + 1
     return NativeBackgroundTexture(query, EvidenceState.SUPPORTED,
         float(texture[center-query.gap_px-query.window_px:center-query.gap_px].mean()),
@@ -70,19 +67,19 @@ def validate_native_background_textures(measurement, source_extent, spec):
                 0, native_texture_planning_visits(coverage.native_texture_query_count)):
             raise ValueError("failed native texture batch changed its planning work")
         return
-    work, peak = 0, 0
+    queries = []
     for transition in measurement.transitions:
         expected = native_background_texture_query(source_extent, measurement.query, transition, spec)
         evidence = transition.native_background_texture
         if evidence is None or evidence.query != expected:
             raise ValueError("native background texture changed its complete registered pixel domain")
-        work += expected.pixel_query_count
-        peak = max(peak, expected.peak_temporary_bytes)
+        queries.append(expected)
+    plan = plan_native_texture_batch(tuple(queries))
     if (coverage.native_texture_query_count != len(measurement.transitions)
             or coverage.native_texture_completed_count != len(measurement.transitions)
-            or coverage.native_texture_pixel_query_count != work
+            or coverage.native_texture_pixel_query_count != plan.pixel_query_count
             or coverage.native_texture_value_visit_bound != native_texture_planning_visits(len(measurement.transitions))
-            or coverage.peak_temporary_bytes < coverage.retained_bytes + peak):
+            or coverage.peak_temporary_bytes < coverage.retained_bytes + plan.peak_temporary_bytes):
         raise ValueError("native background texture work receipt is incomplete")
 
 
@@ -130,8 +127,9 @@ def validate_native_background_texture_batches(measurements, source_extent, spec
         if pixels + visits + new_pixels > max_pixel_query_count:
             raise ValueError("native background texture lost its sibling work prefix")
         if completed:
-            scratch = max((t.native_background_texture.query.peak_temporary_bytes
-                           for m in completed for t in m.transitions), default=0)
+            scratch = max((plan_native_texture_batch(tuple(
+                t.native_background_texture.query for t in m.transitions)).peak_temporary_bytes
+                for m in completed), default=0)
             required = prefix + metadata + scratch
             if (not admitted or required > max_peak_temporary_bytes
                     or any(m.coverage.peak_temporary_bytes < required for m in completed)):

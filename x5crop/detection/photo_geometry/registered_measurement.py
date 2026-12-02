@@ -39,8 +39,9 @@ from .registered_transition_measurement import (
 )
 from .transition_peak_capture import TransitionPeakCapture, peak_source_receipt
 from .physical_identity import physical_observation_id
-from .native_background_texture import (native_background_texture_query, measure_native_background_texture,
+from .native_background_texture import (native_background_texture_query,
     NATIVE_BACKGROUND_TEXTURE_PURPOSES, native_texture_planning_visits, native_texture_batch_metadata_bytes)
+from .native_texture_batch import plan_native_texture_batch, measure_native_texture_batch
 
 
 _BASELINE_WINDOWS = (
@@ -656,11 +657,12 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
                             + m.coverage.native_texture_value_visit_bound for m in measurements))
     # Length-only admission comes before the complete plan/index allocation.
     admitted = used + planning <= pixel_limit and origin_retained + metadata <= memory_limit
-    plans = ({m.query.query_id: tuple(native_background_texture_query(field.source_extent, m.query, t, spec)
-                                     for t in m.transitions) for m in applicable} if admitted else {})
-    extra = sum(q.pixel_query_count for batch in plans.values() for q in batch)
+    plans = ({m.query.query_id: plan_native_texture_batch(tuple(
+        native_background_texture_query(field.source_extent, m.query, t, spec)
+        for t in m.transitions)) for m in applicable} if admitted else {})
+    extra = sum(plan.pixel_query_count for plan in plans.values())
     peak = max(origin_retained + metadata
-               + max((q.peak_temporary_bytes for batch in plans.values() for q in batch), default=0),
+               + max((plan.peak_temporary_bytes for plan in plans.values()), default=0),
                max((m.coverage.peak_temporary_bytes for m in measurements), default=0))
     bound_exceeded = not admitted or used + planning + extra > pixel_limit or peak > memory_limit
     results = []
@@ -681,10 +683,11 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
                     - sum(t.peak_source.retained_bytes for t in measured.transitions if t.peak_source is not None)))
             results.append(replace(measured, state=EvidenceState.UNAVAILABLE, transitions=(), coverage=coverage))
             continue
-        batch = plans[measured.query.query_id]
-        transitions = tuple(replace(t, native_background_texture=measure_native_background_texture(field, q))
-                            for t, q in zip(measured.transitions, batch, strict=True))
-        work = sum(q.pixel_query_count for q in batch)
+        plan = plans[measured.query.query_id]
+        textures = measure_native_texture_batch(field, plan)
+        transitions = tuple(replace(t, native_background_texture=texture)
+                            for t, texture in zip(measured.transitions, textures, strict=True))
+        work = plan.pixel_query_count
         total = measured.coverage.pixel_query_count + work
         coverage = replace(measured.coverage, pixel_query_count=total,
             streaming_block_count=max(1, math.ceil(total / spec.maximum_streaming_block_pixels)),

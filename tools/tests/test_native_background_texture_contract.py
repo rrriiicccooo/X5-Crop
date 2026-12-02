@@ -18,6 +18,7 @@ from x5crop.detection.photo_geometry.template_registration import local_cross_re
 from tools.regression.report_validation import _read_common_proof
 from x5crop.report.read_models import typed_read_model
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
+from x5crop.detection.photo_geometry.native_texture_batch import plan_native_texture_batch
 
 
 def fixture(*, textured=True, vertical=False):
@@ -65,7 +66,7 @@ class NativeBackgroundTextureContractTest(unittest.TestCase):
         field, queries = fixture()
         with patch('x5crop.detection.photo_geometry.registered_measurement.native_background_texture_query',
                    side_effect=AssertionError('allocated a plan before metadata admission')), patch(
-                'x5crop.detection.photo_geometry.registered_measurement.measure_native_background_texture',
+                'x5crop.detection.photo_geometry.registered_measurement.measure_native_texture_batch',
                 side_effect=AssertionError('read pixels before metadata admission')):
             measured, _ = measure_registered_queries(field, queries, max_peak_temporary_bytes=1)
         self.assertTrue(measured.coverage.native_texture_bound_exceeded)
@@ -79,7 +80,8 @@ class NativeBackgroundTextureContractTest(unittest.TestCase):
         bounds = dict(max_pixel_query_count=128*200*201, max_peak_temporary_bytes=10*200*201+32*1024*1024)
         validate_native_background_texture_batches(measurements, field.source_extent, SPEC, **bounds)
         window = next(m for m in measurements if m.query.purpose == QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
-        scratch = max(t.native_background_texture.query.peak_temporary_bytes for t in window.transitions)
+        scratch = plan_native_texture_batch(tuple(
+            t.native_background_texture.query for t in window.transitions)).peak_temporary_bytes
         # Enough for this query alone; it omits Cross and the other Sequence window.
         forged = replace(window, coverage=replace(window.coverage,
             peak_temporary_bytes=window.coverage.retained_bytes+scratch))
@@ -186,7 +188,7 @@ class NativeBackgroundTextureContractTest(unittest.TestCase):
         field, queries = fixture()
         for bounds in ({"max_pixel_query_count": 0}, {"max_peak_temporary_bytes": 0}):
             with self.subTest(bounds=bounds), patch(
-                    "x5crop.detection.photo_geometry.registered_measurement.measure_native_background_texture",
+                    "x5crop.detection.photo_geometry.registered_measurement.measure_native_texture_batch",
                     side_effect=AssertionError("native pixels read before whole-batch preflight")):
                 measured, _ = measure_registered_queries(field, queries, **bounds)
             self.assertEqual(measured.state, EvidenceState.UNAVAILABLE)

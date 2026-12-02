@@ -1,0 +1,63 @@
+"""Exact reusable profiles for native RGB texture measurements.
+
+The profile is a local numerical fact only.  It does not retain its input or
+make any measurement, placement, or output decision.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ...image.gray import BaseGrayParameters, _luma_u16
+
+
+def _positive_dimension(name: str, value: object) -> int:
+    """Return a Python integer after validating a positive dimension."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"{name} must be a positive integer")
+    value = int(value)
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def native_texture_profile(rgb_axis_trace: np.ndarray) -> np.ndarray:
+    """Return the exact native16 Rec.709 two-axis texture profile.
+
+    ``rgb_axis_trace`` is interpreted as ``[axis, trace, RGB]``.  The input is
+    read only from this function's perspective; the returned ``float64`` array
+    is newly allocated and contains one value for each adjacent axis pair.
+    """
+    if (
+        not isinstance(rgb_axis_trace, np.ndarray)
+        or rgb_axis_trace.dtype != np.dtype(np.uint16)
+        or rgb_axis_trace.ndim != 3
+        or rgb_axis_trace.shape[2] != 3
+        or rgb_axis_trace.shape[0] < 2
+        or rgb_axis_trace.shape[1] < 2
+    ):
+        raise ValueError("native texture profile requires uint16 RGB[axis, trace, 3] with both dimensions >= 2")
+
+    luma = np.empty(rgb_axis_trace.shape[:2], dtype=np.float32)
+    scratch = np.empty_like(luma)
+    _luma_u16(rgb_axis_trace, luma, scratch, BaseGrayParameters())
+    longitudinal = np.abs(np.diff(luma, axis=1)).mean(axis=1, dtype=np.float64)
+    cross = np.abs(np.diff(luma, axis=0)).mean(axis=1, dtype=np.float64)
+    return 0.5 * (longitudinal[:-1] + longitudinal[1:]) + cross
+
+
+def profile_value_visits(height: int, width: int) -> int:
+    """Return the conservative value-visit bound for one profile call."""
+    height = _positive_dimension("profile height", height)
+    width = _positive_dimension("profile width", width)
+    return 3 * height * width + 4 * (height * (width - 1) + (height - 1) * width) + 8 * height
+
+
+def profile_peak_bytes(height: int, width: int) -> int:
+    """Return the conservative temporary-byte bound for one profile call."""
+    height = _positive_dimension("profile height", height)
+    width = _positive_dimension("profile width", width)
+    return 32 * height * width + 64 * height
+
+
+__all__ = ("native_texture_profile", "profile_value_visits", "profile_peak_bytes")

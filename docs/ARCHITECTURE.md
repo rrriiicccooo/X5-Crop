@@ -831,6 +831,12 @@ TOP／BOTTOM 与 Sequence anchor window 的灰度定位、梯度、tone、原一
 `NativeBackgroundTextureQuery`／`NativeBackgroundTexture` 另存完整核、原峰、source extent、原生单位及结果。
 各轴继续满足自己的原生区域、连续性和角色准入合同，正确外侧偏好须严格过半，不重复增加 rank。
 此项测量只增加局部角色依据，不证明外侧连通、片夹材质、同照片、片段身份或未观察区间的连续性。
+同一原 query 内，完整窗口按 source、轴、trace 和切向半径分组，只在原矩形至少共享一个像素时
+复用两轴差分。`native_texture_profile.py` 保存原 Rec.709 运算次序；`native_texture_batch.py` 将
+矩形并集分块，相邻块共享一个原像素，保留相同相邻差。块不越出原窗口并集，不跨不同 trace 或
+切向宽度；至多保留两块响应和当前窗口的拼接响应，消费后释放。每个原窗口仍按原切片顺序求
+两侧均值，不用前缀和改变浮点加法次序，输出的原峰、完整核和数值逐项保持。该复用不新增峰、
+连续性或二维全域测量权限；漏检区域仍须有独立原始证据。
 
 `template_photo_support.py` 在原生照片范围内独立复核同一 Cross 家族的空间与外侧纹理支撑。
 范围只能来自本解释全部 requested Frame 已独立获权的原生 START／END，不能使用拟合 W、模板框、
@@ -2997,7 +3003,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 162。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 163。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3173,12 +3179,18 @@ Sequence anchor window 都使用完整原峰账本，窗口数各不超过原完
 Cross 整组先完成，再处理 Sequence；原注册和返回顺序保持。每组全部窗口先与已有 coarse、exterior、
 precision 像素及已完成兄弟组的来源访问和保留量共同预检；任一工作或内存超界，本组整批不可用，
 不读取有利前缀，也不撤销先前组的已完成事实。
-单窗短轴高度 `h = 2(window+gap)+3`、长轴宽度 `w = 2radius+1`，源通道与相邻像素访问上界为
-`3hw + 4[h(w-1)+(h-1)w] + 8h + 4window`，临时量上界 `32hw+64h` bytes；不与已经释放的
-baseline 缓冲相加。每组 N 个原峰、G 个适用 query 的完整计划／结果另预留 `128N+64G` 次标量访问，
-每个完成核的 query／结果按十六个 8-byte 数值或引用槽保留 `128N` bytes，同存计划及输出索引另计
-`16N+32G` bytes。长度预检在全部峰计划分配前完成；通过后即保留规划费用，后续失败不免除。
-核 scratch 取本组最大值；兄弟组保留量、当前完整 metadata 与核 scratch 同时相加，不另开资源池。
+单窗轴向高度 `h = 2(window+gap)+3`、切向宽度 `w = 2radius+1`；原独立核的源通道与相邻像素
+访问上界为 `3hw + 4[h(w-1)+(h-1)w] + 8h + 4window`。复用时，同一连续矩形并集使用该组最大
+原核高度 H 分块，每块最多 H 行、相邻块共享一行；总访问按每块的
+`3hw + 4[h(w-1)+(h-1)w] + 8h` 加全部原窗口的 `4window` 计算。块像素访问不超过原逐窗口上界；
+每个跨块窗口另计其 Q 个响应值拼接的 `2Q` 次读写，重复窗口逐次计费，不从原窗口并集外读取像素。
+块 scratch 上界 `32Hw+64H`，另计最多一块旧响应和一份拼接响应的
+`16(H-1)` bytes；不与已释放的 baseline 缓冲相加。每个适用 query 有 n 个原峰时，完整规划预留
+`64 + 256n + 32n × max(1,bit_length(n))` 次访问，覆盖排序键、比较、完整分组与原计划构造。
+每组 N 个原峰、G 个适用 query 的完整计划／结果预留 `320N+64G` bytes，其中完成核的 query／结果
+按十六个 8-byte 数值或引用槽保留 `128N` bytes；其余覆盖排序键、索引、分段及输出引用。
+长度预检在全部峰计划分配前完成；通过后即保留规划费用，后续失败不免除。
+核及响应 scratch 取本组最大值；兄弟组保留量、当前完整 metadata 与 scratch 同时相加，不另开资源池。
 Coverage 保存登记／完成窗口数、原生像素、metadata 访问与整批超界状态；统一工作 owner 将原生保留量和
 访问传至后续关联、连续性、尺寸及输出。报告从原峰与尺度重建全部核、计数及 Cross→Sequence 同存前缀，
 不接受移动核、遗漏窗口、删减规划费用或仅够单 query 的内存。此逻辑数值／索引账不代表 Python heap 或 RSS。
@@ -3560,6 +3572,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_measurement_plan*.py` | pixel-free 模板、有限 query intents、停止与工作上界 |
 | `photo_geometry/exterior_region_measurement.py` | 固定外侧带的全列区域／弱信号事实、注册身份与实际工作账本；不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
+| `photo_geometry/native_texture_profile.py`、`native_texture_batch.py` | 原生两轴差分的同序数值核、原窗口并集内的有界复用及可重放工作；不改变原窗口或新增测量权限 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |
 | `photo_geometry/template_lattice_photo_domain.py` | 原解释内的完整模型测量范围与真实坐标／完整格式 W／顺序的有序链范围；弱项只扩大保护，不授予角色或拓扑 |
