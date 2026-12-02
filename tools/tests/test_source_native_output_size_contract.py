@@ -289,7 +289,7 @@ class SourceNativeOutputSizeFactoryContractTest(unittest.TestCase):
             assessment.failure, NativeSourceSizeFailure.INDEPENDENT_DONORS_UNAVAILABLE
         )
 
-    def test_missing_assessment_count_keeps_any_measured_prefix(self):
+    def test_missing_assessment_count_is_rejected_before_measurement(self):
         _, source, _, placement = _case()
         incomplete = _incomplete_batch()
 
@@ -299,13 +299,13 @@ class SourceNativeOutputSizeFactoryContractTest(unittest.TestCase):
 
         self.assertFalse(incomplete.complete)
         self.assertEqual(len(incomplete.assessments), 1)
-        self.assertEqual(tuple(d.frame_ordinal for d in assessment.donors), (1,))
+        self.assertEqual(assessment.donors, ())
         self.assertIsNone(assessment.proof)
         self.assertEqual(
             assessment.failure, NativeSourceSizeFailure.SOURCE_SCOPE_UNAVAILABLE
         )
 
-    def test_source_scope_parent_and_full_count_mismatches_retain_donors(self):
+    def test_source_scope_parent_and_full_count_mismatches_reject_before_measurement(self):
         inputs, source, batch, placement = _case()
         foreign_source = replace(source, geometry_id="source-foreign")
         wrong_parent = replace(placement, source_scan_geometry=foreign_source)
@@ -352,7 +352,7 @@ class SourceNativeOutputSizeFactoryContractTest(unittest.TestCase):
                 self.assertEqual(
                     assessment.failure, NativeSourceSizeFailure.SOURCE_SCOPE_UNAVAILABLE
                 )
-                self.assertEqual(len(assessment.donors), 3)
+                self.assertEqual(assessment.donors, ())
 
     def test_all_eligible_donors_enter_the_height_or_hull(self):
         _, source, batch, placement = _case()
