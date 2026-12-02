@@ -47,7 +47,7 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
                 read_proof(work['sequence_polarity_work'],SequencePolarityWork))
     coverage = tuple(m.coverage for m in measurements)
     prior_pixels = exterior.work.pixel_query_count + sum(c.pixel_query_count for c in coverage)
-    prior_values = sum(c.peak_source_value_visit_bound for c in coverage)
+    prior_values = sum(c.value_visit_bound for c in coverage)
     prior_values += source_width_chain_visits
     prior_values += 0 if polarity is None else polarity.value_visit_bound
     if sequence is not None:

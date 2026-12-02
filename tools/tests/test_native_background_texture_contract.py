@@ -12,6 +12,7 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, Qu
 from x5crop.detection.photo_geometry.registered_measurement import make_photo_boundary_measurement_field, measure_registered_queries
 from x5crop.detection.photo_geometry.native_background_texture import (
     native_background_texture_query, measure_native_background_texture, validate_native_background_textures,
+    validate_native_background_texture_batches, native_texture_planning_visits,
 )
 from x5crop.detection.photo_geometry.template_registration import local_cross_refinement_anchors
 from tools.regression.report_validation import _read_common_proof
@@ -41,6 +42,77 @@ def fixture(*, textured=True, vertical=False):
 
 
 class NativeBackgroundTextureContractTest(unittest.TestCase):
+    def test_sequence_uses_the_same_original_peak_kernel_in_both_axes(self):
+        for vertical in (False, True):
+            with self.subTest(vertical=vertical):
+                field, queries = fixture(vertical=vertical)
+                queries = (replace(queries[0], purpose=QueryPurpose.SEQUENCE_ANCHOR_WINDOW),
+                           replace(queries[1], purpose=QueryPurpose.SEQUENCE_BASELINE))
+                measured, baseline = measure_registered_queries(field, queries)
+                self.assertTrue(measured.transitions)
+                self.assertFalse(baseline.transitions)
+                self.assertEqual(measured.coverage.native_texture_completed_count, len(measured.transitions))
+                self.assertEqual(measured.coverage.native_texture_value_visit_bound,
+                                 native_texture_planning_visits(len(measured.transitions)))
+                for transition in measured.transitions:
+                    self.assertEqual(transition.native_background_texture.query.boundary_coordinate_px,
+                                     transition.texture_sample_coordinate_px)
+                    self.assertEqual(transition.background_preference_side, -1)
+                validate_native_background_texture_batches((measured, baseline), field.source_extent, SPEC,
+                    max_pixel_query_count=128*120*121, max_peak_temporary_bytes=10*120*121+32*1024*1024)
+
+    def test_metadata_admission_precedes_plan_allocation_and_pixels(self):
+        field, queries = fixture()
+        with patch('x5crop.detection.photo_geometry.registered_measurement.native_background_texture_query',
+                   side_effect=AssertionError('allocated a plan before metadata admission')), patch(
+                'x5crop.detection.photo_geometry.registered_measurement.measure_native_background_texture',
+                side_effect=AssertionError('read pixels before metadata admission')):
+            measured, _ = measure_registered_queries(field, queries, max_peak_temporary_bytes=1)
+        self.assertTrue(measured.coverage.native_texture_bound_exceeded)
+        self.assertEqual(measured.coverage.native_texture_value_visit_bound, 0)
+        self.assertFalse(measured.transitions)
+
+    def test_complete_batch_reader_rejects_missing_sibling_memory(self):
+        from tools.tests.test_sequence_peak_source_contract import _case
+        field, queries = _case(sequence_first=True)
+        measurements = measure_registered_queries(field, queries)
+        bounds = dict(max_pixel_query_count=128*200*201, max_peak_temporary_bytes=10*200*201+32*1024*1024)
+        validate_native_background_texture_batches(measurements, field.source_extent, SPEC, **bounds)
+        window = next(m for m in measurements if m.query.purpose == QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
+        scratch = max(t.native_background_texture.query.peak_temporary_bytes for t in window.transitions)
+        # Enough for this query alone; it omits Cross and the other Sequence window.
+        forged = replace(window, coverage=replace(window.coverage,
+            peak_temporary_bytes=window.coverage.retained_bytes+scratch))
+        validate_native_background_textures(forged, field.source_extent, SPEC)
+        with self.assertRaisesRegex(ValueError, 'sibling memory prefix'):
+            validate_native_background_texture_batches(tuple(forged if m is window else m for m in measurements),
+                field.source_extent, SPEC, **bounds)
+
+    def test_native_planning_work_cannot_be_erased(self):
+        field, queries = fixture()
+        measured, _ = measure_registered_queries(field, queries)
+        forged = replace(measured, coverage=replace(measured.coverage, native_texture_value_visit_bound=0))
+        with self.assertRaisesRegex(ValueError, 'work receipt'):
+            validate_native_background_textures(forged, field.source_extent, SPEC)
+
+    def test_unobservable_kernels_still_pay_for_complete_metadata(self):
+        field, queries = fixture()
+        queries = tuple(replace(q, trace_positions_px=(0,), search_intervals_px=(q.search_intervals_px[0],),
+            transition_ownership_intervals_px=(q.transition_ownership_intervals_px[0],)) for q in queries)
+        measured, _ = measure_registered_queries(field, queries)
+        self.assertTrue(measured.transitions)
+        self.assertTrue(all(t.native_background_texture.state == EvidenceState.UNAVAILABLE for t in measured.transitions))
+        self.assertEqual(measured.coverage.native_texture_pixel_query_count, 0)
+        self.assertGreater(measured.coverage.native_texture_retained_bytes, 0)
+        self.assertGreater(measured.coverage.native_texture_value_visit_bound, 0)
+        self.assertTrue(all(t.background_preference_side == 0 for t in measured.transitions))
+
+    def test_negative_sibling_prefix_cannot_buy_native_work(self):
+        field, queries = fixture()
+        for field_name in ('existing_peak_source_retained_bytes', 'existing_peak_source_value_visit_bound'):
+            with self.subTest(field_name=field_name), self.assertRaisesRegex(ValueError, 'finite source work bounds'):
+                measure_registered_queries(field, queries, **{field_name:-1})
+
     def test_native_two_axis_texture_adds_role_information_without_replacing_gray_facts(self):
         field, queries = fixture()
         before = field.source_rgb.copy()

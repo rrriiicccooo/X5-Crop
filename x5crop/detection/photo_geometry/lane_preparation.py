@@ -619,8 +619,9 @@ def prepare_template_lane(
                                    + sum(m.coverage.pixel_query_count for m in coarse_measurement_sets)),
         max_pixel_query_count=measurement_plan.pixel_bounds.max_pixel_queries,
         max_peak_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-        existing_peak_source_retained_bytes=sum(m.coverage.peak_source_retained_bytes for m in coarse_measurement_sets),
-        existing_peak_source_value_visit_bound=sum(m.coverage.peak_source_value_visit_bound for m in coarse_measurement_sets),
+        existing_peak_source_retained_bytes=sum(m.coverage.retained_bytes for m in coarse_measurement_sets),
+        existing_peak_source_value_visit_bound=sum(m.coverage.peak_source_value_visit_bound
+            + m.coverage.native_texture_value_visit_bound for m in coarse_measurement_sets),
     )
     measurement_sets = (*coarse_measurement_sets, *precision_measurement_sets)
     (top_measurement,) = tuple(
@@ -750,7 +751,7 @@ def prepare_template_lane(
         reference_trace_px=height_authority.center,
         boundary_axis_scale_px_per_mm=scales.width_axis_px_per_mm,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
-            - original_pixels - sum(item.peak_source_value_visit_bound for item in coverage)),
+            - original_pixels - sum(item.value_visit_bound for item in coverage)),
         maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         persistent_input_bytes=sequence_connection_persistent_input_bound(measurement_sets,
             len(direct_sequence_edges) + len(cross_height_edges) + len(broad_material_edges),
@@ -913,7 +914,7 @@ def prepare_template_lane(
                                       source_extent=field.source_extent, coarse_support=coarse_support)
     sequence_connections = prepare_sequence_connections(field,placement_sequence_edges,measurement_sets,
         maximum_value_visits=max(0,measurement_plan.pixel_bounds.max_pixel_queries-original_pixels
-                                 -sum(c.peak_source_value_visit_bound for c in coverage)
+                                 -sum(c.value_visit_bound for c in coverage)
                                  -polarity_work.value_visit_bound),
         maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         persistent_input_bytes=sequence_connection_persistent_input_bound(measurement_sets,

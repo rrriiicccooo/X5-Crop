@@ -1,4 +1,4 @@
-"""Measure both texture directions at already registered Cross transitions."""
+"""Measure both texture directions at already registered native transitions."""
 
 import numpy as np
 
@@ -6,6 +6,19 @@ from ...domain import EvidenceState
 from ...image.gray import BaseGrayParameters, _luma_u16
 from .measurement_model import NativeBackgroundTexture, NativeBackgroundTextureQuery
 from .model import BoundaryAxis, QueryPurpose
+
+
+NATIVE_BACKGROUND_TEXTURE_PURPOSES = frozenset((QueryPurpose.TOP_CORRIDOR,
+    QueryPurpose.BOTTOM_CORRIDOR, QueryPurpose.SEQUENCE_ANCHOR_WINDOW))
+
+
+def native_texture_planning_visits(count):
+    return 64 + 128 * count
+
+
+def native_texture_batch_metadata_bytes(count, query_count):
+    # All query/results plus the simultaneously live plan/output references.
+    return 128 * count + 16 * count + 32 * query_count
 
 
 def native_background_texture_query(source_extent, query, transition, spec):
@@ -41,16 +54,20 @@ def measure_native_background_texture(field, query):
 
 def validate_native_background_textures(measurement, source_extent, spec):
     coverage = measurement.coverage
-    applicable = measurement.query.purpose in (QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR)
+    applicable = measurement.query.purpose in NATIVE_BACKGROUND_TEXTURE_PURPOSES
     if not applicable:
         if (any(t.native_background_texture is not None for t in measurement.transitions)
                 or coverage.native_texture_query_count or coverage.native_texture_completed_count
-                or coverage.native_texture_pixel_query_count or coverage.native_texture_bound_exceeded):
-            raise ValueError("native background texture belongs only to registered Cross windows")
+                or coverage.native_texture_pixel_query_count or coverage.native_texture_bound_exceeded
+                or coverage.native_texture_value_visit_bound):
+            raise ValueError("native background texture belongs only to registered native windows")
         return
     if measurement.state != EvidenceState.SUPPORTED:
         if coverage.native_texture_completed_count or coverage.native_texture_pixel_query_count:
             raise ValueError("failed native texture batch exposed a completed prefix")
+        if coverage.native_texture_value_visit_bound not in (
+                0, native_texture_planning_visits(coverage.native_texture_query_count)):
+            raise ValueError("failed native texture batch changed its planning work")
         return
     work, peak = 0, 0
     for transition in measurement.transitions:
@@ -63,5 +80,49 @@ def validate_native_background_textures(measurement, source_extent, spec):
     if (coverage.native_texture_query_count != len(measurement.transitions)
             or coverage.native_texture_completed_count != len(measurement.transitions)
             or coverage.native_texture_pixel_query_count != work
-            or coverage.peak_temporary_bytes < peak):
+            or coverage.native_texture_value_visit_bound != native_texture_planning_visits(len(measurement.transitions))
+            or coverage.peak_temporary_bytes < coverage.retained_bytes + peak):
         raise ValueError("native background texture work receipt is incomplete")
+
+
+def validate_native_background_texture_batches(measurements, source_extent, spec, *,
+        existing_pixel_query_count=0, max_pixel_query_count, max_peak_temporary_bytes):
+    """Rebuild live sibling prefixes from the complete registered ledger."""
+    from .registered_measurement import registered_baseline_query_groups
+    groups = registered_baseline_query_groups(tuple(m.query for m in measurements))
+    by_id = {m.query.query_id: m for m in measurements}
+    grouped = {q.query_id for baseline, windows in groups for q in (baseline, *windows)}
+    prior = [m for m in measurements if m.query.query_id not in grouped]
+    pixels = existing_pixel_query_count + sum(
+        m.coverage.pixel_query_count - m.coverage.native_texture_pixel_query_count for m in measurements)
+    for baseline, windows in sorted(groups, key=lambda g: g[0].purpose != QueryPurpose.CROSS_BASELINE):
+        members = tuple(by_id[q.query_id] for q in (baseline, *windows))
+        applicable = tuple(m for m in members if m.query.purpose in NATIVE_BACKGROUND_TEXTURE_PURPOSES
+                           and (m.state == EvidenceState.SUPPORTED or m.coverage.native_texture_bound_exceeded))
+        completed = tuple(m for m in applicable if not m.coverage.native_texture_bound_exceeded)
+        failed = tuple(m for m in applicable if m.coverage.native_texture_bound_exceeded)
+        if completed and failed:
+            raise ValueError("native background texture batch exposed a completed prefix")
+        for m in applicable:
+            validate_native_background_textures(m, source_extent, spec)
+        visits = sum(m.coverage.peak_source_value_visit_bound + m.coverage.native_texture_value_visit_bound
+                     for m in (*prior, *members))
+        new_pixels = sum(m.coverage.native_texture_pixel_query_count for m in members)
+        if pixels + visits + new_pixels > max_pixel_query_count:
+            raise ValueError("native background texture lost its sibling work prefix")
+        if completed:
+            count = sum(m.coverage.native_texture_query_count for m in completed)
+            prefix = (sum(m.coverage.retained_bytes for m in prior)
+                      + sum(m.coverage.peak_source_retained_bytes for m in members))
+            scratch = max((t.native_background_texture.query.peak_temporary_bytes
+                           for m in completed for t in m.transitions), default=0)
+            required = prefix + native_texture_batch_metadata_bytes(count, len(completed)) + scratch
+            if (required > max_peak_temporary_bytes
+                    or any(m.coverage.peak_temporary_bytes < required for m in completed)):
+                raise ValueError("native background texture lost its sibling memory prefix")
+        if failed:
+            planned = tuple(bool(m.coverage.native_texture_value_visit_bound) for m in failed)
+            if len(set(planned)) != 1:
+                raise ValueError("native background texture changed its whole-batch planning state")
+        pixels += new_pixels
+        prior.extend(members)

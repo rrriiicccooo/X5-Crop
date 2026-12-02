@@ -67,7 +67,7 @@ def _case(*, broken=False, transpose=False):
 def _prepare(case,**limits):
     field,parent,measurements = case
     pixels = field.source_extent.width*field.source_extent.height
-    budget = dict(maximum_value_visits=128*pixels-sum(m.coverage.pixel_query_count+m.coverage.peak_source_value_visit_bound
+    budget = dict(maximum_value_visits=128*pixels-sum(m.coverage.pixel_query_count+m.coverage.value_visit_bound
         for m in measurements),maximum_temporary_bytes=10*pixels+32*1024*1024,
         persistent_input_bytes=sequence_connection_persistent_input_bound(measurements,1,180))
     return prepare_sequence_connections(field,(parent,),measurements,**(budget|limits))

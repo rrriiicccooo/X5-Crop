@@ -14,7 +14,7 @@ from x5crop.report.read_models import typed_read_model
 def _replay(case, evidence, values, memory):
     field, base, measurements = case
     coverage = tuple(m.coverage for m in measurements)
-    original = sum(c.pixel_query_count+c.peak_source_value_visit_bound for c in coverage)
+    original = sum(c.pixel_query_count+c.value_visit_bound for c in coverage)
     peak = max(c.peak_temporary_bytes for c in coverage)
     lane = {'base_cross_registration': typed_read_model(base), 'measurement_work': {
         'sequence_connection_work': None, 'sequence_polarity_work': None,

@@ -821,7 +821,7 @@ aperture 与 enclosing 两种用途都消费完整密集区间；enclosing 复�
 普通及 development 报告保存原 base、完整查询／峰账本、密集 mask、全部逐行峰和逐 parent 结果；
 报告从同一 owner 重放来源、连接、物理域及全部工作，不接受漏块、删峰、替换来源或移除已消费约束。
 
-TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace 保持独立原始事实。定位完成后，
+TOP／BOTTOM 与 Sequence anchor window 的灰度定位、梯度、tone、原一维纹理和全部 trace 保持独立原始事实。定位完成后，
 `native_background_texture.py` 为全部原始 transition 登记原生 uint16 RGB 局部窗口；窗口中心固定为
 原测量选中的峰坐标，不能按新纹理重新选点。先登记两侧整批窗口，再核验源像素、工作与临时量，
 最后才读取像素；不读取 template、phase、fit、照片序号或人工参考。
@@ -829,7 +829,7 @@ TOP／BOTTOM 的灰度定位、梯度、tone、原一维纹理和全部 trace �
 分别对长轴和短轴相邻像素差的绝对值求均值并相加。两侧差异必须超过一个原生码值才形成纹理偏好；
 相等、低于该噪声下限或核越出 source 时不投票。原一维值继续保存在 transition 中，
 `NativeBackgroundTextureQuery`／`NativeBackgroundTexture` 另存完整核、原峰、source extent、原生单位及结果。
-同一原生边仍要求至少两个独立区域和正确外侧偏好严格过半，不重复增加 rank。
+各轴继续满足自己的原生区域、连续性和角色准入合同，正确外侧偏好须严格过半，不重复增加 rank。
 此项测量只增加局部角色依据，不证明外侧连通、片夹材质、同照片、片段身份或未观察区间的连续性。
 
 `template_photo_support.py` 在原生照片范围内独立复核同一 Cross 家族的空间与外侧纹理支撑。
@@ -2993,7 +2993,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 161。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 162。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3164,13 +3164,20 @@ scope 的窗口保留量一起计入同一 source 内存。共同窗口另外计
 峰值计入全部账本、保留成员、已有独立 Review 和当前临时构建；它是逻辑工作量，不能替代 RSS 实测。
 
 任何上界不足都显式产生 `producer_bound_exceeded`，不得 silent first-N。
-原生二维纹理在旧 baseline 数组释放后消费已登记窗口，不增加顶层 query intent；窗口数不超过原
-TOP／BOTTOM 完成坐标数的两倍，对应已登记峰的两个极性分区。整批窗口先与已有 coarse、exterior
-及 precision 像素工作共同预检；任一工作或内存超界，两侧整批不可用，不读取有利前缀。
+原生二维纹理在旧 baseline 数组释放后消费已登记窗口，不增加顶层 query intent；TOP／BOTTOM 与
+Sequence anchor window 都使用完整原峰账本，窗口数各不超过原完成坐标数的两倍。
+Cross 整组先完成，再处理 Sequence；原注册和返回顺序保持。每组全部窗口先与已有 coarse、exterior、
+precision 像素及已完成兄弟组的来源访问和保留量共同预检；任一工作或内存超界，本组整批不可用，
+不读取有利前缀，也不撤销先前组的已完成事实。
 单窗短轴高度 `h = 2(window+gap)+3`、长轴宽度 `w = 2radius+1`，源通道与相邻像素访问上界为
 `3hw + 4[h(w-1)+(h-1)w] + 8h + 4window`，临时量上界 `32hw+64h` bytes；不与已经释放的
-baseline 缓冲相加。Coverage 分别保存登记／完成窗口数、实际新增像素工作和整批超界状态，报告从
-原 transition 的原峰与固定尺度重建全部核及计数，不接受移动核、遗漏窗口或未计原生读取。
+baseline 缓冲相加。每组 N 个原峰、G 个适用 query 的完整计划／结果另预留 `128N+64G` 次标量访问，
+每个完成核的 query／结果按十六个 8-byte 数值或引用槽保留 `128N` bytes，同存计划及输出索引另计
+`16N+32G` bytes。长度预检在全部峰计划分配前完成；通过后即保留规划费用，后续失败不免除。
+核 scratch 取本组最大值；兄弟组保留量、当前完整 metadata 与核 scratch 同时相加，不另开资源池。
+Coverage 保存登记／完成窗口数、原生像素、metadata 访问与整批超界状态；统一工作 owner 将原生保留量和
+访问传至后续关联、连续性、尺寸及输出。报告从原峰与尺度重建全部核、计数及 Cross→Sequence 同存前缀，
+不接受移动核、遗漏窗口、删减规划费用或仅够单 query 的内存。此逻辑数值／索引账不代表 Python heap 或 RSS。
 
 像素工作上限为
 `128 × source_pixels`，峰值临时内存上限为 `10 × source_pixels + 32 MiB`。不得恢复通用 DP、

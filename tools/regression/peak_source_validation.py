@@ -79,7 +79,7 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     work = lane["measurement_work"]
     source_width_chain_bytes = work.get("source_width_chain_retained_bytes", 0)
     source_width_chain_visits = work.get("source_width_chain_value_visit_bound", 0)
-    base_visits = sum(item.coverage.peak_source_value_visit_bound for item in measurements)
+    base_visits = sum(item.coverage.value_visit_bound for item in measurements)
     base_visits += source_width_chain_visits
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork

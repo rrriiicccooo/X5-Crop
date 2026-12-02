@@ -695,5 +695,5 @@ def sequence_connection_persistent_input_bound(measurements, edge_count, cross_e
     points = sum(len(m.transitions)+len(m.cross_height_transitions)+len(m.broad_material_transitions)
                  for m in measurements)
     groups = sum(len(m.peak_source_groups) for m in measurements)
-    provenance = sum(m.coverage.peak_source_retained_bytes for m in measurements)
+    provenance = sum(m.coverage.retained_bytes for m in measurements)
     return provenance+4096+1024*(points+groups+len(measurements))+4096*(edge_count+cross_extent)

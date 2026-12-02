@@ -72,7 +72,7 @@ def validate_development_sequence_connections(lane, production, measurements, *,
     if evidence.planning_completed and evidence.measurements != expected_measurements:
         raise ValueError('Sequence connection changed its complete registered query inventory')
     pixels = exterior.work.pixel_query_count+sum(m.coverage.pixel_query_count for m in measurements)
-    visits = sum(m.coverage.peak_source_value_visit_bound for m in measurements)
+    visits = sum(m.coverage.value_visit_bound for m in measurements)
     persistent = sequence_connection_persistent_input_bound(measurements,len(original),exterior.query.work_box.height)
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
     polarity = (None if production['sequence_polarity_work'] is None else

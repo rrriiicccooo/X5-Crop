@@ -151,7 +151,8 @@ class TemplateMeasurementWorkReceipt:
 
     @property
     def peak_source_value_visit_bound(self) -> int:
-        return (sum(item.peak_source_value_visit_bound for item in self.coverage_receipts)
+        return (sum(item.peak_source_value_visit_bound + item.native_texture_value_visit_bound
+                    for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
                    self.coarse_native_association_work.value_visit_bound)
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.value_visit_bound)
@@ -161,7 +162,7 @@ class TemplateMeasurementWorkReceipt:
 
     @property
     def peak_source_retained_bytes(self) -> int:
-        return (sum(item.peak_source_retained_bytes for item in self.coverage_receipts)
+        return (sum(item.retained_bytes for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
                    self.coarse_native_association_work.retained_bytes)
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.retained_bytes)

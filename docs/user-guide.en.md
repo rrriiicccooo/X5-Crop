@@ -143,8 +143,10 @@ search, leaving its limited budget for the remaining complete interpretations. S
 Every surviving interpretation still requires the full boundary, independent-evidence, and output-safety checks.
 When both photo positioning and top/bottom boundaries are ambiguous, reports retain existing alternatives for each
 axis for manual review. These proposals still require complete safety qualification.
-The program also compares two-dimensional texture on both sides of a boundary in the original pixels, adding
-background information that a single scan line may miss. Local texture alone does not establish that fragments
+The program also compares two-dimensional texture on both sides of longitudinal and short-axis boundaries in the
+original pixels, adding background information that a single scan line may miss. All original peaks are measured
+and checked against the available resources as a complete batch; an incomplete batch still requires manual review.
+Local texture alone does not establish that fragments
 belong to one photo boundary, and a local closure cannot cancel a required source-wide check.
 When both longitudinal boundaries of every photo are independently established, the program also checks sampling
 coverage and background texture within each photo's actual extent. A short photo can therefore retain valid support

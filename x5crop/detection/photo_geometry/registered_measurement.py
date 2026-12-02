@@ -39,7 +39,8 @@ from .registered_transition_measurement import (
 )
 from .transition_peak_capture import TransitionPeakCapture, peak_source_receipt
 from .physical_identity import physical_observation_id
-from .native_background_texture import native_background_texture_query, measure_native_background_texture
+from .native_background_texture import (native_background_texture_query, measure_native_background_texture,
+    NATIVE_BACKGROUND_TEXTURE_PURPOSES, native_texture_planning_visits, native_texture_batch_metadata_bytes)
 
 
 _BASELINE_WINDOWS = (
@@ -527,7 +528,8 @@ def measure_registered_queries(
                     if max_peak_temporary_bytes is None else max_peak_temporary_bytes)
     origin_retained = existing_peak_source_retained_bytes
     pixel_limit = 128 * field.source_extent.width * field.source_extent.height if max_pixel_query_count is None else max_pixel_query_count
-    if any(type(value) is not int or value < 0 for value in (existing_pixel_query_count, pixel_limit, source_limit)):
+    if any(type(value) is not int or value < 0 for value in (existing_pixel_query_count, pixel_limit, source_limit,
+            existing_peak_source_retained_bytes, existing_peak_source_value_visit_bound)):
         raise ValueError("registered measurement requires finite source work bounds")
     source_visits, registered_pixels = 0, existing_pixel_query_count
     for query in queries:
@@ -554,7 +556,7 @@ def measure_registered_queries(
         nonlocal origin_retained
         result = replace(result, coverage=replace(result.coverage,
             peak_temporary_bytes=result.coverage.peak_temporary_bytes + origin_retained))
-        origin_retained += result.coverage.peak_source_retained_bytes
+        origin_retained += result.coverage.retained_bytes
         results[result.query.query_id] = result
     for query in execution:
         if query.query_id in results:
@@ -569,7 +571,8 @@ def measure_registered_queries(
         source_preflight_completed = True
         if baseline.purpose == QueryPurpose.SEQUENCE_BASELINE:
             used_visits = existing_peak_source_value_visit_bound + sum(
-                m.coverage.peak_source_value_visit_bound for m in results.values())
+                m.coverage.peak_source_value_visit_bound + m.coverage.native_texture_value_visit_bound
+                for m in results.values())
             # Length-only admission precedes the new domain/buffer scans. An
             # exhausted original pool cannot pay their fixed per-trace/domain
             # scan and per-window capture preflights.
@@ -609,18 +612,23 @@ def measure_registered_queries(
         # Each lattice is fully consumed before another is premeasured.
         # Reports retain scalar/transition facts, never these pixel arrays.
         del premeasured
-        if baseline.purpose == QueryPurpose.CROSS_BASELINE:
-            members = tuple(results[q.query_id] for q in queries if q.query_id in cross_ids)
+        if baseline.purpose in (QueryPurpose.CROSS_BASELINE, QueryPurpose.SEQUENCE_BASELINE):
+            member_ids = frozenset(q.query_id for q in (baseline, *windows))
+            members = tuple(results[q.query_id] for q in queries if q.query_id in member_ids)
+            siblings = tuple(m for qid, m in results.items() if qid not in member_ids)
             prior_pixels = sum(m.coverage.pixel_query_count for m in members)
             members = _add_native_background_textures(field, members, spec,
                 existing_pixel_query_count=registered_pixels-prior_pixels,
                 max_pixel_query_count=pixel_limit, max_peak_temporary_bytes=source_limit,
-                existing_peak_source_retained_bytes=existing_peak_source_retained_bytes,
-                existing_peak_source_value_visit_bound=existing_peak_source_value_visit_bound)
+                existing_peak_source_retained_bytes=existing_peak_source_retained_bytes
+                    + sum(m.coverage.retained_bytes for m in siblings),
+                existing_peak_source_value_visit_bound=existing_peak_source_value_visit_bound
+                    + sum(m.coverage.peak_source_value_visit_bound + m.coverage.native_texture_value_visit_bound
+                          for m in siblings))
             results.update((m.query.query_id, m) for m in members)
             registered_pixels += sum(m.coverage.pixel_query_count for m in members) - prior_pixels
             origin_retained = existing_peak_source_retained_bytes + sum(
-                m.coverage.peak_source_retained_bytes for m in results.values())
+                m.coverage.retained_bytes for m in results.values())
     return tuple(results[query.query_id] for query in queries)
 
 
@@ -631,46 +639,57 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
     pixels = field.source_extent.width * field.source_extent.height
     pixel_limit = 128 * pixels if max_pixel_query_count is None else max_pixel_query_count
     memory_limit = 10 * pixels + 32 * 1024 * 1024 if max_peak_temporary_bytes is None else max_peak_temporary_bytes
-    if any(type(value) is not int or value < 0 for value in (existing_pixel_query_count, pixel_limit, memory_limit)):
+    if any(type(value) is not int or value < 0 for value in (existing_pixel_query_count, pixel_limit, memory_limit,
+            existing_peak_source_retained_bytes, existing_peak_source_value_visit_bound)):
         raise ValueError("native background texture requires finite source work bounds")
     # Freeze every window from the full raw transition batch, before any new
     # pixel read. Source bounds and work failure cannot select a useful prefix.
-    plans = {m.query.query_id: tuple(native_background_texture_query(field.source_extent, m.query, t, spec)
-                                    for t in m.transitions)
-             for m in measurements if m.state == EvidenceState.SUPPORTED
-             and m.query.purpose in (QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR)}
-    extra = sum(q.pixel_query_count for batch in plans.values() for q in batch)
-    origin_retained = existing_peak_source_retained_bytes + sum(m.coverage.peak_source_retained_bytes for m in measurements)
-    peak = max(origin_retained + max((q.peak_temporary_bytes for batch in plans.values() for q in batch), default=0),
-               max((m.coverage.peak_temporary_bytes for m in measurements), default=0))
-    bound_exceeded = (existing_pixel_query_count + sum(m.coverage.pixel_query_count for m in measurements)
+    applicable = tuple(m for m in measurements if m.state == EvidenceState.SUPPORTED
+                       and m.query.purpose in NATIVE_BACKGROUND_TEXTURE_PURPOSES)
+    counts = {m.query.query_id: len(m.transitions) for m in applicable}
+    planning = sum(native_texture_planning_visits(n) for n in counts.values())
+    metadata = native_texture_batch_metadata_bytes(sum(counts.values()), len(counts))
+    origin_retained = existing_peak_source_retained_bytes + sum(m.coverage.retained_bytes for m in measurements)
+    used = (existing_pixel_query_count + sum(m.coverage.pixel_query_count for m in measurements)
                       + existing_peak_source_value_visit_bound
-                      + sum(m.coverage.peak_source_value_visit_bound for m in measurements)
-                      + extra > pixel_limit or peak > memory_limit)
+                      + sum(m.coverage.peak_source_value_visit_bound
+                            + m.coverage.native_texture_value_visit_bound for m in measurements))
+    # Length-only admission comes before the complete plan/index allocation.
+    admitted = used + planning <= pixel_limit and origin_retained + metadata <= memory_limit
+    plans = ({m.query.query_id: tuple(native_background_texture_query(field.source_extent, m.query, t, spec)
+                                     for t in m.transitions) for m in applicable} if admitted else {})
+    extra = sum(q.pixel_query_count for batch in plans.values() for q in batch)
+    peak = max(origin_retained + metadata
+               + max((q.peak_temporary_bytes for batch in plans.values() for q in batch), default=0),
+               max((m.coverage.peak_temporary_bytes for m in measurements), default=0))
+    bound_exceeded = not admitted or used + planning + extra > pixel_limit or peak > memory_limit
     results = []
     for measured in measurements:
-        batch = plans.get(measured.query.query_id)
-        if batch is None:
+        count = counts.get(measured.query.query_id)
+        if count is None:
             results.append(measured)
             continue
-        count = len(batch)
+        visits = native_texture_planning_visits(count) if admitted else 0
         if bound_exceeded:
             coverage = replace(measured.coverage, complete=False, native_texture_query_count=count,
                 native_texture_completed_count=0, native_texture_bound_exceeded=True,
+                native_texture_value_visit_bound=visits,
+                peak_temporary_bytes=max(measured.coverage.peak_temporary_bytes,
+                    origin_retained + metadata if admitted else 0),
                 peak_source_reference_count=0,
                 peak_source_retained_bytes=(measured.coverage.peak_source_retained_bytes
                     - sum(t.peak_source.retained_bytes for t in measured.transitions if t.peak_source is not None)))
             results.append(replace(measured, state=EvidenceState.UNAVAILABLE, transitions=(), coverage=coverage))
             continue
+        batch = plans[measured.query.query_id]
         transitions = tuple(replace(t, native_background_texture=measure_native_background_texture(field, q))
                             for t, q in zip(measured.transitions, batch, strict=True))
         work = sum(q.pixel_query_count for q in batch)
         total = measured.coverage.pixel_query_count + work
         coverage = replace(measured.coverage, pixel_query_count=total,
             streaming_block_count=max(1, math.ceil(total / spec.maximum_streaming_block_pixels)),
-            peak_temporary_bytes=max(measured.coverage.peak_temporary_bytes,
-                                     origin_retained + max((q.peak_temporary_bytes for q in batch), default=0)),
+            peak_temporary_bytes=peak,
             native_texture_query_count=count, native_texture_completed_count=count,
-            native_texture_pixel_query_count=work)
+            native_texture_pixel_query_count=work, native_texture_value_visit_bound=visits)
         results.append(replace(measured, transitions=transitions, coverage=coverage))
     return tuple(results)

@@ -4522,12 +4522,19 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
+        from x5crop.detection.photo_geometry.native_background_texture import validate_native_background_texture_batches
+        validate_native_background_texture_batches(tuple(decoded_measurements),
+            WorkspaceExtent(**record["measurement"]["source_extent"]), PHOTO_BOUNDARY_MEASUREMENT_SPEC,
+            existing_pixel_query_count=dense.pixel_query_count,
+            max_pixel_query_count=bounds.max_pixel_queries,
+            max_peak_temporary_bytes=bounds.max_peak_temporary_bytes)
         if (
             len(queries)+1 > bounds.max_registered_queries
             or sum(len(q.trace_positions_px) for q in queries)+dense.registered_trace_count > bounds.max_trace_positions
             or sum(max(1, int(math.ceil(i.width))+1) for q in queries for i in q.search_intervals_px)
                 + dense.coordinate_sample_count > bounds.max_coordinate_samples
-            or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"] for item in receipts)
+            or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"]
+                + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits + polarity_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
@@ -4539,7 +4546,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             raise ValueError("development measurement changed the canonical source identity")
         validate_peak_source_measurements(decoded_measurements, source_id=source_id, source_extent=extent)
         if "work" in lane and lane["work"]["peak_source_value_visit_bound"] != (
-                sum(item["peak_source_value_visit_bound"] for item in receipts)
+                sum(item["peak_source_value_visit_bound"] + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits + polarity_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:

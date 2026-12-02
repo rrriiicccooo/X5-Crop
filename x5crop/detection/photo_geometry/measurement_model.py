@@ -580,6 +580,7 @@ class PhotoBoundaryCoverageReceipt:
     native_texture_completed_count: int = 0
     native_texture_pixel_query_count: int = 0
     native_texture_bound_exceeded: bool = False
+    native_texture_value_visit_bound: int = 0
     peak_source_value_visit_bound: int = 0
     peak_source_group_count: int = 0
     peak_source_reference_count: int = 0
@@ -588,6 +589,19 @@ class PhotoBoundaryCoverageReceipt:
     peak_source_capture_attempted: bool = False
     peak_source_preflight_completed: bool = False
     peak_source_planning_value_visit_bound: int = 0
+
+    @property
+    def native_texture_retained_bytes(self) -> int:
+        # Sixteen 8-byte numeric/reference slots per complete query/result.
+        return 128 * self.native_texture_completed_count
+
+    @property
+    def retained_bytes(self) -> int:
+        return self.peak_source_retained_bytes + self.native_texture_retained_bytes
+
+    @property
+    def value_visit_bound(self) -> int:
+        return self.peak_source_value_visit_bound + self.native_texture_value_visit_bound
 
     def __post_init__(self) -> None:
         counts = (
@@ -601,6 +615,7 @@ class PhotoBoundaryCoverageReceipt:
             self.native_texture_query_count,
             self.native_texture_completed_count,
             self.native_texture_pixel_query_count,
+            self.native_texture_value_visit_bound,
             self.peak_source_value_visit_bound,
             self.peak_source_group_count,
             self.peak_source_reference_count,
@@ -621,7 +636,7 @@ class PhotoBoundaryCoverageReceipt:
                     self.peak_source_reference_count, self.peak_source_retained_bytes,
                     self.peak_source_planning_value_visit_bound))
                 or self.peak_source_bound_exceeded and (self.peak_source_group_count or self.peak_source_reference_count)
-                or self.peak_temporary_bytes < self.peak_source_retained_bytes):
+                or self.peak_temporary_bytes < self.retained_bytes):
             raise ValueError("peak source coverage exceeds its retained memory or whole-query state")
         derived = (
             self.registered_trace_count == self.completed_trace_count
@@ -632,7 +647,8 @@ class PhotoBoundaryCoverageReceipt:
         )
         if (type(self.native_texture_bound_exceeded) is not bool
                 or any(type(value) is not int for value in (self.native_texture_query_count,
-                    self.native_texture_completed_count, self.native_texture_pixel_query_count))
+                    self.native_texture_completed_count, self.native_texture_pixel_query_count,
+                    self.native_texture_value_visit_bound))
                 or self.native_texture_query_count > 2 * self.completed_coordinate_count
                 or self.native_texture_completed_count > self.native_texture_query_count
                 or self.native_texture_pixel_query_count > self.pixel_query_count):
