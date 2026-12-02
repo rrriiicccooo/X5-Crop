@@ -44,7 +44,7 @@ from .output_model import (
 from .template_placement import FormatPlacement, TemplateFrame
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_common_source_size import CommonSourceSizeProof
-from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof
+from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof, NativeSourceOutputSizeProof
 from .template_cross_model import (
     CrossLineProjectionBasis,
     CrossRoleBinding,
@@ -1094,7 +1094,7 @@ def common_h_output_footprint(
     placements: tuple[FormatPlacement, ...],
     outputs: tuple[OutputFootprint, ...],
     *, projections: tuple[FeasiblePlacementProjection, ...] = (),
-    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None,
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | None = None,
 ) -> CommonOutputFootprint:
     """Keep the existing same-sequence H-competition contract."""
     if not placements:
@@ -1141,7 +1141,7 @@ def _common_output_footprint(
     *, projections: tuple[FeasiblePlacementProjection, ...] = (),
     identity_prefix: str,
     source_size_proof: CommonSourceSizeProof | None = None,
-    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None,
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | None = None,
 ) -> CommonOutputFootprint:
     """Cover one slot under every supplied explanation with proven fixed size.
 
@@ -1159,6 +1159,11 @@ def _common_output_footprint(
             or any(placement.source_scan_geometry != native_photo_output_size_proof.physical_source_geometry
                    for placement in placements)):
         raise ValueError('native common dimensions changed a member physical source state')
+    if isinstance(native_photo_output_size_proof,NativeSourceOutputSizeProof) and any(
+            placement.placement_id != native_photo_output_size_proof.source_placement_id
+            or placement.sequence_fit != native_photo_output_size_proof.sequence_fit
+            for placement in placements):
+        raise ValueError('source Review dimensions borrowed another original placement')
     same_w_fields = (
         "lane_id", "frame_spec", "output_slot_count", "width_axis", "height_axis",
         "width_authority_px", "height_authority_px",

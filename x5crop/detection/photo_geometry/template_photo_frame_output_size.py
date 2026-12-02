@@ -8,6 +8,7 @@ state.  The measured axis below sizes a window; it is not a placement source.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from enum import Enum
 
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole
@@ -16,6 +17,8 @@ from .source_geometry import SourceScanGeometry
 from .template_cross_model import CrossEvidence, CrossFitStatus, CrossRoleBinding
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_photo_frame_height import frame_pair_height_interval, _native_projection_size_bound
+from .template_photo_frame_measurement import PhotoFrameMeasurementScope
+from .template_model import SequenceFit
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,116 @@ class NativePhotoFrameOutputSizeProof:
         return self.sizing_source_geometry.fixed_output_size
 
 
+@dataclass(frozen=True)
+class NativeSourceOutputSizeProof:
+    """Measured dimensions for one unchanged source placement's Review.
+
+    The original physical H and every original output protection remain owned
+    by that placement. Unclosed Frame Cross interpretations stay in their
+    original collection; this record does not qualify them or select a phase.
+    """
+
+    physical_source_geometry: SourceScanGeometry
+    source_placement_id: str
+    sequence_fit: SequenceFit
+    frame_scopes: tuple[PhotoFrameMeasurementScope, ...]
+    donors: tuple[NativePhotoOutputSizeDonor, ...]
+    height_hull_px: FiniteInterval
+    sizing_source_geometry: SourceScanGeometry
+
+    def __post_init__(self):
+        count = len(self.frame_scopes)
+        if (not isinstance(self.physical_source_geometry, SourceScanGeometry)
+                or self.physical_source_geometry.height_state.observation_ids
+                or not isinstance(self.source_placement_id, str) or not self.source_placement_id
+                or not isinstance(self.sequence_fit, SequenceFit)
+                or not isinstance(self.frame_scopes, tuple)
+                or not 1 <= count <= MAX_CROSS_PAIRS
+                or count != self.sequence_fit.template.count
+                or any(not isinstance(scope, PhotoFrameMeasurementScope)
+                       or scope.domain.frame_ordinal != index+1
+                       or not scope.domain.matches_sequence(self.sequence_fit)
+                       for index,scope in enumerate(self.frame_scopes))
+                or len({scope.scope_id for scope in self.frame_scopes}) != count
+                or not isinstance(self.donors, tuple)
+                or not (1 if count == 1 else 2) <= len(self.donors) <= count
+                or any(not isinstance(donor, NativePhotoOutputSizeDonor) for donor in self.donors)
+                or tuple(donor.frame_ordinal for donor in self.donors)
+                   != tuple(sorted({donor.frame_ordinal for donor in self.donors}))
+                or any(donor.frame_ordinal > count
+                       or donor.scope_id != self.frame_scopes[donor.frame_ordinal-1].scope_id
+                       for donor in self.donors)):
+            raise ValueError('source Review dimensions lost their exact source, interpretation or native donors')
+        raw = tuple(identity for donor in self.donors for identity in donor.raw_transition_ids)
+        if len(raw) != len(set(raw)):
+            raise ValueError('source Review dimensions reused raw evidence across independent photos')
+        expected = FiniteInterval(min(donor.height_px.minimum for donor in self.donors),
+                                  max(donor.height_px.maximum for donor in self.donors))
+        if self.height_hull_px != expected:
+            raise ValueError('source Review dimensions changed the complete measured OR envelope')
+        sizing = _sizing_source(self.physical_source_geometry,self.donors,expected)
+        if replace(sizing,geometry_id=self.sizing_source_geometry.geometry_id) != self.sizing_source_geometry:
+            raise ValueError('source Review dimensions changed measured H, physical W or its representative')
+
+    @property
+    def fixed_size(self):
+        return self.sizing_source_geometry.fixed_output_size
+
+
+class NativeSourceSizeFailure(str, Enum):
+    SOURCE_SCOPE_UNAVAILABLE = 'source_scope_unavailable'
+    INDEPENDENT_DONORS_UNAVAILABLE = 'independent_donors_unavailable'
+    SIZE_EVIDENCE_CONFLICT = 'size_evidence_conflict'
+
+
+@dataclass(frozen=True)
+class NativeSourceOutputSizeAssessment:
+    source_placement_id: str
+    donors: tuple[NativePhotoOutputSizeDonor,...]
+    proof: NativeSourceOutputSizeProof | None
+    failure: NativeSourceSizeFailure | None
+    detail: str | None
+
+    def __post_init__(self):
+        if (not self.source_placement_id or not isinstance(self.donors,tuple)
+                or any(not isinstance(donor,NativePhotoOutputSizeDonor) for donor in self.donors)
+                or (self.proof is None) != (self.failure is not None)
+                or self.failure is not None and not isinstance(self.failure,NativeSourceSizeFailure)
+                or self.proof is not None and (not isinstance(self.proof,NativeSourceOutputSizeProof)
+                    or self.proof.source_placement_id != self.source_placement_id
+                    or self.proof.donors != self.donors)):
+            raise ValueError('native source size assessment lost its original measurements or outcome')
+
+
+def native_source_output_size_assessment(source, batch, placement, *, source_output_count):
+    """Use all closed donors without claiming that every Frame Cross closed."""
+    from .template_photo_frame_collection import PhotoFrameCrossCollection
+    from .template_placement import FormatPlacement
+    if not isinstance(batch,PhotoFrameCrossCollection) or not isinstance(placement,FormatPlacement):
+        raise TypeError('source Review dimensions require the typed original collection and placement')
+    count = batch.budget.frame_count
+    if (source.height_state.observation_ids or source != placement.source_scan_geometry
+            or source_output_count != count or placement.output_slot_count != count
+            or len(batch.frame_scopes) != count or len(batch.registrations) != count
+            or len(batch.assessments) != count
+            or any(not scope.domain.matches_sequence(placement.sequence_fit) for scope in batch.frame_scopes)):
+        return NativeSourceOutputSizeAssessment(placement.placement_id,(),None,
+            NativeSourceSizeFailure.SOURCE_SCOPE_UNAVAILABLE,None)
+    donors = native_photo_output_size_donors(batch)
+    if len(donors) < (1 if count == 1 else 2):
+        return NativeSourceOutputSizeAssessment(placement.placement_id,donors,None,
+            NativeSourceSizeFailure.INDEPENDENT_DONORS_UNAVAILABLE,None)
+    height = FiniteInterval(min(donor.height_px.minimum for donor in donors),
+                            max(donor.height_px.maximum for donor in donors))
+    try:
+        proof=NativeSourceOutputSizeProof(source,placement.placement_id,placement.sequence_fit,
+            batch.frame_scopes,donors,height,_sizing_source(source,donors,height))
+    except ValueError as error:
+        return NativeSourceOutputSizeAssessment(placement.placement_id,donors,None,
+            NativeSourceSizeFailure.SIZE_EVIDENCE_CONFLICT,str(error))
+    return NativeSourceOutputSizeAssessment(placement.placement_id,donors,proof,None,None)
+
+
 def native_photo_frame_output_size_proof(source, batch):
     return native_photo_frame_output_size_assessment(source,batch)[0]
 
@@ -117,6 +230,24 @@ def native_photo_frame_output_size_assessment(source, batch):
         raise ValueError('native output sizing requires the entire independent Frame batch')
     if source.height_state.observation_ids:
         return None,0
+    donors = native_photo_output_size_donors(batch)
+    if len(donors) < (1 if len(batch.frame_scopes) == 1 else 2):
+        return None,len(donors)
+    height = FiniteInterval(min(donor.height_px.minimum for donor in donors),
+                             max(donor.height_px.maximum for donor in donors))
+    return NativePhotoFrameOutputSizeProof(source,
+        tuple(scope.scope_id for scope in batch.frame_scopes),
+        tuple(len(fits) for fits in batch.frozen_member_fits), donors, height,
+        _sizing_source(source, donors, height)),len(donors)
+
+
+def native_photo_output_size_donors(batch):
+    """Measure every already closed independent pair, before output inspection.
+
+    A different Frame's missing authority does not erase a closed measurement.
+    This helper never declares the collection complete or changes its members.
+    The complete-Frame consumer above retains its original completeness gate.
+    """
     donors = []
     for assessment in batch.assessments:
         cross = assessment.competition
@@ -153,15 +284,7 @@ def native_photo_frame_output_size_assessment(source, batch):
             fit.lane_reference_trace_px, top, bottom, raw,
             frame_pair_height_interval(top, bottom, fit.lane_reference_trace_px,
                                        FiniteInterval.exact(fit.lane_reference_trace_px))))
-    if len(donors) < (1 if len(batch.frame_scopes) == 1 else 2):
-        return None,len(donors)
-    height = FiniteInterval(min(donor.height_px.minimum for donor in donors),
-                             max(donor.height_px.maximum for donor in donors))
-    donors = tuple(donors)
-    return NativePhotoFrameOutputSizeProof(source,
-        tuple(scope.scope_id for scope in batch.frame_scopes),
-        tuple(len(fits) for fits in batch.frozen_member_fits), donors, height,
-        _sizing_source(source, donors, height)),len(donors)
+    return tuple(donors)
 
 
 def native_photo_frame_output_size_bounds(batch):
@@ -175,10 +298,11 @@ def native_photo_frame_output_size_bounds(batch):
     for assessment in batch.assessments:
         observations = assessment.registration.registered.observations
         raw_count = len(assessment.registration.original_transition_ids)
-        member_count = len(assessment.member_fits)
+        members = assessment.member_fits or ()
+        member_count = len(members)
         visits += 512 + 128 * (len(observations) + raw_count + member_count)
         retained += 4096 + 256 * (len(observations) + raw_count + member_count)
-        for fit in assessment.member_fits:
+        for fit in members:
             trace_count = sum(len(binding.effective_trace_coordinates_px)
                               for binding in fit.direct_bindings)
             vertex_count = sum(_native_projection_size_bound(binding,binding.native_continuity_constraint)

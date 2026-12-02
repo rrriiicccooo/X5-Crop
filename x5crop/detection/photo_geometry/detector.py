@@ -74,6 +74,7 @@ from .template_runtime_model import (
     TemplateSourceProposal,
     TemplateSourceSelection,
     source_lane_proposal,
+    template_placement_peak_temporary_bytes,
 )
 from .template_selection import (
     select_lane_template_placement,
@@ -697,24 +698,8 @@ def reconstruct_photo_geometry(
                         for item in (values.proposal, *values.alternatives)
                         if item.acceptability_features is not None
                     ),
-                    peak_temporary_bytes=max(
-                        lane.measurement_work.peak_temporary_bytes,
-                        phase_receipt.peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
-                        lane.cross_registration_work.membership_cache_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
-                        lane.cross_registration_work.photo_domain_support_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
-                        0 if lane.photo_frame_registration_stage is None else max(
-                            lane.photo_frame_registration_stage.work.started_peak_temporary_byte_bound,
-                            lane.photo_frame_registration_stage.started_retained_byte_bound+max(
-                                lane.measurement_work.peak_temporary_bytes,
-                                lane.cross_registration_work.photo_domain_support_peak_temporary_bytes
-                                + lane.measurement_work.source_width_chain_retained_bytes)),
-                        0 if values.photo_frame_cross is None else values.photo_frame_cross.work.started_peak_temporary_byte_bound,
-                        0 if values.photo_frame_output_attempt is None or not (
-                            values.photo_frame_output_attempt.height_measurement_started
-                            or values.photo_frame_output_attempt.output_size_measurement_started
-                            or values.photo_frame_output_attempt.common_output is not None)
-                            else values.photo_frame_output_attempt.plan.peak_temporary_byte_bound,
-                    ),
+                    peak_temporary_bytes=template_placement_peak_temporary_bytes(
+                        lane,values.photo_frame_cross,values.photo_frame_output_attempt),
                     bound_exceeded=bound_exceeded,
                     common_h_composition_count=values.common_h_composition_count,
                 ),
@@ -731,6 +716,7 @@ def reconstruct_photo_geometry(
     # historical qualification is post-Gate development analysis only; its
     # request never changes candidate, source-proposal or output authority.
     from .template_phase_review import build_independent_phase_review
+    from .source_native_size_review import build_source_native_size_review
 
     if complete_phase_validation_requested:
         from .template_phase_output import build_complete_phase_output
@@ -739,12 +725,16 @@ def reconstruct_photo_geometry(
     for lane in reconstructed:
         independent = build_independent_phase_review(lane.prepared)
         retained = (0 if independent is None else independent.peak_temporary_bytes)
+        sized=build_source_native_size_review(lane,source_output_count=resolved.output_slot_count,
+            retained_review_bytes=retained)
+        sized_peak=0 if sized is None else sized.peak_temporary_bytes
+        retained += 0 if sized is None else sized.own_retained_byte_bound
         complete = (build_complete_phase_output(lane.prepared, retained_review_bytes=retained)
                     if complete_phase_validation_requested else None)
         complete_peak = 0 if complete is None else complete.peak_temporary_bytes
         evidence_lanes.append(replace(lane, independent_phase_review=independent,
-            complete_phase_output=complete, work=replace(lane.work,
-                peak_temporary_bytes=max(lane.work.peak_temporary_bytes, retained + complete_peak))))
+            source_native_size_review=sized,complete_phase_output=complete, work=replace(lane.work,
+                peak_temporary_bytes=max(lane.work.peak_temporary_bytes,sized_peak,retained + complete_peak))))
     reconstructed = tuple(evidence_lanes)
     return PhotoGeometryDetectionResult(
         resolved_output_slots=resolved,

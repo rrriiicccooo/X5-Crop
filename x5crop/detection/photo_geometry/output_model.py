@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .template_common_source_size import CommonSourceSizeProof
-    from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof
+    from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof, NativeSourceOutputSizeProof
 
 from ...domain import Box, EvidenceState, FiniteInterval, ObservationId, WorkspaceExtent
 from ...geometry.convex import (
@@ -664,7 +664,7 @@ class CommonOutputFootprint:
     source_extent: WorkspaceExtent
     authority_profile_id: str
     source_size_proof: CommonSourceSizeProof | None = None
-    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | None = None
 
     def __post_init__(self) -> None:
         if not self.members or any(not isinstance(member, OutputFootprint) for member in self.members):
@@ -696,13 +696,18 @@ class CommonOutputFootprint:
                     or proof.placement_ids != tuple(p for p, _ in identities)):
                 raise ValueError("common output borrowed an incomplete or unrelated source size proof")
         if self.native_photo_output_size_proof is not None:
-            from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof
+            from .template_photo_frame_output_size import NativePhotoFrameOutputSizeProof, NativeSourceOutputSizeProof
             proof = self.native_photo_output_size_proof
             if (self.source_size_proof is not None
-                    or not isinstance(proof, NativePhotoFrameOutputSizeProof)
+                    or not isinstance(proof, (NativePhotoFrameOutputSizeProof, NativeSourceOutputSizeProof))
                     or self.fixed_size != proof.fixed_size
-                    or not 1 <= first.lane_ordinal <= len(proof.frame_member_counts)
-                    or len(self.members) != proof.frame_member_counts[first.lane_ordinal - 1]
+                    or isinstance(proof,NativePhotoFrameOutputSizeProof) and (
+                        not 1 <= first.lane_ordinal <= len(proof.frame_member_counts)
+                        or len(self.members) != proof.frame_member_counts[first.lane_ordinal - 1])
+                    or isinstance(proof,NativeSourceOutputSizeProof) and (
+                        not 1 <= first.lane_ordinal <= len(proof.frame_scopes)
+                        or len(self.members) != 1
+                        or first.placement_id != proof.source_placement_id)
                     or any(member.fixed_size != proof.physical_source_geometry.fixed_output_size
                            for member in self.members)):
                 raise ValueError('common output borrowed unrelated native output-only size evidence')

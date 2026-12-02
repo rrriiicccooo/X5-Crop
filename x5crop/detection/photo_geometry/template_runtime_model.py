@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .template_phase_output import CompletePhaseOutputProof
+    from .source_native_size_review import SourceNativeSizeReview
 
 from ...domain import EvidenceState, FiniteInterval
 from ..gate_checks import DetectionFailureFact, TypedAssessment
@@ -1199,6 +1200,26 @@ class TemplatePlacementWorkReceipt:
             raise TypeError("placement bound status must be boolean")
 
 
+def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_frame_output_attempt=None):
+    """Original pre-Review peak, derived once from the immutable stage receipts."""
+    chain=lane.measurement_work.source_width_chain_retained_bytes
+    stage=lane.photo_frame_registration_stage
+    return max(
+        lane.measurement_work.peak_temporary_bytes,
+        lane.phase_competition.receipt.peak_temporary_bytes+chain,
+        lane.cross_registration_work.membership_cache_peak_temporary_bytes+chain,
+        lane.cross_registration_work.photo_domain_support_peak_temporary_bytes+chain,
+        0 if stage is None else max(stage.work.started_peak_temporary_byte_bound,
+            stage.started_retained_byte_bound+max(lane.measurement_work.peak_temporary_bytes,
+                lane.cross_registration_work.photo_domain_support_peak_temporary_bytes+chain)),
+        0 if photo_frame_cross is None else photo_frame_cross.work.started_peak_temporary_byte_bound,
+        0 if photo_frame_output_attempt is None or not (
+            photo_frame_output_attempt.height_measurement_started
+            or photo_frame_output_attempt.output_size_measurement_started
+            or photo_frame_output_attempt.common_output is not None)
+            else photo_frame_output_attempt.plan.peak_temporary_byte_bound)
+
+
 @dataclass(frozen=True)
 class TemplateLaneReconstruction:
     """One lane's proposal, eligibility competition, and selected-only outputs."""
@@ -1222,10 +1243,16 @@ class TemplateLaneReconstruction:
     complete_phase_output: CompletePhaseOutputProof | None = None
     photo_frame_cross: PhotoFrameCrossCollection | None = None
     photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
+    source_native_size_review: SourceNativeSizeReview | None = None
 
     @property
     def common_h_output(self) -> CommonHOutput | None:
         return self.placement_competition.common_h_output
+
+    @property
+    def retained_common_output(self) -> CommonHOutput | SourceNativeSizeReview | None:
+        """The existing single common-proposal slot; source sizing stays Review."""
+        return self.common_h_output if self.common_h_output is not None else self.source_native_size_review
 
     @property
     def source_proposal(self) -> TemplatePlacementProposal:
@@ -1237,6 +1264,21 @@ class TemplateLaneReconstruction:
     def __post_init__(self) -> None:
         if not self.lane_id or self.prepared.lane.domain.lane_id != self.lane_id:
             raise ValueError("template reconstruction lane authority is invalid")
+        sized = self.source_native_size_review
+        if sized is not None:
+            from .source_native_size_review import SourceNativeSizeReview
+            if (not isinstance(sized,SourceNativeSizeReview) or self.common_h_output is not None
+                    or sized.lane_id != self.lane_id or self.photo_frame_cross is None
+                    or sized.parent_placement not in self.placement_competition.placements
+                    or sized.parent_placement.placement_id != self.placement_proposal.placement_id
+                    or sized.work.plan.prior_source_value_visit_bound
+                        != self.prepared.measurement_work.peak_source_value_visit_bound
+                    or sized.work.peak_temporary_bytes > self.work.peak_temporary_bytes
+                    or sized.output_footprints and tuple(output.members[0] for output in sized.output_footprints)
+                        != self.placement_proposal.output_footprints
+                    or sized.size_proof is not None
+                        and sized.size_proof.frame_scopes != self.photo_frame_cross.frame_scopes):
+                raise ValueError('source native size Review changed its original lane or protected proposal')
         if self.complete_phase_output is not None:
             from .template_phase_output import CompletePhaseOutputProof
             if (not isinstance(self.complete_phase_output, CompletePhaseOutputProof)
