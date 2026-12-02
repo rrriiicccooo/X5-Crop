@@ -292,6 +292,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                         for output in lane.output_footprints) else 'aperture_pair'
                 ),
                 "common_h_output": lane.common_h_output,
+                "source_native_size_review": lane.source_native_size_review,
                 "common_h_authority": lane.placement_competition.common_h_authority,
                 "photo_frame_cross_attempt": (
                     lane.photo_frame_cross if lane.common_h_output is None else None

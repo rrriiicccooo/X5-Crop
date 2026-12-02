@@ -12,6 +12,7 @@ from ..detection.photo_geometry.model import BoundaryRole
 from ..detection.photo_geometry.template_placement import TemplateFrame
 from ..detection.workspace import DetectionWorkspace
 from .canvas import DebugRenderCache
+from .source_native_size_panel import draw_source_native_size_review
 from .panel_facts import (
     alignment_summary,
     axis_authority_summaries,
@@ -640,6 +641,10 @@ def long_axis_panel(
             "PHASE REVIEW", style.independent_phase_review_color,
             style, filled=False,
         )
+    draw_source_native_size_review(
+        draw, detection, selected_viewport, style,
+        phase_review_present=bool(native_review),
+    )
     runner_fit = False
     if not runner:
         runner_fit = _draw_fit_start_end(

@@ -1071,6 +1071,8 @@ class GoldAccuracyContractTest(unittest.TestCase):
             "alternative_placement_proposals": [runner],
             "conditional_proposal_placement_id": None,
             "independent_phase_review": None,
+            "common_h_output": None,
+            "source_native_size_review": None,
         }
         labels = _retained_placement_gold_labels(record, lane)
         self.assertEqual([item["geometry_conformance"] for item in labels], ["safe", "safe"])

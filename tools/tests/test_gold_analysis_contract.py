@@ -778,6 +778,8 @@ class GoldAnalysisContractTest(unittest.TestCase):
             "alternative_placement_proposals": [],
             "conditional_proposal_placement_id": None,
             "independent_phase_review": None,
+            "common_h_output": None,
+            "source_native_size_review": None,
         }
 
         def diagnostic(_record, proposal):
@@ -1268,6 +1270,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
             "tools/regression/photo_domain_support_validation.py",
             "tools/regression/report_sequence_validation.py",
             "tools/regression/report_value_validation.py",
+            "tools/regression/source_native_size_validation.py",
         )
         self.assertTrue(set(helper_paths) <= set(COMPARATOR_SOURCE_PATHS))
         with isolated_git_environment(), TemporaryDirectory() as temporary:

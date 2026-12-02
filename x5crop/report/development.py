@@ -265,6 +265,7 @@ def development_report_facts(
                     else typed_read_model(lane.prepared.phase_input)
                 ),
                 "common_h_output": typed_read_model(lane.common_h_output),
+                "source_native_size_review": typed_read_model(lane.source_native_size_review),
                 "common_h_authority": typed_read_model(lane.placement_competition.common_h_authority),
                 "photo_frame_cross_attempt": typed_read_model(
                     lane.photo_frame_cross if lane.common_h_output is None else None

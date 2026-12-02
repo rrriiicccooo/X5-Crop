@@ -88,6 +88,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/report_value_validation.py",
     "tools/regression/sequence_connection_validation.py",
     "tools/regression/sequence_polarity_validation.py",
+    "tools/regression/source_native_size_validation.py",
 )
 
 
@@ -1073,17 +1074,24 @@ def _retained_placement_gold_labels(
             (review["kind"], review["proposal"])
             for review in portfolio["reviews"]
         )
-    common = lane.get("common_h_output")
-    if common is not None:
+    common = lane["common_h_output"]
+    sized_review = lane["source_native_size_review"]
+    if common is not None and sized_review is not None:
+        raise ValueError("retained common output must have one exclusive owner")
+    if common is not None or sized_review is not None:
         from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
+        from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
         from x5crop.detection.photo_geometry.template_output import common_direct_use_budget_assessment
-        physical = _read_common_proof(common, CommonHOutput)
+        common_record = common if common is not None else sized_review
+        physical = _read_common_proof(
+            common_record, CommonHOutput if common is not None else SourceNativeSizeReview,
+        )
         proposals += (("common_output", {
             "placement_id": physical.placement_id,
             "lane_id": physical.lane_id,
             "state": "generated" if physical.failure is None else "unavailable",
             "failure": typed_read_model(physical.failure),
-            "output_footprints": common["output_footprints"],
+            "output_footprints": common_record["output_footprints"],
             "direct_use_budget_assessments": typed_read_model(tuple(
                 common_direct_use_budget_assessment(output) for output in physical.output_footprints)),
             # Composite output is proved against every native member. A

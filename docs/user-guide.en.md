@@ -158,6 +158,9 @@ protection budget, and source-wide safety check to pass.
 Complete boundary pairs from unambiguous photos may independently establish the common crop size. Direct-boundary
 and enclosing-support interpretations of every other photo remain intact, including their full measurement uncertainty.
 Each interpretation must fit the same fixed window; insufficient space or any failed safety check still requires review.
+When independent complete-photo boundary pairs establish the size, the program may also retain one measured-size
+Review proposal covering the original proposal's full protection. Debug Analysis marks this proposal separately;
+unresolved local evidence and its failures remain visible, and manual review is still required.
 When photo extents have independent evidence, the program checks each photo's top/bottom boundaries before
 continuing the whole-scan competing-evidence search. All checks share the same resource limits; any incomplete
 required proof still leads to manual review.

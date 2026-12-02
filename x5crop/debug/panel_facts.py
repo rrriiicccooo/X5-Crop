@@ -21,6 +21,7 @@ from ..detection.photo_geometry.template_direct_role_authority import (
     DirectRoleAuthorityBasis,
 )
 from ..detection.photo_geometry.template_placement import TemplateFrame
+from ..detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
 from ..detection.photo_geometry.template_separator_support import (
     resolve_separator_support,
 )
@@ -123,6 +124,35 @@ def output_footprints(
     detection: FinalDetection,
 ) -> tuple[OutputFootprint | CommonOutputFootprint, ...]:
     return detection.output_footprints
+
+
+def source_native_size_review_facts(
+    detection: FinalDetection,
+) -> tuple[SourceNativeSizeReview, ...]:
+    """Read the measured-size Review records independently of final output."""
+
+    return tuple(
+        lane.source_native_size_review
+        for lane in detection.candidate.geometry.lane_reconstructions
+        if lane.source_native_size_review is not None
+    )
+
+
+def source_native_size_review_footprints(
+    detection: FinalDetection,
+) -> tuple[tuple[int, CommonOutputFootprint], ...]:
+    global_ordinals = {
+        (item.lane_id, item.lane_ordinal): item.global_output_ordinal
+        for item in detection.output_slot_identities
+    }
+    return tuple(sorted(
+        (
+            (global_ordinals[(review.lane_id, output.lane_ordinal)], output)
+            for review in source_native_size_review_facts(detection)
+            for output in review.output_footprints
+        ),
+        key=lambda item: item[0],
+    ))
 
 
 def selection_summary(detection: FinalDetection) -> str:
