@@ -367,8 +367,11 @@ def _registration_storage_bound(prepared):
     return 65536+3*runs*(8192+512*raw+128*runs)
 
 
-def validate_photo_frame_collection_parent(prepared,batch):
+def validate_photo_frame_collection_parent(prepared,batch,*,additional_retained_temporary_bytes=0):
     """Check immutable provenance without repeating tracking or numerical fits."""
+    from .template_runtime_model import template_pre_frame_peak_temporary_bytes
+    if type(additional_retained_temporary_bytes) is not int or additional_retained_temporary_bytes<0:
+        raise ValueError('Frame Cross collection retained allocation must be nonnegative')
     phase=prepared.phase_competition
     original=prepared.cross_input
     cross=prepared.cross_competition
@@ -379,8 +382,7 @@ def validate_photo_frame_collection_parent(prepared,batch):
         0 if membership is None else sum(scope.work.visited_count for scope in membership.scopes),
         cross.receipt.compatible_pair_count,cross.receipt.evaluated_fit_count,
         0 if membership is None else sum(scope.retained_bytes for scope in membership.scopes),
-        max(prepared.measurement_work.peak_temporary_bytes,phase.receipt.peak_temporary_bytes,
-            work.membership_cache_peak_temporary_bytes,work.photo_domain_support_peak_temporary_bytes),
+        template_pre_frame_peak_temporary_bytes(prepared)+additional_retained_temporary_bytes,
         original.maximum_registered_runs_per_role,original.maximum_fitted_observations,
         original.maximum_compatible_pairs,original.maximum_evaluated_fits,
         prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes)

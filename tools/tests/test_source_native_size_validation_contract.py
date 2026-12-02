@@ -31,8 +31,8 @@ def _replay_fixture(unresolved=(3,)):
     native=tuple(output_footprint_from_template_placement(parent,projection,
         lane=case.prepared.lane,lane_ordinal=ordinal,layout='horizontal') for ordinal in range(1,4))
     budgets=tuple(fixed_output_coverage(output) for output in native)
-    measurement=SimpleNamespace(**vars(case.prepared.measurement_work),
-        source_width_chain_retained_bytes=0,peak_source_value_visit_bound=0)
+    measurement=SimpleNamespace(**{**vars(case.prepared.measurement_work),
+        'source_width_chain_retained_bytes':0,'peak_source_value_visit_bound':0})
     prepared=SimpleNamespace(**{**vars(case.prepared),
         'measurement_work':measurement,'photo_frame_registration_stage':None})
     proposal=SimpleNamespace(placement_id=parent.placement_id,output_footprints=native,

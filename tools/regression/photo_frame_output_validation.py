@@ -262,7 +262,9 @@ def validate_photo_frame_output_replay(
     source_output_count: int,
     layout: str,
     outer_placement: FormatPlacement | None,
-) -> None:
+    additional_retained_temporary_bytes: int = 0,
+    collection_only: bool = False,
+) -> PhotoFrameCrossCollection | None:
     """Reproduce every Frame interpretation, work receipt, and fixed window.
 
     ``source_geometry`` precedes this native-H attempt. ``source_output_count``
@@ -270,17 +272,24 @@ def validate_photo_frame_output_replay(
     ``outer_placement`` must be independently reconstructed from the original
     unscoped canonical phase/Cross, rather than read from the saved common proof.
     An incomplete collection has no output attempt and accepts only ``None``.
+    ``collection_only`` replays measurements and work without claiming Frame
+    output authority, including for a complete collection. Extra retained
+    bytes are supplied by the caller's independently validated earlier stage;
+    they consume the unchanged source allowance.
     """
     try:
         if (not isinstance(saved_collection, PhotoFrameCrossCollection)
                 or saved_attempt is not None and not isinstance(saved_attempt, PhotoFrameOutputAttempt)
                 or not isinstance(source_geometry, SourceScanGeometry)
                 or type(source_output_count) is not int or source_output_count <= 0
+                or type(additional_retained_temporary_bytes) is not int or additional_retained_temporary_bytes<0
+                or type(collection_only) is not bool or collection_only and saved_attempt is not None
                 or layout not in ("horizontal", "vertical")
                 or outer_placement is not None and (not isinstance(outer_placement, FormatPlacement)
                     or outer_placement.photo_frame_measurement_scope is not None)):
             raise ValueError("photo-frame output replay requires typed original source and proof roots")
-        validate_photo_frame_collection_parent(prepared, saved_collection)
+        validate_photo_frame_collection_parent(prepared, saved_collection,
+            additional_retained_temporary_bytes=additional_retained_temporary_bytes)
         reserved, keys = _registered_keys(prepared, saved_collection, saved_attempt,
                                           source_geometry, outer_placement)
         with source_identity_scope(reserved_ids=reserved, registered_keys=keys):
@@ -293,12 +302,8 @@ def validate_photo_frame_output_replay(
             registration_stage = (None if saved_stage is None
                                   else _replay_registration_stage(prepared, saved_stage))
             work = prepared.cross_registration_work
-            source_width_chain_bytes = getattr(
-                prepared.measurement_work, 'source_width_chain_retained_bytes', 0)
-            prior_peak = max(prepared.measurement_work.peak_temporary_bytes,
-                prepared.phase_competition.receipt.peak_temporary_bytes + source_width_chain_bytes,
-                work.membership_cache_peak_temporary_bytes + source_width_chain_bytes,
-                work.photo_domain_support_peak_temporary_bytes)
+            from x5crop.detection.photo_geometry.template_runtime_model import template_pre_frame_peak_temporary_bytes
+            prior_peak=template_pre_frame_peak_temporary_bytes(prepared)+additional_retained_temporary_bytes
             replayed = build_photo_frame_cross_collection(
                 phase=prepared.phase_competition,
                 source_width_authority=prepared.source_frame_width_authority,
@@ -317,6 +322,8 @@ def validate_photo_frame_output_replay(
                 registration_stage=registration_stage,
             )
             _same(saved_collection, replayed, "collection")
+            if collection_only:
+                return replayed
             if not replayed.complete:
                 if saved_attempt is not None:
                     raise ValueError("photo-frame output replay retained an output attempt for an incomplete collection")

@@ -2305,6 +2305,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
         NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, NativeCommonOutputSizeProof,
     )
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
+    from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2324,7 +2325,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SequenceConnectionEvidence, SequenceConnectionWork, SequencePolarityProof, SequencePolarityWork, PhotoDomainSupport,
                      PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
                      TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact,
-                     NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, SourceNativeSizeReview, NativeCommonOutputSizeProof):
+                     NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, SourceNativeSizeReview, NativeCommonOutputSizeProof,
+                     GlobalCommonSizeRecovery):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -3402,6 +3404,10 @@ def _validate_geometry(
         from .source_native_size_validation import validate_source_native_size_review
         validate_source_native_size_review(lane,
             source_output_count=geometry['output_slot_count'],
+            source_geometry=expected_shared or _read_common_proof(lane['source_scan_geometry'],SourceScanGeometry),
+            expected_source_extent=expected_source_extent,read_proof=_read_common_proof)
+        from .global_common_size_validation import validate_global_common_size_recovery
+        validate_global_common_size_recovery(lane,source_output_count=geometry['output_slot_count'],
             source_geometry=expected_shared or _read_common_proof(lane['source_scan_geometry'],SourceScanGeometry),
             expected_source_extent=expected_source_extent,read_proof=_read_common_proof)
         lane_ids.append(lane_id)
@@ -4652,6 +4658,8 @@ def _validate_development(record: dict[str, Any]) -> None:
             or lane["independent_phase_review"] != production_lane["independent_phase_review"]
             or "source_native_size_review" not in lane
             or lane["source_native_size_review"] != production_lane["source_native_size_review"]
+            or "global_common_size_recovery" not in lane
+            or lane["global_common_size_recovery"] != production_lane["global_common_size_recovery"]
             or "common_h_output" not in lane
             or lane["common_h_output"] != production_lane["common_h_output"]
             or "common_h_authority" not in lane
@@ -4765,6 +4773,11 @@ def _validate_development(record: dict[str, Any]) -> None:
         from .source_native_size_validation import validate_source_native_size_context
         validate_source_native_size_context(lane,production_lane,prepared_native,
             source_output_count=production_geometry['output_slot_count'],read_proof=_read_common_proof)
+        from .global_common_size_validation import validate_global_common_size_context
+        validate_global_common_size_context(lane,production_lane,prepared_native,
+            source_output_count=production_geometry['output_slot_count'],
+            source_geometry=original_shared or _read_common_proof(lane['source_scan_geometry'],SourceScanGeometry),
+            layout=record['measurement']['layout'],read_proof=_read_common_proof)
         _validate_common_authority_provenance(lane, production_lane, development["measurement"]["queries"])
         _validate_holder_fill_provenance(lane, production_lane, development["measurement"],
                                         layout=record["measurement"]["layout"])

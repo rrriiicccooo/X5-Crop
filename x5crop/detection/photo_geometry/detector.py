@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .template_global_common_size import GlobalCommonSizeRecovery
 
 from ...configuration.model import DetectionConfiguration, ResolvedSlotCount
 from ...domain import EvidenceState
@@ -75,6 +79,7 @@ from .template_runtime_model import (
     TemplateSourceSelection,
     source_lane_proposal,
     template_placement_peak_temporary_bytes,
+    template_pre_frame_peak_temporary_bytes,
 )
 from .template_selection import (
     select_lane_template_placement,
@@ -309,6 +314,7 @@ class _ProvisionalLanePlacement:
     common_h_composition_count: int
     photo_frame_cross: PhotoFrameCrossCollection | None = None
     photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
+    global_common_size_recovery: GlobalCommonSizeRecovery | None = None
 
 
 def _empty_result(
@@ -406,6 +412,9 @@ def reconstruct_photo_geometry(
         )
     )
     shared_geometry = _shared_geometry(prepared)
+    from .template_phase_review import build_independent_phase_review
+    from .template_global_common_size import global_common_size_recovery_required, recover_global_common_size
+    early_independent_reviews = {}
     provisional: list[_ProvisionalLanePlacement] = []
     for lane, content in zip(
         prepared,
@@ -436,6 +445,7 @@ def reconstruct_photo_geometry(
         common_h_authority = None
         photo_frame_cross = None
         photo_frame_output_attempt = None
+        global_size_recovery = None
         members = (
             common_h_fit_members(lane.cross_competition, lane.cross_registration_work)
             if best is not None and lane.phase_competition.status == PhaseFitStatus.RESOLVED
@@ -480,10 +490,7 @@ def reconstruct_photo_geometry(
                 coarse_bindings=tuple(binding for binding in (*lane.top_cross_bindings,*lane.bottom_cross_bindings)
                                       if binding.coarse_side_fact is not None),
                 maximum_temporary_bytes=lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-                prior_peak_temporary_bytes=max(lane.measurement_work.peak_temporary_bytes,
-                    lane.phase_competition.receipt.peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
-                    lane.cross_registration_work.membership_cache_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes,
-                    lane.cross_registration_work.photo_domain_support_peak_temporary_bytes + lane.measurement_work.source_width_chain_retained_bytes),
+                prior_peak_temporary_bytes=template_pre_frame_peak_temporary_bytes(lane),
                 registration_stage=lane.photo_frame_registration_stage)
             if photo_frame_cross is not None and photo_frame_cross.complete:
                 photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
@@ -492,6 +499,15 @@ def reconstruct_photo_geometry(
                     outer_placement=best,source_output_count=resolved.output_slot_count)
                 common_h_output=photo_frame_output_attempt.common_output
                 common_h_authority=photo_frame_output_attempt.authority
+        if global_common_size_recovery_required(lane,common_h_output,common_h_authority,
+                source_output_count=resolved.output_slot_count):
+            # Cache the ordinary independent Review before metrology so its
+            # retained allocation is reserved once. It grants no authority.
+            independent=build_independent_phase_review(lane)
+            early_independent_reviews[lane.lane.domain.lane_id]=independent
+            global_size_recovery,common_h_output=recover_global_common_size(
+                lane,common_h_output,common_h_authority,source_output_count=resolved.output_slot_count,
+                retained_review_bytes=0 if independent is None else independent.peak_temporary_bytes)
         target = common_h_output or best
         target_outputs = (
             common_h_output.output_footprints if common_h_output is not None
@@ -546,6 +562,7 @@ def reconstruct_photo_geometry(
                 (photo_frame_output_attempt.composition_attempt_count if photo_frame_output_attempt is not None
                  else 0 if members is None else len(members[0])),
                 photo_frame_cross,photo_frame_output_attempt,
+                global_size_recovery,
             )
         )
 
@@ -697,12 +714,14 @@ def reconstruct_photo_geometry(
                         for item in (values.proposal, *values.alternatives)
                         if item.acceptability_features is not None
                     ),
-                    peak_temporary_bytes=template_placement_peak_temporary_bytes(
+                    peak_temporary_bytes=max(template_placement_peak_temporary_bytes(
                         lane,values.photo_frame_cross,values.photo_frame_output_attempt),
+                        0 if values.global_common_size_recovery is None else values.global_common_size_recovery.peak_temporary_bytes),
                     bound_exceeded=bound_exceeded,
                     common_h_composition_count=values.common_h_composition_count,
                 ),
                 photo_frame_cross=values.photo_frame_cross,photo_frame_output_attempt=values.photo_frame_output_attempt,
+                global_common_size_recovery=values.global_common_size_recovery,
             )
         )
     reconstructed = tuple(reconstructions)
@@ -714,7 +733,6 @@ def reconstruct_photo_geometry(
     # Independent Review proposals remain available in every run. Complete
     # historical qualification is post-Gate development analysis only; its
     # request never changes candidate, source-proposal or output authority.
-    from .template_phase_review import build_independent_phase_review
     from .source_native_size_review import build_source_native_size_review
 
     if complete_phase_validation_requested:
@@ -722,8 +740,11 @@ def reconstruct_photo_geometry(
 
     evidence_lanes = []
     for lane in reconstructed:
-        independent = build_independent_phase_review(lane.prepared)
+        independent = (early_independent_reviews[lane.lane_id] if lane.lane_id in early_independent_reviews
+                       else build_independent_phase_review(lane.prepared))
         retained = (0 if independent is None else independent.peak_temporary_bytes)
+        retained += (0 if lane.global_common_size_recovery is None else
+                     lane.global_common_size_recovery.own_retained_byte_bound)
         sized=build_source_native_size_review(lane,source_output_count=resolved.output_slot_count,
             retained_review_bytes=retained)
         sized_peak=0 if sized is None else sized.peak_temporary_bytes

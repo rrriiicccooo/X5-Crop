@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .template_phase_output import CompletePhaseOutputProof
     from .source_native_size_review import SourceNativeSizeReview
+    from .template_global_common_size import GlobalCommonSizeRecovery
 
 from ...domain import EvidenceState, FiniteInterval
 from ..gate_checks import DetectionFailureFact, TypedAssessment
@@ -1200,15 +1201,21 @@ class TemplatePlacementWorkReceipt:
             raise TypeError("placement bound status must be boolean")
 
 
-def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_frame_output_attempt=None):
-    """Original pre-Review peak, derived once from the immutable stage receipts."""
+def template_pre_frame_peak_temporary_bytes(lane):
+    """Prior to Frame collection; its retained registration is added by that owner."""
     chain=lane.measurement_work.source_width_chain_retained_bytes
-    stage=lane.photo_frame_registration_stage
     return max(
         lane.measurement_work.peak_temporary_bytes,
         lane.phase_competition.receipt.peak_temporary_bytes+chain,
         lane.cross_registration_work.membership_cache_peak_temporary_bytes+chain,
-        lane.cross_registration_work.photo_domain_support_peak_temporary_bytes+chain,
+        lane.cross_registration_work.photo_domain_support_peak_temporary_bytes+chain)
+
+
+def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_frame_output_attempt=None):
+    """Original pre-Review peak, derived once from the immutable stage receipts."""
+    chain=lane.measurement_work.source_width_chain_retained_bytes
+    stage=lane.photo_frame_registration_stage
+    return max(template_pre_frame_peak_temporary_bytes(lane),
         0 if stage is None else max(stage.work.started_peak_temporary_byte_bound,
             stage.started_retained_byte_bound+max(lane.measurement_work.peak_temporary_bytes,
                 lane.cross_registration_work.photo_domain_support_peak_temporary_bytes+chain)),
@@ -1244,6 +1251,7 @@ class TemplateLaneReconstruction:
     photo_frame_cross: PhotoFrameCrossCollection | None = None
     photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
     source_native_size_review: SourceNativeSizeReview | None = None
+    global_common_size_recovery: GlobalCommonSizeRecovery | None = None
 
     @property
     def common_h_output(self) -> CommonHOutput | None:
@@ -1264,6 +1272,24 @@ class TemplateLaneReconstruction:
     def __post_init__(self) -> None:
         if not self.lane_id or self.prepared.lane.domain.lane_id != self.lane_id:
             raise ValueError("template reconstruction lane authority is invalid")
+        recovery=self.global_common_size_recovery
+        if recovery is not None:
+            from .template_global_common_size import GlobalCommonSizeRecovery
+            common=self.common_h_output
+            if (not isinstance(recovery,GlobalCommonSizeRecovery) or common is None
+                    or common.photo_frame_cross is not None or self.photo_frame_cross is not None
+                    or recovery.original_common.placement_id!=common.placement_id
+                    or recovery.original_common.placements!=common.placements
+                    or recovery.original_common.group_member_indices!=common.group_member_indices
+                    or recovery.peak_temporary_bytes>self.work.peak_temporary_bytes
+                    or recovery.failure is not None and common!=recovery.original_common
+                    or recovery.failure is None and (
+                        common.native_photo_output_size_proof is None
+                        or common.native_photo_output_size_proof.measurement!=recovery.size_assessment.proof
+                        or tuple(output.geometry_id for output in common.output_footprints)!=recovery.output_geometry_ids
+                        or any(output.members!=old.members or output.mandatory_source_footprint!=old.mandatory_source_footprint
+                            for output,old in zip(common.output_footprints,recovery.original_common.output_footprints,strict=True)))):
+                raise ValueError('global common sizing changed physical authority or lost its independent metrology')
         sized = self.source_native_size_review
         if sized is not None:
             from .source_native_size_review import SourceNativeSizeReview

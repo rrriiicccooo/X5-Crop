@@ -89,6 +89,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/sequence_connection_validation.py",
     "tools/regression/sequence_polarity_validation.py",
     "tools/regression/source_native_size_validation.py",
+    "tools/regression/global_common_size_validation.py",
 )
 
 

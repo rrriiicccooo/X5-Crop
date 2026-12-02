@@ -259,6 +259,9 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
     sized=production['source_native_size_review']
     retained += 0 if sized is None else read_proof(sized,SourceNativeSizeReview).own_retained_byte_bound
+    from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
+    recovery=production['global_common_size_recovery']
+    retained += 0 if recovery is None else read_proof(recovery,GlobalCommonSizeRecovery).own_retained_byte_bound
     with _registered_replay_identity_context(lane, read_proof):
         expected = build_complete_phase_output(prepared, retained_review_bytes=retained)
     native_ids = {str(observation.observation_id) for observation in base.observations}

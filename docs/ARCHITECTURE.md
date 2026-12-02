@@ -2077,6 +2077,21 @@ donor 来源、尺寸及实际测量费用由报告重新构造；删除未改�
 绑定原不可变阶段 receipt，并复用已核验的逐照片集合，避免重复求解。新派生编号只允许双射重命名，
 原 source、边界、scope、parent 与 native footprint 标识保持。Debug 单独标记人工方案，不进入最终输出。
 
+已有完整全局共同成员资格、但共同窗口预算失败时，`GlobalCommonSizeRecovery` 可在同一原生测量与剩余
+登记／membership／Cross 上限内补建逐照片测量。局部集合仍可未闭合，只有已唯一闭合的独立 aperture
+边对可以提供尺寸；其它局部解释和失败全部保留，不能替代或排除原全局成员。`NativeCommonOutputSizeProof`
+把尺寸绑定原共同 ID、完整有序成员、同一 source／Sequence 和全部 donor；原全局物理 W/H、source authority、
+group 映射、每个 native footprint 与 mandatory 均不变。只重建统一窗口及逐成员预算，尺寸在检查窗口前确定。
+所有成员仍经过原资格、内容、source／候选／decision Gate，局部测量不增加物理成员或自动准入权限。
+
+该恢复位于既有内容检查和 selection／Gate 之前，不另选 placement，不增加像素读取或 placement LP。
+独立 phase Review 在此分支提前生成并缓存一次，只为预留其实际存活内存；不能进入选择。旧全局共同方案
+的完整存储先预留，Frame collector 使用原前置阶段峰值；已保留的早期 Frame 登记由 collector 自己计一次。
+阶段返回后，候选结果继续按原 retained bound 保留，已释放的 solver scratch 只参与该阶段历史峰值，不再
+与后续尺寸 scratch 同时相加。尺寸元数据和全部窗口仍用原 `128N`、`10N+32 MiB` 检查，失败保留原方案
+及完整费用。普通报告重放原共同方案、测量、尺寸和全部窗口；开发报告在原输入／实际存活量下重放一次
+collector，随后复用冻结结果重放尺寸，不能把仅测量完整误当逐照片输出资格闭合。
+
 部分高度长轴边的 aperture containment 仍消费完整原角色 fact。逐照片直接双侧 aperture 先运行原
 owner；原拒绝保持。原证明通过后，还须核验同 scope、直接角色、三区域、连续支撑与完整 native joint。
 长轴位置保留原 Sequence binding 和 native 完整区间的 hull，沿完整 fact trace 跨度及两端半像素投影
@@ -2978,7 +2993,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 160。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 161。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
