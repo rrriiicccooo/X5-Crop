@@ -87,17 +87,13 @@ class GlobalCommonNativeSizeContractTest(unittest.TestCase):
         # independent donors still form an output-size proof, while the local
         # collection remains incomplete and cannot become Frame authority.
         local = _unresolved_batch(batch, (3,))
-        assessment = native_source_output_size_assessment(
-            case.source,
-            local,
-            parent,
-            source_output_count=3,
-        )
-        if assessment.proof is None:
-            raise AssertionError(assessment)
-
         original_ids = (*base_ids, *_common_identity_values(original))
         with source_identity_scope(reserved_ids=original_ids):
+            assessment = native_source_output_size_assessment(
+                case.source, local, parent, source_output_count=3,
+            )
+            if assessment.proof is None:
+                raise AssertionError(assessment)
             sized = size_global_common_output(original, assessment)
 
         cls.case = case
@@ -148,7 +144,9 @@ class GlobalCommonNativeSizeContractTest(unittest.TestCase):
         source_size = self.case.source.fixed_output_size
         measurement = self.sized.native_photo_output_size_proof.measurement
         self.assertEqual(measurement.physical_source_geometry, self.case.source)
-        self.assertEqual(measurement.fixed_size, source_size)
+        self.assertEqual(measurement.physical_source_geometry.fixed_output_size, source_size)
+        self.assertEqual(measurement.fixed_size, measurement.sizing_source_geometry.fixed_output_size)
+        self.assertNotEqual(measurement.fixed_size.source_geometry_id, source_size.source_geometry_id)
         self.assertEqual(measurement.fixed_size.frame_width_px, 100.0)
         self.assertEqual(measurement.fixed_size.frame_height_px, 60.0)
         self.assertEqual(measurement.fixed_size.margin_ratio_per_side, 0.05)
@@ -162,7 +160,8 @@ class GlobalCommonNativeSizeContractTest(unittest.TestCase):
             self.assertEqual(resized.mandatory_source_footprint, original.mandatory_source_footprint)
             self.assertEqual(resized.requested_source_footprint, original.requested_source_footprint)
             self.assertEqual(resized.required_source_footprint, original.required_source_footprint)
-            self.assertEqual(resized.fixed_size, source_size)
+            self.assertEqual(resized.fixed_size, measurement.fixed_size)
+            self.assertTrue(all(member.fixed_size==source_size for member in resized.members))
             self.assertIs(resized.native_photo_output_size_proof, self.sized.native_photo_output_size_proof)
             self.assertEqual(
                 tuple(member.envelope.placement_id for member in resized.members),
