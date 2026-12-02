@@ -5,6 +5,7 @@ from enum import Enum, IntEnum
 import unittest
 
 from x5crop.report.read_models import typed_read_model,_model_layout
+from x5crop.domain import ObservationId
 
 
 class ReportReadModelContractTest(unittest.TestCase):
@@ -33,12 +34,14 @@ class ReportReadModelContractTest(unittest.TestCase):
             values: tuple
 
         leaf = object()
-        model = Model((Number.ONE, Container.VALUE, b"abc", leaf))
+        identity = ObservationId("boundary-edge:1")
+        model = Model((Number.ONE, Container.VALUE, b"abc", leaf, identity))
         result = typed_read_model((model, model))
         for branch in result:
             self.assertEqual(branch["values"][:3], [1, ["opaque"], "<bytes:3>"])
             self.assertIs(branch["values"][1], Container.VALUE.value)
             self.assertIs(branch["values"][3], leaf)
+            self.assertIs(branch["values"][4], identity)
         self.assertIs(typed_read_model(Model), Model)
 
     def test_type_metadata_does_not_cache_mutable_values_or_override_conversion_precedence(self):
@@ -52,6 +55,9 @@ class ReportReadModelContractTest(unittest.TestCase):
 
         class NamedString(str):pass
         class Binary(bytes):pass
+        @dataclass(frozen=True, init=False)
+        class AnnotatedIdentity(ObservationId):
+            label: str = "retained"
         model=Model(1)
         self.assertEqual(typed_read_model(model),{'value':1})
         model.value=9
@@ -61,6 +67,7 @@ class ReportReadModelContractTest(unittest.TestCase):
         text=NamedString('fact')
         self.assertIs(typed_read_model(text),text)
         self.assertEqual(typed_read_model(Binary(b'abc')),'<bytes:3>')
+        self.assertEqual(typed_read_model(AnnotatedIdentity('boundary-edge:1')),{'label':'retained'})
 
     def test_type_cache_is_bounded_and_model_classes_stay_opaque_even_with_model_metaclasses(self):
         @dataclass

@@ -7,10 +7,10 @@ from functools import lru_cache
 from typing import Any
 
 from ..detection.gate_checks import GateCheck
-from ..domain import FiniteInterval, PositiveInterval
+from ..domain import FiniteInterval, ObservationId, PositiveInterval
 
 
-_SCALAR_TYPES = frozenset((str, int, float, bool, type(None)))
+_SCALAR_TYPES = frozenset((str, int, float, bool, type(None), ObservationId))
 _INTERVAL_TYPES = frozenset((FiniteInterval, PositiveInterval))
 _CONTAINER_TYPES = frozenset((dict, list))
 
