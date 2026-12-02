@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 
-from .transition_peak_source import TransitionPeakGroupSource
+from .transition_peak_source import TransitionPeakGroupSource, PEAK_REFERENCE_RETAINED_BYTES
 
 
 @dataclass
@@ -28,7 +28,7 @@ class TransitionPeakCapture:
         self.value_visit_bound += 32 + 8 * (group_coordinates + reliable_coordinates + candidates)
         # Retain the group once and reserve every candidate reference, including
         # a transient reference later rejected by ownership or fitting.
-        required = 2048 + 256 * (reliable_coordinates + candidates) + 512 * candidates
+        required = 2048 + 256 * (reliable_coordinates + candidates) + PEAK_REFERENCE_RETAINED_BYTES * candidates
         if self.reserved_bytes + required > self.maximum_bytes:
             self.complete = False
             self.groups.clear()

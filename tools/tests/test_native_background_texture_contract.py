@@ -95,6 +95,24 @@ class NativeBackgroundTextureContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'work receipt'):
             validate_native_background_textures(forged, field.source_extent, SPEC)
 
+    def test_failed_batch_cannot_erase_performed_planning(self):
+        from tools.tests.test_sequence_peak_source_contract import _case
+        field, queries = _case(sequence_first=True)
+        generous = measure_registered_queries(field, queries)
+        limit = sum(m.coverage.pixel_query_count for m in generous) + sum(
+            m.coverage.value_visit_bound for m in generous
+            if m.query.purpose in (QueryPurpose.TOP_CORRIDOR, QueryPurpose.CROSS_BASELINE)) + 64
+        limited = measure_registered_queries(field, queries, max_pixel_query_count=limit)
+        failed = tuple(m for m in limited if m.coverage.native_texture_bound_exceeded)
+        self.assertTrue(failed)
+        self.assertTrue(all(m.coverage.native_texture_value_visit_bound > 0 for m in failed))
+        bounds = dict(max_pixel_query_count=limit, max_peak_temporary_bytes=10*200*201+32*1024*1024)
+        validate_native_background_texture_batches(limited, field.source_extent, SPEC, **bounds)
+        erased = tuple(replace(m, coverage=replace(m.coverage, native_texture_value_visit_bound=0))
+                       if m in failed else m for m in limited)
+        with self.assertRaisesRegex(ValueError, 'original planning admission'):
+            validate_native_background_texture_batches(erased, field.source_extent, SPEC, **bounds)
+
     def test_unobservable_kernels_still_pay_for_complete_metadata(self):
         field, queries = fixture()
         queries = tuple(replace(q, trace_positions_px=(0,), search_intervals_px=(q.search_intervals_px[0],),

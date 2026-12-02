@@ -18,6 +18,7 @@ from .model import BoundaryAxis
 
 
 TRANSITION_PEAK_SOURCE_BASIS = "registered-u8-peak-source-v1"
+PEAK_REFERENCE_RETAINED_BYTES = 512
 
 _NATIVE_PEAK_GROUP_ID = re.compile(r"^native-peak-group:[0-9a-f]{64}$")
 
@@ -411,7 +412,7 @@ class TransitionPeakReference:
 
     @property
     def retained_bytes(self) -> int:
-        return 512
+        return PEAK_REFERENCE_RETAINED_BYTES
 
 
 def same_transition_peak(

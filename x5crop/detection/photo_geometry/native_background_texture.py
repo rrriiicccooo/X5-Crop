@@ -6,6 +6,7 @@ from ...domain import EvidenceState
 from ...image.gray import BaseGrayParameters, _luma_u16
 from .measurement_model import NativeBackgroundTexture, NativeBackgroundTextureQuery
 from .model import BoundaryAxis, QueryPurpose
+from .transition_peak_source import PEAK_REFERENCE_RETAINED_BYTES
 
 
 NATIVE_BACKGROUND_TEXTURE_PURPOSES = frozenset((QueryPurpose.TOP_CORRIDOR,
@@ -105,24 +106,37 @@ def validate_native_background_texture_batches(measurements, source_extent, spec
             raise ValueError("native background texture batch exposed a completed prefix")
         for m in applicable:
             validate_native_background_textures(m, source_extent, spec)
+        count = sum(m.coverage.native_texture_query_count for m in applicable)
+        metadata = native_texture_batch_metadata_bytes(count, len(applicable))
+        # A failed batch releases every selected raw/reference. Complete
+        # source capture had a reference for every original raw; reconstruct
+        # those live slots before testing the original admission, not after.
+        original_source = sum(m.coverage.peak_source_retained_bytes
+            + (PEAK_REFERENCE_RETAINED_BYTES * m.coverage.native_texture_query_count
+               if m.coverage.native_texture_bound_exceeded and m.peak_source_groups else 0)
+            for m in members)
+        prefix = sum(m.coverage.retained_bytes for m in prior) + original_source
+        planning = sum(native_texture_planning_visits(m.coverage.native_texture_query_count) for m in applicable)
+        original_visits = (sum(m.coverage.value_visit_bound for m in prior)
+                           + sum(m.coverage.peak_source_value_visit_bound for m in members))
+        admitted = pixels + original_visits + planning <= max_pixel_query_count and prefix + metadata <= max_peak_temporary_bytes
+        if any(m.coverage.native_texture_value_visit_bound != (
+                native_texture_planning_visits(m.coverage.native_texture_query_count) if admitted else 0)
+                for m in applicable):
+            raise ValueError("native background texture changed its original planning admission")
         visits = sum(m.coverage.peak_source_value_visit_bound + m.coverage.native_texture_value_visit_bound
                      for m in (*prior, *members))
         new_pixels = sum(m.coverage.native_texture_pixel_query_count for m in members)
         if pixels + visits + new_pixels > max_pixel_query_count:
             raise ValueError("native background texture lost its sibling work prefix")
         if completed:
-            count = sum(m.coverage.native_texture_query_count for m in completed)
-            prefix = (sum(m.coverage.retained_bytes for m in prior)
-                      + sum(m.coverage.peak_source_retained_bytes for m in members))
             scratch = max((t.native_background_texture.query.peak_temporary_bytes
                            for m in completed for t in m.transitions), default=0)
-            required = prefix + native_texture_batch_metadata_bytes(count, len(completed)) + scratch
-            if (required > max_peak_temporary_bytes
+            required = prefix + metadata + scratch
+            if (not admitted or required > max_peak_temporary_bytes
                     or any(m.coverage.peak_temporary_bytes < required for m in completed)):
                 raise ValueError("native background texture lost its sibling memory prefix")
-        if failed:
-            planned = tuple(bool(m.coverage.native_texture_value_visit_bound) for m in failed)
-            if len(set(planned)) != 1:
-                raise ValueError("native background texture changed its whole-batch planning state")
+        if failed and admitted and any(m.coverage.peak_temporary_bytes < prefix + metadata for m in failed):
+            raise ValueError("failed native background texture lost its allocated planning memory")
         pixels += new_pixels
         prior.extend(members)
