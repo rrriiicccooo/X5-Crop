@@ -188,7 +188,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
                          or lane["placement_proposal"]["placement_id"] is None
                          or common_h_fit_members(cross, prepared.cross_registration_work) is None)):
                 raise ValueError("native Frame report omitted an applicable complete attempt ledger")
-        return
+        return prepared
     if not required_collection:
         raise ValueError('native Frame collection has no unfinished original Cross or native window budget')
     expected_compositions = 0 if attempt is None else attempt.composition_attempt_count
@@ -230,6 +230,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     validate_photo_frame_output_replay(prepared, batch, attempt,
         source_geometry=source_geometry, source_output_count=source_output_count,
         layout=layout, outer_placement=outer)
+    return prepared
 
 
 def _requires_early_registration(prepared):

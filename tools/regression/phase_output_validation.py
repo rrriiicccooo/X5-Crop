@@ -36,7 +36,8 @@ _ALLOCATED_PREFIXES = frozenset({
 })
 
 
-def assert_replayed_facts(expected, actual, *, protected_native_ids=None) -> None:
+def assert_replayed_facts(expected, actual, *, protected_native_ids=None,
+                          additional_allocated_prefixes=(), preserved_ids=()) -> None:
     """Permit only bijective run-local renaming; preserve the physical identity graph."""
     forward, reverse = {}, {}
 
@@ -67,7 +68,9 @@ def assert_replayed_facts(expected, actual, *, protected_native_ids=None) -> Non
             conditional_native = (protected_native_ids is not None
                 and prefix in {"format-role-bound-line", "constrained-family-line"}
                 and left not in protected_native_ids and right not in protected_native_ids)
-            allocated = ((prefix in _ALLOCATED_PREFIXES or conditional_native) and prefix == other
+            allocated = ((prefix in _ALLOCATED_PREFIXES or prefix in additional_allocated_prefixes
+                          or conditional_native) and prefix == other
+                         and left not in preserved_ids and right not in preserved_ids
                          and ordinal.isdecimal() and index.isdecimal())
             if allocated:
                 if forward.setdefault(left, right) == right and reverse.setdefault(right, left) == left:
@@ -253,6 +256,9 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from x5crop.detection.photo_geometry.template_phase_review import IndependentPhaseReviewPortfolio
     independent = production["independent_phase_review"]
     retained = 0 if independent is None else read_proof(independent, IndependentPhaseReviewPortfolio).peak_temporary_bytes
+    from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
+    sized=production['source_native_size_review']
+    retained += 0 if sized is None else read_proof(sized,SourceNativeSizeReview).own_retained_byte_bound
     with _registered_replay_identity_context(lane, read_proof):
         expected = build_complete_phase_output(prepared, retained_review_bytes=retained)
     native_ids = {str(observation.observation_id) for observation in base.observations}

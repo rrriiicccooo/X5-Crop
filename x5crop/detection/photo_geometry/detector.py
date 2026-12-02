@@ -657,7 +657,6 @@ def reconstruct_photo_geometry(
                 ),
             )
         )
-        phase_receipt = lane.phase_competition.receipt
         bound_exceeded = (
             lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED
             or lane.cross_competition.status == CrossFitStatus.BOUND_EXCEEDED

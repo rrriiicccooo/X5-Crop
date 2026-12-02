@@ -8,7 +8,7 @@ from ...domain import EvidenceState
 from ...run_local_identity import run_local_id
 from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
 from .output_model import CommonOutputFootprint
-from .template_output import common_h_output_footprint, common_direct_use_budget_assessment
+from .template_output import common_h_output_footprint
 from .template_photo_frame_output_size import (
     NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, NativeSourceSizeFailure,
     native_photo_frame_output_size_bounds,
@@ -132,13 +132,8 @@ class SourceNativeSizeReview:
         return self.work.plan.own_peak_byte_bound if self.work.measurement_started else 0
 
 
-def build_source_native_size_review(lane, *, source_output_count, retained_review_bytes=0):
-    """Reuse the existing single common-output Review position after Gate.
-
-    No pixels, Cross fit, phase fit or LP are started. The original collection
-    remains the sole owner of every complete, unclosed and failed Frame.
-    """
-    from .template_runtime_model import template_placement_peak_temporary_bytes
+def source_native_size_review_parent(lane, *, source_output_count):
+    """Identify the original whole-source proposal without granting authority."""
     batch = lane.photo_frame_cross
     proposal = lane.placement_proposal
     if (lane.common_h_output is not None or batch is None
@@ -158,16 +153,40 @@ def build_source_native_size_review(lane, *, source_output_count, retained_revie
             or len(batch.assessments)!=source_output_count
             or len(batch.registrations)!=source_output_count):
         return None
+    return parent
+
+
+def source_native_size_review_plan(parent, batch, outputs, *, prior_source_value_visit_bound,
+                                   prior_peak_temporary_bytes):
+    """Price the complete existing measurements and every original protected slot."""
+    count=parent.output_slot_count
     visits,storage=native_photo_frame_output_size_bounds(batch)
-    vertices=sum(len(output.mandatory_source_footprint) for output in proposal.output_footprints)
-    window_visits=4096*source_output_count+256*(vertices+source_output_count)*max(1,(vertices+1).bit_length())
-    extent=proposal.output_footprints[0].source_extent
+    vertices=sum(len(output.mandatory_source_footprint) for output in outputs)
+    window_visits=4096*count+256*(vertices+count)*max(1,(vertices+1).bit_length())
+    extent=outputs[0].source_extent
     pixels=extent.width*extent.height
-    plan=SourceNativeSizePlan(source_output_count,visits,window_visits,
-        storage+batch.work.domain_proof_retained_byte_bound+65536+8192*(vertices+source_output_count),
-        lane.prepared.measurement_work.peak_source_value_visit_bound,128*pixels,
-        template_placement_peak_temporary_bytes(lane.prepared,batch,lane.photo_frame_output_attempt)
-            +retained_review_bytes,10*pixels+32*1024*1024)
+    return SourceNativeSizePlan(count,visits,window_visits,
+        storage+batch.work.domain_proof_retained_byte_bound+65536+8192*(vertices+count),
+        prior_source_value_visit_bound,128*pixels,prior_peak_temporary_bytes,10*pixels+32*1024*1024)
+
+
+def build_source_native_size_review(lane, *, source_output_count, retained_review_bytes=0):
+    """Reuse the single common Review position; start no pixels, fit or LP."""
+    from .template_runtime_model import template_placement_peak_temporary_bytes
+    parent=source_native_size_review_parent(lane,source_output_count=source_output_count)
+    if parent is None:
+        return None
+    batch=lane.photo_frame_cross
+    proposal=lane.placement_proposal
+    plan=source_native_size_review_plan(parent,batch,proposal.output_footprints,
+        prior_source_value_visit_bound=lane.prepared.measurement_work.peak_source_value_visit_bound,
+        prior_peak_temporary_bytes=template_placement_peak_temporary_bytes(
+            lane.prepared,batch,lane.photo_frame_output_attempt)+retained_review_bytes)
+    return evaluate_source_native_size_review(parent,batch,proposal.output_footprints,plan)
+
+
+def evaluate_source_native_size_review(parent, batch, native_outputs, plan):
+    """Evaluate one already priced proposal, preserving failed measurements and work."""
     identity=run_local_id('source-native-size-review',parent.placement_id)
     if not plan.admitted:
         return SourceNativeSizeReview(identity,parent,None,(),SourceNativeSizeFailure.BOUND_EXCEEDED,
@@ -175,7 +194,7 @@ def build_source_native_size_review(lane, *, source_output_count, retained_revie
                 detail='measured source-size Review exceeds the original source allowance'),
             SourceNativeSizeWork(plan,False,0,0))
     measurement=native_source_output_size_assessment(parent.source_scan_geometry,batch,parent,
-                                                     source_output_count=source_output_count)
+                                                     source_output_count=plan.frame_count)
     proof=measurement.proof
     donors=len(measurement.donors)
     outputs=[];failure=None;detail=None
@@ -187,7 +206,7 @@ def build_source_native_size_review(lane, *, source_output_count, retained_revie
     evaluations=0
     if proof is not None:
         try:
-            for output in proposal.output_footprints:
+            for output in native_outputs:
                 evaluations+=1
                 outputs.append(common_h_output_footprint((parent,),(output,),native_photo_output_size_proof=proof))
         except ValueError as error:
