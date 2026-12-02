@@ -2277,12 +2277,13 @@ def _validate_gate(record: dict[str, Any], stage: str) -> None:
 @lru_cache(maxsize=None)
 def _common_proof_field_types(model: type) -> dict[str, Any]:
     from x5crop.detection.photo_geometry.template_common_source_size import CommonSourceSizeProof
-    from x5crop.detection.photo_geometry.template_photo_frame_output_size import NativePhotoFrameOutputSizeProof, NativeSourceOutputSizeProof
+    from x5crop.detection.photo_geometry.template_photo_frame_output_size import NativePhotoFrameOutputSizeProof, NativeSourceOutputSizeProof, NativeCommonOutputSizeProof
     return get_type_hints(model, localns={"BroadAssociationResult": BroadAssociationResult,
                                         "PhaseCompetitionScope": PhaseCompetitionScope,
                                         "CommonSourceSizeProof": CommonSourceSizeProof,
                                         "NativePhotoFrameOutputSizeProof": NativePhotoFrameOutputSizeProof,
-                                        "NativeSourceOutputSizeProof": NativeSourceOutputSizeProof})
+                                        "NativeSourceOutputSizeProof": NativeSourceOutputSizeProof,
+                                        "NativeCommonOutputSizeProof": NativeCommonOutputSizeProof})
 
 
 _PROOF_READ_CACHE: ContextVar[dict | None] = ContextVar("report_proof_read_cache", default=None)
@@ -2301,7 +2302,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
     from x5crop.detection.photo_geometry.template_photo_support import PhotoDomainSupport
     from x5crop.detection.photo_geometry.template_photo_frame_output_size import (
-        NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment,
+        NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, NativeCommonOutputSizeProof,
     )
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
@@ -2323,7 +2324,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SequenceConnectionEvidence, SequenceConnectionWork, SequencePolarityProof, SequencePolarityWork, PhotoDomainSupport,
                      PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
                      TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact,
-                     NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, SourceNativeSizeReview):
+                     NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, SourceNativeSizeReview, NativeCommonOutputSizeProof):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)

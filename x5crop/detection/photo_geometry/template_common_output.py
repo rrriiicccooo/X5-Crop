@@ -42,7 +42,7 @@ from .template_photo_frame_height import (
     native_photo_frame_partial_projection_bounds,
 )
 from .template_photo_frame_output_size import (
-    NativePhotoFrameOutputSizeProof, native_photo_frame_output_size_assessment,
+    NativePhotoFrameOutputSizeProof, NativeCommonOutputSizeProof, native_photo_frame_output_size_assessment,
     native_photo_frame_output_size_bounds,
 )
 
@@ -215,7 +215,7 @@ class CommonHOutput:
     native_photo_height_calibration: NativePhotoFrameHeightCalibration | None = None
     outer_placement: FormatPlacement | None = None
     enclosing_member_indices: tuple[int,...] = ()
-    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | None = None
+    native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeCommonOutputSizeProof | None = None
 
     def __post_init__(self) -> None:
         ids = tuple(p.placement_id for p in self.placements)
@@ -275,6 +275,8 @@ class CommonHOutput:
                     0 if calibration is None else calibration.member_height_evaluation_count):
                 raise ValueError('Frame common output changed its actual native H pair evaluations')
             size_proof=self.native_photo_output_size_proof
+            if size_proof is not None and not isinstance(size_proof,NativePhotoFrameOutputSizeProof):
+                raise ValueError('Frame common output cannot borrow global output-only dimensions')
             size_bounds=(self.work.native_output_size_measurement_visit_bound,
                          self.work.native_output_size_measurement_retained_byte_bound)
             expected_size,actual_size_pair_count=(native_photo_frame_output_size_assessment(
@@ -320,12 +322,20 @@ class CommonHOutput:
                 or self.work.native_partial_projection_visit_bound or self.work.native_partial_projection_retained_byte_bound
                 or self.work.native_height_pair_evaluation_count
                 or self.native_photo_height_calibration is not None or self.outer_placement is not None
-                or self.enclosing_member_indices or self.native_photo_output_size_proof is not None
+                or self.enclosing_member_indices or isinstance(self.native_photo_output_size_proof,NativePhotoFrameOutputSizeProof)
                 or self.work.native_output_size_measurement_visit_bound
                 or self.work.native_output_size_measurement_retained_byte_bound
                 or self.work.native_output_size_pair_evaluation_count
                 or len(ids)<=1 or any(p.photo_frame_measurement_scope is not None for p in self.placements)):
             raise ValueError('global common H output cannot consume Frame-scoped placement evidence')
+        if not frame_mode and self.native_photo_output_size_proof is not None:
+            proof=self.native_photo_output_size_proof
+            if (not isinstance(proof,NativeCommonOutputSizeProof)
+                    or proof.member_placement_ids!=ids
+                    or proof.original_common_placement_id!=self.placement_id
+                    or proof.physical_source_geometry!=first.source_scan_geometry
+                    or proof.measurement.sequence_fit!=first.sequence_fit):
+                raise ValueError('global common output borrowed another independent sizing measurement')
         if any(p.lane_id != first.lane_id or p.output_slot_count != first.output_slot_count
                or p.sequence_fit != first.sequence_fit or p.source_scan_geometry != first.source_scan_geometry
                or p.global_lattice_authority != first.global_lattice_authority

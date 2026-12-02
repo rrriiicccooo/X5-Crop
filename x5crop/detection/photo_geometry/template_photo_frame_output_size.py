@@ -186,6 +186,36 @@ class NativeSourceOutputSizeAssessment:
             raise ValueError('native source size assessment lost its original measurements or outcome')
 
 
+@dataclass(frozen=True)
+class NativeCommonOutputSizeProof:
+    """Independent dimensions for every unchanged member of one global common output."""
+    original_common_placement_id: str
+    member_placement_ids: tuple[str,...]
+    measurement: NativeSourceOutputSizeProof
+
+    def __post_init__(self):
+        if (not isinstance(self.measurement,NativeSourceOutputSizeProof)
+                or not isinstance(self.original_common_placement_id,str) or not self.original_common_placement_id
+                or len(self.member_placement_ids)<2
+                or any(not isinstance(identity,str) or not identity for identity in self.member_placement_ids)
+                or len(set(self.member_placement_ids))!=len(self.member_placement_ids)
+                or self.original_common_placement_id in self.member_placement_ids
+                or self.measurement.source_placement_id not in self.member_placement_ids):
+            raise ValueError('global common dimensions lost their original complete member universe')
+
+    @property
+    def fixed_size(self):
+        return self.measurement.fixed_size
+
+    @property
+    def sizing_source_geometry(self):
+        return self.measurement.sizing_source_geometry
+
+    @property
+    def physical_source_geometry(self):
+        return self.measurement.physical_source_geometry
+
+
 def native_source_output_size_assessment(source, batch, placement, *, source_output_count):
     """Use all closed donors without claiming that every Frame Cross closed."""
     from .template_photo_frame_collection import PhotoFrameCrossCollection
