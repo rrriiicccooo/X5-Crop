@@ -26,6 +26,7 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, Qu
 from x5crop.detection.photo_geometry.native_background_texture import (
     native_texture_batch_metadata_bytes, native_texture_planning_visits,
 )
+from x5crop.detection.photo_geometry.native_texture_batch import plan_native_texture_batch
 
 
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
@@ -56,8 +57,9 @@ from x5crop.detection.photo_geometry.template_registration import (
 def _texture_coverage(coverage, transitions, **updates):
     """Price synthetic complete facts through the production metadata owners."""
     count = len(transitions)
-    pixels = sum(t.native_background_texture.query.pixel_query_count for t in transitions)
-    scratch = max((t.native_background_texture.query.peak_temporary_bytes for t in transitions), default=0)
+    plan = plan_native_texture_batch(tuple(t.native_background_texture.query for t in transitions))
+    pixels = plan.pixel_query_count
+    scratch = plan.peak_temporary_bytes
     retained = updates.get('peak_source_retained_bytes', coverage.peak_source_retained_bytes)
     peak = max(updates.pop('peak_temporary_bytes', coverage.peak_temporary_bytes),
                retained + native_texture_batch_metadata_bytes(count, 1) + scratch)
