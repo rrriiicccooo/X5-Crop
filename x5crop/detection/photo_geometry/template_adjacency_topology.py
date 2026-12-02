@@ -895,9 +895,19 @@ def observe_adjacency_continuity(
                     )
                 )
                 continue
+            end_binding = fit.role_bindings[2 * adjacency_index + 1]
+            start_binding = fit.role_bindings[2 * adjacency_index + 2]
+            assert end_binding is not None and start_binding is not None
+            # The fixed member may already retain a weak material side's
+            # center as protection. Re-reading its raw edge must not erase
+            # that uncertainty or change the same measured relation's fact.
+            end_full = end.effective_full_position_interval_px
+            start_full = next_start.effective_full_position_interval_px
             full_gap = separator_full_gap_interval(
-                end.effective_full_position_interval_px,
-                next_start.effective_full_position_interval_px,
+                FiniteInterval(min(end_full.minimum, end_binding.full_position_interval_px.minimum),
+                               max(end_full.maximum, end_binding.full_position_interval_px.maximum)),
+                FiniteInterval(min(start_full.minimum, start_binding.full_position_interval_px.minimum),
+                               max(start_full.maximum, start_binding.full_position_interval_px.maximum)),
                 fit.template.direction,
                 band.gap_interval_px,
             )

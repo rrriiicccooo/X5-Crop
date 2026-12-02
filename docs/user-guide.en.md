@@ -118,7 +118,9 @@ The program checks complete separator material already identified in the scan. A
 omits the other side of that material and thereby requires a photo wider than the format's physical upper limit.
 Other interpretations must independently pass every safety check.
 Material strips can also lie inside a photo. Competing interpretations remain when the correspondence between
-boundaries and photo ordinals is unproven. Local support or shared measurement points alone do not establish a
+boundaries and photo ordinals is unproven. Full endpoint uncertainty and material-center protection remain in later
+association checks; a complete signed gap spanning zero still requires manual review.
+Local support or shared measurement points alone do not establish a
 continuous edge; another long edge cannot supply that missing proof to reduce protection.
 Fewer generated candidates do not by themselves rule out earlier interpretations; resolving ambiguity still requires
 independent physical evidence.

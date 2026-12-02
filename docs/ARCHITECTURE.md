@@ -1584,6 +1584,10 @@ physical edge identity；
 存在时使用其有效完整保护。Candidate 的 Grid 前关系与正式 continuity 共用这一 owner，不读取像素、
 增加拟合／LP 或改变原材料与角色准入。全正范围才建立 measured relation；跨零时保留原 band、两端
 身份和完整间距，记录 `signed_gap_crosses_zero`，不授予正间距，也不把缺证当成物理反证。
+同一已绑定端点若已保留弱侧材料中心保护，正式 continuity 先将原 edge 的有效完整区间与该
+`SequenceRoleBinding.full_position_interval_px` 取 hull，再计算材料 gap；不能因重新读取原 edge
+撤回已有保护。该传播不消费 model／template 推导区间，不改变原 fit 坐标、角色或独立坐标权限。
+关系身份核验保持完整 gap，未通过的原解释继续保留；每邻接至多两份临时区间随本次计算释放。
 `AdjacencyContinuityObservation.canonical_signed_gap_px` 显式保存原 band 的拟合代表；完整误差变宽不能
 用 hull 中点重选代表。该标量须在完整范围内，正式 separator 缺失它即无效；未解决材料仍可保留原代表
 作为诊断。报告从原父证据重放完整范围及代表，不把统计区间、物理包络和拓扑权限互相替代。

@@ -515,6 +515,42 @@ class TemplateAdjacencyTopologyContractTests(unittest.TestCase):
         self.assertEqual(analysis.pattern, ResidualPattern.MEASURED_RELATIONS)
         self.assertEqual(analysis.relations, fit.adjacency_relations)
 
+    def test_material_gap_keeps_existing_binding_protection(self) -> None:
+        for weak_index in (1, 2):
+            with self.subTest(weak_index=weak_index):
+                edges = tuple(replace(
+                    phase_edge(f"protected-material:{index}", coordinate,
+                        support_fraction=0.4 if index == weak_index else 1.0),
+                    qualified_anchor_roles=(BoundaryRole.END if index % 2 else BoundaryRole.START,),
+                    polarity=-1 if index % 2 else 1,
+                ) for index, coordinate in enumerate((100.0, 200.0, 220.0, 320.0)))
+                band = phase_separator("protected-material:band", edges[1], edges[2],
+                    FiniteInterval(19.8, 20.0), region_count=2)
+                result = fit_template_phase(edges, phase_template(2), separator_bands=(band,))
+                assert result.best is not None
+                fit = result.best
+                binding = fit.role_bindings[weak_index]
+                assert binding is not None
+                self.assertEqual(binding.fit_position_interval_px, edges[weak_index].fit_position_interval_px)
+                self.assertNotEqual(binding.full_position_interval_px, edges[weak_index].full_position_interval_px)
+                (observation,) = _observe(fit, edges, (band,))
+                self.assertEqual(observation.kind, AdjacencyContinuityKind.SEPARATOR_MATERIAL)
+                self.assertAlmostEqual(observation.signed_gap_interval_px.minimum, 9.6)
+                self.assertAlmostEqual(observation.signed_gap_interval_px.maximum, 20.4)
+
+                # Protection may invalidate positive topology; it never grants
+                # a narrower native coordinate or additional phase authority.
+                expanded = FiniteInterval(199.8, 230.0) if weak_index == 1 else FiniteInterval(190.0, 220.2)
+                bindings = list(fit.role_bindings)
+                bindings[weak_index] = replace(binding, full_position_interval_px=expanded)
+                full = list(fit.model_full_role_intervals_px)
+                full[weak_index] = expanded
+                widened = replace(fit, role_bindings=tuple(bindings), model_full_role_intervals_px=tuple(full))
+                (unresolved,) = _observe(widened, edges, (band,))
+                self.assertEqual(unresolved.state, EvidenceState.UNAVAILABLE)
+                self.assertEqual(unresolved.failure_kind, AdjacencyContinuityFailureKind.SIGNED_GAP_CROSSES_ZERO)
+                self.assertLess(unresolved.signed_gap_interval_px.minimum, 0.0)
+
     def test_contact_requires_complete_registered_corridor(self) -> None:
         fit, edges = _contact_fit()
 
