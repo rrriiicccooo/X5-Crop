@@ -808,7 +808,8 @@ def _aperture_binding_positions(
         if use_statistical_fit or region is not None
         else binding.full_direction_interval_degrees
     )
-    statistical_position = binding.fit_interval_px if region is not None else binding.full_interval_px
+    statistical_position = (binding.fit_interval_px
+        if use_statistical_fit or region is not None else binding.full_interval_px)
     if direction is not None:
         positions.extend(
             value

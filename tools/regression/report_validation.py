@@ -1477,6 +1477,11 @@ def _validate_cross_measurement_support(
             remaining -= replayed.work.visited_count
             retained_scope_prefix_bytes += replayed.retained_bytes
     _validate_local_cross_refinement_scopes(lane, query_records, receipt, registered, raw)
+    from .peak_source_validation import validate_native_position_projection_work
+    validate_native_position_projection_work(receipt,
+        observations=tuple(_read_common_proof(item, PhotoBoundaryObservation) for item in raw),
+        bindings=tuple(_read_common_proof(item, CrossRoleBinding) for item in bindings),
+        local_scopes=receipt.local_refinement_scopes)
     evaluations = complete_family_evaluations(tuple(families))
     if (
         receipt.constrained_fit_attempt_count != len(evaluations)

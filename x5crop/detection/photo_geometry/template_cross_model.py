@@ -835,6 +835,14 @@ class CrossRoleBinding:
         fit = getattr(observation, "fit_position_interval_px", None)
         if not isinstance(fit, FiniteInterval):
             fit = coordinate
+        # Preserve the statistical representative separately from all native
+        # intercepts.  A narrow location fit cannot discard an original
+        # position/slope state before the fixed-H pairing sweep sees it.
+        full = coordinate
+        if observation.physical_line_region is not None:
+            physical = observation.physical_line_region.project(lane_reference_trace_px)
+            full = FiniteInterval(min(full.minimum, physical.minimum),
+                                  max(full.maximum, physical.maximum))
         canonical, direction = _observation_direction(observation)
         observed_traces = tuple(
             getattr(observation, "trace_coordinates_px", ())
@@ -856,7 +864,7 @@ class CrossRoleBinding:
             continuous_support_fraction=float(run.continuous_support_fraction),
             fit_residual_px=float(observation.fit_residual_px),
             fit_interval_px=fit,
-            full_interval_px=coordinate,
+            full_interval_px=full,
             canonical_direction_degrees=canonical,
             fit_direction_interval_degrees=(
                 observation.fit_angle_interval_degrees

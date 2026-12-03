@@ -329,6 +329,8 @@ def _replay_development_lane(
         membership_receipt=recorded_work.membership,
         local_refinement_scope_count=recorded_work.local_refinement_scope_count,
         local_refinement_scopes=recorded_work.local_refinement_scopes,
+        native_position_projection_count=recorded_work.native_position_projection_count,
+        native_position_projection_vertex_count=recorded_work.native_position_projection_vertex_count,
         photo_domain_support_work=None,
     )
     if phase.status == PhaseFitStatus.RESOLVED and phase.best is not None:

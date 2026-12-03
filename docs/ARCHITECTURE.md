@@ -900,6 +900,15 @@ owner，重新建立该照片的完整 canonical 和 conditional 竞争。原全
 每个 scope 保存原 query、原生边及角色 fact、完整 trace lattice；新增原始点引用保留原身份，派生观察
 使用单独命名域，不消耗原全图观察序号。
 
+原生 `PhotoBoundaryObservation` 转为 `CrossRoleBinding` 时，统计 `coordinate_interval_px` 与
+`fit_interval_px` 保持；`full_interval_px` 同时包住原统计位置和原 `physical_line_region` 在同一
+lane reference 上的全部顶点投影。不能先以较窄统计截距完成 H sweep，再让原物理范围只参与晚期保护。
+投影保留位置与斜率的相关性，不把两个独立边际重新组合；原 raw、角色、方向、scope 和 family 均不改。
+没有原 joint 时不制造新的范围；已有手工或 coarse binding 不由此重建。扩大必要相容范围不代表
+边对已同状态闭合，后续方向、纵向资格、完整物理保护、竞争和输出预算仍须分别通过。
+显式 `RETAINED_REVIEW_STATISTICAL_FIT` 的位置投影继续读取统计 fit；原域内 raw 保护仍保留，
+不能因 native full 已补齐就把物理范围误当成该 Review 模式的拟合代表。
+
 局部追踪还分别消费原峰的正、负极性，避免邻近且反向的两条边在混合最近邻中相互截断。
 `photo_frame_polarity_tracking.py` 保留完整混合追踪结果；只追加同极性、全部原点同时通过原 gradient
 和 secondary 门槛、覆盖三个局部区域、单一贯通且到达原局部 lattice 两端、正确背景侧严格过半，
@@ -3011,7 +3020,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 164。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 165。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3213,6 +3222,20 @@ P²L 覆盖最近邻候选列表排序；同极性分区的各 track 长 k≤T�
 `65536+12288R+384RU+1536U` bytes，另计原 view 的 `65536+128R+128U` bytes。
 所有照片的这些预留相加，先与已有 source、域证明和后续全局搜索预留共同核验，再开始第一张照片的
 追踪；不能只保留最大单张照片的 allowance。相同完整计数由报告回放，未通过预检不暴露成功前缀。
+
+原生 Cross 截距投影的实际构造次数 C 与原 joint 顶点访问数 V 由 registration owner 单独记录，
+逻辑工作为 `64C+16V`，不混入像素访问或拟合次数。初始登记、membership 新并集与 local refinement
+均沿用该记录；local 结果后来失败或与已有 identity 重复，也保留已经执行的费用。逐照片登记和
+checkpoint 指向同一批事实，不重复收费。每次投影只增加一个位置区间及至多 V 项临时数值，仍在
+原有逐行登记存储预留内；它不增加查询、候选数、拟合或 membership 上限。
+初始登记先按原 identity 保持原有最后值，再投影一次；普通报告及开发报告从这些原观察和每份
+local scope 独立复算 C/V，不能直接信任记录值，也不能合并重复或失败 scope 来减少费用。
+历史成员在调用 local 重建前，按原两侧 binding 数 A 与对侧 query trace 数 T 预留
+`Σ A_side × [64+16(4+2T_opposite)]`；每个 anchor 至多构造一次，原直线域顶点不超过 `4+2T`。
+完成后只按该成员相对共享 base 的 `Δ(64C+16V)` 消费共同工作池，后续照片支撑也扣除同一增量；
+不能向每个成员重复收费 base，也不能因为构造结果不可用而删除已发生的投影费用。
+局部登记返回后立即保存该次投影、拟合、事件、scope 和 trace 工作；后续边界或 Cross 检查失败，
+同一次已完成的工作仍由成员记录保留。
 
 像素工作上限为
 `128 × source_pixels`，峰值临时内存上限为 `10 × source_pixels + 32 MiB`。不得恢复通用 DP、

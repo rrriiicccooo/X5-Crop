@@ -414,7 +414,17 @@ class TemplateRegistrationContractTest(unittest.TestCase):
         ))
         self.assertTrue(all(not item.role_authorized for item in registered.top_bindings))
         self.assertEqual(project_cross_solver_bindings(registered.top_bindings), ())
-        self.assertEqual(replace(registered.work_receipt, membership=None), CrossRegistrationWorkReceipt(3, 2, 2, 2))
+        self.assertEqual(
+            replace(registered.work_receipt, membership=None),
+            CrossRegistrationWorkReceipt(
+                3,
+                2,
+                2,
+                2,
+                native_position_projection_count=registered.native_position_projection_count,
+                native_position_projection_vertex_count=registered.native_position_projection_vertex_count,
+            ),
+        )
         family = registered.family_resolutions[0]
         self.assertEqual(family.state, EvidenceState.UNAVAILABLE)
         self.assertEqual(

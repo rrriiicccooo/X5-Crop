@@ -156,6 +156,9 @@ Within independently established photo regions, the program also tracks original
 of their brightness change, reducing interference between nearby inner and outer edges. Additional edges still
 require continuity, background-side evidence, full uncertainty, and output-safety checks; brightness direction
 alone does not establish a photo boundary.
+Boundary pairing retains the full position range allowed by the original measurements, reducing omissions caused
+by narrower fitted positions. Final crops must still contain the complete measurement uncertainty and pass all
+safety checks.
 When both longitudinal boundaries of every photo are independently established, the program also checks sampling
 coverage and background texture within each photo's actual extent. A short photo can therefore retain valid support
 inside a long scan. Every photo and its full uncertainty must pass; missing boundaries or unresolved competing

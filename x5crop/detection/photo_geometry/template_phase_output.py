@@ -11,7 +11,10 @@ from enum import Enum
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
-from .lane_preparation import TemplateCrossContext, prepare_template_cross_context
+from .lane_preparation import (
+    CrossContextWork, CrossProjectionWorkBoundError,
+    TemplateCrossContext, prepare_template_cross_context,
+)
 from .line_observations import PhotoBoundaryObservation
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputFootprint
 from .source_geometry import SourceScanGeometry
@@ -264,6 +267,7 @@ class PhaseMemberOutputWork:
     cross_local_event_count: int = 0
     cross_local_scope_count: int = 0
     cross_local_trace_count: int = 0
+    cross_native_position_work_bound: int = 0
     cross_photo_support_work_units: int = 0
     cross_photo_support_retained_bytes: int = 0
     cross_photo_support_peak_temporary_bytes: int = 0
@@ -312,6 +316,7 @@ def _member_work_units(work, role_count):
         + work.budget_evaluation_count + work.cross_local_fit_count
         + work.cross_local_event_count + work.adjacency_relation_check_count
         + work.cross_local_scope_count + work.cross_local_trace_count
+        + work.cross_native_position_work_bound
         + work.cross_photo_support_work_units
         + work.adjacency_trace_check_count + work.registered_fact_check_bound
         + work.projection_extreme_count + work.composition_count
@@ -830,6 +835,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = replace(work, cross_context_count=1)
     before = (0, 0) if coarse_geometry_preparation is None else (
         coarse_geometry_preparation.lookup_count, coarse_geometry_preparation.preparation_count)
+    context_work = CrossContextWork()
     try:
         context = prepare_template_cross_context(lane, lane.base_cross_registration,
             template=fit.template, phase=assessed, source_geometry=source,
@@ -839,11 +845,20 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             photo_support_maximum_temporary_bytes=(None if maximum_photo_support_temporary_bytes is None
                 else max(0, maximum_photo_support_temporary_bytes-chain_bytes)),
             photo_support_maximum_work_units=max(0,available_work_units
-                -current_work_units()-3*MAX_CROSS_PAIRS))
+                -current_work_units()-3*MAX_CROSS_PAIRS),
+            context_work=context_work)
+    except CrossProjectionWorkBoundError as error:
+        gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+        detail = str(error)
     except ValueError as error:
         gaps.append(PhaseMemberOutputGap.CROSS_CONTEXT_UNAVAILABLE)
         detail = str(error)
     finally:
+        work = replace(work,cross_native_position_work_bound=context_work.work_units,
+            cross_local_fit_count=context_work.fit_attempt_count,
+            cross_local_event_count=context_work.event_count,
+            cross_local_scope_count=context_work.scope_count,
+            cross_local_trace_count=context_work.trace_count)
         if coarse_geometry_preparation is not None:
             work = replace(work,
                 coarse_geometry_lookup_count=coarse_geometry_preparation.lookup_count - before[0],
@@ -854,17 +869,19 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     cross = context.competition
     local_work = context.registration.work_receipt
     base_work = lane.base_cross_registration.work_receipt
+    projection_work = (local_work.native_position_projection_work_bound
+                       - base_work.native_position_projection_work_bound)
+    if projection_work < 0:
+        raise ValueError('member Cross projection work lost its shared base')
+    if projection_work != work.cross_native_position_work_bound:
+        raise ValueError('member Cross projection work lost its completed local recorder')
     photo = local_work.photo_domain_support_work
     work = replace(work,cross_photo_support_work_units=0 if photo is None else photo.completed_work_unit_bound,
         cross_photo_support_retained_bytes=local_work.photo_domain_support_retained_bytes,
         cross_photo_support_peak_temporary_bytes=local_work.photo_domain_support_peak_temporary_bytes,
         peak_temporary_bytes=max(work.peak_temporary_bytes,local_work.photo_domain_support_peak_temporary_bytes))
     work = replace(work, cross_evaluated_fit_count=cross.receipt.evaluated_fit_count,
-        cross_local_fit_count=max(0, local_work.fit_attempt_count - base_work.fit_attempt_count),
-        cross_local_event_count=max(0, local_work.constrained_fit_event_count - base_work.constrained_fit_event_count),
-        cross_local_scope_count=local_work.local_refinement_scope_count - base_work.local_refinement_scope_count,
-        cross_local_trace_count=sum(len(scope.trace_selections) for scope in local_work.local_refinement_scopes)
-            - sum(len(scope.trace_selections) for scope in base_work.local_refinement_scopes))
+    )
     if cross.status != CrossFitStatus.RESOLVED or cross.best is None:
         gaps.append(PhaseMemberOutputGap.CROSS_UNRESOLVED)
         return result()

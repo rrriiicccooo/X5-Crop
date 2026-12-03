@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
 
 from ...configuration.model import DetectionConfiguration, ResolvedSlotCount
@@ -77,6 +77,7 @@ from .template_registration import (
     cross_membership_storage_bound,
     register_template_local_cross_refinements,
     apply_native_photo_domain_support,
+    native_position_projection_work_bound,
 )
 from .template_cross import calibrate_source_frame_height, fit_template_cross
 from .template_common_output import CompleteCrossHeightCalibration, complete_cross_height_calibration
@@ -218,6 +219,42 @@ class TemplateCrossContext:
             raise ValueError("Cross context H does not follow its own Cross authority")
 
 
+class CrossProjectionWorkBoundError(ValueError):
+    """The complete native projection plan exceeds the caller's work pool."""
+
+
+@dataclass
+class CrossContextWork:
+    """One context's completed local work, retained even if later checks fail."""
+
+    call_count: int = field(default=0, init=False)
+    vertex_count: int = field(default=0, init=False)
+    fit_attempt_count: int = field(default=0, init=False)
+    event_count: int = field(default=0, init=False)
+    scope_count: int = field(default=0, init=False)
+    trace_count: int = field(default=0, init=False)
+    recorded: bool = field(default=False, init=False)
+
+    @property
+    def work_units(self) -> int:
+        return native_position_projection_work_bound(self.call_count, self.vertex_count)
+
+    def record_delta(self, before: RegisteredCrossEvidence, after: RegisteredCrossEvidence) -> None:
+        calls = after.native_position_projection_count - before.native_position_projection_count
+        vertices = after.native_position_projection_vertex_count - before.native_position_projection_vertex_count
+        first, last = before.work_receipt, after.work_receipt
+        fits = last.fit_attempt_count-first.fit_attempt_count
+        events = last.constrained_fit_event_count-first.constrained_fit_event_count
+        scopes = last.local_refinement_scope_count-first.local_refinement_scope_count
+        traces = (sum(len(scope.trace_selections) for scope in last.local_refinement_scopes)
+                  -sum(len(scope.trace_selections) for scope in first.local_refinement_scopes))
+        if self.recorded or min(calls,vertices,fits,events,scopes,traces) < 0:
+            raise ValueError('native Cross projection recorder changed its single original prefix')
+        self.call_count, self.vertex_count, self.recorded = calls, vertices, True
+        self.fit_attempt_count, self.event_count = fits, events
+        self.scope_count, self.trace_count = scopes, traces
+
+
 def prepare_template_cross_context(
     registered: RegisteredTemplateLane,
     base: RegisteredCrossEvidence,
@@ -231,6 +268,7 @@ def prepare_template_cross_context(
     source_extent: WorkspaceExtent | None = None,
     photo_support_maximum_temporary_bytes: int | None = None,
     photo_support_maximum_work_units: int | None = None,
+    context_work: CrossContextWork | None = None,
 ) -> TemplateCrossContext:
     """Compile the same canonical Cross path for each supplied role mapping.
 
@@ -239,6 +277,10 @@ def prepare_template_cross_context(
     are rebuilt from this interpretation's own W and initial source H.
     """
 
+    if context_work is not None and not isinstance(context_work, CrossContextWork):
+        raise TypeError('Cross context requires its typed local projection recorder')
+    if context_work is not None and context_work.recorded:
+        raise ValueError('Cross context cannot reuse a completed local projection recorder')
     base = apply_native_continuity(base, registered.native_continuity)
     if sequence_fits is None:
         domains = ()
@@ -255,6 +297,17 @@ def prepare_template_cross_context(
                            if item.query.purpose == QueryPurpose.TOP_CORRIDOR)
     bottom_measurement = next(item for item in registered.measurement_sets
                               if item.query.purpose == QueryPurpose.BOTTOM_CORRIDOR)
+    if photo_support_maximum_work_units is not None:
+        if type(photo_support_maximum_work_units) is not int or photo_support_maximum_work_units < 0:
+            raise ValueError('Cross context requires a nonnegative complete work bound')
+        # Every existing side can be an anchor at most once. Each opposite
+        # query contributes at most one selected peak per original trace.
+        # Reserve before constructing any new local observation or binding.
+        calls = len(base.top_bindings) + len(base.bottom_bindings) if domains else 0
+        vertices = (len(base.top_bindings) * (4 + 2 * len(bottom_measurement.query.trace_positions_px))
+            + len(base.bottom_bindings) * (4 + 2 * len(top_measurement.query.trace_positions_px))) if domains else 0
+        if native_position_projection_work_bound(calls, vertices) > photo_support_maximum_work_units:
+            raise CrossProjectionWorkBoundError('complete native Cross projection work bound exceeded')
     scales = registered.lane.scan_canvas.axis_scales
     if scales is None:
         raise ValueError("Cross context requires scan-canvas axis scales")
@@ -268,6 +321,8 @@ def prepare_template_cross_context(
         fixed_height_px=fixed_height, canonical_height_px=canonical_height,
         longitudinal_support_domain_groups_px=domains,
     )
+    if context_work is not None:
+        context_work.record_delta(base, cross)
     photo_fit = (phase.best if sequence_fits is None and phase.status == PhaseFitStatus.RESOLVED
         else sequence_fits[0] if sequence_fits is not None and len(sequence_fits) == 1
              and phase.best == sequence_fits[0] else None)
@@ -288,8 +343,13 @@ def prepare_template_cross_context(
             if type(photo_units) is not int or photo_units < 0:
                 raise ValueError('photo-local support requires a nonnegative complete metadata work bound')
             before,after = base.work_receipt,cross.work_receipt
+            projection_work = (after.native_position_projection_work_bound
+                               - before.native_position_projection_work_bound)
+            if projection_work < 0:
+                raise ValueError('local Cross projection work lost its original prefix')
             local_units = (max(0,after.fit_attempt_count-before.fit_attempt_count)
                 +max(0,after.constrained_fit_event_count-before.constrained_fit_event_count)
+                +projection_work
                 +after.local_refinement_scope_count-before.local_refinement_scope_count
                 +sum(len(scope.trace_selections) for scope in after.local_refinement_scopes)
                 -sum(len(scope.trace_selections) for scope in before.local_refinement_scopes))

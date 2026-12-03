@@ -57,6 +57,28 @@ def _add(left: FiniteInterval, right: FiniteInterval) -> FiniteInterval:
         left.maximum + right.maximum,
     )
 
+
+def _native_position_projection_work(
+    observation: PhotoBoundaryObservation | None,
+) -> tuple[int, int]:
+    """Return the charge for one actual native-position projection call."""
+    if observation is None or observation.physical_line_region is None:
+        return 0, 0
+    return 1, len(observation.physical_line_region.vertices)
+
+
+def native_position_projection_work_bound(call_count: int, vertex_count: int) -> int:
+    """Return the conservative work bound for native position projections."""
+    if (
+        type(call_count) is not int
+        or call_count < 0
+        or type(vertex_count) is not int
+        or vertex_count < 0
+    ):
+        raise ValueError("native position projection work counts must be non-negative integers")
+    return 64 * call_count + 16 * vertex_count
+
+
 def membership_projection_coverage(
     receipt: MembershipReceipt | None,
     observations: tuple[PhotoBoundaryObservation, ...],
@@ -409,6 +431,8 @@ class CrossRegistrationWorkReceipt:
     local_refinement_scope_count: int = 0
     local_refinement_scopes: tuple[LocalCrossRefinementScope, ...] = ()
     photo_domain_support_work: PhotoDomainSupportWork | None = None
+    native_position_projection_count: int = 0
+    native_position_projection_vertex_count: int = 0
 
     @property
     def membership_cache_peak_temporary_bytes(self) -> int:
@@ -425,6 +449,13 @@ class CrossRegistrationWorkReceipt:
         work = self.photo_domain_support_work
         return 0 if work is None or not work.qualified_observation_count else work.retained_byte_bound
 
+    @property
+    def native_position_projection_work_bound(self) -> int:
+        return native_position_projection_work_bound(
+            self.native_position_projection_count,
+            self.native_position_projection_vertex_count,
+        )
+
     def __post_init__(self) -> None:
         if (
             any(type(value) is not int for value in (
@@ -433,6 +464,8 @@ class CrossRegistrationWorkReceipt:
                 self.constrained_fit_attempt_count, self.constrained_fit_edge_count,
                 self.constrained_fit_event_count,
                 self.local_refinement_scope_count,
+                self.native_position_projection_count,
+                self.native_position_projection_vertex_count,
             ))
             or not 0 <= self.local_fragment_count <= self.raw_observation_count <= self.fit_attempt_count
             or self.family_compatibility_evaluation_count < 0
@@ -440,6 +473,8 @@ class CrossRegistrationWorkReceipt:
             or self.constrained_fit_edge_count < 0
             or self.constrained_fit_event_count < 0
             or self.local_refinement_scope_count < 0
+            or self.native_position_projection_count < 0
+            or self.native_position_projection_vertex_count < 0
             or len(self.local_refinement_scopes) > self.local_refinement_scope_count
             or any(not isinstance(scope, LocalCrossRefinementScope) for scope in self.local_refinement_scopes)
             or (self.constrained_fit_attempt_count == 0 and (
@@ -467,6 +502,8 @@ class RegisteredCrossEvidence:
     local_refinement_scope_count: int = 0
     local_refinement_scopes: tuple[LocalCrossRefinementScope, ...] = ()
     photo_domain_support_work: PhotoDomainSupportWork | None = None
+    native_position_projection_count: int = 0
+    native_position_projection_vertex_count: int = 0
 
     @property
     def work_receipt(self) -> CrossRegistrationWorkReceipt:
@@ -488,6 +525,8 @@ class RegisteredCrossEvidence:
             local_refinement_scope_count=self.local_refinement_scope_count,
             local_refinement_scopes=self.local_refinement_scopes,
             photo_domain_support_work=self.photo_domain_support_work,
+            native_position_projection_count=self.native_position_projection_count,
+            native_position_projection_vertex_count=self.native_position_projection_vertex_count,
         )
 
     def __post_init__(self) -> None:
@@ -537,6 +576,10 @@ class RegisteredCrossEvidence:
             or type(self.family_compatibility_evaluation_count) is not int
             or type(self.local_refinement_scope_count) is not int
             or self.local_refinement_scope_count < 0
+            or type(self.native_position_projection_count) is not int
+            or self.native_position_projection_count < 0
+            or type(self.native_position_projection_vertex_count) is not int
+            or self.native_position_projection_vertex_count < 0
             or len(self.local_refinement_scopes) > self.local_refinement_scope_count
             or any(not isinstance(scope, LocalCrossRefinementScope) for scope in self.local_refinement_scopes)
             or not 0 <= self.family_compatibility_evaluation_count <= sum(
@@ -1166,6 +1209,8 @@ def register_cross_membership(
     families = list(registered.family_resolutions)
     bindings = list((*registered.top_bindings, *registered.bottom_bindings))
     binding_parents: dict[ObservationId, set[str]] = {}
+    native_position_projection_count = registered.native_position_projection_count
+    native_position_projection_vertex_count = registered.native_position_projection_vertex_count
     for (role, members, union), parents in groups.items():
         key = (role, union)
         if key not in cache:
@@ -1186,6 +1231,9 @@ def register_cross_membership(
                 observations[identity] = proposal
                 bindings.append(CrossRoleBinding.from_measurement(
                     run, proposal, lane_reference_trace_px=lane_reference_trace_px, boundary_axis=height_axis))
+                projection_count, vertex_count = _native_position_projection_work(proposal)
+                native_position_projection_count += projection_count
+                native_position_projection_vertex_count += vertex_count
             cache[key] = proposal, numerical
         proposal, numerical = cache[key]
         family_id = physical_fact_id("membership-proposal-family", role.value, *members)
@@ -1206,7 +1254,9 @@ def register_cross_membership(
                    top_bindings=tuple(binding for binding in bindings if binding.role == BoundaryRole.TOP),
                    bottom_bindings=tuple(binding for binding in bindings if binding.role == BoundaryRole.BOTTOM),
                    observations=tuple(observations.values()), family_resolutions=tuple(families),
-                   fit_attempt_count=registered.fit_attempt_count + len(cache), membership_receipt=receipt)
+                   fit_attempt_count=registered.fit_attempt_count + len(cache), membership_receipt=receipt,
+                   native_position_projection_count=native_position_projection_count,
+                   native_position_projection_vertex_count=native_position_projection_vertex_count)
 
 
 def cross_registration_runs(profile: BasicAxisProfile) -> tuple[ProfileRun,...]:
@@ -1308,23 +1358,31 @@ def register_cross_evidence(
         if family.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL:
             for identity in family.final_observation_ids:
                 conditional_ids.setdefault(identity, set()).add(family.family_id)
-    registered = {
-        str(observation.observation_id): (
-            replace(CrossRoleBinding.from_measurement(
-                _canonical_cross_run(
-                    observation,
-                    top_measurement
-                    if observation.role == BoundaryRole.TOP
-                    else bottom_measurement,
-                ),
+    native_position_projection_count = 0
+    native_position_projection_vertex_count = 0
+    registered = {}
+    # Identical native identities share one immutable registration. Keep the
+    # former last-value semantics without repeating its projection work.
+    for observation in {str(item.observation_id): item for item in merged_observations}.values():
+        binding = CrossRoleBinding.from_measurement(
+            _canonical_cross_run(
                 observation,
-                lane_reference_trace_px=lane_reference_trace_px,
-                boundary_axis=height_axis,
-            ), conditional_family_ids=tuple(sorted(conditional_ids.get(observation.observation_id, ())))),
+                top_measurement
+                if observation.role == BoundaryRole.TOP
+                else bottom_measurement,
+            ),
+            observation,
+            lane_reference_trace_px=lane_reference_trace_px,
+            boundary_axis=height_axis,
+        )
+        projection_count, vertex_count = _native_position_projection_work(observation)
+        native_position_projection_count += projection_count
+        native_position_projection_vertex_count += vertex_count
+        registered[str(observation.observation_id)] = (
+            replace(binding, conditional_family_ids=tuple(sorted(
+                conditional_ids.get(observation.observation_id, ())))),
             observation,
         )
-        for observation in merged_observations
-    }
     ordered = tuple(
         registered[key]
         for key in sorted(
@@ -1354,6 +1412,8 @@ def register_cross_evidence(
             sorted(family_resolutions, key=lambda item: item.family_id)
         ),
         family_compatibility_evaluation_count=family_compatibility_count,
+        native_position_projection_count=native_position_projection_count,
+        native_position_projection_vertex_count=native_position_projection_vertex_count,
     )
     if defer_membership:
         return registered
@@ -1538,6 +1598,8 @@ def register_template_local_cross_refinements(
     }
     fit_attempt_count = registered.fit_attempt_count
     local_refinement_scope_count = registered.local_refinement_scope_count
+    native_position_projection_count = registered.native_position_projection_count
+    native_position_projection_vertex_count = registered.native_position_projection_vertex_count
 
     scopes = list(registered.local_refinement_scopes)
     for anchor in anchors:
@@ -1549,6 +1611,9 @@ def register_template_local_cross_refinements(
             canonical_height_px=canonical_height_px, registered_observations=registered.observations)
         scopes.append(scope)
         fit_attempt_count += bool(scope.selected_transition_ids)
+        projection_count, vertex_count = _native_position_projection_work(scope.fitted_observation)
+        native_position_projection_count += projection_count
+        native_position_projection_vertex_count += vertex_count
         if not scope.can_register:
             continue
         observation, binding = scope.fitted_observation, scope.fitted_binding
@@ -1591,4 +1656,6 @@ def register_template_local_cross_refinements(
         membership_receipt=registered.membership_receipt,
         local_refinement_scope_count=local_refinement_scope_count,
         local_refinement_scopes=tuple(scopes),
+        native_position_projection_count=native_position_projection_count,
+        native_position_projection_vertex_count=native_position_projection_vertex_count,
     )

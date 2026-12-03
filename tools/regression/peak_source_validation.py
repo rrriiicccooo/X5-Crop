@@ -9,6 +9,20 @@ from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 
 
+def validate_native_position_projection_work(receipt, *, observations, bindings, local_scopes):
+    """Recount source registrations and every executed local scope independently."""
+    local_ids = {binding.observation_id for binding in bindings
+                 if binding.evidence == CrossEvidence.TEMPLATE_LOCAL_REFINEMENT}
+    originals = (observation for observation in observations if observation.observation_id not in local_ids)
+    regions = [observation.physical_line_region for observation in originals]
+    regions.extend(scope.fitted_observation.physical_line_region for scope in local_scopes
+                   if scope.fitted_observation is not None)
+    counts = sum(region is not None for region in regions)
+    vertices = sum(len(region.vertices) for region in regions if region is not None)
+    if (receipt.native_position_projection_count, receipt.native_position_projection_vertex_count) != (counts,vertices):
+        raise ValueError('native Cross projection work omitted an original registration or executed local scope')
+
+
 def _early_frame_stage(lane, read_proof):
     if 'photo_frame_registration_stage' not in lane:
         return None
@@ -30,6 +44,10 @@ def validate_ordinary_peak_associations(record, *, read_proof, source_extent):
         if (bool(proofs) or lane["native_continuity"] is not None or stage is not None) != (raw_base is not None):
             raise ValueError("native association lost its candidate-independent base registration")
         base = None if raw_base is None else read_proof(raw_base, RegisteredCrossEvidence)
+        if base is not None:
+            validate_native_position_projection_work(base.work_receipt,
+                observations=base.observations,bindings=(*base.top_bindings,*base.bottom_bindings),
+                local_scopes=base.local_refinement_scopes)
         alternatives = None if base is None else native_line_alternatives(base)
         for proof in proofs:
             mapped = frozenset(link.native_transition.transition_id for link in proof.correspondences)
