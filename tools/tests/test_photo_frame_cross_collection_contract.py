@@ -352,7 +352,7 @@ class PhotoFrameCrossCollectionContractTest(unittest.TestCase):
         self.assertGreater(missing_role.work.planning_visit_bound, 0)
         self.assertEqual(missing_role.registrations, ())
 
-    def test_memory_bound_after_tracking_retains_started_work_and_receipts(self):
+    def test_complete_tracking_storage_is_rejected_before_any_frame_runs(self):
         baseline = _build_collection(_build_inputs())
         limited = _build_collection(
             _build_inputs(),
@@ -363,16 +363,13 @@ class PhotoFrameCrossCollectionContractTest(unittest.TestCase):
             limited.failure_kind,
             PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED,
         )
-        self.assertEqual(limited.work.tracked_frame_count, 3)
-        self.assertEqual(len(limited.registrations), 3)
+        self.assertEqual(limited.work.tracked_frame_count, 0)
+        self.assertEqual(limited.registrations, ())
         self.assertEqual(limited.assessments, ())
-        self.assertTrue(
-            all(
-                registration.registered.membership_receipt is not None
-                for registration in limited.registrations
-            )
-        )
+        self.assertGreater(limited.work.planning_visit_bound, 0)
         self.assertGreater(limited.work.peak_temporary_byte_bound, limited.budget.maximum_temporary_bytes)
+        self.assertLess(limited.work.started_peak_temporary_byte_bound,
+                        limited.work.peak_temporary_byte_bound)
 
     def test_started_work_tampering_is_rejected(self):
         collection = _build_collection(_build_inputs())

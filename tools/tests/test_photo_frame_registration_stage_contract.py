@@ -10,6 +10,10 @@ from x5crop.detection.photo_geometry import template_photo_frame_collection as o
 from x5crop.detection.photo_geometry import template_registration as registration
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitStatus
+from x5crop.detection.photo_geometry.photo_frame_polarity_tracking import (
+    photo_frame_tracking_preflight_bytes, photo_frame_tracking_storage_bound,
+)
+from x5crop.detection.photo_geometry.template_photo_frame_measurement import photo_frame_measurement_views
 from x5crop.domain import PositiveInterval
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
@@ -23,6 +27,41 @@ def _stage(inputs, budget):
 
 
 class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
+    def test_all_prepared_profiles_are_reserved_before_the_first_tracker(self):
+        inputs = _build_inputs()
+        complete = _build_collection(inputs)
+        top,bottom = inputs.measurement_sets
+        views = photo_frame_measurement_views(top,bottom,tuple(s.domain for s in complete.frame_scopes))
+        raw = tuple(len(a.transitions)+len(b.transitions) for a,b in views)
+        traces = tuple(len(a.query.trace_positions_px)+len(b.query.trace_positions_px) for a,b in views)
+        prefix = complete.budget.prior_peak_temporary_bytes+complete.work.domain_proof_retained_byte_bound
+        old_single = prefix+sum(65536+128*n+128*t for n,t in zip(raw,traces))+max(
+            photo_frame_tracking_storage_bound(n,t) for n,t in zip(raw,traces))
+        whole = prefix+photo_frame_tracking_preflight_bytes(raw,traces)
+        self.assertGreater(whole,old_single)
+        limited = replace(complete.budget, maximum_temporary_bytes=(old_single+whole)//2)
+        with patch.object(owner,'prepare_photo_frame_cross_measurements',
+                          side_effect=AssertionError('tracked before all profiles were reserved')):
+            stage = _stage(inputs,limited)
+        self.assertEqual(stage.failure_kind,owner.PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
+        self.assertEqual(stage.work.tracked_frame_count,0)
+        self.assertFalse(stage.registrations)
+
+    def test_replay_cannot_drop_the_simultaneous_tracking_prefix(self):
+        from tools.tests.test_photo_frame_registration_order_replay_contract import _case
+        case = _case()
+        stage = case.stage
+        owner._validate_registration_original_inputs(case.prepared,stage)
+        top,bottom = case.prepared.measurement_sets
+        views = photo_frame_measurement_views(top,bottom,tuple(s.domain for s in stage.frame_scopes))
+        raw = tuple(len(a.transitions)+len(b.transitions) for a,b in views)
+        traces = tuple(len(a.query.trace_positions_px)+len(b.query.trace_positions_px) for a,b in views)
+        required = (stage.budget.prior_peak_temporary_bytes+stage.work.domain_proof_retained_byte_bound
+                    +photo_frame_tracking_preflight_bytes(raw,traces))
+        forged = replace(stage,work=replace(stage.work,started_peak_temporary_byte_bound=required-1))
+        with self.assertRaisesRegex(ValueError,'simultaneous signed tracking'):
+            owner._validate_registration_original_inputs(case.prepared,forged)
+
     def test_registration_then_assessment_matches_complete_owner(self):
         inputs = _build_inputs()
         with source_identity_scope():

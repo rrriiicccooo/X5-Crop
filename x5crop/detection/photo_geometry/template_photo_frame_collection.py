@@ -450,14 +450,24 @@ def _validate_registration_original_inputs(prepared, batch):
     for scope in batch.frame_scopes:
         if scope.original_top_query!=top.query or scope.original_bottom_query!=bottom.query:
             raise ValueError('Frame Cross collection replaced an original complete query')
+    from .photo_frame_polarity_tracking import (
+        photo_frame_tracking_work_bound, photo_frame_tracking_preflight_bytes,
+    )
     tracking=0
+    raw_counts=[];trace_counts=[]
     for scope in batch.frame_scopes:
         traces=frozenset(scope.registered_trace_coordinates_px)
         counts=tuple(sum(point.trace_coordinate_px in traces for point in measurement.transitions)
                      for measurement in (top,bottom))
-        tracking+=sum(count*count+count*len(traces) for count in counts)
+        tracking+=sum(photo_frame_tracking_work_bound(count,len(traces)) for count in counts)
+        raw_counts.append(sum(counts));trace_counts.append(2*len(traces))
     if batch.work.tracked_frame_count and batch.work.tracking_work_bound!=tracking:
         raise ValueError('Frame Cross work changed the complete original-query tracking bound')
+    if batch.work.tracked_frame_count:
+        required=(batch.budget.prior_peak_temporary_bytes+batch.work.domain_proof_retained_byte_bound
+                  +photo_frame_tracking_preflight_bytes(raw_counts,trace_counts))
+        if min(batch.work.peak_temporary_byte_bound,batch.work.started_peak_temporary_byte_bound)<required:
+            raise ValueError('Frame Cross work dropped simultaneous signed tracking profiles')
     for item in batch.registrations:
         traces=frozenset(item.scope.registered_trace_coordinates_px)
         raw=tuple(sorted((point.transition_id for measurement in (top,bottom) for point in measurement.transitions
@@ -581,12 +591,12 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         return result(PhotoFrameCrossFailureKind.REGISTERED_TRACES_UNAVAILABLE)
     raw_counts=tuple(len(top.transitions)+len(bottom.transitions) for top,bottom in views)
     trace_counts=tuple(len(top.query.trace_positions_px)+len(bottom.query.trace_positions_px) for top,bottom in views)
-    # Track points and result regions partition this original raw universe.
-    # Admit reference containers plus one current fitter's arrays/polygon
-    # before invoking the tracker, without assuming its eventual run count.
-    view_storage=sum(65536+128*raw+128*traces for raw,traces in zip(raw_counts,trace_counts,strict=True))
-    track_scratch=max((65536+4096*raw+512*traces for raw,traces in zip(raw_counts,trace_counts,strict=True)),default=0)
-    peak=max(peak,prior_peak_temporary_bytes+domain_proof_bytes+view_storage+track_scratch)
+    # Signed views share raw pixels but can retain overlapping point sets.
+    # All earlier prepared profiles remain live while the next frame tracks.
+    # Preflight their complete prefix, not only the largest single frame.
+    from .photo_frame_polarity_tracking import photo_frame_tracking_preflight_bytes
+    tracking_storage=photo_frame_tracking_preflight_bytes(raw_counts,trace_counts)
+    peak=max(peak,prior_peak_temporary_bytes+domain_proof_bytes+tracking_storage)
     if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
         return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     started_peak=peak

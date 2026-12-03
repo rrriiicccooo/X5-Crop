@@ -152,6 +152,10 @@ Local texture alone does not establish that fragments
 belong to one photo boundary, and a local closure cannot cancel a required source-wide check.
 Overlapping texture regions share calculations to reduce repeated processing while preserving the original
 measurement points, results, and safety checks.
+Within independently established photo regions, the program also tracks original edges separately by the direction
+of their brightness change, reducing interference between nearby inner and outer edges. Additional edges still
+require continuity, background-side evidence, full uncertainty, and output-safety checks; brightness direction
+alone does not establish a photo boundary.
 When both longitudinal boundaries of every photo are independently established, the program also checks sampling
 coverage and background texture within each photo's actual extent. A short photo can therefore retain valid support
 inside a long scan. Every photo and its full uncertainty must pass; missing boundaries or unresolved competing

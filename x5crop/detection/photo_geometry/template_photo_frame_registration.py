@@ -12,6 +12,7 @@ from .observation_types import BasicAxisProfile
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
 from .template_registration import RegisteredCrossEvidence, register_cross_evidence
 from .transition_tracking import track_side_transition_regions
+from .photo_frame_polarity_tracking import add_photo_frame_polarity_regions, photo_frame_tracking_work_bound
 
 
 def namespace_frame_registration(registered,scope,raw_transition_ids):
@@ -106,12 +107,14 @@ def prepare_photo_frame_cross_measurements(top,bottom):
     reference=scope.domain.common_interior_px.center
     width_axis=scope.domain.width_axis
     source_extent=scope.domain.source_extent
-    tracking_bound=sum(len(view.transitions)**2+len(view.transitions)*len(view.query.trace_positions_px)
+    tracking_bound=sum(photo_frame_tracking_work_bound(len(view.transitions), len(view.query.trace_positions_px))
                        for view in (top,bottom))
     with source_identity_scope():
-        regions=tuple(track_side_transition_regions((view,),reference_trace_px=reference,
-            boundary_axis_scale_px_per_mm=view.query.boundary_axis_scale_px_per_mm,
-            minimum_independent_support_regions=1) for view in (top,bottom))
+        regions=tuple(add_photo_frame_polarity_regions(view,
+            track_side_transition_regions((view,),reference_trace_px=reference,
+                boundary_axis_scale_px_per_mm=view.query.boundary_axis_scale_px_per_mm,
+                minimum_independent_support_regions=1),reference_trace_px=reference)
+            for view in (top,bottom))
         raw={str(point.transition_id):point for view in (top,bottom) for point in view.transitions}
         profile=cross_profile_from_regions(*regions,
             coordinate_count=source_extent.height if width_axis == BoundaryAxis.X else source_extent.width,

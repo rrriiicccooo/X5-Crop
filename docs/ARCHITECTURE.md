@@ -900,6 +900,14 @@ owner，重新建立该照片的完整 canonical 和 conditional 竞争。原全
 每个 scope 保存原 query、原生边及角色 fact、完整 trace lattice；新增原始点引用保留原身份，派生观察
 使用单独命名域，不消耗原全图观察序号。
 
+局部追踪还分别消费原峰的正、负极性，避免邻近且反向的两条边在混合最近邻中相互截断。
+`photo_frame_polarity_tracking.py` 保留完整混合追踪结果；只追加同极性、全部原点同时通过原 gradient
+和 secondary 门槛、覆盖三个局部区域、单一贯通且到达原局部 lattice 两端、正确背景侧严格过半，
+并有完整原生直线域的 region。完全相同的原点集合不重复登记；零极性点仍保留在原混合输入中。
+追加 region 与原 region 一起交给原 Cross fitter／family；共享 raw 继续表示相关证据，完整并集及
+同 trace 竞争仍由原 family owner 检查。极性不授予照片身份、角色、序号或 rank；原生边及整个 scope
+仍须独立通过所有配对、方向、H、输出和安全检查。此步骤不读取新像素、不移动核、不改变阈值。
+
 同一 scope 的直接上下边均有原联合域、三区域及完整贯通连续性时，原局部方向闭合负责这对边的方向。
 局部统计方向不相交时，继续使用既有完整物理方向的相容性检查；真实完整方向冲突仍拒绝。原整源粗测
 方向完整保留，但不再以整源统计方向否决已独立定位照片内的完整局部边对。缺侧、范围不同、支撑不足或
@@ -3003,7 +3011,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 163。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 164。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3196,6 +3204,15 @@ Coverage 保存登记／完成窗口数、原生像素、metadata 访问与整�
 不接受移动核、遗漏窗口、删减规划费用或仅够单 query 的内存。此逻辑数值／索引账不代表 Python heap 或 RSS。
 失败批次清空原 raw 引用后，回放须从完整 source capture 和原登记峰数恢复释放前的引用保留量，再判定
 原始长度准入；不能用清空后的较小内存或被删除的规划费用重写已经发生的工作。
+
+逐照片 Cross 的混合与两份同极性追踪共用原局部 raw。对单侧 P 个原点、T 条局部 trace，工作预留为
+`3(P²+PT) + 256P²L + 512P(T+1)² + 512(P+T+1)L`，其中 `L=max(1,bit_length(P))`。
+P²L 覆盖最近邻候选列表排序；同极性分区的各 track 长 k≤T、点数总和≤P，最多 4k 个最大覆盖候选，
+其完整物理裁剪总工作为 O(PT²)，不新增拟合器或 LP。原 fitter／family 的调用和存储继续另行计费。
+每张照片含两侧的总原点 R、总 trace 数 U 时，追踪存储预留为
+`65536+12288R+384RU+1536U` bytes，另计原 view 的 `65536+128R+128U` bytes。
+所有照片的这些预留相加，先与已有 source、域证明和后续全局搜索预留共同核验，再开始第一张照片的
+追踪；不能只保留最大单张照片的 allowance。相同完整计数由报告回放，未通过预检不暴露成功前缀。
 
 像素工作上限为
 `128 × source_pixels`，峰值临时内存上限为 `10 × source_pixels + 32 MiB`。不得恢复通用 DP、
@@ -3573,6 +3590,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/exterior_region_measurement.py` | 固定外侧带的全列区域／弱信号事实、注册身份与实际工作账本；不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
 | `photo_geometry/native_texture_profile.py`、`native_texture_batch.py` | 原生两轴差分的同序数值核、原窗口并集内的有界复用及可重放工作；不改变原窗口或新增测量权限 |
+| `photo_geometry/photo_frame_polarity_tracking.py` | 已获权照片域内的同极性原点追踪、强度／连续性／完整物理域准入及全部追踪资源上界；不新增像素或照片身份 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |
 | `photo_geometry/template_lattice_photo_domain.py` | 原解释内的完整模型测量范围与真实坐标／完整格式 W／顺序的有序链范围；弱项只扩大保护，不授予角色或拓扑 |
