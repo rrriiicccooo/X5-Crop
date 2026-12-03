@@ -1007,6 +1007,14 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
   reference、跨零或零附近范围均不作这项筛除。注册观察及其它 seed 保持，显式 Overlap 继续由原 owner
   核验；该检查不宣称物理边不存在，也不创建或批准另一种拓扑。检查复用已有排序 tuple，以有界角色位图
   标记结果，每轮增加 `O(R)` 扫描和临时引用，不跨 seed 保存，不增加匹配轮次、拟合、LP 或像素查询。
+  同一 Frame 的 START/END 在上述顺序检查前核验完整原生宽度：两边必须有同一 reference 的 line
+  evidence；按 source direction 求完整边际差，仅在它与原 compiled physical W 超过同一 `1e-7 px`
+  数值边界仍不相交时，认定这份同 Frame 配对不可能。不得用统计 fit 区间或较窄 source W 代替。
+  两边均 required 时拒绝本 seed，仅一边 required 时只退出 optional，均 optional 时都不选；原观察、
+  角色许可和其它 seed 保持。不同／未知 reference、范围相交及数值边界附近不作筛除，后续资格与保护
+  检查继续执行。该检查覆盖 required 已占一侧和无完整 pair 时的单侧匹配，避免不可行的补边拉偏原
+  seed。两项必要条件连续执行各一轮 `O(R)` 扫描，后一项使用前一项的结果；位图不跨检查保留，
+  筛选 tuple 沿用原 matching 引用上界，不跨 seed 缓存。不增加候选、匹配轮次、拟合、LP、查询或缓存上限。
   Relation realization 只更新几何位置，不改变 measured-gap 系数；相邻 matching 的完整 role/anchor
   tuple 相同时，当前参数已是同一系统的解，直接结束该 seed 的 matching，不再次求解。
   已有满秩有界解时直接返回该解，不再计算随后被覆盖的中位 phase；

@@ -253,6 +253,8 @@ with insufficient evidence remain subject to review.
 Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
 so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
 actual overlaps are assessed using independent overlap evidence.
+Clearly incompatible photo edge pairs are kept out of positioning. This check uses the full allowed photo width and
+measurement uncertainty; original measurements and other interpretations remain available.
 
 Debug Analysis shows the primary, runner, and retained proposals with their evidence, coverage results, and blocking
 reasons for inspection. Reports preserve the original evidence and failure reason for each displayed interpretation;

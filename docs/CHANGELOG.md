@@ -8,6 +8,9 @@
 
 ### 行为边界
 
+- 全局拟合前检查同一照片边对的完整原生宽度与原 compiled physical W，避免单侧补边绕过必要宽度
+  检查后拉偏已有锚点。只比较同 reference 的完整范围，不用较窄统计位置或 source W；required 身份、
+  原观察、其它 seed 和后续全部资格保持。未知或仍相容时不筛除，使用原工作和临时量上限。
 - Frame 追加测量按当前仍活的 measurement、phase、Cross、成员证明和既有方案求和申请内存，
   避免将已释放 Sequence 响应缓存的历史峰再次与新 scratch 相加。历史峰、全部保留证据、未来预留
   及原 source 上限保持；生产与普通／开发报告使用同一 early／late 计量和历史峰值守卫。

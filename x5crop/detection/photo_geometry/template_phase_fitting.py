@@ -51,6 +51,49 @@ from . import (
 _LINEAR_CONSTRAINT_EPSILON_PX = 1.0e-7
 
 
+def _consistent_native_frame_width_matches(
+    matches: tuple[tuple[TemplateRole, _candidate_model._AnchorFact], ...],
+    *,
+    required_by_role: Mapping[int, ObservationId],
+    frame_width: PositiveInterval,
+    direction: int,
+) -> tuple[tuple[TemplateRole, _candidate_model._AnchorFact], ...]:
+    """Keep optional rows from contradicting this seed's physical Frame W.
+
+    Only complete native ranges at the same measured reference establish a
+    necessary width bound. Statistical fit positions or another placement's
+    narrower source W cannot exclude an assignment. Removing an optional row
+    here does not remove its observation or other seeds' role assignments.
+    """
+    excluded_mask = 0
+    for (start_role, start), (end_role, end) in zip(matches, matches[1:]):
+        if (start_role.role != BoundaryRole.START or end_role.role != BoundaryRole.END
+                or start_role.slot_index != end_role.slot_index
+                or start.line_evidence is None or end.line_evidence is None
+                or start.line_evidence.reference_trace_px != end.line_evidence.reference_trace_px):
+            continue
+        if direction > 0:
+            minimum_width = end.full_interval_px.minimum - start.full_interval_px.maximum
+            maximum_width = end.full_interval_px.maximum - start.full_interval_px.minimum
+        else:
+            minimum_width = start.full_interval_px.minimum - end.full_interval_px.maximum
+            maximum_width = start.full_interval_px.maximum - end.full_interval_px.minimum
+        if (maximum_width >= frame_width.minimum - _LINEAR_CONSTRAINT_EPSILON_PX
+                and minimum_width <= frame_width.maximum + _LINEAR_CONSTRAINT_EPSILON_PX):
+            continue
+        start_required = required_by_role.get(start_role.role_index) == start.observation_id
+        end_required = required_by_role.get(end_role.role_index) == end.observation_id
+        if start_required and end_required:
+            return ()
+        if not start_required:
+            excluded_mask |= 1 << start_role.role_index
+        if not end_required:
+            excluded_mask |= 1 << end_role.role_index
+    if not excluded_mask:
+        return matches
+    return tuple(item for item in matches if not excluded_mask & (1 << item[0].role_index))
+
+
 def _consistent_normal_adjacency_matches(
     matches: tuple[tuple[TemplateRole, _candidate_model._AnchorFact], ...],
     *,
@@ -568,8 +611,12 @@ def _match_roles(
             used_supports.add(chosen.binding_support_id)
             used_roles.add(role.role_index)
             selected.append((role, chosen))
-    return _consistent_normal_adjacency_matches(
+    matches = _consistent_native_frame_width_matches(
         tuple(sorted(selected, key=lambda item: item[0].role_index)),
+        required_by_role=required_by_role, frame_width=frame_width, direction=direction,
+    )
+    return _consistent_normal_adjacency_matches(
+        matches,
         required_by_role=required_by_role, relations=adjacency_relations, direction=direction,
     )
 
