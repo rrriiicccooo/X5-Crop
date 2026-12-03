@@ -553,48 +553,66 @@ def associate_broad_material(
             mask_references = _mask_numeric_slots(q)
             component_start = len(completed)
             ranks = {index: rank for rank, index in enumerate(component)}
+            if limbs == 1:
+                # Keep the same one-limb map values, with each shift charged
+                # once during preparation instead of on every lookup.
+                for index in ranks:
+                    charge('dominance_member_check_count')
+                    ranks[index] = 1 << ranks[index]
 
             def words(operations=1):
                 charge('dominance_member_check_count', operations * limbs)
 
             def bit(index):
+                if limbs == 1:
+                    return ranks[index]
                 words()
                 return 1 << ranks[index]
-
-            def members(mask):
-                # Materialize one bounded byte view, rather than repeatedly
-                # copy a full Python integer for each extracted low bit.
-                # Conversion visits all limbs; each byte-bit membership is
-                # one actual single-limb intersection. No P masks are kept.
-                words()
-                data = mask.to_bytes((q + 7) // 8, 'little')
-                result = []
-                sparse = False
-                if limbs > 1:
-                    words()
-                    sparse = len(data) + 4 * mask.bit_count() < q
-                if not sparse:
-                    byte_bits = (1, 2, 4, 8, 16, 32, 64, 128)
-                    for rank, index in enumerate(component):
-                        charge('dominance_member_check_count')
-                        if data[rank // 8] & byte_bits[rank % 8]:
-                            result.append(index)
-                    return result
-                for byte_rank, value in enumerate(data):
-                    charge('dominance_member_check_count')
-                    while value:
-                        # These operations act on one byte, not a growing
-                        # component mask. Visit only present raw identities,
-                        # in the same ascending order as the dense scan.
-                        charge('dominance_member_check_count', 4)
-                        low = value & -value
-                        result.append(component[8 * byte_rank + low.bit_length() - 1])
-                        value ^= low
-                return result
 
             def contained(mask, other):
                 words(2)
                 return mask & other == mask
+
+            def insert_endpoint(values, value, limit, bound, descending=False):
+                # Endpoints no stronger than the current branch bound cannot
+                # tighten its quota. Missing order-statistic positions retain
+                # that bound; no array entry or shift is needed for them.
+                if not (value > bound if descending else value < bound):
+                    return
+                position = len(values)
+                if position == limit:
+                    charge('dominance_member_check_count')
+                    if not (value > values[-1] if descending else value < values[-1]):
+                        return
+                    position -= 1
+                else:
+                    values.append(value)
+                while position:
+                    charge('dominance_member_check_count')
+                    previous = values[position - 1]
+                    if not (value > previous if descending else value < previous):
+                        break
+                    charge('dominance_member_check_count')
+                    values[position] = previous
+                    position -= 1
+                values[position] = value
+
+            def quota_slope_bounds(lowers, uppers, bounds, region_counts):
+                # One trace is one vote, even when it has multiple raw peaks.
+                # Its interval hull over-approximates all remaining choices.
+                # The q-th lower / q-th upper endpoints bound every slope
+                # that can retain a regional quota of distinct traces.
+                lower, upper = bounds[:2]
+                for region, quota in enumerate(quotas):
+                    counters['quota_region_check_count'] += 1
+                    rank = region_counts[region] - quota
+                    if len(lowers[region]) > rank:
+                        lower = max(lower, lowers[region][rank])
+                    if len(uppers[region]) > rank:
+                        upper = min(upper, uppers[region][rank])
+                    if lower > upper:
+                        return None
+                return lower, upper
 
             def viability(pool):
                 """Retain every raw that can belong to a quota-qualified DAG path.
@@ -693,15 +711,17 @@ def associate_broad_material(
                         result[index] = (lo, hi)
                 return result_mask, result
 
-            def visit(mask, required, bounds, depth, ranges=None):
+            def visit(mask, required, bounds, depth, ranges):
                 nonlocal completed_references, frame_references
                 # The entry mask is the largest live search pool for this
                 # frame. Tail updates only remove candidates, while the
                 # parent frame's suspended buffers are accounted separately
                 # by descend(). Keep the q-wide mask limbs below; only the
                 # index-container scratch scales with this entry cardinality.
-                words()
-                entry_count = mask.bit_count()
+                # Every range dictionary is coextensive with its mask. Reuse
+                # that cardinality without traversing numeric limbs again.
+                entry_count = len(ranges)
+                quota_needed = True
                 entry_required_count = len(required)
                 entry_range_count = len(ranges or ())
                 # Every suspended frame retains its own scratch reservation.
@@ -756,15 +776,11 @@ def associate_broad_material(
                                     dominance_forced = index
                                     break
                         difference = 0
-                        if ranges is None:
-                            pool = members(mask)
-                        else:
-                            # Propagation owns an exact necessary upper set.
-                            # Tail exclusions below update this branch-owned
-                            # dictionary with the mask, so its insertion order
-                            # is the original ascending raw order. Each child
-                            # receives a fresh dictionary, never its parent's.
-                            pool = ranges
+                        # Propagation owns an exact necessary upper set. Tail
+                        # exclusions update this branch-owned dictionary with
+                        # the mask. Each child receives a fresh dictionary,
+                        # retaining the original ascending raw order.
+                        pool = ranges
                         if dominance_forced is not None:
                             # Every explanation omitting this sole raw is
                             # already contained in a qualified completed path.
@@ -779,21 +795,93 @@ def associate_broad_material(
                             references = scratch_references + 2 * mask_references + len(required) + 3 * len(ranges)
                             frame_references += references
                             counters['extension_attempt_count'] += 1
+                            quota_needed = True
                             continue
-                        by_trace: dict[int, list[int]] = {}
-                        if ranges is not None:
+                        filter_quota = False
+                        while True:
+                            # Compile trace hulls during the existing grouping
+                            # pass. A tightened quota is filtered in the next
+                            # grouping pass, rather than scanning and then
+                            # rebuilding the same surviving raw universe.
+                            source_pool = pool if filter_quota else ranges
+                            by_trace: dict[int, list[int]] = {}
+                            compile_quota = bool(required) and quota_needed
+                            lowers, uppers = (([], [], []), ([], [], [])) if compile_quota else (None, None)
+                            last_trace = None
+                            trace_lower = trace_upper = None
+                            removed_by_quota = False
                             pool = []
-                        for index in ranges if ranges is not None else pool:
-                            charge('dominance_member_check_count')
-                            if ranges is not None:
+                            for index in source_pool:
+                                charge('dominance_member_check_count')
+                                if filter_quota:
+                                    lo, hi = ranges[index]
+                                    lo, hi = max(lo, bounds[0]), min(hi, bounds[1])
+                                    if lo > hi:
+                                        charge('dominance_member_check_count')
+                                        if index in required_set:
+                                            return
+                                        reference_peak(4 * mask_references)
+                                        words()
+                                        mask ^= bit(index)
+                                        charge('dominance_member_check_count')
+                                        del ranges[index]
+                                        removed_by_quota = True
+                                        continue
+                                    ranges[index] = (lo, hi)
                                 pool.append(index)
-                            by_trace.setdefault(orders[index], []).append(index)
-                        region_counts = [0, 0, 0]
-                        for indices in by_trace.values():
-                            region_counts[raw_regions[indices[0]]] += 1
-                        counters['quota_region_check_count'] += 3
-                        if any(count < quota for count, quota in zip(region_counts, quotas)):
-                            return
+                                by_trace.setdefault(orders[index], []).append(index)
+                                if compile_quota:
+                                    if orders[index] != last_trace:
+                                        if last_trace is not None:
+                                            limit = len(regions[region]) - quotas[region] + 1
+                                            insert_endpoint(lowers[region], trace_lower, limit, bounds[0], True)
+                                            insert_endpoint(uppers[region], trace_upper, limit, bounds[1])
+                                        last_trace = orders[index]
+                                        region = raw_regions[index]
+                                        trace_lower, trace_upper = ranges[index]
+                                    else:
+                                        trace_lower = min(trace_lower, ranges[index][0])
+                                        trace_upper = max(trace_upper, ranges[index][1])
+                            source_pool = None
+                            lo = hi = None
+                            if compile_quota and last_trace is not None:
+                                limit = len(regions[region]) - quotas[region] + 1
+                                insert_endpoint(lowers[region], trace_lower, limit, bounds[0], True)
+                                insert_endpoint(uppers[region], trace_upper, limit, bounds[1])
+                            trace_lower = trace_upper = None
+                            if removed_by_quota:
+                                frame_references -= references
+                                references = (scratch_references + 2 * mask_references
+                                              + len(required) + 3 * len(ranges))
+                                frame_references += references
+                            region_counts = [0, 0, 0]
+                            for indices in by_trace.values():
+                                region_counts[raw_regions[indices[0]]] += 1
+                            counters['quota_region_check_count'] += 3
+                            if any(count < quota for count, quota in zip(region_counts, quotas)):
+                                return
+                            if not compile_quota:
+                                break
+                            counters['extension_attempt_count'] += 1
+                            quota_bounds = quota_slope_bounds(lowers, uppers, bounds, region_counts)
+                            lowers = uppers = None
+                            if quota_bounds is None:
+                                return
+                            lower, upper = quota_bounds
+                            quota_tightened = lower > bounds[0] or upper < bounds[1]
+                            bounds = (lower, upper,
+                                      bounds[2] if lower == bounds[0] else (),
+                                      bounds[3] if upper == bounds[1] else ())
+                            quota_bounds = None
+                            # Optional omissions cannot invalidate this
+                            # necessary hull. New required raw invalidate the
+                            # grouping metadata; a tighter hull is propagated
+                            # to its fixed point before branching.
+                            quota_needed = quota_tightened
+                            if not quota_tightened:
+                                break
+                            counters['extension_attempt_count'] += 1
+                            filter_quota = True
                         duplicates = next((tuple(indices) for indices in by_trace.values()
                                            if len(indices) > 1), None)
                         forced = []
@@ -814,6 +902,7 @@ def associate_broad_material(
                             references = scratch_references + 2 * mask_references + len(required) + 3 * len(ranges)
                             frame_references += references
                             counters['extension_attempt_count'] += 1
+                            quota_needed = True
                             continue
                         if duplicates:
                             # A wider physical alternative can retain a larger
@@ -865,10 +954,9 @@ def associate_broad_material(
                             # require a new trace increase the search depth.
                             words()
                             mask = base | bit(duplicate_choice(len(duplicates) - 1))
-                            if ranges is not None:
-                                charge('dominance_member_check_count', len(duplicates) - 1)
-                                for rank in range(len(duplicates) - 1):
-                                    del ranges[duplicate_choice(rank)]
+                            charge('dominance_member_check_count', len(duplicates) - 1)
+                            for rank in range(len(duplicates) - 1):
+                                del ranges[duplicate_choice(rank)]
                             counters['extension_attempt_count'] += 1
                             continue
                         conflict = next(((first, second) for first, second in zip(pool, pool[1:])
@@ -949,9 +1037,8 @@ def associate_broad_material(
                             updated = None
                         words()
                         mask ^= bit(optional[-1])
-                        if ranges is not None:
-                            charge('dominance_member_check_count')
-                            del ranges[optional[-1]]
+                        charge('dominance_member_check_count')
+                        del ranges[optional[-1]]
                         counters['extension_attempt_count'] += 1
                 finally:
                     frame_references -= references
@@ -989,7 +1076,14 @@ def associate_broad_material(
                 for index in viable:
                     words()
                     initial_mask |= bit(index)
-            visit(initial_mask, frozenset(), base_bounds, 1)
+            # The root has the same unconstrained necessary interval for each
+            # viable raw. Share that tuple in its existing branch-owned range
+            # map, so tail exclusions use the same ordered membership as all
+            # children instead of repeatedly decoding their numeric mask.
+            reference_peak(3 * len(viable))
+            charge('dominance_member_check_count', len(viable))
+            visit(initial_mask, frozenset(), base_bounds, 1,
+                  dict.fromkeys(viable, base_bounds[:2]))
         output_references = 0
         for component, mask in completed:
             charge('dominance_member_check_count', (

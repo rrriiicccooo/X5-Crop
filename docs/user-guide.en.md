@@ -149,6 +149,9 @@ does not itself grant output eligibility.
 Conflicting combinations that assign different original peaks to the same sampling line are rejected before further
 search, leaving its limited budget for the remaining complete interpretations. Sharing the same peak remains valid.
 Every surviving interpretation still requires the full boundary, independent-evidence, and output-safety checks.
+Boundary association also checks whether one direction can retain a majority of sampling lines in each of the three
+sampled regions. Rejecting combinations that cannot coexist leaves the existing search budget for complete
+interpretations, while preserving touching boundaries and each edge's original uncertainty.
 When both photo positioning and top/bottom boundaries are ambiguous, reports retain existing alternatives for each
 axis for manual review. These proposals still require complete safety qualification.
 When top/bottom interpretations remain ambiguous, Review proposals prioritize boundary pairs whose fitted height is

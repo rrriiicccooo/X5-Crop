@@ -150,6 +150,12 @@ def _live_broad_index_storage(frame, module_name: str, *,
             return 0
         return count_container(updated[0]) + count_bounds(updated[1])
 
+    def count_quota_endpoints(groups):
+        if not isinstance(groups, tuple) or id(groups) in seen:
+            return 0
+        seen.add(id(groups))
+        return sum(count_container(group) for group in groups)
+
     cursor = frame
     while cursor:
         if cursor.f_globals.get("__name__") == module_name:
@@ -163,7 +169,7 @@ def _live_broad_index_storage(frame, module_name: str, *,
                                     current_mask.bit_count() if isinstance(current_mask, int) else None))
                 for name in ("required", "pool", "filtered", "required_set",
                              "duplicates", "forced", "optional", "conflict", "indices",
-                             "region_counts"):
+                             "region_counts", "source_pool"):
                     slots += count_container(values.get(name))
                 for name in ("mask", "new_mask", "base", "removed", "difference", "child_mask"):
                     slots += count_numeric(values.get(name))
@@ -176,6 +182,13 @@ def _live_broad_index_storage(frame, module_name: str, *,
                     slots += len(groups)
                     slots += sum(count_container(value) for value in groups.values())
                 slots += count_bounds(values.get("bounds"))
+                slots += count_quota_endpoints(values.get("lowers"))
+                slots += count_quota_endpoints(values.get("uppers"))
+                slots += count_container(values.get("quota_bounds"))
+                # The per-trace hull accumulators can coexist with both
+                # endpoint buffers. Count them independently of any receipt.
+                slots += sum(isinstance(values.get(name), (int, float))
+                             for name in ("trace_lower", "trace_upper", "lo", "hi"))
             elif cursor.f_code.co_name == "descend":
                 slots += count_numeric(values.get("child_mask"))
                 slots += count_container(values.get("child_required"))
@@ -200,13 +213,13 @@ def _live_broad_index_storage(frame, module_name: str, *,
             elif cursor.f_code.co_name == "physical_conflict":
                 for name in ("pool", "lo_owners", "hi_owners", "conflict"):
                     slots += count_container(values.get(name))
-            elif cursor.f_code.co_name == "members":
-                slots += count_numeric(values.get("mask"))
-                slots += count_container(values.get("result"))
-                data = values.get("data")
-                if isinstance(data, bytes) and id(data) not in seen:
-                    seen.add(id(data))
-                    slots += (len(data) + 7) // 8
+            elif cursor.f_code.co_name == "quota_slope_bounds":
+                slots += count_quota_endpoints(values.get("lowers"))
+                slots += count_quota_endpoints(values.get("uppers"))
+                slots += count_bounds(values.get("bounds"))
+                slots += count_container(values.get("region_counts"))
+            elif cursor.f_code.co_name == "insert_endpoint":
+                slots += count_container(values.get("values"))
             elif cursor.f_code.co_name == "viability":
                 for name in ("pool", "forward", "backward", "result"):
                     slots += count_container(values.get(name))
@@ -365,7 +378,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
         )
 
     def test_one_straight_path_completes_for_all_supported_lattice_lengths(self) -> None:
-        for trace_count in (6, 9, 11, 15, 21):
+        for trace_count in (6, 9, 11, 15, 21, 29, 30, 31):
             queried_traces = tuple(range(trace_count))
             points = self._straight(queried_traces, identity_prefix=f"line{trace_count}")
             with self.subTest(trace_count=trace_count):
@@ -648,6 +661,105 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
         self.assertEqual(result.state, BroadAssociationState.COMPLETE)
         self.assertEqual(_path_sets(result), expected)
 
+    def test_regional_slope_quotas_complete_all_material_explanations(self) -> None:
+        traces = (0, 174, 348, 522, 696, 870, 1044, 1218, 1392, 1566, 1740, 1881)
+        # Local peak choices admit different slopes when examined alone.
+        # All three regions must retain a majority on one common slope;
+        # independent raw votes or selecting the longest path lose evidence.
+        rows = (
+            (0, -22, -22.5, -21.5), (0, -20, -20.5, -19.5),
+            (0, -14, -18.5, -9.5), (0, 20, 17.5, 24.5),
+            (1, 6.5, -3.5, 23.5), (2, 5, -5.5, 21.5),
+            (3, 5.5, -4.5, 21.5), (4, 5.5, -5.5, 21.5),
+            (4, 23.5, 22.5, 24.5), (5, -24.5, -26.5, -22.5),
+            (5, -13.5, -14.5, -12.5), (5, -7.5, -8.5, -6.5),
+            (5, 6.5, -0.5, 15.5), (6, 4, -4.5, 15.5),
+            (6, 19, 18.5, 19.5), (7, -0.5, -11.5, 10.5),
+            (8, -13, -13.5, -12.5), (8, 2, -9.5, 20.5),
+            (9, -15, -16.5, -13.5), (9, 3, -8.5, 20.5),
+            (10, 4, -5.5, 13.5), (11, -8, -8.5, -7.5),
+            (11, 2, -6.5, 10.5),
+        )
+        bounds = dict(connection_px=9.681034482758621,
+                      maximum_slope=math.tan(math.radians(4)),
+                      maximum_missing_lattice_steps=1)
+        base = tuple(_broad_point(
+            traces, ordinal, coordinate, identity=f"quota:{index:02d}",
+            physical=(low, high), background=MaterialBackgroundSide.RIGHT,
+        ) for index, (ordinal, coordinate, low, high) in enumerate(rows))
+        expected = _oracle_maximal_sets(base, traces, **bounds)
+        self.assertEqual(sorted(map(len, expected)), [10, 12, 12])
+        for reverse, mirror, input_reversed in itertools.product((False, True), repeat=3):
+            changed_traces = tuple(sorted(traces[-1] - trace for trace in traces)) if reverse else traces
+            points = tuple(_broad_point(
+                changed_traces, len(traces) - 1 - ordinal if reverse else ordinal,
+                100 - coordinate if mirror else 100 + coordinate,
+                identity=f"quota:{index:02d}",
+                physical=(100 - high, 100 - low) if mirror else (100 + low, 100 + high),
+                background=MaterialBackgroundSide.RIGHT,
+            ) for index, (ordinal, coordinate, low, high) in enumerate(rows))
+            if input_reversed:
+                points = tuple(reversed(points))
+            live, quota_calls, propagated = [], [], []
+            module_name = associate_broad_material.__module__
+
+            def inspect_live(frame, event, argument):
+                if frame.f_globals.get("__name__") != module_name:
+                    return inspect_live
+                if event in ("line", "return", "call"):
+                    slots, entries, _receipt = _broad_storage_snapshot(
+                        frame, event, argument, module_name)
+                    if entries:
+                        live.append(slots)
+                if event == "return" and frame.f_code.co_name == "quota_slope_bounds":
+                    quota_calls.append(argument)
+                if (event == "call" and frame.f_code.co_name == "visit"
+                        and frame.f_locals["ranges"] is not None):
+                    values = frame.f_locals
+                    selected = {index for rank, index in enumerate(values["component"])
+                                if values["mask"] & (1 << rank)}
+                    propagated.append(selected == set(values["ranges"]))
+                return inspect_live
+
+            previous_trace = sys.gettrace()
+            sys.settrace(inspect_live)
+            try:
+                result = self._associate(points, changed_traces, **bounds)
+            finally:
+                sys.settrace(previous_trace)
+            with self.subTest(reverse=reverse, mirror=mirror, input_reversed=input_reversed):
+                self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+                self.assertEqual(_path_sets(result), expected)
+                self.assertLess(result.work.charged_work, 5 * len(points) ** 2)
+                self.assertTrue(quota_calls)
+                self.assertTrue(propagated)
+                self.assertTrue(all(propagated))
+                self.assertTrue(live)
+                self.assertLessEqual(max(live), result.work.peak_point_reference_count)
+                self.assertLessEqual(result.work.peak_point_reference_count,
+                                     2 * len(points) * len(traces) + 2 * len(traces))
+
+    def test_quota_intervals_keep_closed_tangencies_and_distinct_trace_votes(self) -> None:
+        traces = tuple(range(9))
+        bounds = dict(connection_px=2.0, maximum_slope=0.5,
+                      maximum_missing_lattice_steps=1)
+        # A closed zero-slope line touches both interval sides. Multiple
+        # competing peaks on one trace must never supply missing trace votes.
+        for missing in ((), (1,), (1, 2)):
+            points = tuple(_broad_point(
+                traces, ordinal, (100.5 if ordinal % 2 else 99.5) + peak,
+                identity=f"touch:{ordinal}:{peak}",
+                physical=((100 + peak, 101 + peak) if ordinal % 2
+                          else (99 + peak, 100 + peak)),
+            ) for ordinal in range(len(traces)) if ordinal not in missing
+                for peak in ((-1, 0) if ordinal == 0 and len(missing) == 2 else (0,)))
+            with self.subTest(missing=missing):
+                expected = _oracle_maximal_sets(points, traces, **bounds)
+                result = self._associate(points, traces, **bounds)
+                self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+                self.assertEqual(_path_sets(result), expected)
+                self.assertEqual(bool(result.paths), len(missing) < 2)
+
     def test_propagated_upper_set_completes_without_redecoding_or_filtering(self) -> None:
         traces = tuple(180 * index for index in range(11))
         # A numeric fork counterexample, translated away from source pixels.
@@ -664,12 +776,24 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             (7, -1, -7.5, 5.5), (7, 10, 6.5, 14.5),
             (8, 1, -2.5, 4.5), (9, -6, -18.5, 6.5),
         )
+        # Quota propagation resolves the original fixture before a child
+        # rebinds its entry state. These distinct feasible trace-6/7 choices
+        # still exercise both stale parent containers after propagation.
+        stale_rows = (
+            (0, 0, -12.5, 17.5), (1, -3.5, -15.5, 10.5),
+            (2, -4, -18.5, 10.5), (3, 5.5, -0.5, 14.5),
+            (4, 3, -8.5, 22.5), (5, -3.5, -14.5, 7.5),
+            (6, -11.5, -13.5, -9.5), (6, 0, -2.5, 2.5),
+            (6, 14, -0.5, 16.5), (7, -12.5, -13.5, -11.5),
+            (7, -1, -1.5, 5.5), (7, 10, 6.5, 14.5),
+            (8, 1, -2.5, 4.5), (9, -6, -18.5, 6.5),
+        )
         bounds = dict(connection_px=10.0, maximum_slope=math.tan(math.radians(4)),
                       maximum_missing_lattice_steps=1)
         module_name = associate_broad_material.__module__
         storage_cases = set()
-        for reverse, mirror, polarity, input_reversed in itertools.product(
-                (False, True), (False, True), (-1, 1), (False, True)):
+        for stale_parent, reverse, mirror, polarity, input_reversed in itertools.product(
+                (False, True), (False, True), (False, True), (-1, 1), (False, True)):
             points = tuple(_broad_point(
                 traces, 10 - ordinal if reverse else ordinal,
                 100 - coordinate if mirror else 100 + coordinate,
@@ -678,7 +802,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                 polarity=polarity,
                 background=(MaterialBackgroundSide.RIGHT if polarity == 1
                             else MaterialBackgroundSide.LEFT),
-            ) for index, (ordinal, coordinate, low, high) in enumerate(rows))
+            ) for index, (ordinal, coordinate, low, high) in enumerate(stale_rows if stale_parent else rows))
             if input_reversed:
                 points = tuple(reversed(points))
             observations, synchronized, propagated_pairs = [], [], []
@@ -725,10 +849,10 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                 result = self._associate(points, traces, **bounds)
             finally:
                 sys.settrace(previous_trace)
-            with self.subTest(reverse=reverse, mirror=mirror, polarity=polarity,
+            with self.subTest(stale_parent=stale_parent, reverse=reverse, mirror=mirror, polarity=polarity,
                               input_reversed=input_reversed):
                 expected = _oracle_maximal_sets(points, traces, **bounds)
-                self.assertEqual(sorted(map(len, expected)), [9, 10])
+                self.assertEqual(sorted(map(len, expected)), [10, 10] if stale_parent else [9, 10])
                 self.assertEqual(result.state, BroadAssociationState.COMPLETE)
                 self.assertEqual(_path_sets(result), expected)
                 self.assertLess(result.work.charged_work, 5 * len(points) ** 2)
