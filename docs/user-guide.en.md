@@ -98,6 +98,9 @@ facts or an inability to preserve the original boundary assignments require manu
 A weak boundary explicitly found to lack coordinate authority may leave the fit while its original observation and
 counterevidence remain. Other boundary assignments must stay intact, and each interpretation must still pass its own
 size, protection, and budget checks.
+Complete photos with a measured width range can support further top/bottom checks for another photo missing one side,
+including when the complete photos share separator material. The full uncertainty and original evidence remain,
+and every photo must still pass its crop-protection checks.
 Reports retain separate proofs for actual native-to-template boundary associations and original/current range admission.
 Classification as clipping at a true source edge does not automatically grant range admission.
 Reports list the native pairs and measured adjacencies used in joint validation, roles lacking qualification,

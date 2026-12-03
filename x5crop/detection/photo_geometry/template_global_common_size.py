@@ -14,7 +14,7 @@ from .template_photo_frame_collection import PhotoFrameCrossCollection, build_ph
 from .template_photo_frame_output_size import (
     NativeCommonOutputSizeProof, NativeSourceOutputSizeAssessment, native_source_output_size_assessment,
 )
-from .template_runtime_model import template_pre_frame_peak_temporary_bytes
+from .template_runtime_model import template_pre_frame_live_temporary_bytes
 
 
 def global_common_retained_byte_bound(original):
@@ -115,7 +115,7 @@ def recover_global_common_size(prepared,original,authority, *, source_output_cou
         coarse_bindings=tuple(binding for binding in (*prepared.top_cross_bindings,*prepared.bottom_cross_bindings)
             if binding.coarse_side_fact is not None),
         maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-        prior_peak_temporary_bytes=template_pre_frame_peak_temporary_bytes(prepared)+reserve+retained_review_bytes,
+        prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared)+reserve+retained_review_bytes,
         registration_stage=prepared.photo_frame_registration_stage)
     if batch is None:
         raise ValueError('eligible global common metrology lost its original registered input')

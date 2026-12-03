@@ -61,7 +61,10 @@ from .template_cross_model import (
     CrossRoleBinding,
     TemplateCrossInput,
 )
-from .template_common_output import CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, common_h_fit_members
+from .template_common_output import (
+    CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration,
+    common_h_fit_members, photo_frame_output_storage_bounds,
+)
 from .template_photo_frame_collection import (
     PhotoFrameInterpretationScope,
     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage,
@@ -91,6 +94,8 @@ from .template_placement import FormatPlacement
 from .template_registration import (
     RegisteredCrossEvidence,
     CrossRegistrationWorkReceipt,
+    cross_registration_retained_byte_bound,
+    cross_registration_components_retained_byte_bound,
     membership_projection_coverage,
     project_cross_solver_bindings,
     validate_cross_family_provenance,
@@ -1203,7 +1208,7 @@ class TemplatePlacementWorkReceipt:
 
 
 def template_pre_frame_peak_temporary_bytes(lane):
-    """Prior to Frame collection; its retained registration is added by that owner."""
+    """Historical pre-Frame peak; never reuse it as a live allocation base."""
     chain=lane.measurement_work.source_width_chain_retained_bytes
     return max(
         lane.measurement_work.peak_temporary_bytes,
@@ -1212,14 +1217,54 @@ def template_pre_frame_peak_temporary_bytes(lane):
         lane.cross_registration_work.photo_domain_support_peak_temporary_bytes+chain)
 
 
+def photo_frame_early_live_temporary_bytes(measurement, phase_peak, registration):
+    """Original early parents, before association/continuity and membership."""
+    measured = late_measurement_peak(measurement.coverage_receipts, measurement.exterior_work,
+        measurement.sequence_connection_work,
+        source_width_chain_retained_bytes=measurement.source_width_chain_retained_bytes,
+        sequence_polarity=measurement.sequence_polarity_work)
+    return measured + phase_peak + cross_registration_retained_byte_bound(
+        registration, before_membership=True)
+
+
+def template_pre_frame_live_temporary_bytes(lane):
+    """Conservative simultaneous parents; historical peaks stay separate."""
+    work = lane.cross_registration_work
+    membership = work.membership
+    membership_retained = (0 if membership is None else
+        sum(scope.retained_bytes for scope in membership.scopes))
+    base = lane.base_cross_registration
+    base_retained = 0 if base is None else cross_registration_retained_byte_bound(base)
+    current_retained = cross_registration_components_retained_byte_bound(
+        top_bindings=lane.top_cross_bindings, bottom_bindings=lane.bottom_cross_bindings,
+        observations=lane.raw_cross_observations,
+        family_resolutions=lane.cross_boundary_family_resolutions,
+        local_refinement_scopes=work.local_refinement_scopes)
+    traces = max((len(binding.effective_trace_coordinates_px)
+        for binding in (*lane.top_cross_bindings, *lane.bottom_cross_bindings)), default=0)
+    cross = lane.cross_competition
+    fit_records = (len(cross.fit_groups) + len(cross.conditional_fit_groups)
+        + len(cross.enclosing_support_fits) + len(cross.support_pair_bindings)
+        + sum(fit is not None for fit in (cross.best, cross.runner_up, cross.conditional_proposal)))
+    # Use the existing Frame solver's per-fit metadata allowance for the
+    # earlier global candidates too, including presentation aliases.
+    cross_fits = fit_records * (8192 + 256 * traces)
+    # The existing primary, phase runner, Cross runner and family proposal
+    # slots may all be alive. Borrowed source/fit facts are also priced above.
+    proposals = photo_frame_output_storage_bounds(4, lane.output_slot_count, traces, 0)[1]
+    return (lane.measurement_work.late_stage_peak_temporary_bytes
+        + lane.phase_competition.receipt.peak_temporary_bytes
+        + work.membership_cache_peak_temporary_bytes + membership_retained
+        + work.photo_domain_support_peak_temporary_bytes + work.photo_domain_support_retained_bytes
+        + base_retained + current_retained + cross_fits + proposals)
+
+
 def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_frame_output_attempt=None):
     """Original pre-Review peak, derived once from the immutable stage receipts."""
-    chain=lane.measurement_work.source_width_chain_retained_bytes
     stage=lane.photo_frame_registration_stage
     return max(template_pre_frame_peak_temporary_bytes(lane),
         0 if stage is None else max(stage.work.started_peak_temporary_byte_bound,
-            stage.started_retained_byte_bound+max(lane.measurement_work.peak_temporary_bytes,
-                lane.cross_registration_work.photo_domain_support_peak_temporary_bytes+chain)),
+            stage.started_retained_byte_bound+template_pre_frame_live_temporary_bytes(lane)),
         0 if photo_frame_cross is None else photo_frame_cross.work.started_peak_temporary_byte_bound,
         0 if photo_frame_output_attempt is None or not (
             photo_frame_output_attempt.height_measurement_started
@@ -1350,6 +1395,10 @@ class TemplateLaneReconstruction:
         common = self.common_h_output
         frame_batch = self.photo_frame_cross
         frame_attempt = self.photo_frame_output_attempt
+        if ((frame_batch is not None or self.prepared.photo_frame_registration_stage is not None
+                or recovery is not None)
+                and self.work.peak_temporary_bytes < template_pre_frame_peak_temporary_bytes(self.prepared)):
+            raise ValueError('Frame work dropped its preceding historical memory peak')
         if frame_batch is not None:
             validate_photo_frame_collection_parent(self.prepared,frame_batch)
             if self.work.peak_temporary_bytes < frame_batch.work.started_peak_temporary_byte_bound:

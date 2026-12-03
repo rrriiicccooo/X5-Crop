@@ -369,7 +369,7 @@ def _registration_storage_bound(prepared):
 
 def validate_photo_frame_collection_parent(prepared,batch,*,additional_retained_temporary_bytes=0):
     """Check immutable provenance without repeating tracking or numerical fits."""
-    from .template_runtime_model import template_pre_frame_peak_temporary_bytes
+    from .template_runtime_model import template_pre_frame_live_temporary_bytes
     if type(additional_retained_temporary_bytes) is not int or additional_retained_temporary_bytes<0:
         raise ValueError('Frame Cross collection retained allocation must be nonnegative')
     phase=prepared.phase_competition
@@ -382,7 +382,7 @@ def validate_photo_frame_collection_parent(prepared,batch,*,additional_retained_
         0 if membership is None else sum(scope.work.visited_count for scope in membership.scopes),
         cross.receipt.compatible_pair_count,cross.receipt.evaluated_fit_count,
         0 if membership is None else sum(scope.retained_bytes for scope in membership.scopes),
-        template_pre_frame_peak_temporary_bytes(prepared)+additional_retained_temporary_bytes,
+        template_pre_frame_live_temporary_bytes(prepared)+additional_retained_temporary_bytes,
         original.maximum_registered_runs_per_role,original.maximum_fitted_observations,
         original.maximum_compatible_pairs,original.maximum_evaluated_fits,
         prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes)
@@ -492,15 +492,12 @@ def photo_frame_registration_budget(*, frame_count, registration, maximum_regist
 
 
 def validate_photo_frame_registration_parent(prepared, stage):
-    from .template_runtime_model import combined_measurement_peak
+    from .template_runtime_model import photo_frame_early_live_temporary_bytes
 
     original = prepared.cross_input
     measurement = prepared.measurement_work
-    chain_bytes = measurement.source_width_chain_retained_bytes
-    early_peak = max(combined_measurement_peak(measurement.coverage_receipts,
-        measurement.exterior_work, measurement.sequence_connection_work,
-        source_width_chain_retained_bytes=chain_bytes,sequence_polarity=measurement.sequence_polarity_work),
-        prepared.phase_competition.receipt.peak_temporary_bytes + chain_bytes)
+    early_peak = photo_frame_early_live_temporary_bytes(measurement,
+        prepared.phase_competition.receipt.peak_temporary_bytes, prepared.base_cross_registration)
     expected = photo_frame_registration_budget(frame_count=prepared.output_slot_count,
         registration=prepared.base_cross_registration,
         maximum_registered_runs_per_role=original.maximum_registered_runs_per_role,

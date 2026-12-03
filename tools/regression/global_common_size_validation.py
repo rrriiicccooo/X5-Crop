@@ -7,7 +7,9 @@ from x5crop.detection.photo_geometry.template_global_common_size import (
     global_common_size_recovery_required,
 )
 from x5crop.detection.photo_geometry.template_phase_review import IndependentPhaseReviewPortfolio
-from x5crop.detection.photo_geometry.template_runtime_model import template_pre_frame_peak_temporary_bytes
+from x5crop.detection.photo_geometry.template_runtime_model import (
+    template_pre_frame_live_temporary_bytes, template_pre_frame_peak_temporary_bytes,
+)
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
 
@@ -79,6 +81,9 @@ def validate_global_common_size_context(lane,production,prepared,*,source_output
     authority=(None if lane['common_h_authority'] is None
         else read_proof(lane['common_h_authority'],CommonHOutputAuthority))
     recovery=None if raw is None else read_proof(raw,GlobalCommonSizeRecovery)
+    if recovery is not None and min(lane['work']['peak_temporary_bytes'],
+            production['peak_temporary_bytes']) < template_pre_frame_peak_temporary_bytes(prepared):
+        raise ValueError('global common metrology dropped its preceding historical memory peak')
     original=common if recovery is None else recovery.original_common
     required=global_common_size_recovery_required(prepared,original,authority,
         source_output_count=source_output_count)
@@ -89,7 +94,7 @@ def validate_global_common_size_context(lane,production,prepared,*,source_output
     retained=_independent_bytes(production,read_proof)
     extra=global_common_retained_byte_bound(original)+retained
     batch=recovery.collection
-    if (batch.budget.prior_peak_temporary_bytes!=template_pre_frame_peak_temporary_bytes(prepared)+extra
+    if (batch.budget.prior_peak_temporary_bytes!=template_pre_frame_live_temporary_bytes(prepared)+extra
             or recovery.size_work.plan.prior_source_value_visit_bound
                 !=prepared.measurement_work.peak_source_value_visit_bound):
         raise ValueError('global common metrology changed original stage work or retained allocations')

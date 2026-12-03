@@ -34,6 +34,9 @@ from x5crop.detection.photo_geometry.template_photo_frame_measurement import PHO
 from x5crop.detection.photo_geometry.template_photo_frame_output import build_photo_frame_common_output
 from x5crop.detection.photo_geometry.template_placement import compose_format_placement
 from x5crop.detection.photo_geometry.template_registration import register_cross_evidence
+from x5crop.detection.photo_geometry.template_runtime_model import (
+    TemplateMeasurementWorkReceipt, combined_measurement_peak, template_pre_frame_live_temporary_bytes,
+)
 from x5crop.detection.photo_geometry.transition_tracking import track_side_transition_regions
 from x5crop.run_local_identity import run_local_id, source_identity_scope
 
@@ -176,11 +179,15 @@ def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridg
         prepared = SimpleNamespace(phase_competition=phase,
             phase_input=SimpleNamespace(source_domain=SimpleNamespace(source_extent=EXTENT)),
             cross_input=cross_input, cross_competition=cross, cross_registration_work=registration.work_receipt,
-            measurement_work=SimpleNamespace(peak_temporary_bytes=max(top.coverage.peak_temporary_bytes, bottom.coverage.peak_temporary_bytes),
-                source_width_chain_retained_bytes=0),
+            measurement_work=TemplateMeasurementWorkReceipt(2,
+                top.coverage.pixel_query_count + bottom.coverage.pixel_query_count, 2,
+                combined_measurement_peak((top.coverage, bottom.coverage), None), (top.coverage, bottom.coverage)),
             measurement_plan=SimpleNamespace(pixel_bounds=SimpleNamespace(max_peak_temporary_bytes=maximum_bytes)),
             measurement_sets=(top, bottom), sequence_edges=edges, source_frame_width_authority=width,
             top_cross_bindings=cross_input.top_bindings, bottom_cross_bindings=cross_input.bottom_bindings,
+            raw_cross_observations=registration.observations,
+            cross_boundary_family_resolutions=registration.family_resolutions,
+            base_cross_registration=registration, photo_frame_registration_stage=None,
             output_slot_count=3, width_axis=BoundaryAxis.X,
             width_authority_px=FiniteInterval(0.0, 500.0), height_authority_px=FiniteInterval(0.0, 300.0), lane=lane)
         outer = (None if cross.best is None else compose_format_placement(lane_id=lane.domain.lane_id,
@@ -213,9 +220,7 @@ def _produce(case, *, source_count=3, warm=0):
             coarse_bindings=tuple(binding for binding in (*prepared.top_cross_bindings, *prepared.bottom_cross_bindings)
                                   if binding.coarse_side_fact is not None),
             maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-            prior_peak_temporary_bytes=max(prepared.measurement_work.peak_temporary_bytes,
-                prepared.phase_competition.receipt.peak_temporary_bytes,
-                work.membership_cache_peak_temporary_bytes, work.photo_domain_support_peak_temporary_bytes))
+            prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared))
         attempt = None if not batch.complete else build_photo_frame_common_output(batch,
             phase=prepared.phase_competition, source_geometry=case.source, lane=prepared.lane, layout="horizontal",
             width_authority_px=prepared.width_authority_px, height_authority_px=prepared.height_authority_px,

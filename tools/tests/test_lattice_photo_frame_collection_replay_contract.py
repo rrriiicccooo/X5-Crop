@@ -37,6 +37,7 @@ from x5crop.detection.photo_geometry.template_registration import (
 )
 from x5crop.detection.photo_geometry.template_runtime_model import (
     TemplateMeasurementWorkReceipt, combined_measurement_peak,
+    photo_frame_early_live_temporary_bytes, template_pre_frame_live_temporary_bytes,
 )
 from x5crop.detection.photo_geometry.template_source_domain import PhaseSourceDomain
 from x5crop.detection.photo_geometry.transition_tracking import track_side_transition_regions
@@ -86,7 +87,8 @@ def _case(*, maximum_bytes=None, traces=None):
         maximum_registered_runs_per_role=256, maximum_fitted_observations=4096,
         maximum_compatible_pairs=4096, maximum_evaluated_fits=4096,
         maximum_temporary_bytes=limits.max_peak_temporary_bytes,
-        prior_peak_temporary_bytes=prepared.measurement_work.peak_temporary_bytes)
+        prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(
+            prepared.measurement_work, phase.receipt.peak_temporary_bytes, canonical))
     stage = register_photo_frame_cross_stage(phase=phase, source_width_authority=None,
         sequence_edges=geometry["edges"], measurement_sets=prepared.measurement_sets,
         source_extent=geometry["source_extent"], width_axis=geometry["width_axis"], budget=budget)
@@ -104,6 +106,8 @@ def _case(*, maximum_bytes=None, traces=None):
         registered_bottom_run_count=following.registered_bottom_run_count)
     prepared.cross_competition = fit_template_cross(prepared.cross_input)
     prepared.top_cross_bindings, prepared.bottom_cross_bindings = following.top_bindings, following.bottom_bindings
+    prepared.raw_cross_observations = following.observations
+    prepared.cross_boundary_family_resolutions = following.family_resolutions
     prepared.photo_frame_registration_stage = stage
     return SimpleNamespace(prepared=prepared, stage=stage, source=original.source, geometry=geometry)
 
@@ -117,8 +121,7 @@ def _collection(case):
         width_axis=prepared.width_axis, original_cross_input=prepared.cross_input,
         original_cross=prepared.cross_competition, original_registration_work=work,
         coarse_bindings=(), maximum_temporary_bytes=case.stage.budget.maximum_temporary_bytes,
-        prior_peak_temporary_bytes=max(prepared.measurement_work.peak_temporary_bytes,
-            work.membership_cache_peak_temporary_bytes, work.photo_domain_support_peak_temporary_bytes),
+        prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared),
         registration_stage=case.stage)
 
 

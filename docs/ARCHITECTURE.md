@@ -866,7 +866,11 @@ candidate projection 和 direct-role authority 各自通过；不能只因 lane 
 原始 registration 只保存测量事实，仍可在后续 phase 降级后保留；它不承担输出 scope 的权限。
 优先由本解释
 获权的实际原生边决定；仅缺一侧时，另一侧必须是独立原生坐标，补边 W 只能来自本解释其它完整照片的
-`INDEPENDENT_COMPLETE_FRAMES` authority。格式 W、Grid、自身单边或另一解释的 W 均不能补足范围。
+`INDEPENDENT_COMPLETE_FRAMES` authority，或同一解释已完成原始证明的 `CONNECTED_COMPLETE_FRAMES`。
+后者只允许其它完整 Frame 的原生测量 hull，待补 Frame 不得出现在 supporting Frame 账本中；
+使用原 authority 的完整 W，不使用较窄的 fitted／consumed W 或已推导 model role。
+共享 separator 的相关性保留，不增加独立票、rank、照片序号或原生坐标权限。
+格式 W、Grid、自身单边或另一解释的 W 均不能补足范围。
 两侧完整位置／方向边际和联合域在整个 TIFF 短轴上投影，全部状态的严格内部交集才可接纳采样核。
 全部 requested Frame 必须同时存在、互不相交且无 Overlap；不接纳成功前缀。
 
@@ -1208,7 +1212,8 @@ source pitch、base relation、direct separator refit、双候选 local completi
   两张独立 Frame。全部合格完整 Frame 的完整宽度取 hull，不取交集、平均或有利子集；Overlap
   涉及的 Frame 不参加。证明保存原完整角色账本、native 边、实测 band、连续邻接前缀及原 source
   轴状态，并重放全部配对和连接。它只测量同一 conditional role mapping 下的 W，不补 phase、ordinal
-  或 rank，不授权额外 native rebind、弱线让位或原要求独立完整 Frame 的消费路径。
+  或 rank，不授权额外 native rebind 或弱线让位。唯一追加用途是第 6.4 节规定的其它 Frame 单侧
+  保守测量域；其它仍要求独立完整 Frame 的消费路径保持原限制。
 
   各基础都先保存不依赖 fitted Grid W 的测量区间，再由消费端与 retained placement 的连续 W 相交；
   交集为空时保留测量和完整 proposal，以 `source_frame_width_conflict` 阻止该 placement 获得资格。测量的
@@ -2120,7 +2125,7 @@ group 映射、每个 native footprint 与 mandatory 均不变。只重建统一
 
 该恢复位于既有内容检查和 selection／Gate 之前，不另选 placement，不增加像素读取或 placement LP。
 独立 phase Review 在此分支提前生成并缓存一次，只为预留其实际存活内存；不能进入选择。旧全局共同方案
-的完整存储先预留，Frame collector 使用原前置阶段峰值；已保留的早期 Frame 登记由 collector 自己计一次。
+的完整存储先预留，Frame collector 使用当前前置活集上界；已保留的早期 Frame 登记由 collector 自己计一次。
 阶段返回后，候选结果继续按原 retained bound 保留，已释放的 solver scratch 只参与该阶段历史峰值，不再
 与后续尺寸 scratch 同时相加。尺寸元数据和全部窗口仍用原 `128N`、`10N+32 MiB` 检查，失败保留原方案
 及完整费用。普通报告重放原共同方案、测量、尺寸和全部窗口；开发报告在原输入／实际存活量下重放一次
@@ -3090,6 +3095,22 @@ W 证明的晚期内存准入扣除 `late_stage_peak_temporary_bytes`、原 phas
 后续照片支撑的同一晚期预算也消费该保留量；生产、prepared lane 和外部报告回读均从完整
 `TemplateMeasurementWorkReceipt` 重建，不以已经释放的历史响应峰值扣减当前可用量。早期登记的
 原历史峰值、未来 membership 预留、已启动 scope 存储和独立照片域准入仍分别核验。
+
+Frame 早期登记、晚期 collector 和全局共同尺寸恢复分别使用当前仍活父对象的保守上界，
+不把 `combined_measurement_peak` 的已释放 Sequence scratch 再与新分配相加。早期基数为
+`M_E + P + R_C`：`M_E` 由原 late measurement owner 重建，但不含尚未创建的 association／continuity；
+`P` 保留原 phase 峰值上界；`R_C` 用原 membership ID 账本恢复登记当时的完整 Cross 元数据。
+未来 membership 预留及 Frame 自己的登记／solver 存储仍由原 owner 另计。
+晚期基数为 `M_L + P + K + R_M + D + R_D + R_base + R_current + R_fits + R_proposals`。
+`M_L` 消费完整 `late_stage_peak_temporary_bytes`，已包含 source-W chain；K／D 保守保留原 membership／
+照片支撑峰值，R_M／R_D 另保留其已返回证明。Base、current Cross 的实际 binding／observation／family／
+失败数值 receipt／local scope 按 `template_registration.py` 的唯一长度计量 owner 计算，借用的原像素、
+measurement、membership 和照片支撑 body 不在此重复展开。原 global fit 元数据沿用 Frame solver
+的 `8192 + 256T` 每 fit 上界；primary、phase runner、Cross runner、family 四个既有方案位置统一用
+`photo_frame_output_storage_bounds` 预留。共同方案和独立 Review 的额外保留量继续由调用方另计。
+这些父对象同时存活，不能用彼此的 max 代替求和；允许保守重复计量，不增加缓存、候选或资源上限。
+最终 placement 总峰值分别取原历史峰和新阶段实际启动峰的最大值；早期登记继续存活时只叠加
+当前保守活集。Runtime DTO、Frame 回读与全局尺寸恢复回读均显式拒绝抹去较高的原历史峰。
 
 照片范围空间证明不新增像素查询、直线拟合、搜索自由度或缓存。进入前按全部原登记边、联合域顶点、
 原始 transition、trace 和观察数规划整批 metadata 工作；观察数乘 requested Frame 数不得超过原

@@ -20,6 +20,17 @@ from .template_model import OverlapRelation, SequenceBindingUse, SourceFrameWidt
 from .template_photo_support import full_native_sequence_projection
 
 
+def _has_other_complete_native_width(width, frame_ordinal):
+    """A measured hull may bound sampling without granting boundary authority."""
+    return (isinstance(width, SourceFrameWidthAuthority)
+        and width.state == EvidenceState.SUPPORTED
+        and width.basis in {
+            SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+            SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES,
+        }
+        and frame_ordinal not in width.supporting_frame_ordinals)
+
+
 @dataclass(frozen=True)
 class PhotoFrameNativeInput:
     """An unchanged role binding's native edge and original authority fact."""
@@ -110,9 +121,7 @@ class PhotoFrameDomain:
                 raise ValueError('complete native photo Frame cannot borrow or duplicate W evidence')
         else:
             width = self.source_width_authority
-            if (not isinstance(width, SourceFrameWidthAuthority)
-                    or width.state != EvidenceState.SUPPORTED
-                    or width.basis != SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
+            if (not _has_other_complete_native_width(width, self.frame_ordinal)
                     or width.placement_integer_slot_offset != self.integer_slot_offset
                     or width.placement_phase_anchor_observation_ids != self.phase_anchor_observation_ids
                     or len(width.supporting_role_observation_ids) != len(roles)
@@ -195,9 +204,8 @@ def native_photo_frame_domains(fit, direct, sequence_edges, *, source_extent, wi
                 return ()
             boundaries.append(PhotoFrameNativeInput(index, binding.evidence_group_id, edge, facts.get(index)))
         known_count = sum(boundary is not None and boundary.coordinate_authorized for boundary in boundaries)
-        if not known_count or known_count == 1 and (source_width_authority is None
-                or source_width_authority.state != EvidenceState.SUPPORTED
-                or source_width_authority.basis != SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
+        if not known_count or known_count == 1 and (not _has_other_complete_native_width(
+                source_width_authority, ordinal)
                 or not source_width_authority.matches_placement(fit)):
             return ()
         domains.append(PhotoFrameDomain(source_extent, width_axis, fit.template.direction, roles, anchors,

@@ -49,6 +49,7 @@ from x5crop.detection.photo_geometry.template_registration import (
 )
 from x5crop.detection.photo_geometry.template_runtime_model import (
     TemplateMeasurementWorkReceipt, combined_measurement_peak,
+    photo_frame_early_live_temporary_bytes, template_pre_frame_live_temporary_bytes,
 )
 from x5crop.detection.photo_geometry.template_source_domain import PhaseSourceDomain
 from x5crop.detection.photo_geometry.transition_tracking import track_side_transition_regions
@@ -135,7 +136,8 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
             maximum_registered_runs_per_role=256, maximum_fitted_observations=4096,
             maximum_compatible_pairs=4096, maximum_evaluated_fits=4096,
             maximum_temporary_bytes=bounds.max_peak_temporary_bytes,
-            prior_peak_temporary_bytes=max(prepared.measurement_work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes),
+            prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(
+                prepared.measurement_work, phase.receipt.peak_temporary_bytes, canonical),
             following_reserved_temporary_bytes=cross_membership_storage_bound(canonical, top, bottom))
         for ordinal in range(warm):
             run_local_id("native-photo-frame-cross-scope", "unrelated", ordinal)
@@ -154,6 +156,8 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
             registered_top_run_count=following.registered_top_run_count,
             registered_bottom_run_count=following.registered_bottom_run_count)
         prepared.top_cross_bindings, prepared.bottom_cross_bindings = following.top_bindings, following.bottom_bindings
+        prepared.raw_cross_observations = following.observations
+        prepared.cross_boundary_family_resolutions = following.family_resolutions
         prepared.cross_competition = fit_template_cross(prepared.cross_input)
         prepared.photo_frame_registration_stage = stage
         batch = build_photo_frame_cross_collection(phase=phase,
@@ -162,9 +166,7 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
             original_cross_input=prepared.cross_input, original_cross=prepared.cross_competition,
             original_registration_work=prepared.cross_registration_work, coarse_bindings=(),
             maximum_temporary_bytes=bounds.max_peak_temporary_bytes,
-            prior_peak_temporary_bytes=max(prepared.measurement_work.peak_temporary_bytes, phase.receipt.peak_temporary_bytes,
-                following.work_receipt.membership_cache_peak_temporary_bytes,
-                following.work_receipt.photo_domain_support_peak_temporary_bytes), registration_stage=stage)
+            prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared), registration_stage=stage)
         outer = compose_format_placement(lane_id=prepared.lane.domain.lane_id, frame_spec=original.source.frame_spec,
             source_scan_geometry=original.source, sequence_fit=phase.best, global_lattice_authority=None,
             cross_fit=prepared.cross_competition.best, width_axis=BoundaryAxis.X, height_axis=BoundaryAxis.Y,
@@ -202,6 +204,8 @@ def _global_records(case):
         "source_frame_width_authority": typed_read_model(prepared.source_frame_width_authority),
         "base_cross_registration": typed_read_model(prepared.base_cross_registration),
         "observations": {"sequence_edges": typed_read_model(prepared.sequence_edges),
+            "raw_top_bottom_lines": typed_read_model(prepared.raw_cross_observations),
+            "cross_boundary_family_resolutions": typed_read_model(prepared.cross_boundary_family_resolutions),
             "registered_top_bottom_bindings": typed_read_model((*prepared.top_cross_bindings, *prepared.bottom_cross_bindings))},
         "work": {"common_h_composition_count": 0, "peak_temporary_bytes": production["peak_temporary_bytes"]},
         "placement_proposal": {"placement_id": case.outer.placement_id}}

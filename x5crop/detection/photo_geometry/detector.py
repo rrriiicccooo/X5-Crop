@@ -79,7 +79,7 @@ from .template_runtime_model import (
     TemplateSourceSelection,
     source_lane_proposal,
     template_placement_peak_temporary_bytes,
-    template_pre_frame_peak_temporary_bytes,
+    template_pre_frame_live_temporary_bytes,
 )
 from .template_selection import (
     select_lane_template_placement,
@@ -490,7 +490,7 @@ def reconstruct_photo_geometry(
                 coarse_bindings=tuple(binding for binding in (*lane.top_cross_bindings,*lane.bottom_cross_bindings)
                                       if binding.coarse_side_fact is not None),
                 maximum_temporary_bytes=lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-                prior_peak_temporary_bytes=template_pre_frame_peak_temporary_bytes(lane),
+                prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(lane),
                 registration_stage=lane.photo_frame_registration_stage)
             if photo_frame_cross is not None and photo_frame_cross.complete:
                 photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,

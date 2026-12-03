@@ -64,6 +64,7 @@ from .template_runtime_model import (
     RegisteredTemplateLane,
     TemplateMeasurementWorkReceipt,
     combined_measurement_peak,
+    photo_frame_early_live_temporary_bytes,
 )
 from .sequence_connections import (prepare_sequence_connections, apply_sequence_connections,
                                    sequence_connection_persistent_input_bound)
@@ -1341,8 +1342,8 @@ def prepare_template_lane(
                 maximum_compatible_pairs=limits.max_compatible_pairs,
                 maximum_evaluated_fits=limits.max_evaluated_fits,
                 maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-                prior_peak_temporary_bytes=max(work.peak_temporary_bytes,
-                    phase.receipt.peak_temporary_bytes + width_chain_bytes),
+                prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(
+                    work, phase.receipt.peak_temporary_bytes, cross),
                 following_reserved_temporary_bytes=cross_membership_storage_bound(cross,
                     top_measurement, bottom_measurement))
             frame_registration = register_photo_frame_cross_stage(phase=phase,

@@ -8,12 +8,14 @@ from x5crop.detection.gate_checks import DetectionFailureFact
 from x5crop.detection.photo_geometry.axis_layout import axis_interval
 from x5crop.detection.photo_geometry.corridors import source_lane_box
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
+from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority, common_h_fit_members
 from x5crop.detection.photo_geometry.template_cross_model import (
-    CrossBoundaryFamilyUse, CrossFitCompetition, CrossFitStatus, CrossRoleBinding, TemplateCrossInput,
+    CrossBoundaryFamilyUse, CrossBoundaryFamilyResolution, CrossFitCompetition,
+    CrossFitStatus, CrossRoleBinding, TemplateCrossInput,
 )
 from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
@@ -158,6 +160,10 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         source_frame_width_authority=read_proof(lane["source_frame_width_authority"], SourceFrameWidthAuthority),
         top_cross_bindings=tuple(binding for binding in bindings if binding.role == BoundaryRole.TOP),
         bottom_cross_bindings=tuple(binding for binding in bindings if binding.role == BoundaryRole.BOTTOM),
+        raw_cross_observations=tuple(read_proof(item, PhotoBoundaryObservation)
+            for item in lane['observations']['raw_top_bottom_lines']),
+        cross_boundary_family_resolutions=tuple(read_proof(item, CrossBoundaryFamilyResolution)
+            for item in lane['observations']['cross_boundary_family_resolutions']),
         output_slot_count=phase.template.count, width_axis=width_axis,
         width_authority_px=width, height_authority_px=height, lane=source_lane,
         source_scan_geometry=source_geometry,
@@ -166,6 +172,10 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         photo_frame_registration_stage=stage,
     )
     validate_photo_frame_membership_initial_state(stage, prepared.cross_registration_work.membership)
+    if stage is not None or batch is not None:
+        from x5crop.detection.photo_geometry.template_runtime_model import template_pre_frame_peak_temporary_bytes
+        if min(lane['work']['peak_temporary_bytes'], production['peak_temporary_bytes']) < template_pre_frame_peak_temporary_bytes(prepared):
+            raise ValueError('native Frame report dropped its preceding historical memory peak')
     required_stage = _requires_early_registration(prepared)
     if required_stage != (stage is not None):
         raise ValueError("native Frame report changed its applicable pre-membership registration ledger")
