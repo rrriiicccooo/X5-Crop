@@ -2699,7 +2699,12 @@ coordinate。该顺序只生成 Review proposal，不是 score、winner 或 Cros
 作为 runner/counterevidence，不能仅凭偶然平行移动整条片带。
 
 没有 admissible direct pair、但 source 已有校准 H 时，可以从 registered direct TOP/BOTTOM 保留至多两个
-single-side fixed-H proposal。先检查已登记 line 的实际 trace 是否覆盖每份 retained phase 几何的全部
+single-side fixed-H proposal。已有 pair 全部仅在完整物理范围上相容、统计 H 均与 fixed-H 不相交时，
+也可在两份物理权限视图及 enclosing-support 判定完成后，复用相同单侧 recipe 保留人工提案。
+新增路径只适用于已有 Review 几何上下文，且失败为离散竞争、独立支撑不足或纵向投影资格不足；
+真实外侧反证、尺寸冲突和其它硬拒绝保持。替换前将原展示投影 basis 还原为完整物理 basis，逐值确认
+原 best／runner 的完整 fit 仍在 canonical 分组账本；缺组或只有相同 ID 而物理状态不同均不替换。
+逐照片物理 scope 没有 Review 上下文，不进入该路径。先检查已登记 line 的实际 trace 是否覆盖每份 retained phase 几何的全部
 Frame；有完整覆盖时只在这些 line 中选择，同一角色内先取 role-authorized，再按原物理最外侧顺序。
 未获权 line 仍须覆盖至少三个独立高度区域，保留背景侧不足的原事实；coarse enclosing binding 不参与
 此优先级。所有入选 line 都须具备原有方向条件。没有完整覆盖 line 时，沿用 role-authorized 优先的原
@@ -2707,7 +2712,11 @@ Frame；有完整覆盖时只在这些 line 中选择，同一角色内先取 ro
 role hypothesis。后者只表示机器在预登记角色走廊中稳定看见一条物理线，不取得 aperture role authority。
 若没有 shared strip
 direction，只使用该 observation 自己的完整方向区间，不得由模板虚构方向。完全相同的几何去重，整个
-Cross competition 仍最多保留两个 fit，并继续受原 `evaluated_fit_bound` 约束。
+Cross competition 仍最多保留两个展示 fit，完整物理分组和有条件提案不变。新增单侧物化在两份权限视图
+实际费用合并后预检剩余额度；最多增加两次 fit，几何去重也不退还实际费用。候选缺少自己的统计方向，
+或剩余额度不足以容纳完整 recipe 集合时保留原结果，不执行或交付有利前缀；共享方向不能补写统计方向。
+新增单侧仍使用原 Review 投影与完整原生保护，不提升角色、source H、winner 或 Gate 权限；
+全部工作继续受原 `evaluated_fit_bound` 约束。
 
 `TemplateCrossInput.review_support_domain_groups_px` 只描述 Review 几何上下文：由 Cross 之前已有的
 phase best/runner，按同一 native coordinate、固定 W 补边和 Overlap midpoint 规则编译至多两组域。
@@ -3659,7 +3668,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_adjacency_topology.py` | 每份解释自身的 continuity ledger、Contact/Overlap 与唯一注册伙伴的条件 ordinal 关联证明；不读取像素、补 phase anchor 或重新选择 placement |
 | `photo_geometry/template_outer_frame_authority.py` | 带 Grid 推断时首尾输出 Frame 的直接长轴角色证明 |
 | `photo_geometry/template_alignment_diagnostic.py` | theoretical-vs-observed residual 的只读诊断 |
-| `photo_geometry/interval_math.py`、`template_cross*.py`、`template_cross_support.py` | 共享 interval 运算、source H 校准、局部 top/bottom 方向闭合、typed producer bound 与 enclosing support；其中 `template_cross_longitudinal.py` 独占 Cross line 从已观测长轴范围投影到完整 template 的 typed authority |
+| `photo_geometry/interval_math.py`、`template_cross*.py`、`template_cross_support.py` | 共享 interval 运算、source H 校准、局部 top/bottom 方向闭合、typed producer bound 与 enclosing support；`template_cross_longitudinal.py` 独占完整长轴投影 authority，`template_cross_review.py` 仅拥有单侧 Review recipe 与统计 H 分类 |
 | `photo_geometry/template_enclosing_support_aperture.py` | selected unique enclosing support 内的黄金校准 aperture-center authority、精确 observation-set provenance、物理 containment 交集与 typed conflict；rank 0，不选 geometry |
 | `photo_geometry/template_placement.py`、`template_selection.py` | source-axis frame 的一次 compose、显式 overlap 的 cross-support 去重，以及 proposal 之后的离散 eligibility/winner/runner |
 | `photo_geometry/template_acceptability_features.py` | 已有 placement 的冻结数值特征、单位、missingness 与 provenance；不求解几何、计算预算、评分或批准 |

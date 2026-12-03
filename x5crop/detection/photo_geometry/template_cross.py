@@ -13,7 +13,6 @@ from .interval_math import (
 )
 from .model import (
     BoundaryRole,
-    SPATIAL_SUPPORT_REGION_COUNT,
 )
 from .output_model import OutputBoundaryUse
 from .source_geometry import SourceScanGeometry
@@ -23,8 +22,11 @@ from .template_cross_candidates import (
     _direct_candidate,
     _fit_from_group,
     _group_candidates,
-    _retained_grid_candidate,
     _single_candidate,
+)
+from .template_cross_review import (
+    retained_single_side_candidates,
+    statistical_pair_height_compatible,
 )
 from .template_cross_model import (
     CrossEvidence,
@@ -49,7 +51,7 @@ from .template_cross_support import (
     fit_enclosing_support,
     support_permission_view,
 )
-from .template_cross_longitudinal import CrossBindingDomainCoverage, covers_all_template_domains
+from .template_cross_longitudinal import CrossBindingDomainCoverage
 from .template_aspect_ratio import (
     consume_aperture_aspect_ratio_for_cross,
     reconcile_direct_aperture_height,
@@ -118,8 +120,7 @@ def _review_pair_presentations(
             return False
         top = next(binding for binding in fit.direct_bindings if binding.role == BoundaryRole.TOP)
         bottom = next(binding for binding in fit.direct_bindings if binding.role == BoundaryRole.BOTTOM)
-        return (bottom.fit_interval_px.minimum - top.fit_interval_px.maximum <= fixed_height.maximum
-                and bottom.fit_interval_px.maximum - top.fit_interval_px.minimum >= fixed_height.minimum)
+        return statistical_pair_height_compatible(top, bottom, fixed_height)
 
     # Keep the original support class. Unowned groups cannot displace an
     # independently supported presentation merely by matching a nominal H.
@@ -146,6 +147,77 @@ def _review_pair_presentations(
         ) for fit in fits)
         retained_basis = CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR
     return fits[0], fits[1], retained_basis
+
+
+def _retain_single_side_review(
+    result: CrossFitCompetition, inputs: TemplateCrossInput, pairs: _CrossPairPool,
+) -> CrossFitCompetition:
+    """Use existing Review positions after both physical views have completed.
+
+    A full-domain pair remains a physical competitor even when its statistical
+    height does not match. This preference only retains alternative single-side
+    geometry; it neither excludes those pairs nor grants a winner.
+    """
+    if (result.status != CrossFitStatus.UNRESOLVED or result.best is None
+            or not result.best.direct_pair
+            or result.best.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or result.failure_kind not in {
+                CrossFailureKind.NON_EQUIVALENT_FITS,
+                CrossFailureKind.INDEPENDENT_SUPPORT_UNAVAILABLE,
+                CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE,
+            }
+            or not inputs.review_support_domain_groups_px):
+        return result
+    # A presentation may be replaced only when its complete original physical
+    # record remains in the canonical ledger. IDs alone are not equivalence.
+    for presented in (result.best, result.runner_up):
+        if presented is None:
+            continue
+        original = replace(presented,
+            line_projection_basis=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION,
+            height_projection_basis=CrossHeightProjectionBasis.COMPLETE_PHYSICAL_INTERVAL)
+        if not any(original == group.fit for group in result.fit_groups):
+            return result
+    canonical_pairs = tuple(candidate for candidate in pairs.candidates
+        if not _conditional_candidate(candidate)
+        and candidate.top.evidence == CrossEvidence.DIRECT
+        and candidate.bottom.evidence == CrossEvidence.DIRECT)
+    if not canonical_pairs or any(statistical_pair_height_compatible(
+            candidate.top, candidate.bottom, inputs.fixed_height_px,
+    ) for candidate in canonical_pairs):
+        return result
+    remaining = inputs.maximum_evaluated_fits - result.receipt.evaluated_fit_count
+    if remaining <= 0:
+        return result
+    top = tuple(binding for binding in inputs.top_bindings if not binding.conditional_family_ids)
+    bottom = tuple(binding for binding in inputs.bottom_bindings if not binding.conditional_family_ids)
+    candidates, retained_basis = retained_single_side_candidates(inputs, top, bottom)
+    # This optional step publishes no partial prefix and spends no fit when
+    # the remaining shared budget cannot contain its complete recipe set.
+    if (not candidates or len(candidates) > remaining
+            or any(candidate.top.fit_direction_interval_degrees is None for candidate in candidates)):
+        return result
+    traces = inputs.registered_trace_coordinates_px or tuple(sorted({
+        trace for binding in (*top, *bottom) for trace in binding.trace_coordinates_px
+    }))
+    fits = []
+    for candidate in candidates:
+        fit = _fit_from_group((candidate,), template=inputs.template,
+            lane_reference_trace_px=inputs.lane_reference_trace_px,
+            registered_trace_coordinates_px=traces,
+            longitudinal_support_domain_groups_px=inputs.longitudinal_support_domain_groups_px)
+        if any(old.top_full_interval_px == fit.top_full_interval_px
+               and old.bottom_full_interval_px == fit.bottom_full_interval_px for old in fits):
+            continue
+        fits.append(replace(fit,
+            line_projection_basis=CrossLineProjectionBasis.RETAINED_REVIEW_STATISTICAL_FIT,
+            height_projection_basis=CrossHeightProjectionBasis.RETAINED_REVIEW_CANONICAL_HEIGHT))
+    receipt = replace(result.receipt,
+        evaluated_fit_count=result.receipt.evaluated_fit_count + len(candidates),
+        single_side_inference_count=result.receipt.single_side_inference_count + len(fits))
+    receipt.validate_bounds()
+    return replace(result, best=fits[0], runner_up=fits[1] if len(fits) > 1 else result.best,
+        retained_proposal_basis=retained_basis, receipt=receipt)
 
 
 def _receipt(
@@ -402,12 +474,14 @@ def fit_template_cross(inputs: TemplateCrossInput, *, coarse_geometry_preparatio
         return support_permission_view(support_pool[0], canonical_only=canonical_only), charged
 
     def with_support_ledger(result):
-        if result.status == CrossFitStatus.BOUND_EXCEEDED or not support_pool:
+        if result.status == CrossFitStatus.BOUND_EXCEEDED:
             return result
-        return replace(result, support_pair_bindings=tuple(
-            (item.top_binding, item.bottom_binding) for item in support_pool[0].candidates),
-            enclosing_support_fits=tuple(_enclosing_support_cross_fit(inputs, item)
-                for item in support_pool[0].candidates))
+        if support_pool:
+            result = replace(result, support_pair_bindings=tuple(
+                (item.top_binding, item.bottom_binding) for item in support_pool[0].candidates),
+                enclosing_support_fits=tuple(_enclosing_support_cross_fit(inputs, item)
+                    for item in support_pool[0].candidates))
+        return _retain_single_side_review(result, inputs, pairs)
 
     canonical = _select_cross_competition(inputs, pairs, empty_receipt(), canonical_only=True,
                                          support_search=support_search)
@@ -542,156 +616,8 @@ def _select_cross_competition(
     ]:
         """Retain one bounded proposal and runner without granting authority."""
 
-        height = fixed_height if inferred_height is None else inferred_height
-        canonical_height = (
-            inferred_canonical_height
-            if inferred_canonical_height is not None
-            else float(inputs.canonical_fixed_height_px)
-        )
-        basis = (
-            CrossHeightInferenceBasis.APERTURE_ASPECT_RATIO
-            if inferred_height is not None
-            else CrossHeightInferenceBasis.CALIBRATED_FORMAT_HEIGHT
-        )
-        proposal_top = tuple(
-            sorted(
-                (
-                    item
-                    for item in top
-                    if item.has_aperture_role_authority
-                    and item.evidence == CrossEvidence.DIRECT
-                ),
-                key=lambda item: (
-                    item.full_interval_px.minimum,
-                    item.full_interval_px.maximum,
-                    str(item.observation_id),
-                ),
-            )
-        )
-        proposal_bottom = tuple(
-            sorted(
-                (
-                    item
-                    for item in bottom
-                    if item.has_aperture_role_authority
-                    and item.evidence == CrossEvidence.DIRECT
-                ),
-                key=lambda item: (
-                    -item.full_interval_px.maximum,
-                    -item.full_interval_px.minimum,
-                    str(item.observation_id),
-                ),
-            )
-        )
-        # Complete registered support in every retained raw Frame is relevant
-        # to a source-wide Review proposal even when aperture-role permission
-        # is absent. This context never enters a projection-authority owner.
-        def has_complete_review_support(item: CrossRoleBinding) -> bool:
-            return (
-                item.evidence == CrossEvidence.DIRECT
-                and item.coarse_side_fact is None
-                and item.enclosing_pair_id is None
-                and (inputs.source_direction is not None or (
-                    item.canonical_direction_degrees is not None
-                    and item.full_direction_interval_degrees is not None
-                ))
-                and (item.has_aperture_role_authority or (
-                    item.independent_support_region_count >= SPATIAL_SUPPORT_REGION_COUNT
-                ))
-                and covers_all_template_domains(
-                    item.trace_coordinates_px, inputs.review_support_domain_groups_px
-                )
-            )
-
-        contextual_top = tuple(item for item in top if has_complete_review_support(item))
-        contextual_bottom = tuple(item for item in bottom if has_complete_review_support(item))
-        use_context = bool(contextual_top or contextual_bottom)
-        if use_context:
-            proposal_top = tuple(sorted(contextual_top, key=lambda item: (
-                not item.has_aperture_role_authority,
-                item.full_interval_px.minimum,
-                item.full_interval_px.maximum,
-                str(item.observation_id),
-            )))
-            proposal_bottom = tuple(sorted(contextual_bottom, key=lambda item: (
-                not item.has_aperture_role_authority,
-                -item.full_interval_px.maximum,
-                -item.full_interval_px.minimum,
-                str(item.observation_id),
-            )))
-        anchors: list[CrossRoleBinding] = []
-        retained_basis = (
-            CrossRetainedProposalBasis
-            .CALIBRATED_HEIGHT_FROM_OUTERMOST_REGISTERED_ROLE
-        )
-        if proposal_top:
-            anchors.append(proposal_top[0])
-        if proposal_bottom:
-            anchors.append(proposal_bottom[0])
-        if len(anchors) < 2:
-            remaining = (
-                proposal_top[1:]
-                if proposal_top
-                else proposal_bottom[1:]
-            )
-            anchors.extend(remaining[: 2 - len(anchors)])
-        if use_context:
-            retained_basis = (
-                CrossRetainedProposalBasis
-                .CALIBRATED_HEIGHT_FROM_COMPLETE_REVIEW_SUPPORT
-            )
-
-        if not anchors:
-            # A role-specific registered query may produce a stable physical
-            # line while background-sidedness is unavailable, for example
-            # where one aperture side leaves the TIFF.  Three independent
-            # support regions plus bounded direction may position a Review
-            # proposal, but never grant aperture-role or candidate authority.
-            hypothesis_top = tuple(
-                sorted(
-                    (
-                        item
-                        for item in top
-                        if not item.has_aperture_role_authority
-                        and item.coarse_side_fact is None
-                        and item.evidence == CrossEvidence.DIRECT
-                        and item.independent_support_region_count
-                        >= SPATIAL_SUPPORT_REGION_COUNT
-                    ),
-                    key=lambda item: (
-                        item.full_interval_px.minimum,
-                        item.full_interval_px.maximum,
-                        str(item.observation_id),
-                    ),
-                )
-            )
-            hypothesis_bottom = tuple(
-                sorted(
-                    (
-                        item
-                        for item in bottom
-                        if not item.has_aperture_role_authority
-                        and item.coarse_side_fact is None
-                        and item.evidence == CrossEvidence.DIRECT
-                        and item.independent_support_region_count
-                        >= SPATIAL_SUPPORT_REGION_COUNT
-                    ),
-                    key=lambda item: (
-                        -item.full_interval_px.maximum,
-                        -item.full_interval_px.minimum,
-                        str(item.observation_id),
-                    ),
-                )
-            )
-            if hypothesis_top:
-                anchors.append(hypothesis_top[0])
-            if hypothesis_bottom:
-                anchors.append(hypothesis_bottom[0])
-            if anchors:
-                retained_basis = (
-                    CrossRetainedProposalBasis
-                    .CALIBRATED_HEIGHT_FROM_REGISTERED_ROLE_HYPOTHESIS
-                )
+        canonical_height = (float(inputs.canonical_fixed_height_px)
+                            if inferred_canonical_height is None else inferred_canonical_height)
 
         registered_pair_candidates = tuple(
             nsmallest(
@@ -744,19 +670,8 @@ def _select_cross_competition(
 
         fits: list[CrossFit] = []
         added = 0
-        for anchor in anchors:
-            candidate = _retained_grid_candidate(
-                anchor,
-                fixed_height=height,
-                canonical_height_px=canonical_height,
-                height_inference_basis=basis,
-                source_direction=inputs.source_direction,
-                longitudinal_support_domain_groups_px=(
-                    inputs.longitudinal_support_domain_groups_px
-                ),
-            )
-            if candidate is None:
-                continue
+        single_candidates, retained_basis = retained_single_side_candidates(inputs, top, bottom)
+        for candidate in single_candidates:
             if candidate not in singleton_fits:
                 if added >= available:
                     return (), None, added, True

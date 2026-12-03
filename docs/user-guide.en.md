@@ -148,6 +148,9 @@ axis for manual review. These proposals still require complete safety qualificat
 When top/bottom interpretations remain ambiguous, Review proposals prioritize boundary pairs whose fitted height is
 compatible with the current photo dimensions. All original competitors and uncertainty protection remain; proposal
 ordering alone does not qualify automatic output.
+If paired boundaries are supported only by broad uncertainty ranges and still lack independent evidence, the program
+may also retain a manual crop proposal based on one boundary and the existing height range. The original paired
+interpretations and full protection requirements remain; the single-boundary proposal must pass its own output checks.
 The program also compares two-dimensional texture on both sides of longitudinal and short-axis boundaries in the
 original pixels, adding background information that a single scan line may miss. All original peaks are measured
 and checked against the available resources as a complete batch; an incomplete batch still requires manual review.
