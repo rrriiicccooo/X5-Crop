@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 import math
 
@@ -617,6 +618,135 @@ class RegisteredCrossEvidence:
                       if binding.evidence == CrossEvidence.TEMPLATE_LOCAL_REFINEMENT),
             self.fit_attempt_count,
         )
+
+
+def _cross_region_retained_bytes(region) -> int:
+    return 0 if region is None else 512 + 256 * len(region.vertices)
+
+
+def _cross_trace_geometry_retained_bytes(traces, positions, region) -> int:
+    return 512 + 64 * len(traces) + 256 * len(positions) + _cross_region_retained_bytes(region)
+
+
+def _cross_binding_retained_bytes(binding: CrossRoleBinding) -> int:
+    size = (8192 + 4 * (len(binding.run_id) + len(str(binding.observation_id)))
+            + _cross_trace_geometry_retained_bytes(binding.trace_coordinates_px,
+                binding.trace_position_intervals_px, binding.physical_line_region)
+            + 64 * (len(binding.source_observation_ids) + len(binding.conditional_family_ids)))
+    coarse = binding.coarse_native_constraint
+    if coarse is not None:
+        size += (2048 + 4 * len(coarse.association_id)
+                 + _cross_trace_geometry_retained_bytes(coarse.trace_coordinates_px,
+                     coarse.trace_position_intervals_px, coarse.physical_line_region))
+    continuity = binding.native_continuity_constraint
+    if continuity is not None:
+        size += (2048 + 4 * len(continuity.association_id)
+                 + 64 * (len(continuity.query_trace_coordinates_px)
+                         + len(continuity.supporting_transition_ids))
+                 + _cross_trace_geometry_retained_bytes(continuity.trace_coordinates_px,
+                     continuity.trace_position_intervals_px, continuity.original_physical_line_region))
+        # Its cached clipped region may coexist with the original. Two
+        # half-planes per trace add at most two vertices; do not evaluate it.
+        size += 512 + 256 * (len(continuity.original_physical_line_region.vertices)
+                             + 2 * len(continuity.trace_coordinates_px))
+    return size
+
+
+def _cross_observation_retained_bytes(observation: PhotoBoundaryObservation) -> int:
+    # The fixed allowance includes SourceCoordinateLine, all scalar intervals,
+    # and either robust or constrained fit/work receipts.
+    return (8192 + 4 * len(str(observation.observation_id))
+            + 64 * len(observation.transition_ids)
+            + _cross_trace_geometry_retained_bytes(observation.trace_coordinates_px,
+                observation.trace_position_intervals_px, observation.physical_line_region))
+
+
+def _cross_family_retained_bytes(family: CrossBoundaryFamilyResolution) -> int:
+    receipt = family.refit_receipt
+    size = (4096 + 4 * len(family.family_id)
+            + 64 * (len(family.member_observation_ids) + len(family.member_transition_ids)
+                    + len(family.final_observation_ids) + len(family.membership_parent_family_ids)
+                    + len(receipt.robust_retained_transition_ids))
+            + 128 * len(family.member_transition_groups)
+            + 64 * sum(len(group) for group in family.member_transition_groups))
+    if receipt.robust_fit_receipt is not None:
+        size += 1024
+    evaluation = receipt.constrained_evaluation
+    if evaluation is not None:
+        # Failed evaluations retain the complete work receipt too. Only a
+        # successful solution additionally owns its per-input residual tuple.
+        size += 2048
+        if evaluation.solution is not None:
+            size += 1024 + 64 * len(evaluation.solution.residuals)
+    return size
+
+
+def cross_registration_components_retained_byte_bound(
+    *,
+    top_bindings: Iterable[CrossRoleBinding] = (),
+    bottom_bindings: Iterable[CrossRoleBinding] = (),
+    observations: Iterable[PhotoBoundaryObservation] = (),
+    family_resolutions: Iterable[CrossBoundaryFamilyResolution] = (),
+    local_refinement_scopes: Iterable[LocalCrossRefinementScope] = (),
+) -> int:
+    """Bound one retained Cross body without rebuilding or validating its DTO.
+
+    Charge actual tuple lengths, not source raw count times observation count:
+    64 bytes per borrowed ID/numeric slot, 256 per interval/physical vertex,
+    128 per nested raw-group tuple, and generous fixed DTO/scalar allowances.
+    Observation/binding headers include their fixed projection intervals and
+    fit receipts. Families include every failed evaluation and successful
+    residual tuple; each local scope keeps its original anchor, trace decisions
+    and fitted result even when that result did not enter the final ledger.
+
+    Shared objects may be charged repeatedly, including source-owned native
+    constraint geometry. The source coarse-side track/query/measurement bodies,
+    pixels, membership receipt/scopes/cache, and photo-domain proof bodies are
+    borrowed and excluded; their reference slots are in the fixed headers.
+    No cached geometry property, fit, projection or source measurement is run.
+    """
+    size = 4096  # Body/work counters and all outer tuple/reference headers.
+    for bindings in (top_bindings, bottom_bindings):
+        size += sum(_cross_binding_retained_bytes(binding) for binding in bindings)
+    size += sum(_cross_observation_retained_bytes(item) for item in observations)
+    size += sum(_cross_family_retained_bytes(item) for item in family_resolutions)
+    for scope in local_refinement_scopes:
+        size += (4096 + 4 * len(scope.query_id) + 256 * len(scope.trace_selections)
+                 + 64 * len(scope.covered_observation_ids)
+                 + _cross_binding_retained_bytes(scope.anchor))
+        if scope.fitted_observation is not None:
+            size += _cross_observation_retained_bytes(scope.fitted_observation)
+        if scope.fitted_binding is not None:
+            size += _cross_binding_retained_bytes(scope.fitted_binding)
+    return size
+
+
+def cross_registration_retained_byte_bound(
+    registered: RegisteredCrossEvidence, *, before_membership: bool = False,
+) -> int:
+    """Bound one body, optionally recovering its exact pre-membership view.
+
+    Membership only appends new observations/bindings/families. Its original
+    ID ledger therefore recovers the early snapshot without constructing a
+    second RegisteredCrossEvidence or re-running its provenance checks.
+    """
+    if not isinstance(registered, RegisteredCrossEvidence):
+        raise TypeError("Cross retained storage requires RegisteredCrossEvidence")
+    if type(before_membership) is not bool:
+        raise TypeError("pre-membership storage selection requires bool")
+    receipt = registered.membership_receipt
+    if before_membership and receipt is not None:
+        original = frozenset(receipt.original_observation_ids)
+        return cross_registration_components_retained_byte_bound(
+            top_bindings=(item for item in registered.top_bindings if item.observation_id in original),
+            bottom_bindings=(item for item in registered.bottom_bindings if item.observation_id in original),
+            observations=(item for item in registered.observations if item.observation_id in original),
+            family_resolutions=(item for item in registered.family_resolutions
+                                if not item.membership_parent_family_ids))
+    return cross_registration_components_retained_byte_bound(
+        top_bindings=registered.top_bindings, bottom_bindings=registered.bottom_bindings,
+        observations=registered.observations, family_resolutions=registered.family_resolutions,
+        local_refinement_scopes=registered.local_refinement_scopes)
 
 
 def _interval_distance(
