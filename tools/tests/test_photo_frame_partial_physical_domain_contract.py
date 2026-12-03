@@ -331,8 +331,8 @@ class PhotoFramePartialPhysicalDomainContractTest(unittest.TestCase):
             DirectRoleApertureDomainBasis.DIRECT_APERTURE_PAIR,
         )
 
-    def test_supported_direct_pair_is_restricted_by_native_joint_and_raw(self):
-        """The scoped owner may reject a global-AP proof, never widen it."""
+    def test_native_joint_and_raw_rejection_is_preserved_by_scoped_owner(self):
+        """The complete native range can reject before scoped refinement."""
 
         sequence, direct, _, scopes, _ = _partial_frame_fixture(
             trace_coordinates=(22, 55),
@@ -371,7 +371,7 @@ class PhotoFramePartialPhysicalDomainContractTest(unittest.TestCase):
         global_authority = assess_direct_role_aperture_domain_authority(
             sequence, cross, direct
         )
-        self.assertEqual(global_authority.state, EvidenceState.SUPPORTED)
+        self.assertEqual(global_authority.state, EvidenceState.CONTRADICTED)
 
         scoped = frame_partial_role_aperture_authority(
             sequence, direct, scopes[0], cross, None

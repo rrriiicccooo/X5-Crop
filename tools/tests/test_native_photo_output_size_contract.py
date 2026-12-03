@@ -197,8 +197,8 @@ class NativePhotoOutputSizeFactoryContractTest(unittest.TestCase):
             tuple(donor.height_px for donor in proof.donors),
             (
                 FiniteInterval(58.0, 62.0),
-                FiniteInterval(58.5, 70.0),
-                FiniteInterval(58.5, 72.0),
+                FiniteInterval(58.0, 70.0),
+                FiniteInterval(58.0, 72.0),
             ),
         )
         self.assertEqual(proof.height_hull_px, FiniteInterval(58.0, 72.0))

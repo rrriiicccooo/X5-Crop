@@ -617,7 +617,7 @@ class TemplateRegistrationContractTest(unittest.TestCase):
         tracks = [{
             "observation_id": identity,
             "measurement_basis": "sharp_transition",
-            "trace_coordinates_px": [0.0, 50.0, 100.0],
+            "trace_coordinates_px": [0, 50, 100],
             "independent_support_region_count": 3,
             "trace_position_intervals_px": [{"minimum": 20.0, "maximum": 21.0}] * 3,
             "full_position_interval_px": {"minimum": 20.0, "maximum": 21.0},
@@ -633,15 +633,24 @@ class TemplateRegistrationContractTest(unittest.TestCase):
             ("coarse-maximum", {"minimum": -0.4, "maximum": 0.2}),
         )]
         pair_id = "coarse-enclosing-pair:coarse-minimum:coarse-maximum"
-        bindings = [{
-            **track, "role": role, "role_authorized": False,
-            "coordinate_interval_px": track["full_position_interval_px"],
-            "full_interval_px": track["full_position_interval_px"],
-            "fit_interval_px": track["fit_position_interval_px"],
-            "run_id": f"coarse-enclosing:{track['observation_id']}",
-            "enclosing_pair_id": pair_id,
-            "conditional_family_ids": [],
-        } for role, track in zip(("top", "bottom"), tracks)]
+        bindings = [typed_read_model(CrossRoleBinding(
+            role=BoundaryRole(role), role_authorized=False,
+            observation_id=ObservationId(track["observation_id"]),
+            coordinate_interval_px=FiniteInterval(**track["full_position_interval_px"]),
+            full_interval_px=FiniteInterval(**track["full_position_interval_px"]),
+            fit_interval_px=FiniteInterval(**track["fit_position_interval_px"]),
+            run_id=f"coarse-enclosing:{track['observation_id']}", enclosing_pair_id=pair_id,
+            trace_coordinates_px=tuple(track["trace_coordinates_px"]),
+            trace_position_intervals_px=tuple(FiniteInterval(**value)
+                for value in track["trace_position_intervals_px"]),
+            independent_support_region_count=track["independent_support_region_count"],
+            source_spanning_continuous=track["source_spanning_continuous"],
+            fit_residual_px=track["fit_residual_px"],
+            canonical_direction_degrees=track["canonical_direction_degrees"],
+            fit_direction_interval_degrees=FiniteInterval(**track["fit_direction_interval_degrees"]),
+            full_direction_interval_degrees=FiniteInterval(**track["full_direction_interval_degrees"]),
+            observed_direction_interval_degrees=FiniteInterval(**track["observed_direction_interval_degrees"]),
+        )) for role, track in zip(("top", "bottom"), tracks)]
         lane = {
             "lane_id": "lane:0",
             "common_h_output": None,
