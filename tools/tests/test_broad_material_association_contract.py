@@ -739,6 +739,68 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                 self.assertLessEqual(result.work.peak_point_reference_count,
                                      2 * len(points) * len(traces) + 2 * len(traces))
 
+    def test_quota_pruning_cannot_append_a_previously_completed_subset(self) -> None:
+        traces = (0, 174, 348, 522, 696, 870, 1044, 1218, 1392, 1566, 1740, 1881)
+        # Two actual material sides, each with regional support. The first
+        # side can shrink after entry dominance and become a strict subset
+        # of an earlier completed interpretation. It must not be appended.
+        rows = (
+            (0, 0, -10.5, 20.5, -1, "right"),
+            (1, -6, -8.5, -3.5, -1, "right"),
+            (1, 5, -1.5, 22.5, -1, "right"),
+            (2, 0.5, -9.5, 20.5, -1, "right"),
+            (3, 2, -7.5, 21.5, -1, "right"),
+            (4, 3.5, -6.5, 23.5, -1, "right"),
+            (6, 7.5, -3.5, 28.5, -1, "right"),
+            (7, 1, 0.5, 1.5, -1, "right"),
+            (7, 14.5, 7.5, 30.5, -1, "right"),
+            (8, 6.5, -17.5, 31.5, -1, "right"),
+            (9, 15.5, 4.5, 35.5, -1, "right"),
+            (10, -2.5, -3.5, -1.5, -1, "right"),
+            (10, 13, -0.5, 36.5, -1, "right"),
+            (11, 17.5, 5.5, 37.5, -1, "right"),
+            (1, 170.5, 150.5, 180.5, 1, "left"),
+            (2, 176.5, 154.5, 189.5, 1, "left"),
+            (3, 179, 161.5, 195.5, 1, "left"),
+            (5, 178, 157.5, 187.5, 1, "left"),
+            (6, 185, 158.5, 201.5, 1, "left"),
+            (7, 179.5, 157.5, 191.5, 1, "left"),
+            (9, 173, 154.5, 185.5, 1, "left"),
+            (10, 171, 151.5, 185.5, 1, "left"),
+            (11, 176, 152.5, 199.5, 1, "left"),
+        )
+        bounds = dict(connection_px=9.681034482758621,
+                      maximum_slope=math.tan(math.radians(4)),
+                      maximum_missing_lattice_steps=1)
+        base = tuple(_broad_point(
+            traces, ordinal, coordinate, identity=f"late-quota:{index:02d}",
+            physical=(low, high), polarity=polarity,
+            background=MaterialBackgroundSide(side),
+        ) for index, (ordinal, coordinate, low, high, polarity, side) in enumerate(rows))
+        expected = _oracle_maximal_sets(base, traces, **bounds)
+        self.assertEqual(sorted(map(len, expected)), [9, 11, 11, 11])
+        for reverse, mirror in itertools.product((False, True), repeat=2):
+            changed_traces = tuple(sorted(traces[-1] - trace for trace in traces)) if reverse else traces
+            points = tuple(_broad_point(
+                changed_traces, len(traces) - 1 - ordinal if reverse else ordinal,
+                -coordinate if mirror else coordinate,
+                identity=f"late-quota:{index:02d}",
+                physical=(-high, -low) if mirror else (low, high),
+                polarity=-polarity if mirror else polarity,
+                background=MaterialBackgroundSide(
+                    ("left" if side == "right" else "right") if mirror else side),
+            ) for index, (ordinal, coordinate, low, high, polarity, side) in enumerate(rows))
+            for ordered in (points, tuple(reversed(points))):
+                with self.subTest(reverse=reverse, mirror=mirror, reversed_input=ordered is not points):
+                    result = self._associate(ordered, changed_traces, **bounds)
+                    self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+                    actual = _path_sets(result)
+                    self.assertEqual(actual, expected)
+                    self.assertFalse(any(a < b for a in actual for b in actual))
+                    self.assertLessEqual(result.work.charged_work, 5 * len(points) ** 2)
+                    self.assertLessEqual(result.work.peak_point_reference_count,
+                                         2 * len(points) * len(traces) + 2 * len(traces))
+
     def test_quota_intervals_keep_closed_tangencies_and_distinct_trace_votes(self) -> None:
         traces = tuple(range(9))
         bounds = dict(connection_px=2.0, maximum_slope=0.5,

@@ -798,6 +798,7 @@ def associate_broad_material(
                             quota_needed = True
                             continue
                         filter_quota = False
+                        dominance_still_valid = True
                         while True:
                             # Compile trace hulls during the existing grouping
                             # pass. A tightened quota is filtered in the next
@@ -826,6 +827,7 @@ def associate_broad_material(
                                         charge('dominance_member_check_count')
                                         del ranges[index]
                                         removed_by_quota = True
+                                        dominance_still_valid = False
                                         continue
                                     ranges[index] = (lo, hi)
                                 pool.append(index)
@@ -967,6 +969,11 @@ def associate_broad_material(
                             remove = []
                             for rank in range(component_start, len(completed)):
                                 old = completed[rank][1]
+                                # Quota propagation may have tightened this
+                                # mask since the entry dominance check. A
+                                # completed superset already represents it.
+                                if not dominance_still_valid and contained(mask, old):
+                                    return
                                 if contained(old, mask):
                                     remove.append(rank)
                             for rank in reversed(remove):
