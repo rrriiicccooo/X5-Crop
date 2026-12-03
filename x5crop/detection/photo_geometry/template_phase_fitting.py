@@ -18,6 +18,7 @@ from .template_model import (
     AdjacencyRelation,
     ContactRelation,
     LatticeParameterFitBasis,
+    OverlapRelation,
     PitchFit,
     SeparatorRelation,
     SeparatorRelationKind,
@@ -48,6 +49,53 @@ from . import (
 
 
 _LINEAR_CONSTRAINT_EPSILON_PX = 1.0e-7
+
+
+def _consistent_normal_adjacency_matches(
+    matches: tuple[tuple[TemplateRole, _candidate_model._AnchorFact], ...],
+    *,
+    required_by_role: Mapping[int, ObservationId],
+    relations: tuple[AdjacencyRelation, ...],
+    direction: int,
+) -> tuple[tuple[TemplateRole, _candidate_model._AnchorFact], ...]:
+    """Keep optional rows from contradicting the seed's normal ordering.
+
+    At a shared line reference, a negative full-range gap beyond the existing
+    arithmetic tolerance cannot describe a normal adjacency.
+    Neither optional endpoint wins that conflict; a required endpoint belongs
+    to this seed, and other seeds retain their own assignments. Explicit
+    overlap hypotheses are checked by their existing relation owner.
+    """
+    overlap_mask = 0
+    for relation in relations:
+        if isinstance(relation, OverlapRelation):
+            overlap_mask |= 1 << relation.relation_ordinal
+    excluded_mask = 0
+    for (end_role, end), (start_role, start) in zip(matches, matches[1:]):
+        if (end_role.role != BoundaryRole.END or start_role.role != BoundaryRole.START
+                or start_role.slot_index != end_role.slot_index + 1
+                or overlap_mask & (1 << start_role.slot_index)):
+            continue
+        if (end.line_evidence is None or start.line_evidence is None
+                or end.line_evidence.reference_trace_px != start.line_evidence.reference_trace_px):
+            continue
+        maximum_gap = (
+            start.full_interval_px.maximum - end.full_interval_px.minimum
+            if direction > 0 else end.full_interval_px.maximum - start.full_interval_px.minimum
+        )
+        if maximum_gap >= -_LINEAR_CONSTRAINT_EPSILON_PX:
+            continue
+        end_required = required_by_role.get(end_role.role_index) == end.observation_id
+        start_required = required_by_role.get(start_role.role_index) == start.observation_id
+        if end_required and start_required:
+            return ()
+        if not end_required:
+            excluded_mask |= 1 << end_role.role_index
+        if not start_required:
+            excluded_mask |= 1 << start_role.role_index
+    if not excluded_mask:
+        return matches
+    return tuple(item for item in matches if not excluded_mask & (1 << item[0].role_index))
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,7 +568,10 @@ def _match_roles(
             used_supports.add(chosen.binding_support_id)
             used_roles.add(role.role_index)
             selected.append((role, chosen))
-    return tuple(sorted(selected, key=lambda item: item[0].role_index))
+    return _consistent_normal_adjacency_matches(
+        tuple(sorted(selected, key=lambda item: item[0].role_index)),
+        required_by_role=required_by_role, relations=adjacency_relations, direction=direction,
+    )
 
 
 def _linear_fit(

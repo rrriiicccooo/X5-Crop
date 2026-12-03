@@ -244,6 +244,9 @@ Photo ordinals and the true first and last boundaries still require independent 
 Separator material is checked for adjacency using the actual coordinates on each scan line. A line with an intervening
 boundary does not support the outer pair. Local and source-wide separator relationships are checked separately; relations
 with insufficient evidence remain subject to review.
+Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
+so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
+actual overlaps are assessed using independent overlap evidence.
 
 Debug Analysis shows the primary, runner, and retained proposals with their evidence, coverage results, and blocking
 reasons for inspection. Reports preserve the original evidence and failure reason for each displayed interpretation;

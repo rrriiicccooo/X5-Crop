@@ -996,6 +996,13 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
 - Rank 3 直接坐标系统由 `template_phase_fitting.py` 在同一个连续 placement 内联合拟合
   `(phase, W, source_pitch)`。同一次最小二乘分解同时取得秩和无约束解，后续有界求解复用该解；
   straight rows 不满秩时仍按原顺序检查全部 matches，低秩保持原中位估计。
+  每轮 matching 在数值拟合前核验相邻 END/START 的完整位置范围：两端必须有同一 reference 的
+  原生 line evidence，且非显式 Overlap；只有最大可能 signed gap 仍小于原 `-1e-7 px` 数值边界，
+  才判定该组合不符合当前 normal 顺序。两端都是 required 时拒绝本 seed；只有一端 required 时保留
+  required 端；两端均为 optional 时都不选，不能按距离或支持度猜哪一端正确。未知 reference、不同
+  reference、跨零或零附近范围均不作这项筛除。注册观察及其它 seed 保持，显式 Overlap 继续由原 owner
+  核验；该检查不宣称物理边不存在，也不创建或批准另一种拓扑。检查复用已有排序 tuple，以有界角色位图
+  标记结果，每轮增加 `O(R)` 扫描和临时引用，不跨 seed 保存，不增加匹配轮次、拟合、LP 或像素查询。
   Relation realization 只更新几何位置，不改变 measured-gap 系数；相邻 matching 的完整 role/anchor
   tuple 相同时，当前参数已是同一系统的解，直接结束该 seed 的 matching，不再次求解。
   已有满秩有界解时直接返回该解，不再计算随后被覆盖的中位 phase；
