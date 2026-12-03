@@ -3611,9 +3611,10 @@ def _validate_geometry(
                     cross_height_inference_basis is None
                 )
                 != (
-                    cross_retained_proposal_basis
-                    == CrossRetainedProposalBasis
-                    .OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR.value
+                    cross_retained_proposal_basis in {
+                        CrossRetainedProposalBasis.OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR.value,
+                        CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR.value,
+                    }
                 )
             )
         ):
@@ -4802,9 +4803,10 @@ def _validate_development(record: dict[str, Any]) -> None:
         )
         retained_cross_fit = cross_competition.get("best")
         retained_cross_is_pair = (
-            retained_cross
-            == CrossRetainedProposalBasis
-            .OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR.value
+            retained_cross in {
+                CrossRetainedProposalBasis.OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR.value,
+                CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR.value,
+            }
         )
         if retained_cross is not None and (
             retained_cross not in _CROSS_RETAINED_PROPOSAL_BASES

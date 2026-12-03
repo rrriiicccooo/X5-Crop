@@ -145,6 +145,9 @@ search, leaving its limited budget for the remaining complete interpretations. S
 Every surviving interpretation still requires the full boundary, independent-evidence, and output-safety checks.
 When both photo positioning and top/bottom boundaries are ambiguous, reports retain existing alternatives for each
 axis for manual review. These proposals still require complete safety qualification.
+When top/bottom interpretations remain ambiguous, Review proposals prioritize boundary pairs whose fitted height is
+compatible with the current photo dimensions. All original competitors and uncertainty protection remain; proposal
+ordering alone does not qualify automatic output.
 The program also compares two-dimensional texture on both sides of longitudinal and short-axis boundaries in the
 original pixels, adding background information that a single scan line may miss. All original peaks are measured
 and checked against the available resources as a complete batch; an incomplete batch still requires manual review.

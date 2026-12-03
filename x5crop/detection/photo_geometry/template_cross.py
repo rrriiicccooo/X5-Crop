@@ -87,6 +87,67 @@ def calibrate_source_frame_height(
     )
 
 
+def _review_pair_presentations(
+    groups: tuple[CrossFitGroup, ...],
+    best: CrossFit | None,
+    runner: CrossFit | None,
+    retained_basis: CrossRetainedProposalBasis | None,
+    fixed_height: FiniteInterval,
+) -> tuple[CrossFit | None, CrossFit | None, CrossRetainedProposalBasis | None]:
+    """Retain statistical-H compatible pairs only after physical resolution fails.
+
+    This reads already materialized groups, leaves their complete physical
+    states intact, and performs no fit or support search. At most two Review
+    positions change; statistical compatibility cannot remove a competitor.
+    """
+    pair_bases = {
+        CrossRetainedProposalBasis.OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR,
+        CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR,
+    }
+    original = best, runner, retained_basis
+    if best is None or runner is None or retained_basis not in pair_bases | {None}:
+        return original
+
+    def direct_pair(fit: CrossFit) -> bool:
+        return (fit.direct_pair and fit.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+                and len(fit.direct_bindings) == 2
+                and all(binding.evidence == CrossEvidence.DIRECT for binding in fit.direct_bindings))
+
+    def compatible(fit: CrossFit) -> bool:
+        if not direct_pair(fit):
+            return False
+        top = next(binding for binding in fit.direct_bindings if binding.role == BoundaryRole.TOP)
+        bottom = next(binding for binding in fit.direct_bindings if binding.role == BoundaryRole.BOTTOM)
+        return (bottom.fit_interval_px.minimum - top.fit_interval_px.maximum <= fixed_height.maximum
+                and bottom.fit_interval_px.maximum - top.fit_interval_px.minimum >= fixed_height.minimum)
+
+    # Keep the original support class. Unowned groups cannot displace an
+    # independently supported presentation merely by matching a nominal H.
+    independent = any(group.independently_supported for group in groups)
+    preferred = nsmallest(2, (
+        (not compatible(group.fit), index, group.fit)
+        for index, group in enumerate(groups)
+        if direct_pair(group.fit) and (not independent or group.independently_supported)
+    ), key=lambda item: item[:2])
+    retained_conditional = next((fit for fit in (best, runner) if fit.conditional_family_ids), None)
+    if (len(preferred) == 2 and retained_conditional is not None
+            and not any(item[2].conditional_family_ids for item in preferred)):
+        # The conditional view must still expose its existing family proposal;
+        # two canonical presentations cannot consume that independent slot.
+        preferred[1] = (not compatible(retained_conditional), -1, retained_conditional)
+    if (len(preferred) != 2
+            or tuple(item[0] for item in preferred) >= (not compatible(best), not compatible(runner))):
+        return original
+    fits = tuple(item[2] for item in preferred)
+    if retained_basis is not None:
+        fits = tuple(replace(fit,
+            line_projection_basis=CrossLineProjectionBasis.RETAINED_REVIEW_STATISTICAL_FIT,
+            height_projection_basis=CrossHeightProjectionBasis.COMPLETE_PHYSICAL_INTERVAL,
+        ) for fit in fits)
+        retained_basis = CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR
+    return fits[0], fits[1], retained_basis
+
+
 def _receipt(
     *,
     inputs: TemplateCrossInput,
@@ -810,6 +871,9 @@ def _select_cross_competition(
         support_result, receipt = support_resolution(receipt)
         if support_result is not None:
             return support_result
+        best, runner_up, retained_proposal_basis = _review_pair_presentations(
+            fit_groups, best, runner_up, retained_proposal_basis, inputs.fixed_height_px,
+        )
         return CrossFitCompetition(
             template_id=inputs.template.template_id,
             best=best,

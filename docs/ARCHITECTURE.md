@@ -2233,6 +2233,16 @@ runner；primary phase 与已有 Cross runner 独立组成一份备选，使用 
 直接复用 primary。Primary 投影失败时撤下原拟合 winner，保留 placement 与原始投影 failure；
 不能选择没有完整 footprint 的方案，也不因此晋升 runner。报告和黄金分析只读取这些同次 runtime facts，不重新求解几何。物化次数与实际逐 slot
 输出评估次数进入工作量 receipt，分别不超过 4 与全部保留 placement 的 slot 总数。
+
+Cross 的物理竞争与 enclosing-support 判定均未解决后，两个已有展示位置可优先保留统计 H 与当前
+完整 fixed-H 区间相交的 direct aperture pair。选择只读取本权限视图已经物化的完整分组；存在独立支持
+分组时仍只在该支持类别中选择。按原分组顺序稳定保留两份，只有统计相容分类改善时才替换展示，全部
+不相容时保持原结果。原分组全集、顺序、完整物理范围、支持状态、failure、winner 和已发生费用不变。
+有条件视图已保留的 family 提案继续占有一个展示位置，不被两份 canonical 分组挤掉。
+既有 retained Review 继续使用统计代表与全部原生保护，并以
+`statistical_height_priority_registered_role_pair` 记录选择依据；原完整物理投影的分组不切换投影语义。
+这项分类不授予角色或自动批准权限，不证明其它分组不存在，也不增加配对、拟合或输出位置；扫描工作
+为已有分组数的线性上界，分组数仍受原实际 fit 次数约束，临时选择最多保留两份引用。
 黄金逐候选标签仍由唯一方向性 comparator 产生；保留集合中没有安全候选，不能外推为所有潜在裁切均不可用。
 第 11 节的独立 phase Review 记录另计，单 placement 保留集合上限为三十四份，完整共同输出另计一份；
 独立 Review 不能进入 canonical selection。

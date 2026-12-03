@@ -126,6 +126,9 @@ class CrossRetainedProposalBasis(str, Enum):
     OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR = (
         "outermost_admissible_registered_role_pair"
     )
+    STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR = (
+        "statistical_height_priority_registered_role_pair"
+    )
     CALIBRATED_HEIGHT_FROM_OUTERMOST_REGISTERED_ROLE = (
         "calibrated_height_from_outermost_registered_role"
     )
@@ -1603,9 +1606,10 @@ class CrossFitCompetition:
             raise ValueError("bound-exceeded cross competition cannot select a fit")
         if self.retained_proposal_basis is not None:
             pair_basis = (
-                self.retained_proposal_basis
-                == CrossRetainedProposalBasis
-                .OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR
+                self.retained_proposal_basis in {
+                    CrossRetainedProposalBasis.OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR,
+                    CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR,
+                }
             )
             if not isinstance(
                 self.retained_proposal_basis,
