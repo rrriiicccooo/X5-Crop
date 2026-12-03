@@ -23,6 +23,7 @@ from .template_model import (
     SeparatorRelation,
     TemplateSearchReceipt,
     TemplateSpec,
+    adjacency_relation_required_bindings,
 )
 from .template_phase_model import (
     PhaseCandidateAuthorityProjection,
@@ -187,6 +188,28 @@ def _validate_projection_for_fit(
             raise ValueError("projected output retained an unavailable role")
     elif projected_fit is not None:
         raise ValueError("failed projection cannot retain an output fit")
+
+
+def fixed_member_projection_preserves_bindings(
+    input_fit: SequenceFit,
+    output_fit: SequenceFit,
+    projection: PhaseCandidateAuthorityProjection,
+) -> bool:
+    """Allow only the projection owner's certified unavailable-role removal."""
+
+    try:
+        _validate_projection_for_fit(input_fit, output_fit, projection)
+    except (TypeError, ValueError):
+        return False
+    removed = {item.role_index for item in projection.projected_out_bindings}
+    if removed.intersection(role for role, _ in
+            adjacency_relation_required_bindings(output_fit.adjacency_relations)):
+        return False
+    return all(
+        after is None if index in removed else after == before
+        for index, (before, after) in enumerate(zip(
+            input_fit.role_bindings, output_fit.role_bindings, strict=True))
+    )
 
 
 @dataclass(frozen=True)

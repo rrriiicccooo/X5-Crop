@@ -95,6 +95,9 @@ Members with missing qualification evidence remain in the set;
 when prerequisites are unmet, their evidence remains and output geometry and budget are explicitly marked unevaluated.
 Registered adjacency relations are jointly checked against each member's original boundaries. Missing independent
 facts or an inability to preserve the original boundary assignments require manual review.
+A weak boundary explicitly found to lack coordinate authority may leave the fit while its original observation and
+counterevidence remain. Other boundary assignments must stay intact, and each interpretation must still pass its own
+size, protection, and budget checks.
 Reports retain separate proofs for actual native-to-template boundary associations and original/current range admission.
 Classification as clipping at a true source edge does not automatically grant range admission.
 Reports list the native pairs and measured adjacencies used in joint validation, roles lacking qualification,

@@ -42,6 +42,7 @@ from .template_direct_role_authority import (
     intrinsic_direct_role_authority_bases,
 )
 from .template_outer_frame_authority import assess_outer_frame_observation_authority
+from .template_phase_membership import fixed_member_projection_preserves_bindings
 from .template_phase_model import (
     PhaseCandidateAuthorityProjection,
     PhaseCandidateProjectionOutcome,
@@ -506,7 +507,8 @@ def _project_late_local_candidate(
             projected.fit.template != fit.template
             or projected.fit.phase_lattice_fit.integer_slot_offset
                 != fit.phase_lattice_fit.integer_slot_offset
-            or projected.fit.role_bindings != fit.role_bindings
+            or (not fixed_member_projection_preserves_bindings(fit, projected.fit, projection)
+                if relation_refit else projected.fit.role_bindings != fit.role_bindings)
             or not {adjacency_relation_evidence_identity(item) for item in fit.adjacency_relations
                     if not isinstance(item, SeparatorRelation) or item.is_measured}.issubset(
                         {adjacency_relation_evidence_identity(item) for item in relations})):
@@ -841,6 +843,7 @@ def _apply_final_lattice_contract(
     source_frame_width_authority: SourceFrameWidthAuthority | None,
     direct_role_input_preparation=None,
     adjacency_coverage_preparation=None,
+    prior_projected_counterevidence_role_indices: tuple[int, ...] = (),
 ) -> PhaseFitResult:
     """Require direct-role, global, and local authority for one placement."""
 
@@ -883,7 +886,9 @@ def _apply_final_lattice_contract(
             source_frame_width_authority=source_frame_width_authority,
             direct_role_authority=result.direct_role_binding_authority,
             sequence_edges=phase_input.observations,
-            projected_counterevidence_role_indices=tuple(
+            projected_counterevidence_role_indices=tuple(sorted(set(
+                prior_projected_counterevidence_role_indices
+            ).union(
                 item.role_index
                 for item in (
                     ()
@@ -891,7 +896,7 @@ def _apply_final_lattice_contract(
                     else result.best_phase_candidate_authority_projection
                     .projected_out_bindings
                 )
-            ),
+            ))),
         )
         receipt = replace(
             result.receipt,

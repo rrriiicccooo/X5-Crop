@@ -2555,11 +2555,11 @@ Enclosing support 本身只证明真实 aperture 位于两条 support 之间，�
 center_offset_ratio = (gold_aperture_center - support_midpoint) / H
 ```
 
-当前 v23 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
+当前 v24 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
 winner 为 `unique_enclosing_support`、无 runner-up，且黄金 top/bottom 均为 `directly_visible` 的 source。
 观测必须精确对应原 phase best 与 Cross best 的唯一未分照片 native placement；不能选取共同输出
 成员或借用输出尺寸。后续采用 native 或共同输出不改变该原始测量资格，也不按最终批准或预算筛选。
-登记 3 个来源（135 两源、120-66 一源）；
+登记 3 个来源（135 一源、120-66 两源）；
 同源 count 先取中位数，再对 source hull 以 `0.001H` 向外量化，得到 `[-0.023H, +0.001H]`。
 该先验只用于唯一已选 support，不适用于共同包络；有限 development 支持尚不证明 sealed 或未见来源泛化。Calibration
 同时绑定 development cohort SHA、eligibility revision 和精确 observation-set SHA；source 数量相同但成员、
@@ -2980,8 +2980,12 @@ Frame，且当前已登记 prior／query 可用，则同一次晚期 projection 
 原生补边后的 continuity 若产生尚未消费的独立 separator／Overlap 事实，先用同一固定成员 projection
 owner 有界重拟合一次，再重建该成员自身的权限与连续性，随后才测量 W、编译 Cross。原 producer
 记录保持冻结；`PhaseMemberAdjacencyPropagation` 保留输入 fit、完整关系分析、projection 与可选输出 fit。
-模板、integer offset、全部原生 binding（含 `use`、坐标、完整区间和 line evidence）及既有物理关系必须保持；
-不能删除无权 binding 来伪造原成员恢复，也不能将 local 角色升级为 phase anchor。关系缺证、联合状态
+模板、integer offset、既有物理关系和全部保留 binding（含 `use`、坐标、完整区间和 line evidence）必须保持。
+唯一可移出的 binding 须由同次 typed projection 的完整原输入权限账本认证为 `UNAVAILABLE`，
+且不是任何新旧实测关系所必需的端点；复用原 projection owner 的身份校验，不从排名或新拟合反推删除权限。
+原成员及被移出的完整原生事实仍保留，新 projection、既有 projection 和晚期 projection 的全部退出角色
+共同进入最终 W 反证检查，不能因删除弱线再授予缺失角色。不能改变其它 binding 或将 local 角色升级为
+phase anchor。关系缺证、联合状态
 不可行或身份变化时记录 `adjacency_propagation_failed`，保留完整原证据，不继续 W／Cross／输出评估。
 求解成功本身不授予成员资格，holder、source domain、原 anchor ceiling 与其它缺口仍分别保留。
 最终自身 W 状态完成后，`template_native_grid_association.py` 对普通邻接中的实际 native／完整未观察
@@ -3199,6 +3203,8 @@ START×END 组合。N 项索引在读值及归一化前预留 `1024+512N` bytes�
 每阶段每成员最多调用一次固定映射 projection，最多一次 direct fit 或一次 nominal Grid solve。实际调用及 Grid
 求解成功在原求解入口计数，不能从最终 projection verdict 推断；可行求解仍可能被身份守卫拒绝。
 额外临时上界为 `4096 + 1024(H + S + R)`，保留输入／输出状态另计 `8192 + 2048R`，并入同一 source 内存；
+三层 projection 反证合并另在前置检查中预留至多 `3R` 扫描，实际记录条数加入原已登记事实检查上界；
+后续权限账本重建不得覆盖该费用，不增加拟合、查询或原工作池上限。
 达到工作上限时保留全部具名成员和 typed 工作缺口，不运行该 refit，也不以先完成的成员代替全集。
 实际 native／Grid 关联每成员只编译一份联合系统，每 normal 关系至多两次 LP；同一系统、完全相同
 线性目标的两个极值在该成员内复用，至多保留 `count - 1` 项，返回即释放，不缓存权限或跨成员结果。

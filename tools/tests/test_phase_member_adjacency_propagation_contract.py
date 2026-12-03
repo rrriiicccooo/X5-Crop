@@ -242,6 +242,81 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
             tuple(map(adjacency_relation_evidence_identity, analysis.relations)),
         )
 
+    def _with_weak_role(self, role_index):
+        fit, phase_input, analysis, edges, bands = self._fixture("narrow")
+        weak = replace(edges[role_index], trace_coordinates_px=(10, 20),
+            support_fraction=2.0 / 3.0, continuous_support_fraction=2.0 / 3.0)
+        phase_input = replace(phase_input, observations=tuple(
+            weak if index == role_index else edge for index, edge in enumerate(edges)))
+        return fit, phase_input, analysis
+
+    def test_new_adjacency_keeps_certified_unavailable_anchor_as_provenance(self):
+        fit, phase_input, analysis = self._with_weak_role(5)
+        output, projection, work = self._project(fit, phase_input, analysis)
+        self.assertIsNotNone(output)
+        self.assertIsNotNone(projection)
+        assert output is not None and projection is not None
+        self.assertTrue(projection.eligible)
+        self.assertEqual(tuple(item.role_index for item in projection.projected_out_bindings), (5,))
+        self.assertIsNone(output.role_bindings[5])
+        self.assertEqual(output.role_bindings[:5], fit.role_bindings[:5])
+        record = PhaseMemberAdjacencyPropagation(fit, analysis, projection, output)
+        self.assertIsNotNone(record.input_fit.role_bindings[5])
+        self.assertEqual(work.direct_fit_count + work.nominal_grid_solve_count, 1)
+        forged = replace(output, role_bindings=(*output.role_bindings[:4], None, None))
+        with self.assertRaisesRegex(ValueError, "changed native bindings"):
+            PhaseMemberAdjacencyPropagation(fit, analysis, projection, forged)
+
+    def test_new_adjacency_cannot_remove_its_required_weak_endpoint(self):
+        fit, phase_input, analysis, edges, _bands = self._fixture("overlap")
+        phase_input = replace(phase_input, observations=tuple(
+            replace(edge, trace_coordinates_px=(10, 20), support_fraction=2.0 / 3.0,
+                continuous_support_fraction=2.0 / 3.0) if index == 1 else edge
+            for index, edge in enumerate(edges)))
+        output, projection, _work = self._project(fit, phase_input, analysis)
+        self.assertIsNone(output)
+        self.assertIsNotNone(projection)
+        assert projection is not None
+        self.assertEqual(projection.outcome, PhaseCandidateProjectionOutcome.TOPOLOGY_BINDING_UNAVAILABLE)
+
+    def test_member_forwards_new_projection_and_counterevidence_to_final_width(self):
+        from x5crop.detection.photo_geometry import template_phase_output as owner
+        fit, phase_input, _analysis = self._with_weak_role(5)
+        lane, scope, member = self._assess_lane(fit, phase_input, base_cross_registration=object())
+        with patch.object(owner, "_apply_final_lattice_contract",
+                wraps=owner._apply_final_lattice_contract) as final, patch.object(
+                owner, "prepare_template_cross_context", side_effect=ValueError("bounded Cross probe")):
+            proof = owner.assess_phase_member_output(lane, scope, member, available_work_units=10**9)
+        self.assertIsNotNone(proof.adjacency_propagation)
+        assert proof.adjacency_propagation is not None
+        self.assertIsNotNone(proof.adjacency_propagation.output_fit)
+        self.assertEqual(final.call_count, 1)
+        self.assertIs(final.call_args.args[0].best_phase_candidate_authority_projection,
+            proof.adjacency_propagation.projection)
+        self.assertEqual(final.call_args.kwargs["prior_projected_counterevidence_role_indices"], (5,))
+        registered = (len(phase_input.observations) + len(phase_input.separator_bands)
+            + sum(len(item.transitions) for item in phase_input.sequence_measurement_sets)
+            + len(fit.role_bindings))
+        chain = proof.source_frame_width_authority.connected_native_evidence
+        self.assertEqual(proof.work.registered_fact_check_bound,
+            5 * registered + (0 if chain is None else chain.value_visit_bound) + 1)
+
+    def test_final_width_keeps_prior_and_current_projected_counterevidence(self):
+        from x5crop.detection.photo_geometry import template_phase_output as owner
+        from x5crop.detection.photo_geometry import template_phase_refinement as refinement
+        fit, phase_input, analysis = self._with_weak_role(5)
+        output, projection, _work = self._project(fit, phase_input, analysis)
+        assert output is not None and projection is not None
+        lane, scope, _member = self._assess_lane(fit, phase_input)
+        phase = owner._conditional_phase(lane, scope, output, projection)
+        with patch.object(refinement, "apply_correlated_frame_width_inference",
+                wraps=refinement.apply_correlated_frame_width_inference) as inference:
+            refinement._apply_final_lattice_contract(phase, phase_input,
+                directly_observed_ordinals=(), source_frame_width_authority=None,
+                prior_projected_counterevidence_role_indices=(0, 5))
+        self.assertEqual(inference.call_count, 1)
+        self.assertEqual(inference.call_args.kwargs["projected_counterevidence_role_indices"], (0, 5))
+
     def test_registered_narrow_separator_and_overlap_use_the_same_bounded_api(self):
         for kind, relation_type in (
             ("narrow", SeparatorRelation),

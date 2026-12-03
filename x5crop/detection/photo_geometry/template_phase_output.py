@@ -41,7 +41,9 @@ from .template_output import (
     template_direct_use_budget_assessment,
 )
 from .template_phase_candidate_model import _phase_residual_compatible
-from .template_phase_membership import PhaseCompetitionMember, PhaseCompetitionScope
+from .template_phase_membership import (
+    PhaseCompetitionMember, PhaseCompetitionScope, fixed_member_projection_preserves_bindings,
+)
 from .template_phase_model import (
     GlobalLatticeAuthorityEvidence, PhaseCandidateAuthorityProjection,
     PhaseFailureKind, PhaseFitResult, PhaseFitStatus,
@@ -141,7 +143,8 @@ class PhaseMemberAdjacencyPropagation:
                 or self.output_fit.template != self.input_fit.template
                 or self.output_fit.phase_lattice_fit.integer_slot_offset
                     != self.input_fit.phase_lattice_fit.integer_slot_offset
-                or self.output_fit.role_bindings != self.input_fit.role_bindings
+                or not fixed_member_projection_preserves_bindings(
+                    self.input_fit, self.output_fit, self.projection)
                 or tuple(map(adjacency_relation_evidence_identity, self.output_fit.adjacency_relations))
                     != tuple(map(adjacency_relation_evidence_identity, self.analysis.relations))):
             raise ValueError("member adjacency propagation changed native bindings or registered relation evidence")
@@ -358,8 +361,9 @@ def _pre_cross_work_reserve(fit, phase_input):
     traces = len({trace for item in phase_input.sequence_measurement_sets for trace in item.query.trace_positions_px})
     # Four authority/fact passes, native input scan, two adjacency scans,
     # four coverage passes (lookup + preparation), each final trace, and
-    # eight raw-input lookups/preparations plus W/coverage/solver counters.
-    return 4 * registered + 7 * roles + 10 * adjacent + adjacent * traces + 21
+    # eight raw-input lookups/preparations, three projection provenance
+    # ledgers, and W/coverage/solver counters.
+    return 4 * registered + 10 * roles + 10 * adjacent + adjacent * traces + 21
 
 
 @dataclass(frozen=True)
@@ -736,7 +740,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             detail = projection.reason
             return result()
         fit = propagated
-        phase = _attach_selected_candidate_authorities(_conditional_phase(lane, scope, fit, late or member.projection),
+        phase = _attach_selected_candidate_authorities(_conditional_phase(lane, scope, fit, projection),
             phase_input, directly_observed_ordinals=(), direct_role_input_preparation=direct_role_input_preparation,
             adjacency_coverage_preparation=coverage_preparation)
         analysis = derive_adjacency_relations(fit, phase.adjacency_continuity_observations)
@@ -745,6 +749,13 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     scales = lane.lane.scan_canvas.axis_scales
     source = SourceScanGeometry.create(lane.source_scan_geometry.frame_spec,
         scale_authority=scales)
+    provenance = tuple(item for item in (member.projection, late,
+        None if propagation is None else propagation.projection) if item is not None)
+    counterevidence_roles = tuple(sorted({binding.role_index for item in provenance
+        for binding in item.projected_out_bindings}))
+    provenance_check_bound = sum(len(item.projected_out_bindings) for item in provenance)
+    work = replace(work, registered_fact_check_bound=work.registered_fact_check_bound
+        + provenance_check_bound)
     source, width = calibrate_source_frame_width(source, phase, phase_input.observations, phase_input.separator_bands,
         maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
         maximum_work_units=max(0, available_work_units - current_work_units()))
@@ -764,7 +775,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     assessed = _apply_final_lattice_contract(phase, phase_input,
         directly_observed_ordinals=ordinals, source_frame_width_authority=width,
         direct_role_input_preparation=direct_role_input_preparation,
-        adjacency_coverage_preparation=coverage_preparation)
+        adjacency_coverage_preparation=coverage_preparation,
+        prior_projected_counterevidence_role_indices=counterevidence_roles)
     fit = assessed.best
     admission = assess_phase_member_admission(member.input_fit, fit,
         holder_span_px=scope.holder_span_px, source_domain=scope.source_domain)
@@ -786,7 +798,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if width.state == EvidenceState.SUPPORTED and width.matches_placement(fit) else None))
     work = replace(work, phase_authority_check_bound=4 + int(propagation is not None), width_evaluation_count=1)
     work = replace(work, registered_fact_check_bound=(4 + int(propagation is not None)) * registered_fact_bound
-                   + (0 if chain is None else chain.value_visit_bound))
+                   + (0 if chain is None else chain.value_visit_bound) + provenance_check_bound)
     work = replace(work, adjacency_relation_check_count=adjacency.adjacency_check_count + relation_checks,
                    adjacency_trace_check_count=adjacency.coverage_trace_check_count)
     failure = conditional_phase_geometry_failure(assessed)
