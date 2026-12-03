@@ -22,6 +22,9 @@ from x5crop.detection.photo_geometry.measurement_model import (
     PhotoBoundaryMeasurementSet,
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.photo_frame_polarity_tracking import (
+    photo_frame_tracking_work_bound,
+)
 from x5crop.detection.photo_geometry.template_cross_candidates import (
     _fit_from_candidate,
     _single_candidate_geometry,
@@ -259,8 +262,9 @@ class PhotoFrameCrossScopeContractTest(unittest.TestCase):
         self.assertEqual(
             registration.tracking_work_bound,
             sum(
-                len(view.transitions) ** 2
-                + len(view.transitions) * len(view.query.trace_positions_px)
+                photo_frame_tracking_work_bound(
+                    len(view.transitions), len(view.query.trace_positions_px)
+                )
                 for view in (top_view, bottom_view)
             ),
         )
