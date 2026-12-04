@@ -194,6 +194,8 @@ Each interpretation must fit the same fixed window; insufficient space or any fa
 When independent complete-photo boundary pairs establish the size, the program may also retain one measured-size
 Review proposal covering the original proposal's full protection. Debug Analysis marks this proposal separately;
 unresolved local evidence and its failures remain visible, and manual review is still required.
+If a new common plan still needs review, the independent Review proposal may remain available alongside it.
+The report shows each plan's protection and remaining margin separately.
 A common plan with complete independent safety evidence can also use independent photo boundary pairs to establish
 one size. All original interpretations and protection remain; TIFF output requires every slot budget, content check,
 and source-wide safety check to pass.

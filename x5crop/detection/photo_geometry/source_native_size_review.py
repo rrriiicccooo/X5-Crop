@@ -15,6 +15,10 @@ from .template_photo_frame_output_size import (
     native_source_output_size_assessment,
 )
 from .template_placement import FormatPlacement
+from .template_retained_proposal_capacity import (
+    MAX_RETAINED_SOURCE_PROPOSALS, retained_source_proposal_count,
+    source_size_retention_visit_bound,
+)
 
 
 class SourceNativeSizeFailure(str, Enum):
@@ -34,15 +38,26 @@ class SourceNativeSizePlan:
     maximum_source_value_visits: int
     prior_peak_temporary_bytes: int
     maximum_temporary_bytes: int
+    prior_retained_proposal_count: int = 0
+    retention_visit_bound: int = 0
 
     def __post_init__(self):
-        if self.frame_count < 1 or any(type(value) is not int or value < 0
-                for value in self.__dict__.values()):
+        if (self.frame_count < 1 or any(type(value) is not int or value < 0
+                for value in self.__dict__.values())
+                or self.prior_retained_proposal_count > MAX_RETAINED_SOURCE_PROPOSALS
+                or self.retention_visit_bound not in (0,
+                    source_size_retention_visit_bound(self.prior_retained_proposal_count))):
             raise ValueError('source native size Review has invalid original work limits')
 
     @property
+    def retention_available(self):
+        return self.prior_retained_proposal_count < MAX_RETAINED_SOURCE_PROPOSALS
+
+    @property
     def admitted(self):
-        return (self.prior_source_value_visit_bound+self.measurement_visit_bound+self.window_visit_bound
+        return (self.retention_available
+                and self.prior_source_value_visit_bound+self.retention_visit_bound
+                    +self.measurement_visit_bound+self.window_visit_bound
                 <= self.maximum_source_value_visits
                 and self.prior_peak_temporary_bytes+self.own_peak_byte_bound <= self.maximum_temporary_bytes)
 
@@ -64,7 +79,7 @@ class SourceNativeSizeWork:
                 or self.measurement_started and not self.plan.admitted
                 or not self.measurement_started and (self.donor_count or self.output_evaluation_count)):
             raise ValueError('source native size Review lost its bounded completed work')
-        visits = (self.plan.measurement_visit_bound if self.measurement_started else 0)
+        visits = self.plan.retention_visit_bound + (self.plan.measurement_visit_bound if self.measurement_started else 0)
         visits += self.plan.window_visit_bound if self.output_evaluation_count else 0
         object.__setattr__(self,'charged_value_visit_bound',visits)
         object.__setattr__(self,'peak_temporary_bytes',self.plan.prior_peak_temporary_bytes
@@ -136,7 +151,7 @@ def source_native_size_review_parent(lane, *, source_output_count):
     """Identify the original whole-source proposal without granting authority."""
     batch = lane.photo_frame_cross
     proposal = lane.placement_proposal
-    if (lane.common_h_output is not None or batch is None
+    if (batch is None
             or proposal.placement_id is None or not proposal.output_footprints
             or source_output_count != batch.budget.frame_count
             or len(proposal.output_footprints) != source_output_count
@@ -157,7 +172,7 @@ def source_native_size_review_parent(lane, *, source_output_count):
 
 
 def source_native_size_review_plan(parent, batch, outputs, *, prior_source_value_visit_bound,
-                                   prior_peak_temporary_bytes):
+                                   prior_peak_temporary_bytes, prior_retained_proposal_count=None):
     """Price the complete existing measurements and every original protected slot."""
     count=parent.output_slot_count
     visits,storage=native_photo_frame_output_size_bounds(batch)
@@ -167,21 +182,40 @@ def source_native_size_review_plan(parent, batch, outputs, *, prior_source_value
     pixels=extent.width*extent.height
     return SourceNativeSizePlan(count,visits,window_visits,
         storage+batch.work.domain_proof_retained_byte_bound+65536+8192*(vertices+count),
-        prior_source_value_visit_bound,128*pixels,prior_peak_temporary_bytes,10*pixels+32*1024*1024)
+        prior_source_value_visit_bound,128*pixels,prior_peak_temporary_bytes,10*pixels+32*1024*1024,
+        0 if prior_retained_proposal_count is None else prior_retained_proposal_count,
+        0 if prior_retained_proposal_count is None else source_size_retention_visit_bound(prior_retained_proposal_count))
 
 
-def build_source_native_size_review(lane, *, source_output_count, retained_review_bytes=0):
-    """Reuse the single common Review position; start no pixels, fit or LP."""
+def source_native_size_prior_value_visits(lane):
+    """Keep earlier native metrology charges when its common output is alive."""
+    prior = lane.prepared.measurement_work.peak_source_value_visit_bound
+    attempt = lane.photo_frame_output_attempt
+    if attempt is not None:
+        plan = attempt.plan
+        prior += plan.native_height_measurement_visit_bound if attempt.height_measurement_started else 0
+        prior += plan.native_output_size_measurement_visit_bound if attempt.output_size_measurement_started else 0
+        prior += plan.native_partial_projection_visit_bound if attempt.composition_attempt_count else 0
+    return prior
+
+
+def build_source_native_size_review(lane, *, source_output_count, retained_review_bytes=0,
+                                   independent_review_count=0):
+    """Use an unoccupied original output position; start no pixels, fit or LP."""
     from .template_runtime_model import template_placement_peak_temporary_bytes
     parent=source_native_size_review_parent(lane,source_output_count=source_output_count)
     if parent is None:
         return None
     batch=lane.photo_frame_cross
     proposal=lane.placement_proposal
+    prior_count=retained_source_proposal_count(
+        (item.placement_id for item in (proposal,*lane.alternative_placement_proposals)),
+        independent_review_count=independent_review_count,has_common_output=lane.common_h_output is not None)
     plan=source_native_size_review_plan(parent,batch,proposal.output_footprints,
-        prior_source_value_visit_bound=lane.prepared.measurement_work.peak_source_value_visit_bound,
+        prior_source_value_visit_bound=source_native_size_prior_value_visits(lane),
         prior_peak_temporary_bytes=template_placement_peak_temporary_bytes(
-            lane.prepared,batch,lane.photo_frame_output_attempt)+retained_review_bytes)
+            lane.prepared,batch,lane.photo_frame_output_attempt)+retained_review_bytes,
+        prior_retained_proposal_count=prior_count)
     return evaluate_source_native_size_review(parent,batch,proposal.output_footprints,plan)
 
 
@@ -191,7 +225,7 @@ def evaluate_source_native_size_review(parent, batch, native_outputs, plan):
     if not plan.admitted:
         return SourceNativeSizeReview(identity,parent,None,(),SourceNativeSizeFailure.BOUND_EXCEEDED,
             failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
-                detail='measured source-size Review exceeds the original source allowance'),
+                detail='measured source-size Review exceeds the original source or retained-output allowance'),
             SourceNativeSizeWork(plan,False,0,0))
     measurement=native_source_output_size_assessment(parent.source_scan_geometry,batch,parent,
                                                      source_output_count=plan.frame_count)

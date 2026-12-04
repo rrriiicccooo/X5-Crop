@@ -18,14 +18,18 @@ from x5crop.detection.photo_geometry.template_feasible_geometry import project_f
 from x5crop.detection.photo_geometry.template_output import output_footprint_from_template_placement
 from x5crop.detection.photo_geometry.output_model import fixed_output_coverage
 from x5crop.report.read_models import typed_read_model
+from x5crop.report.summary import photo_frame_output_work
 from x5crop.run_local_identity import source_identity_scope
 
 
-@lru_cache(maxsize=2)
-def _replay_fixture(unresolved=(3,)):
+@lru_cache(maxsize=3)
+def _replay_fixture(unresolved=(3,), with_common=False):
     case=_fixture()
-    batch,_=_produce(case)
-    batch=_unresolved_batch(batch,unresolved)
+    batch,attempt=_produce(case)
+    if unresolved:
+        batch=_unresolved_batch(batch,unresolved)
+    common=attempt.common_output if with_common else None
+    attempt=attempt if with_common else None
     parent=_source_review(expanded_parent=True).parent_placement
     projection=project_format_placement(parent)
     native=tuple(output_footprint_from_template_placement(parent,projection,
@@ -37,8 +41,9 @@ def _replay_fixture(unresolved=(3,)):
         'measurement_work':measurement,'photo_frame_registration_stage':None})
     proposal=SimpleNamespace(placement_id=parent.placement_id,output_footprints=native,
         direct_use_budget_assessments=budgets)
-    original=SimpleNamespace(photo_frame_cross=batch,photo_frame_output_attempt=None,
-        common_h_output=None,prepared=prepared,placement_proposal=proposal,
+    original=SimpleNamespace(photo_frame_cross=batch,photo_frame_output_attempt=attempt,
+        common_h_output=common,prepared=prepared,placement_proposal=proposal,
+        alternative_placement_proposals=(),
         placement_competition=SimpleNamespace(placements=(parent,)))
     reserved={parent.source_scan_geometry.geometry_id}
     with source_identity_scope(reserved_ids=reserved):
@@ -46,14 +51,16 @@ def _replay_fixture(unresolved=(3,)):
     if review is None or not review.work.measurement_started:
         raise AssertionError('synthetic failed native budget did not enter measured Review')
     lane={'lane_id':parent.lane_id,'source_native_size_review':typed_read_model(review),
-        'common_h_output':None,'common_h_authority':None,
-        'photo_frame_cross_attempt':typed_read_model(batch),'photo_frame_output_work':None,
+        'common_h_output':typed_read_model(common),
+        'common_h_authority':None if attempt is None else typed_read_model(attempt.authority),
+        'photo_frame_cross_attempt':typed_read_model(batch) if common is None else None,
+        'photo_frame_output_work':typed_read_model(photo_frame_output_work(attempt)),
         'photo_frame_registration_stage':None,'placement_proposal':{
             'placement_id':parent.placement_id,'output_footprints':typed_read_model(native),
             'direct_use_budget_assessments':typed_read_model(budgets)},
         'selected_placement_id':None,'peak_temporary_bytes':review.peak_temporary_bytes,
         'placement_competition':{'placements':typed_read_model((parent,))},
-        'independent_phase_review':None}
+        'independent_phase_review':None,'alternative_placement_proposals':[]}
     return lane,prepared,parent.source_scan_geometry
 
 
@@ -81,7 +88,19 @@ class SourceNativeSizeValidationContractTest(unittest.TestCase):
         self.assertGreater(review.work.charged_value_visit_bound,0)
         validate_source_native_size_context(lane,lane,prepared,source_output_count=3,read_proof=_read_common_proof)
 
-    def test_missing_field_competing_owner_and_selected_review_are_rejected(self):
+    def test_complete_common_keeps_independent_review_and_prior_metrology_work(self):
+        lane,prepared,source=_replay_fixture((),with_common=True)
+        review=_validate(lane,source)
+        self.assertIsNone(review.failure)
+        self.assertEqual(review.work.plan.prior_retained_proposal_count,2)
+        self.assertGreater(review.work.plan.retention_visit_bound,0)
+        self.assertGreater(review.work.plan.prior_source_value_visit_bound,
+                           prepared.measurement_work.peak_source_value_visit_bound)
+        self.assertIsNotNone(lane['common_h_output'])
+        self.assertIsNone(lane['selected_placement_id'])
+        validate_source_native_size_context(lane,lane,prepared,source_output_count=3,read_proof=_read_common_proof)
+
+    def test_missing_field_malformed_common_and_selected_review_are_rejected(self):
         lane,_,source=_replay_fixture()
         for mutation in ('missing','owner','selected'):
             changed=deepcopy(lane)
@@ -96,7 +115,8 @@ class SourceNativeSizeValidationContractTest(unittest.TestCase):
 
     def test_altered_source_limits_and_undercharged_started_work_are_rejected(self):
         lane,_,source=_replay_fixture()
-        for field in ('maximum_source_value_visits','maximum_temporary_bytes','measurement_visit_bound'):
+        for field in ('maximum_source_value_visits','maximum_temporary_bytes','measurement_visit_bound',
+                      'prior_retained_proposal_count','retention_visit_bound'):
             changed=deepcopy(lane)
             changed['source_native_size_review']['work']['plan'][field]+=100
             with self.subTest(field=field),self.assertRaises(ValueError):

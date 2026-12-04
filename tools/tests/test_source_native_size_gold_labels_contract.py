@@ -11,7 +11,6 @@ from tools.regression.gold_analysis import (
 )
 from tools.regression.placement_ranking import _examples
 from tools.tests.template_runtime_test_support import retained_proposal_fixture
-from tools.tests.test_common_output_gold_labels_contract import _fixture as _common_fixture
 from tools.tests.test_gold_accuracy_contract import _directional_geometry
 from tools.tests.test_photo_frame_output_replay_contract import _fixture, _produce
 from x5crop.domain import FiniteInterval
@@ -29,6 +28,9 @@ from x5crop.detection.photo_geometry.template_photo_frame_output_size import (
 )
 from x5crop.detection.photo_geometry.template_placement import compose_format_placement
 from x5crop.report.read_models import typed_read_model
+from x5crop.detection.photo_geometry.template_retained_proposal_capacity import (
+    MAX_RETAINED_SOURCE_PROPOSALS, source_size_retention_visit_bound,
+)
 
 
 @lru_cache(maxsize=2)
@@ -116,14 +118,14 @@ def _analysis(labels):
 
 
 class SourceNativeSizeGoldLabelsContractTest(unittest.TestCase):
-    def test_complete_review_uses_one_last_common_label_and_every_slot_budget(self):
+    def test_complete_review_has_its_own_label_and_every_slot_budget(self):
         review = _source_review()
         gold, lane = _gold_fixture(review)
         with patch("x5crop.detection.photo_geometry.template_output.common_direct_use_budget_assessment",
                    wraps=common_direct_use_budget_assessment) as budget:
             labels = _retained_placement_gold_labels(gold, lane)
         self.assertEqual(budget.call_count, 3)
-        self.assertEqual([item["role"] for item in labels], ["primary", "common_output"])
+        self.assertEqual([item["role"] for item in labels], ["primary", "source_size_review"])
         self.assertEqual(labels[-1]["geometry_conformance"], "safe")
         self.assertEqual(labels[-1]["budget_state"], "passed")
         self.assertEqual(labels[-1]["output_footprints"], typed_read_model(review.output_footprints))
@@ -168,13 +170,58 @@ class SourceNativeSizeGoldLabelsContractTest(unittest.TestCase):
         self.assertEqual(labels[-1]["geometry_conformance"], "not_available")
         self.assertEqual(labels[-1]["budget_state"], "not_evaluated")
 
-    def test_common_owner_is_exclusive_and_review_scope_is_fixed(self):
+    def test_common_and_source_size_review_keep_separate_complete_labels(self):
         gold, lane = _gold_fixture(_source_review())
-        _common_gold, common_lane = _common_fixture()
-        lane["common_h_output"] = common_lane["common_h_output"]
-        with self.assertRaisesRegex(ValueError, "exclusive owner"):
-            _retained_placement_gold_labels(gold, lane)
-        lane["common_h_output"] = None
+        _,attempt = _produce(_fixture())
+        lane["common_h_output"] = typed_read_model(attempt.common_output)
+        labels = _retained_placement_gold_labels(gold,lane)
+        self.assertEqual([item['role'] for item in labels],
+                         ['primary','source_size_review','common_output'])
+        self.assertEqual(labels[1]['output_footprints'],lane['source_native_size_review']['output_footprints'])
+        self.assertEqual(labels[2]['output_footprints'],lane['common_h_output']['output_footprints'])
+        self.assertEqual(_examples((_analysis(labels),)),())
+        _retained_placement_summary((_analysis(labels),))
+        borrowed=deepcopy(labels)
+        borrowed[1]['acceptability_features']=borrowed[0]['acceptability_features']
+        with self.assertRaisesRegex(ValueError,'borrow'):
+            _retained_placement_summary((_analysis(borrowed),))
+        with self.assertRaisesRegex(ValueError,'borrow'):
+            _examples((_analysis(borrowed),))
+
+    def test_refused_position_keeps_bound_diagnostic_without_an_extra_label(self):
+        review=_source_review()
+        plan=replace(review.work.plan,prior_retained_proposal_count=MAX_RETAINED_SOURCE_PROPOSALS,
+                     retention_visit_bound=source_size_retention_visit_bound(MAX_RETAINED_SOURCE_PROPOSALS))
+        refused=replace(review,size_assessment=None,output_footprints=(),
+            failure_kind=SourceNativeSizeFailure.BOUND_EXCEEDED,
+            failure=failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED),
+            work=SourceNativeSizeWork(plan,False,0,0))
+        gold,lane=_gold_fixture(refused)
+        labels=_retained_placement_gold_labels(gold,lane)
+        self.assertEqual([item['role'] for item in labels],['primary'])
+        self.assertGreater(lane['source_native_size_review']['work']['charged_value_visit_bound'],0)
+
+    def test_gold_total_bound_preserves_the_original_last_position_and_rejects_a_36th(self):
+        gold,lane=_gold_fixture(_source_review())
+        lane['alternative_placement_proposals']=[typed_read_model(retained_proposal_fixture(
+            identity,generated=False)) for identity in ('runner','cross-runner','conditional')]
+        lane['cross_runner_proposal_placement_id']='cross-runner'
+        lane['conditional_proposal_placement_id']='conditional'
+        kinds=(('native_endpoint',12),('source_clipped_terminal',6),('intrinsic_refit',12))
+        lane['independent_phase_review']={'scope':'review_only','reviews':[
+            {'kind':kind,'proposal':typed_read_model(retained_proposal_fixture(
+                f'{kind}:{i}',generated=False))} for kind,count in kinds for i in range(count)]}
+        labels=_retained_placement_gold_labels(gold,lane)
+        self.assertEqual(len(labels),MAX_RETAINED_SOURCE_PROPOSALS)
+        _retained_placement_summary((_analysis(labels),))
+        _,attempt=_produce(_fixture())
+        lane['common_h_output']=typed_read_model(attempt.common_output)
+        excessive=_retained_placement_gold_labels(gold,lane)
+        with self.assertRaisesRegex(ValueError,'identities'):
+            _retained_placement_summary((_analysis(excessive),))
+
+    def test_review_scope_is_fixed(self):
+        gold,lane=_gold_fixture(_source_review())
         lane["source_native_size_review"]["scope"] = "automatic_output"
         with self.assertRaisesRegex(ValueError, "derived field"):
             _retained_placement_gold_labels(gold, lane)

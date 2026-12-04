@@ -79,6 +79,7 @@ from .template_runtime_model import (
     TemplateSourceSelection,
     source_lane_proposal,
     template_placement_peak_temporary_bytes,
+    photo_frame_post_gate_retained_byte_bound,
     template_pre_frame_live_temporary_bytes,
 )
 from .template_selection import (
@@ -746,9 +747,11 @@ def reconstruct_photo_geometry(
         retained += (0 if lane.global_common_size_recovery is None else
                      lane.global_common_size_recovery.own_retained_byte_bound)
         sized=build_source_native_size_review(lane,source_output_count=resolved.output_slot_count,
-            retained_review_bytes=retained)
+            retained_review_bytes=retained,
+            independent_review_count=0 if independent is None else len(independent.reviews))
         sized_peak=0 if sized is None else sized.peak_temporary_bytes
         retained += 0 if sized is None else sized.own_retained_byte_bound
+        retained += photo_frame_post_gate_retained_byte_bound(lane.photo_frame_cross,lane.photo_frame_output_attempt)
         complete = (build_complete_phase_output(lane.prepared, retained_review_bytes=retained)
                     if complete_phase_validation_requested else None)
         complete_peak = 0 if complete is None else complete.peak_temporary_bytes

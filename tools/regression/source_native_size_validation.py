@@ -9,6 +9,7 @@ from x5crop.detection.photo_geometry.source_native_size_review import (
     SourceNativeSizeReview, build_source_native_size_review,
     evaluate_source_native_size_review, source_native_size_review_plan,
 )
+from x5crop.detection.photo_geometry.template_retained_proposal_capacity import retained_source_proposal_count
 from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
 from x5crop.detection.photo_geometry.template_output import _footprint, joint_placement_envelope
 from x5crop.detection.photo_geometry.template_phase_review import IndependentPhaseReviewPortfolio
@@ -57,7 +58,7 @@ def validate_source_native_size_review(lane, *, source_output_count, source_geom
     parent=review.parent_placement
     proposal=lane['placement_proposal']
     native=tuple(read_proof(item,OutputFootprint) for item in proposal['output_footprints'])
-    if (lane['common_h_output'] is not None or batch is None
+    if (batch is None
             or parent.lane_id!=lane['lane_id'] or parent.placement_id!=proposal['placement_id']
             or parent.source_scan_geometry!=source_geometry
             or parent.output_slot_count!=source_output_count or len(native)!=source_output_count
@@ -82,7 +83,12 @@ def validate_source_native_size_review(lane, *, source_output_count, source_geom
                 raise ValueError('source-size Review changed complete original physical protection')
         plan=source_native_size_review_plan(parent,batch,native,
             prior_source_value_visit_bound=review.work.plan.prior_source_value_visit_bound,
-            prior_peak_temporary_bytes=review.work.plan.prior_peak_temporary_bytes)
+            prior_peak_temporary_bytes=review.work.plan.prior_peak_temporary_bytes,
+            prior_retained_proposal_count=retained_source_proposal_count(
+                (item['placement_id'] for item in (proposal,*lane['alternative_placement_proposals'])),
+                independent_review_count=(0 if lane['independent_phase_review'] is None
+                                          else len(lane['independent_phase_review']['reviews'])),
+                has_common_output=lane['common_h_output'] is not None))
         if plan!=review.work.plan:
             raise ValueError('source-size Review changed its measured work or original source limits')
         expected=evaluate_source_native_size_review(parent,batch,native,plan)
@@ -107,6 +113,8 @@ def validate_source_native_size_context(lane, production, prepared, *, source_ou
         photo_frame_cross=batch,photo_frame_output_attempt=attempt,
         common_h_output=lane['common_h_output'],prepared=prepared,
         placement_competition=SimpleNamespace(placements=placements),
+        alternative_placement_proposals=tuple(SimpleNamespace(placement_id=item['placement_id'])
+            for item in lane['alternative_placement_proposals']),
         placement_proposal=SimpleNamespace(placement_id=proposal['placement_id'],
             output_footprints=tuple(read_proof(item,OutputFootprint) for item in proposal['output_footprints']),
             direct_use_budget_assessments=tuple(SimpleNamespace(state=EvidenceState(item['state']))
@@ -116,5 +124,6 @@ def validate_source_native_size_context(lane, production, prepared, *, source_ou
     preserved=_identities(typed_read_model(batch),typed_read_model(placements),proposal)
     with source_identity_scope(reserved_ids=preserved):
         expected=build_source_native_size_review(original,source_output_count=source_output_count,
-            retained_review_bytes=0 if independent is None else independent.peak_temporary_bytes)
+            retained_review_bytes=0 if independent is None else independent.peak_temporary_bytes,
+            independent_review_count=0 if independent is None else len(independent.reviews))
         _compare(expected,lane['source_native_size_review'],preserved)

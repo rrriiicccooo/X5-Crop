@@ -2165,17 +2165,24 @@ role 的 H 准入。所有成员继续使用完全原 source W/H、方向、join
 原 H 已有观察、多 lane 未覆盖整源 count 或独立 donor 不足时不产生该尺寸证明。完整父集合、全部
 donor 来源、尺寸及实际测量费用由报告重新构造；删除未改变 hull 极值的 donor 也不能通过完整父核验。
 
-原逐照片集合尚未闭合时，`NativeSourceOutputSizeProof` 也可从同一完整登记账本中提取上述独立 donor，
+原整源提案预算未通过时，`NativeSourceOutputSizeProof` 也可从同一完整登记账本中提取上述独立 donor，
 仅为原整源 placement 生成一份 `SourceNativeSizeReview`。至少两张不同照片、全部合格 donor 的 OR hull、
 同一 source／Sequence／scope 与固定尺寸 owner 保持；单张源图只需一份 donor。未闭合的照片及全部
 原失败仍由 `photo_frame_cross_attempt` 独占，不把局部成功解释成完整集合闭合。新方案使用原 placement
 每个 slot 的完整物理 envelope、mandatory 保护和原 W/H；只改变统一输出窗口尺寸，逐 slot 重算原预算。
 独立尺寸不能排除其它历史解释、收窄物理 source H 或补授边界角色、照片序号与自动批准权限。
 
-该阶段在 selection／Gate 之后执行，复用既有唯一共同提案位置，与 `common_h_output` 互斥；每 lane 的
-三十份 phase Review 容量不变。它不新增像素查询、Cross／phase fit 或 LP。先按全部已有原生测点、scope
+该阶段在 selection／Gate 之后执行，与 `common_h_output` 分别保留；前者只改变一个原 placement 的
+输出尺寸，后者证明完整竞争集合，两者不能互相替代。原四份 canonical、三十份 phase Review 和一份
+完整共同方案的总保留上限仍为三十五。尺寸 recipe 仅借未占用位置，不驱逐任何原提案；没有共同方案时，
+原第三十五位置仍可使用。有共同方案且三十五位置已满时，只保留未启动的 bound 诊断和身份扫描费用，
+不生成第三十六条 retained label。`SourceNativeSizePlan` 保存原占用数与有界身份扫描费用；
+计数包括失败但已有 ID 的 canonical 提案和全部 phase Review 尝试，不数共同方案内部成员。
+三十份 phase Review 的原分类与容量保持。它不新增像素查询、Cross／phase fit 或 LP。先按全部已有原生测点、scope
 与完整 mandatory 顶点预留测量及窗口工作，沿用 `128N` source-value 和 `10N+32 MiB` 临时量上限，
-其中 `N` 为实际源图像素数；原测量访问、原阶段峰值和仍保留的 phase Review 一并计入，未准入不启动。
+其中 `N` 为实际源图像素数；原测量访问、已启动 Frame H／尺寸／部分角色测量访问、原阶段峰值和仍
+保留的共同方案与 phase Review 一并计入，未准入不启动。后置完整历史资格另预留仍活的 Frame batch
+与已准入输出计划的保留量；历史峰不代替同时存活量。
 已启动失败保留全部 donor、失败事实和费用，预算失败的完整窗口仍可用于人工检查。
 普通报告重放全部 donor、原物理保护、尺寸、窗口、预算、失败及计划；开发报告进一步把 prior 工作
 绑定原不可变阶段 receipt，并复用已核验的逐照片集合，避免重复求解。新派生编号只允许双射重命名，
@@ -2321,7 +2328,8 @@ Cross 的物理竞争与 enclosing-support 判定均未解决后，两个已有�
 这项分类不授予角色或自动批准权限，不证明其它分组不存在，也不增加配对、拟合或输出位置；扫描工作
 为已有分组数的线性上界，分组数仍受原实际 fit 次数约束，临时选择最多保留两份引用。
 黄金逐候选标签仍由唯一方向性 comparator 产生；保留集合中没有安全候选，不能外推为所有潜在裁切均不可用。
-第 11 节的独立 phase Review 记录另计，单 placement 保留集合上限为三十四份，完整共同输出另计一份；
+第 11 节的独立 phase Review 记录另计，原单 placement 集合上限为三十四份，完整共同输出最多一份；
+第 8.1 节的单 parent 实测尺寸 recipe 可借未占用位置，全部 retained 输出总数仍不超过三十五。
 独立 Review 不能进入 canonical selection。
 Gold record 在同一 source SHA、format/count 身份下保存每份 placement ID、canonical 或独立 Review 角色、实际
 footprint、typed generation failure 与带 physical frame ID 的逐帧诊断。集合按 task 计数，不将不同 count
@@ -2911,7 +2919,8 @@ Broad 原子与关联、Cross line／family receipt 共用 typed 解码，核对
 
 每条 lane 可另存一份 `independent_phase_review`，含最多三十份完整解释。它属于固定 `review_only` scope，独立于 canonical
 competition、alternatives、source proposal、共同 H、selected output 与两级 Gate；普通与 development
-报告保存相同的完整记录。黄金单 placement 保留集合上限为三十四份，完整共同输出另计一份；canonical selection 两份与额外 Cross 提案的
+报告保存相同的完整记录。黄金原单 placement 集合上限为三十四份，完整共同输出最多一份；单 parent
+实测尺寸 Review 可借剩余位置，全部 retained 输出总上限仍为三十五。canonical selection 两份与额外 Cross 提案的
 边界由第 9 节定义，独立 Review 不占用这些位置。
 记录按 `native_endpoint → source_clipped_terminal → intrinsic_refit → projection_input` 排序；前三类各自
 上限为十二、六、十二份。前三类完成后，原三十份总量有空位时，最多追加两份原 projection input 的
@@ -3800,6 +3809,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_feasible_geometry.py` | 任一已 compose placement 的低维联合可行集合与 footprint projection；resolved 或第 7 节允许的逐假设 global-lattice direct constraint 在此唯一参与联合投影，不决定 eligibility |
 | `photo_geometry/template_output.py`、`output_model.py` | JointPlacementEnvelope、实际 sequence constraint basis/identity、固定 source W/H 身份、完整 mandatory、固定 requested、source clipping 与可见内容包含；enclosing risk 只作诊断 |
 | `photo_geometry/template_runtime_model.py`、`detector.py` | `TemplatePlacementProposal` / `TemplateSourceProposal`、eligibility/selection handoff 与顶层编排；proposal 不授权正式输出 |
+| `photo_geometry/template_retained_proposal_capacity.py`、`source_native_size_review.py` | 原三十五份总保留容量内的身份计数、独立单 parent 尺寸 recipe、准入及原生保护／工作重放；不驱逐原提案或授予自动权限 |
 | `photo_geometry/template_source_domain.py` | 已登记 lane 与真实 TIFF 外缘的 phase 源域及终端截断判定；不授予裁切权限 |
 | `photo_geometry/template_native_retention.py`、`template_source_clipped.py` | 从既有 projection 记录按十二个原生依据/端点类与六个源截断类保留完整解释及分类工作量 |
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |
@@ -3988,9 +3998,11 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   以及全部 runtime calibration 的 cohort、eligibility、observation set 与登记数值
   可复算一致；`tools/verify accuracy` 薄调用同一个 release analysis owner。任何已知错误 auto 或 calibration
   drift 都使 release detection gate 失败。
-  合格提案统计也包含完整 Common 输出自身的离线黄金和逐成员最坏预算结果。它以独立 `common_output`
-  标签保留，不能借用 native 提案的安全或预算；缺证和失败状态照实计入。完整集合窗口没有单份 native
-  placement 特征，故不生成或借用该特征向量，也不进入单 placement 排序实验。该统计不授予 Runtime 权限。
+  合格提案统计也包含完整 Common 输出和独立单 parent 实测尺寸 Review 自身的离线黄金和逐成员最坏
+  预算结果，分别以 `common_output` 与 `source_size_review` 标签保留；后者排在唯一 Common 标签前。
+  两者不能借用 native 提案的安全、预算或特征向量，也不进入单 placement 排序实验；缺证和失败照实
+  计入。容量未准入的尺寸诊断保留在原报告中，不新增 retained label。全部记录仍受同一三十五份总上限
+  约束，原单 placement／phase 子集上限保持。该统计不授予 Runtime 权限。
   保留开发分析产物使用 `tools/verify diagnostic --gold-analysis --output-root <path>`，可用重复的
   `--sample-id` 进行专项诊断；该入口只薄调用同一 analysis owner，不复制验证或改变默认 `report` gate。
   同时指定 `--keep-reports` 时，`development_reports/` 保存正式 CLI 的原始报告；通过校验的文件为

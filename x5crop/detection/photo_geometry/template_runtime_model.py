@@ -1274,6 +1274,14 @@ def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_
             else photo_frame_output_attempt.plan.peak_temporary_byte_bound)
 
 
+def photo_frame_post_gate_retained_byte_bound(batch, attempt):
+    """Late Frame parents remain alive during independent historical validation."""
+    if batch is None:
+        return 0
+    return batch.work.retained_byte_bound + (
+        attempt.plan.retained_byte_bound if attempt is not None and attempt.plan.admitted else 0)
+
+
 @dataclass(frozen=True)
 class TemplateLaneReconstruction:
     """One lane's proposal, eligibility competition, and selected-only outputs."""
@@ -1305,11 +1313,6 @@ class TemplateLaneReconstruction:
         return self.placement_competition.common_h_output
 
     @property
-    def retained_common_output(self) -> CommonHOutput | SourceNativeSizeReview | None:
-        """The existing single common-proposal slot; source sizing stays Review."""
-        return self.common_h_output if self.common_h_output is not None else self.source_native_size_review
-
-    @property
     def source_proposal(self) -> TemplatePlacementProposal:
         return source_lane_proposal(
             self.placement_proposal, self.alternative_placement_proposals,
@@ -1339,13 +1342,20 @@ class TemplateLaneReconstruction:
                 raise ValueError('global common sizing changed physical authority or lost its independent metrology')
         sized = self.source_native_size_review
         if sized is not None:
-            from .source_native_size_review import SourceNativeSizeReview
-            if (not isinstance(sized,SourceNativeSizeReview) or self.common_h_output is not None
+            from .source_native_size_review import SourceNativeSizeReview, source_native_size_prior_value_visits
+            from .template_retained_proposal_capacity import retained_source_proposal_count
+            prior_count=retained_source_proposal_count(
+                (item.placement_id for item in (self.placement_proposal,*self.alternative_placement_proposals)),
+                independent_review_count=(0 if self.independent_phase_review is None
+                                          else len(self.independent_phase_review.reviews)),
+                has_common_output=self.common_h_output is not None)
+            if (not isinstance(sized,SourceNativeSizeReview)
                     or sized.lane_id != self.lane_id or self.photo_frame_cross is None
                     or sized.parent_placement not in self.placement_competition.placements
                     or sized.parent_placement.placement_id != self.placement_proposal.placement_id
                     or sized.work.plan.prior_source_value_visit_bound
-                        != self.prepared.measurement_work.peak_source_value_visit_bound
+                        != source_native_size_prior_value_visits(self)
+                    or sized.work.plan.prior_retained_proposal_count != prior_count
                     or sized.work.peak_temporary_bytes > self.work.peak_temporary_bytes
                     or sized.output_footprints and tuple(output.members[0] for output in sized.output_footprints)
                         != self.placement_proposal.output_footprints

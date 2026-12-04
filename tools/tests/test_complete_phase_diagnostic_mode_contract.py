@@ -360,6 +360,7 @@ class CompletePhaseDiagnosticModeContractTest(unittest.TestCase):
                     layout=outcome.result["measurement"]["layout"],
                     read_proof=_read_common_proof,
                     complete_phase_validation_requested=False,
+                    source_output_count=production_geometry["output_slot_count"],
                 )
 
 

@@ -77,11 +77,11 @@ def _examples(records: Sequence[dict[str, Any]]) -> tuple[RankingExample, ...]:
     result = []
     for record in records:
         for candidate in record["retained_placement_gold_labels"]:
-            # A complete common window is already proved against all native
-            # members. It has no single-placement feature vector to rank.
-            if candidate["role"] == "common_output":
+            # Complete common and independently sized Review outputs have
+            # their own window proofs, without a placement feature vector.
+            if candidate["role"] in {"common_output", "source_size_review"}:
                 if candidate["acceptability_features"] is not None:
-                    raise ValueError("common output cannot borrow native ranking features")
+                    raise ValueError("derived output cannot borrow native ranking features")
                 continue
             conformance = candidate["geometry_conformance"]
             if conformance == "not_available":

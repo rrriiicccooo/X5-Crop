@@ -138,7 +138,7 @@ def _registered_replay_identity_context(lane, read_proof):
 
 
 def validate_complete_phase_output(lane, production, measurement, *, layout, read_proof,
-                                   complete_phase_validation_requested):
+                                   complete_phase_validation_requested, source_output_count):
     if type(complete_phase_validation_requested) is not bool or not complete_phase_validation_requested:
         raise ValueError("development phase validation must be explicitly requested")
     phase = read_proof(lane["phase_competition"], PhaseFitResult)
@@ -262,6 +262,11 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
     recovery=production['global_common_size_recovery']
     retained += 0 if recovery is None else read_proof(recovery,GlobalCommonSizeRecovery).own_retained_byte_bound
+    from x5crop.detection.photo_geometry.template_runtime_model import photo_frame_post_gate_retained_byte_bound
+    from .photo_frame_report_validation import read_photo_frame_output_records
+    batch,attempt=read_photo_frame_output_records(production,
+        source_output_count=source_output_count,read_proof=read_proof)
+    retained += photo_frame_post_gate_retained_byte_bound(batch,attempt)
     with _registered_replay_identity_context(lane, read_proof):
         expected = build_complete_phase_output(prepared, retained_review_bytes=retained)
     native_ids = {str(observation.observation_id) for observation in base.observations}

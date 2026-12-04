@@ -4737,6 +4737,7 @@ def _validate_development(record: dict[str, Any]) -> None:
         from .phase_output_validation import validate_complete_phase_output
         validate_complete_phase_output(lane, production_lane, development["measurement"],
             layout=record["measurement"]["layout"], read_proof=_read_common_proof,
+            source_output_count=production_geometry["output_slot_count"],
             complete_phase_validation_requested=production_geometry["complete_phase_validation_requested"])
         placements = placement.get("placements")
         if not isinstance(placements, list) or len(placements) > 4:
