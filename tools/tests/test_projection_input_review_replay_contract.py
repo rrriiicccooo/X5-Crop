@@ -480,6 +480,7 @@ class ProjectionInputReviewReplayContractTests(TestCase):
         production = {
             "independent_phase_review": None,
             "phase_competition_scopes": typed_read_model(phase.competition_scopes),
+            "current_competition_scope_id": phase.current_competition_scope_id,
             "template_spec": template,
         }
         for missing in (development, production):

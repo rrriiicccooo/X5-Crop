@@ -115,6 +115,7 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
             receipt=receipt,
             competition_scopes=(scope,),
             competition_scope_evaluations=(scope.scope_id,),
+            current_competition_scope_id=scope.scope_id,
             registered_direct_observation_ids=registered,
             status=status,
             best=None,
@@ -634,6 +635,7 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
             receipt=receipt,
             competition_scopes=(scope,),
             competition_scope_evaluations=(scope.scope_id,),
+            current_competition_scope_id=scope.scope_id,
             registered_direct_observation_ids=fit.bound_observation_ids,
             status=PhaseFitStatus.UNRESOLVED,
             best=None,
@@ -691,6 +693,7 @@ class ProjectionInputReviewContractTests(unittest.TestCase):
             receipt=receipt,
             competition_scopes=(scope,),
             competition_scope_evaluations=(scope.scope_id,),
+            current_competition_scope_id=scope.scope_id,
             registered_direct_observation_ids=(
                 *native_fit.bound_observation_ids,
                 *raw_fit.bound_observation_ids,

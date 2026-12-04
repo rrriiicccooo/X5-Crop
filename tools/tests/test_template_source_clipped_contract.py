@@ -408,6 +408,7 @@ class SourceClippedRetentionContractTests(unittest.TestCase):
         self.assertEqual(replace(result, receipt=canonical.receipt,
             competition_scopes=canonical.competition_scopes,
             competition_scope_evaluations=canonical.competition_scope_evaluations,
+            current_competition_scope_id=canonical.current_competition_scope_id,
             _source_clipped_phase_retention=None), canonical)
         self.assertTrue(all(scope.source_domain == domain for scope in result.competition_scopes))
         self.assertTrue(all(scope.source_domain is None for scope in canonical.competition_scopes))
