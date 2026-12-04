@@ -55,6 +55,11 @@ def _storage_snapshot(frame, event, argument, module_name):
             container(value[0], holder+'.required')
             bounds(value[1], holder+'.bounds')
 
+    def quota_endpoints(value, holder):
+        if isinstance(value, tuple) and owner(value, 0, 'quota_groups', holder):
+            for rank, group in enumerate(value):
+                container(group, f'{holder}[{rank}]')
+
     cursor, stack_rank = frame, 0
     while cursor:
         if cursor.f_globals.get('__name__') == module_name:
@@ -78,18 +83,26 @@ def _storage_snapshot(frame, event, argument, module_name):
                     })
                 for key in ('required', 'pool', 'filtered', 'required_set', 'duplicates',
                             'forced', 'optional', 'conflict', 'indices', 'region_counts',
-                            'remove', 'old_component'):
+                            'remove', 'old_component', 'source_pool'):
                     container(values.get(key), label+'.'+key)
                 for key in ('mask', 'new_mask', 'base', 'removed', 'difference', 'child_mask', 'old', '_'):
                     mask(values.get(key), label+'.'+key)
                 ranges(values.get('ranges'), label+'.ranges')
                 ranges(values.get('child_ranges'), label+'.child_ranges')
+                ranges(values.get('pool'), label+'.pool')
+                ranges(values.get('source_pool'), label+'.source_pool')
                 updated(values.get('updated'), label+'.updated')
                 groups = values.get('by_trace')
                 if isinstance(groups, dict) and owner(groups, len(groups), 'trace_keys', label+'.by_trace'):
                     for rank, group in enumerate(groups.values()):
                         container(group, f'{label}.by_trace.values[{rank}]')
                 bounds(values.get('bounds'), label+'.bounds')
+                quota_endpoints(values.get('lowers'), label+'.lowers')
+                quota_endpoints(values.get('uppers'), label+'.uppers')
+                container(values.get('quota_bounds'), label+'.quota_bounds')
+                for key in ('trace_lower', 'trace_upper', 'lo', 'hi'):
+                    if isinstance(values.get(key), (int, float)):
+                        owner(values[key], 1, 'quota_scalar', label+'.'+key)
             elif name == 'descend':
                 mask(values.get('child_mask'), label+'.child_mask')
                 container(values.get('child_required'), label+'.child_required')
@@ -102,7 +115,15 @@ def _storage_snapshot(frame, event, argument, module_name):
                     mask(values.get(key), label+'.'+key)
                 ranges(values.get('ranges'), label+'.ranges')
                 ranges(values.get('result'), label+'.result')
+                ranges(values.get('pool'), label+'.pool')
                 bounds(values.get('bounds'), label+'.bounds')
+            elif name == 'quota_slope_bounds':
+                quota_endpoints(values.get('lowers'), label+'.lowers')
+                quota_endpoints(values.get('uppers'), label+'.uppers')
+                bounds(values.get('bounds'), label+'.bounds')
+                container(values.get('region_counts'), label+'.region_counts')
+            elif name == 'insert_endpoint':
+                container(values.get('values'), label+'.values')
             elif name == 'add_required':
                 for key in ('required', 'changed', 'changed_set', 'additions', 'lower_owners', 'upper_owners', 'cached'):
                     container(values.get(key), label+'.'+key)
@@ -294,7 +315,10 @@ class BroadTerminalHandoffContractTest(unittest.TestCase):
             if (event == 'exception' and frame.f_code.co_name == 'reference_peak'
                     and frame.f_globals.get('__name__') == legacy_module.__name__):
                 caller = frame.f_back
-                failures.append((frame.f_locals['value'], len(caller.f_locals['completed']),
+                owner_frame = caller
+                while owner_frame.f_code.co_name != 'associate_broad_material':
+                    owner_frame = owner_frame.f_back
+                failures.append((frame.f_locals['value'], len(owner_frame.f_locals['completed']),
                                  caller.f_lineno))
             return capture_failure
 
@@ -357,8 +381,11 @@ class BroadTerminalHandoffContractTest(unittest.TestCase):
                     current = terminal['entries'][0]
                     self.assertTrue(current['required_is_released'])
                     self.assertTrue(current['ranges_is_released'])
+                    entry_ranges = current['entry_range_count']
+                    range_slots = (3*entry_ranges if current['entry_required_count']
+                                   else entry_ranges+(2 if entry_ranges else 0))
                     self.assertEqual(current['references'], current['entry_required_count']
-                                     + 3*current['entry_range_count']+2*current['mask_slots']+6)
+                                     + range_slots+2*current['mask_slots']+6)
                     retained_parent_ranges |= bool(current['entry_range_count']) and any(
                         '.child_ranges' in holder and ':descend.' in holder
                         for owner in terminal['owners'] for holder in owner['holders'])

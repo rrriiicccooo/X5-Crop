@@ -724,9 +724,14 @@ def associate_broad_material(
                 quota_needed = True
                 entry_required_count = len(required)
                 entry_range_count = len(ranges or ())
+                # An empty required set occurs only in the root's shared
+                # base-interval map. Its keys borrow one endpoint tuple;
+                # children have independently propagated per-raw intervals.
+                entry_range_references = (3 * entry_range_count if required else
+                                          entry_range_count + (2 if ranges else 0))
                 # Every suspended frame retains its own scratch reservation.
                 scratch_references = 8 * entry_count + 2 * t
-                references = scratch_references + 2 * mask_references + len(required) + 3 * len(ranges or ())
+                references = scratch_references + 2 * mask_references + len(required) + entry_range_references
                 frame_references += references
 
                 def descend(child_mask, child_required, child_bounds, child_ranges, schedule_count):
@@ -737,8 +742,10 @@ def associate_broad_material(
                     # mask/required/range state. Child arguments alias entry
                     # state; stale entry buffers after child tail updates
                     # remain covered by its active scratch reservation.
+                    range_references = (3 * len(ranges) if required else
+                                        len(ranges) + (2 if ranges else 0))
                     references = (len(pool) + schedule_count + 6 + 2 * mask_references
-                                  + len(required) + 3 * len(ranges or ()))
+                                  + len(required) + range_references)
                     frame_references += references - active_references
                     try:
                         visit(child_mask, child_required, child_bounds, depth + 1, child_ranges)
@@ -991,12 +998,12 @@ def associate_broad_material(
                             base = removed = difference = old = child_mask = 0
                             _ = index = rank = dominance_forced = None
                             # Parent descend arguments can retain the original
-                            # immutable required set, three slots per range entry, its
+                            # immutable required set, entry interval storage,
                             # mask and up to six bound/endpoint-owner slots.
                             # Reserve the terminal mask independently as well;
                             # tail updates may have replaced every entry owner.
                             terminal_references = (
-                                entry_required_count + 3 * entry_range_count
+                                entry_required_count + entry_range_references
                                 + 2 * mask_references + 6
                             )
                             frame_references += terminal_references - references
@@ -1087,7 +1094,7 @@ def associate_broad_material(
             # viable raw. Share that tuple in its existing branch-owned range
             # map, so tail exclusions use the same ordered membership as all
             # children instead of repeatedly decoding their numeric mask.
-            reference_peak(3 * len(viable))
+            reference_peak(len(viable) + 2)
             charge('dominance_member_check_count', len(viable))
             visit(initial_mask, frozenset(), base_bounds, 1,
                   dict.fromkeys(viable, base_bounds[:2]))

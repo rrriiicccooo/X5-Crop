@@ -175,6 +175,8 @@ def _live_broad_index_storage(frame, module_name: str, *,
                     slots += count_numeric(values.get(name))
                 slots += count_ranges(values.get("ranges"))
                 slots += count_ranges(values.get("child_ranges"))
+                slots += count_ranges(values.get("pool"))
+                slots += count_ranges(values.get("source_pool"))
                 slots += count_updated(values.get("updated"))
                 groups = values.get("by_trace")
                 if isinstance(groups, dict) and id(groups) not in seen:
@@ -201,6 +203,7 @@ def _live_broad_index_storage(frame, module_name: str, *,
                     slots += count_numeric(values.get(name))
                 slots += count_ranges(values.get("ranges"))
                 slots += count_ranges(values.get("result"))
+                slots += count_ranges(values.get("pool"))
                 slots += count_bounds(values.get("bounds"))
                 slots += count_container(values.get("old"))
             elif cursor.f_code.co_name == "add_required":
