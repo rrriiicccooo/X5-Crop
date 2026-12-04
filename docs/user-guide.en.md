@@ -207,6 +207,8 @@ longitudinal edges. Existing boundary and direction uncertainty remains protecte
 evidence or any failed safety check still requires manual review. Complete boundary pairs within one photo can establish
 their local direction on a bent strip. Source-wide height measurements compare top and bottom at the same position.
 Full original uncertainty and every competing interpretation remain protected; TIFF export requires all source-wide checks.
+When top and bottom directions differ, each edge's complete native measurements can establish that they remain ordered
+across the entire photo. Full uncertainty, competing boundaries, and the fixed crop window must still pass every check.
 Partial longitudinal edges must also stay inside the guaranteed top/bottom aperture over their complete original sampling
 span. Passing a narrower statistical box does not replace the full uncertainty check.
 Near a true TIFF edge, crop protection is checked against the pixels visible in the source. Off-image regions do not

@@ -959,9 +959,16 @@ lane reference 上的全部顶点投影。不能先以较窄统计截距完成 H
 仍须独立通过所有配对、方向、H、输出和安全检查。此步骤不读取新像素、不移动核、不改变阈值。
 
 同一 scope 的直接上下边均有原联合域、三区域及完整贯通连续性时，原局部方向闭合负责这对边的方向。
-局部统计方向不相交时，继续使用既有完整物理方向的相容性检查；真实完整方向冲突仍拒绝。原整源粗测
-方向完整保留，但不再以整源统计方向否决已独立定位照片内的完整局部边对。缺侧、范围不同、支撑不足或
-缺联合域时不适用此项；全图与其它 Cross 路径保持原方向准入。
+局部统计方向不相交时，先使用既有完整物理方向的相容性检查。两侧完整方向仍不相交时，仅完整获权的
+同照片直接原生 `APERTURE_PAIR` 可建立 `IndependentNativeCrossDirectionProof`：各自保留原位置与完整
+统计角度、原始及有效 joint、全部 raw，在照片左右边完整范围的外包跨度内证明两侧始终严格上下有序。
+跨度只按真实 TIFF 源界截取，不能使用较窄采样内部或 trace 范围；没有新像素、拟合或角度自由度。
+证明保存各侧保护 hull、原 scope／序号／source／轴／reference 和完整父几何摘要，不合成共同角度；
+`selected_direction` 与 parallel interval 均为空。CrossFit 重放原父几何，完整 Frame owner 再绑定原 scope。
+原整源粗测方向完整保留，但不以整源统计方向否决已独立定位照片内的完整局部边对。缺侧、条件家族、
+推导边、coarse 升级、范围不同、支撑不足或缺联合域时不适用；全图及 enclosing support 保持共同方向
+要求。证明不授予角色、H、序号或自动资格，仍须原配对、固定 H、完整竞争及固定输出窗口预算通过。
+部分长轴角色仍须取得原 aperture-domain 权限，不能借此跳过其共同方向与完整物理投影检查。
 
 Top/bottom observation 的局部线段先保持独立。方向相同、坐标接近、残差较小或 trace 较多都不足以
 证明多个 fragment 属于同一物理 side track；必须有 source-spanning 连续性，或明确的空间连接和
@@ -1802,7 +1809,9 @@ top/bottom 测量 corridor；片夹短轴中心不参与最终 aperture/support 
 
 ### 8.1 `APERTURE_PAIR`
 
-Photo aperture 的候选必须有正确 top/bottom 角色、外侧背景、有限位置、局部共同方向和固定 H 闭环。
+Photo aperture 的候选必须有正确 top/bottom 角色、外侧背景、有限位置、完整局部方向依据和固定 H 闭环。
+方向依据为原共同方向，或第 6.4 节严格限定的同照片独立原生边证明。后者的 AP 可行状态仍为 `(T,B)`，
+最终 footprint 分别保护两侧各自的原 joint／raw 与方向；不增加共同 slope、旋转或自由四边形。
 允许：
 
 - 直接 top + bottom；
@@ -3191,6 +3200,14 @@ raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储
 当前 domain proof、tracking、membership 和 solver 各计一次；普通早期复用不再累加旧计划。
 有实际 scope、证明访问、追踪、拟合或其它失败的阶段均不进入此补全，不重置上限或丢弃失败证据。
 父校验分别重放旧空阶段和新的完整 Grid 范围，历史峰取最大值，新增活集仍按同时存活量计费。
+逐照片 Cross 在 assessment 前为所有可能 TOP×BOTTOM 尝试预留独立方向证明费用，失败 pair 同样计入，
+不能按成功 candidate 数收费。单 pair 的一次构造／至多两次父重放界为 `1024+128(V+R)+8I` 次 metadata
+访问，V／R 包含原始及有效顶点／raw，I 为全部身份字符数；完整有界构造、成员校验及后续 fit 副本共按
+64 份该界预留。按每侧权重与另一侧数量相乘求和，不构造笛卡尔证明集或 lazy joint。
+`native_direction_proof_visit_bound` 加入原 `planning_visit_bound`，旧登记 checkpoint 为零；它不是 `128N`
+像素池。原 solver 每候选存储界另加 4096 bytes，整批再预留 `16384+4×最长ID字符数` bytes scratch，
+沿用同一 retained／峰值与源内存 cap。未通过内存预检仍保留计划，父校验和报告从完整原绑定重算费用，
+不新增 pool、扩大 pairs／fits 上限或把尚未执行的证明计作成功。
 空间域构造前按全部原生顶点及角色数预规划访问与存储；有序链界的双次扫描为
 `O(native×roles²)`，新增区间只保留 `O(roles)`。成功 body 共用一次，失败访问也保留；
 `domain_proof_visit_bound`／`domain_proof_retained_byte_bound` 随原事实重放，不因无可用 scope 而消失。
@@ -3765,6 +3782,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_outer_frame_authority.py` | 带 Grid 推断时首尾输出 Frame 的直接长轴角色证明 |
 | `photo_geometry/template_alignment_diagnostic.py` | theoretical-vs-observed residual 的只读诊断 |
 | `photo_geometry/interval_math.py`、`template_cross*.py`、`template_cross_support.py` | 共享 interval 运算、source H 校准、局部 top/bottom 方向闭合、typed producer bound 与 enclosing support；`template_cross_longitudinal.py` 独占完整长轴投影 authority，`template_cross_review.py` 仅拥有单侧 Review recipe 与统计 H 分类 |
+| `photo_geometry/template_native_cross_direction_model.py`、`template_native_cross_directions.py` | 同照片各自完整获权原生边的全跨度有序证明与父几何／费用重放；不合成共同方向或授予其它权限 |
 | `photo_geometry/template_enclosing_support_aperture.py` | selected unique enclosing support 内的黄金校准 aperture-center authority、精确 observation-set provenance、物理 containment 交集与 typed conflict；rank 0，不选 geometry |
 | `photo_geometry/template_placement.py`、`template_selection.py` | source-axis frame 的一次 compose、显式 overlap 的 cross-support 去重，以及 proposal 之后的离散 eligibility/winner/runner |
 | `photo_geometry/template_acceptability_features.py` | 已有 placement 的冻结数值特征、单位、missingness 与 provenance；不求解几何、计算预算、评分或批准 |

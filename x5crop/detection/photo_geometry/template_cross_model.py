@@ -28,6 +28,7 @@ from .coarse_native_association_model import CoarseNativeLineConstraint
 from .native_trace_continuity import NativeTraceContinuityConstraint
 from .template_photo_support import PhotoDomainSupport
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope
+from .template_native_cross_direction_model import IndependentNativeCrossDirectionProof
 
 
 def cross_role_authorized_by_measurement(
@@ -1227,6 +1228,7 @@ class CrossFit:
     ) = field(
         default_factory=unavailable_cross_longitudinal_projection_authority
     )
+    independent_native_direction_proof: IndependentNativeCrossDirectionProof | None = None
 
     def __post_init__(self) -> None:
         if not self.template_id:
@@ -1248,6 +1250,29 @@ class CrossFit:
             CrossHeightProjectionBasis,
         ):
             raise TypeError("cross fit requires a typed height projection basis")
+        proof = self.independent_native_direction_proof
+        if proof is not None:
+            if not isinstance(proof, IndependentNativeCrossDirectionProof):
+                raise TypeError("independent Cross directions require their typed proof")
+            if (
+                not self.direct_pair
+                or self.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                or len(self.direct_bindings) != 2
+                or self.inferred_bindings
+                or self.selected_direction is not None
+                or self.parallel_direction_interval_degrees is not None
+                or self.height_projection_basis != CrossHeightProjectionBasis.COMPLETE_PHYSICAL_INTERVAL
+                or scopes != {proof.measurement_scope_id}
+            ):
+                raise ValueError("independent native directions require a complete scoped aperture pair")
+            from .template_native_cross_directions import verify_independent_native_cross_direction_proof
+            top = next((item for item in self.direct_bindings if item.role == BoundaryRole.TOP), None)
+            bottom = next((item for item in self.direct_bindings if item.role == BoundaryRole.BOTTOM), None)
+            if top is None or bottom is None:
+                raise ValueError("independent native directions lost one original aperture role")
+            verify_independent_native_cross_direction_proof(
+                proof, top, bottom, lane_reference_trace_px=self.lane_reference_trace_px,
+            )
         if (
             self.line_projection_basis
             == CrossLineProjectionBasis.RETAINED_REVIEW_STATISTICAL_FIT
@@ -1421,6 +1446,14 @@ class CrossFit:
         if len(set(direct_ids)) != len(direct_ids):
             raise ValueError("cross direct provenance IDs must be unique")
         object.__setattr__(self, "direct_provenance_ids", direct_ids)
+
+    @property
+    def has_complete_direction_authority(self) -> bool:
+        """Complete physical directions, shared or separately proved native edges."""
+        return (
+            self.line_projection_basis == CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
+            and (self.selected_direction is not None or self.independent_native_direction_proof is not None)
+        )
 
     @property
     def measurement_scope_id(self) -> str | None:

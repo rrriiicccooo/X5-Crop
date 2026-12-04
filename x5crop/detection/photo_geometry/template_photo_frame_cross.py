@@ -16,6 +16,10 @@ from .template_family_membership import MembershipProjectionCoverage, Membership
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_photo_frame_registration import PhotoFrameCrossRegistration
 from .template_registration import membership_projection_coverage, project_cross_solver_bindings
+from .template_native_cross_directions import (
+    independent_native_cross_direction_bounds,
+    verify_independent_native_cross_direction_proof,
+)
 
 
 def photo_frame_cross_input(original,registration,coarse_bindings,*,maximum_compatible_pairs,maximum_evaluated_fits):
@@ -45,6 +49,41 @@ def photo_frame_cross_input(original,registration,coarse_bindings,*,maximum_comp
         maximum_evaluated_fits=maximum_evaluated_fits)
 
 
+def photo_frame_native_direction_proof_bounds(registrations, coarse_bindings):
+    """Reserve all potential pair attempts, including failed native proofs.
+
+    Per-side weights sum algebraically: no Cartesian proof construction or
+    lazy joint clipping occurs here. The fixed 64 reservations per potential
+    pair cover the bounded producer, dataclass/group/member validation and
+    subsequent retained fit copies; each reservation already covers two
+    complete parent replays. Report replay repeats this same bound offline.
+    """
+    visits = retained = scratch = 0
+    for registration in registrations:
+        sides = tuple(project_cross_solver_bindings(bindings) + tuple(
+            binding for binding in coarse_bindings if binding.role == role
+        ) for bindings, role in (
+            (registration.registered.top_bindings, BoundaryRole.TOP),
+            (registration.registered.bottom_bindings, BoundaryRole.BOTTOM),
+        ))
+        if not all(sides):
+            continue
+        weights = []
+        for side in sides:
+            total = 0
+            for binding in side:
+                # The one-binding self-pair gives twice its additive weight.
+                bound = independent_native_cross_direction_bounds(binding, binding)
+                total += (bound.value_visit_bound - 1024) // 2
+                retained = max(retained, bound.retained_byte_bound)
+                scratch = max(scratch, bound.peak_temporary_byte_bound)
+            weights.append(total)
+        top_count, bottom_count = map(len, sides)
+        visits += 64 * (1024 * top_count * bottom_count
+                        + bottom_count * weights[0] + top_count * weights[1])
+    return visits, retained, scratch
+
+
 def photo_frame_fit_members(cross,registration,inputs):
     """Cover every independent AP group and original enclosing fit or grant nothing."""
     if (not isinstance(cross,CrossFitCompetition) or not isinstance(registration,PhotoFrameCrossRegistration)
@@ -69,7 +108,7 @@ def photo_frame_fit_members(cross,registration,inputs):
         for group in view:
             fit=group.fit
             if (not group.independently_supported or fit.measurement_scope_id!=registration.scope.scope_id
-                    or fit.boundary_use!=OutputBoundaryUse.APERTURE_PAIR or fit.selected_direction is None
+                    or fit.boundary_use!=OutputBoundaryUse.APERTURE_PAIR or not fit.has_complete_direction_authority
                     or fit.line_projection_basis!=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION
                     or fit.height_projection_basis!=CrossHeightProjectionBasis.COMPLETE_PHYSICAL_INTERVAL
                     or fit.longitudinal_projection_authority.state!=EvidenceState.SUPPORTED
@@ -77,6 +116,13 @@ def photo_frame_fit_members(cross,registration,inputs):
                            or not binding.has_aperture_role_authority or not binding.has_independent_spatial_support
                            for binding in fit.direct_bindings)):
                 return None
+            if fit.independent_native_direction_proof is not None:
+                top = next(binding for binding in fit.direct_bindings if binding.role == BoundaryRole.TOP)
+                bottom = next(binding for binding in fit.direct_bindings if binding.role == BoundaryRole.BOTTOM)
+                verify_independent_native_cross_direction_proof(
+                    fit.independent_native_direction_proof, top, bottom,
+                    scope=registration.scope, lane_reference_trace_px=fit.lane_reference_trace_px,
+                )
             if fit not in members:
                 members.append(fit)
             indices.append(members.index(fit))

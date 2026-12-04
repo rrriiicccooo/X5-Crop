@@ -1321,7 +1321,7 @@ def _select_cross_competition(
             fallback_best=best,
             fallback_runner=runner,
         )
-    if best.selected_direction is None:
+    if not best.has_complete_direction_authority:
         return unresolved(
             receipt,
             "cross direction unavailable",

@@ -44,6 +44,8 @@ from .template_cross_longitudinal import (
 )
 from .template_model import TemplateSpec
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope
+from .template_native_cross_direction_model import IndependentNativeCrossDirectionProof
+from .template_native_cross_directions import build_independent_native_cross_direction_proof
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,7 @@ class _Candidate:
     top_full_override: FiniteInterval | None = None
     bottom_full_override: FiniteInterval | None = None
     source_direction: SharedStripDirection | None = None
+    independent_native_direction_proof: IndependentNativeCrossDirectionProof | None = None
 
 
 def _fits_source_direction(
@@ -202,6 +205,7 @@ def _direct_candidate(
         and binding.effective_source_spanning_continuous
         and binding.effective_physical_line_region is not None
         for binding in (top, bottom))
+    independent_direction_proof = None
     if source_direction is None or independent_photo_pair:
         # The complete local scope owns membership in this photo. Its two
         # native sides close their own measured direction, including the
@@ -212,7 +216,17 @@ def _direct_candidate(
             bottom,
         )
         if contradiction:
-            return None, CrossFailureKind.DIRECTION_INCOMPATIBLE
+            # A scoped aperture has two separately measured native edges.
+            # Keep every native state and prove their full visible Frame
+            # order rather than manufacture a common direction. Enclosing
+            # support and unscoped pairs retain their shared-slope contract.
+            independent_direction_proof = build_independent_native_cross_direction_proof(
+                top, bottom, photo_frame_measurement_scope,
+            )
+            if independent_direction_proof is None:
+                return None, CrossFailureKind.DIRECTION_INCOMPATIBLE
+            direction = None
+            direction_ready = True
     else:
         if any(
             not _fits_source_direction(item, source_direction)
@@ -247,6 +261,7 @@ def _direct_candidate(
             height_inference_basis=None,
             longitudinal_projection_authority=projection_authority,
             source_direction=None,
+            independent_native_direction_proof=independent_direction_proof,
         ),
         None,
     )
@@ -564,9 +579,11 @@ def _fit_from_candidate(
     if not candidate.direct_pair:
         top_canonical = candidate.shift_interval.center
         bottom_canonical = top_canonical + candidate.canonical_height_px
-    selected_direction = candidate.source_direction or _direction_for(
-        direct,
-        parallel_interval=candidate.direction_interval,
+    selected_direction = (
+        None if candidate.independent_native_direction_proof is not None
+        else candidate.source_direction or _direction_for(
+            direct, parallel_interval=candidate.direction_interval,
+        )
     )
     return CrossFit(
         template_id=template.template_id,
@@ -603,6 +620,7 @@ def _fit_from_candidate(
         longitudinal_projection_authority=(
             candidate.longitudinal_projection_authority
         ),
+        independent_native_direction_proof=candidate.independent_native_direction_proof,
     )
 
 
