@@ -371,6 +371,8 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
                     "state": "supported",
                     "trace_coordinates_px": [0, 10, 20],
                     "supporting_outer_material_observation_ids": [],
+                    "width_excluded_material_conflict_ids": [],
+                    "conflict_exclusion_width_px": None,
                 }
             ],
             "unsupported_role_indices": [],
@@ -455,6 +457,8 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
                     "state": "supported",
                     "trace_coordinates_px": [0, 10, 20],
                     "supporting_outer_material_observation_ids": [],
+                    "width_excluded_material_conflict_ids": [],
+                    "conflict_exclusion_width_px": None,
                 }
             ],
             "unsupported_role_indices": [],
@@ -497,6 +501,8 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
                     "state": "unavailable",
                     "trace_coordinates_px": [0, 10],
                     "supporting_outer_material_observation_ids": [],
+                    "width_excluded_material_conflict_ids": [],
+                    "conflict_exclusion_width_px": None,
                 }
             ],
             "unsupported_role_indices": [0],

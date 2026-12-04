@@ -428,10 +428,10 @@ class CompleteSingleFrameWidthContractTest(unittest.TestCase):
         # with the serialized production facts, including two-ID forgeries.
         from x5crop.report.read_models import typed_read_model
         from tools.regression.report_sequence_validation import _validate_source_frame_width_authority
-        from tools.regression.report_validation import _validate_aperture_aspect_ratio_authority
+        from tools.regression.report_validation import _read_common_proof, _validate_aperture_aspect_ratio_authority
         raw_width = typed_read_model(width_authority)
         raw_ratio = typed_read_model(ratio)
-        _validate_source_frame_width_authority(raw_width)
+        _validate_source_frame_width_authority(raw_width, read_proof=_read_common_proof)
         _validate_aperture_aspect_ratio_authority(raw_ratio)
         for changed_basis in (None, 'independent_complete_frames', 'direct_lattice_closure'):
             altered = dict(raw_ratio, width_authority_basis=changed_basis)
@@ -445,7 +445,7 @@ class CompleteSingleFrameWidthContractTest(unittest.TestCase):
         extra_frame['placement_phase_anchor_observation_ids'] += [None, None]
         extra_frame['supporting_role_observation_ids'] += [None, None]
         with self.assertRaises(ValueError):
-            _validate_source_frame_width_authority(extra_frame)
+            _validate_source_frame_width_authority(extra_frame, read_proof=_read_common_proof)
 
         with self.assertRaises(ValueError):
             replace(ratio, width_authority_basis=None)
