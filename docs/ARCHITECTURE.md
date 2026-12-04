@@ -884,6 +884,13 @@ candidate projection 和 direct-role authority 各自通过；不能只因 lane 
 `INDEPENDENT_COMPLETE_FRAMES` authority，或同一解释已完成原始证明的 `CONNECTED_COMPLETE_FRAMES`。
 后者只允许其它完整 Frame 的原生测量 hull，待补 Frame 不得出现在 supporting Frame 账本中；
 使用原 authority 的完整 W，不使用较窄的 fitted／consumed W 或已推导 model role。
+`RECONCILED_DIRECT_CONSTRAINTS` 已保存独立完整 Frame 分量时，也可由该分量的完整原生 hull 建立同一
+测量域。原输入轴不得已受观察收紧，全部 donor 原角色和当前角色均须宽度独立；当前 donor 的
+身份、evidence group 和 native full 坐标逐项重绑，待补 Frame 不得属于 donor，另一侧实际原生边也
+不能依赖 W 排除材料竞争。原 reconciliation 必须仍 supported 并匹配当前解释；不能以分量覆盖冲突。
+该路径只使用完整分量，不使用较窄的 reconciled W，不重选 donor，也不赋予新的 W authority。
+全部原生边方向与原始物理线族仍需足够，保留弱边的全源投影只会收紧共同测量内部；缺方向或
+原生资格时拒绝整批，不填造方向或删除观察。分量投影和独立性在同一不可变快照上复用，原预算保持。
 共享 separator 的相关性保留，不增加独立票、rank、照片序号或原生坐标权限。
 格式 W、Grid、自身单边或另一解释的 W 均不能补足范围。
 两侧完整位置／方向边际和联合域在整个 TIFF 短轴上投影，全部状态的严格内部交集才可接纳采样核。

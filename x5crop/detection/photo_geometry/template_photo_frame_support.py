@@ -20,15 +20,37 @@ from .template_model import OverlapRelation, SequenceBindingUse, SourceFrameWidt
 from .template_photo_support import full_native_sequence_projection
 
 
-def _has_other_complete_native_width(width, frame_ordinal):
+def _native_frame_measurement_width(width, frame_ordinal):
     """A measured hull may bound sampling without granting boundary authority."""
-    return (isinstance(width, SourceFrameWidthAuthority)
-        and width.state == EvidenceState.SUPPORTED
-        and width.basis in {
+    if (not isinstance(width, SourceFrameWidthAuthority)
+            or width.state != EvidenceState.SUPPORTED
+            or frame_ordinal in width.supporting_frame_ordinals):
+        return None
+    if width.basis in {
             SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
             SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES,
-        }
-        and frame_ordinal not in width.supporting_frame_ordinals)
+        }:
+        return width.width_px
+    if width.basis == SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS:
+        component = width.native_complete_width_component
+        if component is not None and component.is_width_independent:
+            return component.projection_px
+    return None
+
+
+def _native_component_matches_inputs(component, edges, facts):
+    """Rebind the compact component to this source's unchanged native ledger."""
+    for pair in component.pairs:
+        for original, full in ((pair.start_fact, pair.start_full_px), (pair.end_fact, pair.end_full_px)):
+            edge = edges.get(original.observation_id)
+            current = facts.get(original.role_index)
+            if (edge is None or current is None
+                    or current.observation_id != original.observation_id
+                    or current.evidence_group_id != original.evidence_group_id
+                    or not current.has_width_independent_coordinate_authority
+                    or edge.effective_full_position_interval_px != full):
+                return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -121,7 +143,9 @@ class PhotoFrameDomain:
                 raise ValueError('complete native photo Frame cannot borrow or duplicate W evidence')
         else:
             width = self.source_width_authority
-            if (not _has_other_complete_native_width(width, self.frame_ordinal)
+            if (_native_frame_measurement_width(width, self.frame_ordinal) is None
+                    or width.basis == SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS
+                    and any(not boundary.fact.has_width_independent_coordinate_authority for boundary in known)
                     or width.placement_integer_slot_offset != self.integer_slot_offset
                     or width.placement_phase_anchor_observation_ids != self.phase_anchor_observation_ids
                     or len(width.supporting_role_observation_ids) != len(roles)
@@ -136,7 +160,7 @@ class PhotoFrameDomain:
         start = None if not start_known else self.start.project_whole_source(self.source_extent, self.width_axis)
         end = None if not end_known else self.end.project_whole_source(self.source_extent, self.width_axis)
         if not (start_known and end_known):
-            width = self.source_width_authority.width_px
+            width = _native_frame_measurement_width(self.source_width_authority, self.frame_ordinal)
             def shifted(interval, sign):
                 return (FiniteInterval(interval.minimum+width.minimum, interval.maximum+width.maximum)
                     if sign > 0 else
@@ -192,6 +216,7 @@ def native_photo_frame_domains(fit, direct, sequence_edges, *, source_extent, wi
     anchors = tuple(binding.observation_id if binding is not None
         and binding.use == SequenceBindingUse.PHASE_ANCHOR else None for binding in fit.role_bindings)
     domains = []
+    component_checked = False
     for ordinal in range(1, fit.template.count+1):
         boundaries = []
         for index in (2*(ordinal-1), 2*(ordinal-1)+1):
@@ -204,10 +229,18 @@ def native_photo_frame_domains(fit, direct, sequence_edges, *, source_extent, wi
                 return ()
             boundaries.append(PhotoFrameNativeInput(index, binding.evidence_group_id, edge, facts.get(index)))
         known_count = sum(boundary is not None and boundary.coordinate_authorized for boundary in boundaries)
-        if not known_count or known_count == 1 and (not _has_other_complete_native_width(
-                source_width_authority, ordinal)
-                or not source_width_authority.matches_placement(fit)):
+        if not known_count or known_count == 1 and (_native_frame_measurement_width(
+                source_width_authority, ordinal) is None
+                or not source_width_authority.matches_placement(fit)
+                or source_width_authority.basis == SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS
+                and any(boundary is not None and boundary.coordinate_authorized
+                        and not boundary.fact.has_width_independent_coordinate_authority for boundary in boundaries)):
             return ()
+        if (known_count == 1 and not component_checked
+                and source_width_authority.basis == SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS):
+            if not _native_component_matches_inputs(source_width_authority.native_complete_width_component, edges, facts):
+                return ()
+            component_checked = True
         domains.append(PhotoFrameDomain(source_extent, width_axis, fit.template.direction, roles, anchors,
             fit.phase_lattice_fit.integer_slot_offset, ordinal, *boundaries,
             source_width_authority if known_count == 1 else None))

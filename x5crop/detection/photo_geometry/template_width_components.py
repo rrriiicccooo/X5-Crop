@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 
 from ...domain import FiniteInterval, ObservationId
 from .joint_axis_geometry import JointAxisGeometry
@@ -78,7 +79,7 @@ class NativeFrameWidthComponent:
             raise ValueError("native width component lost its complete independent pair ledger")
         self.projection_px
 
-    @property
+    @cached_property
     def projection_px(self) -> FiniteInterval:
         physical = self.input_width_state.extent_projection_px()
         intervals = []
@@ -94,7 +95,7 @@ class NativeFrameWidthComponent:
     def observation_ids(self) -> tuple[ObservationId, ...]:
         return tuple(sorted({identity for pair in self.pairs for identity in pair.observation_ids}, key=str))
 
-    @property
+    @cached_property
     def is_width_independent(self) -> bool:
         # A previous observation-conditioned source state is not an
         # independent physical prior, even when its final interval is wide.
