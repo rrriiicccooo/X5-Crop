@@ -115,6 +115,8 @@ qualification gaps. Raw observations with incomplete associations continue to re
 Original complete-photo boundaries independently accepted by every interpretation can establish common dimensions;
 each interpretation retains its own dimension ranges and protection requirements. Reports distinguish a positioning
 stage's common window from the complete historical set. Passing some stages still requires manual review.
+Reports identify the positioning set used by the current decision, distinguishing current gaps from historical results.
+This identity alone does not grant automatic-output eligibility.
 For overlapping photos, top/bottom support is partitioned at the native boundaries and checked against the proven overlap range.
 Manual review continues until the complete set has a compliant window under the same fixed dimensions.
 

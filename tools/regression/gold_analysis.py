@@ -61,7 +61,7 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v40"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v41"
 ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v43"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_and_complete_common_output"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
@@ -154,6 +154,63 @@ def _complete_phase_output_diagnostic(lane):
                 "common_output_count": len(item["common_outputs"]), "common_failure": item["common_failure"]}
                 for item in proof["scope_outputs"]],
         },
+    }
+
+
+def _current_phase_scope_gold_diagnostic(record, lane):
+    """Label the current producer's windows without granting output authority.
+
+    The caller has validated the exact production report.  These windows are
+    post-Gate diagnostics, outside retained proposals and release coverage.
+    Never substitute another (possibly more favorable) historical scope.
+    """
+    phase = lane["phase_competition"]
+    scope_id = phase["current_competition_scope_id"]
+    proof = lane["complete_phase_output"]
+    if scope_id is None or proof is None:
+        return None
+    scopes = [item for item in phase["competition_scopes"] if item["scope_id"] == scope_id]
+    outputs = [item for item in proof["scope_outputs"] if item["scope_id"] == scope_id]
+    if len(scopes) != 1 or len(outputs) > 1 or not outputs and scopes[0]["members"]:
+        raise ValueError("current phase diagnostic requires its exact unique producer scope")
+    scoped = outputs[0] if outputs else {
+        "common_outputs": [], "state": "unavailable",
+        "common_failure": "current producer scope retained no members",
+    }
+    windows = scoped["common_outputs"]
+    generated = bool(windows)
+    diagnostic = placement_proposal_gold_diagnostics(record, {
+        "state": "generated" if generated else "unavailable",
+        "output_footprints": windows,
+    })
+    window_budgets = [{
+        "geometry_id": output["geometry_id"],
+        "member_placement_ids": [item["placement_id"] for item in output["member_budgets"]],
+        "state": _runtime_budget_state(
+            [item["assessment"] for item in output["member_budgets"]],
+            expected_count=len(output["members"]),
+        ),
+    } for output in windows]
+    budget_state = (
+        "not_evaluated" if not windows else
+        "incomplete" if len(windows) != record["count"]
+            or any(item["state"] in {"not_evaluated", "incomplete"} for item in window_budgets) else
+        "failed" if any(item["state"] == "failed" for item in window_budgets) else "passed"
+    )
+    return {
+        "diagnostic_only": True,
+        "scope_id": scope_id,
+        "member_count": len(scopes[0]["members"]),
+        "scope_state": scoped["state"],
+        "common_failure": scoped["common_failure"],
+        "generation_state": "generated" if generated else "unavailable",
+        "window_budgets": window_budgets,
+        "budget_state": budget_state,
+        "geometry_conformance": diagnostic["geometry_conformance"],
+        "geometry_failure": diagnostic["geometry_failure"],
+        "frame_diagnostics": _frame_diagnostics_with_physical_identity(
+            record, diagnostic["frame_diagnostics"],
+        ),
     }
 
 
@@ -1575,6 +1632,8 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
             "failure_kind"
         ),
         "complete_phase_output_diagnostic": _complete_phase_output_diagnostic(development_lanes[0]),
+        "current_phase_scope_gold_diagnostic": _current_phase_scope_gold_diagnostic(
+            record, development_lanes[0]),
         "native_boundary_association_diagnostic": native_boundary_association_diagnostic(
             record["confirmed_geometry"], development_lanes[0]),
         "native_endpoint_connection_diagnostic": native_connections,

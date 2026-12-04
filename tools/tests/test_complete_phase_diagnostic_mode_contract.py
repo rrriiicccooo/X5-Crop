@@ -315,6 +315,16 @@ class CompletePhaseDiagnosticModeContractTest(unittest.TestCase):
                 _without_diagnostic_fields(development.result),
             )
 
+            for current_identity in (None, "phase-competition-scope:foreign"):
+                changed_pointer = deepcopy(development.result)
+                changed_pointer["photo_geometry"]["lanes"][0][
+                    "current_competition_scope_id"
+                ] = current_identity
+                with self.subTest(current_identity=current_identity), self.assertRaisesRegex(
+                    ValueError, "current phase producer identity",
+                ):
+                    validate_current_report_record(changed_pointer)
+
             missing = deepcopy(development.result)
             del missing["photo_geometry"]["complete_phase_validation_requested"]
             with self.assertRaises(ValueError):

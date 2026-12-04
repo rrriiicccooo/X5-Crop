@@ -383,7 +383,9 @@ def fit_template_phase(
                 tuple(item.observation_id for item in contact_edges),
                 tuple(item.observation_id for item in overlap_pairs)),
         )
-        return replace(result, competition_scopes=(scope,), competition_scope_evaluations=(scope.scope_id,),
+        return replace(result, competition_scopes=(scope,),
+            competition_scope_evaluations=(scope.scope_id,),
+            current_competition_scope_id=scope.scope_id,
             receipt=replace(result.receipt, phase_producer_scope_count=1,
                 phase_producer_record_count=len(members),
                 peak_temporary_bytes=result.receipt.peak_temporary_bytes + scope.retained_bytes))

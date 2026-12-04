@@ -1081,6 +1081,7 @@ class PhaseFitResult:
     retained_adjacency_assessments: tuple[PhaseCandidateAdjacencyAssessment, ...] = ()
     competition_scopes: tuple[PhaseCompetitionScope, ...] = ()
     competition_scope_evaluations: tuple[str, ...] = ()
+    current_competition_scope_id: str | None = None
     # Transient handoff, not a third retained/output candidate. The report
     # read model excludes private fields; if consumed, the original fit and
     # failed projection become the ordinary runner and are reported there.
@@ -1115,6 +1116,16 @@ class PhaseFitResult:
                 or sum(len(by_scope[identity].members) for identity in self.competition_scope_evaluations)
                 != self.receipt.phase_producer_record_count):
             raise ValueError("phase competition omitted a producer scope or record evaluation")
+        current_scope_id = self.current_competition_scope_id
+        if current_scope_id is not None and (
+            not isinstance(current_scope_id, str)
+            or not current_scope_id
+            or sum(scope.scope_id == current_scope_id for scope in self.competition_scopes)
+            != 1
+        ):
+            raise ValueError(
+                "current phase competition scope pointer is not uniquely registered"
+            )
 
         if (
             not isinstance(self.retained_adjacency_assessments, tuple)

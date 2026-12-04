@@ -3047,6 +3047,15 @@ anchor ceiling 均保留。过滤 holder、按 rank 排序、连续合并和 bes
 内部构造标记在返回前替换为正式字符串；显式 identity 与 `dataclasses.replace` 仍重算并核对完整内容。
 不增加缓存、字段或资源额度，确定性 ID、成员、原始来源和报告内容保持。
 
+`PhaseFitResult.current_competition_scope_id` 保存该结果实际 producer 生成的精确 scope ID，
+历史聚合保留当前结果自己的指向，不从 tuple 末尾或通过的 scope 猜测；可为 `null`，有值时必须
+唯一登记。普通 lane 与开发 phase 保存相同指针，回读核对完整原账本和两处身份。
+这只是来源元数据，不证明当前输入涵盖历史全部解释，也不授予物理反驳、成员资格或 Gate 权限。
+开发黄金 record v41 的 `current_phase_scope_gold_diagnostic` 只比较该精确 scope 已生成的实际共同
+窗口，并从每个窗口自身的全部 member budgets 汇总预算；预算失败几何仍独立比较，无窗口保持
+未评估。缺指针、未请求历史验证时为 `null`，空 producer 保存不可用结果，不借其它历史 scope。
+该诊断不进入 retained proposal、排序、candidate、自动批准或 release coverage，summary v43 保持。
+
 显式 Debug Analysis 与 verifier 请求完整历史资格诊断；存在未解决的 plural phase 竞争时，
 `template_phase_output.py` 对所有已登记作用域中的成员建立
 `complete_recorded_phase_validation`。已失败 projection 与残差不相容成员保留缺口；早期未投影成员从自己的
@@ -3129,7 +3138,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 165。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 172。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner

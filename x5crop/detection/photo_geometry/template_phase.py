@@ -137,8 +137,13 @@ def _aggregate_phase_work(
         producer_peak = max((scope.receipt.peak_temporary_bytes for scope in scopes), default=0)
         receipt = replace(receipt, peak_temporary_bytes=max(receipt.peak_temporary_bytes,
             retained + producer_peak))
-    return replace(result, receipt=receipt, competition_scopes=scopes,
-                   competition_scope_evaluations=evaluations)
+    return replace(
+        result,
+        receipt=receipt,
+        competition_scopes=scopes,
+        competition_scope_evaluations=evaluations,
+        current_competition_scope_id=result.current_competition_scope_id,
+    )
 
 
 def _carry_terminal_phase_diagnostic(

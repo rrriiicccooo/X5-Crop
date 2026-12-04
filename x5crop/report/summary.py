@@ -116,6 +116,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     lane.prepared.phase_competition.retained_adjacency_assessments
                 ),
                 "phase_competition_scopes": lane.prepared.phase_competition.competition_scopes,
+                "current_competition_scope_id": lane.prepared.phase_competition.current_competition_scope_id,
                 "complete_phase_output": lane.complete_phase_output,
                 "contact_edge_observations": (
                     lane.prepared.phase_input.contact_edge_observations

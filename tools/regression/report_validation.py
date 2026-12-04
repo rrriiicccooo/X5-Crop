@@ -3124,6 +3124,8 @@ def _validate_independent_phase_context(
         raise ValueError("projection-input source scopes are missing from production report")
     if raw_scopes != typed_read_model(phase.competition_scopes):
         raise ValueError("projection-input source scopes changed between reports")
+    if production_lane.get("current_competition_scope_id") != phase.current_competition_scope_id:
+        raise ValueError("current phase producer identity changed between reports")
     portfolio = None if value is None else _read_common_proof(value, IndependentPhaseReviewPortfolio)
     expected_template = typed_read_model(phase.template)
     if (
@@ -3322,6 +3324,13 @@ def _validate_geometry(
         if not isinstance(raw_scopes, list):
             raise ValueError("source lane lost its complete phase member ledger")
         scopes = tuple(_read_common_proof(item, PhaseCompetitionScope) for item in raw_scopes)
+        if "current_competition_scope_id" not in lane:
+            raise ValueError("source lane lost its current phase producer identity")
+        current_scope_id=lane["current_competition_scope_id"]
+        if current_scope_id is not None and (
+                not isinstance(current_scope_id,str) or not current_scope_id
+                or sum(scope.scope_id==current_scope_id for scope in scopes)!=1):
+            raise ValueError("current phase producer identity is not uniquely registered")
         if "complete_phase_output" not in lane:
             raise ValueError("source lane lost complete phase output validation")
         if not complete_requested and lane["complete_phase_output"] is not None:
@@ -4192,6 +4201,7 @@ def _validate_phase_competition(value: object) -> None:
         "retained_adjacency_assessments",
         "competition_scopes",
         "competition_scope_evaluations",
+        "current_competition_scope_id",
     }:
         raise ValueError("development phase competition schema is invalid")
     best = value["best"]
