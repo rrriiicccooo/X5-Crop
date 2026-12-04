@@ -101,7 +101,7 @@ class CommonOutputReportContractTest(unittest.TestCase):
             assessment = typed_read_model(template_direct_use_budget_assessment(placement, native_output(placement)))
             assessment["geometry_id"] = common["geometry_id"]
             common["member_budgets"][index]["assessment"] = assessment
-        with self.assertRaisesRegex(ValueError, "member budget|common requested footprint"):
+        with self.assertRaisesRegex(ValueError, "member budget|common requested footprint|derived field"):
             self.validate(bad)
 
     def test_every_budget_field_is_verified(self):

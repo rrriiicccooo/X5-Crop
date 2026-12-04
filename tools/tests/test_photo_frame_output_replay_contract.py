@@ -54,8 +54,7 @@ def _changed(value, **updates):
     """
     result = object.__new__(type(value))
     for field in fields(value):
-        if field.init:
-            object.__setattr__(result, field.name, updates.get(field.name, getattr(value, field.name)))
+        object.__setattr__(result, field.name, updates.get(field.name, getattr(value, field.name)))
     return result
 
 

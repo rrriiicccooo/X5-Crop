@@ -45,7 +45,7 @@ class CommonEnclosingOutputContractTest(unittest.TestCase):
             budget = typed_read_model(template_direct_use_budget_assessment(p, native))
             budget['geometry_id'] = output.geometry_id
             bad['output_footprints'][0]['member_budgets'][index]['assessment'] = budget
-        with self.assertRaisesRegex(ValueError, 'member budget'):
+        with self.assertRaisesRegex(ValueError, 'member budget|derived field'):
             validate_common_h_output(bad, expected_source_extent=output.source_extent)
 
     def test_position_uncertainty_is_not_counted_again_as_alignment_padding(self):
