@@ -26,7 +26,8 @@ from .template_direct_role_aperture_domain import assess_direct_role_aperture_do
 from .template_direct_role_authority import DirectRoleInputPreparation, intrinsic_direct_role_authority_bases
 from .template_feasible_geometry import project_format_placement
 from .template_frame_width import (
-    SourceFrameWidthAuthority, SourceFrameWidthAuthorityFailureKind, calibrate_source_frame_width,
+    SourceFrameWidthAuthority, SourceFrameWidthAuthorityFailureKind,
+    calibrate_source_frame_width,
 )
 from .template_common_source_size import (
     CommonSourceSizeProof, common_source_size_work_bound, prove_common_source_size, unavailable_common_source_size,
@@ -339,6 +340,8 @@ def _member_work_units(work, role_count):
 
 
 def _member_retained_bytes(proof, role_count):
+    width = proof.source_frame_width_authority
+    width_bytes = (0 if width is None else width.evidence_retained_byte_bound)
     return (4096 + len(proof.output_footprints) * 8192
         + (0 if proof.phase_assessment is None else len(proof.phase_assessment.best.role_bindings) * 1024)
         + (0 if proof.adjacency_propagation is None else 8192
@@ -347,10 +350,33 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.native_grid_association is None else 4096 + role_count * 2048)
         + (0 if proof.cross_context is None else proof.cross_context.competition.receipt.evaluated_fit_count * 1024)
         + proof.work.cross_photo_support_retained_bytes
-        + (0 if proof.source_frame_width_authority is None
-           or proof.source_frame_width_authority.connected_native_evidence is None
-           else proof.source_frame_width_authority.connected_native_evidence.retained_byte_bound)
+        + width_bytes
         + (0 if proof.physical_refutation is None else 256 + role_count * 32))
+
+
+def _source_width_evidence_costs(width):
+    """Return the aggregate source-W retained bytes and value visits.
+
+    The receipt field keeps its historical ``source_width_chain_*`` name, but
+    the authority accounts for all native-W components and measured-gap
+    dependencies.
+    """
+
+    if width is None:
+        return 0, 0
+    return (
+        width.evidence_retained_byte_bound,
+        width.evidence_value_visit_bound,
+    )
+
+
+def _source_width_work_bound_exceeded(width):
+    if width is None:
+        return False
+    return width.failure_kind in {
+        SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_WORK_BOUND_EXCEEDED,
+        SourceFrameWidthAuthorityFailureKind.NATIVE_COMPONENT_WORK_BOUND_EXCEEDED,
+    }
 
 
 def _pre_cross_work_reserve(fit, phase_input):
@@ -598,8 +624,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         refutation_checks = (0 if adjacency is None and native_grid is None else
             1 + (0 if adjacency is None else len(adjacency.registered_role_associations))
             + (0 if native_grid is None else len(native_grid.facts)))
-        chain_bytes = (0 if width is None or width.connected_native_evidence is None
-                       else width.connected_native_evidence.retained_byte_bound)
+        chain_bytes, _chain_visits = _source_width_evidence_costs(width)
         measured_work = replace(work, physical_refutation_check_count=refutation_checks,
             raw_group_resolution_work_bound=group_work(),
             peak_temporary_bytes=max(work.peak_temporary_bytes,
@@ -759,11 +784,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     source, width = calibrate_source_frame_width(source, phase, phase_input.observations, phase_input.separator_bands,
         maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
         maximum_work_units=max(0, available_work_units - current_work_units()))
-    chain = width.connected_native_evidence
-    chain_bytes = 0 if chain is None else chain.retained_byte_bound
-    if chain is not None:
-        work = replace(work, registered_fact_check_bound=work.registered_fact_check_bound + chain.value_visit_bound)
-    if width.failure_kind == SourceFrameWidthAuthorityFailureKind.CONNECTED_NATIVE_CHAIN_WORK_BOUND_EXCEEDED:
+    chain_bytes, chain_visits = _source_width_evidence_costs(width)
+    if chain_visits:
+        work = replace(work, registered_fact_check_bound=work.registered_fact_check_bound + chain_visits)
+    if _source_width_work_bound_exceeded(width):
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = width.reason
         return result()
@@ -798,7 +822,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if width.state == EvidenceState.SUPPORTED and width.matches_placement(fit) else None))
     work = replace(work, phase_authority_check_bound=4 + int(propagation is not None), width_evaluation_count=1)
     work = replace(work, registered_fact_check_bound=(4 + int(propagation is not None)) * registered_fact_bound
-                   + (0 if chain is None else chain.value_visit_bound) + provenance_check_bound)
+                   + chain_visits + provenance_check_bound)
     work = replace(work, adjacency_relation_check_count=adjacency.adjacency_check_count + relation_checks,
                    adjacency_trace_check_count=adjacency.coverage_trace_check_count)
     failure = conditional_phase_geometry_failure(assessed)

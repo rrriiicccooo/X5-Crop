@@ -95,8 +95,8 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
                 or production_lane["native_continuity"] is not None or stage is not None) else None):
         raise ValueError("ordinary native association changed its original base registration")
     work = lane["measurement_work"]
-    source_width_chain_bytes = work.get("source_width_chain_retained_bytes", 0)
-    source_width_chain_visits = work.get("source_width_chain_value_visit_bound", 0)
+    source_width_chain_bytes = work["source_width_chain_retained_bytes"]
+    source_width_chain_visits = work["source_width_chain_value_visit_bound"]
     base_visits = sum(item.coverage.value_visit_bound for item in measurements)
     base_visits += source_width_chain_visits
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork

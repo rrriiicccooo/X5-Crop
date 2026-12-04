@@ -767,11 +767,12 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             SourceFrameWidthAuthority,
         ):
             raise TypeError("prepared template lane requires source W authority")
-        chain = self.source_frame_width_authority.connected_native_evidence
+        width_retained = self.source_frame_width_authority.evidence_retained_byte_bound
+        width_visits = self.source_frame_width_authority.evidence_value_visit_bound
         if (self.measurement_work.source_width_chain_retained_bytes != (
-                0 if chain is None else chain.retained_byte_bound)
+                width_retained)
                 or self.measurement_work.source_width_chain_value_visit_bound != (
-                    0 if chain is None else chain.value_visit_bound)):
+                    width_visits)):
             raise ValueError("prepared source W lost its complete native chain work")
         width_ids = self.source_scan_geometry.width_state.observation_ids
         if (

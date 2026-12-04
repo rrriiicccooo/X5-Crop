@@ -27,6 +27,9 @@ _SOURCE_FRAME_WIDTH_AUTHORITY_FIELDS = {
     "reason",
     "native_chain_adjacency_ordinals",
     "connected_native_evidence",
+    "native_complete_width_component",
+    "lattice_role_facts",
+    "lattice_gap_dependencies",
 }
 
 _SOURCE_FRAME_WIDTH_FAILURE_KINDS = {
@@ -36,6 +39,7 @@ _SOURCE_FRAME_WIDTH_FAILURE_KINDS = {
     "physical_width_conflict",
     "connected_native_chain_unavailable",
     "connected_native_chain_work_bound_exceeded",
+    "native_component_work_bound_exceeded",
 }
 
 
@@ -565,8 +569,12 @@ def _validate_source_frame_width_authority(value: object, *, read_proof=None) ->
         if basis == "connected_complete_frames":
             if not chain or not isinstance(value["connected_native_evidence"], dict) or read_proof is None:
                 raise ValueError("connected source Frame-width authority requires complete typed replay")
+        if read_proof is not None:
             from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
             read_proof(value, SourceFrameWidthAuthority)
+        elif (value["native_complete_width_component"] is not None
+              or value["lattice_role_facts"] or value["lattice_gap_dependencies"]):
+            raise ValueError("source W component snapshots require complete typed replay")
         return
     if (
         value["placement_scope"] is not None
@@ -582,6 +590,9 @@ def _validate_source_frame_width_authority(value: object, *, read_proof=None) ->
         or value["failure_kind"] not in _SOURCE_FRAME_WIDTH_FAILURE_KINDS
         or not isinstance(value["reason"], str)
         or not value["reason"]
+        or value["native_complete_width_component"] is not None
+        or value["lattice_role_facts"]
+        or value["lattice_gap_dependencies"]
     ):
         raise ValueError("failed source Frame-width authority is invalid")
     if value["connected_native_evidence"] is not None:
@@ -722,6 +733,8 @@ def _validate_direct_role_binding_authority(value: object) -> None:
             "state",
             "trace_coordinates_px",
             "supporting_outer_material_observation_ids",
+            "width_excluded_material_conflict_ids",
+            "conflict_exclusion_width_px",
         }:
             raise ValueError("direct-role authority fact is invalid")
         index = fact["role_index"]
@@ -731,6 +744,8 @@ def _validate_direct_role_binding_authority(value: object) -> None:
         outer_material = fact[
             "supporting_outer_material_observation_ids"
         ]
+        width_excluded = fact["width_excluded_material_conflict_ids"]
+        exclusion_width = fact["conflict_exclusion_width_px"]
         supported = fact["state"] == "supported"
         conflict = fact["state"] == "contradicted"
         if (
@@ -777,6 +792,11 @@ def _validate_direct_role_binding_authority(value: object) -> None:
             )
             or conflict != bool(conflicts)
             or supported != (bool(bases) and not conflicts)
+            or not _valid_ids(width_excluded)
+            or width_excluded != sorted(set(width_excluded))
+            or bool(width_excluded) != (exclusion_width is not None)
+            or exclusion_width is not None and (
+                not _valid_interval(exclusion_width) or exclusion_width["minimum"] <= 0)
             or (fact["state"] == "unavailable")
             != (not bases and not conflicts)
         ):

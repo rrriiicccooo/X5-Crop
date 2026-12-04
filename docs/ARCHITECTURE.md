@@ -1269,6 +1269,17 @@ source pitch、base relation、direct separator refit、双候选 local completi
   当同一 retained placement hypothesis 同时拥有这两组合法 W 约束时，canonical owner 必须取二者交集并发布
   `reconciled_direct_constraints`；observation identity 与 constraint ID 都完整保留，但不把同一 direct system
   再登记为新的 Frame-width rank。交集为空产生 `physical_width_conflict`，不得选择有利的一组。
+  `template_width_components.py` 保存交集前的完整原生 Frame W 分量：原 source 轴状态、全部已准入完整
+  pair 的角色事实及原生 full 坐标逐项保留，按原物理区间裁剪各 pair 后取完整 hull。该分量只说明测量
+  来源，不是第二个 W authority，不替换 canonical 交集，也不能绕过任一冲突或 placement scope。
+  已由观察收紧的输入轴状态，或曾借 W 排除同角色材料竞争的 donor，都不能标为宽度独立；
+  `DirectRoleAuthorityFact` 明确保存这类排除的 conflict ID 和所用 W 区间，原角色权限不因记录而扩大。
+  Direct-lattice W 同时保存每条 retained coordinate row 扣除过的 measured-gap 前缀及其 band、END、
+  START 原身份和完整 gap。原 observation ID 名单未列出某条边，不代表 W 与它独立；弱线让位必须一并
+  检查这些间接父项，且不能使用借 W 筛选过角色准入的 lattice 自证该角色。关系父项改变时 authority
+  不再匹配原 placement。新增快照的常驻量和访问上限由 `evidence_retained_byte_bound`／
+  `evidence_value_visit_bound` 统一计入生产与历史成员的原预算；receipt 历史字段 `source_width_chain_*`
+  表示全部 source-W 证据费用。额度不足产生 `native_component_work_bound_exceeded`，不扩大上限。
   同一相关 W 可以推导多张单边 Frame 的 opposite；双侧都不可见的其它 Frame 仍由同一 Grid 的
   W/pitch、absolute anchor 与局部关系放置，不得阻止单边推导，也不登记成 W observation。这些推导不增加
   独立证据。若 direct-lattice W 的建立伴随某条 registered local boundary 被投影退出，该线是直接反证，

@@ -4012,11 +4012,10 @@ def _validate_source_width_chain_work(source_width, work) -> None:
     body = source_width["connected_native_evidence"]
     if body is None and source_width["failure_kind"] == "connected_native_chain_unavailable":
         raise ValueError("failed source W native-chain attempt lost its original inputs and cost")
-    proof = (None if body is None else
-             _read_common_proof(source_width, SourceFrameWidthAuthority).connected_native_evidence)
+    authority = _read_common_proof(source_width, SourceFrameWidthAuthority)
     expected = {
-        "source_width_chain_retained_bytes": 0 if proof is None else proof.retained_byte_bound,
-        "source_width_chain_value_visit_bound": 0 if proof is None else proof.value_visit_bound,
+        "source_width_chain_retained_bytes": authority.evidence_retained_byte_bound,
+        "source_width_chain_value_visit_bound": authority.evidence_value_visit_bound,
     }
     if (not isinstance(work, dict)
             or any(type(work.get(key)) is not int or work[key] != value for key, value in expected.items())):
@@ -4036,7 +4035,9 @@ def _validate_connected_source_width_provenance(lane, production_lane, query_rec
     if raw != production_lane["source_frame_width_authority"]:
         raise ValueError("development changed its original source W authority")
     _validate_source_width_chain_work(raw, lane["measurement_work"])
-    if raw["connected_native_evidence"] is None:
+    if (raw["connected_native_evidence"] is None
+            and raw["native_complete_width_component"] is None
+            and not raw["lattice_gap_dependencies"]):
         return
     authority = _read_common_proof(raw, SourceFrameWidthAuthority)
     proof = authority.connected_native_evidence
@@ -4047,6 +4048,21 @@ def _validate_connected_source_width_provenance(lane, production_lane, query_rec
                   for item in observations["outer_material_boundaries"])
     edge_by_id = {item.observation_id: item for item in edges}
     band_by_id = {item.observation_id: item for item in bands}
+    component = authority.native_complete_width_component
+    if component is not None:
+        for pair in component.pairs:
+            for fact, full in ((pair.start_fact, pair.start_full_px), (pair.end_fact, pair.end_full_px)):
+                edge = edge_by_id.get(fact.observation_id)
+                if (edge is None or edge.effective_full_position_interval_px != full
+                        or edge.trace_coordinates_px != fact.trace_coordinates_px):
+                    raise ValueError("native source W component changed its original boundary inputs")
+    for dependency in authority.lattice_gap_dependencies:
+        band = band_by_id.get(dependency.separator_band_observation_id)
+        if (band is None or {band.left_edge_observation_id, band.right_edge_observation_id}
+                != {dependency.end_edge_observation_id, dependency.next_start_edge_observation_id}):
+            raise ValueError("source W lattice prefix changed its original measured gap parents")
+    if proof is None:
+        return
     if (len(edge_by_id) != len(edges) or len(band_by_id) != len(bands)
             or any(edge_by_id.get(item.observation_id) != item for item in proof.native_edges)
             or any(band_by_id.get(item.observation_id) != item for item in proof.separator_bands)):

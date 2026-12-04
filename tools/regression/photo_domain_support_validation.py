@@ -347,8 +347,8 @@ def _replay_development_lane(
         if 'photo_frame_registration_stage' in lane:
             from .photo_frame_report_validation import read_photo_frame_registration_stage
             stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)
-            source_width_chain_bytes = lane['measurement_work'].get(
-                'source_width_chain_retained_bytes', 0)
+            source_width_chain_bytes = lane['measurement_work'][
+                'source_width_chain_retained_bytes']
             measurement_work = _read(read_proof, lane['measurement_work'],
                 TemplateMeasurementWorkReceipt, f'{lane["lane_id"]}.measurement_work')
             maximum_temporary_bytes = photo_frame_following_support_memory_bound(

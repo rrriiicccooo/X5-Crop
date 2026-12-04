@@ -1252,10 +1252,10 @@ def prepare_template_lane(
                 - work.pixel_query_count - work.peak_source_value_visit_bound),
         )
     )
-    width_chain = source_frame_width_authority.connected_native_evidence
-    width_chain_bytes = 0 if width_chain is None else width_chain.retained_byte_bound
+    width_chain_bytes = source_frame_width_authority.evidence_retained_byte_bound
+    width_chain_visits = source_frame_width_authority.evidence_value_visit_bound
     work = replace(work, source_width_chain_retained_bytes=width_chain_bytes,
-        source_width_chain_value_visit_bound=0 if width_chain is None else width_chain.value_visit_bound,
+        source_width_chain_value_visit_bound=width_chain_visits,
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             width_chain_bytes,work.sequence_polarity_work))

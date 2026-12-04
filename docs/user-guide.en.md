@@ -89,6 +89,9 @@ Production reports retain the original competing-member ledger, all existing pro
 and the final safety decision. When positioning still has unresolved plural competition, Debug Analysis development
 reports additionally check each historical member's own width, height, top/bottom association, and protection budget.
 These reports distinguish qualified, physically refuted, and unresolved members.
+Reports distinguish width measured from native photo pairs from joint derivations, retaining the
+separator inputs and alternatives excluded during qualification. Width indirectly derived from a
+boundary cannot establish that boundary's reliability; missing independent evidence still requires review.
 Refuted records and their evidence remain visible; common windows cover the complete remaining set. Missing evidence,
 failed fitting, or failed budgets do not exclude an interpretation. This validation does not automatically select another proposal.
 Members with missing qualification evidence remain in the set;

@@ -40,8 +40,8 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
                 read_proof(work['sequence_connection_work'], SequenceConnectionWork))
     association = (None if work['coarse_native_association_work'] is None else
                    read_proof(work['coarse_native_association_work'], CoarseNativeAssociationWork))
-    source_width_chain_bytes = work.get('source_width_chain_retained_bytes', 0)
-    source_width_chain_visits = work.get('source_width_chain_value_visit_bound', 0)
+    source_width_chain_bytes = work['source_width_chain_retained_bytes']
+    source_width_chain_visits = work['source_width_chain_value_visit_bound']
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
     polarity = (None if work['sequence_polarity_work'] is None else
                 read_proof(work['sequence_polarity_work'],SequencePolarityWork))

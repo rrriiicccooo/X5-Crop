@@ -64,6 +64,8 @@ class DirectRoleAuthorityFact:
         ObservationId,
         ...,
     ] = ()
+    width_excluded_material_conflict_ids: tuple[ObservationId, ...] = ()
+    conflict_exclusion_width_px: FiniteInterval | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -142,6 +144,15 @@ class DirectRoleAuthorityFact:
                 in self.bases
                 and not self.trace_coordinates_px
             )
+            or tuple(sorted(set(self.width_excluded_material_conflict_ids)))
+            != self.width_excluded_material_conflict_ids
+            or any(not isinstance(identity, ObservationId)
+                   for identity in self.width_excluded_material_conflict_ids)
+            or bool(self.width_excluded_material_conflict_ids)
+            != (self.conflict_exclusion_width_px is not None)
+            or self.conflict_exclusion_width_px is not None
+            and (not isinstance(self.conflict_exclusion_width_px, FiniteInterval)
+                 or self.conflict_exclusion_width_px.minimum <= 0)
         ):
             raise ValueError(
                 "direct-role authority fact is invalid: "
@@ -163,6 +174,13 @@ class DirectRoleAuthorityFact:
             (_UNCONDITIONAL_DIRECT_ROLE_BASES - {DirectRoleAuthorityBasis.SHARED_CONTACT_EDGE})
             .intersection(self.bases)
         )
+
+    @property
+    def has_width_independent_coordinate_authority(self) -> bool:
+        """Distinguish an intrinsic coordinate from W-filtered alternatives."""
+
+        return (self.has_topology_independent_coordinate_authority
+                and not self.width_excluded_material_conflict_ids)
 
 
 @dataclass(frozen=True)
@@ -889,6 +907,7 @@ def _assess_direct_role_binding_authority(
             reversed_pair_conflicts_by_role[start_index] = conflicts
 
     blocking_conflicts: dict[int, tuple[ObservationId, ...]] = {}
+    width_excluded_conflicts: dict[int, tuple[ObservationId, ...]] = {}
     for role_index, observation in selected.items():
         selected_role = fit.template.roles[role_index].role
         alternative_conflicts = (
@@ -917,6 +936,13 @@ def _assess_direct_role_binding_authority(
                 ))
             )
         )
+        width_excluded_conflicts[role_index] = tuple(sorted({
+            conflict_id
+            for conflict_id, _alternative_id in ledger.conflicts_by_edge_role.get(
+                (observation.observation_id, selected_role), (),
+            )
+            if conflict_id not in alternative_conflicts
+        })) if (observation.observation_id, selected_role) not in ledger.supported_material_roles else ()
 
     def authority_evidence_group_id(role_index: int) -> ObservationId:
         outer_ids = ledger.outer_material_roles.get(
@@ -976,6 +1002,9 @@ def _assess_direct_role_binding_authority(
                 in bases[role_index]
                 else ()
             ),
+            width_excluded_material_conflict_ids=width_excluded_conflicts[role_index],
+            conflict_exclusion_width_px=(authorized_source_frame_width_px
+                if width_excluded_conflicts[role_index] else None),
         )
         for role_index in sorted(selected)
     )

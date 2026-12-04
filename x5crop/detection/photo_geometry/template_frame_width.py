@@ -49,6 +49,14 @@ from .template_phase_model import (
     SourceFrameWidthTopologyFact,
     SourceFrameWidthTopologyFailureKind,
 )
+from .template_width_components import (
+    NativeFrameWidthComponent,
+    NativeFrameWidthPair,
+    SourceWidthGapDependency,
+    role_fact_retained_byte_bound,
+    native_component_evidence_bounds,
+    gap_dependency_evidence_bounds,
+)
 
 
 def _topology_frame_ordinals(fit: SequenceFit) -> frozenset[int]:
@@ -72,6 +80,7 @@ class SourceFrameWidthAuthorityFailureKind(str, Enum):
     PHYSICAL_WIDTH_CONFLICT = "physical_width_conflict"
     CONNECTED_NATIVE_CHAIN_UNAVAILABLE = "connected_native_chain_unavailable"
     CONNECTED_NATIVE_CHAIN_WORK_BOUND_EXCEEDED = "connected_native_chain_work_bound_exceeded"
+    NATIVE_COMPONENT_WORK_BOUND_EXCEEDED = "native_component_work_bound_exceeded"
 
 
 class SourceFrameWidthAuthorityPlacementScope(str, Enum):
@@ -197,7 +206,8 @@ def connected_frame_width_evidence_bounds(input_width_state, role_facts, native_
                 + 128 * len(input_width_state.observation_ids)
                 + 128 * sum(len(fact.trace_coordinates_px)
                             + len(fact.blocking_material_conflict_ids)
-                            + len(fact.supporting_outer_material_observation_ids) for fact in role_facts))
+                            + len(fact.supporting_outer_material_observation_ids)
+                            + len(fact.width_excluded_material_conflict_ids) for fact in role_facts))
     return work, retained
 
 
@@ -368,6 +378,9 @@ class SourceFrameWidthAuthority:
     reason: str | None
     native_chain_adjacency_ordinals: tuple[int, ...] = ()
     connected_native_evidence: ConnectedFrameWidthEvidence | None = None
+    native_complete_width_component: NativeFrameWidthComponent | None = None
+    lattice_role_facts: tuple[DirectRoleAuthorityFact, ...] = ()
+    lattice_gap_dependencies: tuple[SourceWidthGapDependency, ...] = ()
 
     def __post_init__(self) -> None:
         supported = self.state == EvidenceState.SUPPORTED
@@ -377,6 +390,34 @@ class SourceFrameWidthAuthority:
         }
         connected = self.basis == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
         proof = self.connected_native_evidence
+        component = self.native_complete_width_component
+        if component is not None:
+            if (not isinstance(component, NativeFrameWidthComponent)
+                    or not supported
+                    or self.basis not in {SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+                        SourceFrameWidthAuthorityBasis.COMPLETE_SINGLE_FRAME,
+                        SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS}
+                    or self.supporting_frame_ordinals != tuple(pair.frame_ordinal for pair in component.pairs)
+                    or not set(component.observation_ids).issubset(self.observation_ids)
+                    or self.width_px is None
+                    or self.width_px.minimum < component.projection_px.minimum - 1.0e-9
+                    or self.width_px.maximum > component.projection_px.maximum + 1.0e-9):
+                raise ValueError("source W lost its original complete native component")
+        roles = tuple(fact.role_index for fact in self.lattice_role_facts)
+        if (tuple(sorted(set(roles))) != roles
+                or any(not isinstance(fact, DirectRoleAuthorityFact)
+                       or fact.state != EvidenceState.SUPPORTED
+                       or fact.observation_id not in self.observation_ids for fact in self.lattice_role_facts)
+                or self.lattice_role_facts and (not supported or self.basis not in {
+                    SourceFrameWidthAuthorityBasis.DIRECT_LATTICE_CLOSURE,
+                    SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS})
+                or tuple(dependency.relation_ordinal for dependency in self.lattice_gap_dependencies)
+                != tuple(sorted({dependency.relation_ordinal for dependency in self.lattice_gap_dependencies}))
+                or any(not isinstance(dependency, SourceWidthGapDependency)
+                       or dependency.dependent_role_indices != tuple(index for index in roles
+                           if index // 2 >= dependency.relation_ordinal)
+                       for dependency in self.lattice_gap_dependencies)):
+            raise ValueError("source W lost its retained lattice dependency frontier")
         if (tuple(sorted(set(self.native_chain_adjacency_ordinals))) != self.native_chain_adjacency_ordinals
                 or any(type(ordinal) is not int or ordinal <= 0 for ordinal in self.native_chain_adjacency_ordinals)):
             raise ValueError("native chain adjacency ledger is invalid")
@@ -523,6 +564,19 @@ class SourceFrameWidthAuthority:
 
         if self.state != EvidenceState.SUPPORTED:
             return False
+        if (self.native_complete_width_component is not None
+                and not self.native_complete_width_component.matches_placement(fit)):
+            return False
+        relations = {relation.relation_ordinal: relation for relation in fit.adjacency_relations}
+        if self.lattice_role_facts:
+            expected = tuple(relation.relation_ordinal for relation in fit.adjacency_relations
+                if isinstance(relation, SeparatorRelation) and relation.is_measured
+                and any(fact.role_index // 2 >= relation.relation_ordinal for fact in self.lattice_role_facts))
+            if expected != tuple(dependency.relation_ordinal for dependency in self.lattice_gap_dependencies):
+                return False
+        if any(not dependency.matches_relation(relations.get(dependency.relation_ordinal))
+               for dependency in self.lattice_gap_dependencies):
+            return False
         if self.connected_native_evidence is not None:
             proof = self.connected_native_evidence
             if fit.template.count != proof.count or fit.template.direction != proof.direction:
@@ -565,6 +619,27 @@ class SourceFrameWidthAuthority:
                 strict=True,
             )
         )
+
+    @property
+    def measurement_parent_observation_ids(self) -> tuple[ObservationId, ...]:
+        """Include measured-gap parents that are absent from coordinate rows."""
+
+        return tuple(sorted({*self.observation_ids,
+            *(identity for dependency in self.lattice_gap_dependencies for identity in dependency.observation_ids)}, key=str))
+
+    @property
+    def evidence_retained_byte_bound(self) -> int:
+        return ((0 if self.connected_native_evidence is None else self.connected_native_evidence.retained_byte_bound)
+                + (0 if self.native_complete_width_component is None else self.native_complete_width_component.retained_byte_bound)
+                + sum(role_fact_retained_byte_bound(fact) for fact in self.lattice_role_facts)
+                + sum(dependency.retained_byte_bound for dependency in self.lattice_gap_dependencies))
+
+    @property
+    def evidence_value_visit_bound(self) -> int:
+        return ((0 if self.connected_native_evidence is None else self.connected_native_evidence.value_visit_bound)
+                + (0 if self.native_complete_width_component is None else self.native_complete_width_component.value_visit_bound)
+                + 64 * len(self.lattice_role_facts)
+                + sum(dependency.value_visit_bound for dependency in self.lattice_gap_dependencies))
 
 
 def _failed_source_width_authority(
@@ -694,6 +769,24 @@ def _direct_lattice_width_projection(
     )
 
 
+def _source_width_lattice_inputs(phase):
+    """Keep the original gap parents of every consumed coordinate row."""
+
+    fit = phase.best
+    constraints = tuple(constraint for constraint in phase.global_lattice_authority.constraints
+        if constraint.kind == GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE)
+    facts = {fact.role_index: fact for fact in phase.direct_role_binding_authority.facts}
+    roles = tuple(facts[index] for index in sorted({constraint.role_index for constraint in constraints}))
+    dependencies = tuple((relation.relation_ordinal,
+        tuple(fact.role_index for fact in roles if fit.template.roles[fact.role_index].slot_index
+              >= relation.relation_ordinal), relation.separator_band_observation_id,
+        relation.end_edge_observation_id, relation.next_start_edge_observation_id, relation.signed_gap_interval_px)
+        for relation in fit.adjacency_relations
+        if isinstance(relation, SeparatorRelation) and relation.is_measured
+        and any(fit.template.roles[fact.role_index].slot_index >= relation.relation_ordinal for fact in roles))
+    return roles, dependencies
+
+
 def calibrate_source_frame_width(
     source_geometry: SourceScanGeometry,
     phase: PhaseFitResult,
@@ -805,6 +898,36 @@ def calibrate_source_frame_width(
                 SourceFrameWidthAuthorityFailureKind.PHYSICAL_WIDTH_CONFLICT,
                 "direct lattice W estimate leaves the physical source distribution",
             )
+    native_component = None
+    pair_facts = ()
+    if complete_frame_projection is not None:
+        facts = {fact.role_index: fact for fact in direct.facts}
+        pair_facts = tuple((facts[2 * ordinal - 2], facts[2 * ordinal - 1]) for ordinal, _pair in measured_pairs)
+    lattice_role_facts, dependency_inputs = ((), ()) if lattice_projection is None else _source_width_lattice_inputs(phase)
+    native_work, native_bytes = ((0, 0) if complete_frame_projection is None else
+        native_component_evidence_bounds(source_geometry.width_state, pair_facts))
+    component_bytes = (native_bytes
+        + sum(role_fact_retained_byte_bound(fact) for fact in lattice_role_facts)
+        + sum(gap_dependency_evidence_bounds(len(inputs[1]))[1] for inputs in dependency_inputs))
+    component_work = (native_work
+        + 64 * len(lattice_role_facts)
+        + sum(gap_dependency_evidence_bounds(len(inputs[1]))[0] for inputs in dependency_inputs))
+    if (maximum_temporary_bytes is not None and component_bytes > maximum_temporary_bytes
+            or maximum_work_units is not None and component_work > maximum_work_units):
+        return source_geometry, _failed_source_width_authority(phase, EvidenceState.UNAVAILABLE,
+            SourceFrameWidthAuthorityFailureKind.NATIVE_COMPONENT_WORK_BOUND_EXCEEDED,
+            f"source W components require {component_work} value visits / {component_bytes} retained bytes; "
+            f"available {maximum_work_units} / {maximum_temporary_bytes}")
+    lattice_gap_dependencies = tuple(SourceWidthGapDependency(*inputs) for inputs in dependency_inputs)
+    if complete_frame_projection is not None:
+        edges = {edge.observation_id: edge for edge in sequence_edges}
+        native_component = NativeFrameWidthComponent(fit.template.count, fit.template.direction,
+            source_geometry.width_state, tuple(NativeFrameWidthPair(ordinal, *facts_pair,
+                edges[pair.start_observation_id].effective_full_position_interval_px,
+                edges[pair.end_observation_id].effective_full_position_interval_px)
+                for (ordinal, pair), facts_pair in zip(measured_pairs, pair_facts, strict=True)))
+        if native_component.projection_px != complete_frame_projection:
+            raise ValueError("complete native width component changed its admitted measurements")
     connected_evidence = None
     native_chain_ordinals = ()
     if (complete_frame_projection is None and lattice_projection is None and not incomplete_pair_present
@@ -947,6 +1070,9 @@ def calibrate_source_frame_width(
             constraint_ids,
             width_px,
             identities,
+            native_component,
+            lattice_role_facts,
+            lattice_gap_dependencies,
     )
     if connected_evidence is not None:
         # Dense constraint payloads remain referenced by the proof, never
@@ -979,6 +1105,9 @@ def calibrate_source_frame_width(
         reason=None,
         native_chain_adjacency_ordinals=native_chain_ordinals,
         connected_native_evidence=connected_evidence,
+        native_complete_width_component=native_component,
+        lattice_role_facts=lattice_role_facts,
+        lattice_gap_dependencies=lattice_gap_dependencies,
     )
     return calibrated, authority
 
@@ -1458,6 +1587,7 @@ def _yield_local_roles_to_correlated_width(
         item.role_index: item for item in direct_role_authority.facts
     }
     width_ids = set(source_frame_width_authority.observation_ids)
+    width_parent_ids = set(source_frame_width_authority.measurement_parent_observation_ids)
     # The authority already records the physical complete-width admission.
     # Recheck native roles here, without clipping each Frame to a narrower
     # reconciled lattice W (real Frames may have slightly different widths).
@@ -1475,6 +1605,11 @@ def _yield_local_roles_to_correlated_width(
         and len(width_ids) >= 4
         and set(source_frame_width_authority.supporting_frame_ordinals)
         .issubset(strong_frames)
+        and all(facts[2 * ordinal - 2].has_width_independent_coordinate_authority
+                and facts[2 * ordinal - 1].has_width_independent_coordinate_authority
+                for ordinal, _pair in strong)
+        and not (source_frame_width_authority.native_complete_width_component is not None
+                 and not source_frame_width_authority.native_complete_width_component.is_width_independent)
     )
     direct_lattice = (
         source_frame_width_authority.basis
@@ -1504,7 +1639,9 @@ def _yield_local_roles_to_correlated_width(
             role_index in relation_owned_roles
             or binding is None
             or binding.use != SequenceBindingUse.LOCAL_REFINEMENT
-            or binding.observation_id in width_ids
+            or binding.observation_id in width_parent_ids
+            or any(fact.width_excluded_material_conflict_ids
+                   for fact in source_frame_width_authority.lattice_role_facts)
             or fact.state != EvidenceState.UNAVAILABLE
             or fact.independent_support_region_count != 2
             or opposite_fact is None
