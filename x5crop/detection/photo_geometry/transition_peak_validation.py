@@ -76,10 +76,8 @@ def validate_peak_source_measurements(measurements, *, source_id, source_extent,
         if query.purpose != QueryPurpose.COARSE_STRIP_SHORT:
             _validate_source_value_work(measurement)
     if coarse_support is not None:
-        from .coarse_strip_support import _coarse_short_trace_lattices
         coarse = by_purpose[QueryPurpose.COARSE_STRIP_SHORT]
-        sharp_ordinals = _coarse_short_trace_lattices(coarse.query.trace_positions_px)[1]
-        sharp_traces = tuple(coarse.query.trace_positions_px[index] for index in sharp_ordinals)
+        sharp_traces = coarse.query.trace_positions_px
         groups = {group.primitive_id: group for group in coarse.peak_source_groups}
         support = coarse_support.enclosing_support
         raw = (() if support is None else tuple(point for track in (support.minimum_track, support.maximum_track)

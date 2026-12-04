@@ -780,7 +780,6 @@ def _observe_sharp_coarse_short_axis(
     query: PhotoBoundaryMeasurementQuery,
     trace_measurements: tuple[TraceMeasurement, ...],
     *,
-    sharp_trace_ordinals: tuple[int, ...],
     aggregate_interval_px: FiniteInterval,
     expected_height_px: PositiveInterval | FiniteInterval,
     reference_trace_px: float,
@@ -790,32 +789,6 @@ def _observe_sharp_coarse_short_axis(
 
     if len(trace_measurements) != len(query.trace_positions_px):
         raise ValueError("coarse enclosing trace measurement is incomplete")
-    if (
-        not sharp_trace_ordinals
-        or tuple(sorted(set(sharp_trace_ordinals)))
-        != sharp_trace_ordinals
-        or sharp_trace_ordinals[0] < 0
-        or sharp_trace_ordinals[-1] >= len(query.trace_positions_px)
-    ):
-        raise ValueError("coarse sharp trace view is invalid")
-    sharp_query = replace(
-        query,
-        trace_positions_px=tuple(
-            query.trace_positions_px[index]
-            for index in sharp_trace_ordinals
-        ),
-        search_intervals_px=tuple(
-            query.search_intervals_px[index]
-            for index in sharp_trace_ordinals
-        ),
-        transition_ownership_intervals_px=tuple(
-            query.transition_ownership_intervals_px[index]
-            for index in sharp_trace_ordinals
-        ),
-    )
-    sharp_measurements = tuple(
-        trace_measurements[index] for index in sharp_trace_ordinals
-    )
     height = FiniteInterval(
         expected_height_px.minimum,
         expected_height_px.maximum,
@@ -832,8 +805,8 @@ def _observe_sharp_coarse_short_axis(
     maximum_values: list[PhotoBoundaryTransition] = []
     for ordinal, (trace, measured) in enumerate(
         zip(
-            sharp_query.trace_positions_px,
-            sharp_measurements,
+            query.trace_positions_px,
+            trace_measurements,
             strict=True,
         )
     ):
@@ -870,7 +843,7 @@ def _observe_sharp_coarse_short_axis(
             continue
         minimum_values.append(
             _transition(
-                sharp_query,
+                query,
                 trace_ordinal=ordinal,
                 trace=trace,
                 peak=minimum,
@@ -879,7 +852,7 @@ def _observe_sharp_coarse_short_axis(
         )
         maximum_values.append(
             _transition(
-                sharp_query,
+                query,
                 trace_ordinal=ordinal,
                 trace=trace,
                 peak=maximum,
@@ -890,7 +863,7 @@ def _observe_sharp_coarse_short_axis(
         minimum_values = [replace(item, peak_source=None) for item in minimum_values]
         maximum_values = [replace(item, peak_source=None) for item in maximum_values]
     return _compile_coarse_enclosing_pair(
-        sharp_query,
+        query,
         measurement_basis=(
             CoarseEnclosingMeasurementBasis.SHARP_TRANSITION
         ),
@@ -1006,7 +979,6 @@ def observe_coarse_short_axis_tracks(
     measurement_set: PhotoBoundaryMeasurementSet,
     *,
     trace_measurements: tuple[TraceMeasurement, ...],
-    sharp_trace_ordinals: tuple[int, ...],
     aggregate_interval_px: FiniteInterval | None,
     expected_height_px: PositiveInterval | FiniteInterval,
     reference_trace_px: float,
@@ -1038,7 +1010,6 @@ def observe_coarse_short_axis_tracks(
     sharp_direction, sharp_support = _observe_sharp_coarse_short_axis(
         query,
         trace_measurements,
-        sharp_trace_ordinals=sharp_trace_ordinals,
         aggregate_interval_px=aggregate_interval_px,
         expected_height_px=expected_height_px,
         reference_trace_px=reference_trace_px,

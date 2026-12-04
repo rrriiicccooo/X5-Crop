@@ -224,6 +224,8 @@ When coarse and fine measurements are proven to share the same original boundary
 continuous edge and every competing continuation pass validation, the program can use the fuller measured span
 to protect output. Original intervals and local variation remain protected. Extrapolation beyond that span still
 carries its full uncertainty; missing evidence requires manual review.
+Coarse boundary tracking also uses the full sampled span to reduce unnecessary extrapolation near the strip ends.
+Boundaries and photo ownership must still pass all safety checks.
 When membership search is complete, alternatives that cannot undergo additional fitting remain in the full raw ledger
 for independent peak-association checks; their output eligibility is still assessed separately.
 Peaks selected by tone or texture also retain their full provenance so coarse and fine measurements can identify

@@ -64,10 +64,10 @@ from .template_measurement_plan_model import TemplateMeasurementPlan
 
 
 COARSE_STRIP_SUPPORT_REVISION = (
-    "x5crop_coarse_strip_support_spatial_material_v2"
+    "x5crop_coarse_strip_support_spatial_material_v3"
 )
-COARSE_SHARP_TRACE_COUNT = 5
-COARSE_BROAD_REGION_TRACE_COUNT = 3 * 3
+COARSE_AGGREGATE_TRACE_COUNT = 5
+COARSE_SHORT_TRACE_COUNT = 3 * 3
 # This floor is expressed in original uint16 Rec.709 code units; it is not
 # one percentile-normalized gray level and does not change sharp measurement.
 NATIVE_COARSE_INTENSITY_QUANTUM = 1.0
@@ -228,25 +228,24 @@ def _sparse_positions(values: tuple[int, ...], maximum: int = 5) -> tuple[int, .
 def _coarse_short_trace_lattices(
     values: tuple[int, ...],
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """Return the broad lattice and its fixed five-trace sharp view."""
+    """Return the full short-axis lattice and its five-trace median view."""
 
-    sharp_positions = _sparse_positions(
+    aggregate_positions = _sparse_positions(
         values,
-        maximum=COARSE_SHARP_TRACE_COUNT,
+        maximum=COARSE_AGGREGATE_TRACE_COUNT,
     )
-    broad_positions = _sparse_positions(
+    registered = _sparse_positions(
         values,
-        maximum=COARSE_BROAD_REGION_TRACE_COUNT,
+        maximum=COARSE_SHORT_TRACE_COUNT,
     )
-    # round(k*(N-1)/4) equals broad ordinal 2*k on the nine-trace lattice.
-    # For N <= 9 the broad lattice already contains every source trace.
-    registered = broad_positions
+    # round(k*(N-1)/4) equals registered ordinal 2*k on the nine-trace lattice.
+    # For N <= 9 the registered lattice already contains every source trace.
     ordinal_by_position = {
         position: ordinal for ordinal, position in enumerate(registered)
     }
     return (
         registered,
-        tuple(ordinal_by_position[value] for value in sharp_positions),
+        tuple(ordinal_by_position[value] for value in aggregate_positions),
     )
 
 
@@ -303,7 +302,7 @@ def registered_coarse_support_queries(
     source_box = source_lane_box(lane, layout)
     projected = measurement_plan.projected_queries
     long_traces = _sparse_positions(projected.sequence_trace_positions_px)
-    short_traces, _sharp_ordinals = (
+    short_traces, _aggregate_ordinals = (
         _coarse_short_trace_lattices(
             projected.cross_trace_positions_px,
         )
@@ -775,7 +774,7 @@ def observe_coarse_strip_support(
     )
     (
         registered_short_traces,
-        sharp_trace_ordinals,
+        aggregate_trace_ordinals,
     ) = _coarse_short_trace_lattices(
         measurement_plan.projected_queries.cross_trace_positions_px,
     )
@@ -788,7 +787,7 @@ def observe_coarse_strip_support(
         _aggregate_measurement_set(
             field,
             queries[1],
-            aggregate_trace_ordinals=sharp_trace_ordinals,
+            aggregate_trace_ordinals=aggregate_trace_ordinals,
         )
     )
     short_trace_measurements, short_trace_temporary = (
@@ -832,7 +831,7 @@ def observe_coarse_strip_support(
             expected_height_px=measurement_plan.template_spec.frame_height_px,
             profile=short_profile,
             aggregate_temporary=short_temporary,
-            aggregate_trace_ordinals=sharp_trace_ordinals,
+            aggregate_trace_ordinals=aggregate_trace_ordinals,
         )
     )
     measurements = (
@@ -866,7 +865,7 @@ def observe_coarse_strip_support(
     peak_source_capture = TransitionPeakCapture(max(0,
         measurement_plan.pixel_bounds.max_peak_temporary_bytes
         - sum(item.coverage.peak_temporary_bytes for item in measurements)
-        - 1024 * (len(short_trace_measurements) + 2 * len(sharp_trace_ordinals))))
+        - 1024 * (len(short_trace_measurements) + 2 * len(registered_short_traces))))
     (
         shared_direction,
         enclosing_support,
@@ -874,7 +873,6 @@ def observe_coarse_strip_support(
     ) = observe_coarse_short_axis_tracks(
         measurements[1],
         trace_measurements=short_trace_measurements,
-        sharp_trace_ordinals=sharp_trace_ordinals,
         aggregate_interval_px=direct_short,
         expected_height_px=template.frame_height_px,
         reference_trace_px=long_authority.center,

@@ -734,15 +734,20 @@ trace 两端须满足原 owner 的原生相邻性，保留全部合格 trace 的
 材料的原生回链只证明局部边对和角色假设；真实终端、同一照片 START/END 配对及绝对照片序号须另有
 独立证据。完整查询覆盖、原生坐标获权、fit 的首末绑定或 source-clipped 分类不能替代这些关联。
 
-短轴 coarse owner 使用固定、候选无关的 `COARSE_STRIP_SHORT` 查询：sharp channel 使用 5 条固定
-trace，broad channel 使用 9 条固定 trace（每个长轴区域 3 条），两组坐标合并为一个 registered union。
+短轴 coarse owner 使用固定、候选无关的 `COARSE_STRIP_SHORT` 查询：sharp 跟踪和 broad channel 共用
+全部 9 条已登记 trace（每个长轴区域 3 条），每条只测量一次。Sharp 跟踪不再使用聚合 profile 的
+五条子视图；完整 query 的 ordinal、原峰来源、实际 retained trace 和全部物理区间逐项保持。
 原 TIFF 只 decode 一次。Sharp 继续使用既有 uint8 gray；coarse broad 从同一 canonical uint16 RGB 的
 已登记 trace 计算 Rec.709 luma（0.2126、0.7152、0.0722），不做 percentile clipping，量化下限为原生
 1 code。双尺度统计、texture/background 判据保持同一单位；其它 broad 和精测继续使用既有 uint8 单位。
 开发报告声明该测量单位和作用范围，不能把单位变化混入原来的灰度噪声下限。
-固定五条 sharp trace 的 uint8 中位 profile 保存全部聚合峰的位置与物理区间，绑定同一 query 与 trace
+固定五条 trace 的 uint8 中位 profile 仍独立承担原聚合定位，保存全部聚合峰的位置与物理区间，绑定同一 query 与 trace
 ordinal；峰坐标和数量受该单 profile 查询域约束。Runtime 与报告共用唯一端点归约，报告不能用
 自行声明的短轴窗口筛掉原始 broad 竞争。新增保留峰按每峰三个数值槽计入原缓冲上限。
+清晰边界跟踪使用全部已测 trace，仍逐线要求唯一相容峰、原三区域及连续性；缺测不补点，不按候选或
+窗口预算选取子集。原拟合与物理闭合 owner 保持，完整 raw 的实际保留量及九条 trace 的峰捕获预留
+进入同一 source 账本，不增加像素查询或资源池。扩大实际测量范围只减少有依据的域外外推，不授予
+aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，报告 schema 为 173。
 
 Coarse 只保留全部合格的独立 broad side raw path，不进行 min×max 配对。每侧先在全局 Cross
 512 observation 剩余额度内拟合一次，整批原始 side 数超过额度时不做部分拟合并返回 typed bound。

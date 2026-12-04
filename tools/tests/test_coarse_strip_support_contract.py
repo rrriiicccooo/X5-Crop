@@ -62,6 +62,7 @@ from x5crop.detection.photo_geometry.model import (
     PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     QueryPurpose,
 )
+from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 from x5crop.detection.photo_geometry.registered_transition_measurement import (
     TraceMeasurement,
     measure_trace,
@@ -563,7 +564,7 @@ class CoarseStripSupportContractTest(unittest.TestCase):
             CoarseEnclosingResolutionFailureKind.AGGREGATE_SUPPORT_UNAVAILABLE,
         )
 
-    def test_short_query_registers_one_union_with_fixed_channel_views(self) -> None:
+    def test_short_query_registers_full_lattice_with_fixed_median_view(self) -> None:
         lane, plan = _lane()
         query = registered_coarse_support_queries(
             lane,
@@ -571,13 +572,13 @@ class CoarseStripSupportContractTest(unittest.TestCase):
             measurement_plan=plan,
         )[1]
         source_positions = plan.projected_queries.cross_trace_positions_px
-        registered, sharp_ordinals = (
+        registered, aggregate_ordinals = (
             _coarse_short_trace_lattices(source_positions)
         )
 
         self.assertEqual(query.trace_positions_px, registered)
         self.assertEqual(
-            tuple(registered[index] for index in sharp_ordinals),
+            tuple(registered[index] for index in aggregate_ordinals),
             _sparse_positions(source_positions, maximum=5),
         )
         self.assertEqual(
@@ -596,11 +597,11 @@ class CoarseStripSupportContractTest(unittest.TestCase):
         for count in (*range(2, 19), 31, 64, 97):
             with self.subTest(count=count):
                 source = tuple(index * index + 3 * index for index in range(count))
-                registered, sharp = _coarse_short_trace_lattices(
+                registered, aggregate = _coarse_short_trace_lattices(
                     source)
                 self.assertLessEqual(len(registered), 9)
                 self.assertEqual(registered, _sparse_positions(source, maximum=9))
-                self.assertEqual(tuple(registered[i] for i in sharp), _sparse_positions(source, maximum=5))
+                self.assertEqual(tuple(registered[i] for i in aggregate), _sparse_positions(source, maximum=5))
 
     def test_vertical_queries_map_canonical_axes_once(self) -> None:
         lane, plan = _lane(
@@ -833,7 +834,7 @@ class CoarseStripSupportContractTest(unittest.TestCase):
         assert support.enclosing_support is not None
         self.assertEqual(
             support.enclosing_support.minimum_track.trace_coordinates_px,
-            (585, 1155, 1755),
+            (315, 585, 885, 1155, 1455, 1755, 2025),
         )
         self.assertEqual(
             support.enclosing_support.minimum_track.trace_coordinates_px,
@@ -851,6 +852,36 @@ class CoarseStripSupportContractTest(unittest.TestCase):
             support.enclosing_resolution.selected_candidate.measurement_basis,
             CoarseEnclosingMeasurementBasis.SHARP_TRANSITION,
         )
+
+    def test_sharp_coarse_raw_keeps_full_registered_trace_ordinals(self) -> None:
+        pixels = np.full((322, 2320), 255, dtype=np.uint8)
+        pixels[35:290, 260:2060] = 80
+        lane, plan = _lane()
+        field = make_native_test_field(pixels, "horizontal")
+        support, measurements = observe_coarse_strip_support(
+            field, lane, layout="horizontal", measurement_plan=plan,
+        )
+        enclosing = support.enclosing_support
+        assert enclosing is not None
+        query = measurements[1].query
+        aggregate = measurements[1].coarse_aggregate
+        assert aggregate is not None
+        self.assertEqual(aggregate.trace_ordinals, (0, 2, 4, 6, 8))
+        for track in (enclosing.minimum_track, enclosing.maximum_track):
+            self.assertEqual(tuple(point.trace_ordinal for point in track.retained_transitions),
+                             tuple(range(1, 8)))
+            self.assertEqual(track.trace_coordinates_px, query.trace_positions_px[1:-1])
+            self.assertEqual(track.trace_position_intervals_px,
+                             tuple(point.physical_position_interval_px for point in track.retained_transitions))
+        validate_peak_source_measurements(measurements, source_id=field.source_id,
+            source_extent=field.source_extent, coarse_support=support)
+        minimum = enclosing.minimum_track
+        wrong = replace(minimum.retained_transitions[0], trace_ordinal=0)
+        changed = replace(minimum, retained_transitions=(wrong, *minimum.retained_transitions[1:]))
+        with self.assertRaisesRegex(ValueError, "registered query/trace"):
+            validate_peak_source_measurements(measurements, source_id=field.source_id,
+                source_extent=field.source_extent,
+                coarse_support=replace(support, enclosing_support=replace(enclosing, minimum_track=changed)))
 
     def test_observed_side_provenance_survives_summary_and_registration(self) -> None:
         pixels = np.full((322, 2320), 255, dtype=np.uint8)
@@ -915,12 +946,6 @@ class CoarseStripSupportContractTest(unittest.TestCase):
             maximum=291,
             sharp=False,
         )
-        _registered, sharp_ordinals = (
-            _coarse_short_trace_lattices(
-                plan.projected_queries.cross_trace_positions_px
-            )
-        )
-
         lattice = self._short_trace_lattice(query, broad_only)
         direction, support, resolution = observe_coarse_short_axis_tracks(
             self._short_measurement_set(
@@ -928,7 +953,6 @@ class CoarseStripSupportContractTest(unittest.TestCase):
                 lattice,
             ),
             trace_measurements=lattice,
-            sharp_trace_ordinals=sharp_ordinals,
             aggregate_interval_px=FiniteInterval(30.5, 294.5),
             expected_height_px=plan.template_spec.frame_height_px,
             reference_trace_px=1159.5,
@@ -964,11 +988,6 @@ class CoarseStripSupportContractTest(unittest.TestCase):
             maximum=295,
             sharp=False,
         )
-        _registered, sharp_ordinals = (
-            _coarse_short_trace_lattices(
-                plan.projected_queries.cross_trace_positions_px
-            )
-        )
         sharp_lattice = self._short_trace_lattice(query, sharp)
         broad_lattice = self._short_trace_lattice(query, shifted_broad)
 
@@ -978,7 +997,6 @@ class CoarseStripSupportContractTest(unittest.TestCase):
                 broad_lattice,
             ),
             trace_measurements=sharp_lattice,
-            sharp_trace_ordinals=sharp_ordinals,
             aggregate_interval_px=FiniteInterval(30.5, 294.5),
             expected_height_px=plan.template_spec.frame_height_px,
             reference_trace_px=1159.5,
@@ -1014,11 +1032,6 @@ class CoarseStripSupportContractTest(unittest.TestCase):
             inside=175,
             sharp=False,
         )
-        _registered, sharp_ordinals = (
-            _coarse_short_trace_lattices(
-                plan.projected_queries.cross_trace_positions_px
-            )
-        )
         lattice_values = [dark for _ in query.trace_positions_px]
         for index in range(3, 6):
             lattice_values[index] = light
@@ -1030,7 +1043,6 @@ class CoarseStripSupportContractTest(unittest.TestCase):
                 lattice,
             ),
             trace_measurements=lattice,
-            sharp_trace_ordinals=sharp_ordinals,
             aggregate_interval_px=FiniteInterval(30.5, 294.5),
             expected_height_px=plan.template_spec.frame_height_px,
             reference_trace_px=1159.5,
