@@ -22,6 +22,7 @@ from .template_lattice_photo_domain import LatticePhotoFrameDomain, PhotoFrameSp
 PHOTO_FRAME_SCOPE_ID_PREFIX='native-photo-frame-cross-scope'
 LATTICE_PHOTO_FRAME_SCOPE_ID_PREFIX='direct-lattice-photo-frame-cross-scope'
 ORDERED_PHOTO_FRAME_SCOPE_ID_PREFIX='ordered-native-photo-frame-cross-scope'
+CALIBRATED_GRID_PHOTO_FRAME_SCOPE_ID_PREFIX='calibrated-grid-photo-frame-cross-scope'
 PhotoFrameDomainProof=PhotoFrameDomain | LatticePhotoFrameDomain
 _DOMAIN_TYPES=(PhotoFrameDomain,LatticePhotoFrameDomain)
 
@@ -30,14 +31,20 @@ def _lattice_identity(domain):
     if not isinstance(domain,LatticePhotoFrameDomain):
         return ()
     original=domain.lattice_input
-    return (original.basis.value, original.fit.template.template_id,
+    identity = (original.basis.value, original.fit.template.template_id,
         original.lattice_authority, original.direct_role_authority,
         original.role_intervals_px, domain.projected_boundaries_px)
+    if original.basis == PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID:
+        identity += (original.fit.calibrated_nominal_grid_fit_state,
+                     original.nominal_grid_evidence, original.phase_status)
+    return identity
 
 
 def _domain_scope_prefix(domain):
     if not isinstance(domain, LatticePhotoFrameDomain):
         return PHOTO_FRAME_SCOPE_ID_PREFIX
+    if domain.lattice_input.basis == PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID:
+        return CALIBRATED_GRID_PHOTO_FRAME_SCOPE_ID_PREFIX
     return (ORDERED_PHOTO_FRAME_SCOPE_ID_PREFIX
             if domain.lattice_input.basis == PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
             else LATTICE_PHOTO_FRAME_SCOPE_ID_PREFIX)

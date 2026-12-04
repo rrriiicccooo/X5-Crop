@@ -44,8 +44,8 @@ from x5crop.detection.photo_geometry.transition_tracking import track_side_trans
 from x5crop.report.read_models import typed_read_model
 
 
-def _case(*, maximum_bytes=None, traces=None):
-    geometry = geometry_fixture._fixture()
+def _case(*, maximum_bytes=None, traces=None, geometry=None):
+    geometry = geometry_fixture._fixture() if geometry is None else geometry
     original = _native_case()
     prepared = original.prepared
     if traces is not None:
@@ -57,7 +57,8 @@ def _case(*, maximum_bytes=None, traces=None):
     top, bottom = prepared.measurement_sets
     phase = SimpleNamespace(status=PhaseFitStatus.RESOLVED, best=geometry["fit"],
         template=geometry["fit"].template, direct_role_binding_authority=geometry["direct"],
-        global_lattice_authority=geometry["lattice"], receipt=SimpleNamespace(peak_temporary_bytes=0))
+        global_lattice_authority=geometry["lattice"], receipt=SimpleNamespace(peak_temporary_bytes=0),
+        calibrated_nominal_grid_evidence=geometry.get("nominal"))
     prepared.phase_competition = phase
     prepared.sequence_edges = geometry["edges"]
     prepared.phase_input = replace(geometry["phase_input"],

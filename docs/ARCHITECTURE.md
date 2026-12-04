@@ -901,6 +901,21 @@ candidate projection 和 direct-role authority 各自通过；不能只因 lane 
 线族，由本解释实测 W 推导的 opposite 另保护同一 native parent 的完整线族与完整 W。该范围不提升模型边
 的角色、rank、照片序号或终端权限。
 
+原直接 lattice 不具 rank 3 时，已独立闭合的 `CalibratedNominalGridEvidence` 可通过
+`CALIBRATED_NOMINAL_GRID` 提供同一逐照片测量域。该分支只消费原全图 Cross 结束后仍为 resolved 的
+phase，且不存在可复用的早期登记；原有 native／direct／ordered 路径优先，原路径空域或缺证不被覆盖。
+原 fit、校准状态、全部 anchor 对应、Grid evidence 及完整角色区间逐项绑定。每个原 phase anchor 必须
+具有宽度独立的坐标权限和完整原生线族；partial、仅 outer、Contact 反角色或借 W 排除竞争的 anchor
+不能提供该范围，已有 bound 边缺方向时仍整批拒绝。不借用依赖 Cross 的最终 Grid 输出权限。
+该 Grid 的区间位于共同 reference，不能当成全高度坐标；未观察边按原 4° 测量上限在整个 TIFF 短轴
+保守外扩，弱原生边继续取完整 hull，已有同照片 native±W 推导保留原父线族。不跨照片平移 anchor
+斜率，不重解 Grid，不新增像素、phase seed 或独立 rank。全部 requested Frame 的内部须同时非空且
+互不相交；原查询的全部入域峰共同进入剩余登记、membership 与 Cross 上限。
+新范围只允许补做短轴测量，最终全部成员、共同窗口、预算及 Gate 继续独立核验。报告 namespace
+与原 direct lattice 分开，并将校准状态、Grid evidence 和原 phase 状态纳入 scope identity；父状态
+有变，即使 prior 与 anchor 名单相同也不能复用。元数据、原生顶点和整批范围在构造前按原资源池预检；
+普通与开发报告重建相同完整父项，不允许以较小子集或成功前缀恢复输出。
+
 存在未独立获权的 anchor 时，`ORDERED_NATIVE_BOUNDARIES` 只用其余真实坐标的完整边际／联合域、原
 格式完整 W prior、原照片顺序及非重叠解释建立范围。不使用拟合 phase／pitch、模型坐标、partial separator
 位置或 local delta；照片间隔的下界为零、上界不设限。每个角色取所有真实 anchor 推出的必要界；任一角色
@@ -3170,6 +3185,12 @@ measurement、membership 和照片支撑 body 不在此重复展开。原 global
 raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储，包含可选 identity index 的保守量。
 预留量只用于准入，不伪装成已发生内存；随后粗测关联、密集连续性和照片支撑均扣除仍存的照片登记量。
 最终 collection 的预算绑定实际全图工作，轻量 `registration_checkpoint` 保存此前登记时的预算与工作。
+早期只因缺范围而失败，且 scope、tracking、registration、物理证明与拟合均未启动时，后续独立闭合的
+校准 Grid 可完成一次尚未执行的登记。`resolved_grid_domain_completion` 保留真正旧空阶段、完整旧预算、
+失败及计划费用；新登记使用全图 Cross 后的剩余额度。共同 receipt 的 planning 为旧计划加新计划，
+当前 domain proof、tracking、membership 和 solver 各计一次；普通早期复用不再累加旧计划。
+有实际 scope、证明访问、追踪、拟合或其它失败的阶段均不进入此补全，不重置上限或丢弃失败证据。
+父校验分别重放旧空阶段和新的完整 Grid 范围，历史峰取最大值，新增活集仍按同时存活量计费。
 空间域构造前按全部原生顶点及角色数预规划访问与存储；有序链界的双次扫描为
 `O(native×roles²)`，新增区间只保留 `O(roles)`。成功 body 共用一次，失败访问也保留；
 `domain_proof_visit_bound`／`domain_proof_retained_byte_bound` 随原事实重放，不因无可用 scope 而消失。
@@ -3710,7 +3731,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/photo_frame_polarity_tracking.py` | 已获权照片域内的同极性原点追踪、强度／连续性／完整物理域准入及全部追踪资源上界；不新增像素或照片身份 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |
-| `photo_geometry/template_lattice_photo_domain.py` | 原解释内的完整模型测量范围与真实坐标／完整格式 W／顺序的有序链范围；弱项只扩大保护，不授予角色或拓扑 |
+| `photo_geometry/template_lattice_photo_domain.py` | 原直接 lattice 或已独立闭合校准 Grid 的完整模型测量范围，以及真实坐标／完整格式 W／顺序的有序链范围；弱项只扩大保护，不授予角色或拓扑 |
 | `photo_geometry/template_photo_frame_registration.py`、`template_photo_frame_cross.py`、`template_photo_frame_collection.py` | 逐照片原 tracker／fitter 重用、完整竞争及整批共享剩余预算；不改写全图竞争 |
 | `photo_geometry/template_photo_frame_height.py`、`template_photo_frame_output.py` | 整源独立原生 H、部分角色 containment、完整逐照片共同窗口和启动工作账本 |
 | `photo_geometry/template_photo_frame_output_size.py` | 从完整逐照片父账本独立确定公共输出尺寸，保持原物理 source 与全部竞争；不授予角色或缩窄成员 H |

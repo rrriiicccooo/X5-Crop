@@ -1,4 +1,4 @@
-"""Conservative photo interiors from an independently closed direct lattice.
+"""Conservative photo interiors from a frozen direct or calibrated Grid scope.
 
 This module only projects one frozen interpretation. It neither selects that
 interpretation nor turns an inferred long boundary into a native observation.
@@ -17,15 +17,28 @@ from ...domain import EvidenceState, FiniteInterval, WorkspaceExtent
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC
 from .template_direct_role_authority import DirectRoleBindingAuthority
 from .template_lattice_authority import global_lattice_authority_matches_fit
-from .template_model import OverlapRelation, SequenceBindingUse, SequenceFit
-from .template_phase_model import GlobalLatticeAuthority, GlobalLatticeAuthorityBasis
+from .template_model import (
+    LatticeParameterFitBasis,
+    OverlapRelation,
+    SequenceBindingUse,
+    SequenceFit,
+)
+from .template_nominal_grid_model import CalibratedNominalGridEvidence
+from .template_phase_model import (
+    GlobalLatticeAuthority,
+    GlobalLatticeAuthorityBasis,
+    PhaseFitStatus,
+)
 from .template_photo_frame_support import PhotoFrameNativeInput
 from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX
 
 
 class PhotoFrameSpatialDomainBasis(str, Enum):
+    """The pre-Cross parent used only to define a measurement scope."""
+
     DIRECT_LATTICE = 'direct_lattice'
     ORDERED_NATIVE_BOUNDARIES = 'ordered_native_boundaries'
+    CALIBRATED_NOMINAL_GRID = 'calibrated_nominal_grid'
 
 
 def ordered_native_role_intervals(fit, native_inputs):
@@ -84,44 +97,215 @@ def _direct_lattice_input_available(fit, lattice_authority):
     return True
 
 
-def lattice_photo_frame_input_bounds(fit, lattice_authority, sequence_edges):
+def _calibrated_nominal_grid_input_available(
+    fit,
+    lattice_authority,
+    nominal_grid_evidence,
+    phase_status,
+):
+    """Validate only a pre-Cross calibrated Grid parent identity.
+
+    This owner deliberately does not inspect or derive final output authority.
+    An unavailable global direct lattice is valid here: the nominal Grid is a
+    separate, already-supported phase-side parent for measurement scope only.
+    The fit/Grid state is expected to have been independently validated by its
+    upstream owner; this helper only replays typed identity and completeness
+    predicates and never re-solves Grid. Matching a prior ID and anchor list
+    alone is not a substitute for the report's exact phase/fit/Grid binding.
+    """
+    if (
+        not isinstance(fit, SequenceFit)
+        or lattice_authority is not None
+        and not isinstance(lattice_authority, GlobalLatticeAuthority)
+        or not isinstance(nominal_grid_evidence, CalibratedNominalGridEvidence)
+        or nominal_grid_evidence.state != EvidenceState.SUPPORTED
+        or phase_status != PhaseFitStatus.RESOLVED
+        or fit.lattice_parameter_fit_basis
+        != LatticeParameterFitBasis.CALIBRATED_NOMINAL_GRID
+    ):
+        return False
+    state = fit.calibrated_nominal_grid_fit_state
+    if state is None or not state.phase_anchor_role_indices:
+        return False
+    if (
+        nominal_grid_evidence.prior_id != state.prior_id
+        or nominal_grid_evidence.phase_anchor_role_indices
+        != state.phase_anchor_role_indices
+        or nominal_grid_evidence.phase_anchor_observation_ids
+        != state.phase_anchor_observation_ids
+        or nominal_grid_evidence.unobserved_frame_ordinals
+        != fit.completely_unobserved_frame_ordinals
+    ):
+        return False
+    if (
+        len(fit.model_full_role_intervals_px) != 2 * fit.template.count
+        or any(
+            not isinstance(interval, FiniteInterval)
+            for interval in fit.model_full_role_intervals_px
+        )
+    ):
+        return False
+    phase_anchor_indices = tuple(
+        index
+        for index, binding in enumerate(fit.role_bindings)
+        if binding is not None and binding.use == SequenceBindingUse.PHASE_ANCHOR
+    )
+    if phase_anchor_indices != state.phase_anchor_role_indices:
+        return False
+    for index, observation_id in zip(
+        state.phase_anchor_role_indices,
+        state.phase_anchor_observation_ids,
+        strict=True,
+    ):
+        binding = fit.role_bindings[index]
+        if (
+            binding is None
+            or binding.use != SequenceBindingUse.PHASE_ANCHOR
+            or binding.observation_id != observation_id
+        ):
+            return False
+    if any(
+        isinstance(relation, OverlapRelation)
+        for relation in fit.adjacency_relations
+    ):
+        return False
+    return True
+
+
+def lattice_photo_frame_input_bounds(
+    fit,
+    lattice_authority,
+    sequence_edges,
+    *,
+    nominal_grid_evidence=None,
+    phase_status=None,
+):
     """Forecast structure and full native vertex visits before projection."""
-    if not _direct_lattice_input_available(fit, lattice_authority):
+    nominal_requested = (
+        nominal_grid_evidence is not None or phase_status is not None
+    )
+    if nominal_requested:
+        if not _calibrated_nominal_grid_input_available(
+            fit,
+            lattice_authority,
+            nominal_grid_evidence,
+            phase_status,
+        ):
+            return None
+    elif not _direct_lattice_input_available(fit, lattice_authority):
         return None
     roles = len(fit.role_bindings)
     native = sum(binding is not None for binding in fit.role_bindings)
     edges = {edge.observation_id: edge for edge in sequence_edges}
+    if len(edges) != len(sequence_edges):
+        return None
     vertices = 0
     for binding in fit.role_bindings:
         edge = None if binding is None else edges.get(binding.observation_id)
         if edge is None:
+            if nominal_requested and binding is not None:
+                return None
             continue
+        if nominal_requested:
+            direction = edge.full_direction_interval_degrees
+            if (
+                direction is None
+                or direction.minimum
+                < -PHOTO_BOUNDARY_MEASUREMENT_SPEC.maximum_measurable_line_angle_degrees
+                or direction.maximum
+                > PHOTO_BOUNDARY_MEASUREMENT_SPEC.maximum_measurable_line_angle_degrees
+                or not math.isfinite(edge.reference_trace_px)
+                or binding.use == SequenceBindingUse.PHASE_ANCHOR
+                and edge.physical_line_region is None
+            ):
+                return None
         original = edge.physical_line_region
         connected = edge.sequence_connection_constraint
         vertices += (0 if original is None else len(original.vertices))
         vertices += (0 if connected is None else len(connected.physical_line_region.vertices))
-    work = 512 + 64 * (roles + native + len(lattice_authority.constraints))
+    if nominal_requested:
+        references = tuple(
+            edge.reference_trace_px
+            for binding in fit.role_bindings
+            if binding is not None
+            for edge in (edges[binding.observation_id],)
+        )
+        if not references or len(set(references)) != 1:
+            return None
+    constraint_count = (
+        0 if lattice_authority is None else len(lattice_authority.constraints)
+    )
+    work = 512 + 64 * (roles + native + constraint_count)
     work += 32 * vertices
     work += 8 * roles * roles * max(1, native)
     retained = 16384 + 2048 * roles + 1024 * native
+    if nominal_requested:
+        # The new scope retains only immutable parent references. Charge the
+        # actual Grid/evidence/anchor/role/fact metadata touched by validation
+        # and the existing full-role/native vertex accounting; no pixel payload
+        # or solver state is added here.
+        constraints = constraint_count
+        evidence = nominal_grid_evidence
+        metadata = (
+            1
+            + constraints
+            + len(evidence.phase_anchor_role_indices)
+            + len(evidence.phase_anchor_observation_ids)
+            + len(evidence.inferred_adjacency_ordinals)
+            + len(evidence.unobserved_frame_ordinals)
+            + len(evidence.covering_query_ids)
+            + roles
+            + native
+        )
+        work += 64 * metadata
+        retained += 512 + 128 * metadata
     return work, retained
 
 
 @dataclass(frozen=True)
 class QualifiedLatticePhotoFrameInput:
-    """Original qualified coordinates, without consuming any Cross result."""
+    """Original qualified coordinates, without consuming any Cross result.
+
+    ``CALIBRATED_NOMINAL_GRID`` retains the supported phase-side Grid proof
+    and resolved phase status as immutable parent metadata.  It never becomes
+    output authority and uses the existing full-role interval projection. The
+    parent fit/Grid state is supplied by an upstream validated owner; this
+    class does not re-solve Grid or turn matching scalar IDs into authority.
+    """
 
     fit: SequenceFit
-    lattice_authority: GlobalLatticeAuthority
+    lattice_authority: GlobalLatticeAuthority | None
     direct_role_authority: DirectRoleBindingAuthority
     native_inputs: tuple[PhotoFrameNativeInput, ...]
     basis: PhotoFrameSpatialDomainBasis = PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
+    nominal_grid_evidence: CalibratedNominalGridEvidence | None = None
+    phase_status: PhaseFitStatus | None = None
 
     def __post_init__(self):
         fit, lattice, direct = self.fit, self.lattice_authority, self.direct_role_authority
-        if (not _direct_lattice_input_available(fit, lattice)
-                or not isinstance(direct, DirectRoleBindingAuthority)
-                or not isinstance(self.basis, PhotoFrameSpatialDomainBasis)):
+        nominal_basis = self.basis == PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID
+        nominal_requested = (
+            self.nominal_grid_evidence is not None or self.phase_status is not None
+        )
+        if (
+            not isinstance(direct, DirectRoleBindingAuthority)
+            or not isinstance(self.basis, PhotoFrameSpatialDomainBasis)
+            or nominal_basis and not nominal_requested
+            or not nominal_basis and nominal_requested
+        ):
+            raise ValueError('photo lattice scope requires its original rank-three direct system')
+        if nominal_basis:
+            if (
+                not _calibrated_nominal_grid_input_available(
+                    fit,
+                    lattice,
+                    self.nominal_grid_evidence,
+                    self.phase_status,
+                )
+                or direct.state == EvidenceState.CONTRADICTED
+            ):
+                raise ValueError('photo lattice scope lacks its resolved calibrated Grid parent')
+        elif not _direct_lattice_input_available(fit, lattice):
             raise ValueError('photo lattice scope requires its original rank-three direct system')
         bound_indices = tuple(index for index, binding in enumerate(fit.role_bindings) if binding is not None)
         if tuple(item.role_index for item in self.native_inputs) != bound_indices:
@@ -139,9 +323,16 @@ class QualifiedLatticePhotoFrameInput:
                     or native.evidence_group_id != binding.evidence_group_id
                     or direction is None or direction.minimum < -limit or direction.maximum > limit
                     or not math.isfinite(edge.reference_trace_px)
-                    or self.basis == PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
+                    or self.basis in {
+                        PhotoFrameSpatialDomainBasis.DIRECT_LATTICE,
+                        PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID,
+                    }
                     and binding.use == SequenceBindingUse.PHASE_ANCHOR
-                    and not native.coordinate_authorized):
+                    and (
+                        not native.coordinate_authorized
+                        or self.basis == PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID
+                        and not native.fact.has_width_independent_coordinate_authority
+                    )):
                 raise ValueError('photo lattice scope changed a native coordinate or its original authority')
         if not self.native_inputs or len({item.observation.reference_trace_px for item in self.native_inputs}) != 1:
             raise ValueError('photo lattice scope requires one original coordinate reference')
@@ -171,7 +362,13 @@ class QualifiedLatticePhotoFrameInput:
     def _resource_bounds(self):
         edges = tuple({item.observation.observation_id: item.observation
                        for item in self.native_inputs}.values())
-        return lattice_photo_frame_input_bounds(self.fit, self.lattice_authority, edges)
+        return lattice_photo_frame_input_bounds(
+            self.fit,
+            self.lattice_authority,
+            edges,
+            nominal_grid_evidence=self.nominal_grid_evidence,
+            phase_status=self.phase_status,
+        )
 
     @property
     def retained_byte_bound(self):
@@ -190,7 +387,8 @@ class QualifiedLatticePhotoFrameInput:
         return hash((self.basis, self.fit.template.template_id, self.role_intervals_px,
             self.fit.phase_lattice_fit.integer_slot_offset, self.lattice_authority,
             self.direct_role_authority, tuple((item.role_index,item.evidence_group_id,
-                item.observation.observation_id) for item in self.native_inputs)))
+                item.observation.observation_id) for item in self.native_inputs),
+            self.nominal_grid_evidence, self.phase_status))
 
     def __hash__(self):
         return self._hash_value
@@ -198,7 +396,7 @@ class QualifiedLatticePhotoFrameInput:
 
 @dataclass(frozen=True)
 class LatticePhotoFrameDomain:
-    """An all-states interior inside one directly closed lattice hypothesis."""
+    """An all-states interior inside one frozen phase-side hypothesis."""
 
     source_extent: WorkspaceExtent
     width_axis: BoundaryAxis
@@ -304,14 +502,48 @@ class LatticePhotoFrameDomain:
         return fit == self.lattice_input.fit
 
 
-def prepare_lattice_photo_frame_domains(fit, direct, lattice, sequence_edges, *, source_extent, width_axis):
+def prepare_lattice_photo_frame_domains(
+    fit,
+    direct,
+    lattice,
+    sequence_edges,
+    *,
+    source_extent,
+    width_axis,
+    nominal_grid_evidence=None,
+    phase_status=None,
+):
     """Preserve an executed proof body even when its full interior is empty."""
-    if direct is None or not _direct_lattice_input_available(fit, lattice):
+    nominal_requested = (
+        nominal_grid_evidence is not None or phase_status is not None
+    )
+    if not isinstance(direct, DirectRoleBindingAuthority):
         return None, ()
+    if nominal_requested:
+        if (
+            not _calibrated_nominal_grid_input_available(
+                fit,
+                lattice,
+                nominal_grid_evidence,
+                phase_status,
+            )
+            or direct.state == EvidenceState.CONTRADICTED
+        ):
+            return None, ()
+        basis = PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID
+    elif not _direct_lattice_input_available(fit, lattice):
+        return None, ()
+    else:
+        basis = PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
     by_id = {edge.observation_id: edge for edge in sequence_edges}
     if len(by_id) != len(sequence_edges):
         raise ValueError('photo lattice scope needs unique original native observations')
     facts = {fact.role_index: fact for fact in direct.facts}
+    bound_indices = tuple(
+        index for index, binding in enumerate(fit.role_bindings) if binding is not None
+    )
+    if nominal_requested and tuple(facts) != bound_indices:
+        return None, ()
     native = []
     ordered = False
     for index, binding in enumerate(fit.role_bindings):
@@ -321,12 +553,25 @@ def prepare_lattice_photo_frame_domains(fit, direct, lattice, sequence_edges, *,
         if edge is None or edge.full_direction_interval_degrees is None:
             return None, ()
         fact = facts.get(index)
+        if nominal_requested:
+            if (
+                fact is None
+                or fact.observation_id != binding.observation_id
+                or fact.evidence_group_id != binding.evidence_group_id
+            ):
+                return None, ()
+            if binding.use == SequenceBindingUse.PHASE_ANCHOR:
+                if (not fact.has_width_independent_coordinate_authority
+                        or edge.physical_line_region is None):
+                    return None, ()
         if binding.use == SequenceBindingUse.PHASE_ANCHOR and (
                 fact is None or not fact.has_topology_independent_coordinate_authority
                 or edge.physical_line_region is None):
             ordered = True
         native.append(PhotoFrameNativeInput(index, binding.evidence_group_id, edge, fact))
     limit = PHOTO_BOUNDARY_MEASUREMENT_SPEC.maximum_measurable_line_angle_degrees
+    if not isinstance(source_extent, WorkspaceExtent) or not isinstance(width_axis, BoundaryAxis):
+        return None, ()
     length = source_extent.height if width_axis == BoundaryAxis.X else source_extent.width
     if (not native or len({item.observation.reference_trace_px for item in native}) != 1
             or any(item.observation.full_direction_interval_degrees.minimum < -limit
@@ -336,9 +581,17 @@ def prepare_lattice_photo_frame_domains(fit, direct, lattice, sequence_edges, *,
         return None, ()
     if ordered and ordered_native_role_intervals(fit, tuple(native)) is None:
         return None, ()
-    evidence = QualifiedLatticePhotoFrameInput(fit, lattice, direct, tuple(native),
-        PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES if ordered
-        else PhotoFrameSpatialDomainBasis.DIRECT_LATTICE)
+    evidence = QualifiedLatticePhotoFrameInput(
+        fit,
+        lattice,
+        direct,
+        tuple(native),
+        PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
+        if ordered and not nominal_requested
+        else basis,
+        nominal_grid_evidence=nominal_grid_evidence,
+        phase_status=phase_status,
+    )
     domains = tuple(LatticePhotoFrameDomain(source_extent, width_axis, evidence, ordinal)
                     for ordinal in range(1, fit.template.count + 1))
     ordered = domains if fit.template.direction > 0 else tuple(reversed(domains))
@@ -349,7 +602,25 @@ def prepare_lattice_photo_frame_domains(fit, direct, lattice, sequence_edges, *,
     return evidence, domains
 
 
-def lattice_photo_frame_domains(fit, direct, lattice, sequence_edges, *, source_extent, width_axis):
+def lattice_photo_frame_domains(
+    fit,
+    direct,
+    lattice,
+    sequence_edges,
+    *,
+    source_extent,
+    width_axis,
+    nominal_grid_evidence=None,
+    phase_status=None,
+):
     """Project every requested Frame, or expose no successful prefix."""
-    return prepare_lattice_photo_frame_domains(fit, direct, lattice, sequence_edges,
-        source_extent=source_extent, width_axis=width_axis)[1]
+    return prepare_lattice_photo_frame_domains(
+        fit,
+        direct,
+        lattice,
+        sequence_edges,
+        source_extent=source_extent,
+        width_axis=width_axis,
+        nominal_grid_evidence=nominal_grid_evidence,
+        phase_status=phase_status,
+    )[1]

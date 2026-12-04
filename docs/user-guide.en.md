@@ -201,7 +201,10 @@ When photo extents have independent evidence, the program checks each photo's to
 continuing the whole-scan competing-evidence search. All checks share the same resource limits; any incomplete
 required proof still leads to manual review.
 Confirmed longitudinal boundaries, photo order, and the full width range can also bound a measurement area;
-an unconfirmed boundary cannot narrow that area by itself. Complete boundary pairs within one photo can establish
+an unconfirmed boundary cannot narrow that area by itself. Once photo order has independent support, the full
+uncertainty of calibrated positions can support further top/bottom checks for photos without directly observed
+longitudinal edges. Existing boundary and direction uncertainty remains protected; missing necessary direction
+evidence or any failed safety check still requires manual review. Complete boundary pairs within one photo can establish
 their local direction on a bent strip. Source-wide height measurements compare top and bottom at the same position.
 Full original uncertainty and every competing interpretation remain protected; TIFF export requires all source-wide checks.
 Partial longitudinal edges must also stay inside the guaranteed top/bottom aperture over their complete original sampling
