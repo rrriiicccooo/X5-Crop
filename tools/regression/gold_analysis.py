@@ -61,9 +61,9 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v41"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v43"
-RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_and_complete_common_output"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v42"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v44"
+RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_and_complete_common_output"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
 SOURCE_TIMEOUT_SECONDS = 600
@@ -79,6 +79,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/gold_spatial_incidence.py",
     "tools/regression/material_registration_validation.py",
     "tools/regression/native_continuity_validation.py",
+    "tools/regression/native_member_review_validation.py",
     "tools/regression/photo_domain_support_validation.py",
     "tools/regression/photo_frame_output_validation.py",
     "tools/regression/photo_frame_report_validation.py",
@@ -1137,10 +1138,28 @@ def _retained_placement_gold_labels(
     sized_review = lane["source_native_size_review"]
     from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
+    from x5crop.detection.photo_geometry.native_member_review import (
+        NativeMemberReviewPortfolio, native_member_review_outputs,
+    )
     from x5crop.detection.photo_geometry.template_output import common_direct_use_budget_assessment
     for role, common_record, proof_type in (
             ("source_size_review", sized_review, SourceNativeSizeReview),
             ("common_output", common, CommonHOutput)):
+        if role == "common_output" and lane.get("native_member_review") is not None:
+            if common is None:
+                raise ValueError("native-member Review lost its complete Common parent")
+            parent = _read_common_proof(common, CommonHOutput)
+            native_members = _read_common_proof(lane["native_member_review"], NativeMemberReviewPortfolio)
+            if native_members.parent_common_id != parent.placement_id:
+                raise ValueError("native-member Review changed its complete Common parent")
+            proposals += tuple(("native_member_review", {
+                "placement_id": reference.placement_id,
+                "lane_id": parent.lane_id,
+                "state": "generated", "failure": None,
+                "output_footprints": typed_read_model(native_member_review_outputs(parent, reference)),
+                "direct_use_budget_assessments": typed_read_model(reference.direct_use_budget_assessments),
+                "acceptability_features": None,
+            }) for reference in native_members.reviews)
         if common_record is None:
             continue
         physical = _read_common_proof(common_record, proof_type)
@@ -1203,7 +1222,8 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         roles = [item["role"] for item in labels]
         common_count = roles.count("common_output")
         sized_count = roles.count("source_size_review")
-        derived_count = common_count + sized_count
+        member_count = roles.count("native_member_review")
+        derived_count = common_count + sized_count + member_count
         native_roles = roles[:len(roles)-derived_count]
         derived_roles = roles[len(roles)-derived_count:]
         independent_kinds = (
@@ -1217,7 +1237,8 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         independent_roles = native_roles[independent_start:]
         if (
             common_count > 1 or sized_count > 1
-            or derived_roles != ["source_size_review"] * sized_count + ["common_output"] * common_count
+            or derived_roles != (["source_size_review"] * sized_count
+                + ["native_member_review"] * member_count + ["common_output"] * common_count)
             or len(native_roles) > 4 + MAX_INDEPENDENT_PHASE_REVIEWS
             or len(labels) > MAX_RETAINED_SOURCE_PROPOSALS or len(set(ids)) != len(ids)
             or len(independent_roles) > MAX_INDEPENDENT_PHASE_REVIEWS
@@ -1259,7 +1280,7 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
                 raise ValueError("invalid retained placement gold label")
             counts[conformance] += 1
             budget_matrix[conformance][item["budget_state"]] += 1
-            if item["role"] in {"common_output", "source_size_review"}:
+            if item["role"] in {"common_output", "source_size_review", "native_member_review"}:
                 if item["acceptability_features"] is not None:
                     raise ValueError("derived output cannot borrow one native member's ranking features")
             else:

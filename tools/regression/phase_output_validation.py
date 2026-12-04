@@ -259,6 +259,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
     sized=production['source_native_size_review']
     retained += 0 if sized is None else read_proof(sized,SourceNativeSizeReview).own_retained_byte_bound
+    from x5crop.detection.photo_geometry.native_member_review import NativeMemberReviewPortfolio
+    native_members=production['native_member_review']
+    retained += (0 if native_members is None else
+        read_proof(native_members,NativeMemberReviewPortfolio).own_retained_byte_bound)
     from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
     recovery=production['global_common_size_recovery']
     retained += 0 if recovery is None else read_proof(recovery,GlobalCommonSizeRecovery).own_retained_byte_bound

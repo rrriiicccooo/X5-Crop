@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .template_cross_output_membership import complete_enclosing_output_members
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
@@ -218,6 +218,8 @@ class CommonHOutput:
     outer_placement: FormatPlacement | None = None
     enclosing_member_indices: tuple[int,...] = ()
     native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeCommonOutputSizeProof | None = None
+    budget_supported: bool = field(init=False)
+    native_output_retained_byte_bound: int = field(init=False)
 
     def __post_init__(self) -> None:
         ids = tuple(p.placement_id for p in self.placements)
@@ -363,6 +365,15 @@ class CommonHOutput:
             raise ValueError("common H output evaluation count exceeds member slots")
         if self.work.common_output_evaluation_count > first.output_slot_count:
             raise ValueError("common H output evaluation count exceeds slots")
+        # Freeze the completed parent's scalar summaries within its original
+        # member/output accounting. Late admission must not traverse children
+        # merely to discover that no metadata allowance remains.
+        object.__setattr__(self, 'budget_supported', self.failure is None
+            and all(output.budget_supported for output in self.output_footprints))
+        trace_count = max((len(binding.effective_trace_coordinates_px)
+            for placement in self.placements for binding in placement.cross_fit.direct_bindings), default=0)
+        object.__setattr__(self, 'native_output_retained_byte_bound',
+            photo_frame_output_storage_bounds(len(self.placements), first.output_slot_count, trace_count, 0)[1])
 
     @property
     def lane_id(self) -> str:

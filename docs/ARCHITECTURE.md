@@ -747,7 +747,7 @@ ordinal；峰坐标和数量受该单 profile 查询域约束。Runtime 与报�
 清晰边界跟踪使用全部已测 trace，仍逐线要求唯一相容峰、原三区域及连续性；缺测不补点，不按候选或
 窗口预算选取子集。原拟合与物理闭合 owner 保持，完整 raw 的实际保留量及九条 trace 的峰捕获预留
 进入同一 source 账本，不增加像素查询或资源池。扩大实际测量范围只减少有依据的域外外推，不授予
-aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，报告 schema 为 173。
+aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 174。
 
 Coarse 只保留全部合格的独立 broad side raw path，不进行 min×max 配对。每侧先在全局 Cross
 512 observation 剩余额度内拟合一次，整批原始 side 数超过额度时不做部分拟合并返回 typed bound。
@@ -2193,6 +2193,30 @@ donor 来源、尺寸及实际测量费用由报告重新构造；删除未改�
 绑定原不可变阶段 receipt，并复用已核验的逐照片集合，避免重复求解。新派生编号只允许双射重命名，
 原 source、边界、scope、parent 与 native footprint 标识保持。Debug 单独标记人工方案，不进入最终输出。
 
+完整共同方案已取得成员资格、但共同窗口预算失败时，可另存 `NativeMemberReviewPortfolio`，引用其中
+已经保存的完整原生输出。每个成员实际 footprint 的 `(lane_id, lane_ordinal)` 集合必须精确覆盖整源
+全部 requested slots；局部照片的 `FormatPlacement.output_slot_count` 不能代替此检查，不能平移或重复
+一个局部窗口补齐其它照片。已占用 canonical、phase 或尺寸 Review 身份的成员不重复保留；其余完整
+成员先按原 Common 顺序冻结，再逐份核验自身窗口预算，失败预算也保留。只借全部旧项之后的空位，
+所有新成员合计超过原三十五份总量时整批拒绝，不按预算、黄金或排名取成功前缀。原完整 Common、
+全部竞争和失败保持；此记录位于原 Gate 与尺寸 Review 之后，不成为 selection 或 TIFF 输出依据。
+
+新记录仅保存原父 ID、成员索引、逐 slot 原 footprint 索引／ID 及自身预算，几何由原 Common 独占。
+不读取像素，不新增 fit、projection、尺寸或窗口求解。令 M、F、U 分别为原成员数、完整 requested slot
+数及已存 native footprint 数，V 为这些 footprint 的 mandatory／requested／required／canonical 顶点总数，
+I 为所访问 placement、lane、geometry 及旧占用标识的字符总数，K 为旧 retained root 占用数。先从原
+Common work 的 `member_budget_evaluation_bound` 取得完整 U，复用过的输出也不漏计。原 Common 构造
+同时冻结自身预算是否通过及原 native 存储界两个标量，并由 typed 回读重算，后置准入不为适用性或存储
+检查重新遍历成员。长度预检先预留
+`4096+128(M+F+U+K)` 次访问及 `8192+256(M+F+U+K)` bytes；不足时不遍历成员或构造旧 ID 集，
+新增访问为零。已开始的长度遍历即使后续拒绝也保留费用与实际峰值。完整身份扫描再预留
+`16I` 次访问；自身预算及构造、runtime 核验和两次外部重放合计预留
+`4[4096U+256(V+U)max(1,bit_length(V+1))]` 次访问。引用／预算保留量为
+`4096+2048(M+U)+4I` bytes，峰值另加 `8192+256(M+F+U+K)+64V` bytes。原测量、已启动 Frame
+测量、global sizing 与 source sizing 的独立增量费用及仍存活父项一起进入原 `128N`／`10N+32 MiB`
+总池；不重复累加各旧 plan 的 prior。后置完整历史资格继续预留新引用的存活量。普通报告按原父重建
+完整引用和自身预算，开发报告再绑定不可变阶段费用；不借共同窗口的 member budget 作为自身预算。
+
 已有完整全局共同成员资格、但共同窗口预算失败时，`GlobalCommonSizeRecovery` 可在同一原生测量与剩余
 登记／membership／Cross 上限内补建逐照片测量。局部集合仍可未闭合，只有已唯一闭合的独立 aperture
 边对可以提供尺寸；其它局部解释和失败全部保留，不能替代或排除原全局成员。`NativeCommonOutputSizeProof`
@@ -2926,7 +2950,7 @@ Broad 原子与关联、Cross line／family receipt 共用 typed 解码，核对
 每条 lane 可另存一份 `independent_phase_review`，含最多三十份完整解释。它属于固定 `review_only` scope，独立于 canonical
 competition、alternatives、source proposal、共同 H、selected output 与两级 Gate；普通与 development
 报告保存相同的完整记录。黄金原单 placement 集合上限为三十四份，完整共同输出最多一份；单 parent
-实测尺寸 Review 可借剩余位置，全部 retained 输出总上限仍为三十五。canonical selection 两份与额外 Cross 提案的
+实测尺寸 Review 及完整原生成员 Review 可借剩余位置，全部 retained 输出总上限仍为三十五。canonical selection 两份与额外 Cross 提案的
 边界由第 9 节定义，独立 Review 不占用这些位置。
 记录按 `native_endpoint → source_clipped_terminal → intrinsic_refit → projection_input` 排序；前三类各自
 上限为十二、六、十二份。前三类完成后，原三十份总量有空位时，最多追加两份原 projection input 的
@@ -3144,7 +3168,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 172。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 174。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3825,6 +3849,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_output.py`、`output_model.py` | JointPlacementEnvelope、实际 sequence constraint basis/identity、固定 source W/H 身份、完整 mandatory、固定 requested、source clipping 与可见内容包含；enclosing risk 只作诊断 |
 | `photo_geometry/template_runtime_model.py`、`detector.py` | `TemplatePlacementProposal` / `TemplateSourceProposal`、eligibility/selection handoff 与顶层编排；proposal 不授权正式输出 |
 | `photo_geometry/template_retained_proposal_capacity.py`、`source_native_size_review.py` | 原三十五份总保留容量内的身份计数、独立单 parent 尺寸 recipe、准入及原生保护／工作重放；不驱逐原提案或授予自动权限 |
+| `photo_geometry/native_member_review.py` | 原完整 Common 中覆盖全部 requested slots 的已有原生成员引用、独立自身预算、空余容量与原工作池核验；仅供 Review，不复制几何或参与自动选择 |
 | `photo_geometry/template_source_domain.py` | 已登记 lane 与真实 TIFF 外缘的 phase 源域及终端截断判定；不授予裁切权限 |
 | `photo_geometry/template_native_retention.py`、`template_source_clipped.py` | 从既有 projection 记录按十二个原生依据/端点类与六个源截断类保留完整解释及分类工作量 |
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |
@@ -4014,8 +4039,9 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   可复算一致；`tools/verify accuracy` 薄调用同一个 release analysis owner。任何已知错误 auto 或 calibration
   drift 都使 release detection gate 失败。
   合格提案统计也包含完整 Common 输出和独立单 parent 实测尺寸 Review 自身的离线黄金和逐成员最坏
-  预算结果，分别以 `common_output` 与 `source_size_review` 标签保留；后者排在唯一 Common 标签前。
-  两者不能借用 native 提案的安全、预算或特征向量，也不进入单 placement 排序实验；缺证和失败照实
+  预算结果，分别以 `common_output` 与 `source_size_review` 标签保留。显式保留的完整原生成员另以
+  `native_member_review` 标签读取原 footprint 和自身预算，位于尺寸 Review 之后、唯一 Common 之前。
+  各项不能借用其它提案的安全、预算或特征向量，也不进入单 placement 排序实验；缺证和失败照实
   计入。容量未准入的尺寸诊断保留在原报告中，不新增 retained label。全部记录仍受同一三十五份总上限
   约束，原单 placement／phase 子集上限保持。该统计不授予 Runtime 权限。
   保留开发分析产物使用 `tools/verify diagnostic --gold-analysis --output-root <path>`，可用重复的

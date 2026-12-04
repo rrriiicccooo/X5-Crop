@@ -86,7 +86,10 @@ The primary and retained competing interpretation each check their own boundarie
 Reports show evidence for registered partners and physical conflicts. Incomplete coverage of competing interpretations
 requires manual review; fitting two proposals into one window alone does not qualify the result for automatic output.
 Production reports retain the original competing-member ledger, all existing proposals, independent Review proposals,
-and the final safety decision. When positioning still has unresolved plural competition, Debug Analysis development
+and the final safety decision. If a common crop exceeds its margin, reports may also retain its native proposals that
+cover every requested photo, with their own boundaries and margins. These proposals still require manual review;
+a local measurement of one photo cannot supply the other photos' crop proposals.
+When positioning still has unresolved plural competition, Debug Analysis development
 reports additionally check each historical member's own width, height, top/bottom association, and protection budget.
 These reports distinguish qualified, physically refuted, and unresolved members.
 Reports distinguish width measured from native photo pairs from joint derivations, retaining the

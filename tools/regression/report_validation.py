@@ -2310,6 +2310,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
         NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, NativeCommonOutputSizeProof,
     )
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
+    from x5crop.detection.photo_geometry.native_member_review import NativeMemberReviewPortfolio
     from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
@@ -2331,7 +2332,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
                      TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact,
                      NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, SourceNativeSizeReview, NativeCommonOutputSizeProof,
-                     GlobalCommonSizeRecovery):
+                     GlobalCommonSizeRecovery, NativeMemberReviewPortfolio):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -3424,6 +3425,9 @@ def _validate_geometry(
         validate_global_common_size_recovery(lane,source_output_count=geometry['output_slot_count'],
             source_geometry=expected_shared or _read_common_proof(lane['source_scan_geometry'],SourceScanGeometry),
             expected_source_extent=expected_source_extent,read_proof=_read_common_proof)
+        from .native_member_review_validation import validate_native_member_review
+        validate_native_member_review(lane, source_output_count=geometry['output_slot_count'],
+            expected_source_extent=expected_source_extent, read_proof=_read_common_proof)
         lane_ids.append(lane_id)
         source_lane_proposal = next(
             (item for item in (proposal, *alternatives)
@@ -4697,6 +4701,8 @@ def _validate_development(record: dict[str, Any]) -> None:
             or lane["independent_phase_review"] != production_lane["independent_phase_review"]
             or "source_native_size_review" not in lane
             or lane["source_native_size_review"] != production_lane["source_native_size_review"]
+            or "native_member_review" not in lane
+            or lane["native_member_review"] != production_lane["native_member_review"]
             or "global_common_size_recovery" not in lane
             or lane["global_common_size_recovery"] != production_lane["global_common_size_recovery"]
             or "common_h_output" not in lane
@@ -4818,6 +4824,9 @@ def _validate_development(record: dict[str, Any]) -> None:
             source_output_count=production_geometry['output_slot_count'],
             source_geometry=original_shared or _read_common_proof(lane['source_scan_geometry'],SourceScanGeometry),
             layout=record['measurement']['layout'],read_proof=_read_common_proof)
+        from .native_member_review_validation import validate_native_member_review_context
+        validate_native_member_review_context(lane, production_lane, prepared_native,
+            source_output_count=production_geometry['output_slot_count'], read_proof=_read_common_proof)
         _validate_common_authority_provenance(lane, production_lane, development["measurement"]["queries"])
         _validate_holder_fill_provenance(lane, production_lane, development["measurement"],
                                         layout=record["measurement"]["layout"])

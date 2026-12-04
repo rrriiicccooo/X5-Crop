@@ -7,7 +7,7 @@ from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
 from .model import QueryPurpose
 from .broad_material_association import BroadAssociationState
 from .source_native_size_review import SourceNativeSizeWork, source_native_size_review_plan
-from .template_common_output import CommonHOutput, CommonHOutputAuthority, photo_frame_output_storage_bounds
+from .template_common_output import CommonHOutput, CommonHOutputAuthority
 from .template_phase_model import PhaseFitStatus
 from .template_output import common_h_output_footprint
 from .template_photo_frame_collection import PhotoFrameCrossCollection, build_photo_frame_cross_collection
@@ -18,9 +18,7 @@ from .template_runtime_model import template_pre_frame_live_temporary_bytes
 
 
 def global_common_retained_byte_bound(original):
-    trace_count=max((len(binding.effective_trace_coordinates_px)
-        for placement in original.placements for binding in placement.cross_fit.direct_bindings),default=0)
-    return photo_frame_output_storage_bounds(len(original.placements),original.output_slot_count,trace_count,0)[1]
+    return original.native_output_retained_byte_bound
 
 
 def global_common_collection_retained_byte_bound(batch):

@@ -294,6 +294,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 ),
                 "common_h_output": lane.common_h_output,
                 "source_native_size_review": lane.source_native_size_review,
+                "native_member_review": lane.native_member_review,
                 "global_common_size_recovery": lane.global_common_size_recovery,
                 "common_h_authority": lane.placement_competition.common_h_authority,
                 "photo_frame_cross_attempt": (

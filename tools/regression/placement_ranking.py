@@ -77,9 +77,9 @@ def _examples(records: Sequence[dict[str, Any]]) -> tuple[RankingExample, ...]:
     result = []
     for record in records:
         for candidate in record["retained_placement_gold_labels"]:
-            # Complete common and independently sized Review outputs have
-            # their own window proofs, without a placement feature vector.
-            if candidate["role"] in {"common_output", "source_size_review"}:
+            # Derived outputs and explicit native-member Review references
+            # have no independent placement-ranking feature vector.
+            if candidate["role"] in {"common_output", "source_size_review", "native_member_review"}:
                 if candidate["acceptability_features"] is not None:
                     raise ValueError("derived output cannot borrow native ranking features")
                 continue
