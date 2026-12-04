@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .template_cross_output_membership import complete_enclosing_output_members
+
 from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
@@ -535,14 +537,9 @@ def common_h_fit_members(
             or registration.membership.state != MembershipState.COMPLETE):
         return None
     cross.receipt.validate_bounds()
-    if (cross.support_output_eligible and 1 < len(cross.enclosing_support_fits) <= MAX_CROSS_PAIRS
-            and all(group in cross.fit_groups and not group.fit.conditional_family_ids
-                    for group in cross.conditional_fit_groups)
-            and not any(group.independently_supported and group.fit.direct_pair
-                        for group in cross.fit_groups)
-            and tuple(fit.direct_bindings for fit in cross.enclosing_support_fits) == cross.support_pair_bindings
-            and all(not fit.conditional_family_ids for fit in cross.enclosing_support_fits)):
-        return cross.enclosing_support_fits, (tuple(range(len(cross.enclosing_support_fits))), ())
+    enclosing_members = complete_enclosing_output_members(cross)
+    if enclosing_members is not None:
+        return enclosing_members, (tuple(range(len(enclosing_members))), ())
     if (cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
             or cross.aperture_aspect_ratio_authority.blocks_cross_resolution):
         return None

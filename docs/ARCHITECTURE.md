@@ -3200,6 +3200,14 @@ raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储
 当前 domain proof、tracking、membership 和 solver 各计一次；普通早期复用不再累加旧计划。
 有实际 scope、证明访问、追踪、拟合或其它失败的阶段均不进入此补全，不重置上限或丢弃失败证据。
 父校验分别重放旧空阶段和新的完整 Grid 范围，历史峰取最大值，新增活集仍按同时存活量计费。
+当逐照片正式 AP 组完全为空、原 membership／投影覆盖均已完成时，该 scope 可复用全图 Common
+已有的完整 enclosing support 集合准入。共享 owner `template_cross_output_membership.py` 核对原
+`support_output_eligible`、全部 support pair／fit 一一对应、原上限与 conditional 依赖；局部入口比全图
+更严格，任何非空正式 AP 组均不进入该补全。全部原支撑仍须各自通过同 scope／原 coarse 身份、
+完整方向、H、纵向投影及后续每成员窗口预算，不能发布成功前缀。原 retained AP 诊断、失败和工作
+保留，不将其标记物理反证或升级坐标；best 不在输出成员中只适用于上述完整 support-only 集合。
+全图原登记未完成时，全图 Common 仍拒绝；局部证明不改写全图 membership 状态。此项不重跑
+registration／Cross、不添加拟合、像素、成员额度或资源池；后续新增物化继续使用原整批预留。
 逐照片 Cross 在 assessment 前为所有可能 TOP×BOTTOM 尝试预留独立方向证明费用，失败 pair 同样计入，
 不能按成功 candidate 数收费。单 pair 的一次构造／至多两次父重放界为 `1024+128(V+R)+8I` 次 metadata
 访问，V／R 包含原始及有效顶点／raw，I 为全部身份字符数；完整有界构造、成员校验及后续 fit 副本共按
@@ -3783,6 +3791,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_alignment_diagnostic.py` | theoretical-vs-observed residual 的只读诊断 |
 | `photo_geometry/interval_math.py`、`template_cross*.py`、`template_cross_support.py` | 共享 interval 运算、source H 校准、局部 top/bottom 方向闭合、typed producer bound 与 enclosing support；`template_cross_longitudinal.py` 独占完整长轴投影 authority，`template_cross_review.py` 仅拥有单侧 Review recipe 与统计 H 分类 |
 | `photo_geometry/template_native_cross_direction_model.py`、`template_native_cross_directions.py` | 同照片各自完整获权原生边的全跨度有序证明与父几何／费用重放；不合成共同方向或授予其它权限 |
+| `photo_geometry/template_cross_output_membership.py` | 全图与严格局部入口共用的完整 enclosing 输出成员谓词；原登记完整性和最终几何／预算仍由调用 owner 核验 |
 | `photo_geometry/template_enclosing_support_aperture.py` | selected unique enclosing support 内的黄金校准 aperture-center authority、精确 observation-set provenance、物理 containment 交集与 typed conflict；rank 0，不选 geometry |
 | `photo_geometry/template_placement.py`、`template_selection.py` | source-axis frame 的一次 compose、显式 overlap 的 cross-support 去重，以及 proposal 之后的离散 eligibility/winner/runner |
 | `photo_geometry/template_acceptability_features.py` | 已有 placement 的冻结数值特征、单位、missingness 与 provenance；不求解几何、计算预算、评分或批准 |

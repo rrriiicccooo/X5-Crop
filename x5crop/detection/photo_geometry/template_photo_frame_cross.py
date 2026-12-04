@@ -8,6 +8,7 @@ from ...domain import EvidenceState
 from .model import BoundaryRole
 from .output_model import OutputBoundaryUse
 from .template_cross import fit_template_cross
+from .template_cross_output_membership import complete_scoped_enclosing_output_members
 from .template_cross_model import (
     CrossFailureKind, CrossFit, CrossFitCompetition, CrossFitStatus,
     CrossHeightProjectionBasis, CrossLineProjectionBasis, CrossRoleBinding, TemplateCrossInput,
@@ -90,9 +91,14 @@ def photo_frame_fit_members(cross,registration,inputs):
             or inputs.photo_frame_measurement_scope!=registration.scope
             or cross.template_id!=inputs.template.template_id):
         raise ValueError('Frame Cross fit set borrowed another measurement scope')
+    # The same complete enclosing set already admitted by global Common can
+    # cover this independently registered Frame when its formal AP producer
+    # is empty. Keep the retained AP diagnostic and its unresolved failure;
+    # neither its coordinates nor a successful support prefix gain authority.
+    support_only = complete_scoped_enclosing_output_members(cross) is not None
     if (cross.status not in (CrossFitStatus.RESOLVED,CrossFitStatus.UNRESOLVED)
             or cross.status==CrossFitStatus.UNRESOLVED and cross.failure_kind not in (
-                CrossFailureKind.NON_EQUIVALENT_FITS,CrossFailureKind.FAMILY_ASSIGNMENT_UNRESOLVED)
+                CrossFailureKind.NON_EQUIVALENT_FITS,CrossFailureKind.FAMILY_ASSIGNMENT_UNRESOLVED) and not support_only
             or cross.aperture_aspect_ratio_authority.blocks_cross_resolution
             or registration.registered.membership_receipt is None
             or registration.registered.membership_receipt.state!=MembershipState.COMPLETE):
@@ -145,7 +151,7 @@ def photo_frame_fit_members(cross,registration,inputs):
         if fit not in members:
             members.append(fit)
         support_indices.append(members.index(fit))
-    if not 1<=len(members)<=MAX_CROSS_PAIRS or cross.best not in members:
+    if not 1<=len(members)<=MAX_CROSS_PAIRS or cross.best not in members and not support_only:
         return None
     return tuple(members),(mapping[0],mapping[1]),coverage,tuple(support_indices)
 
