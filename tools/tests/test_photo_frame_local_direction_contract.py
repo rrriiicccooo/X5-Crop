@@ -4,6 +4,7 @@ from dataclasses import replace
 import unittest
 
 from tools.tests.test_native_photo_frame_height_contract import _binding, _frame_fixture
+from tools.tests.test_independent_native_cross_direction_contract import _scope, _binding as _native_binding
 from x5crop.domain import FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryRole
@@ -64,11 +65,31 @@ class PhotoFrameLocalDirectionContractTest(unittest.TestCase):
                 self.assertEqual(self.assess(bottom=changed),
                                  (None, CrossFailureKind.DIRECTION_INCOMPATIBLE))
 
-    def test_actual_full_direction_contradiction_remains_a_failure(self):
+    def test_distinct_full_directions_require_a_separate_complete_order_proof(self):
         top = replace(self.top, full_direction_interval_degrees=FiniteInterval(-1.0, 0.1))
         bottom = replace(self.bottom, full_direction_interval_degrees=FiniteInterval(0.6, 1.0))
-        self.assertEqual(self.assess(top=top, bottom=bottom),
+        candidate, failure = self.assess(top=top, bottom=bottom)
+        self.assertIsNone(failure)
+        self.assertTrue(candidate.direction_ready)
+        self.assertIsNone(candidate.direction_interval)
+        self.assertIsNone(candidate.source_direction)
+        self.assertIsNotNone(candidate.independent_native_direction_proof)
+        self.assertEqual((candidate.top, candidate.bottom), (top, bottom))
+        self.assertEqual(self.assess(top=top, bottom=replace(bottom, physical_line_region=None)),
                          (None, CrossFailureKind.DIRECTION_INCOMPATIBLE))
+
+    def test_positive_reference_height_does_not_admit_crossing_frame_endpoints(self):
+        scope = _scope()
+        top = _native_binding(scope, BoundaryRole.TOP, 40.0, angle=3.0,
+                              full=FiniteInterval(2.8, 3.2))
+        bottom = _native_binding(scope, BoundaryRole.BOTTOM, 42.5, angle=-3.0,
+                                 full=FiniteInterval(-3.2, -2.8))
+        self.assertEqual(_direct_candidate(top, bottom,
+            fixed_height=FiniteInterval.exact(2.5), canonical_height_px=2.5,
+            minimum_shared_trace_support=2,
+            longitudinal_support_domain_groups_px=((scope.domain.common_interior_px,),),
+            photo_frame_measurement_scope=scope),
+            (None, CrossFailureKind.DIRECTION_INCOMPATIBLE))
 
 
 if __name__ == '__main__':
