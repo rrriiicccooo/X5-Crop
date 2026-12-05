@@ -181,7 +181,13 @@ def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridg
             measurement_work=TemplateMeasurementWorkReceipt(2,
                 top.coverage.pixel_query_count + bottom.coverage.pixel_query_count, 2,
                 combined_measurement_peak((top.coverage, bottom.coverage), None), (top.coverage, bottom.coverage)),
-            measurement_plan=SimpleNamespace(pixel_bounds=SimpleNamespace(max_peak_temporary_bytes=maximum_bytes)),
+            measurement_plan=SimpleNamespace(
+                pixel_bounds=SimpleNamespace(
+                    max_pixel_queries=128 * lane.domain.work_box.width
+                    * lane.domain.work_box.height,
+                    max_peak_temporary_bytes=maximum_bytes,
+                ),
+            ),
             measurement_sets=(top, bottom), sequence_edges=edges, source_frame_width_authority=width,
             top_cross_bindings=cross_input.top_bindings, bottom_cross_bindings=cross_input.bottom_bindings,
             raw_cross_observations=registration.observations,
@@ -213,7 +219,7 @@ def _produce(case, *, source_count=3, warm=0):
         work = prepared.cross_registration_work
         maximum_coherent_role_value_visits = max(
             0,
-            128 * prepared.lane.domain.work_box.width * prepared.lane.domain.work_box.height
+            prepared.measurement_plan.pixel_bounds.max_pixel_queries
             - prepared.measurement_work.pixel_query_count
             - prepared.measurement_work.peak_source_value_visit_bound,
         )

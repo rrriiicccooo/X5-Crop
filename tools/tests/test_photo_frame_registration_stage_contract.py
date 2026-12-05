@@ -161,7 +161,16 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
         receipt = replace(inputs.original_registration_work.membership,
             initial_visit_budget=4096-stage.own_membership_visit_count,
             initial_retained_scope_prefix_bytes=stage.started_retained_byte_bound)
-        budget = replace(complete.budget, initial_membership_visit_count=0, initial_retained_scope_bytes=0)
+        budget = replace(
+            complete.budget,
+            initial_membership_visit_count=0,
+            initial_retained_scope_bytes=0,
+            maximum_coherent_role_value_visits=max(
+                0,
+                complete.budget.maximum_coherent_role_value_visits
+                - stage.work.coherent_role_value_visit_bound,
+            ),
+        )
         result = owner.assess_photo_frame_cross_stage(stage, phase=inputs.phase, original_cross_input=inputs.original_input,
             coarse_bindings=(), solver_budget=budget, following_membership=receipt)
         self.assertTrue(result.complete)

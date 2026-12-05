@@ -32,8 +32,14 @@ from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossFailureKind,
     build_photo_frame_cross_collection,
 )
+from x5crop.detection.photo_geometry.template_photo_frame_measurement import (
+    photo_frame_measurement_views,
+)
 from x5crop.detection.photo_geometry.template_photo_frame_support import (
     native_photo_frame_domains,
+)
+from x5crop.detection.photo_geometry.photo_frame_polarity_tracking import (
+    photo_frame_tracking_preflight_bytes,
 )
 from x5crop.detection.photo_geometry.template_registration import (
     project_cross_solver_bindings,
@@ -213,15 +219,22 @@ def _build_collection(
     maximum_temporary_bytes: int = 2_000_000_000,
     prior_peak_temporary_bytes: int = 0,
 ):
-    original_source_value_visits = sum(
-        item.coverage.pixel_query_count
-        + item.coverage.value_visit_bound
-        for item in inputs.measurement_sets
+    # This synthetic collection has no prepared measurement work object; its
+    # declared source work box is SOURCE_EXTENT and owns the same 128N cap.
+    source_pixel_query_bound = (
+        128 * inputs.source_extent.width * inputs.source_extent.height
+    )
+    original_measurement_pixel_queries = sum(
+        item.coverage.pixel_query_count for item in inputs.measurement_sets
+    )
+    original_measurement_source_value_visits = sum(
+        item.coverage.value_visit_bound for item in inputs.measurement_sets
     )
     maximum_coherent_role_value_visits = max(
         0,
-        128 * inputs.source_extent.width * inputs.source_extent.height
-        - original_source_value_visits,
+        source_pixel_query_bound
+        - original_measurement_pixel_queries
+        - original_measurement_source_value_visits,
     )
     return build_photo_frame_cross_collection(
         phase=inputs.phase,
@@ -289,7 +302,12 @@ class PhotoFrameCrossCollectionContractTest(unittest.TestCase):
             remaining_membership -= sum(
                 scope.work.visited_count for scope in receipt.scopes
             )
-            retained_prefix += collection.work.registration_retained_byte_bounds[index]
+            coherent = registration.registered.coherent_role_work
+            self.assertIsNotNone(coherent)
+            retained_prefix += (
+                collection.work.registration_retained_byte_bounds[index]
+                - coherent.requested_retained_byte_bound
+            )
 
         remaining_pairs = (
             budget.maximum_compatible_pairs - budget.initial_compatible_pair_count
@@ -364,10 +382,28 @@ class PhotoFrameCrossCollectionContractTest(unittest.TestCase):
         self.assertEqual(missing_role.registrations, ())
 
     def test_complete_tracking_storage_is_rejected_before_any_frame_runs(self):
-        baseline = _build_collection(_build_inputs())
+        baseline_inputs = _build_inputs()
+        baseline = _build_collection(baseline_inputs)
+        views = photo_frame_measurement_views(
+            *baseline_inputs.measurement_sets,
+            tuple(scope.domain for scope in baseline.frame_scopes),
+        )
+        raw_counts = tuple(
+            len(top.transitions) + len(bottom.transitions)
+            for top, bottom in views
+        )
+        trace_counts = tuple(
+            len(top.query.trace_positions_px) + len(bottom.query.trace_positions_px)
+            for top, bottom in views
+        )
+        pre_tracking_peak = (
+            baseline.budget.prior_peak_temporary_bytes
+            + baseline.work.domain_proof_retained_byte_bound
+            + photo_frame_tracking_preflight_bytes(raw_counts, trace_counts)
+        )
         limited = _build_collection(
             _build_inputs(),
-            maximum_temporary_bytes=baseline.work.peak_temporary_byte_bound - 1,
+            maximum_temporary_bytes=pre_tracking_peak - 1,
         )
         self.assertFalse(limited.complete)
         self.assertEqual(
