@@ -70,9 +70,13 @@ def _fixture(
 ):
     root.mkdir(parents=True, exist_ok=True)
     source = root / "135.tif"
+    # Exercise rendering with a source large enough for the complete Cross
+    # role projection. Keep the same six-frame scene and physical proportions;
+    # the tiny 100-row version legitimately exhausts the source work budget.
+    pixels = np.repeat(np.repeat(_full_135_pixels(), 2, axis=0), 2, axis=1)
     tifffile.imwrite(
         source,
-        _full_135_pixels(),
+        pixels,
         photometric="rgb",
         planarconfig="contig",
     )
