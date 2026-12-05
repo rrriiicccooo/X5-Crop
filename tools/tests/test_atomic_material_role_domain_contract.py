@@ -357,8 +357,9 @@ class AtomicMaterialRoleDomainContractTest(unittest.TestCase):
             if abs(end.canonical_position_px-fit.model_role_positions_px[index]) <= 3.0), (1, 3))
         self.assertEqual(tuple(index for index in (2, 4)
             if abs(start.canonical_position_px-fit.model_role_positions_px[index]) <= 3.0), (2, 4))
-        self.assertTrue(fit.template.frame_width_px.contains(end.canonical_position_px-100.0))
-        self.assertTrue(fit.template.frame_width_px.contains(110.0-start.canonical_position_px))
+        width = fit.template.frame_width_px
+        self.assertTrue(width.minimum <= end.canonical_position_px-100.0 <= width.maximum)
+        self.assertTrue(width.minimum <= 110.0-start.canonical_position_px <= width.maximum)
 
         refined = _refine_local_role_bindings(fit, (end, start), (band,))
 
