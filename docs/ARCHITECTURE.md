@@ -4158,7 +4158,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   metadata 预留为 `4096+128(Q+L)+256P+512R` 次访问、`8192+1024(Q+L+P+2R)` bytes；值访问加入
   原 `128N` 总池，索引／锚点保留量加入原内存预检。先按长度预检，再建索引与读像素，失败整批不读。
   所需预留量与是否完成处理分别记录，不把失败的预留值声称为已测量工作。
-  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 39／42。
+  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 43／45。
   它们帮助区分测量缺口与关联缺口，不改变黄金包含判据、Gate 或共同窗口资格。
   `tools/verify accuracy` 继续负责完整 release detection gate。
 - 边界特征研究使用 `tools/verify diagnostic --gold-boundary-features --axes HW --output-root <new-root>`。
