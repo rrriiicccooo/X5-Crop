@@ -528,7 +528,7 @@ def _fit_from_candidate(
                 source_observation_ids=(top.observation_id,),
                 independent_support_region_count=top.independent_support_region_count,
                 source_spanning_continuous=top.source_spanning_continuous,
-                role_authorized=top.role_authorized,
+                role_authorized=top.has_aperture_role_authority,
                 measurement_scope_id=top.measurement_scope_id,
             ),
         )
@@ -572,7 +572,7 @@ def _fit_from_candidate(
                 source_observation_ids=(bottom.observation_id,),
                 independent_support_region_count=bottom.independent_support_region_count,
                 source_spanning_continuous=bottom.source_spanning_continuous,
-                role_authorized=bottom.role_authorized,
+                role_authorized=bottom.has_aperture_role_authority,
                 measurement_scope_id=bottom.measurement_scope_id,
             ),
         )

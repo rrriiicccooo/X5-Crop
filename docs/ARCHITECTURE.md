@@ -894,8 +894,9 @@ parents 独立重放；构造或重放资源不足时撤销本阶段新增前缀
 多数；同 trace 别名不重复投票，冲突拒绝整条新角色依据。`coherent_cross_roles.py` 在已登记
 direct TOP／BOTTOM 上保存独立 `coherent_role_support`，原 `role_authorized`、原始纹理、区域数、
 source-spanning 标记、位置和方向保持。原始角色未通过且没有条件 family 的原生线才能新增该证明；
-它只补充本侧背景方向，不生成另一侧角色、照片归属、序号、W／H 或自动批准权限。推断侧继续保留
-原 parent 的 raw 标记，不能把新增资格折叠成直接测量。所有原竞争继续进入原 Cross 与完整窗口检查。
+它只补充本侧背景方向，不生成照片归属、序号、W／H 或自动批准权限。已有固定 H 的补边路径沿用
+父边有效资格，明确保存推断 evidence 和原 parent IDs；推断侧不产生新的直接测量或原生 rank。
+所有原竞争继续进入原 Cross 与完整窗口检查。
 
 全源证明在原 canonical 注册后、source W 与 phase 工作账本冻结后、membership 之前建立；逐照片证明在全部原 scope
 注册及 namespace 完成后统一预检，整批通过后才附加到完整登记结果。每份证明绑定原 query、完整
