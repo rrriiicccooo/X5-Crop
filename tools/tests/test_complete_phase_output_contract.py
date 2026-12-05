@@ -42,7 +42,8 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         with patch("x5crop.detection.photo_geometry.template_phase_output.prove_common_source_size",
                    side_effect=AssertionError("raw reconstruction ran after exhaustion")):
             proof = _build_complete_phase_output(lane, retained_review_bytes=0,
-                preparation=raw, direct_preparation=raw)
+                preparation=raw, direct_preparation=raw,
+                native_preparation=SimpleNamespace(reserved_bytes=0,parent=None))
         self.assertTrue(proof.bound_exceeded)
         self.assertEqual(len(proof.source_size_proof.member_keys), 3)
         self.assertEqual(proof.source_size_proof.work_units, 0)

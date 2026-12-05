@@ -150,7 +150,8 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
         with patch("x5crop.detection.photo_geometry.template_phase_output.assess_phase_member_output",
                    side_effect=all_members):
             built = _build_complete_phase_output(lane, retained_review_bytes=0,
-                preparation=preparation, direct_preparation=preparation)
+                preparation=preparation, direct_preparation=preparation,
+                native_preparation=SimpleNamespace(reserved_bytes=0,parent=None))
         self.assertEqual(built.state, EvidenceState.SUPPORTED)
         self.assertEqual(len(built.members), 3)
         self.assertEqual(built.common_member_keys, keys)
