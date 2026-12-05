@@ -1208,7 +1208,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
                                 native_preparation) -> CompletePhaseOutputProof:
     scopes = lane.phase_competition.competition_scopes
     proofs = []
-    units = 0
+    # The complete ledger remains payable even when a member exhausts the pool.
+    partition_work = 3 * sum(len(scope.members) for scope in scopes) + 2 * len(scopes)
+    units = partition_work
     partition_bytes = 384 * sum(len(scope.members) for scope in scopes)
     retained_bytes = partition_bytes + sum(scope.retained_bytes for scope in scopes)
     preparation_reserve = (preparation.reserve_bytes(lane.coarse_support.enclosing_side_facts)
@@ -1263,8 +1265,6 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     # Every historical key remains in proofs. Only explicit native physical
     # refutations remove a common-output obligation; all unknowns still block.
     active = tuple(proof for proof in proofs if proof.physical_refutation is None)
-    partition_work = 3 * len(proofs) + 2 * len(scopes)
-    units += partition_work
 
     def source_size(members):
         nonlocal exceeded, size_reserved_bytes

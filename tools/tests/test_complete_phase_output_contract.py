@@ -13,6 +13,7 @@ from x5crop.domain import EvidenceState
 from x5crop.run_local_identity import run_local_id, source_identity_scope
 from x5crop.detection.photo_geometry.template_phase_output import (
     CompletePhaseOutputProof, PhaseMemberOutputProof, PhaseMemberOutputGap, PhaseMemberOutputWork,
+    MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS,
     _member_registration_ids,
     _build_complete_phase_output,
 )
@@ -24,6 +25,46 @@ from x5crop.formats import FramePhysicalSpec
 
 
 class CompletePhaseOutputContractTest(unittest.TestCase):
+    def test_member_cannot_spend_work_reserved_for_the_complete_ledger(self):
+        fit = placement_sequence(placement_template(3))
+        fixture = membership_fixture.TemplatePhaseMembershipContractTest()
+        scope = fixture._scope(fit.template, tuple(fixture._member(fit, index) for index in range(3)),
+                               fixture._receipt(hypotheses=3))
+        scale = PositiveInterval.exact(10.0)
+        source = shared_source_geometry(FramePhysicalSpec(36.0, 24.0, 2.0),
+            width_scale_px_per_mm=scale, height_scale_px_per_mm=scale)
+        lane = SimpleNamespace(phase_competition=SimpleNamespace(status=PhaseFitStatus.UNRESOLVED,
+            competition_scopes=(scope,)), phase_input=SimpleNamespace(source_domain=None, observations=(),
+                separator_bands=(), sequence_measurement_sets=()),
+            source_scan_geometry=source, coarse_support=SimpleNamespace(enclosing_side_facts=()),
+            lane=SimpleNamespace(scan_canvas=SimpleNamespace(axis_scales=source.scale_authority)))
+        raw = SimpleNamespace(reserve_bytes=lambda facts: 0, reserved_bytes=0, retained_bytes=0,
+                              lookup_count=0, preparation_count=0, group_resolution_work_bound=0)
+        allowances = []
+
+        def exhaust_remaining_pool(_lane, own_scope, member, *, available_work_units, **_kwargs):
+            allowances.append(available_work_units)
+            gap = (PhaseMemberOutputGap.PROJECTION_NOT_EVALUATED if available_work_units
+                   else PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+            return PhaseMemberOutputProof(own_scope.scope_id, member.record_ordinal,
+                None, None, None, None, None, None, None, (), (), (gap,), None,
+                PhaseMemberOutputWork(role_lookup_count=available_work_units))
+
+        with patch("x5crop.detection.photo_geometry.template_phase_output.assess_phase_member_output",
+                   side_effect=exhaust_remaining_pool), patch(
+                "x5crop.detection.photo_geometry.template_phase_output.prove_common_source_size",
+                side_effect=AssertionError("common reconstruction ran after exhaustion")):
+            proof = _build_complete_phase_output(lane, retained_review_bytes=0,
+                preparation=raw, direct_preparation=raw,
+                native_preparation=SimpleNamespace(reserved_bytes=0, parent=None))
+
+        self.assertEqual(allowances, [MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - 11, 0])
+        self.assertEqual(proof.work_units, MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS)
+        self.assertEqual(proof.common_work_units, 11)
+        self.assertTrue(proof.bound_exceeded)
+        self.assertEqual(tuple(item.record_ordinal for item in proof.members), (0, 1, 2))
+        self.assertFalse(proof.common_outputs)
+
     def test_exhausted_complete_proof_keeps_all_keys_without_reconstructing_common_size(self):
         fit = placement_sequence(placement_template(3))
         fixture = membership_fixture.TemplatePhaseMembershipContractTest()

@@ -3386,7 +3386,9 @@ START×END 组合。N 项索引在读值及归一化前预留 `1024+512N` bytes�
 保存在 `local_width_interval_index_work_bound`，失败或未补出边界也保留。普通 phase receipt 汇总
 该字段和实际峰值；完整历史成员在同一六百万工作池中先预留再执行，不增加原 cap。
 完整成员账本的记录不重新生成 seed 或拟合；每作用域 `M ≤ H × max(6,R)`，最多沿用六个 producer pass，
-保留量为 O(ΣMR)。完整集合条件验证不新增像素、query、phase seed 或离散搜索。每成员至多一次
+保留量为 O(ΣMR)。全部作用域的固定分组账本费用 `3ΣM + 2S` 在首个成员执行前占用原工作池，
+S 为作用域数；成员只能使用扣除该费用后的余额。不能先用满工作池，再追加必须保存的完整账本费用。
+完整集合条件验证不新增像素、query、phase seed 或离散搜索。每成员至多一次
 原生补边、晚期 projection、已登记关系传播、W、Cross、compose 和 envelope projection，沿用各 owner 的数值上限；
 逐照片条件输出的 source-local preparation 至多保存一份成功原生 domain 输入／结果、每照片一份完整
 Cross numeric input／结果；不缓存输出资格、历史 key、窗口或预算。查询和失败比较同样计费，容量与 source
