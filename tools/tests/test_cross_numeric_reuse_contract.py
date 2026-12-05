@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 import math
 import unittest
+from unittest.mock import patch
 
 from tools.tests.cross_fixture_support import _supported_aspect_ratio
 from tools.tests.test_photo_frame_output_replay_contract import (
@@ -32,14 +33,16 @@ from x5crop.detection.photo_geometry.template_cross_numeric_reuse import (
 from x5crop.detection.photo_geometry.template_member_numeric_work import (
     MemberNumericWork,
     MemberNumericWorkBoundExceeded,
+    MemberNumericMemoryBoundExceeded,
     member_numeric_work_scope,
+    exact_frozen_value_equal,
 )
 from x5crop.detection.photo_geometry.template_model import (
     SourceFrameWidthAuthorityBasis,
 )
 
 
-REUSE_WORK_LIMIT = 10_000_000
+REUSE_WORK_LIMIT = 6_000_000
 
 
 def _with_top_binding(cross_input, **updates):
@@ -300,6 +303,52 @@ class CrossNumericReuseContractTest(unittest.TestCase):
             other.charge(1)
         self.assertEqual(outer.charged_work_units, 2)
         self.assertEqual(other.charged_work_units, 1)
+
+    def test_comparison_receipt_is_independent_of_json_object_sharing_and_id_width(self):
+        interval = FiniteInterval(1.0, 2.0)
+        shared = (interval, interval)
+        decoded = (FiniteInterval(1.0, 2.0), FiniteInterval(1.0, 2.0))
+        first, second = MemberNumericWork(100), MemberNumericWork(100)
+        self.assertTrue(exact_frozen_value_equal(shared, shared, first))
+        self.assertTrue(exact_frozen_value_equal(shared, decoded, second))
+        self.assertEqual(first.charged_work_units, second.charged_work_units)
+        short, long = MemberNumericWork(100), MemberNumericWork(100)
+        self.assertTrue(exact_frozen_value_equal(('allocated:2',), ('allocated:2',), short))
+        self.assertTrue(exact_frozen_value_equal(('allocated:281',), ('allocated:281',), long))
+        self.assertEqual(short.charged_work_units, long.charged_work_units)
+
+    def test_direction_replay_reserves_existing_bound_before_rebuilding_geometry(self):
+        from tools.tests.test_independent_native_cross_direction_contract import _scope, _pair
+        from x5crop.detection.photo_geometry.template_native_cross_directions import (
+            build_independent_native_cross_direction_proof, independent_native_cross_direction_bounds,
+            verify_independent_native_cross_direction_proof,
+        )
+        scope = _scope()
+        top, bottom = _pair(scope)
+        proof = build_independent_native_cross_direction_proof(top, bottom, scope)
+        self.assertIsNotNone(proof)
+        bound = independent_native_cross_direction_bounds(top, bottom)
+        insufficient = MemberNumericWork(bound.value_visit_bound - 1)
+        with member_numeric_work_scope(insufficient), patch(
+            'x5crop.detection.photo_geometry.template_native_cross_directions.rebuild_independent_native_cross_direction_proof',
+            side_effect=AssertionError('unreserved geometry replay must not start')):
+            with self.assertRaises(MemberNumericWorkBoundExceeded):
+                verify_independent_native_cross_direction_proof(proof, top, bottom, scope=scope)
+        self.assertEqual(insufficient.direction_verification_count, 0)
+        memory_limited = MemberNumericWork(bound.value_visit_bound,
+            maximum_temporary_bytes=bound.peak_temporary_byte_bound-1)
+        with member_numeric_work_scope(memory_limited), patch(
+            'x5crop.detection.photo_geometry.template_native_cross_directions.rebuild_independent_native_cross_direction_proof',
+            side_effect=AssertionError('unreserved geometry replay must not start')):
+            with self.assertRaises(MemberNumericMemoryBoundExceeded):
+                verify_independent_native_cross_direction_proof(proof, top, bottom, scope=scope)
+        self.assertEqual(memory_limited.direction_verification_count,0)
+        self.assertEqual(memory_limited.charged_work_units,0)
+        sufficient = MemberNumericWork(bound.value_visit_bound)
+        with member_numeric_work_scope(sufficient):
+            verify_independent_native_cross_direction_proof(proof, top, bottom, scope=scope)
+        self.assertEqual(sufficient.direction_verification_count, 1)
+        self.assertEqual(sufficient.charged_work_units, bound.value_visit_bound)
 
 
 if __name__ == "__main__":

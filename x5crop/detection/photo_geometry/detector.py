@@ -757,7 +757,8 @@ def reconstruct_photo_geometry(
             independent=independent, sized=sized)
         member_peak = 0 if members is None else members.peak_temporary_bytes
         retained += 0 if members is None else members.own_retained_byte_bound
-        complete = (build_complete_phase_output(lane.prepared, retained_review_bytes=retained)
+        complete = (build_complete_phase_output(lane.prepared, retained_review_bytes=retained,
+                    native_measurement_parent=lane.photo_frame_cross, source_output_count=resolved.output_slot_count)
                     if complete_phase_validation_requested else None)
         complete_peak = 0 if complete is None else complete.peak_temporary_bytes
         evidence_lanes.append(replace(lane, independent_phase_review=independent, source_native_size_review=sized,

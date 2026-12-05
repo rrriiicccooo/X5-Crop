@@ -92,6 +92,9 @@ cover every requested photo, with their own boundaries and margins. These propos
 a local measurement of one photo cannot supply the other photos' crop proposals.
 When positioning still has unresolved plural competition, Debug Analysis development
 reports additionally check each historical member's own width, height, top/bottom association, and protection budget.
+Historical interpretations can also be checked against each photo's own complete boundary set. Existing measurements
+are reused only when the full inputs match and that interpretation independently meets its prerequisites. Its crop
+windows and margins are checked separately; a qualified interpretation does not establish a common window for the complete set.
 These reports distinguish qualified, physically refuted, and unresolved members.
 Reports distinguish width measured from native photo pairs from joint derivations, retaining the
 separator inputs and alternatives excluded during qualification. Width indirectly derived from a

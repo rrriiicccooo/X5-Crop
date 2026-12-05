@@ -61,8 +61,8 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v42"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v44"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v43"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v45"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_and_complete_common_output"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -140,7 +140,18 @@ def _complete_phase_output_diagnostic(lane):
                 and member["adjacency_propagation"]["output_fit"] is not None for member in proof["members"]),
             "adjacency_nominal_grid_solve_count": sum(member["work"]["adjacency_nominal_grid_solve_count"]
                 for member in proof["members"]),
-            "output_member_count": sum(bool(member["output_footprints"]) for member in proof["members"]),
+            "output_member_count": sum(bool(member["output_footprints"])
+                or member['native_photo_output'] is not None
+                and bool(member['native_photo_output']['output_footprints']) for member in proof['members']),
+            'native_output_attempt_count': sum(member['native_photo_output'] is not None for member in proof['members']),
+            'native_output_qualified_member_count': sum(member['native_photo_output'] is not None
+                and member['native_photo_output']['state'] == 'supported' for member in proof['members']),
+            'native_output_leaf_count': sum(len(member['native_photo_output']['placements'])
+                for member in proof['members'] if member['native_photo_output'] is not None),
+            'native_output_failure_counts': dict(sorted(Counter(member['native_photo_output']['failure_kind']
+                for member in proof['members'] if member['native_photo_output'] is not None
+                and member['native_photo_output']['failure_kind'] is not None).items())),
+            'native_output_work_units': sum(member['work']['native_frame_output_work_units'] for member in proof['members']),
             "gap_counts": dict(sorted(Counter(gap for member in proof["members"] for gap in member["gaps"]).items())),
             "common_output_count": len(proof["common_outputs"]), "common_failure": proof["common_failure"],
             "bound_exceeded": proof["bound_exceeded"], "work_units": proof["work_units"],

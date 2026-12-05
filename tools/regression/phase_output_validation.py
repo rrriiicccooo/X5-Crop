@@ -12,6 +12,7 @@ from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasu
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
+from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
 from x5crop.detection.photo_geometry.template_cross_model import TemplateCrossInput, CrossRoleBinding
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, TemplatePhaseInput
@@ -33,6 +34,8 @@ _ALLOCATED_PREFIXES = frozenset({
     "common-phase-footprint", "enclosing-support-aperture", "enclosing-support-aperture-unavailable",
     "membership-proposal-run", "membership-proposal-family",
     "registered-cross-run", "constrained-cross-run",
+    'phase-member-native-placement', 'phase-member-native-outer-placement',
+    'photo-frame-common-output',
 })
 
 
@@ -99,6 +102,15 @@ def _registered_replay_identity_context(lane, read_proof):
     # Reserve existing registered facts, never the new member proof's names.
     for field in ("base_cross_registration", "phase_input", "search", "source_scan_geometry", "observations", "cross_registration_work"):
         collect(lane[field])
+    for field in ('source_frame_width_authority', 'common_h_output',
+                  'photo_frame_cross_attempt', 'photo_frame_registration_stage'):
+        if field in lane:
+            collect(lane[field])
+    geometry = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
+    if geometry.width_state.observation_ids or geometry.height_state.observation_ids:
+        keys.append(('source-scan-geometry', (geometry.frame_spec.identity_fields, geometry.scale_authority,
+            geometry.width_state.vertices, geometry.height_state.vertices,
+            geometry.width_state.observation_ids, geometry.height_state.observation_ids), geometry.geometry_id))
     raw_lines = list(lane["observations"]["raw_top_bottom_lines"])
     raw_lines.extend(scope["fitted_observation"] for scope in lane["cross_registration_work"]["local_refinement_scopes"]
                      if scope["fitted_observation"] is not None)
@@ -243,6 +255,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         ("max_evaluated_fits", "maximum_evaluated_fits"))})
     from x5crop.detection.photo_geometry.native_trace_continuity import NativeTraceContinuityEvidence
     prepared = SimpleNamespace(lane=source_lane, layout=layout, phase_input=inputs,
+        cross_input=cross_input,
+        source_frame_width_authority=read_proof(lane['source_frame_width_authority'],SourceFrameWidthAuthority),
         sequence_edges=inputs.observations,
         phase_competition=phase, source_scan_geometry=read_proof(lane["source_scan_geometry"], SourceScanGeometry),
         base_cross_registration=base, measurement_sets=queries,
@@ -272,7 +286,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         source_output_count=source_output_count,read_proof=read_proof)
     retained += photo_frame_post_gate_retained_byte_bound(batch,attempt)
     with _registered_replay_identity_context(lane, read_proof):
-        expected = build_complete_phase_output(prepared, retained_review_bytes=retained)
+        expected = build_complete_phase_output(prepared, retained_review_bytes=retained,
+            native_measurement_parent=batch, source_output_count=source_output_count)
     native_ids = {str(observation.observation_id) for observation in base.observations}
     native_ids.update(raw["observation_id"] for raw in lane["observations"]["raw_top_bottom_lines"])
     native_ids.update(scope["fitted_observation"]["observation_id"]

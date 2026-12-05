@@ -754,7 +754,7 @@ ordinal；峰坐标和数量受该单 profile 查询域约束。Runtime 与报�
 清晰边界跟踪使用全部已测 trace，仍逐线要求唯一相容峰、原三区域及连续性；缺测不补点，不按候选或
 窗口预算选取子集。原拟合与物理闭合 owner 保持，完整 raw 的实际保留量及九条 trace 的峰捕获预留
 进入同一 source 账本，不增加像素查询或资源池。扩大实际测量范围只减少有依据的域外外推，不授予
-aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 174。
+aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 175。
 
 Coarse 只保留全部合格的独立 broad side raw path，不进行 min×max 配对。每侧先在全局 Cross
 512 observation 剩余额度内拟合一次，整批原始 side 数超过额度时不做部分拟合并返回 typed bound。
@@ -3162,6 +3162,32 @@ native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身�
 `disposition=physically_refuted` 只解除这份条件解释的共同窗口义务，不排除其原始 observation 的其它映射。
 其余记录分别为 `qualified_output` 或 `unresolved`；未知成员仍阻断完整证明。
 
+全局 Cross 未闭合且其余成员前提完整时，`template_phase_native_output.py` 可消费本 source 已冻结的逐照片
+测量父项。成员先由自己的原生边、direct-role facts 和 W 建立全部原生 domain；自身 W 与当前测量父项的
+W 必须各自 supported，完整物理输入逐字段相同。两份真实 W 的 `authority_id` 和 `placement_scope`
+分别保留；只有这两个来源字段不参与物理输入相等比较。原生绑定、完整 joint、ordinal、anchor、方向、
+source extent、完整原 query 与全源投影边界均保持，不能凭位置相近、相同 ID 或成功前缀消费测量。
+原测量 scope 不改名；成员自己的 domain 证明其完整计算范围与原 scope 完全相同。Source geometry
+仅允许独立保留派生 `geometry_id`，其余物理状态、格式、原始 observation IDs 与 scale authority 必须精确相同。
+
+`template_cross_numeric_reuse.py` 只复用该父项已经完成的完整逐照片数值问题。每张照片从自己的全局
+context 编译 Cross input，逐字段核对原 native／coarse binding、全部原峰／区间、方向、H、权限状态、
+全部结构上限与剩余 pair／fit 额度。唯一可不同的派生字段是 `aperture_aspect_ratio_authority.authority_id`；
+成员仍由自己的 W 重新生成该 authority，再由唯一的 `resolved_cross_aperture_authority` 重建 direct-H／
+ratio consumed／blocking 权限，不复制旧权限标记或改写任何真实 ID。原全部 group、conditional 与 enclosing
+成员保持。输入不同、旧数值结果未 resolved 或完整成员不成立时，保留原缺口，不启动新的原峰跟踪或 Cross 拟合。
+
+该分支始终为 `conditional_member`，phase 保持 unresolved。`ConditionalNativeFrameContext` 将历史 key、
+自己的 W／domain 与原测量 scope 分别保存；输出逐 leaf 重新 compose／project，并重算本成员所有 slot 的
+共同窗口和每 leaf 预算。Long-axis outer assessment 也从自己的 fit／source／全局 Cross 原始数值重建。
+`PhaseMemberNativeOutputProof` 保存完整 slot→leaf 映射、独立 metrology、权限、原测量引用、已启动工作和
+失败结果，不在每个历史成员中重复保存完整 tracking／family 原始线账本。旧 single-placement 与新原生
+输出形态互斥。任一前提或预算失败仍是 unresolved；完整逐照片条件资格不选择当前解释，也不授予自动输出。
+
+完整历史成员的共同尺寸／窗口仍须单独覆盖每份解释在每个 slot 的所有 native leaves。现有 single-placement
+共同窗口不能接收或嵌套逐照片 Common，不能重复历史 key 平铺 leaf；该完整证明尚不具备时明确 unavailable，
+保留所有已独立合格成员和其它未闭合解释，不借某个成员的窗口或 source-size 结论替代历史全集。
+
 成员证明只核验条件几何与保护预算；它不是 canonical proposal，不包含完整 placement feature、Content veto 或
 Gate 准入。`template_common_source_size.py` 为完整具名集合另建独立尺寸证明：只取每个解释均独立认可的
 相同完整原生 pair；至少两对原始 observation 与 evidence group 均不重复，完整共同 pair 的宽度 hull 从初始
@@ -3177,7 +3203,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 174。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 175，黄金 record／summary 为 43／45。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3362,6 +3388,23 @@ START×END 组合。N 项索引在读值及归一化前预留 `1024+512N` bytes�
 完整成员账本的记录不重新生成 seed 或拟合；每作用域 `M ≤ H × max(6,R)`，最多沿用六个 producer pass，
 保留量为 O(ΣMR)。完整集合条件验证不新增像素、query、phase seed 或离散搜索。每成员至多一次
 原生补边、晚期 projection、已登记关系传播、W、Cross、compose 和 envelope projection，沿用各 owner 的数值上限；
+逐照片条件输出的 source-local preparation 至多保存一份成功原生 domain 输入／结果、每照片一份完整
+Cross numeric input／结果；不缓存输出资格、历史 key、窗口或预算。查询和失败比较同样计费，容量与 source
+同时存活引用先预留；完整输入相等才命中，不跨 source 或依赖 Python 对象共享。
+`template_member_numeric_work.py` 将字段、tuple 项和标量比较定义为稳定逻辑事件；JSON 回放与 run-local
+双射改名不因对象 sharing 或派生编号字数改变费用。每次实际 native-direction verifier 入口按原
+`independent_native_cross_direction_bounds` 先收费，沿用其 raw／vertex／ID 字符合同，不重新支付全部
+potential pairs 的已完成源测量，也不把已执行重放记成免费。
+`template_cross_numeric_work.py` 在编译 input、重建 H 权限、核验完整数值结果和重新包装 collection 前
+分别预留原构造器的全部账本扫描。完整值比较包含所有 `compare` 字段，连规划遍历本身也先计费；
+成员去重仅用完整相等必需的身份字段分桶，碰撞仍比较全部 fit，权限和方向检查不因命中而省略。
+临时索引／排序存储按完整冻结输入长度在创建前检查剩余内存；source memo 的 tuple 引用按原共享
+solver observation 上限预留，原始几何继续借用父项。Native result 的变长头部在 context 前收费，
+后续失败也不免费输出测量前缀。方向重放和输出计划都使用同一剩余内存，独立 context 的存储先扣除。
+H／partial／native-size 沿用原 forecast；compose、projection、原生保护、polygon／coverage／共同预算与
+完整 DTO 账本按 `template_photo_frame_output_work.py` 的具名循环上界分阶段预留。Projection 前保留原
+`130K+64` 极值及状态构造界；原生输出前使用已经冻结的实际 joint-state 数，不用一个有利状态替代完整域。
+预算不足在对应 body 前停止，保留收费和失败，不暴露部分成功输出；所有费用仍进入原六百万历史工作池。
 单独记录 role lookup/binding、已登记事实检查逻辑上界、邻接／trace 检查、Cross 新增 local fit/event、
 数值 fit、projection extreme、output/budget。六个 pass 的独立验证合计上限为 `6 × 1,000,000` 逻辑工作单位。
 晚期 projection 与关系传播分别按当前剩余额度预留 `4R(H + S + R) + 128` 的逻辑工作上界，H／S 为原 edge／separator 数；
@@ -3864,6 +3907,8 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |
 | `photo_geometry/template_intrinsic_review_refit.py`、`template_phase_review.py` | 原 compose 失败后的单次固定 intrinsic 重拟合、完整反证、独立初始 source/Cross Review 上下文与有界物化；不参与 canonical competition 或 Gate |
 | `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员账本、独立成员 W/H/Cross 条件几何证明、完整集合共同窗口验证及独立工作 receipt；不选择 winner 或授予自动批准 |
+| `photo_geometry/template_phase_native_output.py`、`template_cross_numeric_reuse.py` | 历史成员自己的原生域与完整输入核对、同源完整数值复用、独立逐照片输出资格；不借用当前解释权限或选择历史解释 |
+| `photo_geometry/template_member_numeric_work.py`、`template_cross_numeric_work.py`、`template_photo_frame_output_work.py` | 条件原生输出的实际比较、构造／验证／窗口循环与临时内存预留，沿用原历史工作池 |
 | `photo_geometry/template_member_refutation.py` | 归约本成员的明确原生物理反证；保留完整记录，解除具名条件解释的共同窗口义务；不将缺证当排除或选择 winner |
 | `photo_geometry/template_common_source_size.py` | 全部具名成员共同认可的原生完整 pair、独立直接 H、共同固定尺寸及逐成员条件尺寸对账；不改写成员自身几何 |
 | `photo_geometry/template_gate.py` | selected-only CandidateGate facts；不生成、选择或删除 proposal |

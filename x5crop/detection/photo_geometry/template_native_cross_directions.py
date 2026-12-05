@@ -299,6 +299,8 @@ def verify_independent_native_cross_direction_proof(
     CrossFit passes its own reference trace. Producer/report pass their complete
     original scope as well; matching only the text scope ID is insufficient.
     """
+    from .template_member_numeric_work import charge_native_direction_verification
+    charge_native_direction_verification(top, bottom)
     expected = rebuild_independent_native_cross_direction_proof(top, bottom, proof)
     if expected != proof or (lane_reference_trace_px is not None
                              and lane_reference_trace_px != proof.lane_reference_trace_px):

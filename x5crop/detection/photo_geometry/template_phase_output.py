@@ -72,6 +72,9 @@ from .template_phase_admission import (
     admission_proof_work_bound, admission_proof_bytes_bound,
 )
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
+from .template_phase_native_output import (
+    ConditionalNativeFramePreparation, PhaseMemberNativeOutputProof,
+)
 
 
 class PhaseMemberOutputGap(str, Enum):
@@ -287,6 +290,7 @@ class PhaseMemberOutputWork:
     peak_temporary_bytes: int = 0
     local_width_interval_index_work_bound: int = 0
     raw_group_resolution_work_bound: int = 0
+    native_frame_output_work_units: int = 0
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.__dict__.values()):
@@ -336,7 +340,7 @@ def _member_work_units(work, role_count):
         + work.native_grid_lp_solve_count + work.native_grid_input_scan_bound
         + work.late_projection_work_bound + work.late_direct_fit_count
         + work.late_nominal_grid_solve_count + work.late_nominal_grid_solve_success_count
-        + work.physical_refutation_check_count)
+        + work.physical_refutation_check_count + work.native_frame_output_work_units)
 
 
 def _member_retained_bytes(proof, role_count):
@@ -351,7 +355,8 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.cross_context is None else proof.cross_context.competition.receipt.evaluated_fit_count * 1024)
         + proof.work.cross_photo_support_retained_bytes
         + width_bytes
-        + (0 if proof.physical_refutation is None else 256 + role_count * 32))
+        + (0 if proof.physical_refutation is None else 256 + role_count * 32)
+        + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
 
 
 def _source_width_evidence_costs(width):
@@ -411,6 +416,7 @@ class PhaseMemberOutputProof:
     adjacency_propagation: PhaseMemberAdjacencyPropagation | None = None
     native_grid_association: NativeGridAssociationProof | None = None
     admission: PhaseMemberAdmissionProof | None = None
+    native_photo_output: PhaseMemberNativeOutputProof | None = None
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
 
@@ -427,6 +433,29 @@ class PhaseMemberOutputProof:
             raise ValueError("phase member lost its late projection work")
         if (self.admission is not None) != bool(self.work.admission_check_bound):
             raise ValueError("phase member lost its admission work")
+        native_output = self.native_photo_output
+        if native_output is not None:
+            if (native_output.work.work_units != self.work.native_frame_output_work_units
+                    or self.placement is not None or self.output_footprints or self.budgets
+                    or self.phase_assessment is None or self.cross_context is None):
+                raise ValueError('conditional native output changed its independent member or work')
+            context = native_output.context
+            if context is not None and (
+                    (context.member_scope_id, context.record_ordinal) != (self.scope_id, self.record_ordinal)
+                    or context.own_width_authority != self.source_frame_width_authority
+                    or not context.matches_phase(self.phase_assessment)):
+                raise ValueError('conditional native output borrowed another phase/W input')
+            if native_output.placements and (
+                    any(item.sequence_fit != self.phase_assessment.best for item in native_output.placements)
+                    or native_output.source_geometry.width_state
+                       != self.cross_context.source_scan_geometry.width_state
+                    or native_output.source_geometry.frame_spec
+                       != self.cross_context.source_scan_geometry.frame_spec
+                    or native_output.source_geometry.scale_authority
+                       != self.cross_context.source_scan_geometry.scale_authority):
+                raise ValueError('conditional native output borrowed another physical source')
+        elif self.work.native_frame_output_work_units:
+            raise ValueError('phase member lost its conditional native work body')
         if self.admission is not None:
             if (not self.admission.current_holder_admitted
                     and PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE not in self.gaps
@@ -459,7 +488,7 @@ class PhaseMemberOutputProof:
                 (propagation.output_fit is None)
                     != (PhaseMemberOutputGap.ADJACENCY_PROPAGATION_FAILED in self.gaps)
                 or propagation.output_fit is None and any((self.phase_assessment, self.cross_context,
-                                                           self.placement, self.output_footprints))):
+                                                           self.placement, self.output_footprints, native_output))):
             raise ValueError("failed adjacency propagation cannot acquire downstream qualification")
         if PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE in self.gaps and (
             len(self.gaps) < 2 or self.cross_context is None or self.phase_assessment is None
@@ -516,15 +545,17 @@ class PhaseMemberOutputProof:
         elif self.output_footprints:
             raise ValueError("phase member output has no placement")
         if self.state == EvidenceState.SUPPORTED and (
-            self.placement is None or len(self.output_footprints) != self.placement.output_slot_count
-            or any(budget.state != EvidenceState.SUPPORTED for budget in self.budgets)
-            or any(not output.source_authority_supported for output in self.output_footprints)
-            or self.adjacency is None or self.adjacency.state != EvidenceState.SUPPORTED
+            self.adjacency is None or self.adjacency.state != EvidenceState.SUPPORTED
             or self.phase_assessment is None or conditional_phase_geometry_failure(self.phase_assessment) is not None
-            or self.cross_context is None or self.cross_context.competition.status != CrossFitStatus.RESOLVED
-            or not self.cross_context.membership_projection_complete or not self.cross_context.local_refinements_closed
-            or self.cross_context.membership_state != MembershipState.COMPLETE
-            or any(state != MembershipState.COMPLETE for state in self.cross_context.membership_scope_states)
+            or (native_output is not None and native_output.state != EvidenceState.SUPPORTED)
+            or (native_output is None and (
+                self.placement is None or len(self.output_footprints) != self.placement.output_slot_count
+                or any(budget.state != EvidenceState.SUPPORTED for budget in self.budgets)
+                or any(not output.source_authority_supported for output in self.output_footprints)
+                or self.cross_context is None or self.cross_context.competition.status != CrossFitStatus.RESOLVED
+                or not self.cross_context.membership_projection_complete or not self.cross_context.local_refinements_closed
+                or self.cross_context.membership_state != MembershipState.COMPLETE
+                or any(state != MembershipState.COMPLETE for state in self.cross_context.membership_scope_states)))
         ):
             raise ValueError("qualified phase member lacks complete safe output")
         expected_checks = (0 if self.adjacency is None and native_grid is None else
@@ -569,6 +600,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                coarse_geometry_preparation=None,
                                direct_role_input_preparation=None,
                                maximum_photo_support_temporary_bytes=None,
+                               native_frame_preparation=None,
                                available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS) -> PhaseMemberOutputProof:
     """Rebuild a given member without using selected W, H or Cross results."""
     gaps = []
@@ -576,7 +608,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = PhaseMemberOutputWork()
     local = late = assessed = width = adjacency = context = placement = propagation = None
     member_cross_context = None
-    native_grid = admission = None
+    native_grid = admission = native_output = None
     fit = member.input_fit
     admission_bound = admission_proof_work_bound(len(fit.role_bindings))
     if available_work_units < admission_bound:
@@ -647,7 +679,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             assessed, width, adjacency, member_cross_context,
             placement, outputs, budgets,
             tuple(dict.fromkeys(gaps)), detail, measured_work, adjacency_propagation=propagation,
-            native_grid_association=native_grid, admission=own_admission)
+            native_grid_association=native_grid, admission=own_admission, native_photo_output=native_output)
 
     unprojected = member.projection is None
     if not unprojected and (not member.projection.eligible or member.projected_fit is None):
@@ -919,6 +951,25 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = replace(work, cross_evaluated_fit_count=cross.receipt.evaluated_fit_count,
     )
     if cross.status != CrossFitStatus.RESOLVED or cross.best is None:
+        if (not gaps and native_frame_preparation is not None
+                and native_frame_preparation.parent is not None
+                and maximum_photo_support_temporary_bytes is not None):
+            tail = (0 if coverage_preparation is None else
+                1 + coverage_preparation.lookup_count + coverage_preparation.preparation_count)
+            if direct_role_input_preparation is not None:
+                tail += (direct_role_input_preparation.lookup_count - native_before[0]
+                    + direct_role_input_preparation.preparation_count - native_before[1])
+            tail += (0 if adjacency is None and native_grid is None else
+                1 + (0 if adjacency is None else len(adjacency.registered_role_associations))
+                + (0 if native_grid is None else len(native_grid.facts)))
+            native_output = native_frame_preparation.build(scope.scope_id, member.record_ordinal,
+                phase=assessed, width=width, global_context=context,
+                available_work_units=max(0, available_work_units-current_work_units()-tail),
+                maximum_temporary_bytes=maximum_photo_support_temporary_bytes)
+            work = replace(work, native_frame_output_work_units=native_output.work.work_units,
+                peak_temporary_bytes=max(work.peak_temporary_bytes, native_output.work.peak_temporary_bytes))
+            if native_output.state == EvidenceState.SUPPORTED:
+                return result()
         gaps.append(PhaseMemberOutputGap.CROSS_UNRESOLVED)
         return result()
     if (not member_cross_context.membership_projection_complete
@@ -1024,6 +1075,8 @@ def _common_member_windows(proofs, source_size_proof, available_work):
         return (), "one or more complete phase members lack independent output qualification", 0, False
     if not 1 < len(proofs) <= MAX_CROSS_PAIRS:
         return (), "common phase output requires a bounded complete plural member set", 0, len(proofs) > MAX_CROSS_PAIRS
+    if any(proof.native_photo_output is not None for proof in proofs):
+        return (), "factorized phase members need a complete native-leaf common size and window proof", 0, False
     work = sum(1 + 128 * len(proofs) + points * max(1, points.bit_length())
         for points in (sum(len(proof.output_footprints[index].mandatory_source_footprint) for proof in proofs)
                        for index in range(proofs[0].placement.output_slot_count)))
@@ -1043,6 +1096,8 @@ def _common_member_windows(proofs, source_size_proof, available_work):
 
 def _common_window_storage_bound(proofs):
     if len(proofs) <= 1 or any(proof.state != EvidenceState.SUPPORTED for proof in proofs):
+        return 0
+    if any(proof.native_photo_output is not None for proof in proofs):
         return 0
     return sum(4096 + 1024 * len(proofs)
         + 128 * sum(len(proof.output_footprints[index].mandatory_source_footprint) for proof in proofs)
@@ -1133,7 +1188,8 @@ class CompletePhaseOutputProof:
                 raise ValueError("complete common window lacks every member's safe budget")
 
 
-def build_complete_phase_output(lane, *, retained_review_bytes: int = 0) -> CompletePhaseOutputProof | None:
+def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
+                                native_measurement_parent=None, source_output_count=None) -> CompletePhaseOutputProof | None:
     if type(retained_review_bytes) is not int or retained_review_bytes < 0:
         raise ValueError("retained Review bytes must be a nonnegative integer")
     # Resolved single-winner and no-runner cases do not ask for a plural
@@ -1143,17 +1199,20 @@ def build_complete_phase_output(lane, *, retained_review_bytes: int = 0) -> Comp
     inputs = lane.phase_input
     return _build_complete_phase_output(lane, retained_review_bytes=retained_review_bytes,
         preparation=CoarsePairGeometryPreparation(), direct_preparation=DirectRoleInputPreparation(
-            inputs.observations, inputs.separator_bands, inputs.sequence_measurement_sets, inputs.outer_material_boundaries))
+            inputs.observations, inputs.separator_bands, inputs.sequence_measurement_sets, inputs.outer_material_boundaries),
+        native_preparation=ConditionalNativeFramePreparation(lane,native_measurement_parent,
+            source_output_count=source_output_count))
 
 
-def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, direct_preparation) -> CompletePhaseOutputProof:
+def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, direct_preparation,
+                                native_preparation) -> CompletePhaseOutputProof:
     scopes = lane.phase_competition.competition_scopes
     proofs = []
     units = 0
     partition_bytes = 384 * sum(len(scope.members) for scope in scopes)
     retained_bytes = partition_bytes + sum(scope.retained_bytes for scope in scopes)
     preparation_reserve = (preparation.reserve_bytes(lane.coarse_support.enclosing_side_facts)
-                           + direct_preparation.reserved_bytes)
+                           + direct_preparation.reserved_bytes + native_preparation.reserved_bytes)
     extent = None if lane.phase_input.source_domain is None else lane.phase_input.source_domain.source_extent
     memory_limit = None if extent is None else 10 * extent.width * extent.height + 32 * 1024 * 1024
     exceeded = lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED or any(
@@ -1180,6 +1239,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
                 proof = assess_phase_member_output(lane, scope, member,
                     coarse_geometry_preparation=preparation, direct_role_input_preparation=direct_preparation,
                     available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - units,
+                    native_frame_preparation=native_preparation,
                     maximum_photo_support_temporary_bytes=(None if memory_limit is None else
                         max(0,memory_limit-retained_review_bytes-retained_bytes-temporary_bound-preparation_reserve)))
                 work = proof.work

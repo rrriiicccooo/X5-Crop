@@ -938,6 +938,7 @@ class TemplateCrossInput:
         scoped=tuple(binding for binding in (*self.top_bindings,*self.bottom_bindings)
             if binding.measurement_scope_id is not None)
         scope=self.photo_frame_measurement_scope
+        registered_scope_traces = frozenset() if scope is None else frozenset(scope.registered_trace_coordinates_px)
         if scope is None:
             if scoped:
                 raise ValueError('Frame-scoped Cross bindings cannot enter a global fit')
@@ -948,7 +949,7 @@ class TemplateCrossInput:
                 or self.registered_trace_coordinates_px != scope.registered_trace_coordinates_px
                 or not scope.domain.common_interior_px.contains(self.lane_reference_trace_px)
                 or any(binding.measurement_scope_id != scope.scope_id for binding in scoped)
-                or any(trace not in scope.registered_trace_coordinates_px
+                or any(trace not in registered_scope_traces
                        for binding in scoped for trace in binding.effective_trace_coordinates_px)
                 or any(binding.measurement_scope_id is None and binding.coarse_side_fact is None
                        for binding in (*self.top_bindings,*self.bottom_bindings))):

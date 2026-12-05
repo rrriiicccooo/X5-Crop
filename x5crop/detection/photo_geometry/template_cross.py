@@ -60,6 +60,18 @@ from .template_aspect_ratio import (
 from .template_aspect_ratio_model import ApertureAspectRatioFailureKind
 
 
+def resolved_cross_aperture_authority(authority, best):
+    """Rebuild H permission from this input and its frozen numeric winner."""
+    if best.direct_pair:
+        if (best.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+                and not best.conditional_family_ids and best.height_compatibility_px is not None):
+            return reconcile_direct_aperture_height(authority, best.height_compatibility_px)
+    elif (best.height_inference_basis == CrossHeightInferenceBasis.APERTURE_ASPECT_RATIO
+            and not best.conditional_family_ids):
+        return consume_aperture_aspect_ratio_for_cross(authority)
+    return authority
+
+
 def calibrate_source_frame_height(
     source_geometry: SourceScanGeometry,
     competition: CrossFitCompetition,
@@ -1353,7 +1365,7 @@ def _select_cross_competition(
             fit_groups=fit_groups if canonical_only else (),
             conditional_fit_groups=fit_groups if not canonical_only else (),
         )
-    resolved_aspect_ratio_authority = aspect_ratio_authority
+    resolved_aspect_ratio_authority = resolved_cross_aperture_authority(aspect_ratio_authority, best)
     if best.direct_pair:
         # The independently selected aperture owns its measured H. Enclosing
         # the nominal H with the same lines does not revoke that role or turn
@@ -1363,10 +1375,6 @@ def _select_cross_competition(
             and not best.conditional_family_ids
             and best.height_compatibility_px is not None
         ):
-            resolved_aspect_ratio_authority = reconcile_direct_aperture_height(
-                aspect_ratio_authority,
-                best.height_compatibility_px,
-            )
             if (
                 resolved_aspect_ratio_authority.failure_kind
                 == ApertureAspectRatioFailureKind.DIRECT_CONFLICT
@@ -1388,16 +1396,6 @@ def _select_cross_competition(
                     fit_groups=fit_groups if canonical_only else (),
                     conditional_fit_groups=fit_groups if not canonical_only else (),
                 )
-    elif (
-        best.height_inference_basis
-        == CrossHeightInferenceBasis.APERTURE_ASPECT_RATIO
-        and not best.conditional_family_ids
-    ):
-        resolved_aspect_ratio_authority = (
-            consume_aperture_aspect_ratio_for_cross(
-                aspect_ratio_authority
-            )
-        )
     return complete_resolution(
         best, runner, receipt, CrossWinnerBasis.ONLY_AUTHORITATIVE_FIT,
         resolved_aspect_ratio_authority,

@@ -43,6 +43,7 @@ class PhotoFrameCrossFailureKind(str,Enum):
 class PhotoFrameInterpretationScope(str, Enum):
     RESOLVED_PHASE = 'resolved_phase'
     RETAINED_BEST_REVIEW = 'retained_best_review'
+    CONDITIONAL_MEMBER = 'conditional_member'
 
 
 def photo_frame_interpretation_scope(phase):

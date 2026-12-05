@@ -147,11 +147,27 @@ class PhotoFrameOutputAttempt:
 
 
 def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
-        width_authority_px,height_authority_px,outer_placement,source_output_count):
+        width_authority_px,height_authority_px,outer_placement,source_output_count,
+        conditional_context=None,numeric_work=None,remaining_temporary_bytes=None):
     """One fixed source size; complete separate uncertainty sets for every slot."""
     if not batch.complete:
         raise ValueError('Frame common output requires the entire independent Cross batch')
-    if (batch.interpretation_scope != photo_frame_interpretation_scope(phase)
+    if conditional_context is None:
+        interpretation_scope = photo_frame_interpretation_scope(phase)
+        if numeric_work is not None or remaining_temporary_bytes is not None:
+            raise ValueError('conditional output work has no independent member context')
+    else:
+        from .template_phase_native_output import ConditionalNativeFrameContext
+        from .template_member_numeric_work import MemberNumericWork
+        from .template_photo_frame_collection import PhotoFrameInterpretationScope
+        if (not isinstance(conditional_context, ConditionalNativeFrameContext)
+                or not conditional_context.matches_phase(phase)
+                or conditional_context.measurement_scopes != batch.frame_scopes
+                or not isinstance(numeric_work, MemberNumericWork)
+                or type(remaining_temporary_bytes) is not int or remaining_temporary_bytes < 0):
+            raise ValueError('conditional output lost its own native input and remaining budget')
+        interpretation_scope = PhotoFrameInterpretationScope.CONDITIONAL_MEMBER
+    if (batch.interpretation_scope != interpretation_scope
             or any(not scope.domain.matches_sequence(phase.best) for scope in batch.frame_scopes)):
         raise ValueError('Frame common output changed its original interpretation scope')
     frozen=tuple(fit for members in batch.frozen_member_fits for fit in members)
@@ -163,12 +179,22 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                    if height_possible else (0,0))
     partial_bounds=native_photo_frame_partial_projection_bounds(batch.frame_scopes,batch.frozen_member_fits)
     size_bounds=native_photo_frame_output_size_bounds(batch) if size_possible else (0,0)
+    maximum_bytes = batch.budget.maximum_temporary_bytes
+    if remaining_temporary_bytes is not None:
+        maximum_bytes = min(maximum_bytes, remaining_temporary_bytes)
     plan=PhotoFrameOutputPlan(len(frozen),phase.template.count,source_output_count,
         max((len(binding.effective_trace_coordinates_px) for fit in frozen for binding in fit.direct_bindings),default=0),
-        batch.work.peak_temporary_byte_bound,batch.budget.maximum_temporary_bytes,*height_bounds,*partial_bounds,*size_bounds)
+        batch.work.peak_temporary_byte_bound,maximum_bytes,*height_bounds,*partial_bounds,*size_bounds)
     if not plan.admitted:
         return PhotoFrameOutputAttempt(plan,False,None,None,failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
             detail='complete native photo output exceeds the existing source memory allowance'))
+    if numeric_work is not None:
+        from .template_photo_frame_output_work import (
+            photo_frame_compose_work_bound,photo_frame_projection_work_bound,native_photo_output_work_bound,
+            common_photo_output_work_bound,completed_photo_output_work_bound,
+        )
+        numeric_work.charge(height_bounds[0]+partial_bounds[0]+size_bounds[0], 'materialization')
+        numeric_work.reserve_temporary_bytes(plan.peak_temporary_byte_bound)
     failure=None
     height_started=height_possible
     try:
@@ -199,13 +225,20 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                                  and fit.measurement_scope_id is None)):
                     raise ValueError('Frame output member borrowed another scope')
                 composition_count+=1
+                if numeric_work is not None:
+                    numeric_work.charge(photo_frame_compose_work_bound(phase,fit), 'materialization')
+                    numeric_work.composition_count += 1
+                identity=(scope.scope_id,geometry.geometry_id,fit)
+                placement_identity=(run_local_id('photo-frame-member-placement',*identity)
+                    if conditional_context is None else run_local_id('phase-member-native-placement',
+                        conditional_context.member_scope_id,conditional_context.record_ordinal,*identity))
                 placements.append(compose_format_placement(lane_id=lane.domain.lane_id,
                     frame_spec=geometry.frame_spec,source_scan_geometry=geometry,
                     sequence_fit=phase.best,global_lattice_authority=lattice,cross_fit=fit,
                     width_axis=scope.domain.width_axis,height_axis=assessment.cross_input.boundary_axis,
                     width_authority_px=width_authority_px,height_authority_px=height_authority_px,
                     photo_frame_measurement_scope=scope if fit.measurement_scope_id is not None else None,
-                    placement_id=run_local_id('photo-frame-member-placement',scope.scope_id,geometry.geometry_id,fit)))
+                    placement_id=placement_identity))
                 if fit.boundary_use==OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR:
                     placements[-1]=replace(placements[-1],
                         enclosing_support_aperture_authority=common_member_center_authority(fit))
@@ -236,19 +269,34 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         try:
             for placement,ordinal in zip(placements,member_ordinals,strict=True):
                 projection_count+=1
+                if numeric_work is not None:
+                    numeric_work.charge(photo_frame_projection_work_bound(placement), 'materialization')
+                    numeric_work.projection_count += 1
                 projection=project_format_placement(placement)
+                if numeric_work is not None:
+                    numeric_work.projection_extreme_count += projection.extreme_evaluation_count
                 projections.append(projection)
                 output_count+=1
+                if numeric_work is not None:
+                    numeric_work.charge(native_photo_output_work_bound(placement,projection,ordinal), 'materialization')
+                    numeric_work.output_count += 1
                 native.append(output_footprint_from_template_placement(placement,projection,lane=lane,
                     lane_ordinal=ordinal,layout=layout))
             for indices in frame_indices:
                 common_count+=1
+                if numeric_work is not None:
+                    numeric_work.charge(common_photo_output_work_bound(tuple(placements[index] for index in indices),
+                        tuple(native[index] for index in indices)), 'materialization')
+                    numeric_work.common_output_count += 1
+                    numeric_work.budget_count += len(indices)
                 outputs.append(common_h_output_footprint(tuple(placements[index] for index in indices),
                     tuple(native[index] for index in indices),projections=tuple(projections[index] for index in indices),
                     native_photo_output_size_proof=size_proof))
         except ValueError as error:
             failure=failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error))
             outputs=[]
+    if numeric_work is not None:
+        numeric_work.charge(completed_photo_output_work_bound(batch,phase), 'materialization')
     common=CommonHOutput(
         placement_id=run_local_id('photo-frame-common-output',tuple(placement.placement_id for placement in placements)),
         placements=tuple(placements),group_member_indices=(tuple(group_indices[0]),tuple(group_indices[1])),

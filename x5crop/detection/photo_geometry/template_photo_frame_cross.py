@@ -108,7 +108,22 @@ def photo_frame_fit_members(cross,registration,inputs):
         registration.registered.observations,(*inputs.top_bindings,*inputs.bottom_bindings))
     if coverage is None:
         return None
-    members=[];mapping=[]
+    members=[];mapping=[];member_buckets={}
+    def member_index(fit, *, append):
+        # This frozen key only rules out impossible equality. Every collision
+        # still compares the full fit; all per-occurrence authority checks run
+        # before this lookup, preserving the complete original member order.
+        key=(fit.direct_pair,fit.bound_observation_ids,fit.measurement_scope_id,fit.boundary_use)
+        bucket=member_buckets.setdefault(key,[])
+        for previous,index in bucket:
+            if previous==fit:
+                return index
+        if not append:
+            return None
+        index=len(members)
+        members.append(fit)
+        bucket.append((fit,index))
+        return index
     for view in (cross.fit_groups,cross.conditional_fit_groups):
         indices=[]
         for group in view:
@@ -129,9 +144,7 @@ def photo_frame_fit_members(cross,registration,inputs):
                     fit.independent_native_direction_proof, top, bottom,
                     scope=registration.scope, lane_reference_trace_px=fit.lane_reference_trace_px,
                 )
-            if fit not in members:
-                members.append(fit)
-            indices.append(members.index(fit))
+            indices.append(member_index(fit,append=True))
         mapping.append(tuple(indices))
     support_indices=[]
     for fit in cross.enclosing_support_fits:
@@ -148,10 +161,9 @@ def photo_frame_fit_members(cross,registration,inputs):
                        or binding.measurement_scope_id is None and binding.coarse_side_fact is None
                        for binding in fit.direct_bindings)):
             return None
-        if fit not in members:
-            members.append(fit)
-        support_indices.append(members.index(fit))
-    if not 1<=len(members)<=MAX_CROSS_PAIRS or cross.best not in members and not support_only:
+        support_indices.append(member_index(fit,append=True))
+    if (not 1<=len(members)<=MAX_CROSS_PAIRS
+            or not support_only and (cross.best is None or member_index(cross.best,append=False) is None)):
         return None
     return tuple(members),(mapping[0],mapping[1]),coverage,tuple(support_indices)
 
