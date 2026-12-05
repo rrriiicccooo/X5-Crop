@@ -25,6 +25,7 @@ from .sequence_raw_groups import (
     sequence_raw_identity_temporary_bytes, sequence_raw_identity_work_bound,
 )
 from .trace_support import source_spanning_continuous_trace_support
+from .coherent_sequence_roles import coherent_role_projection_bounds, project_coherent_sequence_roles
 from .transition_tracking import _coordinate_window, _track_transition_regions
 
 
@@ -161,6 +162,7 @@ def prepare_sequence_polarity_views(
     new_edges = []
     edge_assessments = []
     raw_groups = ()
+    coherent_roles = None
     metadata_bound = numerical_bound = retained = fit_attempts = 0
     metadata_reserved = numerical_requested = numerical_reserved = numerical_completed = False
     state, failure = SequencePolarityState.COMPLETE, None
@@ -298,9 +300,25 @@ def prepare_sequence_polarity_views(
                                 if item.observation is not None else item for item in edge_assessments]
             retained += (64*len(all_edges) + sum(1024 + 128*(len(group.observation_ids)+len(group.transition_ids))
                                                for group in raw_groups))
+            # Reserve construction and the proof constructor's independent
+            # replay before reading the complete native role parents.
+            budget.bucket = 'coherent_roles'
+            budget.charge(2*(64+16*len(all_edges)))
+            lattice = measurement_sets[0].query.trace_positions_px
+            if any(item.query.trace_positions_px != lattice for item in measurement_sets):
+                raise ValueError("coherent native roles require one registered trace lattice")
+            role_units, role_retained, role_scratch = coherent_role_projection_bounds(
+                all_edges, p, len(lattice))
+            budget.preflight_work(2*role_units)
+            budget.reserve(retained+role_retained+role_scratch)
+            budget.charge(2*role_units)
+            coherent_roles = project_coherent_sequence_roles(all_edges, raw_by_id, lattice)
+            all_edges = coherent_roles
+            retained += role_retained
     except SequencePolarityBudgetExceeded as error:
         state, failure = SequencePolarityState.BOUND_EXCEEDED, str(error)
         new_regions, new_runs, new_edges, edge_assessments, raw_groups = [], [], [], [], ()
+        coherent_roles = None
 
     if state != SequencePolarityState.COMPLETE:
         all_edges = baseline_edges
@@ -316,11 +334,13 @@ def prepare_sequence_polarity_views(
     work = SequencePolarityWork(state,q,2*q,completed_views,p,
         budget.counts['planning'],budget.counts['metadata'],budget.counts['numerical'],budget.counts['raw_group'],
         metadata_bound,numerical_bound,fit_attempts,metadata_reserved,numerical_requested,
-        numerical_reserved,numerical_completed,persistent_input_bytes,retained,budget.peak,failure)
+        numerical_reserved,numerical_completed,persistent_input_bytes,retained,budget.peak,failure,
+        coherent_role_value_visit_bound=budget.counts['coherent_roles'])
     proof = SequencePolarityProof(query_ids,tuple(query_proofs),tuple(region.region_id for region in new_regions),
         raw_groups,work,tuple(edge_assessments),baseline_edges if measurement_sets else (),
         SequencePolaritySource(measurement_sets,original_regions,baseline_profile,reference_trace_px,
-            boundary_axis_scale_px_per_mm,maximum_value_visits,maximum_temporary_bytes,normalization_baseline))
+            boundary_axis_scale_px_per_mm,maximum_value_visits,maximum_temporary_bytes,normalization_baseline),
+        coherent_roles)
     profile = (baseline_profile if not new_runs else BasicAxisProfile(baseline_profile.axis_name,
         baseline_profile.coordinate_count,tuple(sorted(set(baseline_profile.trace_coordinates_px)
             | {trace for run in new_runs for trace in run.trace_coordinates_px})),

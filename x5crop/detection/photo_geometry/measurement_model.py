@@ -144,6 +144,7 @@ class PhotoBoundaryMeasurementQuery:
 
 NATIVE_BACKGROUND_TEXTURE_REVISION = "native-rgb-rec709-two-axis-texture-v1"
 NATIVE_BACKGROUND_TEXTURE_QUANTUM = 1.0
+NATIVE_COHERENT_TEXTURE_REVISION = "native-rgb-rec709-valid-mean-two-axis-v1"
 
 
 @dataclass(frozen=True)
@@ -176,10 +177,21 @@ class NativeBackgroundTextureQuery:
                 and box.bottom <= self.source_extent.height)
 
     @property
+    def coherent_observable(self) -> bool:
+        kernel = 2 * self.gap_px + 1
+        return (self.observable and self.window_px >= kernel
+                and 2 * self.trace_radius_px + 1 > kernel)
+
+    @property
     def pixel_query_count(self) -> int:
         if not self.observable:
             return 0
         h, w = 2 * (self.window_px + self.gap_px) + 3, 2 * self.trace_radius_px + 1
+        if self.coherent_observable:
+            from .native_coherent_texture import paired_profile_value_visits
+            side_values = self.window_px - 2 * self.gap_px
+            return (paired_profile_value_visits(h, w, self.gap_px)
+                    + 4 * self.window_px + 4 * side_values)
         edges = h * (w - 1) + (h - 1) * w
         return 3 * h * w + 4 * edges + 8 * h + 4 * self.window_px
 
@@ -188,6 +200,9 @@ class NativeBackgroundTextureQuery:
         if not self.observable:
             return 0
         h, w = 2 * (self.window_px + self.gap_px) + 3, 2 * self.trace_radius_px + 1
+        if self.coherent_observable:
+            from .native_coherent_texture import paired_profile_peak_bytes
+            return paired_profile_peak_bytes(h, w, self.gap_px)
         return 32 * h * w + 64 * h
 
     def __post_init__(self) -> None:
@@ -209,6 +224,10 @@ class NativeBackgroundTexture:
     state: EvidenceState
     left_texture_mean: float | None
     right_texture_mean: float | None
+    coherent_state: EvidenceState | None = None
+    coherent_left_texture_mean: float | None = None
+    coherent_right_texture_mean: float | None = None
+    coherent_basis: str | None = None
 
     @property
     def background_preference_side(self) -> int:
@@ -217,6 +236,16 @@ class NativeBackgroundTexture:
         if self.left_texture_mean + NATIVE_BACKGROUND_TEXTURE_QUANTUM < self.right_texture_mean:
             return -1
         if self.right_texture_mean + NATIVE_BACKGROUND_TEXTURE_QUANTUM < self.left_texture_mean:
+            return 1
+        return 0
+
+    @property
+    def coherent_background_preference_side(self) -> int:
+        if self.coherent_state != EvidenceState.SUPPORTED:
+            return 0
+        if self.coherent_left_texture_mean + NATIVE_BACKGROUND_TEXTURE_QUANTUM < self.coherent_right_texture_mean:
+            return -1
+        if self.coherent_right_texture_mean + NATIVE_BACKGROUND_TEXTURE_QUANTUM < self.coherent_left_texture_mean:
             return 1
         return 0
 
@@ -232,6 +261,21 @@ class NativeBackgroundTexture:
                     type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= 2 * 65535
                     for value in means)):
             raise ValueError("native background texture has invalid native intensity units")
+        coherent = self.coherent_left_texture_mean, self.coherent_right_texture_mean
+        if self.coherent_state is None:
+            if coherent != (None, None) or self.coherent_basis is not None:
+                raise ValueError("unrequested coherent texture cannot retain a measured prefix")
+        elif (
+            not isinstance(self.coherent_state, EvidenceState)
+            or self.coherent_basis != NATIVE_COHERENT_TEXTURE_REVISION
+            or self.coherent_state not in (EvidenceState.SUPPORTED, EvidenceState.UNAVAILABLE)
+            or (self.coherent_state == EvidenceState.SUPPORTED) != self.query.coherent_observable
+            or (self.coherent_state == EvidenceState.UNAVAILABLE and coherent != (None, None))
+            or (self.coherent_state == EvidenceState.SUPPORTED and any(
+                type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= 2 * 65535
+                for value in coherent))
+        ):
+            raise ValueError("coherent native texture changed its complete original kernel")
 
 
 @dataclass(frozen=True)
@@ -592,8 +636,8 @@ class PhotoBoundaryCoverageReceipt:
 
     @property
     def native_texture_retained_bytes(self) -> int:
-        # Sixteen 8-byte numeric/reference slots per complete query/result.
-        return 128 * self.native_texture_completed_count
+        # Original query/result plus coherent result scalars and references.
+        return 256 * self.native_texture_completed_count
 
     @property
     def retained_bytes(self) -> int:

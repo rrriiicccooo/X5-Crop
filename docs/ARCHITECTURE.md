@@ -858,12 +858,28 @@ TOP／BOTTOM 与 Sequence anchor window 的灰度定位、梯度、tone、原一
 `NativeBackgroundTextureQuery`／`NativeBackgroundTexture` 另存完整核、原峰、source extent、原生单位及结果。
 各轴继续满足自己的原生区域、连续性和角色准入合同，正确外侧偏好须严格过半，不重复增加 rank。
 此项测量只增加局部角色依据，不证明外侧连通、片夹材质、同照片、片段身份或未观察区间的连续性。
-同一原 query 内，完整窗口按 source、轴、trace 和切向半径分组，只在原矩形至少共享一个像素时
+同一原 query 内，完整窗口按 source、轴、trace、切向半径和 gap 分组，只在原矩形至少共享一个像素时
 复用两轴差分。`native_texture_profile.py` 保存原 Rec.709 运算次序；`native_texture_batch.py` 将
-矩形并集分块，相邻块共享一个原像素，保留相同相邻差。块不越出原窗口并集，不跨不同 trace 或
+矩形并集分块，原始纹理块共享一个原像素；下述连贯纹理块共享完整均值核所需的原像素，保留相同相邻差。块不越出原窗口并集，不跨不同 trace 或
 切向宽度；至多保留两块响应和当前窗口的拼接响应，消费后释放。每个原窗口仍按原切片顺序求
 两侧均值，不用前缀和改变浮点加法次序，输出的原峰、完整核和数值逐项保持。该复用不新增峰、
 连续性或二维全域测量权限；漏检区域仍须有独立原始证据。
+
+`native_coherent_texture.py` 在同一原 RGB 窗口增加连贯纹理测量，减少原始颗粒噪声主导局部方向的
+情况。均值核边长固定为 `K=2gap+1`，只使用完整落在原窗口内的 K×K 像素；分别在原两侧内计算
+有效均值场的同一两轴差分，不填充窗口外像素、不移动原峰或按候选重选尺度。原始纹理逐 bit 保持，
+连贯结果另存 `coherent_state`、两侧原生单位均值和冻结 basis。几何不足时显式 unavailable；
+差异仍须超过一个原生码值，不把平坦、低纹理或背景偏好当作片夹、照片身份或照片序号。
+同一 Rec.709 luma 只转换一次；用精确 `2^-27` 单位和 int64 可分离前缀求 K×K 和，完整有效和只
+转换／除法一次，再以 float32 进入原差分 owner。每次转换核验范围和精确往返；前缀面积超过
+`floor((2^63-1)/2^43)` 时，在像素工作前拒绝整批。不同分块起点必须得到相同原始及连贯响应。
+
+`coherent_sequence_roles.py` 只在原 Sequence 视图内投影新增角色线索：原生 direct 线须有完整物理域、
+覆盖原 query 全部 lattice，全部原点达到原强度门槛，且每个原点都有完整连贯测量。同 trace 的原始
+别名不能增加票数，方向冲突保持未知；全体 trace 严格过半、且至少两个独立区域各自严格过半，
+才追加相应 START／END。已有角色、全部原点、坐标、保护及反证继续保留；两种纹理不构成两个独立
+rank，不建立同照片配对、终端或序号权限。最终角色全集另存完整 projection，typed proof 从原始
+parents 独立重放；构造或重放资源不足时撤销本阶段新增前缀，原有观察与已发生费用保持。
 
 `template_photo_support.py` 在原生照片范围内独立复核同一 Cross 家族的空间与外侧纹理支撑。
 范围只能来自本解释全部 requested Frame 已独立获权的原生 START／END，不能使用拟合 W、模板框、
@@ -3438,17 +3454,26 @@ Sequence anchor window 都使用完整原峰账本，窗口数各不超过原完
 Cross 整组先完成，再处理 Sequence；原注册和返回顺序保持。每组全部窗口先与已有 coarse、exterior、
 precision 像素及已完成兄弟组的来源访问和保留量共同预检；任一工作或内存超界，本组整批不可用，
 不读取有利前缀，也不撤销先前组的已完成事实。
-单窗轴向高度 `h = 2(window+gap)+3`、切向宽度 `w = 2radius+1`；原独立核的源通道与相邻像素
-访问上界为 `3hw + 4[h(w-1)+(h-1)w] + 8h + 4window`。复用时，同一连续矩形并集使用该组最大
+单窗轴向高度 `h = 2(window+gap)+3`、切向宽度 `w = 2radius+1`；仅原始纹理的独立核源通道与相邻像素
+访问上界为 `3hw + 4[h(w-1)+(h-1)w] + 8h + 4window`。仅原始纹理组复用时，同一连续矩形并集使用该组最大
 原核高度 H 分块，每块最多 H 行、相邻块共享一行；总访问按每块的
 `3hw + 4[h(w-1)+(h-1)w] + 8h` 加全部原窗口的 `4window` 计算。块像素访问不超过原逐窗口上界；
 每个跨块窗口另计其 Q 个响应值拼接的 `2Q` 次读写，重复窗口逐次计费，不从原窗口并集外读取像素。
 块 scratch 上界 `32Hw+64H`，另计最多一块旧响应和一份拼接响应的
 `16(H-1)` bytes；不与已释放的 baseline 缓冲相加。每个适用 query 有 n 个原峰时，完整规划预留
 `64 + 256n + 32n × max(1,bit_length(n))` 次访问，覆盖排序键、比较、完整分组与原计划构造。
-每组 N 个原峰、G 个适用 query 的完整计划／结果预留 `320N+64G` bytes，其中完成核的 query／结果
-按十六个 8-byte 数值或引用槽保留 `128N` bytes；其余覆盖排序键、索引、分段及输出引用。
+每组 N 个原峰、G 个适用 query 的完整计划／结果预留 `448N+64G` bytes，其中完成核的 query／结果
+按三十二个 8-byte 数值或引用槽保留 `256N` bytes；其余覆盖排序键、索引、分段及输出引用。
 长度预检在全部峰计划分配前完成；通过后即保留规划费用，后续失败不免除。
+请求连贯纹理的组优先复用完整连续原窗口并集，块高 H 受上述 int64 前缀面积上界限制；
+stride 为 `H-K`，至少容纳原最长 query 的 `h-1` 个原始响应，保证每 query 至多消费两块。
+原始响应的重叠尾部按同一 stride 分配，不能重复拼接。原始和连贯两份响应分别按实际完整切片拼接，
+重复 query 各自计费；两侧均值分别另计 `4window` 和 `4(window-2gap)` 次访问。
+每块连贯分支另按原固定转换、范围与往返验证、两轴前缀及窗口差分、一次有效和除法、float32 转换
+和最终差分逐数组计费，唯一数值上界由 `native_coherent_texture.py` 的 resource helper 给出。
+峰值包含父 luma、保留的原始响应、转换比较 mask、当前前缀／有效和与最多旧块、当前拼接两份响应；
+不把已释放缓冲与新阶段相加。几何不适用者仍保留明确 unavailable 结果。原像素、工作和内存上限保持，
+所有组先作数值域和资源预检；不允许先读可用前缀再拒绝后续超界核。
 核及响应 scratch 取本组最大值；兄弟组保留量、当前完整 metadata 与 scratch 同时相加，不另开资源池。
 Coverage 保存登记／完成窗口数、原生像素、metadata 访问与整批超界状态；统一工作 owner 将原生保留量和
 访问传至后续关联、连续性、尺寸及输出。报告从原峰与尺度重建全部核、计数及 Cross→Sequence 同存前缀，
@@ -3501,6 +3526,13 @@ Sequence 原生追踪另按原始极性 `-1`、`+1` 各编译一次完整视图�
 规划、淘汰、失败、数值与分组费用进入原 `128N`；完整元数据、baseline 快照、数值 scratch 和相关性
 保留量与既有输入共同进入原 `10N+32 MiB`，任何超界均撤销新增输出，保留已发生的费用和原测量。
 后续 connection、source W、association、continuity 与 Frame 输出使用扣除本阶段后的同一剩余资源。
+
+完整原始相关性分组后，连贯角色 projection 的长度规划与两次完整重放共用同一 Sequence 池。
+P 为原点数、E 为完整 native 数、R 为原始引用总数、T 为原 lattice 数，单次上界为
+`256+128(P+E+R+T)max(1,bit_length(P))+128T²`；构造与 typed 核验各一次，另计两次
+`64+16E` 的长度规划。新增保留为 `4096E`，当前 scratch 为 `4096+128P+4096E+256T` bytes，
+与原有保留、输入和全阶段历史峰共同核验。普通与开发报告均保存完整 projection 和独立费用，不从
+新增角色数量、重复方向或空新增结果撤销已经执行的完整访问。
 
 共享原始 transition ID 的 native 仅用连通相关性组避免独立 rank 重计，不合并或相交其物理域、不删除
 竞争，也不授予坐标、角色或照片序号。该组与每次 phase 原 separator component 合成证据组身份；
@@ -3855,6 +3887,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/exterior_region_measurement.py` | 固定外侧带的全列区域／弱信号事实、注册身份与实际工作账本；不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
 | `photo_geometry/native_texture_profile.py`、`native_texture_batch.py` | 原生两轴差分的同序数值核、原窗口并集内的有界复用及可重放工作；不改变原窗口或新增测量权限 |
+| `photo_geometry/native_coherent_texture.py`、`coherent_sequence_roles.py` | 原窗口内精确有效均值场的两轴纹理、完整 Sequence 角色投影及独立费用；不授予照片、终端或序号身份 |
 | `photo_geometry/photo_frame_polarity_tracking.py` | 已获权照片域内的同极性原点追踪、强度／连续性／完整物理域准入及全部追踪资源上界；不新增像素或照片身份 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |

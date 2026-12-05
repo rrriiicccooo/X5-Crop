@@ -1,7 +1,9 @@
 """Measure both texture directions at already registered native transitions."""
 
 from ...domain import EvidenceState
-from .measurement_model import NativeBackgroundTexture, NativeBackgroundTextureQuery
+from .measurement_model import (
+    NATIVE_COHERENT_TEXTURE_REVISION, NativeBackgroundTexture, NativeBackgroundTextureQuery,
+)
 from .model import BoundaryAxis, QueryPurpose
 from .native_texture_batch import plan_native_texture_batch
 from .native_texture_profile import native_texture_profile
@@ -19,9 +21,9 @@ def native_texture_planning_visits(count):
 
 
 def native_texture_batch_metadata_bytes(count, query_count):
-    # Sixteen retained query/result slots; another twenty-four slots cover
+    # Thirty-two retained query/result slots; another twenty-four slots cover
     # sorted keys/indices, run records, output and the original query index.
-    return 128 * count + 192 * count + 64 * query_count
+    return 256 * count + 192 * count + 64 * query_count
 
 
 def native_background_texture_query(source_extent, query, transition, spec):
@@ -38,16 +40,31 @@ def measure_native_background_texture(field, query):
     if query.source_extent != field.source_extent:
         raise ValueError("native background texture belongs to a different source extent")
     if not query.observable:
-        return NativeBackgroundTexture(query, EvidenceState.UNAVAILABLE, None, None)
+        return NativeBackgroundTexture(query, EvidenceState.UNAVAILABLE, None, None,
+            EvidenceState.UNAVAILABLE, None, None, NATIVE_COHERENT_TEXTURE_REVISION)
     box = query.requested_box
     patch = field.source_rgb[box.top:box.bottom, box.left:box.right]
     if query.boundary_axis == BoundaryAxis.X:
         patch = patch.transpose(1, 0, 2)
-    texture = native_texture_profile(patch)
+    if query.coherent_observable:
+        from .native_coherent_texture import paired_native_texture_profiles
+        texture, coherent = paired_native_texture_profiles(patch, query.gap_px)
+    else:
+        texture, coherent = native_texture_profile(patch), None
     center = query.window_px + query.gap_px + 1
+    left_start, right_start = center-query.gap_px-query.window_px, center+query.gap_px
+    coherent_count = query.window_px - 2 * query.gap_px
+    coherent_left = coherent_right = None
+    if query.coherent_observable:
+        if coherent is None:
+            raise ValueError("coherent native texture omitted an observable complete kernel")
+        coherent_left = float(coherent[left_start:left_start+coherent_count].mean())
+        coherent_right = float(coherent[right_start:right_start+coherent_count].mean())
     return NativeBackgroundTexture(query, EvidenceState.SUPPORTED,
         float(texture[center-query.gap_px-query.window_px:center-query.gap_px].mean()),
-        float(texture[center+query.gap_px:center+query.gap_px+query.window_px].mean()))
+        float(texture[center+query.gap_px:center+query.gap_px+query.window_px].mean()),
+        EvidenceState.SUPPORTED if query.coherent_observable else EvidenceState.UNAVAILABLE,
+        coherent_left, coherent_right, NATIVE_COHERENT_TEXTURE_REVISION)
 
 
 def validate_native_background_textures(measurement, source_extent, spec):
@@ -71,11 +88,14 @@ def validate_native_background_textures(measurement, source_extent, spec):
     for transition in measurement.transitions:
         expected = native_background_texture_query(source_extent, measurement.query, transition, spec)
         evidence = transition.native_background_texture
-        if evidence is None or evidence.query != expected:
+        if (evidence is None or evidence.query != expected
+                or evidence.coherent_state is None
+                or evidence.coherent_basis != NATIVE_COHERENT_TEXTURE_REVISION):
             raise ValueError("native background texture changed its complete registered pixel domain")
         queries.append(expected)
     plan = plan_native_texture_batch(tuple(queries))
-    if (coverage.native_texture_query_count != len(measurement.transitions)
+    if (not plan.numeric_domain_supported
+            or coverage.native_texture_query_count != len(measurement.transitions)
             or coverage.native_texture_completed_count != len(measurement.transitions)
             or coverage.native_texture_pixel_query_count != plan.pixel_query_count
             or coverage.native_texture_value_visit_bound != native_texture_planning_visits(len(measurement.transitions))

@@ -4,6 +4,7 @@ import unittest
 from x5crop.domain import ObservationId, PositiveInterval
 from tools.tests.photo_geometry_support import make_side_measurement_set
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
+from x5crop.detection.photo_geometry.coherent_sequence_roles import coherent_role_projection_bounds
 from x5crop.detection.photo_geometry.sequence_polarity_model import (
     SequencePolarityProof, SequencePolarityQueryProof, SequencePolarityState,
     SequencePolarityView, SequencePolarityWork, SequenceRawIdentityGroup, SequencePolaritySource,
@@ -11,11 +12,13 @@ from x5crop.detection.photo_geometry.sequence_polarity_model import (
 
 
 def complete_work():
+    role_units = 2 * 64 + 2 * coherent_role_projection_bounds((), 3, 3)[0]
     return SequencePolarityWork(SequencePolarityState.COMPLETE,
         registered_query_count=1, registered_view_count=2, completed_view_count=2,
         input_transition_count=3, planning_value_visit_bound=128,
         metadata_value_visit_bound=64, metadata_work_preflight_bound=256,
-        metadata_preflight_completed=True, retained_bytes=512, peak_temporary_bytes=1024)
+        metadata_preflight_completed=True, retained_bytes=512, peak_temporary_bytes=1024,
+        coherent_role_value_visit_bound=role_units)
 
 
 def source_proof():
@@ -47,10 +50,11 @@ class SequencePolarityModelContract(unittest.TestCase):
 
     def test_completed_search_can_admit_no_new_edge(self):
         work = complete_work()
-        proof = SequencePolarityProof(('registered-query',), (source_proof(),), (), (), work, source=source_input())
+        proof = SequencePolarityProof(('registered-query',), (source_proof(),), (), (), work,
+            source=source_input(), coherent_role_projection=())
         self.assertFalse(work.bound_exceeded)
         self.assertEqual(proof.additional_region_ids, ())
-        self.assertEqual(work.value_visit_bound, 192)
+        self.assertEqual(work.value_visit_bound, 192 + work.coherent_role_value_visit_bound)
 
     def test_completed_prefix_is_not_a_complete_source(self):
         with self.assertRaises(ValueError):
@@ -98,11 +102,20 @@ class SequencePolarityModelContract(unittest.TestCase):
             replace(work, failure_reason=None)
 
     def test_query_source_and_raw_count_cannot_be_borrowed(self):
-        proof = SequencePolarityProof(('registered-query',), (source_proof(),), (), (), complete_work(), source=source_input())
+        proof = SequencePolarityProof(('registered-query',), (source_proof(),), (), (), complete_work(),
+            source=source_input(), coherent_role_projection=())
         with self.assertRaises(ValueError):
             replace(proof, registered_query_ids=('another-query',))
         with self.assertRaises(ValueError):
             replace(proof, work=replace(complete_work(), input_transition_count=4))
+
+    def test_complete_source_requires_complete_coherent_projection_and_paid_replay(self):
+        proof = SequencePolarityProof(('registered-query',), (source_proof(),), (), (), complete_work(),
+            source=source_input(), coherent_role_projection=())
+        with self.assertRaisesRegex(ValueError, 'projection changed'):
+            replace(proof, coherent_role_projection=None)
+        with self.assertRaisesRegex(ValueError, 'verification work'):
+            replace(proof, work=replace(proof.work, coherent_role_value_visit_bound=0))
 
     def test_raw_correlation_cannot_count_one_observation_in_two_groups(self):
         group = SequenceRawIdentityGroup(ObservationId('group-a'),

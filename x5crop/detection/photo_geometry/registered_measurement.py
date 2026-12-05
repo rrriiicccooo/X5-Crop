@@ -664,7 +664,8 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
     peak = max(origin_retained + metadata
                + max((plan.peak_temporary_bytes for plan in plans.values()), default=0),
                max((m.coverage.peak_temporary_bytes for m in measurements), default=0))
-    bound_exceeded = not admitted or used + planning + extra > pixel_limit or peak > memory_limit
+    bound_exceeded = (not admitted or used + planning + extra > pixel_limit or peak > memory_limit
+                      or any(not plan.numeric_domain_supported for plan in plans.values()))
     results = []
     for measured in measurements:
         count = counts.get(measured.query.query_id)

@@ -10,7 +10,10 @@ from x5crop.detection.photo_geometry.native_background_texture import measure_na
 from x5crop.detection.photo_geometry.native_texture_batch import (
     measure_native_texture_batch, plan_native_texture_batch,
 )
-from x5crop.detection.photo_geometry.native_texture_profile import native_texture_profile, profile_value_visits
+from x5crop.detection.photo_geometry.native_texture_profile import native_texture_profile
+from x5crop.detection.photo_geometry.native_coherent_texture import (
+    CoherentTextureDomainExceeded, paired_native_texture_profiles, paired_profile_value_visits,
+)
 from x5crop.detection.photo_geometry.registered_measurement import make_photo_boundary_measurement_field
 
 
@@ -56,7 +59,7 @@ class NativeTextureBatchContractTest(unittest.TestCase):
                     allowed[box.top:box.bottom, box.left:box.right] = True
             reads = []
             base = field.source_rgb.__array_interface__["data"][0]
-            def observe(rgb):
+            def observe(rgb, gap=None):
                 offset = rgb.__array_interface__["data"][0] - base
                 top, rest = divmod(offset, field.source_rgb.strides[0])
                 left = rest // field.source_rgb.strides[1]
@@ -64,10 +67,13 @@ class NativeTextureBatchContractTest(unittest.TestCase):
                 self.assertTrue(allowed[top:top+height, left:left+width].all())
                 self.assertLessEqual(rgb.shape[0], max(run.maximum_height for run in plan.runs))
                 reads.append(rgb.shape)
-                return native_texture_profile(rgb)
-            with patch('x5crop.detection.photo_geometry.native_texture_batch.native_texture_profile', observe):
+                return (native_texture_profile(rgb) if gap is None
+                        else paired_native_texture_profiles(rgb, gap))
+            with patch('x5crop.detection.photo_geometry.native_texture_batch.native_texture_profile', observe), patch(
+                    'x5crop.detection.photo_geometry.native_texture_batch.paired_native_texture_profiles', observe):
                 actual = measure_native_texture_batch(field, plan)
             self.assertEqual(len(actual), len(queries))
+            self.assertTrue(reads)
             self.assertLess(len(reads), sum(query.observable for query in queries))
 
     def test_touching_rectangles_do_not_measure_an_unregistered_crossing_pair(self):
@@ -87,10 +93,15 @@ class NativeTextureBatchContractTest(unittest.TestCase):
         first = NativeBackgroundTextureQuery("original-window", BoundaryAxis.X, 90, 10,
                                             field.source_extent, 6, 2, 5)
         duplicates = 9
-        queries = (first, *(replace(first, boundary_coordinate_px=11) for _ in range(duplicates)))
-        plan = plan_native_texture_batch(queries)
-        expected = (profile_value_visits(19, 11) + profile_value_visits(2, 11)
-                    + 24 * (duplicates + 1) + 36 * duplicates)
+        queries = (first, replace(first, boundary_coordinate_px=20),
+                   *(replace(first, boundary_coordinate_px=21) for _ in range(duplicates)))
+        # Force the exact arithmetic tile cap to exercise both raw and
+        # coherent stitching instead of the ordinary complete union tile.
+        with patch('x5crop.detection.photo_geometry.native_texture_batch.coherent_profile_max_tile_height',
+                   return_value=23):
+            plan = plan_native_texture_batch(queries)
+        expected = (paired_profile_value_visits(23, 11, 2) + paired_profile_value_visits(12, 11, 2)
+                    + 32 * (duplicates + 2) + 64 * (duplicates + 1))
         self.assertEqual(plan.pixel_query_count, expected)
         original_concatenate = np.concatenate
         copied_values = []
@@ -99,8 +110,37 @@ class NativeTextureBatchContractTest(unittest.TestCase):
             return original_concatenate(pieces)
         with patch('x5crop.detection.photo_geometry.native_texture_batch.np.concatenate', concatenate):
             result = measure_native_texture_batch(field, plan)
-        self.assertEqual(copied_values, [18] * duplicates)
+        self.assertEqual(copied_values, [18, 14] * (duplicates + 1))
         self.assertEqual(result, tuple(measure_native_background_texture(field, q) for q in queries))
+
+    def test_complete_union_and_capped_tiles_have_identical_raw_and_coherent_results(self):
+        field = _field()
+        for axis in BoundaryAxis:
+            first = NativeBackgroundTextureQuery("original-window", axis, 90, 40,
+                                                 field.source_extent, 6, 2, 5)
+            queries = tuple(replace(first, boundary_coordinate_px=coordinate)
+                            for coordinate in range(40, 75, 3))
+            ordinary = plan_native_texture_batch(queries)
+            with patch('x5crop.detection.photo_geometry.native_texture_batch.coherent_profile_max_tile_height',
+                       return_value=23):
+                capped = plan_native_texture_batch(queries)
+            self.assertTrue(capped.numeric_domain_supported)
+            self.assertLess(capped.runs[0].maximum_height, ordinary.runs[0].maximum_height)
+            self.assertEqual(measure_native_texture_batch(field, capped),
+                             measure_native_texture_batch(field, ordinary))
+
+    def test_exact_domain_refuses_complete_batch_before_reading_a_favorable_prefix(self):
+        field = _field()
+        with patch('x5crop.detection.photo_geometry.native_texture_batch.coherent_profile_max_tile_height',
+                   return_value=18):
+            plan = plan_native_texture_batch(_queries(field, BoundaryAxis.X))
+        self.assertFalse(plan.numeric_domain_supported)
+        self.assertEqual(plan.pixel_query_count, 0)
+        self.assertEqual(plan.peak_temporary_bytes, 0)
+        with patch('x5crop.detection.photo_geometry.native_texture_batch.paired_native_texture_profiles',
+                   side_effect=AssertionError('read a numerical prefix')):
+            with self.assertRaises(CoherentTextureDomainExceeded):
+                measure_native_texture_batch(field, plan)
 
     def test_empty_unobservable_and_wrong_source_are_explicit(self):
         field = _field()

@@ -21,6 +21,29 @@ def _positive_dimension(name: str, value: object) -> int:
     return value
 
 
+def _texture_profile_from_luma(luma: np.ndarray) -> np.ndarray:
+    """Apply the registered two-axis profile formula to an existing luma plane.
+
+    Keeping this operation sequence in one owner is important: the raw path
+    in ``native_texture_profile`` and the paired coherent path must produce
+    identical raw float64 bytes.  The luma input is read only.
+    """
+    if (
+        not isinstance(luma, np.ndarray)
+        or luma.dtype != np.dtype(np.float32)
+        or luma.ndim != 2
+        or luma.shape[0] < 2
+        or luma.shape[1] < 2
+    ):
+        raise ValueError(
+            "native texture luma profile requires float32 [axis, trace] "
+            "with both dimensions >= 2"
+        )
+    longitudinal = np.abs(np.diff(luma, axis=1)).mean(axis=1, dtype=np.float64)
+    cross = np.abs(np.diff(luma, axis=0)).mean(axis=1, dtype=np.float64)
+    return 0.5 * (longitudinal[:-1] + longitudinal[1:]) + cross
+
+
 def native_texture_profile(rgb_axis_trace: np.ndarray) -> np.ndarray:
     """Return the exact native16 Rec.709 two-axis texture profile.
 
@@ -41,9 +64,7 @@ def native_texture_profile(rgb_axis_trace: np.ndarray) -> np.ndarray:
     luma = np.empty(rgb_axis_trace.shape[:2], dtype=np.float32)
     scratch = np.empty_like(luma)
     _luma_u16(rgb_axis_trace, luma, scratch, BaseGrayParameters())
-    longitudinal = np.abs(np.diff(luma, axis=1)).mean(axis=1, dtype=np.float64)
-    cross = np.abs(np.diff(luma, axis=0)).mean(axis=1, dtype=np.float64)
-    return 0.5 * (longitudinal[:-1] + longitudinal[1:]) + cross
+    return _texture_profile_from_luma(luma)
 
 
 def profile_value_visits(height: int, width: int) -> int:

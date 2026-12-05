@@ -188,6 +188,7 @@ class SequencePolarityWork:
     retained_bytes: int = 0
     peak_temporary_bytes: int = 0
     failure_reason: str | None = None
+    coherent_role_value_visit_bound: int = 0
 
     def __post_init__(self) -> None:
         flags = ("metadata_preflight_completed", "numerical_stage_requested",
@@ -219,11 +220,16 @@ class SequencePolarityWork:
                 raise ValueError("native polarity completion cannot use a successful prefix")
         elif not isinstance(self.failure_reason, str) or not self.failure_reason:
             raise ValueError("incomplete native polarity work requires its actual reason")
+        if self.coherent_role_value_visit_bound and (
+                not self.registered_query_count or not self.metadata_preflight_completed
+                or self.state == SequencePolarityState.SOURCE_UNAVAILABLE):
+            raise ValueError("coherent role work cannot precede its complete registered source")
 
     @property
     def value_visit_bound(self) -> int:
         return (self.planning_value_visit_bound + self.metadata_value_visit_bound
-                + self.numerical_value_visit_bound + self.raw_group_value_visit_bound)
+                + self.numerical_value_visit_bound + self.raw_group_value_visit_bound
+                + self.coherent_role_value_visit_bound)
 
     @property
     def bound_exceeded(self) -> bool:
@@ -276,6 +282,7 @@ class SequencePolarityProof:
     edge_assessments: tuple[SequencePolarityEdgeAssessment, ...] = ()
     baseline_observations: tuple[BoundaryEdgeObservation, ...] = ()
     source: SequencePolaritySource | None = None
+    coherent_role_projection: tuple[BoundaryEdgeObservation, ...] | None = None
 
     def __post_init__(self) -> None:
         if (not isinstance(self.work, SequencePolarityWork)
@@ -294,6 +301,13 @@ class SequencePolarityProof:
                 or any(not isinstance(identity, str) or not identity for identity in self.additional_region_ids)
                 or len(set(self.additional_region_ids)) != len(self.additional_region_ids)):
             raise TypeError("native polarity proof lost its complete typed ledger")
+        if (self.coherent_role_projection is not None and (
+                not isinstance(self.coherent_role_projection, tuple)
+                or any(not isinstance(edge, BoundaryEdgeObservation)
+                       for edge in self.coherent_role_projection))):
+            raise TypeError("coherent native roles require their complete typed observations")
+        if not self.registered_query_ids and self.coherent_role_projection is not None:
+            raise ValueError("coherent native roles cannot exist without registered source queries")
         if (self.source is None and self.registered_query_ids
                 or self.source is not None and (not isinstance(self.source, SequencePolaritySource)
                     or tuple(item.query.query_id for item in self.source.measurements) != self.registered_query_ids
@@ -341,13 +355,37 @@ class SequencePolarityProof:
             known.update(item.observation.observation_id for item in self.edge_assessments if item.observation is not None)
             if not set(members).issubset(known):
                 raise ValueError("native raw correlation borrowed an absent original observation")
-        elif self.additional_region_ids or self.raw_identity_groups or self.edge_assessments:
+            if self.registered_query_ids:
+                from .coherent_sequence_roles import (
+                    coherent_role_projection_bounds, project_coherent_sequence_roles,
+                )
+                groups = {identity: group.group_id for group in self.raw_identity_groups
+                          for identity in group.observation_ids}
+                originals = tuple(replace(edge, raw_evidence_group_id=groups.get(edge.observation_id))
+                    for edge in (*self.baseline_observations,
+                        *(item.observation for item in self.edge_assessments if item.observation is not None)))
+                measurements = self.source.measurements
+                lattice = measurements[0].query.trace_positions_px
+                if any(item.query.trace_positions_px != lattice for item in measurements):
+                    raise ValueError("coherent native roles changed the registered trace lattice")
+                raw = {point.transition_id: point for item in measurements for point in item.transitions}
+                expected = project_coherent_sequence_roles(originals, raw, lattice)
+                if self.coherent_role_projection != expected:
+                    raise ValueError("coherent native role projection changed its original pixel facts")
+                units, _retained, _scratch = coherent_role_projection_bounds(originals,
+                    self.work.input_transition_count, len(lattice))
+                required = 2*(64+16*len(originals)) + 2*units
+                if self.work.coherent_role_value_visit_bound < required:
+                    raise ValueError("coherent native role projection lost its construction or verification work")
+        elif (self.additional_region_ids or self.raw_identity_groups or self.edge_assessments
+              or self.coherent_role_projection is not None):
             raise ValueError("incomplete native polarity proof cannot publish a successful prefix")
 
     @property
     def qualification_complete(self) -> bool:
         """Full work completion does not turn a failed native fit into proof."""
         return (self.work.state == SequencePolarityState.COMPLETE
+                and (not self.registered_query_ids or self.coherent_role_projection is not None)
                 and all(item.observation is not None for item in self.edge_assessments))
 
     def validate_native_observations(self, observations: tuple[BoundaryEdgeObservation, ...]) -> None:
@@ -356,6 +394,8 @@ class SequencePolarityProof:
         expected = {edge.observation_id:replace(edge,raw_evidence_group_id=groups.get(edge.observation_id))
                     for edge in (*self.baseline_observations,
                         *(item.observation for item in self.edge_assessments if item.observation is not None))}
+        if self.coherent_role_projection is not None:
+            expected = {edge.observation_id: edge for edge in self.coherent_role_projection}
         native = tuple(edge for edge in observations if edge.measurement_basis in {
             BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE})
         if len(native) != len(expected) or {edge.observation_id for edge in native} != set(expected):

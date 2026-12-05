@@ -1,8 +1,8 @@
 """Reuse exact native texture profiles inside the complete frozen query set.
 
 Only overlapping original RGB rectangles share work.  Tiles stay inside their
-union, retain the original tangent width, and overlap by one source pixel so
-that every adjacent difference remains identical to the individual kernel.
+union and retain the original tangent width.  The overlap covers each complete
+valid mean kernel while preserving the raw adjacent differences.
 """
 
 from __future__ import annotations
@@ -13,11 +13,17 @@ import numpy as np
 
 from ...domain import EvidenceState
 from .measurement_model import (
-    NativeBackgroundTexture, NativeBackgroundTextureQuery, PhotoBoundaryMeasurementField,
+    NATIVE_COHERENT_TEXTURE_REVISION, NativeBackgroundTexture,
+    NativeBackgroundTextureQuery, PhotoBoundaryMeasurementField,
 )
 from .model import BoundaryAxis
 from .native_texture_profile import (
     native_texture_profile, profile_peak_bytes, profile_value_visits,
+)
+from .native_coherent_texture import (
+    CoherentTextureDomainExceeded, coherent_profile_domain_supported,
+    coherent_profile_max_tile_height,
+    paired_native_texture_profiles, paired_profile_peak_bytes, paired_profile_value_visits,
 )
 
 
@@ -28,23 +34,54 @@ class _ProfileRun:
     axis_stop: int
     maximum_height: int
     trace_width: int
+    gap_px: int
+    coherent_enabled: bool
+    maximum_query_height: int
+
+    @property
+    def kernel_px(self) -> int:
+        return 2 * self.gap_px + 1 if self.coherent_enabled else 1
 
     @property
     def tile_values(self) -> int:
-        return self.maximum_height - 1
+        return self.maximum_height - self.kernel_px
+
+    @property
+    def numeric_domain_supported(self) -> bool:
+        if not self.coherent_enabled:
+            return True
+        if self.tile_values < self.maximum_query_height-1:
+            return False
+        try:
+            return coherent_profile_domain_supported(
+                min(self.maximum_height, self.axis_stop-self.axis_start), self.trace_width, self.gap_px)
+        except CoherentTextureDomainExceeded:
+            return False
+
+    def _profile_visits(self, height: int) -> int:
+        if self.coherent_enabled:
+            return paired_profile_value_visits(height, self.trace_width, self.gap_px)
+        return profile_value_visits(height, self.trace_width)
 
     @property
     def value_visits(self) -> int:
-        complete, tail = divmod(self.axis_stop - self.axis_start - 1, self.tile_values)
-        return (complete * profile_value_visits(self.maximum_height, self.trace_width)
-                + (profile_value_visits(tail + 1, self.trace_width) if tail else 0))
+        length = self.axis_stop-self.axis_start
+        count = (length-2)//self.tile_values+1
+        complete = max(0, (length-self.maximum_height)//self.tile_values+1)
+        visits = complete*self._profile_visits(self.maximum_height)
+        # K is smaller than the original query stride, so at most two tail
+        # tiles are clipped by the registered union's far edge.
+        return visits + sum(self._profile_visits(min(self.maximum_height, length-index*self.tile_values))
+                            for index in range(complete, count))
 
     @property
     def peak_bytes(self) -> int:
         # The numerical helper already includes its returned profile. At most
         # one earlier tile and one stitched query profile coexist with it.
-        return (profile_peak_bytes(self.maximum_height, self.trace_width)
-                + 16 * self.tile_values)
+        height = min(self.maximum_height, self.axis_stop-self.axis_start)
+        if self.coherent_enabled:
+            return paired_profile_peak_bytes(height, self.trace_width, self.gap_px) + 32*self.tile_values
+        return profile_peak_bytes(height, self.trace_width) + 16*self.tile_values
 
 
 @dataclass(frozen=True)
@@ -53,14 +90,24 @@ class NativeTextureBatchPlan:
     runs: tuple[_ProfileRun, ...]
 
     @property
+    def numeric_domain_supported(self) -> bool:
+        return all(run.numeric_domain_supported for run in self.runs)
+
+    @property
     def pixel_query_count(self) -> int:
+        if not self.numeric_domain_supported:
+            return 0
         return (sum(run.value_visits for run in self.runs)
                 + sum(4 * query.window_px for query in self.queries if query.observable)
+                + sum(4*(query.window_px-2*query.gap_px) for query in self.queries
+                      if query.coherent_observable)
                 + sum(_splice_value_visits(run, self.queries[index])
                       for run in self.runs for index in run.query_indices))
 
     @property
     def peak_temporary_bytes(self) -> int:
+        if not self.numeric_domain_supported:
+            return 0
         return max((run.peak_bytes for run in self.runs), default=0)
 
 
@@ -72,7 +119,7 @@ def _axis_bounds(query: NativeBackgroundTextureQuery) -> tuple[int, int]:
 
 def _source_key(query: NativeBackgroundTextureQuery) -> tuple[object, ...]:
     return (query.source_extent.width, query.source_extent.height,
-            query.boundary_axis.value, query.trace_coordinate_px, query.trace_radius_px)
+            query.boundary_axis.value, query.trace_coordinate_px, query.trace_radius_px, query.gap_px)
 
 
 def _splice_value_visits(run: _ProfileRun, query: NativeBackgroundTextureQuery) -> int:
@@ -81,7 +128,12 @@ def _splice_value_visits(run: _ProfileRun, query: NativeBackgroundTextureQuery) 
     last = (stop - 2 - run.axis_start) // run.tile_values
     # Concatenation reads and writes each copied float64 value. It is charged
     # per original query, even for repeated identical windows in one tile pair.
-    return 0 if first == last else 2 * (stop - start - 1)
+    visits = 0 if first == last else 2*(stop-start-1)
+    if query.coherent_observable:
+        last_coherent = (stop-run.kernel_px-1-run.axis_start)//run.tile_values
+        if first != last_coherent:
+            visits += 2*(stop-start-run.kernel_px)
+    return visits
 
 
 def plan_native_texture_batch(
@@ -94,12 +146,30 @@ def plan_native_texture_batch(
     indices: list[int] = []
     source_key = None
     lower = upper = height = width = 0
+    def finish_run():
+        coherent = any(queries[index].coherent_observable for index in indices)
+        gap = queries[indices[0]].gap_px
+        # Whole overlapping unions avoid repeating luma and mean fields for
+        # each nearby peak. Exact integer prefix limits bound the tile height;
+        # the full source memory preflight still occurs before any pixel read.
+        halo = 2*gap if coherent else 0
+        tile_height = height
+        if coherent:
+            tile_height = max(height+halo, upper-lower)
+            try:
+                tile_height = min(tile_height, coherent_profile_max_tile_height(width, gap))
+            except CoherentTextureDomainExceeded:
+                # The plan records a refused arithmetic domain. It never
+                # reads a successful raw/coherent prefix on the caller's behalf.
+                pass
+        return _ProfileRun(tuple(indices), lower, upper, tile_height, width, gap, coherent, height)
+
     for index in ordered:
         query = queries[index]
         key = _source_key(query)
         start, stop = _axis_bounds(query)
         if indices and (key != source_key or start >= upper):
-            runs.append(_ProfileRun(tuple(indices), lower, upper, height, width))
+            runs.append(finish_run())
             indices = []
         if not indices:
             source_key, lower, upper = key, start, stop
@@ -109,8 +179,29 @@ def plan_native_texture_batch(
             height = max(height, stop - start)
         indices.append(index)
     if indices:
-        runs.append(_ProfileRun(tuple(indices), lower, upper, height, width))
+        runs.append(finish_run())
     return NativeTextureBatchPlan(queries, tuple(runs))
+
+
+def _query_profile(tiles, run, start, stop, *, coherent=False):
+    kernel = run.kernel_px if coherent else 1
+    first = (start-run.axis_start)//run.tile_values
+    last = (stop-kernel-1-run.axis_start)//run.tile_values
+    pieces = []
+    for index in range(first, last+1):
+        tile_start = run.axis_start+index*run.tile_values
+        values = tiles[index][int(coherent)]
+        if values is None:
+            raise ValueError("native texture lost a required complete coherent tile")
+        # Coherent tiles overlap by K source rows. Their raw profiles also
+        # overlap by K-1 values, which belong to the next canonical stride.
+        # Copy each original response once in both numerical views.
+        pieces.append(values[max(start-tile_start, 0):min(
+            stop-kernel-tile_start, values.size, run.tile_values)])
+    result = pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+    if result.size != stop-start-kernel:
+        raise ValueError("native texture omitted part of an original profile")
+    return result
 
 
 def measure_native_texture_batch(
@@ -119,12 +210,15 @@ def measure_native_texture_batch(
     """Consume an admitted plan without changing per-query result order."""
     if any(query.source_extent != field.source_extent for query in plan.queries):
         raise ValueError("native texture batch left its original source")
+    if not plan.numeric_domain_supported:
+        raise CoherentTextureDomainExceeded("native texture batch exceeds its complete exact numeric domain")
     results: list[NativeBackgroundTexture | None] = [None] * len(plan.queries)
     for index, query in enumerate(plan.queries):
         if not query.observable:
-            results[index] = NativeBackgroundTexture(query, EvidenceState.UNAVAILABLE, None, None)
+            results[index] = NativeBackgroundTexture(query, EvidenceState.UNAVAILABLE, None, None,
+                EvidenceState.UNAVAILABLE, None, None, NATIVE_COHERENT_TEXTURE_REVISION)
     for run in plan.runs:
-        tiles: dict[int, np.ndarray] = {}
+        tiles: dict[int, tuple[np.ndarray, np.ndarray | None]] = {}
         exemplar = plan.queries[run.query_indices[0]]
         trace_start = exemplar.trace_coordinate_px - exemplar.trace_radius_px
         trace_stop = exemplar.trace_coordinate_px + exemplar.trace_radius_px + 1
@@ -136,7 +230,6 @@ def measure_native_texture_batch(
             for expired in tuple(tiles):
                 if expired < first:
                     del tiles[expired]
-            pieces = []
             for tile_index in range(first, last + 1):
                 tile_start = run.axis_start + tile_index * run.tile_values
                 tile_stop = min(tile_start + run.maximum_height, run.axis_stop)
@@ -144,17 +237,27 @@ def measure_native_texture_batch(
                     rgb = (field.source_rgb[trace_start:trace_stop, tile_start:tile_stop].transpose(1, 0, 2)
                            if exemplar.boundary_axis == BoundaryAxis.X else
                            field.source_rgb[tile_start:tile_stop, trace_start:trace_stop])
-                    tiles[tile_index] = native_texture_profile(rgb)
-                pieces.append(tiles[tile_index][max(start - tile_start, 0):min(stop - 1, tile_stop - 1) - tile_start])
-            profile = pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+                    tiles[tile_index] = (paired_native_texture_profiles(rgb, run.gap_px)
+                        if run.coherent_enabled else (native_texture_profile(rgb), None))
+            profile = _query_profile(tiles, run, start, stop)
             center = query.window_px + query.gap_px + 1
             left = profile[center - query.gap_px - query.window_px:center - query.gap_px]
             right = profile[center + query.gap_px:center + query.gap_px + query.window_px]
+            coherent_profile = None
+            coherent_left = coherent_right = None
+            if query.coherent_observable:
+                coherent_profile = _query_profile(tiles, run, start, stop, coherent=True)
+                side_values = query.window_px-2*query.gap_px
+                left_start, right_start = center-query.gap_px-query.window_px, center+query.gap_px
+                coherent_left = float(coherent_profile[left_start:left_start+side_values].mean())
+                coherent_right = float(coherent_profile[right_start:right_start+side_values].mean())
             results[index] = NativeBackgroundTexture(
-                query, EvidenceState.SUPPORTED, float(left.mean()), float(right.mean()))
+                query, EvidenceState.SUPPORTED, float(left.mean()), float(right.mean()),
+                EvidenceState.SUPPORTED if query.coherent_observable else EvidenceState.UNAVAILABLE,
+                coherent_left, coherent_right, NATIVE_COHERENT_TEXTURE_REVISION)
             # Query views must not keep expired tiles alive during the next
             # numerical kernel. Only the two explicit cache slots survive.
-            del profile, left, right, pieces
+            del profile, left, right, coherent_profile
         tiles.clear()
     if any(result is None for result in results):
         raise ValueError("native texture batch omitted an original kernel")
