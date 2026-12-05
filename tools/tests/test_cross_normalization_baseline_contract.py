@@ -263,11 +263,20 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                 lane_reference_trace_px=25.0,
                 boundary_axis=BoundaryAxis.Y,
             )
+        original_observations = (top_observation, bottom_observation)
+        original_regions = tuple(
+            item.physical_line_region for item in original_observations
+            if item.physical_line_region is not None
+        )
         base = RegisteredCrossEvidence(
             (top_binding,),
             (bottom_binding,),
-            (top_observation, bottom_observation),
+            original_observations,
             2,
+            native_position_projection_count=len(original_regions),
+            native_position_projection_vertex_count=sum(
+                len(item.vertices) for item in original_regions
+            ),
         )
         pre_source_visits = sum(
             item.peak_source_value_visit_bound
