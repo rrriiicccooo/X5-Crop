@@ -295,12 +295,16 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
 
         def observe(frame, event, _argument):
             if (event == 'call' and frame.f_globals.get('__name__') == module_name
-                    and frame.f_code.co_name == 'pair_bounds'):
+                    and frame.f_code.co_name in ('visit', 'pair_bounds')):
                 parent = frame
                 while parent.f_code.co_name != 'associate_broad_material':
                     parent = parent.f_back
-                component = parent.f_locals['component']
-                components.add(component)
+                component = tuple(parent.f_locals['component'])
+                if frame.f_code.co_name == 'visit':
+                    if component not in components:
+                        self.assertEqual(parent.f_locals['physical_cache'], {})
+                        components.add(component)
+                    return None
                 values = frame.f_locals
                 cache = values['physical_cache']
                 self.assertLessEqual(len(cache), p)
