@@ -30,9 +30,11 @@ from tools.tests.test_source_native_size_reporting_contract import _ReadView
 from x5crop.domain import EvidenceState
 from x5crop.detection.photo_geometry.native_member_review import (
     NativeMemberReviewFailure, NativeMemberReviewPortfolio, build_native_member_review,
+    build_native_member_review_from_parents,
     evaluate_native_member_reviews, native_member_review_outputs, native_member_review_plan,
 )
-from x5crop.detection.photo_geometry.template_common_output import materialize_common_h_output
+from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, materialize_common_h_output
+from x5crop.detection.photo_geometry.template_placement import FormatPlacement
 from x5crop.report.development import development_report_facts
 from x5crop.report.read_models import typed_read_model
 from x5crop.report.summary import _photo_geometry_facts, photo_geometry_summary
@@ -140,6 +142,35 @@ def _development_fixture():
 
 
 class NativeMemberReviewReportingContractTest(unittest.TestCase):
+    def test_completed_parent_handoff_does_not_consume_unfinished_lane_review_fields(self):
+        lane, prepared = _development_fixture()
+        common = _read_common_proof(lane['common_h_output'], CommonHOutput)
+        parent = _read_common_proof(lane['placement_competition']['placements'][0], FormatPlacement)
+        context = dict(prepared=prepared, common_h_output=common,
+            placement_competition=SimpleNamespace(placements=(parent,),
+                common_h_authority=_upstream_authority(common)),
+            placement_proposal=SimpleNamespace(placement_id=parent.placement_id),
+            alternative_placement_proposals=(), global_common_size_recovery=None,
+            photo_frame_cross=None, photo_frame_output_attempt=None)
+        unfinished = SimpleNamespace(**context)
+        completed = SimpleNamespace(**context, independent_phase_review=None, source_native_size_review=None)
+        expected = build_native_member_review(completed, source_output_count=3)
+        self.assertEqual(build_native_member_review_from_parents(unfinished, source_output_count=3,
+            independent=None, sized=None), expected)
+
+    def test_post_gate_materializes_only_the_initial_and_final_typed_lane(self):
+        from x5crop.detection.photo_geometry.template_runtime_model import TemplateLaneReconstruction
+        original = TemplateLaneReconstruction.__post_init__
+        validated = []
+        def validate(lane):
+            original(lane)
+            validated.append(lane)
+        with TemporaryDirectory() as temporary, patch.object(TemplateLaneReconstruction, '__post_init__', validate):
+            _, _, _, detection = _report_fixture(Path(temporary))
+        lanes = detection.candidate.geometry.lane_reconstructions
+        self.assertEqual(len(validated), 2 * len(lanes))
+        self.assertTrue(all(any(item is lane for item in validated) for lane in lanes))
+
     def test_new_replay_owner_is_bound_by_the_comparator_source_manifest(self):
         self.assertIn('tools/regression/native_member_review_validation.py', COMPARATOR_SOURCE_PATHS)
 

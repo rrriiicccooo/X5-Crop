@@ -276,13 +276,15 @@ def evaluate_native_member_reviews(common, plan, *, occupied_placement_ids):
 
 
 def native_member_review_occupied_ids(lane):
+    return _occupied_ids(lane, lane.independent_phase_review, lane.source_native_size_review)
+
+
+def _occupied_ids(lane, independent, sized):
     identities = tuple(item.placement_id for item in (lane.placement_proposal, *lane.alternative_placement_proposals)
                        if item.placement_id is not None)
-    independent = lane.independent_phase_review
     if independent is not None:
         identities += tuple(item.proposal.placement_id for item in independent.reviews
                             if item.proposal.placement_id is not None)
-    sized = lane.source_native_size_review
     if sized is not None and sized.work.plan.retention_available:
         identities += (sized.placement_id,)
     return identities
@@ -290,6 +292,12 @@ def native_member_review_occupied_ids(lane):
 
 def build_native_member_review(lane, *, source_output_count):
     """Keep existing native windows for Review after every original producer."""
+    return build_native_member_review_from_parents(lane, source_output_count=source_output_count,
+        independent=lane.independent_phase_review, sized=lane.source_native_size_review)
+
+
+def build_native_member_review_from_parents(lane, *, source_output_count, independent, sized):
+    """Consume completed Review parents before the one final lane validation."""
     common = lane.common_h_output
     if not native_member_review_required(common, lane.placement_competition.common_h_authority,
                                          source_output_count=source_output_count):
@@ -298,8 +306,6 @@ def build_native_member_review(lane, *, source_output_count):
     from .template_runtime_model import (
         photo_frame_post_gate_retained_byte_bound, template_placement_peak_temporary_bytes,
     )
-    independent = lane.independent_phase_review
-    sized = lane.source_native_size_review
     recovery = lane.global_common_size_recovery
     # Runtime's immutable reconstruction has already bound every canonical
     # attempt (including failures) to exactly this competition tuple.
@@ -317,7 +323,7 @@ def build_native_member_review(lane, *, source_output_count):
         retained += global_common_retained_byte_bound(common)
     occupied = []
     def occupied_ids():
-        identities = native_member_review_occupied_ids(lane)
+        identities = _occupied_ids(lane, independent, sized)
         occupied.extend(identities)
         return identities
     plan = native_member_review_plan(common, prior_retained_proposal_count=count,

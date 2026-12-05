@@ -260,6 +260,10 @@ def associate_broad_material(
     completed: list[tuple[list[int], int]] = []
     completed_references = 0
     frame_references = 0
+    # Each raw has one component-local rank. Keep the same P-entry input
+    # table across components so completed one-word masks can reuse the bit
+    # values already prepared and charged during search.
+    ranks = {}
     # This expands arithmetic only for an impossibility certificate. Final
     # feasibility still uses the unchanged closed-set polygon clipper.
     magnitude = max(1.0, abs(reference_trace_px) * maximum_slope,
@@ -270,7 +274,9 @@ def associate_broad_material(
     guard = LINE_REGION_ARITHMETIC_EPSILON_PX + 16 * (p + 2) * math.ulp(magnitude)
     slope_guard = 16 * (p + 2) * math.ulp(maximum_slope)
     base_bounds = (-maximum_slope - slope_guard, maximum_slope + slope_guard, (), ())
-    # A finite FIFO of at most P physical pairs, never a chain/adjacency cache.
+    # Keep the first P physical pairs within the active component. Conflict
+    # descendants reuse these early constraints; a later miss must not evict
+    # them and force their unchanged bounds to be calculated again.
     physical_cache: dict[int, tuple[float, float]] = {}
 
     def reference_peak(extra=0):
@@ -309,10 +315,9 @@ def associate_broad_material(
         nl, nh = math.nextafter(bl - ah, -math.inf), math.nextafter(bh - al, math.inf)
         bounds = (math.nextafter(nl / (dhi if nl >= 0 else dlo), -math.inf),
                   math.nextafter(nh / (dlo if nh >= 0 else dhi), math.inf))
-        if len(physical_cache) == p:
-            del physical_cache[next(iter(physical_cache))]
-        reference_peak(3)
-        physical_cache[key] = bounds
+        if len(physical_cache) < p:
+            reference_peak(3)
+            physical_cache[key] = bounds
         return bounds
 
     def add_required(required, bounds, additions, ranges=None):
@@ -549,14 +554,17 @@ def associate_broad_material(
                 counters['seed_count'] += 1
                 counters['quota_region_check_count'] += 3
                 continue
+            # Components are disjoint under the original local-link rule.
+            # No later component can query any of these old numeric pairs.
+            physical_cache = {}
             limbs = (q + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
             mask_references = _mask_numeric_slots(q)
             component_start = len(completed)
-            ranks = {index: rank for rank, index in enumerate(component)}
+            ranks.update((index, rank) for rank, index in enumerate(component))
             if limbs == 1:
                 # Keep the same one-limb map values, with each shift charged
                 # once during preparation instead of on every lookup.
-                for index in ranks:
+                for index in component:
                     charge('dominance_member_check_count')
                     ranks[index] = 1 << ranks[index]
 
@@ -1098,25 +1106,40 @@ def associate_broad_material(
             charge('dominance_member_check_count', len(viable))
             visit(initial_mask, frozenset(), base_bounds, 1,
                   dict.fromkeys(viable, base_bounds[:2]))
-        output_references = 0
-        for component, mask in completed:
-            charge('dominance_member_check_count', (
-                len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit)
-            output_references += mask.bit_count()
+        # Numeric pair bounds are no longer consumed once search is complete.
+        physical_cache = {}
+        # Every qualified path has at most one raw per registered trace.
+        # Use this scalar upper bound only when it fits the unchanged pool;
+        # otherwise retain the exact charged count before materialization.
+        output_references = len(completed) * t
+        if completed_references + frame_references + 3 * len(physical_cache) + output_references + t > 2 * p * t + 2 * t:
+            output_references = 0
+            for component, mask in completed:
+                charge('dominance_member_check_count', (
+                    len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit)
+                output_references += mask.bit_count()
         reference_peak(output_references + t)
         paths = []
         for component, mask in completed:
-            charge('dominance_member_check_count', (
-                len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit)
-            data = mask.to_bytes((len(component) + 7) // 8, 'little')
             selected = []
-            byte_bits = (1, 2, 4, 8, 16, 32, 64, 128)
-            for rank, index in enumerate(component):
-                charge('dominance_member_check_count')
-                if data[rank // 8] & byte_bits[rank % 8]:
-                    selected.append(index)
-            paths.append(tuple(ordered[index].transition.transition_id
-                               for index in sorted(selected, key=lambda index: ordered[index].trace)))
+            if len(component) <= sys.int_info.bits_per_digit:
+                for index in component:
+                    charge('dominance_member_check_count')
+                    if mask & ranks[index]:
+                        selected.append(ordered[index].transition.transition_id)
+            else:
+                charge('dominance_member_check_count', (
+                    len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit)
+                data = mask.to_bytes((len(component) + 7) // 8, 'little')
+                byte_bits = (1, 2, 4, 8, 16, 32, 64, 128)
+                for rank, index in enumerate(component):
+                    charge('dominance_member_check_count')
+                    if data[rank // 8] & byte_bits[rank % 8]:
+                        selected.append(ordered[index].transition.transition_id)
+                data = None
+            # Component ranks already follow search trace order; a path has
+            # no repeated trace. Only the reverse traversal needs reversal.
+            paths.append(tuple(reversed(selected)) if reverse_search else tuple(selected))
         return finish(tuple(sorted(paths, key=lambda path: tuple(map(str, path)))))
     except _BoundExceeded as error:
         return finish(reason=str(error))

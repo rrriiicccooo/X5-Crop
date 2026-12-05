@@ -735,7 +735,7 @@ def reconstruct_photo_geometry(
     # historical qualification is post-Gate development analysis only; its
     # request never changes candidate, source-proposal or output authority.
     from .source_native_size_review import build_source_native_size_review
-    from .native_member_review import build_native_member_review
+    from .native_member_review import build_native_member_review_from_parents
 
     if complete_phase_validation_requested:
         from .template_phase_output import build_complete_phase_output
@@ -753,15 +753,15 @@ def reconstruct_photo_geometry(
         sized_peak=0 if sized is None else sized.peak_temporary_bytes
         retained += 0 if sized is None else sized.own_retained_byte_bound
         retained += photo_frame_post_gate_retained_byte_bound(lane.photo_frame_cross,lane.photo_frame_output_attempt)
-        review_lane = replace(lane, independent_phase_review=independent, source_native_size_review=sized,
-            work=replace(lane.work, peak_temporary_bytes=max(lane.work.peak_temporary_bytes, sized_peak)))
-        members = build_native_member_review(review_lane, source_output_count=resolved.output_slot_count)
+        members = build_native_member_review_from_parents(lane, source_output_count=resolved.output_slot_count,
+            independent=independent, sized=sized)
         member_peak = 0 if members is None else members.peak_temporary_bytes
         retained += 0 if members is None else members.own_retained_byte_bound
         complete = (build_complete_phase_output(lane.prepared, retained_review_bytes=retained)
                     if complete_phase_validation_requested else None)
         complete_peak = 0 if complete is None else complete.peak_temporary_bytes
-        evidence_lanes.append(replace(review_lane, native_member_review=members,
+        evidence_lanes.append(replace(lane, independent_phase_review=independent, source_native_size_review=sized,
+            native_member_review=members,
             complete_phase_output=complete, work=replace(lane.work,
                 peak_temporary_bytes=max(lane.work.peak_temporary_bytes,sized_peak,member_peak,retained + complete_peak))))
     reconstructed = tuple(evidence_lanes)

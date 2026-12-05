@@ -162,7 +162,10 @@ def _storage_snapshot(frame, event, argument, module_name):
     temporary_slots = 0
     if event == 'return' and frame.f_code.co_name == 'bit':
         mask(argument, 'returned_bit')
-        q = len(frame.f_locals['ranks'])
+        parent = frame
+        while parent.f_code.co_name != 'associate_broad_material' or parent.f_globals.get('__name__') != module_name:
+            parent = parent.f_back
+        q = len(parent.f_locals['component'])
         temporary_slots = _numeric_mask_slots((1 << q)-1)
     elif event == 'return' and frame.f_code.co_name == 'add_required':
         updated(argument, 'returned_required')

@@ -256,7 +256,10 @@ def _broad_storage_snapshot(frame, event, argument, module_name):
     temporary_masks, temporary_slots, returned_required, returned_conflict = (), 0, None, None
     if event == "return" and frame.f_code.co_name == "bit":
         temporary_masks = (argument,)
-        raw_count = len(frame.f_locals["ranks"])
+        parent = frame
+        while parent.f_code.co_name != 'associate_broad_material' or parent.f_globals.get('__name__') != module_name:
+            parent = parent.f_back
+        raw_count = len(parent.f_locals['component'])
         digits = (raw_count + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
         # At the binary operation the old operand, returned bit and new
         # result can coexist. Reserve the result's full component width;
@@ -274,6 +277,96 @@ def _broad_storage_snapshot(frame, event, argument, module_name):
 
 
 class BroadMaterialAssociationContractTest(unittest.TestCase):
+    def test_numeric_memo_keeps_its_paid_prefix_only_within_the_active_component(self):
+        points, traces, bounds = broad_material_tail_fixture()
+        p = len(points)
+        module_name = associate_broad_material.__module__
+        misses_at_capacity = []
+        components = set()
+
+        def returned(before):
+            def inspect_return(frame, event, _argument):
+                if event == 'return':
+                    cache = frame.f_locals['physical_cache']
+                    self.assertEqual(tuple(cache), before)
+                    misses_at_capacity.append(1)
+                return inspect_return
+            return inspect_return
+
+        def observe(frame, event, _argument):
+            if (event == 'call' and frame.f_globals.get('__name__') == module_name
+                    and frame.f_code.co_name == 'pair_bounds'):
+                parent = frame
+                while parent.f_code.co_name != 'associate_broad_material':
+                    parent = parent.f_back
+                component = parent.f_locals['component']
+                components.add(component)
+                values = frame.f_locals
+                cache = values['physical_cache']
+                self.assertLessEqual(len(cache), p)
+                self.assertTrue(all(a in component and b in component for a, b in
+                    (divmod(key, p) for key in cache)))
+                key = min(values['first'], values['second'])*p + max(values['first'], values['second'])
+                if len(cache) == p and key not in cache:
+                    frame.f_trace_lines = False
+                    return returned(tuple(cache))
+            return None
+
+        previous = sys.gettrace()
+        sys.settrace(observe)
+        try:
+            result = self._associate(points, traces, **bounds)
+        finally:
+            sys.settrace(previous)
+        self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+        self.assertTrue(misses_at_capacity)
+        self.assertGreaterEqual(len(components), 2)
+        self.assertLessEqual(result.work.charged_work, 5*p*p)
+
+    def test_completed_paths_reuse_one_bounded_rank_table_across_limb_sizes_and_directions(self):
+        traces = tuple(range(32))
+        for missing in ((0, 15), (16, 31)):
+            channels = ((MaterialBackgroundSide.LEFT, set(missing)),
+                        (MaterialBackgroundSide.RIGHT, set()))
+            points = tuple(_broad_point(traces, ordinal, 100.0,
+                identity=f'{side.value}:{ordinal:02d}', background=side)
+                for side, omitted in channels for ordinal in range(len(traces)) if ordinal not in omitted)
+            expected = tuple(sorted((tuple(point.transition.transition_id for point in points
+                if point.transition.background_side == side) for side, _ in channels),
+                key=lambda path: tuple(map(str, path))))
+            tables, peak, completed = set(), [0], []
+            module_name = associate_broad_material.__module__
+
+            def observe(frame, event, _argument):
+                if (frame.f_globals.get('__name__') == module_name
+                        and frame.f_code.co_name == 'associate_broad_material'):
+                    table = frame.f_locals.get('ranks')
+                    if isinstance(table, dict):
+                        tables.add(id(table))
+                        peak[0] = max(peak[0], len(table))
+                        self.assertLessEqual(len(table), len(points))
+                        if event == 'return':
+                            for component, _ in frame.f_locals.get('completed', ()):
+                                completed.append(len(component))
+                                for rank, index in enumerate(component):
+                                    self.assertEqual(table[index], 1 << rank
+                                        if len(component) <= sys.int_info.bits_per_digit else rank)
+                return observe
+
+            previous = sys.gettrace()
+            sys.settrace(observe)
+            try:
+                result = self._associate(points, traces, maximum_slope=0.0)
+            finally:
+                sys.settrace(previous)
+            with self.subTest(missing=missing):
+                self.assertEqual(result.state, BroadAssociationState.COMPLETE)
+                self.assertEqual(result.paths, expected)
+                self.assertEqual(len(tables), 1)
+                self.assertEqual(peak[0], len(points))
+                self.assertEqual(sorted(completed), [30, 32])
+                self.assertLessEqual(result.work.charged_work, 5 * len(points) ** 2)
+
     def test_batched_pair_predicate_preserves_scalar_paths_and_work(self) -> None:
         class ScalarFloat(float):
             pass
