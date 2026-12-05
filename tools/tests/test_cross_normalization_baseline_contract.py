@@ -10,6 +10,7 @@ import weakref
 import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, PositiveInterval
+from x5crop.domain import EvidenceState
 from x5crop.detection.photo_geometry.exterior_region_measurement import (
     ExteriorRegionQuery, measure_exterior_region,
 )
@@ -17,12 +18,55 @@ from x5crop.report.read_models import typed_read_model
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementQuery
 from x5crop.detection.photo_geometry.model import (
     BoundaryAxis,
+    BoundaryRole,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     QueryPurpose,
 )
 from x5crop.detection.photo_geometry.registered_measurement import measure_registered_queries
 from x5crop.detection.photo_geometry import registered_measurement
 from x5crop.detection.photo_geometry.registered_transition_measurement import measure_trace
+from x5crop.detection.photo_geometry.coarse_enclosing_model import (
+    CoarseEnclosingResolution,
+    CoarseEnclosingResolutionFailureKind,
+)
+from x5crop.detection.photo_geometry.coarse_native_association import (
+    associate_coarse_native_lines,
+)
+from x5crop.detection.photo_geometry.coarse_strip_support import (
+    CoarseAxisSupport,
+    CoarseStripSupport,
+    CoarseStripSupportReceipt,
+    CoarseSupportAuthority,
+)
+from x5crop.detection.photo_geometry.boundary_fitting import (
+    fit_format_bound_boundary_observation,
+)
+from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
+from x5crop.detection.photo_geometry.sequence_connections import (
+    sequence_connection_persistent_input_bound,
+)
+from x5crop.detection.photo_geometry.sequence_polarity_views import (
+    prepare_sequence_polarity_views,
+)
+from x5crop.detection.photo_geometry.template_cross_model import (
+    CrossRoleBinding,
+    TemplateCrossInput,
+)
+from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane
+from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
+from x5crop.detection.photo_geometry.template_registration import (
+    _canonical_cross_run,
+    RegisteredCrossEvidence,
+    apply_coherent_cross_roles,
+    cross_membership_storage_bound,
+    cross_registration_retained_byte_bound,
+)
+from x5crop.detection.photo_geometry.template_runtime_model import (
+    combined_measurement_peak,
+    late_measurement_peak,
+)
+from tools.tests.template_test_support import phase_template
+from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 from x5crop.report.development import _measurement_set_read_model
 from tools.regression.report_validation import _validate_registered_normalization
@@ -87,6 +131,335 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
         if outer_edge is not None:
             values[outer_edge:] = 255
         return np.repeat(values[:, None], 51, axis=1)
+
+    @classmethod
+    def _complete_normalization_record(cls):
+        """Build a complete current-source ledger for report replay.
+
+        The validator now requires the candidate-independent Cross role batch
+        even for this normalization-focused contract.  Keep the fixture
+        synthetic, but construct every new receipt through its production
+        owners so the test still exercises the real source/ledger coupling.
+        """
+        bottom, baseline = cls._queries()
+        coarse_long = replace(
+            bottom,
+            query_id="coarse-long",
+            registration_index=0,
+            purpose=QueryPurpose.COARSE_STRIP_LONG,
+            boundary_axis=BoundaryAxis.X,
+            search_intervals_px=(FiniteInterval(0.0, 50.0),) * 6,
+            transition_ownership_intervals_px=(FiniteInterval(0.0, 50.0),) * 6,
+        )
+        coarse_short = replace(
+            bottom,
+            query_id="coarse-short",
+            registration_index=1,
+            purpose=QueryPurpose.COARSE_STRIP_SHORT,
+            search_intervals_px=(FiniteInterval(0.0, 1997.0),) * 6,
+            transition_ownership_intervals_px=(FiniteInterval(0.0, 1997.0),) * 6,
+        )
+        top = replace(
+            bottom,
+            query_id="top",
+            registration_index=2,
+            purpose=QueryPurpose.TOP_CORRIDOR,
+        )
+        bottom = replace(bottom, query_id="bottom", registration_index=3)
+        baseline = replace(baseline, registration_index=4)
+        sequence = replace(
+            baseline,
+            query_id="sequence-baseline",
+            registration_index=5,
+            purpose=QueryPurpose.SEQUENCE_BASELINE,
+            boundary_axis=BoundaryAxis.X,
+            boundary_axis_scale_px_per_mm=PositiveInterval.exact(10.0),
+            search_intervals_px=(FiniteInterval(0.0, 50.0),) * 6,
+            transition_ownership_intervals_px=(FiniteInterval(0.0, 50.0),) * 6,
+        )
+        window = replace(
+            sequence,
+            query_id="sequence-window",
+            registration_index=6,
+            purpose=QueryPurpose.SEQUENCE_ANCHOR_WINDOW,
+        )
+        field = make_native_test_field(cls._source(1926), "horizontal")
+        measured = measure_registered_queries(
+            field,
+            (coarse_long, coarse_short, top, bottom, baseline, sequence, window),
+        )
+        exterior = measure_exterior_region(
+            field,
+            ExteriorRegionQuery(
+                "lane:0", "horizontal", Box(0, 0, 51, 1998),
+                81.5144220962, "plan:test",
+            ),
+        )
+        phase = fit_template_phase((), phase_template(1))
+        bounds, _ = _bounds_for_lane(
+            exterior.query.work_box, len(measured) + 1, phase.template.count,
+        )
+        coverage = tuple(item.coverage for item in measured)
+        pixel_queries = exterior.work.pixel_query_count + sum(
+            item.pixel_query_count for item in coverage
+        )
+        value_visits = sum(item.value_visit_bound for item in coverage)
+        sequence_profile = BasicAxisProfile(
+            "sequence", len(measured[5].query.trace_positions_px),
+            measured[5].query.trace_positions_px, (),
+        )
+        polarity_persistent = sequence_connection_persistent_input_bound(
+            measured, 0, exterior.query.work_box.height,
+        )
+        with source_identity_scope():
+            polarity = prepare_sequence_polarity_views(
+                (measured[6],), (), sequence_profile, (),
+                reference_trace_px=25.0,
+                boundary_axis_scale_px_per_mm=PositiveInterval.exact(10.0),
+                maximum_value_visits=max(
+                    0, bounds.max_pixel_queries - pixel_queries - value_visits,
+                ),
+                maximum_temporary_bytes=bounds.max_peak_temporary_bytes,
+                persistent_input_bytes=polarity_persistent,
+                normalization_baseline=measured[5],
+            )
+
+        with source_identity_scope():
+            top_observation = fit_format_bound_boundary_observation(
+                measured[2],
+                transition_ids=tuple(
+                    item.transition_id for item in measured[2].transitions
+                ),
+                role=BoundaryRole.TOP,
+                source_axis_long=BoundaryAxis.Y,
+                boundary_axis_scale_px_per_mm=PositiveInterval.exact(
+                    measured[2].query.boundary_axis_scale_px_per_mm.maximum,
+                ),
+                minimum_independent_support_regions=1,
+            )
+            bottom_observation = fit_format_bound_boundary_observation(
+                measured[3],
+                transition_ids=tuple(
+                    item.transition_id for item in measured[3].transitions
+                ),
+                role=BoundaryRole.BOTTOM,
+                source_axis_long=BoundaryAxis.Y,
+                boundary_axis_scale_px_per_mm=PositiveInterval.exact(
+                    measured[3].query.boundary_axis_scale_px_per_mm.maximum,
+                ),
+                minimum_independent_support_regions=1,
+            )
+            assert top_observation is not None
+            assert bottom_observation is not None
+            top_binding = CrossRoleBinding.from_measurement(
+                _canonical_cross_run(top_observation, measured[2]),
+                top_observation,
+                lane_reference_trace_px=25.0,
+                boundary_axis=BoundaryAxis.Y,
+            )
+            bottom_binding = CrossRoleBinding.from_measurement(
+                _canonical_cross_run(bottom_observation, measured[3]),
+                bottom_observation,
+                lane_reference_trace_px=25.0,
+                boundary_axis=BoundaryAxis.Y,
+            )
+        base = RegisteredCrossEvidence(
+            (top_binding,),
+            (bottom_binding,),
+            (top_observation, bottom_observation),
+            2,
+        )
+        pre_source_visits = sum(
+            item.peak_source_value_visit_bound
+            + item.native_texture_value_visit_bound
+            for item in coverage
+        ) + polarity.proof.work.value_visit_bound
+        pre_late_peak = late_measurement_peak(
+            coverage,
+            exterior.work,
+            sequence=None,
+            source_width_chain_retained_bytes=0,
+            sequence_polarity=polarity.proof.work,
+            coherent_cross_role=None,
+        )
+        coherent_persistent = (
+            pre_late_peak
+            + phase.receipt.peak_temporary_bytes
+            + cross_registration_retained_byte_bound(base, before_membership=True)
+            + cross_membership_storage_bound(base, measured[2], measured[3])
+        )
+        coherent_max_visits = max(
+            0, bounds.max_pixel_queries - pixel_queries - pre_source_visits,
+        )
+        base = apply_coherent_cross_roles(
+            base,
+            top_measurement=measured[2],
+            bottom_measurement=measured[3],
+            maximum_value_visits=coherent_max_visits,
+            maximum_temporary_bytes=bounds.max_peak_temporary_bytes,
+            persistent_input_bytes=coherent_persistent,
+        )
+        coherent = base.coherent_role_work
+
+        coarse_receipt = CoarseStripSupportReceipt(
+            2,
+            len(measured[0].query.trace_positions_px)
+            + len(measured[1].query.trace_positions_px),
+            measured[0].coverage.registered_coordinate_count
+            + measured[1].coverage.registered_coordinate_count,
+            measured[0].coverage.pixel_query_count
+            + measured[1].coverage.pixel_query_count,
+            max(measured[0].coverage.peak_temporary_bytes,
+                measured[1].coverage.peak_temporary_bytes),
+            2,
+            0,
+        )
+        coarse = CoarseStripSupport(
+            "lane:0",
+            CoarseAxisSupport(
+                FiniteInterval(0.0, 50.0), None,
+                CoarseSupportAuthority.HOLDER_CONSERVATIVE, (),
+            ),
+            CoarseAxisSupport(
+                FiniteInterval(0.0, 1997.0), None,
+                CoarseSupportAuthority.HOLDER_CONSERVATIVE, (),
+            ),
+            None,
+            None,
+            CoarseEnclosingResolution(
+                EvidenceState.UNAVAILABLE, (), None,
+                CoarseEnclosingResolutionFailureKind.PAIR_UNAVAILABLE,
+            ),
+            coarse_receipt,
+        )
+        association, association_work = associate_coarse_native_lines(
+            coarse, measured, base,
+            maximum_value_visits=max(
+                0,
+                bounds.max_pixel_queries
+                - pixel_queries
+                - pre_source_visits
+                - coherent.value_visit_bound,
+            ),
+            maximum_temporary_bytes=max(
+                0,
+                bounds.max_peak_temporary_bytes
+                - late_measurement_peak(
+                    coverage,
+                    exterior.work,
+                    sequence=None,
+                    source_width_chain_retained_bytes=0,
+                    sequence_polarity=polarity.proof.work,
+                    coherent_cross_role=coherent,
+                ),
+            ),
+        )
+        assert not association
+        assert coherent is not None
+        cross_input = TemplateCrossInput(
+            template=phase.template,
+            fixed_height_px=1.0,
+            top_bindings=base.top_bindings,
+            bottom_bindings=base.bottom_bindings,
+            registered_trace_coordinates_px=measured[2].query.trace_positions_px,
+            boundary_axis=BoundaryAxis.Y,
+            registered_top_run_count=base.registered_top_run_count,
+            registered_bottom_run_count=base.registered_bottom_run_count,
+            coherent_role_work_bound_exceeded=coherent.bound_exceeded,
+        )
+        source_id = measured[4].peak_trace_sources[0].source_id
+        queries = [_measurement_set_read_model(item) for item in measured]
+        record = {
+            "measurement": {
+                "layout": "horizontal",
+                "source_id": source_id,
+                "source_extent": {"width": 51, "height": 1998},
+            },
+            "development": {
+                "measurement": {
+                    "field": {"source_id": source_id},
+                    "source_lanes": [{
+                        "domain": {
+                            "lane_id": "lane:0",
+                            "source_axis_long": "x",
+                            "work_box": {
+                                "left": 0, "top": 0,
+                                "right": 51, "bottom": 1998,
+                            },
+                        },
+                        "axis_scale_intervals": {
+                            "height_axis_px_per_mm": {
+                                "maximum": 81.5144220962,
+                            },
+                        },
+                    }],
+                    "queries": queries,
+                    "exterior_regions": [typed_read_model(exterior)],
+                },
+                "lanes": [{
+                    "lane_id": "lane:0",
+                    "template_spec": {
+                        "template_id": "plan:test:spec",
+                        "count": 1,
+                    },
+                }],
+            },
+            "photo_geometry": {"lanes": []},
+        }
+        production_lane = {
+            "lane_id": "lane:0",
+            "coarse_native_associations": [],
+            "coarse_native_association_work": typed_read_model(association_work),
+            "native_continuity": None,
+            "native_continuity_work": None,
+            "base_cross_registration": typed_read_model(base),
+            "coherent_cross_role_work": typed_read_model(coherent),
+            "sequence_connections": None,
+            "sequence_connection_work": None,
+            "sequence_polarity_views": typed_read_model(polarity.proof),
+            "sequence_polarity_work": typed_read_model(polarity.proof.work),
+        }
+        record["photo_geometry"]["lanes"] = [production_lane]
+        measurement_work = {
+            "coverage_receipts": [item["coverage"] for item in queries],
+            "exterior_work": typed_read_model(exterior.work),
+            "coarse_native_association_work": typed_read_model(association_work),
+            "native_continuity_work": None,
+            "sequence_connection_work": None,
+            "sequence_polarity_work": typed_read_model(polarity.proof.work),
+            "coherent_cross_role_work": typed_read_model(coherent),
+            "photo_frame_cross_role_value_visit_bound": 0,
+            "source_width_chain_retained_bytes": 0,
+            "source_width_chain_value_visit_bound": 0,
+            "measurement_query_count": len(measured) + 1,
+            "completed_query_count": sum(item["coverage"]["complete"] for item in queries) + 1,
+            "pixel_query_count": sum(item["coverage"]["pixel_query_count"] for item in queries)
+            + exterior.work.pixel_query_count,
+            "peak_temporary_bytes": combined_measurement_peak(
+                coverage,
+                exterior.work,
+                None,
+                association_work,
+                None,
+                0,
+                polarity.proof.work,
+                coherent,
+            ),
+        }
+        lane = record["development"]["lanes"][0]
+        lane.update({
+            "measurement_work": measurement_work,
+            "base_cross_registration": typed_read_model(base),
+            "cross_input": typed_read_model(cross_input),
+            "phase_competition": typed_read_model(phase),
+            "search": {"coarse_strip_support": typed_read_model(coarse)},
+            "observations": {
+                "sequence_edges": [],
+                "cross_height_edges": [],
+                "broad_material_edges": [],
+            },
+        })
+        return record
 
     def test_remote_step_does_not_erase_unchanged_local_material(self):
         records = []
@@ -219,76 +592,47 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
         self.assertTrue(all(reference() is None for reference in prior_buffers))
 
     def test_report_rejects_lost_baseline_evidence_and_forged_work(self):
-        bottom, baseline = self._queries()
-        top = replace(bottom, query_id="top", purpose=QueryPurpose.TOP_CORRIDOR)
-        bottom = replace(bottom, registration_index=1)
-        baseline = replace(baseline, registration_index=2)
-        sequence = replace(
-            baseline, query_id="sequence-baseline", registration_index=3,
-            purpose=QueryPurpose.SEQUENCE_BASELINE, boundary_axis=BoundaryAxis.X,
-            boundary_axis_scale_px_per_mm=PositiveInterval.exact(10.0),
-            search_intervals_px=(FiniteInterval(0.0, 50.0),) * 6,
-            transition_ownership_intervals_px=(FiniteInterval(0.0, 50.0),) * 6,
-        )
-        window = replace(sequence, query_id="sequence-window", registration_index=4,
-                         purpose=QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
-        measured = measure_registered_queries(
-            make_native_test_field(self._source(1926), "horizontal"),
-            (top, bottom, baseline, sequence, window),
-        )
-        exterior = measure_exterior_region(
-            make_native_test_field(self._source(1926), "horizontal"),
-            ExteriorRegionQuery("lane:0", "horizontal", Box(0, 0, 51, 1998), 81.5144220962, "plan:test"),
-        )
-        source_id = measured[2].peak_trace_sources[0].source_id
-        record = {
-            "measurement": {"layout": "horizontal", "source_id": source_id,
-                            "source_extent": {"width": 51, "height": 1998}},
-            "development": {
-                "measurement": {
-                    "field": {"source_id": source_id},
-                    "source_lanes": [{"domain": {
-                        "lane_id": "lane:0", "source_axis_long": "x",
-                        "work_box": {"left": 0, "top": 0, "right": 51, "bottom": 1998},
-                    }, "axis_scale_intervals": {"height_axis_px_per_mm": {"maximum": 81.5144220962}}}],
-                    "queries": [_measurement_set_read_model(item) for item in measured],
-                    "exterior_regions": [typed_read_model(exterior)],
-                },
-                "lanes": [{"lane_id": "lane:0", "template_spec": {"template_id": "plan:test:spec", "count": 1}}],
-            },
-        }
+        record = self._complete_normalization_record()
+        _validate_registered_normalization(record)
 
         def relink_work(value):
-            receipts = [item["coverage"] for item in value["development"]["measurement"]["queries"]]
-            value["development"]["lanes"][0]["measurement_work"] = {
-                "coverage_receipts": deepcopy(receipts),
-                "exterior_work": typed_read_model(exterior.work),
-                "coarse_native_association_work": None,
-                "native_continuity_work": None,
-                "sequence_connection_work": None,
-                "sequence_polarity_work": None,
-                "source_width_chain_retained_bytes": 0,
-                "source_width_chain_value_visit_bound": 0,
-                "measurement_query_count": len(receipts) + 1,
-                "completed_query_count": sum(item["complete"] for item in receipts) + 1,
-                "pixel_query_count": sum(item["pixel_query_count"] for item in receipts) + exterior.work.pixel_query_count,
-                "peak_temporary_bytes": max(exterior.work.peak_temporary_bytes, *(item["peak_temporary_bytes"] for item in receipts)),
-            }
+            """Keep aggregate receipts self-consistent for each raw fault."""
+            lane = value["development"]["lanes"][0]
+            work = lane["measurement_work"]
+            receipts = [
+                item["coverage"]
+                for item in value["development"]["measurement"]["queries"]
+            ]
+            dense = work["exterior_work"]
+            work["coverage_receipts"] = deepcopy(receipts)
+            work["measurement_query_count"] = len(receipts) + 1
+            work["completed_query_count"] = (
+                sum(item["complete"] for item in receipts) + 1
+            )
+            work["pixel_query_count"] = (
+                sum(item["pixel_query_count"] for item in receipts)
+                + dense["pixel_query_count"]
+            )
+            # Keep the already-paid polarity/CoH live owners in the peak
+            # while reflecting any raw coverage peak edits.
+            work["peak_temporary_bytes"] = max(
+                work["peak_temporary_bytes"],
+                dense["peak_temporary_bytes"],
+                *(item["peak_temporary_bytes"] for item in receipts),
+            )
 
-        relink_work(record)
-        _validate_registered_normalization(record)
         for fault in ("missing", "evidence", "axis", "lane_extent", "pixels", "memory", "ledger",
                       "region_missing", "region_duplicate", "region_column", "region_seed", "region_scale",
                       "region_parent", "region_work"):
             invalid = deepcopy(record)
             members = invalid["development"]["measurement"]["queries"]
-            raw = members[2]
+            raw = members[4]
             if fault == "missing":
-                members.pop(2)
+                members.pop(4)
                 for index, item in enumerate(members):
                     item["query"]["registration_index"] = index
             elif fault == "evidence":
-                raw["transitions"] = deepcopy(members[1]["transitions"])
+                raw["transitions"] = deepcopy(members[2]["transitions"])
                 self.assertTrue(raw["transitions"])
                 raw["transition_count"] = len(raw["transitions"])
             elif fault == "axis":
