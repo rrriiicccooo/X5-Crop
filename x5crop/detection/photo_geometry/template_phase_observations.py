@@ -846,7 +846,10 @@ def _refine_local_role_bindings(
 
     # One observation may refine at most one already placed role.  A line that
     # falls in more than one role corridor retains validation-only authority.
-    candidate_roles: dict[ObservationId, list[int]] = {}
+    # Retain the complete role domain as a bounded R-bit value. This replaces
+    # the old per-observation list inside the same 64*H*R metadata allowance;
+    # all fact/role lookups still run in the original H*R pass.
+    candidate_roles: dict[ObservationId, int] = {}
     registered_candidate_ids_by_role: dict[int, set[ObservationId]] = {
         role.role_index: set() for role in roles
     }
@@ -870,16 +873,16 @@ def _refine_local_role_bindings(
                     and (role.role_index, fact.observation_id)
                     not in excluded_role_bindings
                 ):
-                    candidate_roles.setdefault(
-                        fact.observation_id,
-                        [],
-                    ).append(role.role_index)
+                    candidate_roles[fact.observation_id] = (
+                        candidate_roles.get(fact.observation_id, 0)
+                        | (1 << role.role_index)
+                    )
     candidate_lists: dict[int, list[_candidate_model._AnchorFact]] = {
         role.role_index: [] for role in roles
     }
-    for identity, role_indices in candidate_roles.items():
-        if len(role_indices) == 1:
-            candidate_lists[role_indices[0]].append(by_id[identity])
+    for identity, role_mask in candidate_roles.items():
+        if role_mask and not role_mask & (role_mask - 1):
+            candidate_lists[role_mask.bit_length() - 1].append(by_id[identity])
     candidates_by_role = {}
     intrinsic_candidates_by_role = {}
     for role_index, values in candidate_lists.items():
@@ -988,6 +991,10 @@ def _refine_local_role_bindings(
         == component.role_authority_pair_edge_observation_ids
     }
     relation_pairs: dict[int, set[tuple[ObservationId, ObservationId]]] = {}
+    end_role_mask = sum(1 << index for index in range(1, len(roles), 2))
+    # Components have disjoint endpoint sets and authorize only one exact
+    # pair each. Together with per-pair joint uniqueness, that existing owner
+    # prevents an endpoint from acquiring two atomic ordinal assignments.
     for band in separator_bands:
         # Normal material eligibility already owns the upper gap bound.
         # A directly measured narrow separator need not equal nominal pitch-W.
@@ -1004,19 +1011,27 @@ def _refine_local_role_bindings(
         ):
             continue
         left_roles = (
-            [bound_role_by_id[left.observation_id]]
+            1 << bound_role_by_id[left.observation_id]
             if left.observation_id in bound_role_by_id
-            else candidate_roles.get(left.observation_id, [])
+            else candidate_roles.get(left.observation_id, 0)
         )
         right_roles = (
-            [bound_role_by_id[right.observation_id]]
+            1 << bound_role_by_id[right.observation_id]
             if right.observation_id in bound_role_by_id
-            else candidate_roles.get(right.observation_id, [])
+            else candidate_roles.get(right.observation_id, 0)
         )
-        if len(left_roles) != 1 or len(right_roles) != 1:
+        # The material supplies the ordered END -> next START relation. A
+        # reverse pixel-role possibility must remain in the original domain,
+        # but cannot be a second assignment of this complete material pair.
+        # No role or candidate product is enumerated.
+        paired_roles = left_roles & (right_roles >> 1) & end_role_mask
+        if not paired_roles:
             continue
-        left_role = left_roles[0]
-        right_role = right_roles[0]
+        if paired_roles & (paired_roles - 1):
+            # Never choose this pair separately in multiple adjacency buckets.
+            continue
+        left_role = paired_roles.bit_length() - 1
+        right_role = left_role + 1
         if (
             left_role % 2 != 1
             or right_role != left_role + 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import cached_property
 import math
 from typing import TYPE_CHECKING
 
@@ -161,7 +162,7 @@ class NativeBackgroundTextureQuery:
     trace_radius_px: int
     basis: str = NATIVE_BACKGROUND_TEXTURE_REVISION
 
-    @property
+    @cached_property
     def requested_box(self) -> Box:
         low = self.boundary_coordinate_px - self.window_px - self.gap_px - 1
         high = self.boundary_coordinate_px + self.window_px + self.gap_px + 2
@@ -170,13 +171,13 @@ class NativeBackgroundTextureQuery:
         return (Box(first, low, last, high) if self.boundary_axis == BoundaryAxis.Y
                 else Box(low, first, high, last))
 
-    @property
+    @cached_property
     def observable(self) -> bool:
         box = self.requested_box
         return (box.left >= 0 and box.top >= 0 and box.right <= self.source_extent.width
                 and box.bottom <= self.source_extent.height)
 
-    @property
+    @cached_property
     def coherent_observable(self) -> bool:
         kernel = 2 * self.gap_px + 1
         return (self.observable and self.window_px >= kernel
@@ -636,7 +637,8 @@ class PhotoBoundaryCoverageReceipt:
 
     @property
     def native_texture_retained_bytes(self) -> int:
-        # Original query/result plus coherent result scalars and references.
+        # Query/result, source extent and derived domain/flags use at most 26
+        # numeric/reference slots inside the original 32-slot allowance.
         return 256 * self.native_texture_completed_count
 
     @property

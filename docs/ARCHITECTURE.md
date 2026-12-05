@@ -870,16 +870,24 @@ TOP／BOTTOM 与 Sequence anchor window 的灰度定位、梯度、tone、原一
 有效均值场的同一两轴差分，不填充窗口外像素、不移动原峰或按候选重选尺度。原始纹理逐 bit 保持，
 连贯结果另存 `coherent_state`、两侧原生单位均值和冻结 basis。几何不足时显式 unavailable；
 差异仍须超过一个原生码值，不把平坦、低纹理或背景偏好当作片夹、照片身份或照片序号。
+每份不可变原窗口的 requested box、源域可观察性及连贯核可观察性只派生一次，随该 query 释放；
+不跨 query 保存缓存，不进入公开 report 字段。query／结果、source extent 和这七个派生数值／引用槽合计至多二十六槽，
+仍位于原三十二槽 `256N` 保留量内。替换窗口或 source extent 必须构造新的 query，重新派生全部域。
 同一 Rec.709 luma 只转换一次；用精确 `2^-27` 单位和 int64 可分离前缀求 K×K 和，完整有效和只
-转换／除法一次，再以 float32 进入原差分 owner。每次转换核验范围和精确往返；前缀面积超过
+转换／除法一次，再以 float32 进入原差分 owner。每次转换核验完整最小／最大值的范围及有限性，
+再逐值核对 scaled float64 与 int64 相等；原值上界 `2^43` 小于 float64 精确整数上界，故与反向缩放
+往返完全等价，非网格值仍拒绝。固定转换继续收取原 `17hw` 保守费用，不退还省去的数组访问；前缀面积超过
 `floor((2^63-1)/2^43)` 时，在像素工作前拒绝整批。不同分块起点必须得到相同原始及连贯响应。
 
 `coherent_sequence_roles.py` 只在原 Sequence 视图内投影新增角色线索：原生 direct 线须有完整物理域、
-覆盖原 query 全部 lattice，全部原点达到原强度门槛，且每个原点都有完整连贯测量。同 trace 的原始
-别名不能增加票数，方向冲突保持未知；全体 trace 严格过半、且至少两个独立区域各自严格过半，
+由原 lattice 的同一贯通 run 取得既有 source-spanning 范围资格，全部原点达到原强度门槛，
+且每个原点都有完整连贯测量。同 trace 的原始别名不能增加票数，方向冲突时不新增该线角色；
+该边没有测点的原登记行显式计为未知，全体登记 trace 严格过半、且至少两个独立区域各自严格过半，
 才追加相应 START／END。已有角色、全部原点、坐标、保护及反证继续保留；两种纹理不构成两个独立
 rank，不建立同照片配对、终端或序号权限。最终角色全集另存完整 projection，typed proof 从原始
 parents 独立重放；构造或重放资源不足时撤销本阶段新增前缀，原有观察与已发生费用保持。
+全局与逐区域投票分母始终是完整原 query lattice，不因缺测缩小；仍缺 source-spanning／连续范围、
+只在已测子集过半或不足两个完整区域多数时，不新增角色。它不补造缺测行或扩大物理边界范围。
 
 `template_photo_support.py` 在原生照片范围内独立复核同一 Cross 家族的空间与外侧纹理支撑。
 范围只能来自本解释全部 requested Frame 已独立获权的原生 START／END，不能使用拟合 W、模板框、
@@ -1458,6 +1466,14 @@ Component 的正权限取消不删除完整材料反证：在 `contradicted` com
 局部角色补齐只消费上述唯一获权 pair，并继续检查 ordinal、完整 W 区间和既有 binding；正常材料资格已
 检查 gap 上界，不再把 nominal gap 下界作为原子闭合的附加许可。真实窄 separator 保留自己的实测间距，
 不能用标称间隔覆盖 native endpoint，也不能以此绕过竞争或 partial-height 权限条件。
+原子配对先在两端完整候选角色域中施加相邻 `END → START` 约束，再判断该 pair 的联合 ordinal
+是否唯一；不要求组合前两个单端域分别唯一。单边独立补齐仍使用原单端唯一条件。原像素角色全部
+保留，材料角色不删除相反像素解释；其它 phase、Contact、Overlap 和所有原观察继续接受原完整检查。
+同一 pair 可落入多个 adjacency 时拒绝；完整 component owner 先核验互斥端点集合、唯一 source-wide
+pair 和全部角色分叉，再接纳该 exact pair。同一 adjacency 存在不同物理 pair 时，也不得取先到的成功前缀。
+已有绑定只可沿用原 role，精确退出项不能经材料关系恢复；每个唯一 pair 仍须通过原完整物理 W 检查。
+完整角色域在原 `H×R` fact／role 扫描内使用有界 R 位整数保存，联合约束不枚举角色笛卡尔积；
+候选 mask 共用原 `64HR` metadata 预留，不重复建立 component 已拥有的端点冲突表，不增加查找、像素、拟合或锚点上限。
 
 Separator pair 的 identity 必须保留物理方向，canonical 顺序始终是
 `前一 Frame END → material → 后一 Frame START`。同一两条 edge 的反序 tuple 不是等价集合：若 selected-only
@@ -3529,7 +3545,7 @@ Sequence 原生追踪另按原始极性 `-1`、`+1` 各编译一次完整视图�
 
 完整原始相关性分组后，连贯角色 projection 的长度规划与两次完整重放共用同一 Sequence 池。
 P 为原点数、E 为完整 native 数、R 为原始引用总数、T 为原 lattice 数，单次上界为
-`256+128(P+E+R+T)max(1,bit_length(P))+128T²`；构造与 typed 核验各一次，另计两次
+`256+128(P+E+R+T)max(1,bit_length(P))+128T²+128ET max(1,bit_length(T))`；范围检查计入单次界，构造与 typed 核验各一次，另计两次
 `64+16E` 的长度规划。新增保留为 `4096E`，当前 scratch 为 `4096+128P+4096E+256T` bytes，
 与原有保留、输入和全阶段历史峰共同核验。普通与开发报告均保存完整 projection 和独立费用，不从
 新增角色数量、重复方向或空新增结果撤销已经执行的完整访问。

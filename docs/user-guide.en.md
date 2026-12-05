@@ -69,6 +69,9 @@ Source-clipped diagnostic proposals also retain distinct contact or separator in
 limit, with their protection ranges and output margins assessed separately.
 Local boundary completion checks photo width against the full measured error ranges. Multiple possible boundaries
 still require manual review.
+When a complete separator pair is independently established, the program checks the correspondence of both ends
+together before completing boundaries. Original pixel roles and other competing interpretations remain; ambiguous
+correspondence or missing evidence still requires manual review.
 Boundary tracking checks both light-to-dark and dark-to-light transitions while retaining original measurements and
 their full uncertainty. Boundaries sharing measured points do not add independent evidence; recovered boundaries
 must still pass qualification and safety checks.
@@ -184,6 +187,8 @@ measurement points, results, and safety checks.
 The program also compares smoothed texture within the same local windows to reduce the influence of grain noise
 on boundary direction. Additional direction cues require agreement across independent regions of a complete edge;
 photo ownership, full protection, and output margins must still pass their own checks.
+If a few samples are missing, the existing continuous extent must still be established. Missing rows count as unknown,
+and support proportions continue to use all registered samples.
 Within independently established photo regions, the program also tracks original edges separately by the direction
 of their brightness change, reducing interference between nearby inner and outer edges. Additional edges still
 require continuity, background-side evidence, full uncertainty, and output-safety checks; brightness direction

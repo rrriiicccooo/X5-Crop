@@ -169,6 +169,25 @@ class NativeCoherentTextureContractTest(unittest.TestCase):
             coherent_profile_value_visits(COHERENT_AREA_BOUND + 1, 4, 1)
         self.assertEqual(coherent_profile_max_tile_height(4, 1), COHERENT_AREA_BOUND // 3)
 
+    def test_finiteness_reductions_reject_a_bad_value_anywhere_in_the_native_field(self):
+        from x5crop.detection.photo_geometry.native_coherent_texture import _luma_to_fixed
+        for bad in (np.nan, np.inf, -np.inf):
+            for offset in (0, 31, 62):
+                with self.subTest(bad=bad, offset=offset):
+                    luma = np.full((7, 9), 32768.0, dtype=np.float32)
+                    luma.flat[offset] = bad
+                    with self.assertRaisesRegex(ValueError, 'non-finite'):
+                        _luma_to_fixed(luma)
+
+    def test_exact_scaled_integer_check_preserves_native_limits_and_rejects_fractions(self):
+        from x5crop.detection.photo_geometry.native_coherent_texture import _luma_to_fixed
+        values = np.array([[0.0, 0.0625, 65535.0, 65536.0]], dtype=np.float32)
+        expected = np.array([[0, 1 << 23, 65535 << 27, 1 << 43]], dtype=np.int64)
+        np.testing.assert_array_equal(_luma_to_fixed(values), expected)
+        for bad in (np.float32(0.01), np.nextafter(np.float32(0.0625), np.float32(0.0))):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'exactly representable'):
+                _luma_to_fixed(np.array([[bad, 1.0]], dtype=np.float32))
+
     def test_resource_helpers_are_geometry_sensitive_and_paired_retains_raw(self):
         unsupported = (5, 8, 2)
         self.assertEqual(coherent_profile_value_visits(*unsupported), 0)

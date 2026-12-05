@@ -15,6 +15,7 @@ from x5crop.detection.photo_geometry.native_coherent_texture import (
     CoherentTextureDomainExceeded, paired_native_texture_profiles, paired_profile_value_visits,
 )
 from x5crop.detection.photo_geometry.registered_measurement import make_photo_boundary_measurement_field
+from x5crop.report.read_models import typed_read_model
 
 
 def _field():
@@ -33,6 +34,24 @@ def _queries(field, axis):
 
 
 class NativeTextureBatchContractTest(unittest.TestCase):
+    def test_derived_pixel_domains_do_not_leak_into_reports_or_survive_a_replaced_kernel(self):
+        field = _field()
+        original = _queries(field, BoundaryAxis.X)[0]
+        before = typed_read_model(original)
+        self.assertTrue(original.observable)
+        self.assertTrue(original.coherent_observable)
+        self.assertGreater(original.requested_box.left, 0)
+        self.assertEqual(typed_read_model(original), before)
+        clipped = replace(original, boundary_coordinate_px=1)
+        self.assertLess(clipped.requested_box.left, 0)
+        self.assertFalse(clipped.observable)
+        self.assertFalse(clipped.coherent_observable)
+        restored = replace(clipped, boundary_coordinate_px=original.boundary_coordinate_px)
+        self.assertEqual(restored.requested_box, original.requested_box)
+        self.assertTrue(restored.observable)
+        self.assertTrue(restored.coherent_observable)
+        self.assertEqual(typed_read_model(restored), before)
+
     def test_reuse_is_bit_exact_for_complete_unsorted_original_queries(self):
         field = _field()
         before = field.source_rgb.copy()

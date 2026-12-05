@@ -231,16 +231,16 @@ class CoherentSequenceRolesContractTest(unittest.TestCase):
                     parent.texture_z = 0.0
                 self.assertEqual(project_coherent_sequence_roles((edge,), raw, TRACE_LATTICE), (edge,))
 
-    def test_missing_trace_or_incomplete_source_lattice_does_not_add_role(self):
+    def test_insufficient_registered_votes_or_small_lattice_does_not_add_role(self):
         missing_trace_edge = _edge(
             "edge:missing-trace",
-            traces=TRACE_LATTICE[:-1],
-            directions=(-1, -1, -1, -1, 1),
+            traces=TRACE_LATTICE[:3],
+            directions=(-1, -1, -1),
             roles=(),
         )
         missing_trace_raw = _raw_for_edge(
             missing_trace_edge,
-            directions=(-1, -1, -1, -1, 1),
+            directions=(-1, -1, -1),
         )
         self.assertEqual(
             project_coherent_sequence_roles((missing_trace_edge,), missing_trace_raw, TRACE_LATTICE)[0],
@@ -263,6 +263,38 @@ class CoherentSequenceRolesContractTest(unittest.TestCase):
             )[0],
             incomplete_lattice_edge,
         )
+
+    def test_spanning_native_line_keeps_missing_rows_in_the_complete_denominator(self):
+        lattice = tuple(range(100, 220, 10))
+        traces = tuple(lattice[index] for index in (2, 4, 5, 6, 7, 8, 9, 10, 11))
+        directions = (-1, 1, 1, 1, 1, 1, 1, 1, -1)
+        edge = _edge('edge:spanning-incomplete', traces=traces, roles=(BoundaryRole.START,),
+                     directions=directions)
+        raw = _raw_for_edge(edge, directions=directions)
+        projected = project_coherent_sequence_roles((edge,), raw, lattice)[0]
+        self.assertEqual(projected.qualified_anchor_roles, (BoundaryRole.START, BoundaryRole.END))
+        self.assertEqual(replace(projected, qualified_anchor_roles=edge.qualified_anchor_roles), edge)
+
+        # Six favorable observed rows out of nine would be a majority if the
+        # three missing rows disappeared. Six out of twelve is a global tie.
+        tied = (0, 1, 1, 1, 0, 1, 1, 1, 0)
+        self.assertEqual(project_coherent_sequence_roles((edge,), _raw_for_edge(edge, directions=tied), lattice),
+                         (edge,))
+
+    def test_regional_majorities_also_include_unknown_registered_rows(self):
+        lattice = tuple(range(100, 220, 10))
+        traces = tuple(lattice[index] for index in (1, 2, 3, 5, 7, 8, 9, 10, 11))
+        directions = (1, 1, 1, 1, 1, 1, 1, -1, -1)
+        edge = _edge('edge:regional-incomplete', traces=traces, roles=(), directions=directions)
+        self.assertEqual(project_coherent_sequence_roles((edge,), _raw_for_edge(edge, directions=directions),
+                                                        lattice), (edge,))
+
+    def test_high_vote_count_without_source_spanning_coverage_still_cannot_add_a_role(self):
+        lattice = tuple(range(100, 220, 10))
+        traces = lattice[3:]
+        edge = _edge('edge:non-spanning-high-votes', traces=traces, roles=(), directions=(1,)*len(traces))
+        self.assertEqual(project_coherent_sequence_roles((edge,), _raw_for_edge(edge, directions=(1,)*len(traces)),
+                                                        lattice), (edge,))
 
     def test_no_physical_domain_or_non_direct_basis_does_not_add_role(self):
         no_domain = _edge(

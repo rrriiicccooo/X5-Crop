@@ -11,6 +11,8 @@ start or grouping.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from ...image.gray import BaseGrayParameters, _luma_u16
@@ -130,24 +132,22 @@ def _luma_to_fixed(luma: np.ndarray) -> np.ndarray:
     """
     scaled = np.empty(luma.shape, dtype=np.float64)
     np.ldexp(luma, FIXED_FRACTION_BITS, out=scaled)
-    if not bool(np.all(np.isfinite(scaled))):
-        raise ValueError("native luma contains a non-finite value")
     minimum = float(scaled.min())
     maximum = float(scaled.max())
+    # Both reductions propagate NaN. The two scalar checks therefore cover
+    # every element without allocating and reducing a full finite mask.
+    if not math.isfinite(minimum) or not math.isfinite(maximum):
+        raise ValueError("native luma contains a non-finite value")
     if minimum < 0.0 or maximum > float(MAX_FIXED):
         raise CoherentTextureDomainExceeded(
             "native luma is outside the exact fixed uint16 domain"
         )
-    # The cast is safe after the scalar range check.  Non-integral values are
-    # rejected by the exact float64 roundtrip below, so no rounding/truncation
-    # is ever accepted as a coherent luma value.
+    # The cast is safe after the scalar range check. MAX_FIXED is 2**43,
+    # below float64's exact integer limit, so mixed int64/float64 equality
+    # verifies every scaled integer exactly. Scaling by 2**27 is exact;
+    # equality here is equivalent to the former reverse-scale roundtrip.
     fixed = scaled.astype(np.int64)
-    # Reuse the float64 scale buffer for the exact roundtrip; this keeps the
-    # peak bounded by luma + one float64 scale + one int64 fixed plane (plus a
-    # transient one-byte comparison mask).
-    np.copyto(scaled, fixed)
-    np.ldexp(scaled, -FIXED_FRACTION_BITS, out=scaled)
-    if not np.array_equal(scaled, luma):
+    if not np.array_equal(fixed, scaled):
         raise ValueError("native luma is not exactly representable at 2**-27")
     return fixed
 
@@ -259,9 +259,9 @@ def _coherent_value_terms(height: int, trace_width: int, gap_px: int) -> dict[st
         }
     _check_integer_prefix_domain(height, trace_width, kernel)
     # Each term charges reads and writes of every materialized array.  The
-    # fixed conversion term includes ldexp, the finite mask and scalar
-    # min/max checks, the safe int64 cast, the reused reverse-ldexp buffer,
-    # and exact array_equal roundtrip validation; shape checks are O(1).
+    # Keep the original 17-visit allowance for fixed conversion. Scalar
+    # min/max finiteness and exact scaled-integer equality replace redundant
+    # full-array checks; this optimization does not refund source work.
     fixed_conversion = 17 * height * trace_width
     trace_window_width = coherent_trace_width
     trace_cumulative = 2 * height * trace_width
