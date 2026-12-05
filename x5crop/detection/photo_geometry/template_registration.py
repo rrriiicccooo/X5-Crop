@@ -1803,7 +1803,7 @@ def register_template_local_cross_refinements(
     ordered_observations = tuple(
         observations[key] for key in sorted(observations)
     )
-    return RegisteredCrossEvidence(
+    return replace(registered,
         top_bindings=tuple(
             item for item in ordered if item.role == BoundaryRole.TOP
         ),
@@ -1812,13 +1812,6 @@ def register_template_local_cross_refinements(
         ),
         observations=ordered_observations,
         fit_attempt_count=fit_attempt_count,
-        registered_top_run_count=registered.registered_top_run_count,
-        registered_bottom_run_count=registered.registered_bottom_run_count,
-        family_resolutions=registered.family_resolutions,
-        family_compatibility_evaluation_count=(
-            registered.family_compatibility_evaluation_count
-        ),
-        membership_receipt=registered.membership_receipt,
         local_refinement_scope_count=local_refinement_scope_count,
         local_refinement_scopes=tuple(scopes),
         native_position_projection_count=native_position_projection_count,
