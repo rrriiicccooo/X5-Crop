@@ -12,7 +12,7 @@ import numpy as np
 from x5crop.domain import Box, FiniteInterval, PositiveInterval
 from x5crop.domain import EvidenceState
 from x5crop.detection.photo_geometry.exterior_region_measurement import (
-    ExteriorRegionQuery, measure_exterior_region,
+    ExteriorRegionMeasurement, ExteriorRegionQuery, measure_exterior_region,
 )
 from x5crop.report.read_models import typed_read_model
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementQuery
@@ -69,7 +69,9 @@ from tools.tests.template_test_support import phase_template
 from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 from x5crop.report.development import _measurement_set_read_model
-from tools.regression.report_validation import _validate_registered_normalization
+from tools.regression.report_validation import (
+    _read_common_proof, _validate_registered_normalization,
+)
 
 
 class CrossNormalizationBaselineContractTest(unittest.TestCase):
@@ -602,6 +604,10 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
 
     def test_report_rejects_lost_baseline_evidence_and_forged_work(self):
         record = self._complete_normalization_record()
+        exterior = _read_common_proof(
+            record["development"]["measurement"]["exterior_regions"][0],
+            ExteriorRegionMeasurement,
+        )
         _validate_registered_normalization(record)
 
         def relink_work(value):
