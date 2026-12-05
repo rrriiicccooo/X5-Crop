@@ -189,6 +189,8 @@ on boundary direction. Additional direction cues require agreement across indepe
 photo ownership, full protection, and output margins must still pass their own checks.
 If a few samples are missing, the existing continuous extent must still be established. Missing rows count as unknown,
 and support proportions continue to use all registered samples.
+Longitudinal and short-axis edges use the same complete-sampling checks. New direction evidence for a top or bottom
+edge must still pass photo-ownership, complete-competition, and fixed-crop margin checks.
 Within independently established photo regions, the program also tracks original edges separately by the direction
 of their brightness change, reducing interference between nearby inner and outer edges. Additional edges still
 require continuity, background-side evidence, full uncertainty, and output-safety checks; brightness direction

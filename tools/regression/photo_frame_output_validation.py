@@ -219,6 +219,15 @@ def _replay_registration_stage(prepared, saved_stage):
         maximum_compatible_pairs=original.maximum_compatible_pairs,
         maximum_evaluated_fits=original.maximum_evaluated_fits,
         maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        maximum_coherent_role_value_visits=max(0,
+            prepared.measurement_plan.pixel_bounds.max_pixel_queries
+            - measurement.pixel_query_count - measurement.peak_source_value_visit_bound
+            + measurement.photo_frame_cross_role_value_visit_bound
+            + (0 if measurement.coarse_native_association_work is None else
+               measurement.coarse_native_association_work.value_visit_bound)
+            + (0 if measurement.native_continuity_work is None else
+               measurement.native_continuity_work.value_visit_bound
+               + measurement.native_continuity_work.pixel_query_count)),
         prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(measurement,
             prepared.phase_competition.receipt.peak_temporary_bytes, prepared.base_cross_registration),
         following_reserved_temporary_bytes=cross_membership_storage_bound(
@@ -316,6 +325,10 @@ def validate_photo_frame_output_replay(
                     *prepared.top_cross_bindings, *prepared.bottom_cross_bindings)
                     if binding.coarse_side_fact is not None),
                 maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+                maximum_coherent_role_value_visits=max(0,
+                    prepared.measurement_plan.pixel_bounds.max_pixel_queries
+                    - prepared.measurement_work.pixel_query_count
+                    - prepared.measurement_work.peak_source_value_visit_bound),
                 prior_peak_temporary_bytes=prior_peak,
                 registration_stage=registration_stage,
             )

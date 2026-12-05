@@ -37,6 +37,7 @@ from .template_family_membership import (
     _identity_memory_plan, _cache_temporary_bytes,
 )
 from .source_geometry import SourceScanGeometry
+from .coherent_cross_roles import CoherentCrossRoleWork, project_coherent_cross_roles
 from .template_cross_model import (
     CrossBoundaryFamilyFailureKind,
     CrossBoundaryFamilyResolution,
@@ -434,6 +435,7 @@ class CrossRegistrationWorkReceipt:
     photo_domain_support_work: PhotoDomainSupportWork | None = None
     native_position_projection_count: int = 0
     native_position_projection_vertex_count: int = 0
+    coherent_role_work: CoherentCrossRoleWork | None = None
 
     @property
     def membership_cache_peak_temporary_bytes(self) -> int:
@@ -487,6 +489,8 @@ class CrossRegistrationWorkReceipt:
             raise TypeError("cross registration requires typed membership work")
         if self.photo_domain_support_work is not None and not isinstance(self.photo_domain_support_work, PhotoDomainSupportWork):
             raise TypeError('Cross registration requires typed photo-local geometry work')
+        if self.coherent_role_work is not None and not isinstance(self.coherent_role_work, CoherentCrossRoleWork):
+            raise TypeError('Cross registration requires typed coherent role work')
 
 
 @dataclass(frozen=True)
@@ -505,6 +509,7 @@ class RegisteredCrossEvidence:
     photo_domain_support_work: PhotoDomainSupportWork | None = None
     native_position_projection_count: int = 0
     native_position_projection_vertex_count: int = 0
+    coherent_role_work: CoherentCrossRoleWork | None = None
 
     @property
     def work_receipt(self) -> CrossRegistrationWorkReceipt:
@@ -528,9 +533,20 @@ class RegisteredCrossEvidence:
             photo_domain_support_work=self.photo_domain_support_work,
             native_position_projection_count=self.native_position_projection_count,
             native_position_projection_vertex_count=self.native_position_projection_vertex_count,
+            coherent_role_work=self.coherent_role_work,
         )
 
     def __post_init__(self) -> None:
+        coherent = self.coherent_role_work
+        coherent_positive = sum(binding.coherent_role_support is not None
+            for binding in (*self.top_bindings, *self.bottom_bindings))
+        if (coherent is not None and not isinstance(coherent, CoherentCrossRoleWork)
+                or coherent is None and coherent_positive
+                or coherent is not None and (
+                    coherent_positive != coherent.qualified_observation_count
+                    or not set(coherent.input_observation_ids).issubset(
+                        item.observation_id for item in self.observations))):
+            raise ValueError('Cross registration lost its complete coherent role projection')
         photo = self.photo_domain_support_work
         positive = sum(binding.photo_domain_support is not None
             for binding in (*self.top_bindings,*self.bottom_bindings))
@@ -633,6 +649,8 @@ def _cross_binding_retained_bytes(binding: CrossRoleBinding) -> int:
             + _cross_trace_geometry_retained_bytes(binding.trace_coordinates_px,
                 binding.trace_position_intervals_px, binding.physical_line_region)
             + 64 * (len(binding.source_observation_ids) + len(binding.conditional_family_ids)))
+    if binding.coherent_role_support is not None:
+        size += binding.coherent_role_support.retained_byte_bound
     coarse = binding.coarse_native_constraint
     if coarse is not None:
         size += (2048 + 4 * len(coarse.association_id)
@@ -650,6 +668,23 @@ def _cross_binding_retained_bytes(binding: CrossRoleBinding) -> int:
         size += 512 + 256 * (len(continuity.original_physical_line_region.vertices)
                              + 2 * len(continuity.trace_coordinates_px))
     return size
+
+
+def apply_coherent_cross_roles(registered, *, top_measurement, bottom_measurement,
+                               maximum_value_visits, maximum_temporary_bytes,
+                               persistent_input_bytes=0):
+    """Attach complete original-line side proofs to one frozen registration."""
+    if (not isinstance(registered, RegisteredCrossEvidence)
+            or registered.coherent_role_work is not None):
+        raise ValueError('coherent Cross roles require one frozen original registration')
+    bindings, work = project_coherent_cross_roles(registered.observations,
+        (*registered.top_bindings, *registered.bottom_bindings),
+        (top_measurement, bottom_measurement), maximum_value_visits=maximum_value_visits,
+        maximum_temporary_bytes=maximum_temporary_bytes, persistent_input_bytes=persistent_input_bytes)
+    return replace(registered,
+        top_bindings=tuple(item for item in bindings if item.role == BoundaryRole.TOP),
+        bottom_bindings=tuple(item for item in bindings if item.role == BoundaryRole.BOTTOM),
+        coherent_role_work=work)
 
 
 def _cross_observation_retained_bytes(observation: PhotoBoundaryObservation) -> int:

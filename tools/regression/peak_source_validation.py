@@ -41,9 +41,13 @@ def validate_ordinary_peak_associations(record, *, read_proof, source_extent):
             raise ValueError("coarse/native association changed its two original sides")
         raw_base = lane["base_cross_registration"]
         stage = _early_frame_stage(lane, read_proof)
-        if (bool(proofs) or lane["native_continuity"] is not None or stage is not None) != (raw_base is not None):
+        if (bool(proofs) or lane["native_continuity"] is not None or stage is not None
+                or lane['coherent_cross_role_work'] is not None) != (raw_base is not None):
             raise ValueError("native association lost its candidate-independent base registration")
         base = None if raw_base is None else read_proof(raw_base, RegisteredCrossEvidence)
+        if ((None if base is None else typed_read_model(base.coherent_role_work))
+                != lane['coherent_cross_role_work']):
+            raise ValueError('ordinary Cross role work lost its complete base registration')
         if base is not None:
             validate_native_position_projection_work(base.work_receipt,
                 observations=base.observations,bindings=(*base.top_bindings,*base.bottom_bindings),
@@ -92,7 +96,8 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     stage = _early_frame_stage(lane, read_proof)
     if production_lane["base_cross_registration"] != (
             lane["base_cross_registration"] if (production_lane["coarse_native_associations"]
-                or production_lane["native_continuity"] is not None or stage is not None) else None):
+                or production_lane["native_continuity"] is not None or stage is not None
+                or lane['measurement_work']['coherent_cross_role_work'] is not None) else None):
         raise ValueError("ordinary native association changed its original base registration")
     work = lane["measurement_work"]
     source_width_chain_bytes = work["source_width_chain_retained_bytes"]
@@ -109,9 +114,15 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
                 read_proof(work['sequence_polarity_work'],SequencePolarityWork))
     base_visits += (0 if sequence_work is None else sequence_work.value_visit_bound)
     base_visits += (0 if polarity is None else polarity.value_visit_bound)
+    from x5crop.detection.photo_geometry.coherent_cross_roles import CoherentCrossRoleWork
+    coherent = (None if work['coherent_cross_role_work'] is None else
+                read_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
+    base_visits += 0 if coherent is None else coherent.value_visit_bound
+    base_visits += work['photo_frame_cross_role_value_visit_bound']
     base_peak = late_measurement_peak(tuple(item.coverage for item in measurements),
         ExteriorRegionWork(**work['exterior_work']), sequence_work,
-        source_width_chain_retained_bytes=source_width_chain_bytes, sequence_polarity=polarity)
+        source_width_chain_retained_bytes=source_width_chain_bytes, sequence_polarity=polarity,
+        coherent_cross_role=coherent)
     proofs, association_work = associate_coarse_native_lines(coarse, measurements, base,
         maximum_value_visits=max(0, bounds.max_pixel_queries - work["pixel_query_count"]
                                 + (0 if work["native_continuity_work"] is None else

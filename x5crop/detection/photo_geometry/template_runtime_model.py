@@ -108,10 +108,12 @@ from .observations import validate_broad_material_edge_provenance
 from .sequence_connection_model import SequenceConnectionWork
 from .sequence_connections import SequenceConnectionEvidence
 from .sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
+from .coherent_cross_roles import CoherentCrossRoleWork
 
 
 def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
-                          source_width_chain_retained_bytes=0, sequence_polarity=None):
+                          source_width_chain_retained_bytes=0, sequence_polarity=None,
+                          coherent_cross_role=None):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
     polarity_persistent = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes
@@ -120,16 +122,22 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
             +(0 if sequence is None else sequence.retained_bytes)
             +(0 if association is None else association.peak_temporary_bytes)
             +(0 if continuity is None else continuity.peak_temporary_bytes)
-            + source_width_chain_retained_bytes)
+            + source_width_chain_retained_bytes
+            + (0 if coherent_cross_role is None else coherent_cross_role.retained_byte_bound))
 
 
 def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
-                              source_width_chain_retained_bytes=0, sequence_polarity=None):
+                              source_width_chain_retained_bytes=0, sequence_polarity=None,
+                              coherent_cross_role=None):
     late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
-                               source_width_chain_retained_bytes,sequence_polarity)
+                               source_width_chain_retained_bytes,sequence_polarity,coherent_cross_role)
     polarity_peak = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes else
                      sequence_polarity.persistent_input_bytes + sequence_polarity.peak_temporary_bytes)
-    return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes,polarity_peak)
+    coherent_peak = (0 if coherent_cross_role is None or not coherent_cross_role.peak_temporary_byte_bound
+                     else coherent_cross_role.persistent_input_bytes
+                          + coherent_cross_role.peak_temporary_byte_bound)
+    return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes,
+               polarity_peak,coherent_peak)
 
 
 @dataclass(frozen=True)
@@ -148,12 +156,14 @@ class TemplateMeasurementWorkReceipt:
     source_width_chain_retained_bytes: int = 0
     source_width_chain_value_visit_bound: int = 0
     sequence_polarity_work: SequencePolarityWork | None = None
+    coherent_cross_role_work: CoherentCrossRoleWork | None = None
+    photo_frame_cross_role_value_visit_bound: int = 0
 
     @property
     def late_stage_peak_temporary_bytes(self):
         return late_measurement_peak(self.coverage_receipts,self.exterior_work,self.sequence_connection_work,
             self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes,
-            self.sequence_polarity_work)
+            self.sequence_polarity_work,self.coherent_cross_role_work)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
@@ -164,7 +174,9 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.value_visit_bound)
                 + (0 if self.sequence_connection_work is None else self.sequence_connection_work.value_visit_bound)
                 + self.source_width_chain_value_visit_bound
-                + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.value_visit_bound))
+                + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.value_visit_bound)
+                + (0 if self.coherent_cross_role_work is None else self.coherent_cross_role_work.value_visit_bound)
+                + self.photo_frame_cross_role_value_visit_bound)
 
     @property
     def peak_source_retained_bytes(self) -> int:
@@ -173,9 +185,14 @@ class TemplateMeasurementWorkReceipt:
                    self.coarse_native_association_work.retained_bytes)
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.retained_bytes)
                 + (0 if self.sequence_connection_work is None else self.sequence_connection_work.retained_bytes)
-                + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.retained_bytes))
+                + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.retained_bytes)
+                + (0 if self.coherent_cross_role_work is None else self.coherent_cross_role_work.retained_byte_bound))
 
     def __post_init__(self) -> None:
+        if self.coherent_cross_role_work is not None and not isinstance(self.coherent_cross_role_work,CoherentCrossRoleWork):
+            raise TypeError('Cross role work requires its complete typed source receipt')
+        if type(self.photo_frame_cross_role_value_visit_bound) is not int or self.photo_frame_cross_role_value_visit_bound < 0:
+            raise ValueError('Frame Cross role work requires its original source charge')
         if self.sequence_polarity_work is not None and not isinstance(self.sequence_polarity_work,SequencePolarityWork):
             raise TypeError("native polarity work requires its complete typed source receipt")
         if any(type(value) is not int or value < 0 for value in (
@@ -217,7 +234,7 @@ class TemplateMeasurementWorkReceipt:
             raise TypeError("measurement work requires typed native association work")
         if self.peak_temporary_bytes != combined_measurement_peak(self.coverage_receipts,self.exterior_work,
                 self.sequence_connection_work,association,self.native_continuity_work,
-                self.source_width_chain_retained_bytes,self.sequence_polarity_work):
+                self.source_width_chain_retained_bytes,self.sequence_polarity_work,self.coherent_cross_role_work):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -737,12 +754,23 @@ class PreparedTemplateLane(RegisteredTemplateLane):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        frame_role_visits = (0 if self.photo_frame_registration_stage is None else
+                            self.photo_frame_registration_stage.work.coherent_role_value_visit_bound)
+        if self.measurement_work.photo_frame_cross_role_value_visit_bound != frame_role_visits:
+            raise ValueError('prepared Frame Cross lost its original source role charge')
         if self.photo_frame_registration_stage is not None:
             validate_photo_frame_registration_parent(self, self.photo_frame_registration_stage)
         if self.base_cross_registration is not None and not isinstance(
             self.base_cross_registration, RegisteredCrossEvidence,
         ):
             raise TypeError("prepared lane requires candidate-independent base Cross registration")
+        if (self.base_cross_registration is not None
+                and self.base_cross_registration.coherent_role_work != self.measurement_work.coherent_cross_role_work):
+            raise ValueError('prepared Cross lost its paid original coherent role work')
+        if (self.cross_input.coherent_role_work_bound_exceeded
+                != (self.measurement_work.coherent_cross_role_work is not None
+                    and self.measurement_work.coherent_cross_role_work.bound_exceeded)):
+            raise ValueError('prepared Cross dropped its coherent role producer bound')
         if self.native_continuity is not None and self.base_cross_registration is None:
             raise ValueError("native continuity lost its candidate-independent parent registration")
         constraints = {} if self.native_continuity is None else {
@@ -1224,7 +1252,8 @@ def photo_frame_early_live_temporary_bytes(measurement, phase_peak, registration
     measured = late_measurement_peak(measurement.coverage_receipts, measurement.exterior_work,
         measurement.sequence_connection_work,
         source_width_chain_retained_bytes=measurement.source_width_chain_retained_bytes,
-        sequence_polarity=measurement.sequence_polarity_work)
+        sequence_polarity=measurement.sequence_polarity_work,
+        coherent_cross_role=measurement.coherent_cross_role_work)
     return measured + phase_peak + cross_registration_retained_byte_bound(
         registration, before_membership=True)
 

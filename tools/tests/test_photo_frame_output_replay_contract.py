@@ -211,6 +211,12 @@ def _produce(case, *, source_count=3, warm=0):
             for ordinal in range(warm):
                 run_local_id(prefix, "unrelated-original-work", ordinal)
         work = prepared.cross_registration_work
+        maximum_coherent_role_value_visits = max(
+            0,
+            128 * prepared.lane.domain.work_box.width * prepared.lane.domain.work_box.height
+            - prepared.measurement_work.pixel_query_count
+            - prepared.measurement_work.peak_source_value_visit_bound,
+        )
         batch = build_photo_frame_cross_collection(phase=prepared.phase_competition,
             source_width_authority=prepared.source_frame_width_authority, sequence_edges=prepared.sequence_edges,
             measurement_sets=prepared.measurement_sets, source_extent=EXTENT, width_axis=prepared.width_axis,
@@ -219,6 +225,7 @@ def _produce(case, *, source_count=3, warm=0):
             coarse_bindings=tuple(binding for binding in (*prepared.top_cross_bindings, *prepared.bottom_cross_bindings)
                                   if binding.coarse_side_fact is not None),
             maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+            maximum_coherent_role_value_visits=maximum_coherent_role_value_visits,
             prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared))
         attempt = None if not batch.complete else build_photo_frame_common_output(batch,
             phase=prepared.phase_competition, source_geometry=case.source, lane=prepared.lane, layout="horizontal",

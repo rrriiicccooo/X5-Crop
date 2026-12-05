@@ -332,6 +332,7 @@ def _replay_development_lane(
         native_position_projection_count=recorded_work.native_position_projection_count,
         native_position_projection_vertex_count=recorded_work.native_position_projection_vertex_count,
         photo_domain_support_work=None,
+        coherent_role_work=recorded_work.coherent_role_work,
     )
     if phase.status == PhaseFitStatus.RESOLVED and phase.best is not None:
         width_axis = (

@@ -71,6 +71,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/manual_annotation/model.py",
     "tools/regression/accuracy.py",
     "tools/regression/common_output_validation.py",
+    "tools/regression/coherent_cross_validation.py",
     "tools/regression/development_run.py",
     "tools/regression/gold_analysis.py",
     "tools/regression/gold_geometry.py",

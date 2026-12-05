@@ -29,6 +29,7 @@ from .native_trace_continuity import NativeTraceContinuityConstraint
 from .template_photo_support import PhotoDomainSupport
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope
 from .template_native_cross_direction_model import IndependentNativeCrossDirectionProof
+from .coherent_cross_roles import CoherentCrossRoleSupport
 
 
 def cross_role_authorized_by_measurement(
@@ -565,8 +566,19 @@ class CrossRoleBinding:
     coarse_side_track: CoarseEnclosingTrack | None = None
     photo_domain_support: PhotoDomainSupport | None = None
     measurement_scope_id: str | None = None
+    coherent_role_support: CoherentCrossRoleSupport | None = None
 
     def __post_init__(self) -> None:
+        coherent = self.coherent_role_support
+        if coherent is not None and (
+                not isinstance(coherent, CoherentCrossRoleSupport)
+                or not coherent.matches_binding(self)
+                or self.evidence != CrossEvidence.DIRECT or self.role_authorized
+                or self.conditional_family_ids or self.enclosing_pair_id is not None
+                or self.coarse_side_fact is not None or self.coarse_native_constraint is not None
+                or not self.source_spanning_continuous
+                or self.independent_support_region_count < MINIMUM_INDEPENDENT_SUPPORT_REGIONS):
+            raise ValueError('Cross binding changed its independent coherent role proof')
         if self.measurement_scope_id is not None and (
                 not isinstance(self.measurement_scope_id,str) or not self.measurement_scope_id
                 or self.photo_domain_support is not None):
@@ -775,7 +787,8 @@ class CrossRoleBinding:
 
     @property
     def has_aperture_role_authority(self) -> bool:
-        return self.role_authorized or self.photo_domain_support is not None
+        return (self.role_authorized or self.photo_domain_support is not None
+                or self.coherent_role_support is not None)
 
     @property
     def output_support_region_count(self) -> int:
@@ -931,8 +944,11 @@ class TemplateCrossInput:
     )
     photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
+    coherent_role_work_bound_exceeded: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.coherent_role_work_bound_exceeded) is not bool:
+            raise ValueError('Cross input requires a typed coherent role work state')
         if not isinstance(self.template, TemplateSpec):
             raise TypeError("template cross input requires TemplateSpec")
         scoped=tuple(binding for binding in (*self.top_bindings,*self.bottom_bindings)

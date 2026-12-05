@@ -1,6 +1,6 @@
 """Replay complete phase membership and conditional output from registered facts."""
 
-from dataclasses import fields
+from dataclasses import fields, replace
 from types import SimpleNamespace
 
 from x5crop.report.read_models import typed_read_model
@@ -18,7 +18,14 @@ from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObser
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, TemplatePhaseInput
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof, build_complete_phase_output
-from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence, register_cross_evidence
+from x5crop.detection.photo_geometry.template_registration import (
+    RegisteredCrossEvidence,
+    apply_coherent_cross_roles,
+    cross_membership_storage_bound,
+    cross_registration_retained_byte_bound,
+    register_cross_evidence,
+    register_cross_membership,
+)
 from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
 from x5crop.detection.photo_geometry.template_cross_geometry import cross_direction_id
 from x5crop.detection.photo_geometry.coarse_native_association_model import CoarseNativeLineAssociation
@@ -233,6 +240,11 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from x5crop.detection.photo_geometry.lane_preparation import _physical_transition_regions
     from x5crop.detection.photo_geometry.profile_adapters import cross_profile_from_regions
     from x5crop.detection.photo_geometry.axis_layout import coordinate_count
+    from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane
+    from x5crop.detection.photo_geometry.template_runtime_model import (
+        TemplateMeasurementWorkReceipt,
+        late_measurement_peak,
+    )
     profile = read_proof(lane["search"]["cross_profile"], BasicAxisProfile)
     with _registered_replay_identity_context(lane, read_proof):
         regions = tuple(_physical_transition_regions((item,), reference_trace_px=width_authority.center,
@@ -242,12 +254,126 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             transition_by_id={str(transition.transition_id): transition for item in queries for transition in item.transitions})
         if replay_profile != profile:
             raise ValueError("member Cross profile changed its candidate-independent registered transitions")
-        replay_base = register_cross_evidence(profile=profile,
-            top_measurement=top, bottom_measurement=bottom, width_axis=width_axis, height_axis=height_axis,
-            height_scale_px_per_mm=scales.height_axis_px_per_mm, lane_reference_trace_px=width_authority.center,
-            maximum_runs_per_role=cross_input.maximum_registered_runs_per_role,
-            maximum_membership_visits=initial_visits, initial_retained_scope_prefix_bytes=initial_prefix)
-    assert_replayed_facts(typed_read_model(replay_base), typed_read_model(base))
+        if base.coherent_role_work is None:
+            replay_registered = register_cross_evidence(
+                profile=profile,
+                top_measurement=top,
+                bottom_measurement=bottom,
+                width_axis=width_axis,
+                height_axis=height_axis,
+                height_scale_px_per_mm=scales.height_axis_px_per_mm,
+                lane_reference_trace_px=width_authority.center,
+                maximum_runs_per_role=cross_input.maximum_registered_runs_per_role,
+                maximum_membership_visits=initial_visits,
+                initial_retained_scope_prefix_bytes=initial_prefix,
+            )
+        else:
+            # Production pays the complete pre-membership registration first,
+            # then the one global coherent projection, then membership.  The
+            # report must derive the remaining allowance from earlier typed
+            # receipts rather than trust the proof's self-reported limits.
+            replay_base = register_cross_evidence(
+                profile=profile,
+                top_measurement=top,
+                bottom_measurement=bottom,
+                width_axis=width_axis,
+                height_axis=height_axis,
+                height_scale_px_per_mm=scales.height_axis_px_per_mm,
+                lane_reference_trace_px=width_authority.center,
+                maximum_runs_per_role=cross_input.maximum_registered_runs_per_role,
+                maximum_membership_visits=MAXIMUM_MEMBERSHIP_VISITS,
+                defer_membership=True,
+            )
+            measurement_work = read_proof(
+                lane["measurement_work"], TemplateMeasurementWorkReceipt
+            )
+            if measurement_work.coherent_cross_role_work != base.coherent_role_work:
+                raise ValueError("phase replay changed its paid coherent Cross work")
+            pixel_bounds, _ = _bounds_for_lane(
+                source_lane.domain.work_box, len(queries) + 1, phase.template.count
+            )
+            pre_pixel_queries = (
+                sum(item.pixel_query_count for item in measurement_work.coverage_receipts)
+                + (0 if measurement_work.exterior_work is None
+                   else measurement_work.exterior_work.pixel_query_count)
+                + (0 if measurement_work.sequence_connection_work is None
+                   else measurement_work.sequence_connection_work.pixel_query_count)
+            )
+            pre_source_visits = sum(
+                item.peak_source_value_visit_bound + item.native_texture_value_visit_bound
+                for item in measurement_work.coverage_receipts
+            )
+            pre_source_visits += (
+                0 if measurement_work.sequence_connection_work is None
+                else measurement_work.sequence_connection_work.value_visit_bound
+            )
+            pre_source_visits += (
+                0 if measurement_work.sequence_polarity_work is None
+                else measurement_work.sequence_polarity_work.value_visit_bound
+            )
+            pre_source_visits += measurement_work.source_width_chain_value_visit_bound
+            pre_late_peak = late_measurement_peak(
+                measurement_work.coverage_receipts,
+                measurement_work.exterior_work,
+                measurement_work.sequence_connection_work,
+                source_width_chain_retained_bytes=(
+                    measurement_work.source_width_chain_retained_bytes
+                ),
+                sequence_polarity=measurement_work.sequence_polarity_work,
+                coherent_cross_role=None,
+            )
+            stripped_base = replace(
+                base,
+                top_bindings=tuple(
+                    replace(item, coherent_role_support=None)
+                    for item in base.top_bindings
+                ),
+                bottom_bindings=tuple(
+                    replace(item, coherent_role_support=None)
+                    for item in base.bottom_bindings
+                ),
+                coherent_role_work=None,
+            )
+            persistent_input_bytes = (
+                pre_late_peak
+                + phase.receipt.peak_temporary_bytes
+                + cross_registration_retained_byte_bound(
+                    stripped_base, before_membership=True
+                )
+                + cross_membership_storage_bound(
+                    stripped_base, top, bottom
+                )
+            )
+            replay_registered = apply_coherent_cross_roles(
+                replay_base,
+                top_measurement=top,
+                bottom_measurement=bottom,
+                maximum_value_visits=max(
+                    0,
+                    pixel_bounds.max_pixel_queries
+                    - pre_pixel_queries
+                    - pre_source_visits,
+                ),
+                maximum_temporary_bytes=pixel_bounds.max_peak_temporary_bytes,
+                persistent_input_bytes=persistent_input_bytes,
+            )
+            if (replay_registered.registered_top_run_count
+                    <= cross_input.maximum_registered_runs_per_role
+                    and replay_registered.registered_bottom_run_count
+                    <= cross_input.maximum_registered_runs_per_role):
+                replay_registered = register_cross_membership(
+                    replay_registered,
+                    top_measurement=top,
+                    bottom_measurement=bottom,
+                    width_axis=width_axis,
+                    height_axis=height_axis,
+                    height_scale_px_per_mm=scales.height_axis_px_per_mm,
+                    lane_reference_trace_px=width_authority.center,
+                    maximum_runs_per_role=cross_input.maximum_registered_runs_per_role,
+                    maximum_membership_visits=initial_visits,
+                    initial_retained_scope_prefix_bytes=initial_prefix,
+                )
+    assert_replayed_facts(typed_read_model(replay_registered), typed_read_model(base))
     bounds = SimpleNamespace(**{name: getattr(cross_input, other) for name, other in (
         ("max_registered_runs_per_role", "maximum_registered_runs_per_role"),
         ("max_fitted_observations", "maximum_fitted_observations"),

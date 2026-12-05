@@ -96,7 +96,9 @@ def validate_global_common_size_context(lane,production,prepared,*,source_output
     batch=recovery.collection
     if (batch.budget.prior_peak_temporary_bytes!=template_pre_frame_live_temporary_bytes(prepared)+extra
             or recovery.size_work.plan.prior_source_value_visit_bound
-                !=prepared.measurement_work.peak_source_value_visit_bound):
+                !=(prepared.measurement_work.peak_source_value_visit_bound
+                   + batch.work.coherent_role_value_visit_bound
+                   - prepared.measurement_work.photo_frame_cross_role_value_visit_bound)):
         raise ValueError('global common metrology changed original stage work or retained allocations')
     validate_photo_frame_output_replay(prepared,batch,None,source_geometry=source_geometry,
         source_output_count=source_output_count,layout=layout,outer_placement=None,

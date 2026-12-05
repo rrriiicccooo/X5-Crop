@@ -136,6 +136,9 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
             maximum_registered_runs_per_role=256, maximum_fitted_observations=4096,
             maximum_compatible_pairs=4096, maximum_evaluated_fits=4096,
             maximum_temporary_bytes=bounds.max_peak_temporary_bytes,
+            maximum_coherent_role_value_visits=max(0, prepared.measurement_plan.pixel_bounds.max_pixel_queries
+                - prepared.measurement_work.pixel_query_count
+                - prepared.measurement_work.peak_source_value_visit_bound),
             prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(
                 prepared.measurement_work, phase.receipt.peak_temporary_bytes, canonical),
             following_reserved_temporary_bytes=cross_membership_storage_bound(canonical, top, bottom))
@@ -144,6 +147,10 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
         stage = register_photo_frame_cross_stage(phase=phase,
             source_width_authority=prepared.source_frame_width_authority, sequence_edges=prepared.sequence_edges,
             measurement_sets=prepared.measurement_sets, source_extent=EXTENT, width_axis=BoundaryAxis.X, budget=budget)
+        prepared.measurement_work = replace(
+            prepared.measurement_work,
+            photo_frame_cross_role_value_visit_bound=stage.work.coherent_role_value_visit_bound,
+        )
         following = register_cross_membership(canonical, top_measurement=top, bottom_measurement=bottom,
             width_axis=BoundaryAxis.X, height_axis=BoundaryAxis.Y,
             height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm, lane_reference_trace_px=70.0,
@@ -166,6 +173,9 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
             original_cross_input=prepared.cross_input, original_cross=prepared.cross_competition,
             original_registration_work=prepared.cross_registration_work, coarse_bindings=(),
             maximum_temporary_bytes=bounds.max_peak_temporary_bytes,
+            maximum_coherent_role_value_visits=max(0, prepared.measurement_plan.pixel_bounds.max_pixel_queries
+                - prepared.measurement_work.pixel_query_count
+                - prepared.measurement_work.peak_source_value_visit_bound),
             prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared), registration_stage=stage)
         outer = compose_format_placement(lane_id=prepared.lane.domain.lane_id, frame_spec=original.source.frame_spec,
             source_scan_geometry=original.source, sequence_fit=phase.best, global_lattice_authority=None,

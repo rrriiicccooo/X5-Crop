@@ -429,6 +429,7 @@ def fit_template_cross(inputs: TemplateCrossInput, *, coarse_geometry_preparatio
         or fitted_observations > inputs.maximum_fitted_observations
         or (inputs.coarse_side_registration is not None
             and inputs.coarse_side_registration.bound_exceeded)
+        or inputs.coherent_role_work_bound_exceeded
     ):
         return CrossFitCompetition(
             template_id=inputs.template.template_id,

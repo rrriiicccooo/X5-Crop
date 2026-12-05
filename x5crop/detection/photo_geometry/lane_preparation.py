@@ -75,6 +75,8 @@ from .template_registration import (
     project_cross_solver_bindings,
     register_cross_evidence,
     register_cross_membership,
+    apply_coherent_cross_roles,
+    cross_registration_retained_byte_bound,
     cross_membership_storage_bound,
     register_template_local_cross_refinements,
     apply_native_photo_domain_support,
@@ -417,6 +419,8 @@ def prepare_template_cross_context(
         photo_support_role_observation_ids=(tuple(binding.observation_id for binding in photo_fit.role_bindings)
             if photo_fit is not None and any(binding.photo_domain_support is not None
                 for binding in (*solver_top,*solver_bottom)) else ()),
+        coherent_role_work_bound_exceeded=(cross.coherent_role_work is not None
+            and cross.coherent_role_work.bound_exceeded),
     )
     initial_source = source_geometry
     competition = fit_template_cross(inputs, coarse_geometry_preparation=coarse_geometry_preparation)
@@ -1258,7 +1262,7 @@ def prepare_template_lane(
         source_width_chain_value_visit_bound=width_chain_visits,
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
-            width_chain_bytes,work.sequence_polarity_work))
+            width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1327,6 +1331,21 @@ def prepare_template_lane(
             ),
         ),
     )
+    # Phase work is now frozen. Role votes still consume only the original
+    # pixel/query/line inputs; the frozen receipt supplies their live budget.
+    cross = apply_coherent_cross_roles(cross, top_measurement=top_measurement,
+        bottom_measurement=bottom_measurement,
+        maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
+            - work.pixel_query_count - work.peak_source_value_visit_bound),
+        maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        persistent_input_bytes=(work.late_stage_peak_temporary_bytes
+            + phase.receipt.peak_temporary_bytes
+            + cross_registration_retained_byte_bound(cross)
+            + cross_membership_storage_bound(cross, top_measurement, bottom_measurement)))
+    work = replace(work, coherent_cross_role_work=cross.coherent_role_work,
+        peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
+            work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
+            work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1342,6 +1361,8 @@ def prepare_template_lane(
                 maximum_compatible_pairs=limits.max_compatible_pairs,
                 maximum_evaluated_fits=limits.max_evaluated_fits,
                 maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+                maximum_coherent_role_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
+                    - work.pixel_query_count - work.peak_source_value_visit_bound),
                 prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(
                     work, phase.receipt.peak_temporary_bytes, cross),
                 following_reserved_temporary_bytes=cross_membership_storage_bound(cross,
@@ -1350,6 +1371,8 @@ def prepare_template_lane(
                 source_width_authority=source_frame_width_authority, sequence_edges=placement_sequence_edges,
                 measurement_sets=registered.measurement_sets, source_extent=field.source_extent,
                 width_axis=width_axis, budget=budget)
+            work = replace(work, photo_frame_cross_role_value_visit_bound=(
+                0 if frame_registration is None else frame_registration.work.coherent_role_value_visit_bound))
     if (cross.membership_receipt is None
             and cross.registered_top_run_count <= limits.max_registered_runs_per_role
             and cross.registered_bottom_run_count <= limits.max_registered_runs_per_role):
@@ -1372,7 +1395,7 @@ def prepare_template_lane(
     work = replace(work, coarse_native_association_work=association_work,
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                        work.sequence_connection_work,association_work,work.native_continuity_work,
-                       width_chain_bytes,work.sequence_polarity_work))
+                       width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1384,7 +1407,7 @@ def prepare_template_lane(
             pixel_query_count=work.pixel_query_count + continuity.work.pixel_query_count,
             peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
-                width_chain_bytes,work.sequence_polarity_work))
+                width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)

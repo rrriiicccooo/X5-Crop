@@ -113,12 +113,16 @@ def recover_global_common_size(prepared,original,authority, *, source_output_cou
         coarse_bindings=tuple(binding for binding in (*prepared.top_cross_bindings,*prepared.bottom_cross_bindings)
             if binding.coarse_side_fact is not None),
         maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        maximum_coherent_role_value_visits=max(0, prepared.measurement_plan.pixel_bounds.max_pixel_queries
+            - prepared.measurement_work.pixel_query_count - prepared.measurement_work.peak_source_value_visit_bound),
         prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared)+reserve+retained_review_bytes,
         registration_stage=prepared.photo_frame_registration_stage)
     if batch is None:
         raise ValueError('eligible global common metrology lost its original registered input')
     return evaluate_global_common_size(original,batch,
-        prior_source_value_visits=prepared.measurement_work.peak_source_value_visit_bound,
+        prior_source_value_visits=(prepared.measurement_work.peak_source_value_visit_bound
+            + batch.work.coherent_role_value_visit_bound
+            - prepared.measurement_work.photo_frame_cross_role_value_visit_bound),
         retained_review_bytes=retained_review_bytes)
 
 

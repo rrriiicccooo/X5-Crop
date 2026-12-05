@@ -24,7 +24,11 @@ from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFra
 from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasurementWorkReceipt
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof
-from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence
+from x5crop.detection.photo_geometry.template_registration import (
+    RegisteredCrossEvidence,
+    cross_membership_storage_bound,
+    cross_registration_retained_byte_bound,
+)
 from x5crop.detection.source_core import SourceLaneEvidence
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
 from . import report_sequence_validation as sequence_validation
@@ -98,6 +102,10 @@ from x5crop.detection.photo_geometry.template_cross_model import (
     CrossFitCompetition, CrossRoleBinding, TemplateCrossInput,
     cross_role_authorized_by_measurement,
 )
+from x5crop.detection.photo_geometry.coherent_cross_roles import (
+    CoherentCrossRoleSupport,
+    CoherentCrossRoleWork,
+)
 from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
     PhaseFitStatus,
@@ -135,7 +143,8 @@ from x5crop.detection.photo_geometry.broad_material_association import (
     broad_family_sources_supported,
 )
 from x5crop.detection.photo_geometry.measurement_model import (
-    PhotoBoundaryMeasurementQuery, PhotoBoundaryMeasurementSet, BroadMaterialTraceObservation,
+    PhotoBoundaryCoverageReceipt, PhotoBoundaryMeasurementQuery,
+    PhotoBoundaryMeasurementSet, BroadMaterialTraceObservation,
 )
 from x5crop.detection.photo_geometry.observation_types import (
     AggregateEdgeResolution, BoundaryEdgeObservation, SeparatorBandObservation,
@@ -164,6 +173,7 @@ from x5crop.geometry.affine import AffineCoordinateTransform
 from x5crop.geometry.convex import mapped_half_open_box
 from x5crop.io.orientation import orientation_mapping
 from x5crop.report.identity import REPORT_SCHEMA_ID, REPORT_SCHEMA_REVISION
+from .coherent_cross_validation import validate_coherent_cross_registration
 
 
 CURRENT_REPORT_SECTIONS = (
@@ -1362,9 +1372,62 @@ def _validate_cross_measurement_support(
         query = record["query"]
         if query["lane_id"] != lane["lane_id"]:
             continue
-        queries[query["query_id"]] = query
+        query_id = query.get("query_id")
+        if (not isinstance(query_id, str) or not query_id
+                or query_id in queries and queries[query_id] != query):
+            raise ValueError("Cross measured support repeats or changes its query identity")
+        queries[query_id] = query
         for transition in record["transitions"]:
-            transitions[transition["transition_id"]] = transition
+            transition_id = transition.get("transition_id")
+            if (not isinstance(transition_id, str) or not transition_id
+                    or transition_id in transitions):
+                raise ValueError("Cross measured support repeats its transition identity")
+            transitions[transition_id] = transition
+
+    coherent_work = receipt.coherent_role_work
+    if coherent_work is not None:
+        if "measurement_work" not in lane or "base_cross_registration" not in lane:
+            raise ValueError("coherent Cross work lost its candidate-independent parents")
+        measurement_work = _read_common_proof(
+            lane["measurement_work"], TemplateMeasurementWorkReceipt
+        )
+        if measurement_work.coherent_cross_role_work != coherent_work:
+            raise ValueError("measurement work changed its coherent Cross receipt")
+        base = _read_common_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
+        if base.coherent_role_work != coherent_work:
+            raise ValueError("base Cross changed its coherent role receipt")
+        cross_measurements = []
+        for purpose in (QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR):
+            candidates = [
+                record for record in query_records
+                if record["query"].get("lane_id") == lane["lane_id"]
+                and record["query"].get("purpose") == purpose.value
+            ]
+            if len(candidates) != 1:
+                raise ValueError("coherent Cross lost one complete original corridor query")
+            record = candidates[0]
+            cross_measurements.append(_read_common_proof(
+                {field.name: record[field.name] for field in fields(PhotoBoundaryMeasurementSet)},
+                PhotoBoundaryMeasurementSet,
+            ))
+        validate_coherent_cross_registration(
+            # The prepared lane may append local/native context bindings.
+            # Coherent work belongs to the frozen candidate-independent base,
+            # so replay exactly that base ledger rather than a later subset or
+            # superset assembled for Cross fitting.
+            observations=base.observations,
+            bindings=(*base.top_bindings, *base.bottom_bindings),
+            measurements=tuple(cross_measurements),
+            work=coherent_work,
+            membership=receipt.membership,
+            base_work=base.coherent_role_work,
+        )
+    elif any(item.get("coherent_role_support") is not None for item in bindings):
+        raise ValueError("Cross binding carries coherent proof without coherent work")
+    elif "base_cross_registration" in lane:
+        base = _read_common_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
+        if base.coherent_role_work is not None:
+            raise ValueError("Cross base retained coherent work after the lane receipt removed it")
     for observation in raw:
         identities = observation.get("transition_ids")
         if (
@@ -1574,6 +1637,7 @@ def _validate_cross_fit_binding_support(
                 "fit_direction_interval_degrees", "full_direction_interval_degrees",
                 "observed_direction_interval_degrees",
                 "photo_domain_support",
+                "coherent_role_support",
             )
         ):
             raise ValueError("Cross fit changed original measured spatial support")
@@ -2318,7 +2382,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SourceScanGeometry, HolderFillAssessment, FormatPlacement, ExteriorRegionMeasurement,
                      TemplateCrossInput, CoarseStripSupport, PhotoBoundaryMeasurementSet, CrossRegistrationWorkReceipt,
                      IndependentPhaseReview, IndependentPhaseReviewPortfolio, MatchedHolder, TemplatePhaseInput,
-                     TemplateSpec,
+                     TemplateSpec, PhotoBoundaryCoverageReceipt,
                      SeparatorBandObservation, BoundaryEdgeObservation, AggregateEdgeResolution,
                      BroadMaterialTraceObservation, BroadAssociationResult,
                      AdjacencyContinuityObservation, AdjacencyObservationCoverage, OverlapEdgePairObservation,
@@ -2332,7 +2396,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
                      TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact,
                      NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, SourceNativeSizeReview, NativeCommonOutputSizeProof,
-                     GlobalCommonSizeRecovery, NativeMemberReviewPortfolio):
+                     GlobalCommonSizeRecovery, NativeMemberReviewPortfolio,
+                     CoherentCrossRoleSupport, CoherentCrossRoleWork):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -4534,7 +4599,9 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         continuity_visits = 0 if continuity_work is None else continuity_work.value_visit_bound
         continuity_peak = 0 if continuity_work is None else continuity_work.peak_temporary_bytes
         from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
-        from x5crop.detection.photo_geometry.template_runtime_model import combined_measurement_peak
+        from x5crop.detection.photo_geometry.template_runtime_model import (
+            combined_measurement_peak, late_measurement_peak,
+        )
         sequence_work = (None if work['sequence_connection_work'] is None else
                          _read_common_proof(work['sequence_connection_work'],SequenceConnectionWork))
         sequence_pixels = 0 if sequence_work is None else sequence_work.pixel_query_count
@@ -4543,6 +4610,12 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         polarity_work = (None if work['sequence_polarity_work'] is None else
                          _read_common_proof(work['sequence_polarity_work'],SequencePolarityWork))
         polarity_visits = 0 if polarity_work is None else polarity_work.value_visit_bound
+        coherent_work = (None if work.get('coherent_cross_role_work') is None else
+                         _read_common_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
+        coherent_visits = 0 if coherent_work is None else coherent_work.value_visit_bound
+        frame_coherent_visits = work.get('photo_frame_cross_role_value_visit_bound', 0)
+        if type(frame_coherent_visits) is not int or frame_coherent_visits < 0:
+            raise ValueError("Frame Cross role work source charge is invalid")
         chain_retained = work["source_width_chain_retained_bytes"]
         chain_visits = work["source_width_chain_value_visit_bound"]
         receipts = [item["coverage"] for item in members]
@@ -4554,10 +4627,88 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["completed_query_count"] != sum(item["complete"] for item in receipts) + 1
             or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + dense.pixel_query_count + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
-                dense,sequence_work,association_work,continuity_work,chain_retained,polarity_work)
+                dense,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
+        base = _read_common_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
+        if coherent_work is None or base.coherent_role_work is None:
+            raise ValueError("current development lane lost its global coherent Cross work")
+        if base.coherent_role_work != coherent_work:
+            raise ValueError("Cross base and measurement work disagree about coherent role work")
+        cross_input = _read_common_proof(lane["cross_input"], TemplateCrossInput)
+        if cross_input.coherent_role_work_bound_exceeded != coherent_work.bound_exceeded:
+            raise ValueError("Cross input lost its coherent work bound result")
+        if coherent_work is not None:
+            phase = _read_common_proof(lane["phase_competition"], PhaseFitResult)
+            top_measurements = tuple(
+                item for item in decoded_measurements
+                if item.query.purpose == QueryPurpose.TOP_CORRIDOR
+            )
+            bottom_measurements = tuple(
+                item for item in decoded_measurements
+                if item.query.purpose == QueryPurpose.BOTTOM_CORRIDOR
+            )
+            if len(top_measurements) != 1 or len(bottom_measurements) != 1:
+                raise ValueError("coherent Cross budget lost its original corridor measurements")
+            stripped_base = replace(
+                base,
+                top_bindings=tuple(
+                    replace(item, coherent_role_support=None)
+                    for item in base.top_bindings
+                ),
+                bottom_bindings=tuple(
+                    replace(item, coherent_role_support=None)
+                    for item in base.bottom_bindings
+                ),
+                coherent_role_work=None,
+            )
+            pre_pixel_queries = (
+                sum(item["pixel_query_count"] for item in receipts)
+                + dense.pixel_query_count
+                + sequence_pixels
+            )
+            pre_source_visits = (
+                sum(
+                    item["peak_source_value_visit_bound"]
+                    + item["native_texture_value_visit_bound"]
+                    for item in receipts
+                )
+                + sequence_visits
+                + polarity_visits
+                + chain_visits
+            )
+            pre_late_peak = late_measurement_peak(
+                tuple(
+                    _read_common_proof(item, PhotoBoundaryCoverageReceipt)
+                    for item in work["coverage_receipts"]
+                ),
+                dense,
+                sequence_work,
+                source_width_chain_retained_bytes=chain_retained,
+                sequence_polarity=polarity_work,
+                coherent_cross_role=None,
+            )
+            expected_persistent_bytes = (
+                pre_late_peak
+                + phase.receipt.peak_temporary_bytes
+                + cross_registration_retained_byte_bound(
+                    stripped_base, before_membership=True
+                )
+                + cross_membership_storage_bound(
+                    stripped_base, top_measurements[0], bottom_measurements[0]
+                )
+            )
+            expected_value_visits = max(
+                0, bounds.max_pixel_queries - pre_pixel_queries - pre_source_visits
+            )
+            if (
+                coherent_work.maximum_value_visits != expected_value_visits
+                or coherent_work.maximum_temporary_bytes
+                != bounds.max_peak_temporary_bytes
+                or coherent_work.persistent_input_bytes != expected_persistent_bytes
+            ):
+                raise ValueError("coherent Cross work was not charged from the exact pre-membership pool")
         from x5crop.detection.photo_geometry.native_background_texture import validate_native_background_texture_batches
         validate_native_background_texture_batches(tuple(decoded_measurements),
             WorkspaceExtent(**record["measurement"]["source_extent"]), PHOTO_BOUNDARY_MEASUREMENT_SPEC,
@@ -4571,7 +4722,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + dense.coordinate_sample_count > bounds.max_coordinate_samples
             or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"]
                 + item["native_texture_value_visit_bound"] for item in receipts)
-                + association_visits + continuity_visits + sequence_visits + chain_visits + polarity_visits > bounds.max_pixel_queries
+                + association_visits + continuity_visits + sequence_visits + chain_visits
+                + polarity_visits + coherent_visits + frame_coherent_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -4583,7 +4735,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         validate_peak_source_measurements(decoded_measurements, source_id=source_id, source_extent=extent)
         if "work" in lane and lane["work"]["peak_source_value_visit_bound"] != (
                 sum(item["peak_source_value_visit_bound"] + item["native_texture_value_visit_bound"] for item in receipts)
-                + association_visits + continuity_visits + sequence_visits + chain_visits + polarity_visits):
+                + association_visits + continuity_visits + sequence_visits + chain_visits
+                + polarity_visits + coherent_visits + frame_coherent_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
@@ -4739,6 +4892,22 @@ def _validate_development(record: dict[str, Any]) -> None:
             or winner["runner_up_placement_id"] != production_lane["runner_up_placement_id"]
         ):
             raise ValueError("development template ledger is invalid")
+        development_measurement_work = _read_common_proof(
+            lane["measurement_work"], TemplateMeasurementWorkReceipt
+        )
+        if "coherent_cross_role_work" not in production_lane:
+            raise ValueError("ordinary report lane lost its coherent Cross work field")
+        ordinary_coherent_raw = production_lane["coherent_cross_role_work"]
+        if (
+            development_measurement_work.coherent_cross_role_work is None
+            or ordinary_coherent_raw is None
+        ):
+            raise ValueError("development or ordinary report lane lost global coherent Cross work")
+        ordinary_coherent = _read_common_proof(
+            ordinary_coherent_raw, CoherentCrossRoleWork
+        )
+        if development_measurement_work.coherent_cross_role_work != ordinary_coherent:
+            raise ValueError("development and ordinary reports changed coherent Cross work")
         retained = [
             proposal
             for proposal in (lane["placement_proposal"], *lane["alternative_placement_proposals"])

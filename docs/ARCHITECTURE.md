@@ -889,6 +889,21 @@ parents 独立重放；构造或重放资源不足时撤销本阶段新增前缀
 全局与逐区域投票分母始终是完整原 query lattice，不因缺测缩小；仍缺 source-spanning／连续范围、
 只在已测子集过半或不足两个完整区域多数时，不新增角色。它不补造缺测行或扩大物理边界范围。
 
+`coherent_boundary_roles.py` 是上述完整 lattice 投票的共享 owner。Sequence 和 Cross 均只使用
+同一原窗口、全部原始 parents、原强度门槛、单一贯通 run、全局严格多数及至少两个区域各自严格
+多数；同 trace 别名不重复投票，冲突拒绝整条新角色依据。`coherent_cross_roles.py` 在已登记
+direct TOP／BOTTOM 上保存独立 `coherent_role_support`，原 `role_authorized`、原始纹理、区域数、
+source-spanning 标记、位置和方向保持。原始角色未通过且没有条件 family 的原生线才能新增该证明；
+它只补充本侧背景方向，不生成另一侧角色、照片归属、序号、W／H 或自动批准权限。推断侧继续保留
+原 parent 的 raw 标记，不能把新增资格折叠成直接测量。所有原竞争继续进入原 Cross 与完整窗口检查。
+
+全源证明在原 canonical 注册后、source W 与 phase 工作账本冻结后、membership 之前建立；逐照片证明在全部原 scope
+注册及 namespace 完成后统一预检，整批通过后才附加到完整登记结果。每份证明绑定原 query、完整
+lattice、原 observation、完整 parent ID／标量／原生纹理和原物理直线域；只保存重放需要的标量，
+不经证明持有 peak-search 数组。普通报告保留原 base 和工作；开发报告从完整原测量重放全部正负
+观察及费用，再核验拟合和输出携带的证明。缺源、删负项、换 lattice、替换 parent 或费用不足均不能
+以正证明摘要补足。报告 schema 为 178。
+
 `template_photo_support.py` 在原生照片范围内独立复核同一 Cross 家族的空间与外侧纹理支撑。
 范围只能来自本解释全部 requested Frame 已独立获权的原生 START／END，不能使用拟合 W、模板框、
 候选 ROI 或 reference。两侧保留完整位置／方向区间和原生联合域，并在整个 TIFF 短轴上投影；
@@ -3550,6 +3565,23 @@ P 为原点数、E 为完整 native 数、R 为原始引用总数、T 为原 lat
 与原有保留、输入和全阶段历史峰共同核验。普通与开发报告均保存完整 projection 和独立费用，不从
 新增角色数量、重复方向或空新增结果撤销已经执行的完整访问。
 
+Cross 连贯角色使用同一个原 source `128N` 池。长度规划费为 `256+128(E+C+2)`，E／C 为原
+完整 observation／binding 数。读取 parent 引用数前，先检查长度规划的 `2048+128E` 保留量和
+`4096+256E` scratch；规划已执行但投影不能启动时，完整 ID 账本、实际规划费用与该阶段峰值继续保留。
+对原 TOP、BOTTOM 各自的 P／E／R／T，采用上文单次 projection
+界 B；构造和 typed 重放合计 `2ΣB+1024ΣP+256C`。新保留预检为
+`2048+4224E+1024ΣR+512Σ(E×T)`，scratch 为 `8192+1024ΣP+512ΣR+1024E+512ΣT` bytes。
+实际保留使用完整输入 ID 账本和成功证明的全部标量；未通过观察不免除已发生费用。全源费用进入
+`TemplateMeasurementWorkReceipt.coherent_cross_role_work`；投影使用 source W 后的余额，后续关联和连续性扣除它；
+峰值另保留该阶段全部原输入和临时量，不能用之后释放的较小输入重写预检。
+
+逐照片整批先支付完整长度预检，再在第一个新增证明前预留全部 scope 的投影、保留量和最大 scratch。
+该预检本身另计一次长度规划，成功后每份证明继续记录自己实际发生的完整规划与投影费。后加证明
+不改写早先 membership 的内存前缀；其存活量进入后续 solver 和输出，失败仍保留已发生费用。
+早期费用进入 `photo_frame_cross_role_value_visit_bound`，晚期新建登记及后续尺寸测量使用扣除后的
+同一 source 余额。纯 checkpoint 复用不重新投影或重复计费；尚未登记的 Grid 范围完成只收实际新增
+阶段。原始登记、历史重放、像素、逻辑数值、拟合和各自预算继续分别记账，不相互抵免费用。
+
 共享原始 transition ID 的 native 仅用连通相关性组避免独立 rank 重计，不合并或相交其物理域、不删除
 竞争，也不授予坐标、角色或照片序号。该组与每次 phase 原 separator component 合成证据组身份；
 `binding_group_id` 则单独保留原 observation／material 绑定身份。Required seed、可选匹配、局部 W
@@ -3903,7 +3935,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/exterior_region_measurement.py` | 固定外侧带的全列区域／弱信号事实、注册身份与实际工作账本；不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
 | `photo_geometry/native_texture_profile.py`、`native_texture_batch.py` | 原生两轴差分的同序数值核、原窗口并集内的有界复用及可重放工作；不改变原窗口或新增测量权限 |
-| `photo_geometry/native_coherent_texture.py`、`coherent_sequence_roles.py` | 原窗口内精确有效均值场的两轴纹理、完整 Sequence 角色投影及独立费用；不授予照片、终端或序号身份 |
+| `photo_geometry/native_coherent_texture.py`、`coherent_boundary_roles.py`、`coherent_sequence_roles.py`、`coherent_cross_roles.py` | 原窗口内精确有效均值场的两轴纹理、完整 Sequence／Cross 角色投影及独立费用；不授予照片、终端或序号身份 |
 | `photo_geometry/photo_frame_polarity_tracking.py` | 已获权照片域内的同极性原点追踪、强度／连续性／完整物理域准入及全部追踪资源上界；不新增像素或照片身份 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |

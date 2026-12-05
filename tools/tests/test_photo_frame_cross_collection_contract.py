@@ -213,6 +213,16 @@ def _build_collection(
     maximum_temporary_bytes: int = 2_000_000_000,
     prior_peak_temporary_bytes: int = 0,
 ):
+    original_source_value_visits = sum(
+        item.coverage.pixel_query_count
+        + item.coverage.value_visit_bound
+        for item in inputs.measurement_sets
+    )
+    maximum_coherent_role_value_visits = max(
+        0,
+        128 * inputs.source_extent.width * inputs.source_extent.height
+        - original_source_value_visits,
+    )
     return build_photo_frame_cross_collection(
         phase=inputs.phase,
         source_width_authority=None,
@@ -225,6 +235,7 @@ def _build_collection(
         original_registration_work=inputs.original_registration_work,
         coarse_bindings=(),
         maximum_temporary_bytes=maximum_temporary_bytes,
+        maximum_coherent_role_value_visits=maximum_coherent_role_value_visits,
         prior_peak_temporary_bytes=prior_peak_temporary_bytes,
     )
 

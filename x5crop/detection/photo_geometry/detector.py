@@ -491,6 +491,8 @@ def reconstruct_photo_geometry(
                 coarse_bindings=tuple(binding for binding in (*lane.top_cross_bindings,*lane.bottom_cross_bindings)
                                       if binding.coarse_side_fact is not None),
                 maximum_temporary_bytes=lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+                maximum_coherent_role_value_visits=max(0, lane.measurement_plan.pixel_bounds.max_pixel_queries
+                    - lane.measurement_work.pixel_query_count - lane.measurement_work.peak_source_value_visit_bound),
                 prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(lane),
                 registration_stage=lane.photo_frame_registration_stage)
             if photo_frame_cross is not None and photo_frame_cross.complete:

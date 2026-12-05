@@ -88,11 +88,18 @@ def _case(*, maximum_bytes=None, traces=None, geometry=None):
         maximum_registered_runs_per_role=256, maximum_fitted_observations=4096,
         maximum_compatible_pairs=4096, maximum_evaluated_fits=4096,
         maximum_temporary_bytes=limits.max_peak_temporary_bytes,
+        maximum_coherent_role_value_visits=max(0, prepared.measurement_plan.pixel_bounds.max_pixel_queries
+            - prepared.measurement_work.pixel_query_count
+            - prepared.measurement_work.peak_source_value_visit_bound),
         prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(
             prepared.measurement_work, phase.receipt.peak_temporary_bytes, canonical))
     stage = register_photo_frame_cross_stage(phase=phase, source_width_authority=None,
         sequence_edges=geometry["edges"], measurement_sets=prepared.measurement_sets,
         source_extent=geometry["source_extent"], width_axis=geometry["width_axis"], budget=budget)
+    prepared.measurement_work = replace(
+        prepared.measurement_work,
+        photo_frame_cross_role_value_visit_bound=stage.work.coherent_role_value_visit_bound,
+    )
     following = register_cross_membership(canonical, top_measurement=top, bottom_measurement=bottom,
         width_axis=BoundaryAxis.X, height_axis=BoundaryAxis.Y,
         height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm,
@@ -122,6 +129,9 @@ def _collection(case):
         width_axis=prepared.width_axis, original_cross_input=prepared.cross_input,
         original_cross=prepared.cross_competition, original_registration_work=work,
         coarse_bindings=(), maximum_temporary_bytes=case.stage.budget.maximum_temporary_bytes,
+        maximum_coherent_role_value_visits=max(0, prepared.measurement_plan.pixel_bounds.max_pixel_queries
+            - prepared.measurement_work.pixel_query_count
+            - prepared.measurement_work.peak_source_value_visit_bound),
         prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared),
         registration_stage=case.stage)
 

@@ -50,6 +50,11 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     prior_values = sum(c.value_visit_bound for c in coverage)
     prior_values += source_width_chain_visits
     prior_values += 0 if polarity is None else polarity.value_visit_bound
+    from x5crop.detection.photo_geometry.coherent_cross_roles import CoherentCrossRoleWork
+    coherent = (None if work['coherent_cross_role_work'] is None else
+                read_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
+    prior_values += 0 if coherent is None else coherent.value_visit_bound
+    prior_values += work['photo_frame_cross_role_value_visit_bound']
     if sequence is not None:
         prior_pixels += sequence.pixel_query_count
         prior_values += sequence.value_visit_bound
@@ -58,7 +63,8 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     values = max(0, bounds.max_pixel_queries-prior_pixels-prior_values)
     memory = max(0, bounds.max_peak_temporary_bytes-late_measurement_peak(
         coverage, exterior.work, sequence, association,
-        source_width_chain_retained_bytes=source_width_chain_bytes,sequence_polarity=polarity))
+        source_width_chain_retained_bytes=source_width_chain_bytes,sequence_polarity=polarity,
+        coherent_cross_role=coherent))
     if 'photo_frame_registration_stage' in lane:
         from .photo_frame_report_validation import read_photo_frame_registration_stage
         stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)

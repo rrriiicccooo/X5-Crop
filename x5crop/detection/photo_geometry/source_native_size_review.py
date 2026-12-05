@@ -190,6 +190,13 @@ def source_native_size_review_plan(parent, batch, outputs, *, prior_source_value
 def source_native_size_prior_value_visits(lane):
     """Keep earlier native metrology charges when its common output is alive."""
     prior = lane.prepared.measurement_work.peak_source_value_visit_bound
+    batch = lane.photo_frame_cross
+    if batch is not None:
+        additional = (batch.work.coherent_role_value_visit_bound
+                      - lane.prepared.measurement_work.photo_frame_cross_role_value_visit_bound)
+        if additional < 0:
+            raise ValueError('native size review lost its preceding Frame role work')
+        prior += additional
     attempt = lane.photo_frame_output_attempt
     if attempt is not None:
         plan = attempt.plan

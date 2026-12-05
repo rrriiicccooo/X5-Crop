@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
+from types import SimpleNamespace
 
+from .coherent_cross_roles import (
+    coherent_cross_role_planning_bound, coherent_cross_role_resource_bounds,
+)
 from .model import BoundaryRole, QueryPurpose
 from .template_family_membership import MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
@@ -25,7 +29,10 @@ from .template_photo_frame_registration import (
     PhotoFrameCrossRegistration, prepare_photo_frame_cross_measurements, register_prepared_photo_frame_cross,
 )
 from .template_photo_frame_support import native_photo_frame_domains
-from .template_registration import cross_registration_runs, project_cross_solver_bindings, cross_membership_storage_bound
+from .template_registration import (
+    apply_coherent_cross_roles, cross_registration_runs, project_cross_solver_bindings,
+    cross_membership_storage_bound,
+)
 
 
 class PhotoFrameCrossFailureKind(str,Enum):
@@ -38,6 +45,7 @@ class PhotoFrameCrossFailureKind(str,Enum):
     MEMBER_AUTHORITY_UNAVAILABLE='member_authority_unavailable'
     MEMORY_BOUND_EXCEEDED='memory_bound_exceeded'
     METADATA_BOUND_EXCEEDED='metadata_bound_exceeded'
+    SOURCE_VALUE_BOUND_EXCEEDED='source_value_bound_exceeded'
 
 
 class PhotoFrameInterpretationScope(str, Enum):
@@ -81,6 +89,7 @@ class PhotoFrameCrossBudget:
     maximum_compatible_pairs: int
     maximum_evaluated_fits: int
     maximum_temporary_bytes: int
+    maximum_coherent_role_value_visits: int
     following_reserved_temporary_bytes: int = 0
 
     def __post_init__(self):
@@ -109,6 +118,8 @@ class PhotoFrameCrossWork:
     domain_proof_visit_bound: int = 0
     domain_proof_retained_byte_bound: int = 0
     native_direction_proof_visit_bound: int = 0
+    coherent_role_value_visit_bound: int = 0
+    coherent_role_planning_value_visit_bound: int = 0
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in (
@@ -117,8 +128,11 @@ class PhotoFrameCrossWork:
                 self.started_peak_temporary_byte_bound,self.domain_proof_visit_bound,
                 self.domain_proof_retained_byte_bound,
                 self.native_direction_proof_visit_bound,
+                self.coherent_role_value_visit_bound,
+                self.coherent_role_planning_value_visit_bound,
                 *self.registration_retained_byte_bounds))
                 or self.planning_visit_bound < self.domain_proof_visit_bound + self.native_direction_proof_visit_bound
+                or self.coherent_role_planning_value_visit_bound > self.coherent_role_value_visit_bound
                 or self.peak_temporary_byte_bound<max(self.retained_byte_bound,self.started_peak_temporary_byte_bound)):
             raise ValueError('Frame Cross batch lost its started work or retained storage')
 
@@ -148,21 +162,48 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
         elif lattice_domain_input is not None or work.domain_proof_visit_bound:
             raise ValueError('native Frame Cross work contains an unrelated lattice proof')
     if (len(registrations) > len(scopes) or work.tracked_frame_count not in (0, budget.frame_count)
-            or len(work.registration_retained_byte_bounds) not in (0, budget.frame_count)):
+            or len(work.registration_retained_byte_bounds) not in (0, budget.frame_count)
+            or registrations and not work.registration_retained_byte_bounds):
         raise ValueError('Frame Cross collection exposed an unplanned Frame prefix')
+    coherent = tuple(item.registered.coherent_role_work for item in registrations)
+    projected = tuple(item for item in coherent if item is not None)
+    if projected and (len(projected) != budget.frame_count or len(projected) != len(registrations)
+                      or any(item.bound_exceeded for item in projected)):
+        raise ValueError('Frame Cross coherent roles exposed an incomplete batch')
+    preview = sum(coherent_cross_role_planning_bound(len(item.registered.observations),
+        len(item.registered.top_bindings)+len(item.registered.bottom_bindings)) for item in registrations)
+    if (work.coherent_role_planning_value_visit_bound not in (0, preview)
+            or work.coherent_role_value_visit_bound != work.coherent_role_planning_value_visit_bound
+                + sum(item.value_visit_bound for item in projected)
+            or work.coherent_role_value_visit_bound > budget.maximum_coherent_role_value_visits
+            or (work.coherent_role_planning_value_visit_bound or projected) and (
+                len(registrations) != budget.frame_count
+                or any(item.registered.membership_receipt is None
+                       or item.registered.membership_receipt.state != MembershipState.COMPLETE
+                       for item in registrations))
+            or projected and not work.coherent_role_planning_value_visit_bound):
+        raise ValueError('Frame Cross coherent roles lost their one complete source fee')
+    coherent_bounds = tuple(0 if item is None else item.requested_retained_byte_bound for item in coherent)
+    bounds = work.registration_retained_byte_bounds
+    original_bounds = tuple(bound-(coherent_bounds[index] if index<len(coherent_bounds) else 0)
+                            for index,bound in enumerate(bounds))
     remaining = MAXIMUM_MEMBERSHIP_VISITS - budget.initial_membership_visit_count
     retained = budget.initial_retained_scope_bytes + work.domain_proof_retained_byte_bound
     for index, item in enumerate(registrations):
         receipt = item.registered.membership_receipt
+        runs=item.registered.registered_top_run_count+item.registered.registered_bottom_run_count
+        original_bound=65536+3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
         if (item.scope != scopes[index] or receipt is None or receipt.initial_visit_budget != remaining
-                or receipt.initial_retained_scope_prefix_bytes != retained):
+                or receipt.initial_retained_scope_prefix_bytes != retained
+                or original_bounds[index] != original_bound):
             raise ValueError('Frame Cross registration reset its shared membership allowance')
         remaining -= sum(scope.work.visited_count for scope in receipt.scopes)
-        retained += work.registration_retained_byte_bounds[index]
+        # Coherent proofs are appended only after every original membership
+        # search; they did not occupy the earlier per-Frame search prefixes.
+        retained += original_bounds[index]
     raw_sets = tuple(set(item.original_transition_ids) for item in registrations)
     if any(left & right for index, left in enumerate(raw_sets) for right in raw_sets[index + 1:]):
         raise ValueError('Frame Cross batch counted the same original raw peak in different photos')
-    bounds = work.registration_retained_byte_bounds
     if work.retained_byte_bound != (sum(bounds) + work.solver_retained_byte_bound
                                     + work.domain_proof_retained_byte_bound):
         raise ValueError('Frame Cross work dropped planned retained registration or solver storage')
@@ -170,14 +211,29 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     if lattice_domain_input is not None and work.started_peak_temporary_byte_bound < proof_peak:
         raise ValueError('Frame Cross work dropped its started shared lattice proof memory')
     required_peak = proof_peak
-    if bounds:
-        required_peak = max(required_peak, proof_peak + sum(bounds) + max(bounds))
+    if original_bounds:
+        required_peak = max(required_peak, proof_peak + sum(original_bounds) + max(original_bounds))
     if work.solver_retained_byte_bound:
         required_peak = max(required_peak, proof_peak + sum(bounds)
                             + 2 * work.solver_retained_byte_bound)
     for index, item in enumerate(registrations):
-        required_peak = max(required_peak, proof_peak + sum(bounds[:index + 1])
+        required_peak = max(required_peak, proof_peak + sum(original_bounds[:index + 1])
             + max((scope.cache_temporary_bytes for scope in item.registered.membership_receipt.scopes), default=0))
+    if work.coherent_role_planning_value_visit_bound:
+        preview_bytes=_coherent_role_preview_bytes(registrations)
+        required_peak=max(required_peak,proof_peak+sum(original_bounds)+preview_bytes)
+    if projected:
+        spent=work.coherent_role_planning_value_visit_bound
+        for item in projected:
+            persistent=(proof_peak+budget.following_reserved_temporary_bytes+sum(original_bounds)
+                        +sum(coherent_bounds)-item.requested_retained_byte_bound+preview_bytes)
+            if (item.maximum_value_visits != budget.maximum_coherent_role_value_visits-spent
+                    or item.maximum_temporary_bytes != budget.maximum_temporary_bytes
+                    or item.persistent_input_bytes != persistent):
+                raise ValueError('Frame Cross coherent role projection reset its shared source allowance')
+            required_peak=max(required_peak,item.persistent_input_bytes+item.peak_temporary_byte_bound
+                              -budget.following_reserved_temporary_bytes)
+            spent+=item.value_visit_bound
     if work.peak_temporary_byte_bound < required_peak:
         raise ValueError('Frame Cross work dropped a started registration or solver memory peak')
     if len(registrations) == budget.frame_count and work.tracking_work_bound != sum(
@@ -230,6 +286,7 @@ class PhotoFrameCrossRegistrationStage:
         if self.work.solver_retained_byte_bound or self.work.native_direction_proof_visit_bound:
             raise ValueError('Frame registration stage cannot claim a Cross solve')
         if self.complete and (len(self.registrations) != self.budget.frame_count
+                or any(item.registered.coherent_role_work is None for item in self.registrations)
                 or any(item.registered.membership_receipt.state != MembershipState.COMPLETE
                        for item in self.registrations)
                 or top > self.budget.maximum_registered_runs_per_role
@@ -249,6 +306,8 @@ def _unstarted_domain_failure(stage):
         and not stage.work.solver_retained_byte_bound and not stage.work.domain_proof_visit_bound
         and not stage.work.domain_proof_retained_byte_bound
         and not stage.work.native_direction_proof_visit_bound
+        and not stage.work.coherent_role_value_visit_bound
+        and not stage.work.coherent_role_planning_value_visit_bound
         and stage.work.started_peak_temporary_byte_bound == stage.budget.prior_peak_temporary_bytes
         and stage.work.peak_temporary_byte_bound == stage.budget.prior_peak_temporary_bytes)
 
@@ -355,6 +414,7 @@ class PhotoFrameCrossCollection:
             fits-=item.competition.receipt.evaluated_fit_count
         if self.failure_kind is None and (
                 len(self.assessments)!=budget.frame_count or any(item.member_fits is None for item in self.assessments)
+                or any(item.registered.coherent_role_work is None for item in self.registrations)
                 or sum(len(item.member_fits) for item in self.assessments if item.member_fits is not None)>MAX_CROSS_PAIRS
                 or any(item.registered.membership_receipt.state!=MembershipState.COMPLETE for item in self.registrations)
                 or top>budget.maximum_registered_runs_per_role or bottom>budget.maximum_registered_runs_per_role
@@ -374,6 +434,8 @@ def _validate_following_budget(stage, budget):
             or original.initial_compatible_pair_count or original.initial_evaluated_fit_count
             or budget.initial_solver_observation_count < original.initial_solver_observation_count
             or budget.initial_membership_visit_count + stage.own_membership_visit_count > MAXIMUM_MEMBERSHIP_VISITS
+            or budget.maximum_coherent_role_value_visits > max(0,
+                original.maximum_coherent_role_value_visits-stage.work.coherent_role_value_visit_bound)
             or budget.prior_peak_temporary_bytes < original.prior_peak_temporary_bytes):
         raise ValueError('later global Cross work reset its earlier native registration budget')
 
@@ -404,6 +466,88 @@ def _registration_storage_bound(prepared):
     return 65536+3*runs*(8192+512*raw+128*runs)
 
 
+def _coherent_role_preview_bytes(registrations):
+    return 8192+128*sum(len(item.registered.observations) for item in registrations)+1024*len(registrations)
+
+
+def _coherent_role_source_allowance(prepared, *, before_membership=False):
+    measurement=prepared.measurement_work
+    remaining=(prepared.measurement_plan.pixel_bounds.max_pixel_queries-measurement.pixel_query_count
+               -measurement.peak_source_value_visit_bound)
+    if before_membership:
+        # The current source receipt includes the earlier Frame batch and
+        # later association/continuity. Restore exactly that chronological pool.
+        remaining+=measurement.photo_frame_cross_role_value_visit_bound
+        association=measurement.coarse_native_association_work
+        continuity=measurement.native_continuity_work
+        remaining+=0 if association is None else association.value_visit_bound
+        remaining+=0 if continuity is None else continuity.value_visit_bound+continuity.pixel_query_count
+    return max(0,remaining)
+
+
+def _validate_coherent_role_original_inputs(batch, per_side_raw_counts):
+    registrations=batch.registrations
+    work=batch.work
+    children=tuple(item.registered.coherent_role_work for item in registrations)
+    preview=work.coherent_role_planning_value_visit_bound
+    expected_preview=sum(coherent_cross_role_planning_bound(len(item.registered.observations),
+        len(item.registered.top_bindings)+len(item.registered.bottom_bindings)) for item in registrations)
+    if not preview:
+        if (batch.failure_kind == PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED
+                and expected_preview<=batch.budget.maximum_coherent_role_value_visits):
+            raise ValueError('Frame coherent planning refused an available original source allowance')
+        return
+    original_bounds=tuple(bound-(0 if child is None else child.requested_retained_byte_bound)
+        for bound,child in zip(work.registration_retained_byte_bounds,children,strict=True))
+    metadata_bytes=_coherent_role_preview_bytes(registrations)
+    preview_peak=(batch.budget.prior_peak_temporary_bytes+work.domain_proof_retained_byte_bound
+                  +sum(original_bounds)+metadata_bytes)
+    if preview_peak+batch.budget.following_reserved_temporary_bytes>batch.budget.maximum_temporary_bytes:
+        if (any(child is not None for child in children)
+                or batch.failure_kind != PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED
+                or work.peak_temporary_byte_bound<preview_peak):
+            raise ValueError('Frame coherent planning lost its complete metadata admission')
+        return
+    plans=[]
+    for index,item in enumerate(registrations):
+        # These are length-only forecast inputs, not measurement/proof inputs.
+        # Raw identities and original queries are checked by the caller below.
+        traces=item.scope.registered_trace_coordinates_px
+        lengths=tuple(SimpleNamespace(transitions=range(count),
+            query=SimpleNamespace(trace_positions_px=traces)) for count in per_side_raw_counts[index])
+        bindings=(*item.registered.top_bindings,*item.registered.bottom_bindings)
+        plans.append(coherent_cross_role_resource_bounds(item.registered.observations,bindings,lengths))
+    total=expected_preview+sum(coherent_cross_role_planning_bound(len(item.registered.observations),
+        len(item.registered.top_bindings)+len(item.registered.bottom_bindings))+plan[0]
+        for item,plan in zip(registrations,plans,strict=True))
+    if not any(child is not None for child in children):
+        if total>batch.budget.maximum_coherent_role_value_visits:
+            if batch.failure_kind != PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED:
+                raise ValueError('Frame coherent batch lost its complete source-value refusal')
+            return
+        requested_peak=preview_peak+sum(plan[1] for plan in plans)+max(plan[2] for plan in plans)
+        if (requested_peak+batch.budget.following_reserved_temporary_bytes<=batch.budget.maximum_temporary_bytes
+                or batch.failure_kind != PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED
+                or work.peak_temporary_byte_bound<requested_peak):
+            raise ValueError('Frame coherent batch lost its complete memory refusal')
+        return
+    for index,(item,child,plan) in enumerate(zip(registrations,children,plans,strict=True)):
+        scope=item.scope
+        if (child.query_ids != (scope.original_top_query.query_id,scope.original_bottom_query.query_id)
+                or child.input_observation_ids != tuple(value.observation_id for value in item.registered.observations)
+                or child.raw_transition_counts != per_side_raw_counts[index]
+                or child.trace_counts != (len(scope.registered_trace_coordinates_px),)*2
+                or child.observation_counts != plan[3] or child.parent_reference_counts != plan[4]
+                or child.requested_planning_value_visit_bound != coherent_cross_role_planning_bound(
+                    len(item.registered.observations),len(item.registered.top_bindings)+len(item.registered.bottom_bindings))
+                or child.requested_projection_value_visit_bound != plan[0]
+                or child.requested_retained_byte_bound != plan[1]
+                or child.requested_scratch_byte_bound != plan[2]):
+            raise ValueError('Frame coherent work changed its complete original raw scope or resource forecast')
+    if work.coherent_role_value_visit_bound != total:
+        raise ValueError('Frame coherent batch changed its paid preview and child fees')
+
+
 def validate_photo_frame_collection_parent(prepared,batch,*,additional_retained_temporary_bytes=0):
     """Check immutable provenance without repeating tracking or numerical fits."""
     from .template_runtime_model import template_pre_frame_live_temporary_bytes
@@ -422,7 +566,8 @@ def validate_photo_frame_collection_parent(prepared,batch,*,additional_retained_
         template_pre_frame_live_temporary_bytes(prepared)+additional_retained_temporary_bytes,
         original.maximum_registered_runs_per_role,original.maximum_fitted_observations,
         original.maximum_compatible_pairs,original.maximum_evaluated_fits,
-        prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes)
+        prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        _coherent_role_source_allowance(prepared))
     if (not isinstance(batch,PhotoFrameCrossCollection) or batch.budget!=expected
             or batch.interpretation_scope != photo_frame_interpretation_scope(phase)
             or prepared.phase_input.source_domain is None):
@@ -515,13 +660,14 @@ def _validate_registration_original_inputs(prepared, batch):
         photo_frame_tracking_work_bound, photo_frame_tracking_preflight_bytes,
     )
     tracking=0
-    raw_counts=[];trace_counts=[]
+    raw_counts=[];trace_counts=[];per_side_raw_counts=[]
     for scope in batch.frame_scopes:
         traces=frozenset(scope.registered_trace_coordinates_px)
         counts=tuple(sum(point.trace_coordinate_px in traces for point in measurement.transitions)
                      for measurement in (top,bottom))
         tracking+=sum(photo_frame_tracking_work_bound(count,len(traces)) for count in counts)
         raw_counts.append(sum(counts));trace_counts.append(2*len(traces))
+        per_side_raw_counts.append(counts)
     if batch.work.tracked_frame_count and batch.work.tracking_work_bound!=tracking:
         raise ValueError('Frame Cross work changed the complete original-query tracking bound')
     if batch.work.tracked_frame_count:
@@ -535,11 +681,13 @@ def _validate_registration_original_inputs(prepared, batch):
                           if point.trace_coordinate_px in traces),key=str))
         if item.original_transition_ids!=raw:
             raise ValueError('Frame Cross registration dropped or borrowed an original native raw peak')
+    _validate_coherent_role_original_inputs(batch,per_side_raw_counts)
 
 
 def photo_frame_registration_budget(*, frame_count, registration, maximum_registered_runs_per_role,
         maximum_fitted_observations, maximum_compatible_pairs, maximum_evaluated_fits,
-        maximum_temporary_bytes, prior_peak_temporary_bytes, following_reserved_temporary_bytes=0):
+        maximum_temporary_bytes, maximum_coherent_role_value_visits,
+        prior_peak_temporary_bytes, following_reserved_temporary_bytes=0):
     """Freeze the pre-membership allowance without any Cross solve."""
     identities = (None if registration.membership_receipt is None
                   else frozenset(registration.membership_receipt.original_observation_ids))
@@ -549,7 +697,7 @@ def photo_frame_registration_budget(*, frame_count, registration, maximum_regist
         registration.registered_bottom_run_count, len(project_cross_solver_bindings(bindings)),
         0, 0, 0, 0, prior_peak_temporary_bytes, maximum_registered_runs_per_role,
         maximum_fitted_observations, maximum_compatible_pairs, maximum_evaluated_fits,
-        maximum_temporary_bytes, following_reserved_temporary_bytes)
+        maximum_temporary_bytes, maximum_coherent_role_value_visits, following_reserved_temporary_bytes)
 
 
 def validate_photo_frame_registration_parent(prepared, stage):
@@ -566,6 +714,7 @@ def validate_photo_frame_registration_parent(prepared, stage):
         maximum_compatible_pairs=original.maximum_compatible_pairs,
         maximum_evaluated_fits=original.maximum_evaluated_fits,
         maximum_temporary_bytes=prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        maximum_coherent_role_value_visits=_coherent_role_source_allowance(prepared,before_membership=True),
         prior_peak_temporary_bytes=early_peak,
         following_reserved_temporary_bytes=cross_membership_storage_bound(prepared.base_cross_registration,
             next(item for item in prepared.measurement_sets if item.query.purpose == QueryPurpose.TOP_CORRIDOR),
@@ -598,7 +747,8 @@ def _resolved_grid_domain_completion_available(stage, phase, sequence_edges):
 
 def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_edges,measurement_sets,
         source_extent,width_axis,original_cross_input,original_cross,original_registration_work,
-        coarse_bindings,maximum_temporary_bytes,prior_peak_temporary_bytes,registration_stage=None):
+        coarse_bindings,maximum_temporary_bytes,maximum_coherent_role_value_visits,
+        prior_peak_temporary_bytes,registration_stage=None):
     """Use one remaining lane budget; no successful Frame prefix is output."""
     if photo_frame_interpretation_scope(phase) is None:
         return None
@@ -615,7 +765,7 @@ def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_e
         original_cross.receipt.compatible_pair_count,original_cross.receipt.evaluated_fit_count,
         initial_retained,prior_peak_temporary_bytes,original.maximum_registered_runs_per_role,
         original.maximum_fitted_observations,original.maximum_compatible_pairs,original.maximum_evaluated_fits,
-        maximum_temporary_bytes)
+        maximum_temporary_bytes,maximum_coherent_role_value_visits)
     registration_parent = None
     if (registration_stage is not None and _resolved_grid_domain_completion_available(
             registration_stage, phase, sequence_edges)):
@@ -651,11 +801,14 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     scopes=();registrations=[]
     tracked=tracking=0;bounds=();retained=solver_retained=0;peak=started_peak=prior_peak_temporary_bytes
     domain_proof_visits=domain_proof_bytes=0
+    coherent_visits=coherent_planning=0
     lattice_domain_input=None
     def result(failure):
         return PhotoFrameCrossRegistrationStage(budget,scopes,tuple(registrations),
             PhotoFrameCrossWork(planning,tracking,tracked,bounds,retained,peak,solver_retained,started_peak,
-                domain_proof_visits,domain_proof_bytes),failure,lattice_domain_input)
+                domain_proof_visits,domain_proof_bytes,
+                coherent_role_value_visit_bound=coherent_visits,
+                coherent_role_planning_value_visit_bound=coherent_planning),failure,lattice_domain_input)
     lattice_domain_input,domains,domain_proof_visits,planned_domain_bytes,memory_failure = _registration_domains(
         phase,source_width_authority,sequence_edges,source_extent=source_extent,width_axis=width_axis,budget=budget,
         use_resolved_grid_scope=use_resolved_grid_scope)
@@ -722,6 +875,55 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
             return result(PhotoFrameCrossFailureKind.MEMBERSHIP_UNAVAILABLE)
         if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
             return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
+    # Original tracking, fits, membership and immutable namespacing finish
+    # first. Admit every extra role proof before any Frame may acquire one.
+    preview=sum(coherent_cross_role_planning_bound(len(item.registered.observations),
+        len(item.registered.top_bindings)+len(item.registered.bottom_bindings)) for item in registrations)
+    if preview>budget.maximum_coherent_role_value_visits:
+        return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
+    coherent_visits=coherent_planning=preview
+    metadata_bytes=_coherent_role_preview_bytes(registrations)
+    preview_peak=prior_peak_temporary_bytes+domain_proof_bytes+sum(bounds)+metadata_bytes
+    peak=max(peak,preview_peak)
+    if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
+        return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
+    started_peak=peak
+    plans=tuple(coherent_cross_role_resource_bounds(item.registered.observations,
+        (*item.registered.top_bindings,*item.registered.bottom_bindings),(top,bottom))
+        for item,(top,bottom) in zip(registrations,views,strict=True))
+    required=preview+sum(coherent_cross_role_planning_bound(len(item.registered.observations),
+        len(item.registered.top_bindings)+len(item.registered.bottom_bindings))+plan[0]
+        for item,plan in zip(registrations,plans,strict=True))
+    if required>budget.maximum_coherent_role_value_visits:
+        return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
+    role_retained=sum(plan[1] for plan in plans)
+    peak=max(peak,preview_peak+role_retained+max(plan[2] for plan in plans))
+    if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
+        return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
+    started_peak=peak
+    projected=[]
+    for item,(top,bottom),plan in zip(registrations,views,plans,strict=True):
+        persistent=(prior_peak_temporary_bytes+budget.following_reserved_temporary_bytes+domain_proof_bytes
+                    +sum(bounds)+role_retained-plan[1]+metadata_bytes)
+        updated=apply_coherent_cross_roles(item.registered,top_measurement=top,bottom_measurement=bottom,
+            maximum_value_visits=budget.maximum_coherent_role_value_visits-coherent_visits,
+            maximum_temporary_bytes=maximum_temporary_bytes,persistent_input_bytes=persistent)
+        child=updated.coherent_role_work
+        if (child is None or child.bound_exceeded
+                or child.requested_retained_byte_bound != plan[1]
+                or child.requested_scratch_byte_bound != plan[2]
+                or child.requested_projection_value_visit_bound != plan[0]):
+            raise ValueError('admitted complete Frame coherent batch changed its resource forecast')
+        peak=max(peak,persistent+child.peak_temporary_byte_bound-budget.following_reserved_temporary_bytes)
+        started_peak=peak
+        coherent_visits+=child.value_visit_bound
+        projected.append(replace(item,registered=updated))
+    if coherent_visits!=required:
+        raise ValueError('complete Frame coherent batch changed its paid source work')
+    registrations=projected
+    bounds=tuple(bound+item.registered.coherent_role_work.requested_retained_byte_bound
+                 for bound,item in zip(bounds,registrations,strict=True))
+    retained=domain_proof_bytes+sum(bounds)
     return result(None)
 
 
@@ -739,7 +941,7 @@ def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse
     budget = stage.budget if solver_budget is None else solver_budget
     registration_fields = ('frame_count', 'initial_top_run_count', 'initial_bottom_run_count',
         'initial_membership_visit_count', 'initial_retained_scope_bytes', 'prior_peak_temporary_bytes',
-        'maximum_registered_runs_per_role', 'maximum_temporary_bytes')
+        'maximum_registered_runs_per_role', 'maximum_temporary_bytes', 'maximum_coherent_role_value_visits')
     checkpoint = None
     if registration_parent is not None:
         if (solver_budget is not None or following_membership is not None
@@ -781,7 +983,8 @@ def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse
         return PhotoFrameCrossCollection(budget, interpretation_scope, scopes, registrations, tuple(assessments),
             PhotoFrameCrossWork(planning, tracking, tracked, bounds, retained, peak, solver_retained, started_peak,
                 work.domain_proof_visit_bound,work.domain_proof_retained_byte_bound,
-                direction_proof_visits),
+                direction_proof_visits,work.coherent_role_value_visit_bound,
+                work.coherent_role_planning_value_visit_bound),
             failure, checkpoint, stage.lattice_domain_input)
 
     if stage.failure_kind is not None:

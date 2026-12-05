@@ -31,6 +31,9 @@ def _late_collection(case, *, registration_stage=None):
         original_cross_input=prepared.cross_input, original_cross=prepared.cross_competition,
         original_registration_work=prepared.cross_registration_work, coarse_bindings=(),
         maximum_temporary_bytes=case.stage.budget.maximum_temporary_bytes,
+        maximum_coherent_role_value_visits=max(0, prepared.measurement_plan.pixel_bounds.max_pixel_queries
+            - prepared.measurement_work.pixel_query_count
+            - prepared.measurement_work.peak_source_value_visit_bound),
         prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared),
         registration_stage=registration_stage,
     )
