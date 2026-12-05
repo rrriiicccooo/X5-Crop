@@ -15,6 +15,7 @@ from x5crop.detection.photo_geometry.line_observations import (
 )
 from x5crop.detection.photo_geometry.robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX
 from x5crop.detection.photo_geometry.measurement_model import (
+    NATIVE_COHERENT_TEXTURE_REVISION,
     NativeBackgroundTexture,
     NativeBackgroundTextureQuery,
     PhotoBoundaryCoverageReceipt,
@@ -229,6 +230,8 @@ def _measurement(
             state,
             None if state == EvidenceState.UNAVAILABLE else left,
             None if state == EvidenceState.UNAVAILABLE else right,
+            coherent_state=EvidenceState.UNAVAILABLE,
+            coherent_basis=NATIVE_COHERENT_TEXTURE_REVISION,
         )
         texture_pixels += texture_query.pixel_query_count
         localization_interval = FiniteInterval(center - 0.5, center + 0.5)
