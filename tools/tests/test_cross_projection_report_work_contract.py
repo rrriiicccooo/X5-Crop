@@ -25,7 +25,8 @@ class CrossProjectionReportWorkContractTest(unittest.TestCase):
         def record(value):
             return {'measurement':{'source_id':'source'},'development':None,
                 'photo_geometry':{'lanes':[{'lane_id':'lane','coarse_native_associations':[],
-                    'native_continuity':{},'base_cross_registration':typed_read_model(value)}]}}
+                    'native_continuity':{},'base_cross_registration':typed_read_model(value),
+                    'coherent_cross_role_work':typed_read_model(value.coherent_role_work)}]}}
         validate_ordinary_peak_associations(record(base),read_proof=_read_common_proof,
             source_extent=WorkspaceExtent(200,200))
         for field in ('native_position_projection_count','native_position_projection_vertex_count'):
