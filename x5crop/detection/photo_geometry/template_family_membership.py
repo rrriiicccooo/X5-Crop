@@ -17,6 +17,11 @@ MAXIMUM_MEMBERSHIP_VISITS = 4096
 _IDENTITY_WORD_BITS = 30
 
 
+class MembershipAnchorPolicy(str, Enum):
+    FIXED_ALL = "fixed_all"
+    ALTERNATIVES = "alternatives"
+
+
 def _cache_temporary_bytes(atom_count: int, entry_count: int) -> int:
     return 256 + entry_count * (192 + 8 * ((atom_count + 29) // 30))
 
@@ -30,14 +35,19 @@ def _maximal_working_bytes(atom_count: int, group_count_bound: int) -> int:
 def _identity_memory_plan(
     atom_count: int, anchor_count: int, transition_count: int, atom_input_count: int,
     raw_count: int, trace_count: int, visit_budget: int, retained_scope_prefix_bytes: int,
+    *, anchor_policy: MembershipAnchorPolicy = MembershipAnchorPolicy.FIXED_ALL,
 ) -> tuple[int, int, int, int, int, int]:
     """Conservative working bytes for inputs, DFS, oracle and optional index.
 
     Input identities/measurements are borrowed. The new dict/set/list slots,
     frozensets and one-limb Python integers are included here. Each 30-bit
     word reserves 40 bytes (a list slot and a Python integer); the original
-    A-bit memo keeps its separate, unchanged bound.
+    A-bit memo keeps its separate, unchanged bound. anchor_count always counts
+    the independent candidates; only FIXED_ALL packs them into a fixed base.
     """
+    if not isinstance(anchor_policy, MembershipAnchorPolicy):
+        raise ValueError("membership anchor policy is invalid")
+    fixed_anchor_count = anchor_count if anchor_policy == MembershipAnchorPolicy.FIXED_ALL else 0
     inputs = (8192 + 128 * transition_count + 256 * atom_count
               + 64 * atom_input_count + 64 * (raw_count + trace_count))
     if not anchor_count:
@@ -57,7 +67,7 @@ def _identity_memory_plan(
     maximal = _maximal_working_bytes(atom_count, visit_budget + 1)
     words = ((raw_count + _IDENTITY_WORD_BITS - 1) // _IDENTITY_WORD_BITS
              + (trace_count + _IDENTITY_WORD_BITS - 1) // _IDENTITY_WORD_BITS)
-    retained = 256 + (atom_count - anchor_count + 1) * (256 + 40 * words)
+    retained = 256 + (atom_count - fixed_anchor_count + 1) * (256 + 40 * words)
     # Raw -> four one-limb positions/bits, plus exact trace -> position/bit.
     # These construction dicts are cleared before any oracle or memo entry.
     build = 512 + 384 * raw_count + 256 * trace_count
@@ -249,6 +259,18 @@ class MembershipScope:
     identity_plan: MembershipIdentityPlan
     maximal_member_groups: tuple[tuple[ObservationId, ...], ...]
     work: MembershipWork
+    anchor_policy: MembershipAnchorPolicy = MembershipAnchorPolicy.FIXED_ALL
+
+    @property
+    def has_only_anchored_maximal_groups(self) -> bool:
+        """Whether a nonempty complete result retains an anchor in every group.
+
+        This is a raw-ledger fact, not a grouping, role or output authority.
+        Unanchored alternative groups remain in the ledger when it is false.
+        """
+        anchors = frozenset(self.anchor_observation_ids)
+        return (self.state == MembershipState.COMPLETE and bool(self.maximal_member_groups)
+                and all(not anchors.isdisjoint(group) for group in self.maximal_member_groups))
 
     @property
     def cache_temporary_bytes(self) -> int:
@@ -277,11 +299,17 @@ class MembershipScope:
                 + sum(96 + 8 * len(group) for group in self.maximal_member_groups))
 
     def __post_init__(self) -> None:
+        if not isinstance(self.anchor_policy, MembershipAnchorPolicy):
+            raise ValueError("membership anchor policy is invalid")
         plan = self.identity_plan
+        fixed_anchor_count = (len(self.anchor_observation_ids)
+                              if self.anchor_policy == MembershipAnchorPolicy.FIXED_ALL else 0)
+        variable_count = self.atom_count - fixed_anchor_count
         expected_memory = _identity_memory_plan(
             self.atom_count, len(self.anchor_observation_ids), plan.input_transition_count,
             plan.atom_transition_input_count, self.raw_transition_count,
-            plan.trace_identity_count, plan.visit_budget, plan.retained_scope_prefix_bytes)
+            plan.trace_identity_count, plan.visit_budget, plan.retained_scope_prefix_bytes,
+            anchor_policy=self.anchor_policy)
         has_anchor = bool(self.anchor_observation_ids)
         enabled = plan.state == MembershipIdentityPrecheckState.ENABLED
         words = ((self.raw_transition_count + _IDENTITY_WORD_BITS - 1) // _IDENTITY_WORD_BITS
@@ -310,8 +338,11 @@ class MembershipScope:
             or (self.state != MembershipState.COMPLETE and self.maximal_member_groups)
             or len(set(self.maximal_member_groups)) != len(self.maximal_member_groups)
             or any(tuple(sorted(set(group), key=str)) != group
-                   or not set(self.anchor_observation_ids).issubset(group)
+                   or not group
+                   or (self.anchor_policy == MembershipAnchorPolicy.FIXED_ALL
+                       and not set(self.anchor_observation_ids).issubset(group))
                    or len(group) > self.atom_count for group in self.maximal_member_groups)
+            or (self.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES and self.work.anchor_check_count)
             or len(self.maximal_member_groups) > self.work.search_node_count
             or len(self.maximal_member_groups) > (self.work.search_branch_count + 1
                                                   if self.work.search_node_count else 0)
@@ -341,16 +372,16 @@ class MembershipScope:
                 or self.work.identity_index_raw_input_count != plan.atom_transition_unique_count
                 or self.work.identity_index_bit_build_count != self.raw_transition_count + plan.trace_identity_count
                 or self.work.identity_index_zero_word_count != (
-                    self.atom_count - len(self.anchor_observation_ids) + 1) * words
+                    variable_count + 1) * words
                 or self.work.identity_index_word_update_count != 2 * plan.atom_transition_unique_count
                 or self.work.identity_precheck_copy_word_count != self.work.identity_precheck_count * words
                 or self.work.identity_precheck_popcount_word_count != self.work.identity_precheck_count * words
                 or self.work.identity_precheck_or_word_count != self.work.identity_precheck_atom_visit_count * words
                 or self.work.identity_precheck_atom_visit_count > (
-                    self.atom_count - len(self.anchor_observation_ids)) * self.work.identity_precheck_count
+                    variable_count) * self.work.identity_precheck_count
                 or self.work.identity_precheck_mask_limb_span_count < self.work.identity_precheck_atom_visit_count
                 or self.work.identity_precheck_mask_limb_span_count > (
-                    (self.atom_count - len(self.anchor_observation_ids) + 29) // 30
+                    (variable_count + 29) // 30
                     * self.work.identity_precheck_atom_visit_count)
                 or self.work.identity_precheck_count != (
                     self.work.identity_reject_count + self.work.initial_filter_count
@@ -359,7 +390,7 @@ class MembershipScope:
             ))
             or self.work.initial_filter_count + self.work.initial_filter_reuse_count
             + self.work.initial_identity_reject_count
-            > self.atom_count - len(self.anchor_observation_ids)
+            > variable_count
             or self.work.branch_filter_count + self.work.branch_filter_reuse_count
             + self.work.branch_identity_reject_count
             > self.atom_count * self.work.search_branch_count
@@ -503,8 +534,14 @@ def enumerate_membership_scope(
     *, parent_family_id: str, role: BoundaryRole, atoms: tuple[MembershipAtom, ...],
     transitions: tuple[MembershipTransition, ...], query_trace_positions_px: tuple[int, ...],
     scale_px_per_mm: float, remaining_visits: int, retained_scope_prefix_bytes: int = 0,
+    anchor_policy: MembershipAnchorPolicy = MembershipAnchorPolicy.FIXED_ALL,
 ) -> MembershipScope:
-    """Enumerate every maximal feasible superset of all independent anchors.
+    """Enumerate complete maximal sets under the explicit anchor policy.
+
+    FIXED_ALL preserves the original mandatory-anchor problem. ALTERNATIVES
+    treats every indivisible atom as a variable, while retaining the complete
+    independent-anchor candidate ledger. Unanchored maximal alternatives are
+    retained too; the enumeration does not grant them grouping authority.
 
     Trace conflicts and empty full physical domains are monotone. Include /
     exclude branches preserve all feasible maximal interpretations. A whole
@@ -517,13 +554,14 @@ def enumerate_membership_scope(
     masks within this scope for the bounded filter and maximality purposes.
     On an eligible memo miss, an optional exact raw/trace bitset precheck
     can reject an identity conflict without an actual visit or memo entry.
-    Passing it always continues to the original full oracle. Anchors and
+    Passing it always continues to the original full oracle. Fixed anchors and
     true whole unions always take that original actual path.
     It never substitutes pairwise compatibility for a larger union. No fit,
     loss, role permission, support ranking, or placement result prunes a set.
     Exhaustion exposes work only, never a purportedly complete prefix.
     """
-    if (not 0 <= remaining_visits <= MAXIMUM_MEMBERSHIP_VISITS
+    if (not isinstance(anchor_policy, MembershipAnchorPolicy)
+            or not 0 <= remaining_visits <= MAXIMUM_MEMBERSHIP_VISITS
             or type(retained_scope_prefix_bytes) is not int or retained_scope_prefix_bytes < 0):
         raise ValueError("membership visit budget is invalid")
     work: Counter[str] = Counter()
@@ -554,10 +592,12 @@ def enumerate_membership_scope(
         raise ValueError("membership atom lost original transition identity")
     anchors = tuple(sorted((item.observation_id for item in atoms
                             if item.independent_support_region_count >= 2), key=str))
-    variables = tuple(sorted(set(members) - set(anchors), key=str))
+    fixed_anchors = anchors if anchor_policy == MembershipAnchorPolicy.FIXED_ALL else ()
+    variables = tuple(sorted(set(members) - set(fixed_anchors), key=str))
     raw_count = len(scope_raw)
     memory = _identity_memory_plan(len(atoms), len(anchors), len(transitions), atom_input_count,
-                                   raw_count, len(scope_traces), remaining_visits, retained_scope_prefix_bytes)
+                                   raw_count, len(scope_traces), remaining_visits, retained_scope_prefix_bytes,
+                                   anchor_policy=anchor_policy)
     identity_state = (MembershipIdentityPrecheckState.NO_INDEPENDENT_ANCHOR if not anchors else
                       MembershipIdentityPrecheckState.ENABLED
                       if memory[-1] <= MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES else
@@ -569,7 +609,8 @@ def enumerate_membership_scope(
         work['identity_logical_limb_access_bound'] = (
             work['identity_word_access_count'] + work['identity_precheck_mask_control_logical_limb_bound'])
         return MembershipScope(parent_family_id, role, state, anchors, len(atoms), raw_count,
-                               len(query_trace_positions_px), identity_plan, groups, MembershipWork(**work))
+                               len(query_trace_positions_px), identity_plan, groups, MembershipWork(**work),
+                               anchor_policy)
 
     if not anchors:
         return receipt(MembershipState.NO_INDEPENDENT_ANCHOR)
@@ -617,9 +658,9 @@ def enumerate_membership_scope(
             anchor_trace_bits = [0] * trace_words
             work['identity_index_zero_word_count'] += raw_words + trace_words
             work['identity_word_access_count'] += raw_words + trace_words
-            for atom_index, key in enumerate((*anchors, *variables)):
+            for atom_index, key in enumerate((*fixed_anchors, *variables)):
                 work['identity_index_atom_visit_count'] += 1
-                if atom_index < len(anchors):
+                if atom_index < len(fixed_anchors):
                     raw_bits, trace_bits = anchor_raw_bits, anchor_trace_bits
                 else:
                     raw_bits, trace_bits = [0] * raw_words, [0] * trace_words
@@ -703,7 +744,7 @@ def enumerate_membership_scope(
         work['visited_count'] += 1
         work[purpose] += 1
         cache_key = mask
-        selected = list(anchors)
+        selected = list(fixed_anchors)
         while mask:
             bit = mask & -mask
             selected.append(variables[bit.bit_length() - 1])
@@ -749,11 +790,15 @@ def enumerate_membership_scope(
         if known_union:
             work['union_lookahead_reuse_count'] += 1
         if known_union or feasible(union, 'union_lookahead_count'):
+            # With alternative anchors the logical empty root is feasible,
+            # but it is never a physical interpretation or an oracle visit.
+            if not fixed_anchors and not union:
+                return
             for index in excluded:
                 work['maximality_variable_visit_count'] += 1
                 if feasible(union | (1 << index), 'maximality_extension_check_count'):
                     return
-            maximal.append(tuple(sorted((*anchors, *(variables[index] for index in range(len(variables))
+            maximal.append(tuple(sorted((*fixed_anchors, *(variables[index] for index in range(len(variables))
                                                        if union & (1 << index))), key=str)))
             return
         # Every pending atom is individually feasible with required. Thus a
@@ -771,7 +816,7 @@ def enumerate_membership_scope(
 
     result: MembershipScope | None = None
     try:
-        if feasible(0, 'anchor_check_count'):
+        if anchor_policy == MembershipAnchorPolicy.ALTERNATIVES or feasible(0, 'anchor_check_count'):
             pending = tuple(index for index in range(len(variables))
                             if feasible(1 << index, 'initial_filter_count'))
             search(0, pending, (), 1)
