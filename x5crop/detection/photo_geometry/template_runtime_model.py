@@ -1557,7 +1557,9 @@ class TemplateLaneReconstruction:
                 and self.work.peak_temporary_bytes < template_pre_frame_peak_temporary_bytes(self.prepared)):
             raise ValueError('Frame work dropped its preceding historical memory peak')
         if frame_batch is not None:
-            validate_photo_frame_collection_parent(self.prepared,frame_batch)
+            validate_photo_frame_collection_parent(self.prepared,frame_batch,
+                additional_retained_temporary_bytes=(0 if qualification is None else
+                    qualification.work.retained_byte_bound))
             if self.work.peak_temporary_bytes < frame_batch.work.started_peak_temporary_byte_bound:
                 raise ValueError('Frame Cross work dropped its started memory peak')
             if frame_attempt is not None:
