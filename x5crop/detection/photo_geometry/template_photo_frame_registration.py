@@ -47,6 +47,8 @@ def namespace_frame_registration(registered,scope,raw_transition_ids):
                      for identity in identities}
     string_map={family.family_id:f'photo-frame-family:{scope.scope_id}:{family.family_id}'
                 for family in registered.family_resolutions}
+    string_map.update({item.competition_id:f'photo-frame-anchor-competition:{scope.scope_id}:{item.competition_id}'
+                       for item in registered.anchor_competitions})
     string_map.update({binding.run_id:f'photo-frame-run:{scope.scope_id}:{binding.run_id}'
                        for binding in (*registered.top_bindings,*registered.bottom_bindings)})
     memo={}

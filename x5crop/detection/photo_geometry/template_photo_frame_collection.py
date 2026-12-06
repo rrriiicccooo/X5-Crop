@@ -34,7 +34,7 @@ from .template_photo_frame_registration import (
 from .template_photo_frame_support import native_photo_frame_domains
 from .template_registration import (
     apply_coherent_cross_roles, cross_registration_runs, project_cross_solver_bindings,
-    cross_membership_storage_bound,
+    cross_membership_storage_bound, cross_anchor_competition_storage_bound,
 )
 
 
@@ -219,7 +219,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     for index, item in enumerate(registrations):
         receipt = item.registered.membership_receipt
         runs=item.registered.registered_top_run_count+item.registered.registered_bottom_run_count
-        original_bound=65536+3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
+        original_bound=(65536+3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
+                        +cross_anchor_competition_storage_bound(runs,len(item.original_transition_ids)))
         if (item.scope != scopes[index] or receipt is None or receipt.initial_visit_budget != remaining
                 or receipt.initial_retained_scope_prefix_bytes != retained
                 or original_bounds[index] != original_bound):
@@ -526,7 +527,7 @@ def _registration_storage_bound(prepared):
     # This bound is frozen before numerical fitting, including failed fits.
     runs=len(cross_registration_runs(prepared.profile))
     raw=len(prepared.top.transitions)+len(prepared.bottom.transitions)
-    return 65536+3*runs*(8192+512*raw+128*runs)
+    return 65536+3*runs*(8192+512*raw+128*runs)+cross_anchor_competition_storage_bound(runs,raw)
 
 
 def _coherent_role_preview_bytes(registrations):

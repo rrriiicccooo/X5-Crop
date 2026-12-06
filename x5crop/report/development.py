@@ -210,6 +210,7 @@ def development_report_facts(
                     "cross_boundary_family_resolutions": typed_read_model(
                         lane.prepared.cross_boundary_family_resolutions
                     ),
+                    "cross_anchor_competitions": typed_read_model(lane.prepared.cross_anchor_competitions),
                     "registered_top_bottom_bindings": typed_read_model(
                         (
                             *lane.prepared.top_cross_bindings,

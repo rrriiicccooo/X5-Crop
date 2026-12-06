@@ -56,7 +56,7 @@ from .output_model import (
 from .search_model import SequenceAnchorDiscoveryDomain
 from .source_geometry import SourceScanGeometry
 from .template_cross_model import (
-    CrossBoundaryFamilyResolution,
+    CrossBoundaryFamilyResolution, CrossAnchorCompetition,
     CrossEvidence,
     CrossFitCompetition,
     CrossRoleBinding,
@@ -104,7 +104,7 @@ from .template_registration import (
     cross_registration_components_retained_byte_bound,
     membership_projection_coverage,
     project_cross_solver_bindings,
-    validate_cross_family_provenance,
+    validate_cross_family_provenance, validate_cross_anchor_competitions,
     validate_cross_line_provenance,
     validate_membership_registration,
 )
@@ -299,6 +299,7 @@ class RegisteredTemplateLane:
     native_continuity: NativeTraceContinuityEvidence | None = field(default=None, kw_only=True)
     sequence_connections: SequenceConnectionEvidence | None = field(default=None, kw_only=True)
     sequence_polarity_views: SequencePolarityProof | None = field(default=None, kw_only=True)
+    cross_anchor_competitions: tuple[CrossAnchorCompetition, ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         if ((self.sequence_polarity_views is None) != (self.measurement_work.sequence_polarity_work is None)
@@ -665,12 +666,14 @@ class RegisteredTemplateLane:
         )
         if len(set(family_ids)) != len(family_ids):
             raise ValueError("cross boundary families must be registered once")
+        validate_cross_anchor_competitions(self.cross_anchor_competitions, self.raw_cross_observations)
         validate_cross_family_provenance(
             self.cross_boundary_family_resolutions,
             {item.observation_id: (item.role, item.transition_ids)
              for item in self.raw_cross_observations},
             {item.observation_id: item.conditional_family_ids
              for item in (*self.top_cross_bindings, *self.bottom_cross_bindings)},
+            anchor_competitions=self.cross_anchor_competitions,
         )
         enclosing = self.coarse_support.enclosing_support
         coarse_ids = (
@@ -906,6 +909,7 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             frozenset(binding.observation_id for binding in (*self.top_cross_bindings, *self.bottom_cross_bindings)
                       if binding.evidence == CrossEvidence.TEMPLATE_LOCAL_REFINEMENT),
             self.cross_registration_work.fit_attempt_count,
+            anchor_competitions=self.cross_anchor_competitions,
         )
         local_count = sum(
             item.independent_support_region_count < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
@@ -1292,7 +1296,8 @@ def template_pre_frame_live_temporary_bytes(lane):
         top_bindings=lane.top_cross_bindings, bottom_bindings=lane.bottom_cross_bindings,
         observations=lane.raw_cross_observations,
         family_resolutions=lane.cross_boundary_family_resolutions,
-        local_refinement_scopes=work.local_refinement_scopes)
+        local_refinement_scopes=work.local_refinement_scopes,
+        anchor_competitions=lane.cross_anchor_competitions)
     traces = max((len(binding.effective_trace_coordinates_px)
         for binding in (*lane.top_cross_bindings, *lane.bottom_cross_bindings)), default=0)
     cross = lane.cross_competition

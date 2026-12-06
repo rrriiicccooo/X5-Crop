@@ -352,6 +352,42 @@ class CrossBoundaryFamilyUse(str, Enum):
 
 
 @dataclass(frozen=True)
+class CrossAnchorCompetition:
+    """A measured component whose independent anchors are alternatives.
+
+    This record owns an indivisible atom universe, not a failed refit or a
+    claim that every atom belongs to one physical boundary. Its complete
+    alternative memberships must be accounted for before output authority.
+    """
+
+    competition_id: str
+    role: BoundaryRole
+    member_observation_ids: tuple[ObservationId, ...]
+    member_transition_ids: tuple[ObservationId, ...]
+    member_transition_groups: tuple[tuple[ObservationId, ...], ...]
+    anchor_observation_ids: tuple[ObservationId, ...]
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.competition_id, str) or not self.competition_id
+                or self.role not in (BoundaryRole.TOP, BoundaryRole.BOTTOM)
+                or len(self.member_observation_ids) < 2
+                or tuple(sorted(set(self.member_observation_ids), key=str)) != self.member_observation_ids
+                or len(self.member_transition_groups) != len(self.member_observation_ids)
+                or any(not group or tuple(sorted(set(group), key=str)) != group
+                       for group in self.member_transition_groups)
+                or not self.member_transition_ids
+                or tuple(sorted({identity for group in self.member_transition_groups for identity in group}, key=str))
+                   != self.member_transition_ids
+                or len(self.anchor_observation_ids) < 2
+                or tuple(sorted(set(self.anchor_observation_ids), key=str)) != self.anchor_observation_ids
+                or not set(self.anchor_observation_ids).issubset(self.member_observation_ids)
+                or any(not isinstance(identity, ObservationId) for identity in (
+                    *self.member_observation_ids, *self.member_transition_ids, *self.anchor_observation_ids,
+                    *(identity for group in self.member_transition_groups for identity in group)))):
+            raise ValueError('Cross anchor competition lost its complete measured atom universe')
+
+
+@dataclass(frozen=True)
 class CrossBoundaryFamilyResolution:
     """Canonical registration result for one same-role line component.
 
@@ -371,6 +407,13 @@ class CrossBoundaryFamilyResolution:
     refit_receipt: BoundaryFamilyFitReceipt
     use: CrossBoundaryFamilyUse = CrossBoundaryFamilyUse.CANONICAL_REGISTRATION
     membership_parent_family_ids: tuple[str, ...] = ()
+    membership_parent_competition_ids: tuple[str, ...] = ()
+
+    @property
+    def membership_parent_ids(self) -> tuple[str, ...]:
+        if not self.membership_parent_competition_ids:
+            return self.membership_parent_family_ids
+        return tuple(sorted((*self.membership_parent_family_ids, *self.membership_parent_competition_ids)))
 
     def __post_init__(self) -> None:
         supported = self.state == EvidenceState.SUPPORTED
@@ -379,8 +422,10 @@ class CrossBoundaryFamilyResolution:
         if (
             not self.family_id
             or tuple(sorted(set(self.membership_parent_family_ids))) != self.membership_parent_family_ids
-            or any(not identity or identity == self.family_id for identity in self.membership_parent_family_ids)
-            or (self.membership_parent_family_ids and not conditional)
+            or tuple(sorted(set(self.membership_parent_competition_ids))) != self.membership_parent_competition_ids
+            or any(not identity or identity == self.family_id for identity in self.membership_parent_ids)
+            or len(set(self.membership_parent_ids)) != len(self.membership_parent_ids)
+            or (self.membership_parent_ids and not conditional)
             or not isinstance(self.use, CrossBoundaryFamilyUse)
             or self.role not in {BoundaryRole.TOP, BoundaryRole.BOTTOM}
             or not (supported or unavailable)

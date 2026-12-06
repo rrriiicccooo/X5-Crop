@@ -31,7 +31,7 @@ from .line_observations import (
 from .robust_line_fit import physical_line_region
 from .physical_identity import physical_fact_id, physical_observation_id
 from .template_family_membership import (
-    MAXIMUM_MEMBERSHIP_VISITS, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
+    MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
     MembershipReceipt, MembershipState, MembershipTransition, enumerate_membership_scope,
     new_membership_groups,
     _identity_memory_plan, _cache_temporary_bytes,
@@ -39,6 +39,7 @@ from .template_family_membership import (
 from .source_geometry import SourceScanGeometry
 from .coherent_cross_roles import CoherentCrossRoleWork, project_coherent_cross_roles
 from .template_cross_model import (
+    CrossAnchorCompetition,
     CrossBoundaryFamilyFailureKind,
     CrossBoundaryFamilyResolution,
     CrossBoundaryFamilyUse,
@@ -92,7 +93,10 @@ def membership_projection_coverage(
     unsearched scope cannot disappear when output selection consumes it.
     """
     if receipt is None or receipt.state != MembershipState.COMPLETE or any(
-        scope.state != MembershipState.COMPLETE for scope in receipt.scopes
+        scope.state != MembershipState.COMPLETE
+        or scope.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES
+            and not scope.has_only_anchored_maximal_groups
+        for scope in receipt.scopes
     ):
         return None
     by_id = {item.observation_id: item for item in observations}
@@ -222,10 +226,26 @@ def validate_cross_line_provenance(
             raise ValueError("Cross binding changed its measured line region or raw support")
 
 
+def validate_cross_anchor_competitions(competitions, observations):
+    """Keep every candidate anchor tied to its original measured support."""
+    if (not isinstance(competitions, tuple)
+            or any(not isinstance(item, CrossAnchorCompetition) for item in competitions)):
+        raise TypeError('Cross anchor competitions require their typed original ledger')
+    by_id = {item.observation_id: item for item in observations}
+    for competition in competitions:
+        if any(identity not in by_id for identity in competition.member_observation_ids):
+            raise ValueError('Cross anchor competition lost an original observation')
+        expected = tuple(identity for identity in competition.member_observation_ids
+                         if by_id[identity].independent_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS)
+        if expected != competition.anchor_observation_ids:
+            raise ValueError('Cross anchor competition changed its independent anchor candidates')
+
+
 def validate_cross_family_provenance(
     families: tuple[CrossBoundaryFamilyResolution, ...],
     observations: dict[ObservationId, tuple[BoundaryRole, tuple[ObservationId, ...]]],
     binding_families: dict[ObservationId, tuple[str, ...]],
+    *, anchor_competitions: tuple[CrossAnchorCompetition, ...] = (),
 ) -> None:
     """Bind complete family unions and conditional permission to measured atoms."""
 
@@ -242,17 +262,30 @@ def validate_cross_family_provenance(
     known = dict(observations)
     expected: dict[ObservationId, set[str]] = {}
     by_id = {family.family_id: family for family in families}
+    competitions = {item.competition_id: item for item in anchor_competitions}
+    if len(competitions) != len(anchor_competitions) or set(competitions).intersection(by_id):
+        raise ValueError('Cross anchor competitions changed their independent parent identities')
+    for competition in anchor_competitions:
+        for identity, transitions in zip(competition.member_observation_ids,
+                                          competition.member_transition_groups, strict=True):
+            if identity in conditional_outputs or observations.get(identity) != (competition.role, transitions):
+                raise ValueError('Cross anchor competition lost its canonical measured atoms')
     for family in families:
         conditional = family.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
         for parent_id in family.membership_parent_family_ids:
             parent = by_id.get(parent_id)
             if (
-                parent is None or parent.membership_parent_family_ids
+                parent is None or parent.membership_parent_ids
                 or parent.use != CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
                 or parent.state != EvidenceState.UNAVAILABLE or parent.role != family.role
                 or not set(family.member_observation_ids).issubset(parent.member_observation_ids)
             ):
                 raise ValueError("membership proposal lost its unresolved whole-atom parent")
+        for parent_id in family.membership_parent_competition_ids:
+            parent = competitions.get(parent_id)
+            if (parent is None or parent.role != family.role
+                    or not set(family.member_observation_ids).issubset(parent.member_observation_ids)):
+                raise ValueError('membership proposal lost its complete alternative-anchor parent')
         if not conditional and family.state == EvidenceState.SUPPORTED and any(
             identity in observations and identity not in family.final_observation_ids
             for identity in family.member_observation_ids
@@ -301,20 +334,31 @@ def complete_family_evaluations(
     )
 
 
+def cross_membership_parents(families, anchor_competitions=()):
+    """One original measured universe for search, memory and strict replay."""
+    return tuple((family.family_id, family, MembershipAnchorPolicy.FIXED_ALL)
+                 for family in families if not family.membership_parent_ids
+                 and family.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+                 and family.state == EvidenceState.UNAVAILABLE) + tuple(
+        (item.competition_id, item, MembershipAnchorPolicy.ALTERNATIVES)
+        for item in anchor_competitions)
+
+
 def validate_membership_registration(
     receipt: MembershipReceipt | None, families: tuple[CrossBoundaryFamilyResolution, ...],
     atoms: dict[ObservationId, MembershipAtom], roles: dict[ObservationId, BoundaryRole],
     run_counts: dict[BoundaryRole, int],
     refinement_observation_ids: frozenset[ObservationId],
     fit_attempt_count: int,
+    *, anchor_competitions: tuple[CrossAnchorCompetition, ...] = (),
 ) -> None:
     """Bind the frozen search universe, all interpretations and preflight counts."""
-    added = tuple(family for family in families if family.membership_parent_family_ids)
+    added = tuple(family for family in families if family.membership_parent_ids)
     if receipt is None:
         if added:
             raise ValueError("membership families require their complete search receipt")
         return
-    original = tuple(family for family in families if not family.membership_parent_family_ids)
+    original = tuple(family for family in families if not family.membership_parent_ids)
     frozen = set(receipt.original_observation_ids)
     outputs = {identity for family in added for identity in family.final_observation_ids}
     if frozen != set(atoms) - outputs - refinement_observation_ids:
@@ -325,16 +369,17 @@ def validate_membership_registration(
     refinement_fit_count = fit_attempt_count - original_fit_count - membership_fit_count
     if not len(refinement_observation_ids) <= refinement_fit_count <= sum(run_counts.values()):
         raise ValueError("membership phase provenance disagrees with actual refinement work")
-    parents = {family.family_id: family for family in original
-               if family.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL and family.state == EvidenceState.UNAVAILABLE}
+    parents = {identity: (parent, policy)
+               for identity, parent, policy in cross_membership_parents(original, anchor_competitions)}
     if set(parents) != {scope.parent_family_id for scope in receipt.scopes}:
         raise ValueError("membership search omitted an unresolved family")
     for scope in receipt.scopes:
-        parent = parents[scope.parent_family_id]
+        parent, policy = parents[scope.parent_family_id]
         anchors = tuple(key for key in parent.member_observation_ids
                         if atoms[key].independent_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS)
         if (
             scope.role != parent.role or scope.atom_count != len(parent.member_observation_ids)
+            or scope.anchor_policy != policy
             or not set(parent.member_observation_ids).issubset(frozen)
             or scope.anchor_observation_ids != anchors
             or scope.raw_transition_count != len(parent.member_transition_ids)
@@ -359,7 +404,7 @@ def validate_membership_registration(
     if tuple(expected_budgets) != receipt.fit_budgets:
         raise ValueError("membership fit preflight changed original or proposed work")
     expected = groups if receipt.state == MembershipState.COMPLETE else {}
-    actual = {(family.role, family.member_observation_ids, family.member_transition_ids): family.membership_parent_family_ids
+    actual = {(family.role, family.member_observation_ids, family.member_transition_ids): family.membership_parent_ids
               for family in added}
     if len(actual) != len(added) or actual != expected:
         raise ValueError("membership result lost a complete interpretation or emitted a withheld batch")
@@ -510,6 +555,7 @@ class RegisteredCrossEvidence:
     native_position_projection_count: int = 0
     native_position_projection_vertex_count: int = 0
     coherent_role_work: CoherentCrossRoleWork | None = None
+    anchor_competitions: tuple[CrossAnchorCompetition, ...] = ()
 
     @property
     def work_receipt(self) -> CrossRegistrationWorkReceipt:
@@ -561,11 +607,13 @@ class RegisteredCrossEvidence:
         family_ids = tuple(item.family_id for item in self.family_resolutions)
         if len(set(family_ids)) != len(family_ids):
             raise ValueError("cross boundary families must be registered once")
+        validate_cross_anchor_competitions(self.anchor_competitions, self.observations)
         validate_cross_family_provenance(
             self.family_resolutions,
             {item.observation_id: (item.role, item.transition_ids) for item in self.observations},
             {item.observation_id: item.conditional_family_ids
              for item in (*self.top_bindings, *self.bottom_bindings)},
+            anchor_competitions=self.anchor_competitions,
         )
         if self.fit_attempt_count < len(self.observations):
             raise ValueError("cross fit-attempt receipt is incomplete")
@@ -633,6 +681,7 @@ class RegisteredCrossEvidence:
             frozenset(binding.observation_id for binding in (*self.top_bindings, *self.bottom_bindings)
                       if binding.evidence == CrossEvidence.TEMPLATE_LOCAL_REFINEMENT),
             self.fit_attempt_count,
+            anchor_competitions=self.anchor_competitions,
         )
 
 
@@ -700,7 +749,7 @@ def _cross_family_retained_bytes(family: CrossBoundaryFamilyResolution) -> int:
     receipt = family.refit_receipt
     size = (4096 + 4 * len(family.family_id)
             + 64 * (len(family.member_observation_ids) + len(family.member_transition_ids)
-                    + len(family.final_observation_ids) + len(family.membership_parent_family_ids)
+                    + len(family.final_observation_ids) + len(family.membership_parent_ids)
                     + len(receipt.robust_retained_transition_ids))
             + 128 * len(family.member_transition_groups)
             + 64 * sum(len(group) for group in family.member_transition_groups))
@@ -716,6 +765,24 @@ def _cross_family_retained_bytes(family: CrossBoundaryFamilyResolution) -> int:
     return size
 
 
+def cross_anchor_competition_storage_bound(run_count, raw_count):
+    """Reserve new component snapshots before any registration fit.
+
+    Components partition at most R atoms on each permission pass. Reserve
+    R whole-component headers and R copies of the complete raw ID universe;
+    this is additional space in the original source pool, never a new cap.
+    """
+    return run_count * (8192 + 256 * raw_count + 256 * run_count)
+
+
+def _cross_anchor_competition_retained_bytes(competition):
+    return (4096 + 4 * len(competition.competition_id)
+            + 64 * (len(competition.member_observation_ids) + len(competition.member_transition_ids)
+                    + len(competition.anchor_observation_ids))
+            + 128 * len(competition.member_transition_groups)
+            + 64 * sum(len(group) for group in competition.member_transition_groups))
+
+
 def cross_registration_components_retained_byte_bound(
     *,
     top_bindings: Iterable[CrossRoleBinding] = (),
@@ -723,6 +790,7 @@ def cross_registration_components_retained_byte_bound(
     observations: Iterable[PhotoBoundaryObservation] = (),
     family_resolutions: Iterable[CrossBoundaryFamilyResolution] = (),
     local_refinement_scopes: Iterable[LocalCrossRefinementScope] = (),
+    anchor_competitions: Iterable[CrossAnchorCompetition] = (),
 ) -> int:
     """Bound one retained Cross body without rebuilding or validating its DTO.
 
@@ -745,6 +813,7 @@ def cross_registration_components_retained_byte_bound(
         size += sum(_cross_binding_retained_bytes(binding) for binding in bindings)
     size += sum(_cross_observation_retained_bytes(item) for item in observations)
     size += sum(_cross_family_retained_bytes(item) for item in family_resolutions)
+    size += sum(_cross_anchor_competition_retained_bytes(item) for item in anchor_competitions)
     for scope in local_refinement_scopes:
         size += (4096 + 4 * len(scope.query_id) + 256 * len(scope.trace_selections)
                  + 64 * len(scope.covered_observation_ids)
@@ -777,11 +846,13 @@ def cross_registration_retained_byte_bound(
             bottom_bindings=(item for item in registered.bottom_bindings if item.observation_id in original),
             observations=(item for item in registered.observations if item.observation_id in original),
             family_resolutions=(item for item in registered.family_resolutions
-                                if not item.membership_parent_family_ids))
+                                if not item.membership_parent_ids),
+            anchor_competitions=registered.anchor_competitions)
     return cross_registration_components_retained_byte_bound(
         top_bindings=registered.top_bindings, bottom_bindings=registered.bottom_bindings,
         observations=registered.observations, family_resolutions=registered.family_resolutions,
-        local_refinement_scopes=registered.local_refinement_scopes)
+        local_refinement_scopes=registered.local_refinement_scopes,
+        anchor_competitions=registered.anchor_competitions)
 
 
 def _interval_distance(
@@ -997,7 +1068,7 @@ def _partition_cross_families(
     measurement: PhotoBoundaryMeasurementSet,
     height_scale_px_per_mm: PositiveInterval,
     use: CrossBoundaryFamilyUse = CrossBoundaryFamilyUse.CANONICAL_REGISTRATION,
-) -> tuple[tuple[tuple[int, ...], ...], int]:
+) -> tuple[tuple[tuple[int, ...], ...], int, tuple[tuple[int, ...], ...]]:
     """Separate incompatible physical tracks before complete-union refitting.
 
     A successful old union fit is a witness for the first feasibility check,
@@ -1043,6 +1114,7 @@ def _partition_cross_families(
         return cache[key]
 
     result: list[tuple[int, ...]] = []
+    alternative_components = []
     for component in components:
         if len(component) == 1 or compatible(component):
             result.append(component)
@@ -1060,6 +1132,7 @@ def _partition_cross_families(
                     links[left].add(right)
                     links[right].add(left)
         groups: list[tuple[int, ...]] = []
+        alternatives_needed = False
         remaining = set(anchors)
         while remaining:
             pending = [min(remaining)]
@@ -1073,7 +1146,15 @@ def _partition_cross_families(
             group = tuple(sorted(members))
             # Pairwise compatibility is not transitive. A connected anchor
             # group must also have a common line; otherwise keep each anchor.
-            groups.extend((group,) if compatible(group) else ((index,) for index in group))
+            joint = compatible(group)
+            if conditional and not joint:
+                alternatives_needed = True
+            groups.extend((group,) if joint else ((index,) for index in group))
+        if alternatives_needed:
+            # Keep this as an independent alternative-atom problem. The
+            # original partition and complete-union fits keep their existing
+            # permissions; no failed refit is invented for this new parent.
+            alternative_components.append(component)
         assigned = [list(group) for group in groups]
         residual = []
         for fragment in component:
@@ -1095,7 +1176,7 @@ def _partition_cross_families(
         raise AssertionError("cross family compatibility exceeded its quadratic bound")
     if not conditional and sorted(index for group in result for index in group) != list(range(len(values))):
         raise AssertionError("cross family partition lost or duplicated an observation")
-    return tuple(result), len(cache)
+    return tuple(result), len(cache), tuple(alternative_components)
 
 
 def _merge_registered_cross_families(
@@ -1110,6 +1191,7 @@ def _merge_registered_cross_families(
     int,
     tuple[CrossBoundaryFamilyResolution, ...],
     int,
+    tuple[CrossAnchorCompetition, ...],
 ]:
     """Merge only a complete transition union that refits as one line.
 
@@ -1120,7 +1202,7 @@ def _merge_registered_cross_families(
     """
 
     if len(values) < 2:
-        return values, 0, (), 0
+        return values, 0, (), 0, ()
     fit_cache: dict[tuple[ObservationId, ...], BoundaryFamilyFit] = {}
     attempts = 0
 
@@ -1150,6 +1232,7 @@ def _merge_registered_cross_families(
 
     merged: list[PhotoBoundaryObservation] = []
     resolutions: list[CrossBoundaryFamilyResolution] = []
+    anchor_competitions = []
     compatibility_count = 0
     for use in (
         CrossBoundaryFamilyUse.CANONICAL_REGISTRATION,
@@ -1164,11 +1247,24 @@ def _merge_registered_cross_families(
             inputs, measurement=measurement,
             height_scale_px_per_mm=height_scale_px_per_mm,
         )
-        groups, count = _partition_cross_families(
+        groups, count, alternative_components = _partition_cross_families(
             inputs, components, measurement=measurement,
             height_scale_px_per_mm=height_scale_px_per_mm, use=use,
         )
         compatibility_count += count
+        for component in alternative_components:
+            members = tuple(sorted((inputs[index] for index in component),
+                                   key=lambda item: str(item.observation_id)))
+            member_ids = tuple(item.observation_id for item in members)
+            member_groups = tuple(item.transition_ids for item in members)
+            anchor_competitions.append(CrossAnchorCompetition(
+                competition_id=physical_fact_id('cross-anchor-competition', role.value,
+                    *(str(identity) for identity in member_ids)),
+                role=role, member_observation_ids=member_ids,
+                member_transition_ids=tuple(sorted({identity for group in member_groups for identity in group}, key=str)),
+                member_transition_groups=member_groups,
+                anchor_observation_ids=tuple(item.observation_id for item in members
+                    if item.independent_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS)))
         for group in groups:
             if len(group) == 1:
                 if not conditional:
@@ -1255,7 +1351,7 @@ def _merge_registered_cross_families(
             failure_kind=None,
         ))
     merged.extend(additional_observations.values())
-    return tuple(merged), attempts, tuple(final_resolutions), compatibility_count
+    return tuple(merged), attempts, tuple(final_resolutions), compatibility_count, tuple(anchor_competitions)
 
 
 def cross_membership_storage_bound(registered, top_measurement, bottom_measurement):
@@ -1271,19 +1367,16 @@ def cross_membership_storage_bound(registered, top_measurement, bottom_measureme
                     if original is None or item.observation_id in original}
     measurements = {BoundaryRole.TOP: top_measurement, BoundaryRole.BOTTOM: bottom_measurement}
     scratch = atom_total = scope_count = largest = 0
-    for family in registered.family_resolutions:
-        if (family.membership_parent_family_ids
-                or family.use != CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
-                or family.state != EvidenceState.UNAVAILABLE):
-            continue
-        atoms = tuple(observations[key] for key in family.member_observation_ids)
+    for _identity, parent, policy in cross_membership_parents(
+            registered.family_resolutions, registered.anchor_competitions):
+        atoms = tuple(observations[key] for key in parent.member_observation_ids)
         raw = {identity for item in atoms for identity in item.transition_ids}
-        measurement = measurements[family.role]
+        measurement = measurements[parent.role]
         traces = {point.trace_coordinate_px for point in measurement.transitions if point.transition_id in raw}
         count = len(atoms)
         plan = _identity_memory_plan(count, sum(item.independent_support_region_count >= 2 for item in atoms),
             len(measurement.transitions), sum(len(item.transition_ids) for item in atoms),
-            len(raw), len(traces), MAXIMUM_MEMBERSHIP_VISITS, 0)
+            len(raw), len(traces), MAXIMUM_MEMBERSHIP_VISITS, 0, anchor_policy=policy)
         # Sum rather than choose mutually exclusive index phases. This is a
         # preflight upper bound, not an assertion that these bytes were used.
         scratch = max(scratch, sum(plan[:-1]) + _cache_temporary_bytes(count, MAXIMUM_MEMBERSHIP_VISITS))
@@ -1330,16 +1423,16 @@ def register_cross_membership(
     remaining = maximum_membership_visits
     retained_scope_prefix_bytes = initial_retained_scope_prefix_bytes
     frozen_ids = tuple(sorted(observations, key=str))
-    for family in registered.family_resolutions:
-        if family.use != CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL or family.state != EvidenceState.UNAVAILABLE:
-            continue
+    for parent_id, parent, policy in cross_membership_parents(
+            registered.family_resolutions, registered.anchor_competitions):
         scope = enumerate_membership_scope(
-            parent_family_id=family.family_id, role=family.role,
-            atoms=tuple(atoms[key] for key in family.member_observation_ids),
-            transitions=raw[family.role],
-            query_trace_positions_px=measurements[family.role].query.trace_positions_px,
+            parent_family_id=parent_id, role=parent.role,
+            atoms=tuple(atoms[key] for key in parent.member_observation_ids),
+            transitions=raw[parent.role],
+            query_trace_positions_px=measurements[parent.role].query.trace_positions_px,
             scale_px_per_mm=height_scale_px_per_mm.maximum, remaining_visits=remaining,
             retained_scope_prefix_bytes=retained_scope_prefix_bytes,
+            anchor_policy=policy,
         )
         scopes.append(scope)
         remaining -= scope.work.visited_count
@@ -1376,6 +1469,8 @@ def register_cross_membership(
     binding_parents: dict[ObservationId, set[str]] = {}
     native_position_projection_count = registered.native_position_projection_count
     native_position_projection_vertex_count = registered.native_position_projection_vertex_count
+    original_family_ids = {family.family_id for family in registered.family_resolutions}
+    competition_ids = {item.competition_id for item in registered.anchor_competitions}
     for (role, members, union), parents in groups.items():
         key = (role, union)
         if key not in cache:
@@ -1409,7 +1504,9 @@ def register_cross_membership(
             member_transition_groups=tuple(atoms[member].transition_ids for member in members),
             final_observation_ids=() if proposal is None else (proposal.observation_id,),
             failure_kind=None if proposal is not None else CrossBoundaryFamilyFailureKind.COMPLETE_TRANSITION_UNION_REFIT_REJECTED,
-            refit_receipt=numerical, membership_parent_family_ids=parents,
+            refit_receipt=numerical,
+            membership_parent_family_ids=tuple(identity for identity in parents if identity in original_family_ids),
+            membership_parent_competition_ids=tuple(identity for identity in parents if identity in competition_ids),
         ))
         if proposal is not None:
             binding_parents.setdefault(proposal.observation_id, set()).add(family_id)
@@ -1502,12 +1599,13 @@ def register_cross_evidence(
         observations_by_role[run.role_hint].setdefault(key, observation)
     merged_observations: list[PhotoBoundaryObservation] = []
     family_resolutions: list[CrossBoundaryFamilyResolution] = []
+    anchor_competitions = []
     family_compatibility_count = 0
     for role, measurement in (
         (BoundaryRole.TOP, top_measurement),
         (BoundaryRole.BOTTOM, bottom_measurement),
     ):
-        values, attempts, resolutions, compatibility_count = _merge_registered_cross_families(
+        values, attempts, resolutions, compatibility_count, alternatives = _merge_registered_cross_families(
             tuple(observations_by_role[role].values()),
             measurement=measurement,
             role=role,
@@ -1518,6 +1616,7 @@ def register_cross_evidence(
         family_compatibility_count += compatibility_count
         merged_observations.extend(values)
         family_resolutions.extend(resolutions)
+        anchor_competitions.extend(alternatives)
     conditional_ids: dict[ObservationId, set[str]] = {}
     for family in family_resolutions:
         if family.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL:
@@ -1579,6 +1678,7 @@ def register_cross_evidence(
         family_compatibility_evaluation_count=family_compatibility_count,
         native_position_projection_count=native_position_projection_count,
         native_position_projection_vertex_count=native_position_projection_vertex_count,
+        anchor_competitions=tuple(sorted(anchor_competitions, key=lambda item: item.competition_id)),
     )
     if defer_membership:
         return registered
