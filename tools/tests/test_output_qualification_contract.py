@@ -573,7 +573,7 @@ class OutputQualificationContractTest(unittest.TestCase):
         partial = replace(original, independent_support_region_count=2,
             bases=(DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR,),
             trace_coordinates_px=(40, 80))
-        phase = replace(fixture.phase, global_lattice_authority=None,
+        phase = replace(fixture.phase,
             direct_role_binding_authority=replace(direct,
                 facts=(partial, *direct.facts[1:])))
         self.assertEqual(self._check(fixture, phase=phase), 0)
