@@ -75,7 +75,9 @@ def _cross_input(fixture, cross, *, groups=None):
         registered_trace_coordinates_px=tuple(sorted({
             trace for item in bindings for trace in item.trace_coordinates_px
         })),
-        longitudinal_support_domain_groups_px=(domains if groups is None else groups),
+        longitudinal_support_domain_groups_px=(
+            (domains,) if groups is None else groups
+        ),
         review_support_domain_groups_px=(),
         boundary_axis=BoundaryAxis.Y,
         registered_top_run_count=1,
