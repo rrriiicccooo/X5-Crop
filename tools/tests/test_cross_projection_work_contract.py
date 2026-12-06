@@ -77,7 +77,7 @@ class CrossProjectionWorkContractTest(TestCase):
                 observation = replace(observation, physical_line_region=None)
 
             def passthrough(values, **_kwargs):
-                return (*values, *values) if duplicate else values, 0, (), 0
+                return (*values, *values) if duplicate else values, 0, (), 0, ()
 
             with patch.object(
                 registration,
