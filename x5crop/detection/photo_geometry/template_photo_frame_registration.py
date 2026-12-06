@@ -10,7 +10,9 @@ from .model import BoundaryAxis
 from .profile_adapters import cross_profile_from_regions
 from .observation_types import BasicAxisProfile
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
-from .template_registration import RegisteredCrossEvidence, register_cross_evidence
+from .template_registration import (
+    RegisteredCrossEvidence, register_cross_evidence, cross_registration_retained_byte_bound,
+)
 from .transition_tracking import track_side_transition_regions
 from .photo_frame_polarity_tracking import add_photo_frame_polarity_regions, photo_frame_tracking_work_bound
 from .native_photo_peak_association import (
@@ -81,6 +83,11 @@ class PhotoFrameCrossRegistration:
     original_transition_ids: tuple[ObservationId,...]
     tracking_work_bound: int
     peak_associations: tuple[NativePhotoPeakAssociation, ...] = ()
+    _retained_size_bound = 0
+
+    @property
+    def retained_byte_bound(self):
+        return self._retained_size_bound
 
     @property
     def peak_associations_complete(self):
@@ -107,6 +114,7 @@ class PhotoFrameCrossRegistration:
                or item.result.reference_trace_px != self.scope.domain.common_interior_px.center
                for item in self.peak_associations):
             raise ValueError('Frame peak association changed its original raw view or reference')
+        object.__setattr__(self,'_retained_size_bound',_returned_registration_retained_byte_bound(self))
 
 
 @dataclass(frozen=True)
@@ -117,6 +125,25 @@ class PreparedPhotoFrameCrossMeasurements:
     profile: BasicAxisProfile
     tracking_work_bound: int
     peak_associations: tuple[NativePhotoPeakAssociation, ...]
+
+
+def _returned_registration_retained_byte_bound(registration):
+    """Returned metadata after the prepared profiles and fit scratch expire.
+
+    Original measurement/query bodies and peak associations have source/batch
+    owners. Keep every returned Cross body, membership result and coherent
+    proof; the pre-fit worst-case provenance reservation is not an allocation.
+    """
+    if not isinstance(registration,PhotoFrameCrossRegistration):
+        raise TypeError('Frame retained storage requires the actual returned registration')
+    registered=registration.registered
+    membership=registered.membership_receipt
+    coherent=registered.coherent_role_work
+    return (16384+64*len(registration.original_transition_ids)
+            +16*len(registration.scope.registered_trace_coordinates_px)
+            +cross_registration_retained_byte_bound(registered)
+            +(0 if membership is None else sum(scope.retained_bytes for scope in membership.scopes))
+            +(0 if coherent is None else coherent.retained_byte_bound))
 
 
 def prepare_photo_frame_cross_measurements(top,bottom):

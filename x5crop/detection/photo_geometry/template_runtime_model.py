@@ -1359,7 +1359,7 @@ def photo_frame_post_gate_retained_byte_bound(batch, attempt):
     """Late Frame parents remain alive during independent historical validation."""
     if batch is None:
         return 0
-    return batch.work.retained_byte_bound + (
+    return batch.live_retained_byte_bound + (
         attempt.plan.retained_byte_bound if attempt is not None and attempt.plan.admitted else 0)
 
 

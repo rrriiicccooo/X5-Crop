@@ -27,6 +27,21 @@ def _stage(inputs, budget):
 
 
 class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
+    def test_returned_stage_releases_unused_reservation_and_preserves_its_original_peak(self):
+        from tools.regression.report_validation import _read_common_proof
+
+        inputs = _build_inputs()
+        stage = _stage(inputs,_build_collection(inputs).budget)
+        self.assertTrue(stage.complete)
+        self.assertLess(stage.started_retained_byte_bound,stage.work.retained_byte_bound)
+        self.assertGreater(stage.work.started_peak_temporary_byte_bound,stage.started_retained_byte_bound)
+        with patch.object(owner,'prepare_photo_frame_cross_measurements',
+                          side_effect=AssertionError('remeasured returned metadata')):
+            replayed = _read_common_proof(typed_read_model(stage),owner.PhotoFrameCrossRegistrationStage)
+        self.assertEqual(replayed.started_retained_byte_bound,stage.started_retained_byte_bound)
+        self.assertEqual(replayed.work,stage.work)
+        self.assertEqual(replayed.registrations,stage.registrations)
+
     def test_anchor_metadata_is_reserved_for_all_frames_before_any_registration(self):
         inputs = _build_inputs()
         complete = _build_collection(inputs)

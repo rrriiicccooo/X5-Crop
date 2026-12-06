@@ -27,11 +27,11 @@ from x5crop.detection.photo_geometry.template_photo_frame_measurement import (
 )
 from x5crop.detection.photo_geometry.template_photo_frame_registration import (
     PhotoFrameCrossRegistration,
+    PreparedPhotoFrameCrossMeasurements,
     namespace_frame_registration,
 )
 from x5crop.detection.photo_geometry.template_photo_frame_support import native_photo_frame_domains
 from x5crop.detection.photo_geometry.template_registration import (
-    cross_anchor_competition_storage_bound,
     cross_registration_retained_byte_bound,
     register_cross_evidence,
 )
@@ -254,15 +254,14 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
         self.assertIs(shared[0].refit_receipt, shared[1].refit_receipt)
 
     def test_actual_logical_retained_body_fits_pre_fit_provenance_reservation(self):
+        from x5crop.detection.photo_geometry.template_photo_frame_collection import _registration_storage_bound
+
         top, bottom, scope, _profile, _top_parent, _bottom_parent = _g4_k3_case()
+        pre_fit = _registration_storage_bound(PreparedPhotoFrameCrossMeasurements(
+            scope,top,bottom,_profile,tracking_work_bound=0,peak_associations=()))
         registered = _register((top, bottom, scope, _profile, _top_parent, _bottom_parent))
-        runs = registered.registered_top_run_count + registered.registered_bottom_run_count
-        raw_count = len(top.transitions) + len(bottom.transitions)
         before = cross_registration_retained_byte_bound(registered, before_membership=True)
         actual = cross_registration_retained_byte_bound(registered)
-        pre_fit = (65536+3*runs*(8192+512*raw_count+128*runs)
-                   +cross_anchor_competition_storage_bound(runs,raw_count,role_run_counts=(
-                       registered.registered_top_run_count,registered.registered_bottom_run_count)))
 
         self.assertGreater(actual, before)
         self.assertLessEqual(actual, pre_fit)
@@ -293,6 +292,9 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
         self.assertEqual(replayed,namespaced)
         self.assertEqual(cross_registration_retained_byte_bound(replayed),
                          cross_registration_retained_byte_bound(namespaced))
+        replayed_frame = PhotoFrameCrossRegistration(scope,replayed,raw_ids,tracking_work_bound=0)
+        self.assertEqual(replayed_frame.retained_byte_bound,wrapped.retained_byte_bound)
+        self.assertNotIn('_retained_size_bound',typed_read_model(wrapped))
 
         self.assertEqual(wrapped.original_transition_ids, raw_ids)
         self.assertEqual(len(namespaced.anchor_competitions), 2)

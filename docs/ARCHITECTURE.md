@@ -3461,6 +3461,14 @@ raw tuple，保留其外层引用及完整成员身份；同角色同 raw union 
 单列一次；失败数值也不遗漏。scope 原子缓存另含 64-byte 不可变资格事实及 `512+128H` bytes
 构造临时量。全部 scratch、返回组、索引和前缀仍在原内存池；可选 anchor 的索引按 scope 的全部
 A 个真实原子变量规划，原 fixed-all 的 A−H 规划保持。
+原登记 header 另为完整 raw 身份 tuple 预留 `64P` bytes。登记返回后，prepared profiles 和拟合 scratch
+已释放；后续全图搜索、原始 source 捕获及后置核验只保留真实返回 body 的上界，不能把未使用的 Γ
+预留继续当作活内存。每份 Frame 的返回量为 `16384+64P+16T` 加完整 Cross body、全部 membership
+scope 的返回量和实际 coherent proof；原 domain proof 与原生关联结果另由 batch 计一次。
+该值在不可变 Frame 构造时计算并缓存，回读及 replace 都从真实字段重新计算，不能由报告注入。
+完整请求及历史峰值仍保存在原 work，且每份真实返回量必须不超过原预拟合预留。后续全图 membership
+前缀绑定实际仍活 body；collection 的 `live_retained_byte_bound` 继续加入原 solver 返回量，不能清除
+原始失败、已执行工作或较高历史峰值。
 原始 trace 分区互不重复，全部局部 tracking 以原峰数和原 lattice 数预规划；先核验整批 runs、内存，
 再拟合与求解。每个局部 registration 沿用原 `3R` 稳健与 `2R` 物理拟合上限，不把 512 run 上限误作
 拟合次数。所有已启动失败工作保持，规划峰值与实际启动峰值分开记录；未准入阶段不冒充已发生内存。

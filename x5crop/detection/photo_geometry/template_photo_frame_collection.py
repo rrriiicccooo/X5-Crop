@@ -238,7 +238,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
         receipt = item.registered.membership_receipt
         runs=item.registered.registered_top_run_count+item.registered.registered_bottom_run_count
         role_runs=(item.registered.registered_top_run_count,item.registered.registered_bottom_run_count)
-        original_bound=(65536+3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
+        original_bound=(65536+64*len(item.original_transition_ids)
+                        +3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
                         +cross_anchor_competition_storage_bound(runs,len(item.original_transition_ids),
                             role_run_counts=role_runs))
         if (item.scope != scopes[index] or receipt is None or receipt.initial_visit_budget != remaining
@@ -248,6 +249,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
                     !=_anchor_competition_metadata_work_bound(runs,len(item.original_transition_ids),
                         role_run_counts=role_runs)):
             raise ValueError('Frame Cross registration reset its shared membership allowance')
+        if item.retained_byte_bound>bounds[index]:
+            raise ValueError('returned Frame body exceeds its original pre-fit reservation')
         remaining -= sum(scope.work.visited_count for scope in receipt.scopes)
         # Coherent proofs are appended only after every original membership
         # search; they did not occupy the earlier per-Frame search prefixes.
@@ -335,7 +338,7 @@ class PhotoFrameCrossRegistrationStage:
         # them. Only the actual registered prefix survives into later stages.
         return (self.work.domain_proof_retained_byte_bound
                 + self.work.native_peak_association_retained_byte_bound
-                + sum(self.work.registration_retained_byte_bounds[:len(self.registrations)])
+                + sum(item.retained_byte_bound for item in self.registrations)
                 + sum(65536+128*len(scope.registered_trace_coordinates_px)
                       for scope in self.frame_scopes[len(self.registrations):]))
 
@@ -417,6 +420,14 @@ class PhotoFrameCrossCollection:
     @property
     def peak_associations(self):
         return tuple(item.peak_associations for item in self.registrations)+self.unregistered_peak_associations
+
+    @property
+    def live_retained_byte_bound(self):
+        return (self.work.domain_proof_retained_byte_bound+self.work.native_peak_association_retained_byte_bound
+                +sum(item.retained_byte_bound for item in self.registrations)
+                +sum(65536+128*len(scope.registered_trace_coordinates_px)
+                     for scope in self.frame_scopes[len(self.registrations):])
+                +self.work.solver_retained_byte_bound)
 
     @property
     def early_registration_stage(self):
@@ -552,7 +563,7 @@ def _registration_storage_bound(prepared):
     runs=len(values)
     roles=tuple(sum(item.role_hint==role for item in values) for role in (BoundaryRole.TOP,BoundaryRole.BOTTOM))
     raw=len(prepared.top.transitions)+len(prepared.bottom.transitions)
-    return 65536+3*runs*(8192+512*raw+128*runs)+cross_anchor_competition_storage_bound(
+    return 65536+64*raw+3*runs*(8192+512*raw+128*runs)+cross_anchor_competition_storage_bound(
         runs,raw,role_run_counts=roles)
 
 

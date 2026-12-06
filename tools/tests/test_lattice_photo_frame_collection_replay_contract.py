@@ -158,7 +158,10 @@ class LatticePhotoFrameCollectionReplayContractTest(unittest.TestCase):
         self.assertEqual(stage.work.retained_byte_bound,
                          retained+sum(stage.work.registration_retained_byte_bounds)
                          +stage.work.native_peak_association_retained_byte_bound)
-        self.assertEqual(stage.started_retained_byte_bound, stage.work.retained_byte_bound)
+        self.assertEqual(stage.started_retained_byte_bound,
+                         retained+sum(item.retained_byte_bound for item in stage.registrations)
+                         +stage.work.native_peak_association_retained_byte_bound)
+        self.assertLess(stage.started_retained_byte_bound, stage.work.retained_byte_bound)
         self.assertEqual(stage.registrations[0].registered.membership_receipt.initial_retained_scope_prefix_bytes,
                          stage.budget.initial_retained_scope_bytes+retained
                          +stage.work.native_peak_association_retained_byte_bound)
