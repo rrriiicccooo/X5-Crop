@@ -776,7 +776,7 @@ class PreparedTemplateLane(RegisteredTemplateLane):
                 or self.cross_input.canonical_fixed_height_px != capture.source_geometry.height_state.extent_projection_px().center):
             raise ValueError('prepared Cross input borrowed a selected H or another source W')
         frame_role_visits = (0 if self.photo_frame_registration_stage is None else
-                            self.photo_frame_registration_stage.work.coherent_role_value_visit_bound)
+                            self.photo_frame_registration_stage.work.source_value_visit_bound)
         if self.measurement_work.photo_frame_cross_role_value_visit_bound != frame_role_visits:
             raise ValueError('prepared Frame Cross lost its original source role charge')
         if self.photo_frame_registration_stage is not None:

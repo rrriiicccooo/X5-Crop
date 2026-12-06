@@ -27,6 +27,49 @@ def _stage(inputs, budget):
 
 
 class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
+    def test_anchor_metadata_is_reserved_for_all_frames_before_any_registration(self):
+        inputs = _build_inputs()
+        complete = _build_collection(inputs)
+        fee = complete.work.anchor_competition_metadata_visit_bound
+        self.assertGreater(fee, 0)
+        limited = replace(complete.budget, maximum_coherent_role_value_visits=fee-1)
+        with patch.object(owner, 'register_prepared_photo_frame_cross',
+                          side_effect=AssertionError('fit before complete anchor metadata admission')):
+            stage = _stage(inputs, limited)
+        self.assertEqual(stage.failure_kind, owner.PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
+        self.assertEqual(stage.registrations, ())
+        self.assertEqual(sum(stage.work.anchor_competition_metadata_plan_visit_bounds), fee)
+        self.assertEqual(stage.work.anchor_competition_metadata_visit_bound, 0)
+        self.assertEqual(stage.work.source_value_visit_bound, 0)
+        self.assertEqual(stage.work.tracked_frame_count, limited.frame_count)
+
+    def test_registered_batch_cannot_drop_paid_anchor_metadata_or_its_full_plan(self):
+        inputs = _build_inputs()
+        stage = _stage(inputs, _build_collection(inputs).budget)
+        self.assertTrue(stage.complete)
+        for changes in (
+                {'anchor_competition_metadata_visit_bound': 0},
+                {'anchor_competition_metadata_visit_bound': 0,
+                 'anchor_competition_metadata_plan_visit_bounds': ()},
+                {'anchor_competition_metadata_plan_visit_bounds':
+                 tuple(value-1 for value in stage.work.anchor_competition_metadata_plan_visit_bounds)}):
+            with self.subTest(changes=tuple(changes)), self.assertRaises(ValueError):
+                replace(stage, work=replace(stage.work, **changes))
+
+    def test_later_role_refusal_retains_all_started_anchor_metadata(self):
+        inputs = _build_inputs()
+        complete = _build_collection(inputs)
+        fee = complete.work.anchor_competition_metadata_visit_bound
+        preview = complete.work.coherent_role_planning_value_visit_bound
+        self.assertGreater(preview, 0)
+        stage = _stage(inputs, replace(complete.budget,
+            maximum_coherent_role_value_visits=fee+preview-1))
+        self.assertEqual(stage.failure_kind, owner.PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
+        self.assertEqual(len(stage.registrations), stage.budget.frame_count)
+        self.assertEqual(stage.work.anchor_competition_metadata_visit_bound, fee)
+        self.assertEqual(stage.work.coherent_role_value_visit_bound, 0)
+        self.assertEqual(stage.work.source_value_visit_bound, fee)
+
     def test_all_prepared_profiles_are_reserved_before_the_first_tracker(self):
         inputs = _build_inputs()
         complete = _build_collection(inputs)
@@ -168,7 +211,7 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
             maximum_coherent_role_value_visits=max(
                 0,
                 complete.budget.maximum_coherent_role_value_visits
-                - stage.work.coherent_role_value_visit_bound,
+                - stage.work.source_value_visit_bound,
             ),
         )
         result = owner.assess_photo_frame_cross_stage(stage, phase=inputs.phase, original_cross_input=inputs.original_input,

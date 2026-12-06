@@ -232,6 +232,9 @@ and source-wide safety check to pass.
 When photo extents have independent evidence, the program checks each photo's top/bottom boundaries before
 continuing the whole-scan competing-evidence search. All checks share the same resource limits; any incomplete
 required proof still leads to manual review.
+When one photo has several feasible boundary combinations, the program retains each combination's complete
+measurements and checks them separately. Safe output requires independent support for every legal combination
+and one crop window that fully protects them all. A combination without that support remains a reason for review.
 Confirmed longitudinal boundaries, photo order, and the full width range can also bound a measurement area;
 an unconfirmed boundary cannot narrow that area by itself. Once photo order has independent support, the full
 uncertainty of calibrated positions can support further top/bottom checks for photos without directly observed

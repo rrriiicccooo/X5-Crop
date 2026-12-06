@@ -121,7 +121,7 @@ def recover_global_common_size(prepared,original,authority, *, source_output_cou
         raise ValueError('eligible global common metrology lost its original registered input')
     return evaluate_global_common_size(original,batch,
         prior_source_value_visits=(prepared.measurement_work.peak_source_value_visit_bound
-            + batch.work.coherent_role_value_visit_bound
+            + batch.work.source_value_visit_bound
             - prepared.measurement_work.photo_frame_cross_role_value_visit_bound),
         retained_review_bytes=retained_review_bytes)
 

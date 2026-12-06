@@ -192,7 +192,7 @@ def source_native_size_prior_value_visits(lane):
     prior = lane.prepared.measurement_work.peak_source_value_visit_bound
     batch = lane.photo_frame_cross
     if batch is not None:
-        additional = (batch.work.coherent_role_value_visit_bound
+        additional = (batch.work.source_value_visit_bound
                       - lane.prepared.measurement_work.photo_frame_cross_role_value_visit_bound)
         if additional < 0:
             raise ValueError('native size review lost its preceding Frame role work')

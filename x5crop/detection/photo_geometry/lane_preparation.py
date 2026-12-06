@@ -1375,7 +1375,7 @@ def prepare_template_lane(
                 measurement_sets=registered.measurement_sets, source_extent=field.source_extent,
                 width_axis=width_axis, budget=budget)
             work = replace(work, photo_frame_cross_role_value_visit_bound=(
-                0 if frame_registration is None else frame_registration.work.coherent_role_value_visit_bound))
+                0 if frame_registration is None else frame_registration.work.source_value_visit_bound))
     if (cross.membership_receipt is None
             and cross.registered_top_run_count <= limits.max_registered_runs_per_role
             and cross.registered_bottom_run_count <= limits.max_registered_runs_per_role):

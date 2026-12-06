@@ -13,7 +13,9 @@ from .model import BoundaryRole, QueryPurpose
 from .native_photo_peak_association import (
     NativePhotoPeakAssociation, validate_native_photo_peak_association,
 )
-from .template_family_membership import MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState
+from .template_family_membership import (
+    MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState, alternative_membership_group_count_bound,
+)
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_model import SequenceBindingUse
 from .template_lattice_photo_domain import (
@@ -126,6 +128,13 @@ class PhotoFrameCrossWork:
     coherent_role_value_visit_bound: int = 0
     coherent_role_planning_value_visit_bound: int = 0
     native_peak_association_retained_byte_bound: int = 0
+    anchor_competition_metadata_visit_bound: int = 0
+    anchor_competition_metadata_plan_visit_bounds: tuple[int,...] = ()
+
+    @property
+    def source_value_visit_bound(self):
+        """One source pool pays role pixels and the additional anchor ledger."""
+        return self.coherent_role_value_visit_bound + self.anchor_competition_metadata_visit_bound
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in (
@@ -137,7 +146,11 @@ class PhotoFrameCrossWork:
                 self.coherent_role_value_visit_bound,
                 self.coherent_role_planning_value_visit_bound,
                 self.native_peak_association_retained_byte_bound,
+                self.anchor_competition_metadata_visit_bound,
+                *self.anchor_competition_metadata_plan_visit_bounds,
                 *self.registration_retained_byte_bounds))
+                or len(self.anchor_competition_metadata_plan_visit_bounds) not in (
+                    0,len(self.registration_retained_byte_bounds))
                 or self.planning_visit_bound < self.domain_proof_visit_bound + self.native_direction_proof_visit_bound
                 or self.coherent_role_planning_value_visit_bound > self.coherent_role_value_visit_bound
                 or self.peak_temporary_byte_bound<max(self.retained_byte_bound,self.started_peak_temporary_byte_bound)):
@@ -213,6 +226,11 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     bounds = work.registration_retained_byte_bounds
     original_bounds = tuple(bound-(coherent_bounds[index] if index<len(coherent_bounds) else 0)
                             for index,bound in enumerate(bounds))
+    expected_metadata = sum(work.anchor_competition_metadata_plan_visit_bounds)
+    if (work.anchor_competition_metadata_visit_bound != (expected_metadata if registrations else 0)
+            or registrations and len(work.anchor_competition_metadata_plan_visit_bounds) != budget.frame_count
+            or work.source_value_visit_bound > budget.maximum_coherent_role_value_visits):
+        raise ValueError('Frame Cross anchor metadata reset its shared source allowance')
     remaining = MAXIMUM_MEMBERSHIP_VISITS - budget.initial_membership_visit_count
     retained = (budget.initial_retained_scope_bytes + work.domain_proof_retained_byte_bound
                 + work.native_peak_association_retained_byte_bound)
@@ -223,7 +241,9 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
                         +cross_anchor_competition_storage_bound(runs,len(item.original_transition_ids)))
         if (item.scope != scopes[index] or receipt is None or receipt.initial_visit_budget != remaining
                 or receipt.initial_retained_scope_prefix_bytes != retained
-                or original_bounds[index] != original_bound):
+                or original_bounds[index] != original_bound
+                or work.anchor_competition_metadata_plan_visit_bounds[index]
+                    !=_anchor_competition_metadata_work_bound(runs,len(item.original_transition_ids))):
             raise ValueError('Frame Cross registration reset its shared membership allowance')
         remaining -= sum(scope.work.visited_count for scope in receipt.scopes)
         # Coherent proofs are appended only after every original membership
@@ -253,7 +273,7 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
         preview_bytes=_coherent_role_preview_bytes(registrations)
         required_peak=max(required_peak,proof_peak+sum(original_bounds)+preview_bytes)
     if projected:
-        spent=work.coherent_role_planning_value_visit_bound
+        spent=work.coherent_role_planning_value_visit_bound+work.anchor_competition_metadata_visit_bound
         for item in projected:
             persistent=(proof_peak+budget.following_reserved_temporary_bytes+sum(original_bounds)
                         +sum(coherent_bounds)-item.requested_retained_byte_bound+preview_bytes)
@@ -499,7 +519,7 @@ def _validate_following_budget(stage, budget):
             or budget.initial_solver_observation_count < original.initial_solver_observation_count
             or budget.initial_membership_visit_count + stage.own_membership_visit_count > MAXIMUM_MEMBERSHIP_VISITS
             or budget.maximum_coherent_role_value_visits > max(0,
-                original.maximum_coherent_role_value_visits-stage.work.coherent_role_value_visit_bound)
+                original.maximum_coherent_role_value_visits-stage.work.source_value_visit_bound)
             or budget.prior_peak_temporary_bytes < original.prior_peak_temporary_bytes):
         raise ValueError('later global Cross work reset its earlier native registration budget')
 
@@ -530,6 +550,31 @@ def _registration_storage_bound(prepared):
     return 65536+3*runs*(8192+512*raw+128*runs)+cross_anchor_competition_storage_bound(runs,raw)
 
 
+def _anchor_competition_metadata_work_bound(run_count, raw_count):
+    """Prepay variable parent/scope construction in the existing source pool.
+
+    New components partition at most R canonical atoms. Their total returned
+    groups G is bounded both by 4096+R leaves and by 2**R subsets. Prepay input
+    and parent sorting, two scope constructions, five registered-DTO checks,
+    namespacing, and five complete new-group/raw-union reconstructions. The
+    latter visit <=G*R*P raw references and sort <=G unions of length P; the
+    final scope sorting compares <=R IDs per group. Two family constructors
+    also sort every borrowed raw group, bounded by 8*G*R*P*L(P). Numeric oracle visits,
+    fitting and all scratch keep their existing independent reservations.
+    """
+    if (type(run_count) is not int or run_count<0
+            or type(raw_count) is not int or raw_count<0):
+        raise ValueError('anchor metadata requires complete original run and raw counts')
+    groups=alternative_membership_group_count_bound(run_count)
+    raw_sort=max(1,raw_count.bit_length())
+    group_sort=max(1,groups.bit_length())
+    input_sort=max(1,(run_count+raw_count+1).bit_length())
+    return (1024+128*(run_count+1)*(raw_count+run_count+1)*input_sort
+            +32*groups*(run_count*raw_count+raw_count*raw_sort
+                        +run_count*group_sort+run_count+1)
+            +8*groups*run_count*raw_count*raw_sort)
+
+
 def _coherent_role_preview_bytes(registrations):
     return 8192+128*sum(len(item.registered.observations) for item in registrations)+1024*len(registrations)
 
@@ -556,9 +601,12 @@ def _validate_coherent_role_original_inputs(batch, per_side_raw_counts):
     preview=work.coherent_role_planning_value_visit_bound
     expected_preview=sum(coherent_cross_role_planning_bound(len(item.registered.observations),
         len(item.registered.top_bindings)+len(item.registered.bottom_bindings)) for item in registrations)
+    allowance=batch.budget.maximum_coherent_role_value_visits-work.anchor_competition_metadata_visit_bound
     if not preview:
         if (batch.failure_kind == PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED
-                and expected_preview<=batch.budget.maximum_coherent_role_value_visits):
+                and (registrations and expected_preview<=allowance
+                     or not registrations and sum(work.anchor_competition_metadata_plan_visit_bounds)
+                         <=batch.budget.maximum_coherent_role_value_visits)):
             raise ValueError('Frame coherent planning refused an available original source allowance')
         return
     original_bounds=tuple(bound-(0 if child is None else child.requested_retained_byte_bound)
@@ -586,7 +634,7 @@ def _validate_coherent_role_original_inputs(batch, per_side_raw_counts):
         len(item.registered.top_bindings)+len(item.registered.bottom_bindings))+plan[0]
         for item,plan in zip(registrations,plans,strict=True))
     if not any(child is not None for child in children):
-        if total>batch.budget.maximum_coherent_role_value_visits:
+        if total>allowance:
             if batch.failure_kind != PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED:
                 raise ValueError('Frame coherent batch lost its complete source-value refusal')
             return
@@ -873,7 +921,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     scopes=();registrations=[];all_associations=()
     tracked=tracking=0;bounds=();retained=solver_retained=0;peak=started_peak=prior_peak_temporary_bytes
     domain_proof_visits=domain_proof_bytes=peak_retained=0
-    coherent_visits=coherent_planning=0
+    coherent_visits=coherent_planning=anchor_metadata_visits=0;anchor_metadata_plan=()
     lattice_domain_input=None
     def result(failure):
         return PhotoFrameCrossRegistrationStage(budget,scopes,tuple(registrations),
@@ -881,7 +929,9 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
                 domain_proof_visits,domain_proof_bytes,
                 coherent_role_value_visit_bound=coherent_visits,
                 coherent_role_planning_value_visit_bound=coherent_planning,
-                native_peak_association_retained_byte_bound=peak_retained),failure,lattice_domain_input,
+                native_peak_association_retained_byte_bound=peak_retained,
+                anchor_competition_metadata_visit_bound=anchor_metadata_visits,
+                anchor_competition_metadata_plan_visit_bounds=anchor_metadata_plan),failure,lattice_domain_input,
                 all_associations[len(registrations):])
     lattice_domain_input,domains,domain_proof_visits,planned_domain_bytes,memory_failure = _registration_domains(
         phase,source_width_authority,sequence_edges,source_extent=source_extent,width_axis=width_axis,budget=budget,
@@ -936,6 +986,13 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
         return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     started_peak=peak
+    anchor_metadata_plan=tuple(_anchor_competition_metadata_work_bound(
+        len(cross_registration_runs(item.profile)),len(item.top.transitions)+len(item.bottom.transitions))
+        for item in prepared)
+    metadata_visits=sum(anchor_metadata_plan)
+    if metadata_visits>budget.maximum_coherent_role_value_visits:
+        return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
+    anchor_metadata_visits=metadata_visits
     remaining=MAXIMUM_MEMBERSHIP_VISITS-budget.initial_membership_visit_count
     prefix=budget.initial_retained_scope_bytes+domain_proof_bytes+peak_retained
     for index,item in enumerate(prepared):
@@ -957,7 +1014,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     # first. Admit every extra role proof before any Frame may acquire one.
     preview=sum(coherent_cross_role_planning_bound(len(item.registered.observations),
         len(item.registered.top_bindings)+len(item.registered.bottom_bindings)) for item in registrations)
-    if preview>budget.maximum_coherent_role_value_visits:
+    if preview+anchor_metadata_visits>budget.maximum_coherent_role_value_visits:
         return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
     coherent_visits=coherent_planning=preview
     metadata_bytes=_coherent_role_preview_bytes(registrations)
@@ -972,7 +1029,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     required=preview+sum(coherent_cross_role_planning_bound(len(item.registered.observations),
         len(item.registered.top_bindings)+len(item.registered.bottom_bindings))+plan[0]
         for item,plan in zip(registrations,plans,strict=True))
-    if required>budget.maximum_coherent_role_value_visits:
+    if required+anchor_metadata_visits>budget.maximum_coherent_role_value_visits:
         return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
     role_retained=sum(plan[1] for plan in plans)
     peak=max(peak,preview_peak+role_retained+max(plan[2] for plan in plans))
@@ -985,7 +1042,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
                     +peak_retained
                     +sum(bounds)+role_retained-plan[1]+metadata_bytes)
         updated=apply_coherent_cross_roles(item.registered,top_measurement=top,bottom_measurement=bottom,
-            maximum_value_visits=budget.maximum_coherent_role_value_visits-coherent_visits,
+            maximum_value_visits=budget.maximum_coherent_role_value_visits-anchor_metadata_visits-coherent_visits,
             maximum_temporary_bytes=maximum_temporary_bytes,persistent_input_bytes=persistent)
         child=updated.coherent_role_work
         if (child is None or child.bound_exceeded
@@ -1065,7 +1122,9 @@ def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse
                 work.domain_proof_visit_bound,work.domain_proof_retained_byte_bound,
                 direction_proof_visits,work.coherent_role_value_visit_bound,
                 work.coherent_role_planning_value_visit_bound,
-                work.native_peak_association_retained_byte_bound),
+                work.native_peak_association_retained_byte_bound,
+                work.anchor_competition_metadata_visit_bound,
+                work.anchor_competition_metadata_plan_visit_bounds),
             failure, checkpoint, stage.lattice_domain_input,stage.unregistered_peak_associations)
 
     # Every photo has finished its own bounded registration in this logical

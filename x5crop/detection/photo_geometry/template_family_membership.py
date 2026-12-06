@@ -23,6 +23,16 @@ class MembershipAnchorPolicy(str, Enum):
     ALTERNATIVES = "alternatives"
 
 
+def alternative_membership_group_count_bound(atom_count: int) -> int:
+    """All disjoint alternative scopes share the original visit allowance."""
+    if type(atom_count) is not int or atom_count<0:
+        raise ValueError('alternative group bound requires the complete original atom count')
+    leaves=MAXIMUM_MEMBERSHIP_VISITS+atom_count
+    # Avoid constructing an unbounded integer for an untrusted count. When
+    # A reaches bit_length(leaves), 2**A cannot tighten the original cap.
+    return min(leaves,1<<atom_count) if atom_count<leaves.bit_length() else leaves
+
+
 def _cache_temporary_bytes(atom_count: int, entry_count: int) -> int:
     return 256 + entry_count * (192 + 8 * ((atom_count + 29) // 30))
 

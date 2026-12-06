@@ -33,7 +33,7 @@ from .physical_identity import physical_fact_id, physical_observation_id
 from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
     MembershipReceipt, MembershipState, MembershipTransition, enumerate_membership_scope,
-    new_membership_groups,
+    new_membership_groups, alternative_membership_group_count_bound,
     _identity_memory_plan, _cache_temporary_bytes, _ALTERNATIVE_ANCHOR_CACHE_BYTES,
 )
 from .source_geometry import SourceScanGeometry
@@ -748,23 +748,28 @@ def _cross_observation_retained_bytes(observation: PhotoBoundaryObservation) -> 
                 observation.trace_position_intervals_px, observation.physical_line_region))
 
 
-def _cross_family_retained_bytes(family: CrossBoundaryFamilyResolution) -> int:
-    receipt = family.refit_receipt
-    size = (4096 + 4 * len(family.family_id)
-            + 64 * (len(family.member_observation_ids) + len(family.member_transition_ids)
-                    + len(family.final_observation_ids) + len(family.membership_parent_ids)
-                    + len(receipt.robust_retained_transition_ids))
-            + 128 * len(family.member_transition_groups)
-            + 64 * sum(len(group) for group in family.member_transition_groups))
+def _cross_family_numeric_retained_bytes(receipt: BoundaryFamilyFitReceipt) -> int:
+    size = 64*len(receipt.robust_retained_transition_ids)
     if receipt.robust_fit_receipt is not None:
         size += 1024
     evaluation = receipt.constrained_evaluation
     if evaluation is not None:
-        # Failed evaluations retain the complete work receipt too. Only a
-        # successful solution additionally owns its per-input residual tuple.
         size += 2048
         if evaluation.solution is not None:
             size += 1024 + 64 * len(evaluation.solution.residuals)
+    return size
+
+
+def _cross_family_retained_bytes(family: CrossBoundaryFamilyResolution, *, borrowed_atom_groups=False,
+                                borrowed_numeric=False) -> int:
+    size = (4096 + 4 * len(family.family_id)
+            + 64 * (len(family.member_observation_ids) + len(family.member_transition_ids)
+                    + len(family.final_observation_ids) + len(family.membership_parent_ids))
+            + 128 * len(family.member_transition_groups))
+    if not borrowed_atom_groups:
+        size += 64 * sum(len(group) for group in family.member_transition_groups)
+    if not borrowed_numeric:
+        size += _cross_family_numeric_retained_bytes(family.refit_receipt)
     return size
 
 
@@ -772,10 +777,15 @@ def cross_anchor_competition_storage_bound(run_count, raw_count):
     """Reserve new component snapshots before any registration fit.
 
     Components partition at most R atoms on each permission pass. Reserve
-    R whole-component headers and R copies of the complete raw ID universe;
-    this is additional space in the original source pool, never a new cap.
+    R whole-component headers and R copies of the complete raw ID universe.
+    Also reserve every possible alternative family/provenance record and the
+    new-group dictionary: fit-union count does not bound provenance count.
+    Canonical atom raw tuples and unique numerical receipts remain borrowed;
+    new outer references, complete union tuples and headers are paid here.
     """
-    return run_count * (8192 + 256 * raw_count + 256 * run_count)
+    return (run_count * (8192 + 256 * raw_count + 256 * run_count)
+            + alternative_membership_group_count_bound(run_count)
+                *(8192+384*run_count+128*raw_count))
 
 
 def _cross_anchor_competition_retained_bytes(competition):
@@ -809,13 +819,28 @@ def cross_registration_components_retained_byte_bound(
     constraint geometry. The source coarse-side track/query/measurement bodies,
     pixels, membership receipt/scopes/cache, and photo-domain proof bodies are
     borrowed and excluded; their reference slots are in the fixed headers.
+    Alternative membership families retain every provenance header but borrow
+    their still-live canonical atom raw tuples. Their immutable numeric body
+    is charged once per complete role/raw union, matching the producer cache.
     No cached geometry property, fit, projection or source measurement is run.
     """
     size = 4096  # Body/work counters and all outer tuple/reference headers.
     for bindings in (top_bindings, bottom_bindings):
         size += sum(_cross_binding_retained_bytes(binding) for binding in bindings)
     size += sum(_cross_observation_retained_bytes(item) for item in observations)
-    size += sum(_cross_family_retained_bytes(item) for item in family_resolutions)
+    alternative_numeric = set()
+    for item in family_resolutions:
+        alternative = bool(item.membership_parent_competition_ids)
+        size += _cross_family_retained_bytes(item, borrowed_atom_groups=alternative,
+                                            borrowed_numeric=alternative)
+        if alternative:
+            # The producer borrows each exact immutable canonical atom tuple
+            # and shares one numerical result per full role/raw union. Keep
+            # all provenance headers while charging that shared body once.
+            key=(item.role,item.member_transition_ids)
+            if key not in alternative_numeric:
+                size += _cross_family_numeric_retained_bytes(item.refit_receipt)
+                alternative_numeric.add(key)
     size += sum(_cross_anchor_competition_retained_bytes(item) for item in anchor_competitions)
     for scope in local_refinement_scopes:
         size += (4096 + 4 * len(scope.query_id) + 256 * len(scope.trace_selections)

@@ -2006,6 +2006,19 @@ scope，不缓存物理多边形、拟合、角色或搜索分组。Anchor 与�
 新增拟合都通过预检后才开始，失败保留完整解释及明确的不可用结果，不根据成功次数截取前 N 组。
 `template_family_membership.py` 唯一拥有搜索、极大解释和拟合预检类型，registration 仍独占物化与权限。
 `MembershipReceipt` 保存原观察全集、全部 parent scope、原子与 anchor、完整极大解释、状态和工作量。
+已独立准入的逐照片登记另处理 anchor 相容不具传递性的完整实测 component。原 canonical 分区和
+完整并集拟合保持；`CrossAnchorCompetition` 单独冻结全部不可拆分原子、raw group 和至少两区域的
+候选 anchor，不伪造失败 family。该 parent 的 `anchor_policy=alternatives` 将全部原子作为待选项，
+完整枚举非空包含极大集合，仍用完整 raw 联合物理域及同 trace identity 冲突核验。没有 anchor 的
+极大集合也必须保留；只要存在这种集合、空结果、未完成 scope 或未获独立投影的成员，输出覆盖即
+不成立。`has_only_anchored_maximal_groups` 只缓存构造时核验的完整非空集合事实，不授予角色或输出权限。
+新增条件 family 分别用 `membership_parent_competition_ids` 绑定该 parent，旧失败 family 的
+`membership_parent_family_ids` 保持原语义。两类 parent 共用原 4096 实际 visits 和 `3R`／`2R`
+整批拟合预检，失败不输出前缀。独立 candidate anchor 不等于必须同时成立的 anchor。
+此能力只由完整 `PhotoFrameMeasurementScope` 与两侧真实 `PhotoFrameMeasurementView` 进入；scope、
+父查询、完整 lattice、轴、尺度和参考位置须逐项一致。全图及历史全图 registration 保持原
+`fixed_all` 搜索，不接纳逐照片 parent。原始 raw 身份不改写；派生 parent、family、run 和 observation
+由同一照片 namespace 冻结。回读重放真实 scoped producer，不通过无 scope 的全图 allocator 补配身份。
 `COMPLETE` 只覆盖实际登记的原子、scope 与进入 solver 的投影，不证明 tracker 未保留的竞争不存在。
 增加采样后，缺测步长、最近连接与整条 run 的信号均值都可能改变；原始点仍在而旧 raw 组停止生成，
 不构成原解释的物理反证。采样改动必须另外对账旧解释，不能以新候选更少或新 membership 完成消歧。
@@ -3256,7 +3269,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 184。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 185。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3425,6 +3438,26 @@ registration 保存；Runtime 父核对完整原查询、强峰身份、全部�
 
 逐照片重拟合消费原 lane 剩余的每侧 registered runs、solver observations、4096 membership visits
 及 Cross pairs／fits 额度，不按照片重置；每份 membership receipt 保存其初始剩余额度与此前保留量。
+替代 anchor 的新增元数据由同一 source `128N` 余额支付，不把数值搜索次数等同于列表、排序和
+完整 raw 重建费用。第一张照片拟合前，按每张完整原 profile 的 R 个 runs、P 个 raw 点冻结全部计划。
+令 `Γ=min(4096+R,2^R)`、`L(x)=max(1,bit_length(x))`，每张预付
+`1024+128(R+1)(P+R+1)L(P+R+1)+32Γ[RP+PL(P)+RL(Γ)+R+1]+8ΓRPL(P)` 次 metadata 访问。
+新增 component 分割至多 R 个 canonical 原子，完整极大组的总数同时不超过原共享访问的叶数加
+scope 数及所有原子子集数。Γ 项显式覆盖最多五次完整 group/raw union 收集与排序、两次输出覆盖
+核验、两次 scope 构造及完整 group 排序，最后一项覆盖两次新增条件 family 构造中逐原子 raw group 的排序。
+首项覆盖 parent 构造、namespace 和至多五轮登记 DTO 核验。
+此项是保守结构预留，不声称发生了该上界次数的实测访问。`anchor_competition_metadata_plan_visit_bounds`
+保留整批请求；准入不足时不开始任何照片拟合，已执行 tracking 及请求计划继续保存。准入后
+`anchor_competition_metadata_visit_bound` 保留整批上界，后续失败也不清零；与原 coherent role 费用
+之和由 `source_value_visit_bound` 传播至 source receipt、后续测量、尺寸恢复及报告重放。
+新增 parent 快照在每张原登记存储预留外另按 `R(8192+256P+256R)` bytes 预留，所有可能的新增
+条件 family 来源记录与 group 字典再按 `Γ(8192+384R+128P)` bytes 预留。不能以不同拟合并集数
+代替不同成员来源数；多个 parent 可以产生同一 raw union。新增 family 借用仍活的 canonical 原子
+raw tuple，保留其外层引用及完整成员身份；同角色同 raw union 的数值 receipt 只由原拟合 cache
+拥有一份。实际仍活计量保留全部来源 header，原子输入借用不重复展开，数值 body 按完整 union
+单列一次；失败数值也不遗漏。scope 原子缓存另含 64-byte 不可变资格事实及 `512+128H` bytes
+构造临时量。全部 scratch、返回组、索引和前缀仍在原内存池；可选 anchor 的索引按 scope 的全部
+A 个真实原子变量规划，原 fixed-all 的 A−H 规划保持。
 原始 trace 分区互不重复，全部局部 tracking 以原峰数和原 lattice 数预规划；先核验整批 runs、内存，
 再拟合与求解。每个局部 registration 沿用原 `3R` 稳健与 `2R` 物理拟合上限，不把 512 run 上限误作
 拟合次数。所有已启动失败工作保持，规划峰值与实际启动峰值分开记录；未准入阶段不冒充已发生内存。
