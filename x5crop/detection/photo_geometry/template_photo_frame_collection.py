@@ -467,16 +467,23 @@ class PhotoFrameCrossCollection:
                 raise ValueError('Frame Cross solver reset its shared pair or fit allowance')
             pairs-=item.competition.receipt.compatible_pair_count
             fits-=item.competition.receipt.evaluated_fit_count
-        if self.failure_kind is None and (
-                len(self.assessments)!=budget.frame_count or any(item.member_fits is None for item in self.assessments)
-                or any(not item.peak_associations_complete for item in self.registrations)
+        coverage_unavailable = self.failure_kind == PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE
+        if (self.complete or coverage_unavailable) and (
+                len(self.registrations)!=budget.frame_count or len(self.assessments)!=budget.frame_count
+                or any(not association.complete for item in self.registrations
+                       for association in item.peak_associations)
                 or any(item.registered.coherent_role_work is None for item in self.registrations)
-                or sum(len(item.member_fits) for item in self.assessments if item.member_fits is not None)>MAX_CROSS_PAIRS
                 or any(item.registered.membership_receipt.state!=MembershipState.COMPLETE for item in self.registrations)
                 or top>budget.maximum_registered_runs_per_role or bottom>budget.maximum_registered_runs_per_role
                 or observations>budget.maximum_fitted_observations or remaining<0 or pairs<0 or fits<0
                 or self.work.peak_temporary_byte_bound>budget.maximum_temporary_bytes):
             raise ValueError('complete Frame Cross batch lacks full independent bounded coverage')
+        if self.complete and (any(item.member_fits is None for item in self.assessments)
+                or any(not item.peak_associations_complete for item in self.registrations)
+                or sum(len(item.member_fits) for item in self.assessments)>MAX_CROSS_PAIRS):
+            raise ValueError('complete Frame Cross batch lacks full independent bounded coverage')
+        if coverage_unavailable and all(item.peak_associations_complete for item in self.registrations):
+            raise ValueError('Frame Cross batch changed its independent peak coverage outcome')
 
 
 def _validate_following_budget(stage, budget):
