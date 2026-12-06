@@ -260,7 +260,9 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
         raw_count = len(top.transitions) + len(bottom.transitions)
         before = cross_registration_retained_byte_bound(registered, before_membership=True)
         actual = cross_registration_retained_byte_bound(registered)
-        pre_fit = before + cross_anchor_competition_storage_bound(runs, raw_count)
+        pre_fit = (65536+3*runs*(8192+512*raw_count+128*runs)
+                   +cross_anchor_competition_storage_bound(runs,raw_count,role_run_counts=(
+                       registered.registered_top_run_count,registered.registered_bottom_run_count)))
 
         self.assertGreater(actual, before)
         self.assertLessEqual(actual, pre_fit)
@@ -275,6 +277,10 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
         )
 
     def test_namespaced_g4_k3_keeps_all_source_groups(self):
+        from tools.regression.report_validation import _read_common_proof
+        from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence
+        from x5crop.report.read_models import typed_read_model
+
         top, bottom, scope, _profile, _top_parent, _bottom_parent = _g4_k3_case()
         registered = _register((top, bottom, scope, _profile, _top_parent, _bottom_parent))
         raw_ids = tuple(sorted(
@@ -283,6 +289,10 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
         ))
         namespaced = namespace_frame_registration(registered, scope, raw_ids)
         wrapped = PhotoFrameCrossRegistration(scope, namespaced, raw_ids, tracking_work_bound=0)
+        replayed = _read_common_proof(typed_read_model(namespaced), RegisteredCrossEvidence)
+        self.assertEqual(replayed,namespaced)
+        self.assertEqual(cross_registration_retained_byte_bound(replayed),
+                         cross_registration_retained_byte_bound(namespaced))
 
         self.assertEqual(wrapped.original_transition_ids, raw_ids)
         self.assertEqual(len(namespaced.anchor_competitions), 2)
