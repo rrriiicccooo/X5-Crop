@@ -9,6 +9,7 @@ from tools.regression.report_validation import _read_common_proof
 from tools.tests import test_photo_frame_registration_order_replay_contract as fixture
 from tools.tests import test_global_common_size_validation_contract as global_fixture
 from x5crop.report.read_models import typed_read_model
+from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossFailureKind,
@@ -39,10 +40,14 @@ def _streaming_case(*, retained=20_000):
 
 def _stage(case, budget):
     prepared = case.prepared
-    return register_photo_frame_cross_stage(phase=prepared.phase_competition,
-        source_width_authority=prepared.source_frame_width_authority,
-        sequence_edges=prepared.sequence_edges, measurement_sets=prepared.measurement_sets,
-        source_extent=fixture.EXTENT, width_axis=prepared.width_axis, budget=budget)
+    # Rebuild the same source facts with the exact saved identities. A new
+    # allocator's longer ordinal changes real returned string storage.
+    with source_identity_scope(registered_keys=tuple(
+            (scope.identity_prefix,scope.identity_key,scope.scope_id) for scope in case.stage.frame_scopes)):
+        return register_photo_frame_cross_stage(phase=prepared.phase_competition,
+            source_width_authority=prepared.source_frame_width_authority,
+            sequence_edges=prepared.sequence_edges, measurement_sets=prepared.measurement_sets,
+            source_extent=fixture.EXTENT, width_axis=prepared.width_axis, budget=budget)
 
 
 class PhotoFrameLiveMemoryContractTest(unittest.TestCase):
