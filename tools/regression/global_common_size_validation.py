@@ -20,7 +20,10 @@ from .source_native_size_validation import _compare, _identities
 
 def _independent_bytes(lane,read_proof):
     raw=lane['independent_phase_review']
-    return 0 if raw is None else read_proof(raw,IndependentPhaseReviewPortfolio).peak_temporary_bytes
+    from .current_output_validation import read_current_output_records
+    _, qualification = read_current_output_records(lane, read_proof=read_proof)
+    return ((0 if raw is None else read_proof(raw,IndependentPhaseReviewPortfolio).peak_temporary_bytes)
+        + (0 if qualification is None else qualification.work.retained_byte_bound))
 
 
 def validate_global_common_metrology(recovery,common,*,preserved_ids=()):

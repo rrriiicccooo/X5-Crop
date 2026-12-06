@@ -195,6 +195,8 @@ def _output_replay(case):
 
 def _root(stage=None, batch=None):
     return dict(common_h_output=None, photo_frame_cross_attempt=typed_read_model(batch),
+        initial_cross_source_input=None, initial_cross_source_input_work_bound=0,
+        primary_output_qualification=None, primary_output_qualification_work=None,
         photo_frame_registration_stage=typed_read_model(stage), photo_frame_output_work=None, common_h_authority=None)
 
 
@@ -205,6 +207,7 @@ def _global_records(case):
     production["peak_temporary_bytes"] = max(stage.work.started_peak_temporary_byte_bound,
         prepared.measurement_work.peak_temporary_bytes, prepared.cross_registration_work.membership_cache_peak_temporary_bytes)
     lane = {**production, "lane_id": prepared.lane.domain.lane_id,
+        "source_scan_geometry": typed_read_model(case.source),
         "phase_competition": typed_read_model(prepared.phase_competition),
         "phase_input": typed_read_model(prepared.phase_input),
         "cross_input": typed_read_model(prepared.cross_input),

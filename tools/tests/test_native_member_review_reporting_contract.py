@@ -75,6 +75,8 @@ def _ordinary_fixture():
     if portfolio.failure is not None or len(portfolio.reviews) != 2:
         raise AssertionError('synthetic whole-request members were not retained together')
     lane = {'lane_id': common.lane_id, 'common_h_output': typed_read_model(common),
+        'initial_cross_source_input': None, 'initial_cross_source_input_work_bound': 0,
+        'primary_output_qualification': None, 'primary_output_qualification_work': None,
         'common_h_authority': typed_read_model(authority), 'native_member_review': typed_read_model(portfolio),
         'placement_proposal': typed_read_model(proposal), 'alternative_placement_proposals': [],
         'independent_phase_review': None, 'source_native_size_review': None,
@@ -130,6 +132,8 @@ def _development_fixture():
     if portfolio is None:
         raise AssertionError('synthetic failed complete window did not enter the Review consumer')
     lane = {'lane_id': common.lane_id, 'common_h_output': typed_read_model(common),
+        'initial_cross_source_input': None, 'initial_cross_source_input_work_bound': 0,
+        'primary_output_qualification': None, 'primary_output_qualification_work': None,
         'common_h_authority': typed_read_model(authority), 'native_member_review': typed_read_model(portfolio),
         'placement_proposal': {'placement_id': original.placement_proposal.placement_id},
         'placement_competition': {'placements': typed_read_model((parent,))},

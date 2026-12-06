@@ -24,6 +24,8 @@ def _context(lane, *, source_output_count, read_proof, prepared=None, placements
 
     batch, attempt = read_photo_frame_output_records(lane,
         source_output_count=source_output_count, read_proof=read_proof)
+    from .current_output_validation import read_current_output_records
+    _, qualification = read_current_output_records(lane, read_proof=read_proof)
     if placements is None:
         # The existing report owner has already required exactly one proposal
         # for each canonical placement, including unavailable attempts.
@@ -32,6 +34,7 @@ def _context(lane, *, source_output_count, read_proof, prepared=None, placements
             if item['placement_id'] is not None)
     return SimpleNamespace(
         prepared=prepared,
+        primary_output_qualification=qualification,
         common_h_output=optional('common_h_output', CommonHOutput),
         placement_competition=SimpleNamespace(
             placements=placements,

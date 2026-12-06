@@ -90,6 +90,10 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     lane.prepared.source_scan_geometry
                 ),
                 "complete_height_calibration": lane.prepared.complete_height_calibration,
+                "initial_cross_source_input": lane.prepared.initial_cross_source_input,
+                "initial_cross_source_input_work_bound": lane.prepared.initial_cross_source_input_work_bound,
+                "primary_output_qualification": lane.primary_output_qualification,
+                "primary_output_qualification_work": lane.work.primary_output_qualification_work,
                 "coarse_native_associations": lane.prepared.coarse_native_associations,
                 "base_cross_registration": (
                     lane.prepared.base_cross_registration if (

@@ -44,7 +44,7 @@ from x5crop.detection.photo_geometry.template_output import common_direct_use_bu
 from x5crop.detection.photo_geometry.output_model import OutputFootprint, fixed_output_coverage
 from x5crop.detection.photo_geometry.template_holder_fill import HolderFillAssessment
 from x5crop.detection.photo_geometry.template_model import TemplateSearchReceipt, TemplateSpec
-from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
+from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry, SourceGeometryReconciliation
 from x5crop.detection.photo_geometry.template_phase_review import (
     IndependentPhaseReview, IndependentPhaseReviewPortfolio,
     projection_input_review_capacity,
@@ -2376,6 +2376,10 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.source_native_size_review import SourceNativeSizeReview
     from x5crop.detection.photo_geometry.native_member_review import NativeMemberReviewPortfolio
     from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
+    from x5crop.detection.photo_geometry.source_geometry import SourceGeometryReconciliation
+    from x5crop.detection.photo_geometry.template_current_output import (
+        CurrentOutputQualification, CurrentOutputQualificationWork, InitialCrossSourceInput,
+    )
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2397,6 +2401,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact,
                      NativeSourceOutputSizeProof, NativeSourceOutputSizeAssessment, SourceNativeSizeReview, NativeCommonOutputSizeProof,
                      GlobalCommonSizeRecovery, NativeMemberReviewPortfolio,
+                     SourceGeometryReconciliation, CurrentOutputQualification,
+                     CurrentOutputQualificationWork, InitialCrossSourceInput,
                      CoherentCrossRoleSupport, CoherentCrossRoleWork):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
@@ -3345,12 +3351,9 @@ def _validate_geometry(
         source.scale_authority != matched_holder.axis_scales for source in sources
     ):
         raise ValueError("source geometry changed its original holder scale authority")
-    expected_shared = sources[0] if sources else None
-    try:
-        for source in sources[1:]:
-            expected_shared = expected_shared.intersect_source_state(source)
-    except ValueError:
-        expected_shared = None
+    reconciliation = (None if not sources else SourceGeometryReconciliation(
+        tuple(lane['lane_id'] for lane in geometry['lanes']), sources))
+    expected_shared = None if reconciliation is None else reconciliation.source_geometry
     expected_selected_shared = expected_shared
     frame_output_sources = {}
     for lane in geometry["lanes"]:
@@ -3438,6 +3441,12 @@ def _validate_geometry(
             expected_source_extent=expected_source_extent,
         )
         proposal = lane["placement_proposal"]
+        from .current_output_validation import validate_current_output_geometry
+        validate_current_output_geometry(lane, reconciliation=reconciliation,
+            output_authority_supported=(record['decision']['status'] == 'approved_auto' or any(
+                check['code'] == 'selected_output_footprint' and check['evaluated']
+                and check['state'] == EvidenceState.SUPPORTED.value
+                for check in record['candidate_gate']['checks'])), read_proof=_read_common_proof)
         alternatives = lane.get("alternative_placement_proposals")
         runner_id = lane.get("runner_up_placement_id")
         cross_runner_id = lane.get("cross_runner_proposal_placement_id")
@@ -4848,6 +4857,11 @@ def _validate_development(record: dict[str, Any]) -> None:
             or not isinstance(lane.get("template_alignment"), dict)
             or lane.get("placement_proposal")
             != production_lane.get("placement_proposal")
+            or any(name not in lane or lane[name] != production_lane[name] for name in (
+                "initial_cross_source_input", "initial_cross_source_input_work_bound",
+                "primary_output_qualification"))
+            or "primary_output_qualification_work" not in work
+            or work["primary_output_qualification_work"] != production_lane["primary_output_qualification_work"]
             or lane.get("alternative_placement_proposals")
             != production_lane.get("alternative_placement_proposals")
             or "independent_phase_review" not in lane
@@ -4985,6 +4999,8 @@ def _validate_development(record: dict[str, Any]) -> None:
             layout=record["measurement"]["layout"],
             source_geometry=original_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry),
             source_output_count=production_geometry["output_slot_count"], read_proof=_read_common_proof)
+        from .current_output_validation import validate_current_output_context
+        validate_current_output_context(lane, production_lane, prepared_native, read_proof=_read_common_proof)
         from .source_native_size_validation import validate_source_native_size_context
         validate_source_native_size_context(lane,production_lane,prepared_native,
             source_output_count=production_geometry['output_slot_count'],read_proof=_read_common_proof)

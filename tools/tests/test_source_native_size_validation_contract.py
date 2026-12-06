@@ -51,6 +51,8 @@ def _replay_fixture(unresolved=(3,), with_common=False):
     if review is None or not review.work.measurement_started:
         raise AssertionError('synthetic failed native budget did not enter measured Review')
     lane={'lane_id':parent.lane_id,'source_native_size_review':typed_read_model(review),
+        'initial_cross_source_input':None,'initial_cross_source_input_work_bound':0,
+        'primary_output_qualification':None,'primary_output_qualification_work':None,
         'common_h_output':typed_read_model(common),
         'common_h_authority':None if attempt is None else typed_read_model(attempt.authority),
         'photo_frame_cross_attempt':typed_read_model(batch) if common is None else None,

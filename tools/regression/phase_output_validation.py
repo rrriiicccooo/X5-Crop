@@ -380,8 +380,11 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         ("max_compatible_pairs", "maximum_compatible_pairs"),
         ("max_evaluated_fits", "maximum_evaluated_fits"))})
     from x5crop.detection.photo_geometry.native_trace_continuity import NativeTraceContinuityEvidence
+    from .current_output_validation import read_current_output_records
+    capture, qualification = read_current_output_records(production, read_proof=read_proof)
     prepared = SimpleNamespace(lane=source_lane, layout=layout, phase_input=inputs,
         cross_input=cross_input,
+        initial_cross_source_input=capture, output_slot_count=phase.template.count,
         source_frame_width_authority=read_proof(lane['source_frame_width_authority'],SourceFrameWidthAuthority),
         sequence_edges=inputs.observations,
         phase_competition=phase, source_scan_geometry=read_proof(lane["source_scan_geometry"], SourceScanGeometry),
@@ -406,7 +409,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
     recovery=production['global_common_size_recovery']
     retained += 0 if recovery is None else read_proof(recovery,GlobalCommonSizeRecovery).own_retained_byte_bound
-    from x5crop.detection.photo_geometry.template_runtime_model import photo_frame_post_gate_retained_byte_bound
+    from x5crop.detection.photo_geometry.template_runtime_model import (
+        photo_frame_post_gate_retained_byte_bound, current_output_retained_byte_bound,
+    )
+    retained += current_output_retained_byte_bound(prepared, qualification)
     from .photo_frame_report_validation import read_photo_frame_output_records
     batch,attempt=read_photo_frame_output_records(production,
         source_output_count=source_output_count,read_proof=read_proof)

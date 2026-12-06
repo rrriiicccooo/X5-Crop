@@ -19,7 +19,7 @@ from x5crop.detection.photo_geometry.template_cross_model import (
 )
 from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
-from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane
+from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane, _query_intents
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFailureKind, PhaseFitResult, PhaseFitStatus, TemplatePhaseInput
 from x5crop.detection.photo_geometry.template_phase_model import best_placement_lattice_authority
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
@@ -147,7 +147,14 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
                                else (BoundaryAxis.Y, BoundaryAxis.X))
     box = source_lane_box(source_lane, layout)
     width, height = axis_interval(box, width_axis), axis_interval(box, height_axis)
-    bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, phase.template.count)
+    # Compile the original logical-intent reserve; concrete query rows are a
+    # separate pixel ledger and need not have the logical-intent count.
+    original_source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
+    logical_count = len(_query_intents(physical_identity=phase.template.template_id,
+        frame_spec=original_source.frame_spec, count=phase.template.count)) + 1
+    bounds, work_bounds = _bounds_for_lane(source_lane.domain.work_box, logical_count, phase.template.count)
+    from .current_output_validation import read_current_output_records
+    capture, qualification = read_current_output_records(production, read_proof=read_proof)
     bindings = tuple(read_proof(item, CrossRoleBinding) for item in lane["observations"]["registered_top_bottom_bindings"])
     prepared = SimpleNamespace(
         phase_competition=phase, phase_input=read_proof(lane["phase_input"], TemplatePhaseInput),
@@ -155,7 +162,9 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         cross_competition=read_proof(lane["cross_competition"], CrossFitCompetition),
         cross_registration_work=read_proof(lane["cross_registration_work"], CrossRegistrationWorkReceipt),
         measurement_work=read_proof(lane["measurement_work"], TemplateMeasurementWorkReceipt),
-        measurement_plan=SimpleNamespace(pixel_bounds=bounds), measurement_sets=queries,
+        measurement_plan=SimpleNamespace(pixel_bounds=bounds, work_bounds=work_bounds), measurement_sets=queries,
+        initial_cross_source_input=capture,
+        initial_cross_source_input_work_bound=production['initial_cross_source_input_work_bound'],
         sequence_edges=tuple(read_proof(item, BoundaryEdgeObservation) for item in lane["observations"]["sequence_edges"]),
         source_frame_width_authority=read_proof(lane["source_frame_width_authority"], SourceFrameWidthAuthority),
         top_cross_bindings=tuple(binding for binding in bindings if binding.role == BoundaryRole.TOP),
@@ -239,7 +248,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         raise ValueError("native Frame output invented a canonical outer placement")
     validate_photo_frame_output_replay(prepared, batch, attempt,
         source_geometry=source_geometry, source_output_count=source_output_count,
-        layout=layout, outer_placement=outer)
+        layout=layout, outer_placement=outer,
+        additional_retained_temporary_bytes=0 if qualification is None else qualification.work.retained_byte_bound)
     return prepared
 
 

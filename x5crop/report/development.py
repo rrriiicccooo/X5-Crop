@@ -144,6 +144,9 @@ def development_report_facts(
                 "sequence_connections": typed_read_model(lane.prepared.sequence_connections),
                 "source_scan_geometry": typed_read_model(lane.prepared.source_scan_geometry),
                 "complete_height_calibration": typed_read_model(lane.prepared.complete_height_calibration),
+                "initial_cross_source_input": typed_read_model(lane.prepared.initial_cross_source_input),
+                "initial_cross_source_input_work_bound": lane.prepared.initial_cross_source_input_work_bound,
+                "primary_output_qualification": typed_read_model(lane.primary_output_qualification),
                 "complete_phase_output": typed_read_model(lane.complete_phase_output),
                 "template_spec": typed_read_model(lane.prepared.template_spec),
                 "search": {
@@ -423,6 +426,7 @@ def development_report_facts(
                         lane.work.content_evaluation_count
                     ),
                     "proposal_projection_count": lane.work.proposal_projection_count,
+                    "primary_output_qualification_work": typed_read_model(lane.work.primary_output_qualification_work),
                     "common_h_composition_count": lane.work.common_h_composition_count,
                     "proposal_output_evaluation_count": (
                         lane.work.proposal_output_evaluation_count

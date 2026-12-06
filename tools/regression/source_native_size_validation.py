@@ -119,6 +119,8 @@ def validate_source_native_size_context(lane, production, prepared, *, source_ou
             output_footprints=tuple(read_proof(item,OutputFootprint) for item in proposal['output_footprints']),
             direct_use_budget_assessments=tuple(SimpleNamespace(state=EvidenceState(item['state']))
                 for item in proposal['direct_use_budget_assessments'])))
+    from .current_output_validation import read_current_output_records
+    _, original.primary_output_qualification = read_current_output_records(production, read_proof=read_proof)
     raw_independent=lane['independent_phase_review']
     independent=(None if raw_independent is None else read_proof(raw_independent,IndependentPhaseReviewPortfolio))
     preserved=_identities(typed_read_model(batch),typed_read_model(placements),proposal)

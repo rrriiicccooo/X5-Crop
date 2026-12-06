@@ -1,0 +1,194 @@
+"""Bind the current primary's recorded proof to its actual report parents.
+
+Compact reports replay the small frozen proof and its own output binding.
+Development additionally verifies original registry coverage and the compiled
+resource reserve. The compact verifier replays native/Grid bounds once; the
+development reader reuses those verified facts and never selects a candidate.
+"""
+
+from x5crop.domain import EvidenceState
+from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
+from x5crop.detection.photo_geometry.template_current_output import (
+    CurrentOutputQualification, CurrentOutputQualificationWork, InitialCrossSourceInput,
+    _membership_plan,
+)
+from x5crop.detection.photo_geometry.template_measurement_plan_model import MAX_WORK_UNITS
+from x5crop.detection.photo_geometry.template_native_grid_association import (
+    assess_native_grid_association, native_grid_bytes_bound,
+)
+from x5crop.detection.photo_geometry.template_output_qualification import (
+    PhaseOutputGeometryFacts, PhaseMemberCrossInput, PhaseMemberCrossCompetition,
+    output_qualification_bytes_bound, output_qualification_work_bound,
+)
+from x5crop.detection.photo_geometry.template_phase_admission import (
+    assess_phase_member_admission, admission_proof_bytes_bound,
+)
+from x5crop.detection.photo_geometry.template_registration import (
+    membership_projection_coverage, local_cross_refinements_closed,
+)
+from x5crop.detection.photo_geometry.template_runtime_model import (
+    current_output_parent_live_temporary_bytes, template_placement_peak_temporary_bytes,
+)
+from x5crop.report.read_models import typed_read_model
+
+
+def read_current_output_records(lane, *, read_proof):
+    required = ('initial_cross_source_input', 'initial_cross_source_input_work_bound',
+                'primary_output_qualification', 'primary_output_qualification_work')
+    if any(name not in lane for name in required):
+        raise ValueError('lane lost its current primary geometry or paid input facts')
+    capture_raw = lane['initial_cross_source_input']
+    capture = None if capture_raw is None else read_proof(capture_raw, InitialCrossSourceInput)
+    qualification_raw = lane['primary_output_qualification']
+    qualification = (None if qualification_raw is None else
+                     read_proof(qualification_raw, CurrentOutputQualification))
+    work_raw = lane['primary_output_qualification_work']
+    work = None if work_raw is None else read_proof(work_raw, CurrentOutputQualificationWork)
+    capture_work = lane['initial_cross_source_input_work_bound']
+    if (type(capture_work) is not int or capture_work < 0
+            or capture is None and capture_work not in (0, 32)
+            or capture is not None and capture_work != capture.work_bound
+            or (None if qualification is None else qualification.work) != work
+            or work is not None and (work.input_capture_work_bound != capture_work
+                or work.maximum_work_units > MAX_WORK_UNITS)):
+        raise ValueError('current primary geometry changed its actual input or own paid work')
+    return capture, qualification
+
+
+def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, read_proof):
+    capture, qualification = read_current_output_records(lane, read_proof=read_proof)
+    source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
+    if capture is not None and (
+            capture.source_geometry.frame_spec != source.frame_spec
+            or capture.source_geometry.scale_authority != source.scale_authority
+            or capture.source_geometry.width_state != source.width_state):
+        raise ValueError('current primary input borrowed another source W or scan-window authority')
+    common = lane['common_h_output']
+    ordinary_selected = (lane['selected_placement_id'] is not None
+        and (common is None or lane['selected_placement_id'] != common['placement_id']))
+    if output_authority_supported and ordinary_selected and (
+            qualification is None or qualification.geometry_state != EvidenceState.SUPPORTED):
+        raise ValueError('ordinary output authority lacks its independently qualified geometry')
+    if qualification is None:
+        return
+    proposal = lane['placement_proposal']
+    if (qualification.lane_id != lane['lane_id']
+            or qualification.proposal_placement_id != proposal['placement_id']
+            or list(qualification.proposal_geometry_ids)
+                != [output['geometry_id'] for output in proposal['output_footprints']]
+            or qualification.work.peak_temporary_byte_bound > lane['peak_temporary_bytes']):
+        raise ValueError('current primary geometry borrowed a different proposal or output set')
+    evidence = qualification.evidence
+    if evidence is None:
+        return
+    alignment = lane['template_alignment']
+    context = evidence.cross_context
+    competition = context.competition
+    best = competition.best
+    if (capture is None or context.initial_source_scan_geometry != capture.source_geometry
+            or context.source_scan_geometry != source
+            or evidence.source_reconciliation != reconciliation
+            or typed_read_model(evidence.outputs) != proposal['output_footprints']
+            or typed_read_model(evidence.budgets) != proposal['direct_use_budget_assessments']
+            or typed_read_model(evidence.width) != lane['source_frame_width_authority']
+            or not lane['retained_adjacency_assessments']
+            or typed_read_model(evidence.adjacency) != lane['retained_adjacency_assessments'][0]
+            or competition.status.value != lane['cross_status']
+            or (None if competition.failure_kind is None else competition.failure_kind.value)
+                != lane['cross_failure_kind']
+            or typed_read_model(competition.aperture_aspect_ratio_authority)
+                != lane['aperture_aspect_ratio_authority']
+            or best is None
+            or typed_read_model(best.longitudinal_projection_authority)
+                != lane['cross_longitudinal_projection_authority']
+            or best.line_projection_basis.value != lane['cross_line_projection_basis']
+            or best.height_projection_basis.value != lane['cross_height_projection_basis']
+            or (None if best.height_inference_basis is None else best.height_inference_basis.value)
+                != lane['cross_height_inference_basis']):
+        raise ValueError('current primary geometry changed its produced source, Cross or output parents')
+    for name in ('global_lattice_authority', 'calibrated_nominal_grid_evidence',
+                 'adjacency_observation_coverage', 'adjacency_continuity_observations',
+                 'direct_role_binding_authority', 'outer_frame_observation_authority'):
+        if typed_read_model(getattr(evidence.phase, name)) != alignment[name]:
+            raise ValueError('current primary geometry borrowed different final phase facts')
+    direct_regions = [
+        {'observation_id': str(binding.observation_id), 'role': binding.role.value,
+         'independent_support_region_count': binding.independent_support_region_count,
+         'photo_domain_support': typed_read_model(binding.photo_domain_support)}
+        for binding in best.direct_bindings
+    ]
+    if direct_regions != lane['cross_direct_support_regions']:
+        raise ValueError('current primary geometry changed its actual direct Cross bindings')
+    if evidence.native_grid is not None and evidence.native_grid != assess_native_grid_association(
+            evidence.phase, evidence.width):
+        raise ValueError('current primary native/Grid bounds do not reproduce their actual physical inputs')
+
+
+def validate_current_output_context(lane, production, prepared, *, read_proof):
+    """Replay actual registry/fees, retaining the recorded native/Grid result."""
+    for name in ('initial_cross_source_input', 'initial_cross_source_input_work_bound',
+                 'primary_output_qualification'):
+        if name not in lane or lane[name] != production[name]:
+            raise ValueError('development current primary geometry changed production facts')
+    work_raw = lane['work'].get('primary_output_qualification_work')
+    if work_raw != production['primary_output_qualification_work']:
+        raise ValueError('development current primary geometry changed its complete work receipt')
+    capture, qualification = read_current_output_records(production, read_proof=read_proof)
+    if qualification is None:
+        return
+    work = qualification.work
+    reserve = prepared.measurement_plan.work_bounds.primary_output_qualification_work_units
+    available = max(0, prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                    - current_output_parent_live_temporary_bytes(prepared))
+    if (work.maximum_work_units != reserve or work.maximum_temporary_bytes != available
+            or min(lane['work']['peak_temporary_bytes'], production['peak_temporary_bytes'])
+                < template_placement_peak_temporary_bytes(prepared, current_output_qualification=qualification)):
+        raise ValueError('current primary geometry changed its original compiled work or live allocation reserve')
+    if capture is not None and (
+            prepared.cross_input.fixed_height_px != capture.source_geometry.height_state.extent_projection_px()
+            or prepared.cross_input.canonical_fixed_height_px
+                != capture.source_geometry.height_state.extent_projection_px().center):
+        raise ValueError('current primary Cross input fed back its selected H')
+    evidence = qualification.evidence
+    if evidence is None:
+        return
+    phase = prepared.phase_competition
+    cross = prepared.cross_competition
+    inputs = prepared.cross_input
+    registration = prepared.cross_registration_work
+    membership = registration.membership
+    context = evidence.cross_context
+    expected_input = PhaseMemberCrossInput(inputs.template, inputs.fixed_height_px,
+        inputs.canonical_fixed_height_px, inputs.longitudinal_support_domain_groups_px,
+        inputs.photo_support_role_observation_ids)
+    expected_competition = PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up,
+        cross.receipt, cross.failure_kind, cross.aperture_aspect_ratio_authority)
+    coverage = membership_projection_coverage(membership, prepared.raw_cross_observations,
+        (*inputs.top_bindings, *inputs.bottom_bindings))
+    if (evidence.phase != PhaseOutputGeometryFacts.from_phase(phase)
+            or context.cross_input != expected_input or context.competition != expected_competition
+            or context.membership_state != (None if membership is None else membership.state)
+            or context.membership_scope_states != (() if membership is None else
+                tuple(scope.state for scope in membership.scopes))
+            or context.membership_projection_complete != (coverage is not None)
+            or context.local_refinements_closed != local_cross_refinements_closed(registration)
+            or context.solver_top_observation_ids != tuple(binding.observation_id for binding in inputs.top_bindings)
+            or context.solver_bottom_observation_ids != tuple(binding.observation_id for binding in inputs.bottom_bindings)
+            or context.registration_observation_ids != tuple(item.observation_id for item in prepared.raw_cross_observations)
+            or context.photo_domain_support_work != registration.photo_domain_support_work
+            or evidence.admission != assess_phase_member_admission(phase.best, phase.best,
+                holder_span_px=prepared.phase_input.holder_span_px, source_domain=prepared.phase_input.source_domain)):
+        raise ValueError('current primary geometry changed its full registry, admission or actual phase/Cross inputs')
+    roles = len(phase.best.role_bindings)
+    base_planning = output_qualification_work_bound(roles)
+    plan = _membership_plan(prepared,
+        maximum_work_units=max(0, reserve-work.input_capture_work_bound-base_planning),
+        maximum_temporary_bytes=available)
+    grid_bytes = 0 if evidence.native_grid is None else native_grid_bytes_bound(roles)
+    check_bytes = output_qualification_bytes_bound(roles)
+    retained = admission_proof_bytes_bound(roles) + plan.context_bytes + grid_bytes + check_bytes
+    peak = max(plan.peak_bytes, retained + max(grid_bytes, check_bytes))
+    if (not plan.admitted or work.planning_work_bound != base_planning+plan.planning_work
+            or work.membership_check_work_bound != plan.work
+            or work.retained_byte_bound != retained or work.peak_temporary_byte_bound != peak):
+        raise ValueError('current primary geometry changed its complete metadata work or live proof bodies')
