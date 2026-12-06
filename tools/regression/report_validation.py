@@ -99,7 +99,7 @@ from x5crop.detection.photo_geometry.template_cross_model import (
     CrossLongitudinalProjectionBasis,
     CrossLongitudinalProjectionFailureKind,
     CrossRetainedProposalBasis,
-    CrossFitCompetition, CrossRoleBinding, CrossAnchorCompetition, TemplateCrossInput,
+    CrossFitCompetition, CrossRoleBinding, TemplateCrossInput,
     cross_role_authorized_by_measurement,
 )
 from x5crop.detection.photo_geometry.coherent_cross_roles import (
@@ -123,8 +123,6 @@ from x5crop.detection.photo_geometry.template_placement import (
 from x5crop.detection.photo_geometry.template_registration import (
     CrossRegistrationWorkReceipt,
     complete_family_evaluations,
-    cross_membership_parents,
-    validate_cross_anchor_competitions,
     validate_cross_family_provenance,
     validate_membership_registration,
     membership_projection_coverage, project_cross_solver_bindings,
@@ -1289,20 +1287,18 @@ def _validate_cross_measurement_support(
     observations = lane.get("observations", {})
     raw = observations.get("raw_top_bottom_lines")
     bindings = observations.get("registered_top_bottom_bindings")
-    anchor_records = observations.get("cross_anchor_competitions")
-    if (not isinstance(raw, list) or not isinstance(bindings, list)
-            or not isinstance(anchor_records, list)):
+    if not isinstance(raw, list) or not isinstance(bindings, list):
         raise ValueError("Cross measured support records are missing")
-    anchor_competitions = tuple(
-        _read_common_proof(item, CrossAnchorCompetition)
-        for item in anchor_records
-    )
+    if observations.get("cross_anchor_competitions"):
+        raise ValueError("global Cross report carried a native-only alternative-anchor ledger")
     if "base_cross_registration" in lane:
         base_registration = _read_common_proof(
             lane["base_cross_registration"], RegisteredCrossEvidence
         )
-        if anchor_competitions != base_registration.anchor_competitions:
-            raise ValueError("Cross report changed its alternative-anchor parent ledger")
+        if (base_registration.anchor_competitions
+                or any(item.membership_parent_competition_ids
+                       for item in base_registration.family_resolutions)):
+            raise ValueError("global Cross report carried a native-only alternative-anchor parent")
     work = lane.get("cross_registration_work")
     if not isinstance(work, dict) or set(work) != {field.name for field in fields(CrossRegistrationWorkReceipt)}:
         raise ValueError("Cross registration work is incomplete")
@@ -1323,10 +1319,6 @@ def _validate_cross_measurement_support(
     raw_ids = {item["observation_id"] for item in raw}
     if len(raw_ids) != len(raw):
         raise ValueError("Cross measured support observations are duplicated")
-    raw_observations = tuple(
-        _read_common_proof(item, PhotoBoundaryObservation) for item in raw
-    )
-    validate_cross_anchor_competitions(anchor_competitions, raw_observations)
     coarse = lane.get("search", {}).get("coarse_strip_support", {})
     enclosing = coarse.get("enclosing_support")
     coarse_ids = set()
@@ -1515,7 +1507,6 @@ def _validate_cross_measurement_support(
         ) for item in raw},
         {ObservationId(identity): tuple(item["conditional_family_ids"])
          for identity, item in registered.items()},
-        anchor_competitions=anchor_competitions,
     )
     membership_atoms = {ObservationId(item['observation_id']): MembershipAtom(
         ObservationId(item['observation_id']), tuple(map(ObservationId, item['transition_ids'])),
@@ -1529,23 +1520,21 @@ def _validate_cross_measurement_support(
         {ObservationId(item['observation_id']): BoundaryRole(item['role']) for item in raw}, membership_counts,
         frozenset(ObservationId(identity) for identity, binding in registered.items()
                   if identity in raw_ids and binding['evidence'] == 'template_local_refinement'),
-        receipt.fit_attempt_count, anchor_competitions=anchor_competitions)
+        receipt.fit_attempt_count)
     if receipt.photo_domain_support_peak_temporary_bytes > lane.get("work", {}).get("peak_temporary_bytes", 0):
         raise ValueError("photo-local support working memory is absent from the source work receipt")
     if receipt.membership is not None:
         if receipt.membership_cache_peak_temporary_bytes > lane.get("work", {}).get("peak_temporary_bytes", 0):
             raise ValueError("membership working memory is absent from the source work receipt")
         parent_by_id = {
-            identity: (parent, policy)
-            for identity, parent, policy in cross_membership_parents(
-                tuple(families), anchor_competitions
-            )
+            identity: parent
+            for identity, parent, _policy in cross_membership_parents(tuple(families))
         }
         remaining = receipt.membership.initial_visit_budget
         retained_scope_prefix_bytes = receipt.membership.initial_retained_scope_prefix_bytes
         for scope in receipt.membership.scopes:
             try:
-                parent, policy = parent_by_id[scope.parent_family_id]
+                parent = parent_by_id[scope.parent_family_id]
             except KeyError as error:
                 raise ValueError("membership scope lost its typed parent") from error
             query_ids = {transitions[str(identity)]['query_id'] for identity in parent.member_transition_ids}
@@ -1562,8 +1551,7 @@ def _validate_cross_measurement_support(
                 atoms=tuple(membership_atoms[key] for key in parent.member_observation_ids),
                 transitions=points, query_trace_positions_px=tuple(query['trace_positions_px']),
                 scale_px_per_mm=query['boundary_axis_scale_px_per_mm']['maximum'], remaining_visits=remaining,
-                retained_scope_prefix_bytes=retained_scope_prefix_bytes,
-                anchor_policy=policy)
+                retained_scope_prefix_bytes=retained_scope_prefix_bytes)
             if replayed != scope:
                 raise ValueError("membership enumeration or actual work is not reproducible from original measurements")
             remaining -= replayed.work.visited_count

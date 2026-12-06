@@ -127,6 +127,8 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
     an accidental match through a fresh allocator ordinal.  Original inputs
     retain their identities; no generic ID stripping or ordinal mapping occurs.
     """
+    if getattr(prepared, "cross_anchor_competitions", ()):
+        raise ValueError("native Frame replay received a global alternative-anchor parent")
     original = (prepared.phase_competition, prepared.phase_input,
         prepared.cross_input, prepared.cross_competition, prepared.cross_registration_work,
         prepared.measurement_work, prepared.measurement_plan, prepared.measurement_sets,

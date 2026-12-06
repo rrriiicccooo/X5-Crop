@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObserv
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority, common_h_fit_members
 from x5crop.detection.photo_geometry.template_cross_model import (
-    CrossAnchorCompetition, CrossBoundaryFamilyUse, CrossBoundaryFamilyResolution, CrossFitCompetition,
+    CrossBoundaryFamilyUse, CrossBoundaryFamilyResolution, CrossFitCompetition,
     CrossFitStatus, CrossRoleBinding, TemplateCrossInput,
 )
 from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
@@ -158,14 +158,18 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     bindings = tuple(read_proof(item, CrossRoleBinding) for item in lane["observations"]["registered_top_bottom_bindings"])
     base_registration = (None if lane["base_cross_registration"] is None
                         else read_proof(lane["base_cross_registration"], RegisteredCrossEvidence))
-    anchor_records = lane["observations"].get("cross_anchor_competitions")
-    if not isinstance(anchor_records, list):
-        raise ValueError("native Frame report lost its alternative-anchor ledger")
-    anchor_competitions = tuple(
-        read_proof(item, CrossAnchorCompetition) for item in anchor_records
-    )
-    if base_registration is not None and anchor_competitions != base_registration.anchor_competitions:
-        raise ValueError("native Frame report changed its alternative-anchor parent ledger")
+    family_records = lane["observations"].get("cross_boundary_family_resolutions", ())
+    if (lane["observations"].get("cross_anchor_competitions")
+            or not isinstance(family_records, list)
+            or any(not isinstance(item, dict)
+                   or item.get("membership_parent_competition_ids")
+                   for item in family_records)):
+        raise ValueError("native Frame report carried a global alternative-anchor ledger")
+    if (base_registration is not None
+            and (base_registration.anchor_competitions
+                 or any(item.membership_parent_competition_ids
+                        for item in base_registration.family_resolutions))):
+        raise ValueError("native Frame report carried a global alternative-anchor parent")
     prepared = SimpleNamespace(
         phase_competition=phase, phase_input=read_proof(lane["phase_input"], TemplatePhaseInput),
         cross_input=read_proof(lane["cross_input"], TemplateCrossInput),
@@ -183,7 +187,10 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
             for item in lane['observations']['raw_top_bottom_lines']),
         cross_boundary_family_resolutions=tuple(read_proof(item, CrossBoundaryFamilyResolution)
             for item in lane['observations']['cross_boundary_family_resolutions']),
-        cross_anchor_competitions=anchor_competitions,
+        # Global registration stays fixed-all.  Alternative parents are owned
+        # only by the nested PhotoFrameCrossRegistration typed records and are
+        # replayed by register_prepared_photo_frame_cross.
+        cross_anchor_competitions=(),
         output_slot_count=phase.template.count, width_axis=width_axis,
         width_authority_px=width, height_authority_px=height, lane=source_lane,
         source_scan_geometry=source_geometry,
@@ -281,8 +288,7 @@ def _requires_early_registration(prepared):
         and base.registered_top_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and base.registered_bottom_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and len(project_cross_solver_bindings(canonical)) <= prepared.cross_input.maximum_fitted_observations
-        and (bool(base.anchor_competitions) or any(
-            not item.membership_parent_family_ids
-            and item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
-            and item.state == EvidenceState.UNAVAILABLE
-            for item in base.family_resolutions)))
+        and any(not item.membership_parent_family_ids
+                and item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+                and item.state == EvidenceState.UNAVAILABLE
+                for item in base.family_resolutions))

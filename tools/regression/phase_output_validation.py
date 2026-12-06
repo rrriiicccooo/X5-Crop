@@ -43,7 +43,6 @@ _ALLOCATED_PREFIXES = frozenset({
     "phase-member-output", "template-output-footprint", "joint-placement-projection",
     "common-phase-footprint", "enclosing-support-aperture", "enclosing-support-aperture-unavailable",
     "membership-proposal-run", "membership-proposal-family",
-    "cross-anchor-competition",
     "registered-cross-run", "constrained-cross-run",
     'phase-member-native-placement', 'phase-member-native-outer-placement',
     'photo-frame-common-output',
@@ -142,14 +141,6 @@ def _registered_replay_identity_context(lane, read_proof):
             prefix, _, _ = identity.rpartition(":")
             if prefix in {"format-role-bound-line", "constrained-family-line", "membership-proposal-line"}:
                 keys.append((prefix, (family["role"], *sorted(transitions)), identity))
-    for competition in lane["base_cross_registration"].get("anchor_competitions", ()):
-        prefix, _, _ = competition["competition_id"].rpartition(":")
-        if prefix == "cross-anchor-competition":
-            keys.append((
-                prefix,
-                (competition["role"], *competition["member_observation_ids"]),
-                competition["competition_id"],
-            ))
     for raw in lane["observations"]["registered_top_bottom_bindings"]:
         binding = read_proof(raw, CrossRoleBinding)
         prefix, _, _ = binding.run_id.rpartition(":")
@@ -241,11 +232,18 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     lane_box = source_lane_box(source_lane, layout)
     width_authority = axis_interval(lane_box, width_axis)
     height_authority = axis_interval(lane_box, height_axis)
+    family_records = lane["observations"].get("cross_boundary_family_resolutions", ())
+    if (lane["observations"].get("cross_anchor_competitions")
+            or not isinstance(family_records, list)
+            or any(not isinstance(item, dict)
+                   or item.get("membership_parent_competition_ids")
+                   for item in family_records)):
+        raise ValueError("phase report carried a native-only alternative-anchor ledger")
     base = read_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
-    anchor_records = lane["observations"].get("cross_anchor_competitions")
-    if (not isinstance(anchor_records, list)
-            or anchor_records != typed_read_model(base.anchor_competitions)):
-        raise ValueError("phase report changed its alternative-anchor parent ledger")
+    if (base.anchor_competitions
+            or any(item.membership_parent_competition_ids
+                   for item in base.family_resolutions)):
+        raise ValueError("phase report carried a native-only alternative-anchor parent")
     early_registration = read_photo_frame_registration_stage(lane, read_proof=read_proof)
     validate_photo_frame_membership_initial_state(early_registration, base.membership_receipt)
     initial_visits = MAXIMUM_MEMBERSHIP_VISITS - (
