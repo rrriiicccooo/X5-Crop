@@ -1948,6 +1948,10 @@ gradient、全部顶点的 first-order gap，并要求 `gap <= robust_fit_tolera
 必然属于不同 family；两项验收事实分别保存在 `BoundaryFamilyFitReceipt`。同一并集的 canonical
 失败记录与 conditional 成功记录共用一次数值结果，账本按完整 raw union 去重计数。新增线与 family
 使用独立编号前缀，不改变原有两侧 registration 和后续精修的编号顺序。
+完整并集已经成为 canonical observation 的 family 只保留该 observation 与 receipt，不再持有后续
+不会消费的原拟合数组和 prepared points；未通过 canonical 规则的 family 仍保留全部原输入及稳健
+拟合，供上述完整约束精修使用。同一并集的局部索引直接使用原不可变 `ObservationId` tuple，
+不另复制字符串键；原数值 LRU 的容量及 source 结束时释放规则保持，不据此新增可用内存或权限。
 完整并集仍不成立的有条件 family 可以进一步保留完整原子的归属解释。原 canonical observation
 不可拆分；该 family 中全部至少两区域的 observation 同时固定为 anchor，其余原子只作为整体加入。
 在这个固定原子宇宙内，以同 trace 不同 identity 冲突和完整物理域为空作单调剪枝，完整枚举所有包含极大集合。

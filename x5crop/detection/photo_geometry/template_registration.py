@@ -1121,7 +1121,7 @@ def _merge_registered_cross_families(
 
     if len(values) < 2:
         return values, 0, (), 0
-    fit_cache: dict[tuple[str, ...], BoundaryFamilyFit] = {}
+    fit_cache: dict[tuple[ObservationId, ...], BoundaryFamilyFit] = {}
     attempts = 0
 
     def fit(members: tuple[PhotoBoundaryObservation, ...]) -> BoundaryFamilyFit:
@@ -1136,7 +1136,7 @@ def _merge_registered_cross_families(
                 key=str,
             )
         )
-        key = tuple(map(str, identities))
+        key = identities
         if key not in fit_cache:
             attempts += 1
             fit_cache[key] = fit_boundary_family(
@@ -1184,7 +1184,7 @@ def _merge_registered_cross_families(
             }, key=str))
             if conditional and (
                 member_transition_ids in existing_unions
-                or tuple(map(str, member_transition_ids)) in fit_cache
+                or member_transition_ids in fit_cache
             ):
                 continue
             family_id = physical_fact_id(
@@ -1219,7 +1219,7 @@ def _merge_registered_cross_families(
     # estimate. New observation identities cannot enter canonical grouping or
     # change the order in which any original observation is materialized.
     conditional_results: dict[
-        tuple[str, ...], tuple[PhotoBoundaryObservation | None, BoundaryFamilyFitReceipt]
+        tuple[ObservationId, ...], tuple[PhotoBoundaryObservation | None, BoundaryFamilyFitReceipt]
     ] = {}
     additional_observations: dict[ObservationId, PhotoBoundaryObservation] = {}
     original_ids = {item.observation_id for item in merged}
@@ -1228,7 +1228,7 @@ def _merge_registered_cross_families(
         if family.state == EvidenceState.SUPPORTED:
             final_resolutions.append(family)
             continue
-        key = tuple(map(str, family.member_transition_ids))
+        key = family.member_transition_ids
         if key not in conditional_results:
             conditional_results[key] = complete_boundary_family_proposal(fit_cache[key])
         proposal, refit_receipt = conditional_results[key]

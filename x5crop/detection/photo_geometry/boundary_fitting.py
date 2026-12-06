@@ -253,9 +253,16 @@ def fit_boundary_family(
         spec=spec,
     )
     retained = () if original is None else original.transition_ids
+    canonical = original if set(retained) == set(transition_ids) else None
+    receipt = BoundaryFamilyFitReceipt(fitted.receipt, retained, None)
+    if canonical is not None:
+        # Complete canonical families never enter the conditional recovery
+        # body. Their raw observations and receipt are the retained result;
+        # fitted arrays and prepared point buffers have no later consumer.
+        return BoundaryFamilyFit(canonical, receipt, None, None)
     return BoundaryFamilyFit(
-        original if set(retained) == set(transition_ids) else None,
-        BoundaryFamilyFitReceipt(fitted.receipt, retained, None),
+        None,
+        receipt,
         _BoundaryFamilyInputs(
             measurement_set, points, queried_traces, role, source_axis_long,
             boundary_axis_scale_px_per_mm, spec,
