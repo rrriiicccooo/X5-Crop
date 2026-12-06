@@ -24,8 +24,20 @@ from x5crop.detection.photo_geometry.measurement_model import (
 )
 from x5crop.detection.photo_geometry.measurement_points import TransitionPoint
 from x5crop.detection.photo_geometry.model import spatial_support_region_index
+from x5crop.detection.photo_geometry import physical_trace_association
 from tools.tests.measurement_fixture_support import _broad_point
 from tools.tests.broad_association_fixture_support import broad_material_tail_fixture
+
+
+_ASSOCIATION_ROOTS = {"associate_broad_material", "associate_physical_trace_peaks"}
+
+
+def _association_frame_matches(frame, module_name: str) -> bool:
+    actual = frame.f_globals.get("__name__")
+    return actual == module_name or (
+        module_name == associate_broad_material.__module__
+        and actual == physical_trace_association.__name__
+    )
 
 
 def _path_sets(result: BroadAssociationResult) -> set[frozenset[ObservationId]]:
@@ -158,7 +170,7 @@ def _live_broad_index_storage(frame, module_name: str, *,
 
     cursor = frame
     while cursor:
-        if cursor.f_globals.get("__name__") == module_name:
+        if _association_frame_matches(cursor, module_name):
             values = cursor.f_locals
             if cursor.f_code.co_name == "visit":
                 entry_count = values.get("entry_count")
@@ -226,7 +238,7 @@ def _live_broad_index_storage(frame, module_name: str, *,
             elif cursor.f_code.co_name == "viability":
                 for name in ("pool", "forward", "backward", "result"):
                     slots += count_container(values.get(name))
-            elif cursor.f_code.co_name == "associate_broad_material":
+            elif cursor.f_code.co_name in _ASSOCIATION_ROOTS:
                 # The fixed 64P + 80T input-index contract is checked
                 # separately; count only the global completed path storage
                 # that remains live across DFS frames here.
@@ -257,7 +269,8 @@ def _broad_storage_snapshot(frame, event, argument, module_name):
     if event == "return" and frame.f_code.co_name == "bit":
         temporary_masks = (argument,)
         parent = frame
-        while parent.f_code.co_name != 'associate_broad_material' or parent.f_globals.get('__name__') != module_name:
+        while (parent.f_code.co_name not in _ASSOCIATION_ROOTS
+               or not _association_frame_matches(parent, module_name)):
             parent = parent.f_back
         raw_count = len(parent.f_locals['component'])
         digits = (raw_count + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
@@ -294,10 +307,10 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             return inspect_return
 
         def observe(frame, event, _argument):
-            if (event == 'call' and frame.f_globals.get('__name__') == module_name
+            if (event == 'call' and _association_frame_matches(frame, module_name)
                     and frame.f_code.co_name in ('visit', 'pair_bounds')):
                 parent = frame
-                while parent.f_code.co_name != 'associate_broad_material':
+                while parent.f_code.co_name not in _ASSOCIATION_ROOTS:
                     parent = parent.f_back
                 component = tuple(parent.f_locals['component'])
                 if frame.f_code.co_name == 'visit':
@@ -342,8 +355,8 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             module_name = associate_broad_material.__module__
 
             def observe(frame, event, _argument):
-                if (frame.f_globals.get('__name__') == module_name
-                        and frame.f_code.co_name == 'associate_broad_material'):
+                if (_association_frame_matches(frame, module_name)
+                        and frame.f_code.co_name in _ASSOCIATION_ROOTS):
                     table = frame.f_locals.get('ranks')
                     if isinstance(table, dict):
                         tables.add(id(table))
@@ -804,7 +817,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             module_name = associate_broad_material.__module__
 
             def inspect_live(frame, event, argument):
-                if frame.f_globals.get("__name__") != module_name:
+                if not _association_frame_matches(frame, module_name):
                     return inspect_live
                 if event in ("line", "return", "call"):
                     slots, entries, _receipt = _broad_storage_snapshot(
@@ -971,7 +984,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
 
             def inspect_live(frame, event, argument):
                 if (event not in ("line", "return", "call")
-                        or frame.f_globals.get("__name__") != module_name):
+                        or not _association_frame_matches(frame, module_name)):
                     return inspect_live
                 slots, entries, _receipt = _broad_storage_snapshot(
                     frame, event, argument, module_name)
@@ -979,7 +992,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                     observations.append(slots)
                 cursor, child = frame, None
                 while cursor:
-                    if cursor.f_globals.get("__name__") == module_name:
+                    if _association_frame_matches(cursor, module_name):
                         values = cursor.f_locals
                         if cursor.f_code.co_name == "propagate" and values.get("ranges") and values.get("result"):
                             storage_cases.add("old_and_new_ranges")
@@ -1087,7 +1100,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             def inspect_live(frame, event, argument):
                 nonlocal peak_live_slots
                 if (event in ("line", "return")
-                        and frame.f_globals.get("__name__") == associate_broad_material.__module__
+                        and _association_frame_matches(frame, associate_broad_material.__module__)
                         and frame.f_code.co_name in (
                             "visit", "reference_peak", "propagate", "descend",
                             "add_required", "members", "viability", "bit")):
@@ -1126,7 +1139,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             def inspect_live(frame, event, argument):
                 nonlocal peak_live_slots
                 if (event in ("line", "return")
-                        and frame.f_globals.get("__name__") == associate_broad_material.__module__):
+                        and _association_frame_matches(frame, associate_broad_material.__module__)):
                     slots, _entries, _receipt = _broad_storage_snapshot(
                         frame, event, argument, associate_broad_material.__module__)
                     peak_live_slots = max(peak_live_slots, slots)
@@ -1194,7 +1207,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             def inspect_live(frame, event, argument):
                 nonlocal peak_live_slots
                 if (event in ("line", "return")
-                        and frame.f_globals.get("__name__") == associate_broad_material.__module__
+                        and _association_frame_matches(frame, associate_broad_material.__module__)
                         and frame.f_code.co_name in (
                             "visit", "reference_peak", "propagate", "descend", "add_required",
                             "members", "viability", "bit", "physical_conflict", "certificate_owner")):
@@ -1432,7 +1445,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
 
             def inspect_live(frame, event, _argument):
                 if (event not in ("line", "return")
-                        or frame.f_globals.get("__name__") != module_name
+                        or not _association_frame_matches(frame, module_name)
                         or frame.f_code.co_name not in (
                             "visit", "reference_peak", "propagate", "descend",
                             "add_required", "members", "viability", "bit")):
@@ -1547,8 +1560,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                         or frame.f_code.co_name not in (
                             "visit", "reference_peak", "propagate", "descend",
                             "add_required", "members", "viability", "bit")
-                        or frame.f_globals.get("__name__")
-                        != associate_broad_material.__module__):
+                        or not _association_frame_matches(frame, associate_broad_material.__module__)):
                     return inspect_live
                 slots, entries, _receipt = _broad_storage_snapshot(
                     frame, event, _argument, associate_broad_material.__module__)

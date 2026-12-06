@@ -9,7 +9,19 @@ import unittest
 from tools.tests.measurement_fixture_support import _broad_point
 from tools.tests.broad_association_fixture_support import broad_material_tail_fixture
 from x5crop.detection.photo_geometry import broad_material_association as association
+from x5crop.detection.photo_geometry import physical_trace_association
 from x5crop.detection.photo_geometry.cross_height_transition_measurement import spatial_region_trace_ordinals
+
+
+_ASSOCIATION_ROOTS = {'associate_broad_material', 'associate_physical_trace_peaks'}
+
+
+def _association_frame_matches(frame, module_name):
+    actual = frame.f_globals.get('__name__')
+    return actual == module_name or (
+        module_name == association.__name__
+        and actual == physical_trace_association.__name__
+    )
 
 
 def _numeric_mask_slots(value):
@@ -62,7 +74,7 @@ def _storage_snapshot(frame, event, argument, module_name):
 
     cursor, stack_rank = frame, 0
     while cursor:
-        if cursor.f_globals.get('__name__') == module_name:
+        if _association_frame_matches(cursor, module_name):
             values, name = cursor.f_locals, cursor.f_code.co_name
             label = f'{stack_rank}:{name}'
             if name == 'visit':
@@ -146,7 +158,7 @@ def _storage_snapshot(frame, event, argument, module_name):
             elif name == 'contained':
                 mask(values.get('mask'), label+'.mask')
                 mask(values.get('other'), label+'.other')
-            elif name == 'associate_broad_material':
+            elif name in _ASSOCIATION_ROOTS:
                 completed = values.get('completed')
                 if isinstance(completed, list) and owner(completed, len(completed), 'completed_entries', label+'.completed'):
                     for rank, item in enumerate(completed):
@@ -163,7 +175,8 @@ def _storage_snapshot(frame, event, argument, module_name):
     if event == 'return' and frame.f_code.co_name == 'bit':
         mask(argument, 'returned_bit')
         parent = frame
-        while parent.f_code.co_name != 'associate_broad_material' or parent.f_globals.get('__name__') != module_name:
+        while (parent.f_code.co_name not in _ASSOCIATION_ROOTS
+               or not _association_frame_matches(parent, module_name)):
             parent = parent.f_back
         q = len(parent.f_locals['component'])
         temporary_slots = _numeric_mask_slots((1 << q)-1)
@@ -182,10 +195,12 @@ class LiveStorageProbe:
         self.suspended_parent_seen = self.tail_updated_entry_seen = False
         self.snapshots = []
         self.terminals = []
-        self.source_lines = (inspect.getsource(module) if source_text is None else source_text).splitlines()
+        source = (inspect.getsource(physical_trace_association)
+                  if source_text is None else source_text)
+        self.source_lines = source.splitlines()
 
     def trace(self, frame, event, argument):
-        if frame.f_globals.get('__name__') != self.module.__name__ or event not in ('line', 'return'):
+        if not _association_frame_matches(frame, self.module.__name__) or event not in ('line', 'return'):
             return self.trace
         self.event_count += 1
         snapshot = _storage_snapshot(frame, event, argument, self.module.__name__)
@@ -253,15 +268,16 @@ def _oracle_maximal_sets(points, traces, *, connection_px, maximum_slope,
 
 def _legacy_storage_module():
     """Disable only the handoff; use the independent oracle for correctness."""
-    source = inspect.getsource(association)
+    source = inspect.getsource(physical_trace_association)
     start = source.index('                            # Complete-path handoff:')
     end = source.index('                            completed.append((component, mask))', start)
     module = types.ModuleType('_broad_terminal_handoff_legacy')
     module.__package__ = association.__package__
-    module.__file__ = association.__file__
+    module.__file__ = physical_trace_association.__file__
     sys.modules[module.__name__] = module
     module._legacy_source = source[:start]+source[end:]
     exec(compile(module._legacy_source, module.__file__, 'exec'), module.__dict__)
+    module.associate_broad_material = module.associate_physical_trace_peaks
     return module
 
 
@@ -319,7 +335,7 @@ class BroadTerminalHandoffContractTest(unittest.TestCase):
                     and frame.f_globals.get('__name__') == legacy_module.__name__):
                 caller = frame.f_back
                 owner_frame = caller
-                while owner_frame.f_code.co_name != 'associate_broad_material':
+                while owner_frame.f_code.co_name not in _ASSOCIATION_ROOTS:
                     owner_frame = owner_frame.f_back
                 failures.append((frame.f_locals['value'], len(owner_frame.f_locals['completed']),
                                  caller.f_lineno))
