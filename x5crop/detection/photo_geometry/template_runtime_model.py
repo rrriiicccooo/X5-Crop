@@ -77,6 +77,7 @@ from .template_phase_model import PhaseFitStatus
 from .template_direct_role_aperture_domain import (
     DirectRoleApertureDomainAuthority,
 )
+from .template_output_qualification import assert_output_budget_binding
 from .template_evidence import EvidenceUseFact
 from .template_enclosing_support_aperture import (
     EnclosingSupportApertureAuthority,
@@ -1132,10 +1133,7 @@ class TemplatePlacementProposal:
             self.failure, DetectionFailureFact
         ):
             raise ValueError("unavailable template proposal requires one failure")
-        if tuple(item.geometry_id for item in self.direct_use_budget_assessments) != tuple(
-            item.geometry_id for item in self.output_footprints
-        ):
-            raise ValueError("proposal budget must cover exactly its output footprints")
+        assert_output_budget_binding(self.output_footprints, self.direct_use_budget_assessments)
         features = self.acceptability_features
         if (self.placement_id is None) != (features is None) or features is not None and (
             not isinstance(features, PlacementAcceptabilityFeatures)

@@ -13,15 +13,12 @@ from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
 from .lane_preparation import (
     CrossContextWork, CrossProjectionWorkBoundError,
-    TemplateCrossContext, prepare_template_cross_context,
+    prepare_template_cross_context,
 )
-from .line_observations import PhotoBoundaryObservation
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputFootprint
 from .source_geometry import SourceScanGeometry
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment, assess_phase_candidate_adjacency
-from .template_cross_model import CrossFit, CrossFitStatus, CrossFailureKind, CrossSearchReceipt
-from .template_aspect_ratio_model import ApertureAspectRatioAuthority
-from .template_family_membership import MembershipState
+from .template_cross_model import CrossFitStatus
 from .template_direct_role_aperture_domain import assess_direct_role_aperture_domain_authority
 from .template_direct_role_authority import DirectRoleInputPreparation, intrinsic_direct_role_authority_bases
 from .template_feasible_geometry import project_format_placement
@@ -35,7 +32,7 @@ from .template_common_source_size import (
 from .template_lattice_authority import global_lattice_authority_matches_fit
 from .template_measurement_plan_model import MAX_CROSS_PAIRS, MAX_WORK_UNITS
 from .template_model import (SequenceFit, SeparatorRelation, SourceFrameWidthAuthorityBasis,
-    TemplateSearchReceipt, TemplateSpec, adjacency_relation_evidence_identity)
+    TemplateSearchReceipt, adjacency_relation_evidence_identity)
 from .template_model import MAX_TEMPLATE_FIT_PASSES
 from .template_output import (
     common_phase_output_footprint, output_footprint_from_template_placement,
@@ -58,8 +55,6 @@ from .template_phase_refinement import (
     _project_late_local_candidate, conditional_phase_geometry_failure,
 )
 from .template_placement import FormatPlacement, compose_format_placement, resolved_cross_support_domains_px
-from .template_registration import local_cross_refinements_closed, membership_projection_coverage
-from .template_photo_support import PhotoDomainSupportWork
 from .template_coarse_sides import CoarsePairGeometryPreparation
 from .template_residual import AdjacencyRelationAnalysis, derive_adjacency_relations
 from .template_adjacency_coverage import AdjacencyCoveragePreparation
@@ -75,31 +70,12 @@ from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_mem
 from .template_phase_native_output import (
     ConditionalNativeFramePreparation, PhaseMemberNativeOutputProof,
 )
-
-
-class PhaseMemberOutputGap(str, Enum):
-    PROJECTION_NOT_EVALUATED = "projection_not_evaluated"
-    PROJECTION_FAILED = "projection_failed"
-    RESIDUAL_INCOMPATIBLE = "residual_incompatible"
-    HOLDER_ADMISSION_UNAVAILABLE = "holder_admission_unavailable"
-    SOURCE_DOMAIN_UNAVAILABLE = "source_domain_unavailable"
-    PHASE_ANCHOR_CEILING_UNAVAILABLE = "phase_anchor_ceiling_unavailable"
-    PHASE_GEOMETRY_UNAVAILABLE = "phase_geometry_unavailable"
-    LATTICE_IDENTITY_UNQUALIFIED = "lattice_identity_unqualified"
-    NATIVE_ADJACENCY_CONTRADICTED = "native_adjacency_contradicted"
-    ADJACENCY_PROPAGATION_FAILED = "adjacency_propagation_failed"
-    NATIVE_GRID_ASSOCIATION_UNAVAILABLE = "native_grid_association_unavailable"
-    NATIVE_GRID_ASSOCIATION_CONTRADICTED = "native_grid_association_contradicted"
-    SOURCE_WIDTH_CONFLICT = "source_width_conflict"
-    CROSS_CONTEXT_UNAVAILABLE = "cross_context_unavailable"
-    CROSS_UNRESOLVED = "cross_unresolved"
-    CROSS_MEMBERSHIP_INCOMPLETE = "cross_membership_incomplete"
-    APERTURE_DOMAIN_UNAVAILABLE = "aperture_domain_unavailable"
-    ENCLOSING_APERTURE_CONFLICT = "enclosing_aperture_conflict"
-    OUTPUT_UNAVAILABLE = "output_unavailable"
-    OUTPUT_PREREQUISITE_UNAVAILABLE = "output_prerequisite_unavailable"
-    OUTPUT_BUDGET_UNAVAILABLE = "output_budget_unavailable"
-    WORK_BOUND_EXCEEDED = "work_bound_exceeded"
+from .template_output_qualification import (
+    PhaseMemberCrossInput, PhaseMemberCrossCompetition, PhaseMemberCrossContext,
+    PhaseMemberOutputGap, _member_registration_ids,
+    assert_independent_output_geometry, output_qualification_work_bound,
+    output_qualification_bytes_bound,
+)
 
 
 class PhaseMemberDisposition(str, Enum):
@@ -155,92 +131,6 @@ class PhaseMemberAdjacencyPropagation:
 
 
 @dataclass(frozen=True)
-class PhaseMemberCrossInput:
-    template: TemplateSpec
-    fixed_height_px: FiniteInterval
-    canonical_fixed_height_px: float
-    longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...]
-    photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
-
-
-@dataclass(frozen=True)
-class PhaseMemberCrossCompetition:
-    status: CrossFitStatus
-    best: CrossFit | None
-    runner_up: CrossFit | None
-    receipt: CrossSearchReceipt
-    failure_kind: CrossFailureKind | None
-    aperture_aspect_ratio_authority: ApertureAspectRatioAuthority
-
-
-def _member_registration_ids(observations: tuple[PhotoBoundaryObservation, ...]) -> tuple[ObservationId, ...]:
-    # A replay reserves canonical names before allocating new member lines.
-    # Sort the same physical collection independently of those new ordinals.
-    return tuple(item.observation_id for item in sorted(observations, key=lambda item: (
-        item.role.value, str(item.observation_id).rpartition(":")[0],
-        tuple(sorted(map(str, item.transition_ids))),
-    )))
-
-
-@dataclass(frozen=True)
-class PhaseMemberCrossContext:
-    """Replayable member facts; shared registered lines remain lane-owned."""
-    source_scan_geometry: SourceScanGeometry
-    initial_source_scan_geometry: SourceScanGeometry
-    cross_input: PhaseMemberCrossInput
-    competition: PhaseMemberCrossCompetition
-    membership_state: MembershipState | None
-    membership_scope_states: tuple[MembershipState, ...]
-    membership_projection_complete: bool
-    local_refinements_closed: bool
-    solver_top_observation_ids: tuple[ObservationId, ...]
-    solver_bottom_observation_ids: tuple[ObservationId, ...]
-    registration_observation_ids: tuple[ObservationId, ...]
-    photo_domain_support_work: PhotoDomainSupportWork | None = None
-
-    def __post_init__(self) -> None:
-        if (self.photo_domain_support_work is not None
-                and not isinstance(self.photo_domain_support_work,PhotoDomainSupportWork)):
-            raise ValueError('member Cross lost its photo-local geometry work')
-        roles = self.cross_input.photo_support_role_observation_ids
-        if roles and (len(roles) != 2*self.cross_input.template.count
-                or any(not isinstance(identity,ObservationId) for identity in roles)
-                or self.photo_domain_support_work is None
-                or not self.photo_domain_support_work.qualified_observation_count):
-            raise ValueError('member Cross lost its own native photo mapping')
-        from .template_aspect_ratio import apply_inferred_aperture_height
-        from .template_cross import calibrate_source_frame_height
-        initial = self.initial_source_scan_geometry
-        if (self.cross_input.fixed_height_px != initial.height_state.extent_projection_px()
-                or self.cross_input.canonical_fixed_height_px != initial.height_state.extent_projection_px().center):
-            raise ValueError("member Cross lost its independent initial H")
-        expected = calibrate_source_frame_height(apply_inferred_aperture_height(
-            initial, self.competition.aperture_aspect_ratio_authority), self.competition)
-        if replace(expected, geometry_id=self.source_scan_geometry.geometry_id) != self.source_scan_geometry:
-            raise ValueError("member H borrowed another Cross result")
-
-    @classmethod
-    def from_context(cls, context: TemplateCrossContext):
-        cross = context.competition
-        registration = context.registration
-        coverage = membership_projection_coverage(registration.membership_receipt,
-            registration.observations, (*context.cross_input.top_bindings, *context.cross_input.bottom_bindings))
-        membership = registration.membership_receipt
-        return cls(context.source_scan_geometry, context.initial_source_scan_geometry,
-            PhaseMemberCrossInput(context.cross_input.template, context.cross_input.fixed_height_px,
-                context.cross_input.canonical_fixed_height_px, context.cross_input.longitudinal_support_domain_groups_px,
-                context.cross_input.photo_support_role_observation_ids),
-            PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up, cross.receipt,
-                cross.failure_kind, cross.aperture_aspect_ratio_authority),
-            None if membership is None else membership.state,
-            () if membership is None else tuple(scope.state for scope in membership.scopes),
-            coverage is not None, local_cross_refinements_closed(registration.work_receipt),
-            tuple(binding.observation_id for binding in context.cross_input.top_bindings),
-            tuple(binding.observation_id for binding in context.cross_input.bottom_bindings),
-            _member_registration_ids(registration.observations),registration.photo_domain_support_work)
-
-
-@dataclass(frozen=True)
 class PhaseMemberOutputWork:
     role_lookup_count: int = 0
     local_binding_count: int = 0
@@ -259,6 +149,7 @@ class PhaseMemberOutputWork:
     native_grid_input_scan_bound: int = 0
     native_grid_projection_work_bound: int = 0
     native_grid_lp_solve_count: int = 0
+    qualification_check_work_bound: int = 0
     coverage_input_preparation_count: int = 0
     coverage_corridor_lookup_count: int = 0
     coverage_corridor_preparation_count: int = 0
@@ -338,6 +229,7 @@ def _member_work_units(work, role_count):
         + work.coverage_corridor_preparation_count + work.admission_check_bound
         + work.native_grid_relation_check_count + work.native_grid_projection_work_bound
         + work.native_grid_lp_solve_count + work.native_grid_input_scan_bound
+        + work.qualification_check_work_bound
         + work.late_projection_work_bound + work.late_direct_fit_count
         + work.late_nominal_grid_solve_count + work.late_nominal_grid_solve_success_count
         + work.physical_refutation_check_count + work.native_frame_output_work_units)
@@ -467,11 +359,8 @@ class PhaseMemberOutputProof:
             raise ValueError("phase member lost its native/Grid joint work")
         if native_grid is not None:
             if (self.phase_assessment is None
-                    or not native_grid.matches_inputs(self.phase_assessment, self.source_frame_width_authority)
                     or self.work.native_grid_lp_solve_count != native_grid.lp_solve_count
                     or self.work.native_grid_relation_check_count != len(native_grid.facts)
-                    or tuple(f.relation_ordinal for f in native_grid.facts)
-                        != native_grid_relation_ordinals(self.phase_assessment.best)
                     or self.work.native_grid_projection_work_bound != native_grid_work_bound(
                         len(self.phase_assessment.best.role_bindings))):
                 raise ValueError("phase member native/Grid proof changed its own state")
@@ -502,62 +391,19 @@ class PhaseMemberOutputProof:
             fit = self.phase_assessment.best
             if fit is None or self.phase_assessment.status == PhaseFitStatus.RESOLVED:
                 raise ValueError("conditional member evidence cannot declare a phase winner")
-            if self.adjacency is None or self.adjacency.fit != fit:
-                raise ValueError("phase member adjacency belongs to another final fit")
             if self.admission is not None and (
-                    not self.admission.matches_current_fit(fit)
-                    or self.work.admission_check_bound != admission_proof_work_bound(len(fit.role_bindings))):
+                    self.work.admission_check_bound != admission_proof_work_bound(len(fit.role_bindings))):
                 raise ValueError("phase member admission changed its final fit")
-            if (self.source_frame_width_authority is not None
-                    and self.source_frame_width_authority.state == EvidenceState.SUPPORTED
-                    and not self.source_frame_width_authority.matches_placement(fit)):
-                raise ValueError("phase member borrowed another placement's W")
-            lattice = self.phase_assessment.global_lattice_authority
-            if (lattice is not None and lattice.state == EvidenceState.SUPPORTED
-                    and not global_lattice_authority_matches_fit(lattice, fit)
-                    and PhaseMemberOutputGap.LATTICE_IDENTITY_UNQUALIFIED not in self.gaps):
-                raise ValueError("phase member borrowed another placement's lattice")
-            if self.cross_context is not None and (
-                    self.cross_context.cross_input.template != fit.template
-                    or self.cross_context.cross_input.longitudinal_support_domain_groups_px
-                    != (resolved_cross_support_domains_px(fit),)):
-                raise ValueError("phase member borrowed another longitudinal Cross domain")
-            if self.cross_context is not None:
-                photo_roles = self.cross_context.cross_input.photo_support_role_observation_ids
-                if photo_roles and photo_roles != tuple(None if binding is None else binding.observation_id
-                                                        for binding in fit.role_bindings):
-                    raise ValueError('phase member borrowed another native photo mapping')
-            if self.cross_context is not None and self.source_frame_width_authority is not None:
-                own_width = self.cross_context.initial_source_scan_geometry.width_state
-                authority = self.source_frame_width_authority
-                if authority.state == EvidenceState.SUPPORTED:
-                    if (own_width.extent_projection_px() != authority.width_px
-                            or own_width.observation_ids != authority.observation_ids):
-                        raise ValueError("member Cross W changed its own width authority")
-                elif own_width.observation_ids:
-                    raise ValueError("member Cross borrowed a calibrated W without its own authority")
-        if self.placement is not None:
-            if (self.phase_assessment is None or self.cross_context is None
-                    or self.placement.sequence_fit != self.phase_assessment.best
-                    or self.placement.cross_fit != self.cross_context.competition.best
-                    or self.placement.source_scan_geometry != self.cross_context.source_scan_geometry):
-                raise ValueError("phase member output changed its own W/H/Cross context")
-        elif self.output_footprints:
-            raise ValueError("phase member output has no placement")
-        if self.state == EvidenceState.SUPPORTED and (
-            self.adjacency is None or self.adjacency.state != EvidenceState.SUPPORTED
-            or self.phase_assessment is None or conditional_phase_geometry_failure(self.phase_assessment) is not None
-            or (native_output is not None and native_output.state != EvidenceState.SUPPORTED)
-            or (native_output is None and (
-                self.placement is None or len(self.output_footprints) != self.placement.output_slot_count
-                or any(budget.state != EvidenceState.SUPPORTED for budget in self.budgets)
-                or any(not output.source_authority_supported for output in self.output_footprints)
-                or self.cross_context is None or self.cross_context.competition.status != CrossFitStatus.RESOLVED
-                or not self.cross_context.membership_projection_complete or not self.cross_context.local_refinements_closed
-                or self.cross_context.membership_state != MembershipState.COMPLETE
-                or any(state != MembershipState.COMPLETE for state in self.cross_context.membership_scope_states)))
-        ):
-            raise ValueError("qualified phase member lacks complete safe output")
+            if self.work.qualification_check_work_bound != output_qualification_work_bound(len(fit.role_bindings)):
+                raise ValueError('phase member lost its independent qualification check work')
+            if self.work.peak_temporary_bytes < output_qualification_bytes_bound(len(fit.role_bindings)):
+                raise ValueError('phase member lost its independent qualification memory bound')
+        assert_independent_output_geometry(phase=self.phase_assessment,
+            width=self.source_frame_width_authority, adjacency=self.adjacency,
+            cross_context=self.cross_context, admission=self.admission,
+            native_grid=native_grid, placement=self.placement,
+            outputs=self.output_footprints, budgets=self.budgets,
+            gaps=self.gaps, native_output=native_output)
         expected_checks = (0 if self.adjacency is None and native_grid is None else
             1 + (0 if self.adjacency is None else len(self.adjacency.registered_role_associations))
             + (0 if native_grid is None else len(native_grid.facts)))
@@ -611,11 +457,13 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     native_grid = admission = native_output = None
     fit = member.input_fit
     admission_bound = admission_proof_work_bound(len(fit.role_bindings))
-    if available_work_units < admission_bound:
+    qualification_bound = output_qualification_work_bound(len(fit.role_bindings))
+    if available_work_units < admission_bound + qualification_bound:
         return PhaseMemberOutputProof(scope.scope_id, member.record_ordinal,
             None, None, None, None, None, None, None, (), (),
-            (PhaseMemberOutputGap.WORK_BOUND_EXCEEDED,), "phase admission work bound exceeded", work)
-    work = replace(work, admission_check_bound=admission_bound)
+            (PhaseMemberOutputGap.WORK_BOUND_EXCEEDED,), "phase admission/qualification work bound exceeded", work)
+    work = replace(work, admission_check_bound=admission_bound,
+        qualification_check_work_bound=qualification_bound)
     coverage_preparation = None
     outputs = budgets = ()
     native_before = (0, 0) if direct_role_input_preparation is None else (
@@ -662,6 +510,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             peak_temporary_bytes=max(work.peak_temporary_bytes,
             0 if projection_calls is None else projection_calls.raw_group_peak_temporary_bytes,
             0 if adjacency_calls is None else adjacency_calls.raw_group_peak_temporary_bytes,
+            0 if assessed is None else output_qualification_bytes_bound(len(fit.role_bindings)),
             4096 + work.role_lookup_count * 32 + work.cross_evaluated_fit_count * 1024
             + work.output_evaluation_count * 4096)
             + admission_proof_bytes_bound(len(fit.role_bindings)) + 256 + len(fit.role_bindings) * 32
@@ -1223,7 +1072,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         for member in scope.members:
             temporary_bound = (4096 + len(member.input_fit.role_bindings) * 1024
                                + MAX_CROSS_PAIRS * 1024 + scope.template.count * 4096)
-            temporary_bound += (native_grid_bytes_bound(len(member.input_fit.role_bindings))
+            temporary_bound += (max(native_grid_bytes_bound(len(member.input_fit.role_bindings)),
+                                    output_qualification_bytes_bound(len(member.input_fit.role_bindings)))
                 + admission_proof_bytes_bound(len(member.input_fit.role_bindings))
                 + 256 + len(member.input_fit.role_bindings) * 32)
             if not exceeded:

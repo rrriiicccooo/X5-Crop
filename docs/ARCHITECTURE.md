@@ -3207,6 +3207,25 @@ placement；资格缺口和真实矛盾分别保存，不借首选的 W/H/Cross�
 自身 W/H/Cross 前置证明不通过的成员保留全部已评估事实，标记 `output_prerequisite_unavailable`，
 不再物化下游固定输出或预算；这表示未评估，不表示预算通过或成员已被物理排除，全集共同窗口仍失败。
 
+`template_output_qualification.py` 独占不改变解释的独立几何资格核验及其 Cross 上下文数据合同。
+历史 wrapper 继续拥有真实 scope／record、重建过程、未决选择和费用；共享核心不要求或制造历史 key，
+不运行像素、fit、LP、完整输出投影或内容检查，也不选择 winner。普通提案和历史成员共用逐项预算归属
+检查，预算必须按原顺序绑定同一份 output geometry ID，不能借同数量的其它输出预算。
+历史成员的 `gaps=()` 只有在自身准入证明存在、全部适用 native／Grid 邻接确有匹配证明，且原有
+W/H、角色、域、membership、窗口及预算条件均成立时才能表示合格。清空缺口、删除 proof 并清零
+对应工作字段不能建立资格；W unavailable 仍按原 Grid 合同处理，不新增统一否决。
+
+每成员在原六百万完整验证池中先预留 `128+512R+8R²` 次新增完整性及身份核验上界，再开始原 admission
+和重建；不足时该成员保持未评估，全集仍不得输出成功前缀。费用单列为
+`qualification_check_work_bound`，不借旧 Grid solve 或原生方向费用。适用性按已有 role／relation
+流式核对，不建立第二份关系索引、序号数组或数值缓存。正资格还重放本人 partial-role 的 aperture-domain
+包含检查及 enclosing conflict，不能通过删除失败标签跳过；每角色只有上下边各八个原区间角点计算。
+Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接使用首尾原值，不再扫描完整 tuple。
+核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
+已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
+并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 179。
+
 `template_member_refutation.py` 只归约本成员已经重放的明确原生反证：唯一登记伙伴的关联冲突，或获权
 native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身份、当前 fit 和原 producer 几何摘要必须
 同时绑定；反证保留实际伙伴或联合 gap fact，不只保存失败标签。缺证、跨零、未运行求解、残差、holder、
@@ -3987,6 +4006,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/content_*.py` | 最终固定窗口的实际 polygon 上的二维 negative veto |
 | `photo_geometry/template_feasible_geometry.py` | 任一已 compose placement 的低维联合可行集合与 footprint projection；resolved 或第 7 节允许的逐假设 global-lattice direct constraint 在此唯一参与联合投影，不决定 eligibility |
 | `photo_geometry/template_output.py`、`output_model.py` | JointPlacementEnvelope、实际 sequence constraint basis/identity、固定 source W/H 身份、完整 mandatory、固定 requested、source clipping 与可见内容包含；enclosing risk 只作诊断 |
+| `photo_geometry/template_output_qualification.py` | 原样解释的本人 W/H／Cross、准入、native／Grid、输出和预算归属纯核验；缺证不能由空 gaps 取得几何资格，不替代内容、完整竞争或自动 Gate |
 | `photo_geometry/template_runtime_model.py`、`detector.py` | `TemplatePlacementProposal` / `TemplateSourceProposal`、eligibility/selection handoff 与顶层编排；proposal 不授权正式输出 |
 | `photo_geometry/template_retained_proposal_capacity.py`、`source_native_size_review.py` | 原三十五份总保留容量内的身份计数、独立单 parent 尺寸 recipe、准入及原生保护／工作重放；不驱逐原提案或授予自动权限 |
 | `photo_geometry/native_member_review.py` | 原完整 Common 中覆盖全部 requested slots 的已有原生成员引用、独立自身预算、空余容量与原工作池核验；仅供 Review，不复制几何或参与自动选择 |

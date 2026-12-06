@@ -27,6 +27,9 @@ from x5crop.detection.photo_geometry.template_phase_output import (
     PhaseMemberOutputWork, PhaseScopeOutputProof, PhaseMemberCrossInput, PhaseMemberCrossCompetition,
     PhaseMemberCrossContext, _build_complete_phase_output, _common_member_windows,
 )
+from x5crop.detection.photo_geometry.template_output_qualification import (
+    output_qualification_work_bound, output_qualification_bytes_bound,
+)
 from x5crop.detection.photo_geometry.template_aspect_ratio_model import unavailable_aperture_aspect_ratio_authority
 from x5crop.detection.photo_geometry.template_cross_model import CrossFitStatus, CrossSearchReceipt
 from x5crop.detection.photo_geometry.template_family_membership import MembershipState
@@ -56,6 +59,8 @@ def _refuted_member(scope_id="scope", ordinal=0):
     return PhaseMemberOutputProof(scope_id, ordinal, None, None, _phase(fit), None, adjacency,
         None, None, (), (), (PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED,), None,
         PhaseMemberOutputWork(physical_refutation_check_count=2,
+            qualification_check_work_bound=output_qualification_work_bound(len(fit.role_bindings)),
+            peak_temporary_bytes=output_qualification_bytes_bound(len(fit.role_bindings)),
             admission_check_bound=admission_proof_work_bound(len(fit.role_bindings))), admission=admission)
 
 
@@ -116,11 +121,15 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
                     cross_context_count=1, cross_evaluated_fit_count=1, composition_count=1, projection_count=1,
                     projection_extreme_count=projection.extreme_evaluation_count, output_evaluation_count=3,
                     budget_evaluation_count=3, physical_refutation_check_count=1,
+                    qualification_check_work_bound=output_qualification_work_bound(6),
+                    peak_temporary_bytes=output_qualification_bytes_bound(6),
                     admission_check_bound=admission_proof_work_bound(6)), admission=admission))
         bad_admission = assess_phase_member_admission(bad, bad, holder_span_px=scope.holder_span_px, source_domain=None)
         rejected = PhaseMemberOutputProof(scope.scope_id, 2, None, None, _phase(bad), None, bad_adjacency,
             None, None, (), (), (PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED,), None,
-            PhaseMemberOutputWork(physical_refutation_check_count=2, admission_check_bound=admission_proof_work_bound(6)),
+            PhaseMemberOutputWork(physical_refutation_check_count=2, admission_check_bound=admission_proof_work_bound(6),
+                qualification_check_work_bound=output_qualification_work_bound(6),
+                peak_temporary_bytes=output_qualification_bytes_bound(6)),
             admission=bad_admission)
         keys = tuple((scope.scope_id, member.record_ordinal) for member in members)
         size = prove_common_source_size(initial, keys, tuple(m.placement.placement_id for m in members),

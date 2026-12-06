@@ -264,8 +264,10 @@ def assess_direct_role_aperture_domain_authority(
                 "partial-height aperture authority lost registered traces"
             )
         trace_interval = FiniteInterval(
-            float(min(traces)) - PIXEL_CENTER_HALF_EXTENT_PX,
-            float(max(traces)) + PIXEL_CENTER_HALF_EXTENT_PX,
+            # DirectRoleAuthorityFact already requires sorted unique integer
+            # traces. The exact extrema need no second traversal or copy.
+            float(traces[0]) - PIXEL_CENTER_HALF_EXTENT_PX,
+            float(traces[-1]) + PIXEL_CENTER_HALF_EXTENT_PX,
         )
         domain: FiniteInterval | None = None
         failure = (
