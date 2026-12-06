@@ -62,7 +62,6 @@ class _PreparedReplayInput(Protocol):
     base_cross_registration: Any
     raw_cross_observations: tuple
     cross_boundary_family_resolutions: tuple
-    cross_anchor_competitions: tuple
     photo_frame_registration_stage: PhotoFrameCrossRegistrationStage | None
 
 
@@ -127,14 +126,14 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
     an accidental match through a fresh allocator ordinal.  Original inputs
     retain their identities; no generic ID stripping or ordinal mapping occurs.
     """
-    if getattr(prepared, "cross_anchor_competitions", ()):
+    base = getattr(prepared, 'base_cross_registration', None)
+    if base is not None and base.anchor_competitions:
         raise ValueError("native Frame replay received a global alternative-anchor parent")
     original = (prepared.phase_competition, prepared.phase_input,
         prepared.cross_input, prepared.cross_competition, prepared.cross_registration_work,
         prepared.measurement_work, prepared.measurement_plan, prepared.measurement_sets,
         prepared.sequence_edges, prepared.source_frame_width_authority,
         prepared.top_cross_bindings, prepared.bottom_cross_bindings,
-        getattr(prepared, "cross_anchor_competitions", ()),
         getattr(prepared, "base_cross_registration", None),
         source_geometry, outer_placement, prepared.lane)
     original_values = tuple(_walk(original))
@@ -161,16 +160,10 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
 
     for value in _walk((collection, attempt)):
         if isinstance(value, CrossAnchorCompetition):
-            if value.competition_id.startswith("photo-frame-anchor-competition:"):
-                # Frame-scoped parent IDs are deterministic namespaces applied
-                # by namespace_frame_registration, not fresh allocator keys.
-                continue
-            prefix, separator, _ordinal = value.competition_id.rpartition(":")
-            if not separator or prefix != "cross-anchor-competition":
+            if not value.competition_id.startswith("photo-frame-anchor-competition:"):
                 raise ValueError("photo-frame output replay changed an anchor competition identity")
-            add(prefix, (
-                value.role.value, *map(str, value.member_observation_ids)
-            ), value.competition_id)
+            # Scope-owned parent IDs are deterministic namespaces, never a
+            # source-wide allocator key or a freely renamed native identity.
         elif isinstance(value, PhotoFrameMeasurementScope):
             add(value.identity_prefix, value.identity_key, value.scope_id)
         elif isinstance(value, CrossLongitudinalProjectionAuthority):

@@ -187,10 +187,6 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
             for item in lane['observations']['raw_top_bottom_lines']),
         cross_boundary_family_resolutions=tuple(read_proof(item, CrossBoundaryFamilyResolution)
             for item in lane['observations']['cross_boundary_family_resolutions']),
-        # Global registration stays fixed-all.  Alternative parents are owned
-        # only by the nested PhotoFrameCrossRegistration typed records and are
-        # replayed by register_prepared_photo_frame_cross.
-        cross_anchor_competitions=(),
         output_slot_count=phase.template.count, width_axis=width_axis,
         width_authority_px=width, height_authority_px=height, lane=source_lane,
         source_scan_geometry=source_geometry,
@@ -288,7 +284,7 @@ def _requires_early_registration(prepared):
         and base.registered_top_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and base.registered_bottom_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and len(project_cross_solver_bindings(canonical)) <= prepared.cross_input.maximum_fitted_observations
-        and any(not item.membership_parent_family_ids
+        and any(not item.membership_parent_ids
                 and item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
                 and item.state == EvidenceState.UNAVAILABLE
                 for item in base.family_resolutions))

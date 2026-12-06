@@ -125,6 +125,7 @@ from x5crop.detection.photo_geometry.template_registration import (
     complete_family_evaluations,
     validate_cross_family_provenance,
     validate_membership_registration,
+    cross_membership_parents,
     membership_projection_coverage, project_cross_solver_bindings,
 )
 from x5crop.detection.photo_geometry.template_family_membership import (
@@ -1291,7 +1292,7 @@ def _validate_cross_measurement_support(
         raise ValueError("Cross measured support records are missing")
     if observations.get("cross_anchor_competitions"):
         raise ValueError("global Cross report carried a native-only alternative-anchor ledger")
-    if "base_cross_registration" in lane:
+    if lane.get("base_cross_registration") is not None:
         base_registration = _read_common_proof(
             lane["base_cross_registration"], RegisteredCrossEvidence
         )

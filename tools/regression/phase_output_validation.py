@@ -13,10 +13,7 @@ from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
-from x5crop.detection.photo_geometry.template_cross_model import (
-    TemplateCrossInput,
-    CrossRoleBinding,
-)
+from x5crop.detection.photo_geometry.template_cross_model import TemplateCrossInput, CrossRoleBinding
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, TemplatePhaseInput
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
