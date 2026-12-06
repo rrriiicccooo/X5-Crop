@@ -2,27 +2,35 @@
 
 The positive fixture is the production collection fixture with six traces per
 Frame.  Six traces make the native association owner produce a real spanning
-path; the test then removes one independent support region from one real
-registered binding.  It does not edit the raw measurement, the native
-association result, or the numerical work receipt.  This models a legitimate
-canonical-materialization gap while keeping the complete native proof alive.
+path.  The coverage loss is an explicit typed fault injection, not a claim
+about a raw-pixel producer.  It does not edit the raw measurement, the native
+association result, or the numerical work receipt.  Typed report
+serialization is checked, but this file does not claim a complete report
+replay.  The fault models a conservative canonical-materialization gap while
+keeping the complete native proof alive.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
 
 from tools.regression.photo_frame_report_validation import (
     read_photo_frame_registration_stage,
 )
 from tools.regression.report_validation import _read_common_proof
+from tools.tests.test_native_photo_frame_height_contract import _source
 from tools.tests.test_photo_frame_cross_collection_contract import (
     _build_collection,
     _build_inputs,
 )
 from tools.tests.test_photo_frame_output_replay_contract import EXTENT
 from tools.tests.test_photo_frame_registration_order_replay_contract import _case
+from tools.tests.test_source_native_output_size_contract import (
+    _global_cross_fit,
+    _review_sequence,
+)
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS,
@@ -33,6 +41,12 @@ from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     assess_photo_frame_cross_stage,
     register_photo_frame_cross_stage,
 )
+from x5crop.detection.photo_geometry.template_photo_frame_output_size import (
+    native_photo_frame_output_size_assessment,
+    native_source_output_size_assessment,
+)
+from x5crop.detection.photo_geometry.template_placement import compose_format_placement
+from x5crop.domain import FiniteInterval
 from x5crop.report.read_models import typed_read_model
 
 
@@ -58,10 +72,9 @@ FRAME_TRACES = (
 )
 
 
-def _coverage_gap_stage(stage: PhotoFrameCrossRegistrationStage):
-    """Withdraw one real binding's independent coverage, retaining its proof."""
+def _coverage_gap_registration(registration):
+    """Inject one conservative typed coverage loss into a real registration."""
 
-    registration = stage.registrations[1]
     binding = registration.registered.top_bindings[0]
     if binding.independent_support_region_count != 3:
         raise AssertionError("fixture no longer starts with full independent coverage")
@@ -77,15 +90,59 @@ def _coverage_gap_stage(stage: PhotoFrameCrossRegistrationStage):
         registration,
         registered=degraded_registered,
     )
+    return degraded_registration
+
+
+def _coverage_gap_stage(stage: PhotoFrameCrossRegistrationStage):
+    """Withdraw one real binding's independent coverage, retaining its proof."""
+
     return replace(
         stage,
-        registrations=(
-            stage.registrations[0],
-            degraded_registration,
-            stage.registrations[2],
+        registrations=tuple(
+            _coverage_gap_registration(registration)
+            if index == 1
+            else registration
+            for index, registration in enumerate(stage.registrations)
         ),
         failure_kind=PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE,
     )
+
+
+def _register_stage_with_coverage_gap(inputs, budget):
+    """Run the actual stage loop while injecting one typed registration gap.
+
+    The wrapper delegates every registration to the production factory.  It
+    only withdraws one independent-support fact from the second returned
+    registration; it never sets ``peak_associations_complete`` or replaces
+    the native association result.
+    """
+
+    import x5crop.detection.photo_geometry.template_photo_frame_collection as owner
+
+    original = owner.register_prepared_photo_frame_cross
+    calls = []
+
+    def wrapped(prepared, **kwargs):
+        registration = original(prepared, **kwargs)
+        calls.append(registration)
+        return (
+            _coverage_gap_registration(registration)
+            if len(calls) == 2
+            else registration
+        )
+
+    with patch.object(owner, "register_prepared_photo_frame_cross", wrapped):
+        stage = register_photo_frame_cross_stage(
+            phase=inputs.phase,
+            source_width_authority=None,
+            sequence_edges=inputs.phase_edges,
+            measurement_sets=inputs.measurement_sets,
+            source_extent=inputs.source_extent,
+            width_axis=inputs.width_axis,
+            budget=budget,
+            use_resolved_grid_scope=True,
+        )
+    return stage, tuple(calls)
 
 
 class PhotoFrameIncompleteRegistrationMetrologyContractTest(unittest.TestCase):
@@ -119,6 +176,37 @@ class PhotoFrameIncompleteRegistrationMetrologyContractTest(unittest.TestCase):
             for association in registration.peak_associations
         ):
             raise AssertionError("positive fixture did not retain a real native path")
+        cls.incomplete_stage, cls.registration_calls = _register_stage_with_coverage_gap(
+            cls.inputs,
+            cls.baseline.budget,
+        )
+        if cls.incomplete_stage is None:
+            raise AssertionError("coverage-gap stage was not constructed")
+        cls.incomplete_collection = assess_photo_frame_cross_stage(
+            cls.incomplete_stage,
+            phase=cls.inputs.phase,
+            original_cross_input=cls.inputs.original_input,
+            coarse_bindings=(),
+        )
+
+        # Build a real parent placement and source geometry for the independent
+        # source-size donor owner.  The placement Cross fit is a globalized copy
+        # of Frame 1's actual fit, not a fabricated SimpleNamespace.
+        cls.source = _source()
+        cls.sequence = _review_sequence(cls.inputs)
+        cls.placement = compose_format_placement(
+            lane_id="lane:incomplete-registration-metrology",
+            frame_spec=cls.source.frame_spec,
+            source_scan_geometry=cls.source,
+            sequence_fit=cls.sequence,
+            global_lattice_authority=None,
+            cross_fit=_global_cross_fit(cls.incomplete_collection),
+            width_axis=BoundaryAxis.X,
+            height_axis=BoundaryAxis.Y,
+            width_authority_px=FiniteInterval(0.0, 300.0),
+            height_authority_px=FiniteInterval(0.0, 280.0),
+            placement_id="placement:incomplete-registration-metrology",
+        )
 
     def test_full_native_registration_is_a_real_multi_frame_positive(self):
         self.assertIsNone(self.stage.failure_kind)
@@ -147,14 +235,28 @@ class PhotoFrameIncompleteRegistrationMetrologyContractTest(unittest.TestCase):
         )
 
     def test_peak_gap_keeps_all_registration_and_assessment_work(self):
-        incomplete = _coverage_gap_stage(self.stage)
+        incomplete = self.incomplete_stage
 
+        # This is the causal regression guard: all three real factory calls
+        # happened inside register_photo_frame_cross_stage, including the
+        # logically uncovered middle Frame.
+        self.assertEqual(len(self.registration_calls), 3)
+        self.assertTrue(
+            all(registration.peak_associations_complete for registration in self.registration_calls)
+        )
+        self.assertEqual(len(incomplete.registrations), 3)
         self.assertEqual(
             tuple(
                 registration.peak_associations_complete
                 for registration in incomplete.registrations
             ),
             (True, False, True),
+        )
+        self.assertTrue(
+            all(
+                registration.registered.coherent_role_work is not None
+                for registration in incomplete.registrations
+            )
         )
         self.assertEqual(
             incomplete.work.native_peak_association_retained_byte_bound,
@@ -194,6 +296,35 @@ class PhotoFrameIncompleteRegistrationMetrologyContractTest(unittest.TestCase):
         self.assertIsNotNone(collection.assessments[2].membership_coverage)
         self.assertEqual(collection.assessments[1].group_member_indices, ((), ()))
         self.assertEqual(collection.frozen_member_fits, ())
+
+    def test_source_size_review_donates_only_closed_frames(self):
+        assessment = native_source_output_size_assessment(
+            self.source,
+            self.incomplete_collection,
+            self.placement,
+            source_output_count=3,
+        )
+
+        self.assertEqual(
+            tuple(donor.frame_ordinal for donor in assessment.donors),
+            (1, 3),
+        )
+        self.assertIsNotNone(assessment.proof)
+        self.assertEqual(assessment.proof.frame_scopes, self.incomplete_collection.frame_scopes)
+        self.assertEqual(len(assessment.proof.frame_scopes), 3)
+        self.assertEqual(
+            tuple(donor.frame_ordinal for donor in assessment.proof.donors),
+            (1, 3),
+        )
+        self.assertIsNone(assessment.failure)
+
+        # The complete-output sizing consumer is intentionally stricter: the
+        # unresolved Frame 2 must not be promoted into a complete batch.
+        with self.assertRaises(ValueError):
+            native_photo_frame_output_size_assessment(
+                self.source,
+                self.incomplete_collection,
+            )
 
     def test_memory_search_and_membership_bounds_never_emit_output_prefix(self):
         memory_limited = _build_collection(
