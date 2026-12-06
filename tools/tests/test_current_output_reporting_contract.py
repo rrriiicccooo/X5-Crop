@@ -86,7 +86,7 @@ class CurrentOutputReportingContractTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 _read_common_proof(raw, CurrentOutputQualification)
 
-    def test_same_native_grid_fingerprint_cannot_hide_a_narrowed_interval(self):
+    def test_same_native_grid_fingerprint_cannot_hide_an_invented_interval(self):
         fixture = _mixed_native_grid_fixture()
         prepared, proposal, placement, reconciliation = _prepared_lane(fixture)
         qualification = qualify_current_primary(prepared, proposal, placement, reconciliation,
@@ -95,12 +95,12 @@ class CurrentOutputReportingContractTest(unittest.TestCase):
         validate_current_output_geometry(lane, reconciliation=reconciliation,
             output_authority_supported=True, read_proof=_read_common_proof)
         proof = lane['primary_output_qualification']['evidence']['native_grid']
-        fact = next(item for item in proof['facts'] if item['signed_gap_interval_px'] is not None
-            and item['signed_gap_interval_px']['minimum'] < item['signed_gap_interval_px']['maximum'])
+        fact = next(item for item in proof['facts'] if item['signed_gap_interval_px'] is not None)
         fact['signed_gap_interval_px'] = {
-            'minimum': fact['canonical_signed_gap_px'], 'maximum': fact['canonical_signed_gap_px']}
+            'minimum': fact['signed_gap_interval_px']['minimum'],
+            'maximum': fact['signed_gap_interval_px']['maximum'] + 1.0}
         # Input fingerprint and the Supported label are unchanged. The
-        # mathematical verifier must still reject this invented narrower set.
+        # mathematical verifier must still reject this invented bound.
         _read_common_proof(lane['primary_output_qualification'], CurrentOutputQualification)
         with self.assertRaisesRegex(ValueError, 'native/Grid bounds'):
             validate_current_output_geometry(lane, reconciliation=reconciliation,
