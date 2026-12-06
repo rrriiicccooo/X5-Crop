@@ -2,21 +2,17 @@
 
 from dataclasses import replace
 import math
-from types import SimpleNamespace
 import unittest
 
+from tools.tests.test_photo_frame_cross_scope_contract import (
+    FRAME_REGISTRATION_LIMITS,
+    _rename_bottom_measurement,
+)
 from tools.tests.test_photo_frame_polarity_tracking_contract import _case, _mixed
-from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.domain import ObservationId
 from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry import native_photo_peak_association as owner
-from x5crop.detection.photo_geometry.line_observations import (
-    PhotoBoundaryObservation,
-    PhysicalLineRegion,
-    RobustLineFitReceipt,
-    SourceCoordinateLine,
-)
 from x5crop.detection.photo_geometry.model import (
-    BoundaryAxis,
     BoundaryRole,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
 )
@@ -25,7 +21,12 @@ from x5crop.detection.photo_geometry.physical_trace_association import (
     PhysicalTracePeak,
     associate_physical_trace_peaks,
 )
-from x5crop.detection.photo_geometry.template_cross_model import CrossRoleBinding
+from x5crop.detection.photo_geometry.template_photo_frame_measurement import (
+    PhotoFrameMeasurementView,
+)
+from x5crop.detection.photo_geometry.template_photo_frame_registration import (
+    register_photo_frame_cross,
+)
 
 
 def _reference(view):
@@ -54,110 +55,167 @@ def _replace_view_transition(view, predicate, replacement):
     return replace(view, parent=parent)
 
 
-def _binding_and_observation(view, association, role, path_index):
-    raw = {item.transition_id: item for item in view.transitions}
-    path = association.result.paths[path_index]
-    points = tuple(raw[identity] for identity in path)
-    traces = tuple(sorted(item.trace_coordinate_px for item in points))
-    intervals = tuple(
-        raw[identity].physical_position_interval_px
-        for identity in path
+def _real_frame_registration():
+    """Register the complete pair through the production Frame owner."""
+
+    top_view = _case(role=BoundaryRole.TOP)
+    bottom_parent = _rename_bottom_measurement(
+        _case(role=BoundaryRole.BOTTOM).parent,
     )
-    position = FiniteInterval(
-        min(item.minimum for item in intervals),
-        max(item.maximum for item in intervals),
-    )
-    reference = _reference(view)
-    physical = PhysicalLineRegion(
-        reference,
-        ((position.minimum, 0.0), (position.maximum, 0.0)),
-    )
-    observation_id = ObservationId(
-        f"native-contract:{role.value}:{path_index}"
-    )
-    transition_ids = tuple(sorted(path, key=str))
-    receipt = RobustLineFitReceipt(
-        "scipy_least_squares_huber", True, 1, 1, 0.0, 0.0,
-    )
-    observation = PhotoBoundaryObservation(
-        observation_id=observation_id,
-        role=role,
-        line=SourceCoordinateLine(
-            1.0,
-            0.0,
-            position.center,
-            FiniteInterval(traces[0], traces[-1]),
-            BoundaryAxis.X,
-        ),
-        offset_interval_px=position,
-        fit_residual_px=0.0,
-        angle_interval_degrees=FiniteInterval(-1.0, 1.0),
-        trace_support_count=len(points),
-        queried_trace_count=len(view.query.trace_positions_px),
-        independent_support_region_count=3,
-        continuous_support_fraction=1.0,
-        transition_ids=transition_ids,
-        fit_receipt=receipt,
-        left_background_preference_fraction=1.0,
-        right_background_preference_fraction=0.0,
-        fit_angle_interval_degrees=FiniteInterval(0.0, 0.0),
-        source_spanning_continuous=True,
-        trace_coordinates_px=traces,
-        trace_position_intervals_px=intervals,
-        physical_line_region=physical,
-    )
-    binding = CrossRoleBinding(
-        role=role,
-        run_id=f"native-contract-run:{role.value}:{path_index}",
-        observation_id=observation_id,
-        coordinate_interval_px=position,
-        trace_coordinates_px=traces,
-        support_fraction=1.0,
-        continuous_support_fraction=1.0,
-        fit_residual_px=0.0,
-        fit_interval_px=position,
-        full_interval_px=position,
-        canonical_direction_degrees=0.0,
-        fit_direction_interval_degrees=FiniteInterval(0.0, 0.0),
-        full_direction_interval_degrees=FiniteInterval(0.0, 0.0),
-        source_observation_ids=transition_ids,
-        independent_support_region_count=3,
-        source_spanning_continuous=True,
-        role_authorized=True,
-        trace_position_intervals_px=intervals,
-        physical_line_region=physical,
-        measurement_scope_id="native-contract-scope",
-    )
-    return observation, binding
+    bottom_view = PhotoFrameMeasurementView(bottom_parent, top_view.domain)
+    with source_identity_scope():
+        registration = register_photo_frame_cross(
+            top_view,
+            bottom_view,
+            **FRAME_REGISTRATION_LIMITS,
+        )
+    return top_view, bottom_view, registration
 
 
-def _registered_for(top_view, top_association, bottom_view, bottom_association):
-    observations = []
-    top_bindings = []
-    bottom_bindings = []
-    for view, association, role, bindings in (
-        (top_view, top_association, BoundaryRole.TOP, top_bindings),
-        (bottom_view, bottom_association, BoundaryRole.BOTTOM, bottom_bindings),
-    ):
-        for path_index in association.eligible_path_indices:
-            observation, binding = _binding_and_observation(
-                view, association, role, path_index,
+def _path_binding(association, registered, bindings):
+    """Find the real registered observation for one eligible native path."""
+
+    observations = {
+        item.observation_id: item for item in registered.observations
+    }
+    for path_index in association.eligible_path_indices:
+        wanted = frozenset(association.result.paths[path_index])
+        matches = tuple(
+            binding for binding in bindings
+            if frozenset(observations[binding.observation_id].transition_ids)
+            == wanted
+        )
+        if len(matches) == 1:
+            binding = matches[0]
+            return (
+                path_index,
+                wanted,
+                observations[binding.observation_id],
+                binding,
             )
-            observations.append(observation)
-            bindings.append(binding)
-    return SimpleNamespace(
-        observations=tuple(observations),
-        top_bindings=tuple(top_bindings),
-        bottom_bindings=tuple(bottom_bindings),
+    raise AssertionError("real registration did not retain one native path")
+
+
+def _replace_registered_pair(registered, observation, binding):
+    """Replace one real observation/binding while retaining typed ownership."""
+
+    observations = tuple(
+        observation if item.observation_id == observation.observation_id else item
+        for item in registered.observations
+    )
+
+    def replace_binding(item):
+        return binding if item.observation_id == binding.observation_id else item
+
+    return replace(
+        registered,
+        observations=observations,
+        top_bindings=tuple(replace_binding(item) for item in registered.top_bindings),
+        bottom_bindings=tuple(replace_binding(item) for item in registered.bottom_bindings),
     )
 
 
-def _with_registered(registered, *, observations=None, top_bindings=None, bottom_bindings=None):
-    return SimpleNamespace(
-        observations=registered.observations if observations is None else tuple(observations),
-        top_bindings=registered.top_bindings if top_bindings is None else tuple(top_bindings),
-        bottom_bindings=registered.bottom_bindings if bottom_bindings is None else tuple(bottom_bindings),
+def _remove_internal_trace(view, observation, binding, *, complete):
+    """Keep a real line's endpoints and update raw trace provenance together."""
+
+    points = {
+        item.transition_id: item
+        for item in view.transitions
+        if item.transition_id in observation.transition_ids
+    }
+    ordered = tuple(
+        sorted(
+            observation.transition_ids,
+            key=lambda identity: points[identity].trace_coordinate_px,
+        )
     )
+    if len(ordered) < 3:
+        raise AssertionError("native path must contain an internal trace")
+    dropped = ordered[len(ordered) // 2]
+    retained_ids = tuple(
+        identity for identity in observation.transition_ids if identity != dropped
+    )
+    retained_points = tuple(
+        points[identity] for identity in ordered if identity != dropped
+    )
+    traces = tuple(item.trace_coordinate_px for item in retained_points)
+    intervals = tuple(
+        item.physical_position_interval_px for item in retained_points
+    )
+    retained_count = len(traces)
+    observation_updates = dict(
+        transition_ids=retained_ids,
+        trace_support_count=retained_count,
+        trace_coordinates_px=traces,
+        trace_position_intervals_px=intervals,
+    )
+    binding_updates = dict(
+        trace_coordinates_px=traces,
+        trace_position_intervals_px=intervals,
+        support_fraction=(
+            binding.support_fraction * retained_count / len(ordered)
+        ),
+    )
+    if not complete:
+        observation_updates.update(
+            independent_support_region_count=1,
+            source_spanning_continuous=False,
+            physical_line_region=None,
+            continuous_support_fraction=0.0,
+        )
+        binding_updates.update(
+            independent_support_region_count=1,
+            source_spanning_continuous=False,
+            physical_line_region=None,
+            continuous_support_fraction=0.0,
+        )
+    return replace(observation, **observation_updates), replace(binding, **binding_updates)
+
+
+def _local_fragment(view, observation, binding):
+    """Retain only one real native support region as a typed local fragment."""
+
+    native = {
+        item.transition_id: item
+        for item in owner._native_eligible_peaks(view)
+    }
+    selected = tuple(
+        identity for identity in observation.transition_ids
+        if native[identity].spatial_region_index == 0
+    )
+    if not selected:
+        raise AssertionError("real native path lacks a local support region")
+    points = tuple(
+        sorted((native[identity] for identity in selected),
+               key=lambda item: item.trace_coordinate_px)
+    )
+    traces = tuple(item.trace_coordinate_px for item in points)
+    intervals = tuple(item.physical_position_interval_px for item in points)
+    count = len(traces)
+    fragment_observation = replace(
+        observation,
+        transition_ids=selected,
+        trace_support_count=count,
+        independent_support_region_count=1,
+        continuous_support_fraction=0.0,
+        source_spanning_continuous=False,
+        trace_coordinates_px=traces,
+        trace_position_intervals_px=intervals,
+        physical_line_region=None,
+    )
+    fragment_binding = replace(
+        binding,
+        trace_coordinates_px=traces,
+        trace_position_intervals_px=intervals,
+        support_fraction=(
+            binding.support_fraction * count / len(observation.transition_ids)
+        ),
+        continuous_support_fraction=0.0,
+        independent_support_region_count=1,
+        source_spanning_continuous=False,
+        physical_line_region=None,
+    )
+    return fragment_observation, fragment_binding
 
 
 class NativePhotoPeakAssociationContractTest(unittest.TestCase):
@@ -344,60 +402,98 @@ class NativePhotoPeakAssociationContractTest(unittest.TestCase):
             )
 
     def test_registered_coverage_requires_complete_nonconditional_native_raw_unions(self):
-        with source_identity_scope():
-            top_view = _case(role=BoundaryRole.TOP)
-            bottom_view = _case(role=BoundaryRole.BOTTOM)
-            _, top_association = owner.add_native_photo_peak_regions(
-                top_view, (), reference_trace_px=_reference(top_view),
-            )
-            _, bottom_association = owner.add_native_photo_peak_regions(
-                bottom_view, (), reference_trace_px=_reference(bottom_view),
-            )
-        registered = _registered_for(
-            top_view, top_association, bottom_view, bottom_association,
-        )
-        associations = (top_association, bottom_association)
+        top_view, bottom_view, registration = _real_frame_registration()
+        registered = registration.registered
+        associations = registration.peak_associations
+        self.assertEqual(len(associations), 2)
+        self.assertTrue(registration.peak_associations_complete)
+        # The fixture has three separated real direct lines per role.  No
+        # family/proposal object is needed to make the complete positive.
+        self.assertEqual(registered.family_resolutions, ())
         self.assertTrue(owner.native_photo_peak_paths_registered(associations, registered))
 
+        top_association = associations[0]
+        _path_index, wanted, observation, binding = _path_binding(
+            top_association, registered, registered.top_bindings,
+        )
+        self.assertEqual(frozenset(observation.transition_ids), wanted)
+        self.assertEqual(observation.independent_support_region_count, 3)
+        self.assertTrue(observation.source_spanning_continuous)
+        self.assertIsNotNone(observation.physical_line_region)
+
+        subset_observation, subset_binding = _remove_internal_trace(
+            top_view, observation, binding, complete=True,
+        )
+        subset_registered = _replace_registered_pair(
+            registered, subset_observation, subset_binding,
+        )
+        self.assertEqual(
+            frozenset(subset_observation.transition_ids),
+            wanted - {
+                next(
+                    identity for identity in wanted
+                    if identity not in subset_observation.transition_ids
+                )
+            },
+        )
+        self.assertEqual(
+            subset_observation.physical_line_region,
+            observation.physical_line_region,
+        )
+        self.assertEqual(subset_binding.trace_coordinates_px,
+                         subset_observation.trace_coordinates_px)
+        self.assertEqual(subset_binding.trace_position_intervals_px,
+                         subset_observation.trace_position_intervals_px)
+        self.assertEqual(subset_binding.independent_support_region_count, 3)
+        self.assertTrue(subset_binding.source_spanning_continuous)
+        self.assertTrue(owner.native_photo_peak_paths_registered(
+            associations, subset_registered,
+        ))
+
         conditional = replace(
-            registered.top_bindings[0],
+            binding,
             conditional_family_ids=("conditional-family",),
         )
-        self.assertFalse(owner.native_photo_peak_paths_registered(
-            associations,
-            _with_registered(registered, top_bindings=(conditional, *registered.top_bindings[1:])),
-        ))
+        # A conditional ID without its real family-resolution provenance is
+        # not a valid registered fact and must be rejected by the typed owner.
+        with self.assertRaisesRegex(ValueError, "conditional family permission"):
+            _replace_registered_pair(registered, observation, conditional)
 
         for field, value in (
             ("role_authorized", False),
             ("independent_support_region_count", 2),
             ("source_spanning_continuous", False),
-            ("physical_line_region", None),
         ):
             with self.subTest(field=field):
-                binding = replace(registered.top_bindings[0], **{field: value})
+                altered = replace(binding, **{field: value})
                 self.assertFalse(owner.native_photo_peak_paths_registered(
                     associations,
-                    _with_registered(
-                        registered,
-                        top_bindings=(binding, *registered.top_bindings[1:]),
-                    ),
+                    replace(registered, top_bindings=tuple(
+                        altered if item.observation_id == binding.observation_id else item
+                        for item in registered.top_bindings
+                    )),
                 ))
 
-        observation = registered.observations[0]
-        fragment = replace(
-            observation,
-            transition_ids=observation.transition_ids[:1],
-            trace_support_count=1,
-            trace_coordinates_px=observation.trace_coordinates_px[:1],
-            trace_position_intervals_px=observation.trace_position_intervals_px[:1],
+        no_joint = _replace_registered_pair(
+            registered,
+            replace(observation, physical_line_region=None),
+            replace(binding, physical_line_region=None),
         )
         self.assertFalse(owner.native_photo_peak_paths_registered(
-            associations,
-            _with_registered(
-                registered,
-                observations=(fragment, *registered.observations[1:]),
-            ),
+            associations, no_joint,
+        ))
+
+        fragment_observation, fragment_binding = _local_fragment(
+            top_view, observation, binding,
+        )
+        fragment_registered = _replace_registered_pair(
+            registered, fragment_observation, fragment_binding,
+        )
+        self.assertEqual(fragment_binding.independent_support_region_count, 1)
+        self.assertFalse(fragment_binding.source_spanning_continuous)
+        self.assertIsNone(fragment_binding.physical_line_region)
+        self.assertFalse(owner.native_photo_peak_paths_registered(
+            associations, fragment_registered,
         ))
 
 
