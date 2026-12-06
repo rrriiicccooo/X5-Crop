@@ -3440,10 +3440,13 @@ registration 保存；Runtime 父核对完整原查询、强峰身份、全部�
 及 Cross pairs／fits 额度，不按照片重置；每份 membership receipt 保存其初始剩余额度与此前保留量。
 替代 anchor 的新增元数据由同一 source `128N` 余额支付，不把数值搜索次数等同于列表、排序和
 完整 raw 重建费用。第一张照片拟合前，按每张完整原 profile 的 R 个 runs、P 个 raw 点冻结全部计划。
-令 `Γ=min(4096+R,2^R)`、`L(x)=max(1,bit_length(x))`，每张预付
-`1024+128(R+1)(P+R+1)L(P+R+1)+32Γ[RP+PL(P)+RL(Γ)+R+1]+8ΓRPL(P)` 次 metadata 访问。
-新增 component 分割至多 R 个 canonical 原子，完整极大组的总数同时不超过原共享访问的叶数加
-scope 数及所有原子子集数。Γ 项显式覆盖最多五次完整 group/raw union 收集与排序、两次输出覆盖
+原 TOP／BOTTOM run 数分别为 `R_t/R_b`，两类角色不能出现在同一个 family。只对至少两个 run
+的角色取 `Γ=min(4096+R,Σ_role min(4096+R_role,2^R_role))`，`A_max` 为这些角色的最大 run 数；
+没有这种角色时两者均为零。令 `L(x)=max(1,bit_length(x))`，每张预付
+`1024+128(R+1)(P+R+1)L(P+R+1)+32Γ[A_max P+PL(P)+A_max L(Γ)+A_max+1]+8ΓA_max PL(P)` 次 metadata 访问。
+新增 component 分割各自角色的 canonical 原子，单组不能超过 A_max 个原子，完整组总数同时不超过
+原共享访问的叶数加 scope 数及各角色原子子集数之和；不为跨角色的不存在组合预留空间。
+Γ 项显式覆盖最多五次完整 group/raw union 收集与排序、两次输出覆盖
 核验、两次 scope 构造及完整 group 排序，最后一项覆盖两次新增条件 family 构造中逐原子 raw group 的排序。
 首项覆盖 parent 构造、namespace 和至多五轮登记 DTO 核验。
 此项是保守结构预留，不声称发生了该上界次数的实测访问。`anchor_competition_metadata_plan_visit_bounds`
@@ -3451,7 +3454,7 @@ scope 数及所有原子子集数。Γ 项显式覆盖最多五次完整 group/r
 `anchor_competition_metadata_visit_bound` 保留整批上界，后续失败也不清零；与原 coherent role 费用
 之和由 `source_value_visit_bound` 传播至 source receipt、后续测量、尺寸恢复及报告重放。
 新增 parent 快照在每张原登记存储预留外另按 `R(8192+256P+256R)` bytes 预留，所有可能的新增
-条件 family 来源记录与 group 字典再按 `Γ(8192+384R+128P)` bytes 预留。不能以不同拟合并集数
+条件 family 来源记录与 group 字典再按 `Γ(8192+384A_max+128P)` bytes 预留。不能以不同拟合并集数
 代替不同成员来源数；多个 parent 可以产生同一 raw union。新增 family 借用仍活的 canonical 原子
 raw tuple，保留其外层引用及完整成员身份；同角色同 raw union 的数值 receipt 只由原拟合 cache
 拥有一份。实际仍活计量保留全部来源 header，原子输入借用不重复展开，数值 body 按完整 union

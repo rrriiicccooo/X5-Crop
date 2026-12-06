@@ -14,7 +14,7 @@ from .native_photo_peak_association import (
     NativePhotoPeakAssociation, validate_native_photo_peak_association,
 )
 from .template_family_membership import (
-    MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState, alternative_membership_group_count_bound,
+    MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState,
 )
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_model import SequenceBindingUse
@@ -36,7 +36,7 @@ from .template_photo_frame_registration import (
 from .template_photo_frame_support import native_photo_frame_domains
 from .template_registration import (
     apply_coherent_cross_roles, cross_registration_runs, project_cross_solver_bindings,
-    cross_membership_storage_bound, cross_anchor_competition_storage_bound,
+    cross_membership_storage_bound, cross_anchor_competition_storage_bound, cross_anchor_competition_group_bounds,
 )
 
 
@@ -237,13 +237,16 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     for index, item in enumerate(registrations):
         receipt = item.registered.membership_receipt
         runs=item.registered.registered_top_run_count+item.registered.registered_bottom_run_count
+        role_runs=(item.registered.registered_top_run_count,item.registered.registered_bottom_run_count)
         original_bound=(65536+3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
-                        +cross_anchor_competition_storage_bound(runs,len(item.original_transition_ids)))
+                        +cross_anchor_competition_storage_bound(runs,len(item.original_transition_ids),
+                            role_run_counts=role_runs))
         if (item.scope != scopes[index] or receipt is None or receipt.initial_visit_budget != remaining
                 or receipt.initial_retained_scope_prefix_bytes != retained
                 or original_bounds[index] != original_bound
                 or work.anchor_competition_metadata_plan_visit_bounds[index]
-                    !=_anchor_competition_metadata_work_bound(runs,len(item.original_transition_ids))):
+                    !=_anchor_competition_metadata_work_bound(runs,len(item.original_transition_ids),
+                        role_run_counts=role_runs)):
             raise ValueError('Frame Cross registration reset its shared membership allowance')
         remaining -= sum(scope.work.visited_count for scope in receipt.scopes)
         # Coherent proofs are appended only after every original membership
@@ -545,34 +548,38 @@ def _registration_storage_bound(prepared):
     # Inputs/raw identities are borrowed. Reserve all <=3R fitted lines and
     # family receipts, their complete raw/vertex tuples and membership output.
     # This bound is frozen before numerical fitting, including failed fits.
-    runs=len(cross_registration_runs(prepared.profile))
+    values=cross_registration_runs(prepared.profile)
+    runs=len(values)
+    roles=tuple(sum(item.role_hint==role for item in values) for role in (BoundaryRole.TOP,BoundaryRole.BOTTOM))
     raw=len(prepared.top.transitions)+len(prepared.bottom.transitions)
-    return 65536+3*runs*(8192+512*raw+128*runs)+cross_anchor_competition_storage_bound(runs,raw)
+    return 65536+3*runs*(8192+512*raw+128*runs)+cross_anchor_competition_storage_bound(
+        runs,raw,role_run_counts=roles)
 
 
-def _anchor_competition_metadata_work_bound(run_count, raw_count):
+def _anchor_competition_metadata_work_bound(run_count, raw_count, *, role_run_counts=None):
     """Prepay variable parent/scope construction in the existing source pool.
 
-    New components partition at most R canonical atoms. Their total returned
-    groups G is bounded both by 4096+R leaves and by 2**R subsets. Prepay input
+    New components partition canonical atoms within their original role.
+    Total returned groups G share 4096+R leaves; each role has at most 2**R_i
+    subsets and each group at most max(R_i) atoms. Prepay input
     and parent sorting, two scope constructions, five registered-DTO checks,
     namespacing, and five complete new-group/raw-union reconstructions. The
-    latter visit <=G*R*P raw references and sort <=G unions of length P; the
-    final scope sorting compares <=R IDs per group. Two family constructors
-    also sort every borrowed raw group, bounded by 8*G*R*P*L(P). Numeric oracle visits,
+    latter visit <=G*A_max*P raw references and sort <=G unions of length P;
+    scope sorting compares <=A_max IDs per group. Two family constructors
+    also sort every borrowed raw group, bounded by 8*G*A_max*P*L(P). Numeric oracle visits,
     fitting and all scratch keep their existing independent reservations.
     """
     if (type(run_count) is not int or run_count<0
             or type(raw_count) is not int or raw_count<0):
         raise ValueError('anchor metadata requires complete original run and raw counts')
-    groups=alternative_membership_group_count_bound(run_count)
+    groups,largest_role=cross_anchor_competition_group_bounds(run_count,role_run_counts)
     raw_sort=max(1,raw_count.bit_length())
     group_sort=max(1,groups.bit_length())
     input_sort=max(1,(run_count+raw_count+1).bit_length())
     return (1024+128*(run_count+1)*(raw_count+run_count+1)*input_sort
-            +32*groups*(run_count*raw_count+raw_count*raw_sort
-                        +run_count*group_sort+run_count+1)
-            +8*groups*run_count*raw_count*raw_sort)
+            +32*groups*(largest_role*raw_count+raw_count*raw_sort
+                        +largest_role*group_sort+largest_role+1)
+            +8*groups*largest_role*raw_count*raw_sort)
 
 
 def _coherent_role_preview_bytes(registrations):
@@ -986,9 +993,13 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
         return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     started_peak=peak
-    anchor_metadata_plan=tuple(_anchor_competition_metadata_work_bound(
-        len(cross_registration_runs(item.profile)),len(item.top.transitions)+len(item.bottom.transitions))
-        for item in prepared)
+    metadata_plan=[]
+    for item in prepared:
+        runs=cross_registration_runs(item.profile)
+        roles=tuple(sum(run.role_hint==role for run in runs) for role in (BoundaryRole.TOP,BoundaryRole.BOTTOM))
+        metadata_plan.append(_anchor_competition_metadata_work_bound(
+            len(runs),len(item.top.transitions)+len(item.bottom.transitions),role_run_counts=roles))
+    anchor_metadata_plan=tuple(metadata_plan)
     metadata_visits=sum(anchor_metadata_plan)
     if metadata_visits>budget.maximum_coherent_role_value_visits:
         return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
