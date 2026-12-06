@@ -3228,7 +3228,26 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 180。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 181。
+
+普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
+重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
+source 对象；`InitialCrossSourceInput` 核对 H 仍是原独立扫描窗口 prior，后续不得由已选 H 反推初值。
+`SourceGeometryReconciliation` 替代原匿名 source 合并，保留至多两条真实 lane 父状态及原交集结果；
+普通输出只可使用本人 source，或包含本人父状态的该原交集，不能借另一份 W/H。
+
+`CurrentOutputQualification` 绑定实际 primary placement、原顺序 outputs／budgets、原 phase 的小型
+几何事实、本人 retained adjacency、实际初始／最终 Cross 上下文及原完整 registration identities。
+独立 holder／source-domain admission 与所有适用 native／Grid 关系先付费再核验；缺证保留 typed gap，
+不以空缺口或拟合成功建立资格。Cross 的全部原纵向 group 必须逐项等于本人完整 domain group；重复的
+相同 group 可表达同一要求，但原 group、覆盖行、authority ID 和竞争集合完整保留。不同 group、未决
+Cross 或另有照片 scope 不沿用该证明。已有完整共同 H／逐照片输出继续使用自己的完整成员 authority。
+
+该记录分别保存几何与整份输出状态：本人预算失败仍可保留已成立的几何事实，整份输出不得合格。
+普通 provisional winner 的 `selected_output_footprint` 必须具有 supported 几何核验；原内容、完整竞争、
+独立预算及最终 Gate 分别判断。几何未通过只使该路径进入 Review，保留原候选及物化结果，不自动选择
+另一方案。Partial-role aperture 结果由本次核验交给原 selector 复用，未执行的检查仍由原 owner 执行。
+报告从同一小型事实重放结果，开发报告进一步核对完整原 registration、预留费用及 still-live 父对象。
 
 `template_member_refutation.py` 只归约本成员已经重放的明确原生反证：唯一登记伙伴的关联冲突，或获权
 native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身份、当前 fit 和原 producer 几何摘要必须
@@ -3302,6 +3321,17 @@ Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟�
 
 完整历史成员资格验证只在显式开发诊断中执行；原有完整输入、资源预检、成员、反证和重放合同保持。
 普通运行仍执行全部 proposal 生成与独立 Review，不为该未请求的后置验证计算或申报工作量。
+
+普通独立几何核验从编译时原一百万工作上限预留余额，基础上界仍为
+`Q + 512R × max(6,R) + 4096 + 4`；原基础与新增余额之和不超过一百万。
+捕获初始 source、逐层冻结长度规划、membership 元数据覆盖、准入、native／Grid 投影及共享核验
+共同消费这一个余额，不借历史六百万池或重置逐阶段额度。新增 LP 仅用于实际适用的 native／Grid
+关系，每关系至多两次；原像素／值访问池与查询、拟合、候选上限不增加。整批费用及临时量在 coverage、
+admission、LP 和 proof 构造前预留，不足保留已发生规划费用并返回未通过，不产生成功前缀。
+初始 source 的保留量为 `2048+256(V_W+V_H)+32I_W`，捕获 scratch 为 4096 bytes；核验的新固定
+receipt 与 source 父引用按 `4096+256F+640` 预留，变量 proof 由本次 work 另计。初始捕获与核验发生时
+还预留已启动早期 Frame 的真实保留 body；后续 Frame、尺寸恢复和完整历史诊断继续消费仍活的新记录。
+已释放 scratch 仅进入阶段峰值，不再次计入持有量；所有新增峰值仍受原 `10N+32 MiB` 上限约束。
 
 连接完整 Frame 的 source-W 证明在构造及 raw／物理域重放前，按全部冻结输入长度预检保留量和
 值访问上界；原 native／band／密集 payload 由同一 source 共享，不复制或重复申报。新引用、角色与
@@ -4011,6 +4041,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_feasible_geometry.py` | 任一已 compose placement 的低维联合可行集合与 footprint projection；resolved 或第 7 节允许的逐假设 global-lattice direct constraint 在此唯一参与联合投影，不决定 eligibility |
 | `photo_geometry/template_output.py`、`output_model.py` | JointPlacementEnvelope、实际 sequence constraint basis/identity、固定 source W/H 身份、完整 mandatory、固定 requested、source clipping 与可见内容包含；enclosing risk 只作诊断 |
 | `photo_geometry/template_output_qualification.py` | 原样解释的本人 W/H／Cross、准入、native／Grid、输出和预算归属纯核验；缺证不能由空 gaps 取得几何资格，不替代内容、完整竞争或自动 Gate |
+| `photo_geometry/template_current_output.py` | 普通 primary 实际初始输入的保留、本次独立几何核验与同一编译余额预检；只消费已物化输出，不重建历史解释或选择 winner |
 | `photo_geometry/template_runtime_model.py`、`detector.py` | `TemplatePlacementProposal` / `TemplateSourceProposal`、eligibility/selection handoff 与顶层编排；proposal 不授权正式输出 |
 | `photo_geometry/template_retained_proposal_capacity.py`、`source_native_size_review.py` | 原三十五份总保留容量内的身份计数、独立单 parent 尺寸 recipe、准入及原生保护／工作重放；不驱逐原提案或授予自动权限 |
 | `photo_geometry/native_member_review.py` | 原完整 Common 中覆盖全部 requested slots 的已有原生成员引用、独立自身预算、空余容量与原工作池核验；仅供 Review，不复制几何或参与自动选择 |

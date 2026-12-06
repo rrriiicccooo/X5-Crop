@@ -25,7 +25,8 @@ from .lane_preparation import (
 from .measurement_model import PhotoBoundaryMeasurementField
 from .broad_material_association import BroadAssociationState
 from .output_model import OutputFootprint, OutputSlotIdentity
-from .source_geometry import SourceScanGeometry
+from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
+from .template_current_output import CurrentOutputQualification, qualify_current_primary
 from .template_cross_model import CrossFitStatus
 from .template_common_output import (
     CommonHOutput, assess_common_h_output_authority, common_h_fit_members,
@@ -79,6 +80,8 @@ from .template_runtime_model import (
     TemplateSourceSelection,
     source_lane_proposal,
     template_placement_peak_temporary_bytes,
+    current_output_parent_live_temporary_bytes,
+    current_output_retained_byte_bound,
     photo_frame_post_gate_retained_byte_bound,
     template_pre_frame_live_temporary_bytes,
 )
@@ -106,18 +109,14 @@ def _output_identities(
     return tuple(result)
 
 
-def _shared_geometry(
+def _source_reconciliation(
     prepared: tuple[PreparedTemplateLane, ...],
-) -> SourceScanGeometry | None:
+) -> SourceGeometryReconciliation | None:
     if not prepared:
         return None
-    result = prepared[0].source_scan_geometry
-    try:
-        for lane in prepared[1:]:
-            result = result.intersect_source_state(lane.source_scan_geometry)
-    except ValueError:
-        return None
-    return result
+    return SourceGeometryReconciliation(
+        tuple(lane.lane.domain.lane_id for lane in prepared),
+        tuple(lane.source_scan_geometry for lane in prepared))
 
 
 def _compose(
@@ -313,6 +312,7 @@ class _ProvisionalLanePlacement:
     alternatives: tuple[TemplatePlacementProposal, ...]
     proposal_output_evaluation_count: int
     common_h_composition_count: int
+    primary_output_qualification: CurrentOutputQualification
     photo_frame_cross: PhotoFrameCrossCollection | None = None
     photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
     global_common_size_recovery: GlobalCommonSizeRecovery | None = None
@@ -412,7 +412,8 @@ def reconstruct_photo_geometry(
             lanes, resolved.lane_output_slot_counts, strict=True
         )
     )
-    shared_geometry = _shared_geometry(prepared)
+    source_reconciliation = _source_reconciliation(prepared)
+    shared_geometry = None if source_reconciliation is None else source_reconciliation.source_geometry
     from .template_phase_review import build_independent_phase_review
     from .template_global_common_size import global_common_size_recovery_required, recover_global_common_size
     early_independent_reviews = {}
@@ -442,6 +443,9 @@ def reconstruct_photo_geometry(
             )
             alternatives.append(alternative)
             proposal_output_evaluations += evaluations
+        primary_qualification = qualify_current_primary(lane, proposal, best, source_reconciliation,
+            available_temporary_bytes=max(0, lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                - current_output_parent_live_temporary_bytes(lane)))
         common_h_output = None
         common_h_authority = None
         photo_frame_cross = None
@@ -493,7 +497,8 @@ def reconstruct_photo_geometry(
                 maximum_temporary_bytes=lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes,
                 maximum_coherent_role_value_visits=max(0, lane.measurement_plan.pixel_bounds.max_pixel_queries
                     - lane.measurement_work.pixel_query_count - lane.measurement_work.peak_source_value_visit_bound),
-                prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(lane),
+                prior_peak_temporary_bytes=(template_pre_frame_live_temporary_bytes(lane)
+                    + primary_qualification.work.retained_byte_bound),
                 registration_stage=lane.photo_frame_registration_stage)
             if photo_frame_cross is not None and photo_frame_cross.complete:
                 photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
@@ -510,7 +515,8 @@ def reconstruct_photo_geometry(
             early_independent_reviews[lane.lane.domain.lane_id]=independent
             global_size_recovery,common_h_output=recover_global_common_size(
                 lane,common_h_output,common_h_authority,source_output_count=resolved.output_slot_count,
-                retained_review_bytes=0 if independent is None else independent.peak_temporary_bytes)
+                retained_review_bytes=(0 if independent is None else independent.peak_temporary_bytes)
+                    + primary_qualification.work.retained_byte_bound)
         target = common_h_output or best
         target_outputs = (
             common_h_output.output_footprints if common_h_output is not None
@@ -531,6 +537,7 @@ def reconstruct_photo_geometry(
             phase=lane.phase_competition, cross=lane.cross_competition,
             content_assessment=content_assessment, common_h_output=common_h_output,
             common_h_authority=common_h_authority,
+            primary_output_qualification=primary_qualification,
         )
         if any(
             item.broad_material_association is not None
@@ -564,6 +571,7 @@ def reconstruct_photo_geometry(
                 proposal_output_evaluations,
                 (photo_frame_output_attempt.composition_attempt_count if photo_frame_output_attempt is not None
                  else 0 if members is None else len(members[0])),
+                primary_qualification,
                 photo_frame_cross,photo_frame_output_attempt,
                 global_size_recovery,
             )
@@ -718,11 +726,14 @@ def reconstruct_photo_geometry(
                         if item.acceptability_features is not None
                     ),
                     peak_temporary_bytes=max(template_placement_peak_temporary_bytes(
-                        lane,values.photo_frame_cross,values.photo_frame_output_attempt),
+                        lane,values.photo_frame_cross,values.photo_frame_output_attempt,
+                        values.primary_output_qualification),
                         0 if values.global_common_size_recovery is None else values.global_common_size_recovery.peak_temporary_bytes),
                     bound_exceeded=bound_exceeded,
                     common_h_composition_count=values.common_h_composition_count,
+                    primary_output_qualification_work=values.primary_output_qualification.work,
                 ),
+                primary_output_qualification=values.primary_output_qualification,
                 photo_frame_cross=values.photo_frame_cross,photo_frame_output_attempt=values.photo_frame_output_attempt,
                 global_common_size_recovery=values.global_common_size_recovery,
             )
@@ -759,6 +770,7 @@ def reconstruct_photo_geometry(
             independent=independent, sized=sized)
         member_peak = 0 if members is None else members.peak_temporary_bytes
         retained += 0 if members is None else members.own_retained_byte_bound
+        retained += current_output_retained_byte_bound(lane.prepared, lane.primary_output_qualification)
         complete = (build_complete_phase_output(lane.prepared, retained_review_bytes=retained,
                     native_measurement_parent=lane.photo_frame_cross, source_output_count=resolved.output_slot_count)
                     if complete_phase_validation_requested else None)

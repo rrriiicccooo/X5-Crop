@@ -41,6 +41,7 @@ from x5crop.detection.photo_geometry.template_output import (
     template_direct_use_budget_assessment,
 )
 from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
+from x5crop.detection.photo_geometry.source_geometry import SourceGeometryReconciliation
 from x5crop.detection.photo_geometry.model import (
     BoundaryRole,
     QueryPurpose,
@@ -167,7 +168,8 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
             for name, value in (
                 ("resolve_output_slots", ResolvedOutputSlots((1,))),
                 ("prepare_template_lane", prepared),
-                ("_shared_geometry", runner.source_scan_geometry),
+                ("_source_reconciliation", SourceGeometryReconciliation(
+                    ("lane:0",), (runner.source_scan_geometry,))),
                 ("_placements", (None, runner, None, None)),
                 ("select_lane_template_placement", competition),
             ):
@@ -226,7 +228,8 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
             for name, value in (
                 ("resolve_output_slots", ResolvedOutputSlots((1,))),
                 ("prepare_template_lane", prepared),
-                ("_shared_geometry", placement.source_scan_geometry),
+                ("_source_reconciliation", SourceGeometryReconciliation(
+                    ("lane:0",), (placement.source_scan_geometry,))),
                 ("_placements", (placement, None, None, None)),
                 ("select_lane_template_placement", competition),
             ):
@@ -283,7 +286,8 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
             for name, value in (
                 ("resolve_output_slots", ResolvedOutputSlots((1,))),
                 ("prepare_template_lane", prepared),
-                ("_shared_geometry", placement.source_scan_geometry),
+                ("_source_reconciliation", SourceGeometryReconciliation(
+                    ("lane:0",), (placement.source_scan_geometry,))),
                 ("_placements", (placement, None, None, None)),
                 ("select_lane_template_placement", competition),
             ):

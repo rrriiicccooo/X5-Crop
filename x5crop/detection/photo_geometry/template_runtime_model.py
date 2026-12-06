@@ -78,6 +78,9 @@ from .template_direct_role_aperture_domain import (
     DirectRoleApertureDomainAuthority,
 )
 from .template_output_qualification import assert_output_budget_binding
+from .template_current_output import (
+    InitialCrossSourceInput, CurrentOutputQualification, CurrentOutputQualificationWork,
+)
 from .template_evidence import EvidenceUseFact
 from .template_enclosing_support_aperture import (
     EnclosingSupportApertureAuthority,
@@ -752,9 +755,25 @@ class PreparedTemplateLane(RegisteredTemplateLane):
     base_cross_registration: RegisteredCrossEvidence | None = None
     complete_height_calibration: CompleteCrossHeightCalibration | None = None
     photo_frame_registration_stage: PhotoFrameCrossRegistrationStage | None = None
+    initial_cross_source_input: InitialCrossSourceInput | None = None
+    initial_cross_source_input_work_bound: int = 0
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        capture = self.initial_cross_source_input
+        if (type(self.initial_cross_source_input_work_bound) is not int
+                or not 0 <= self.initial_cross_source_input_work_bound
+                    <= self.measurement_plan.work_bounds.primary_output_qualification_work_units):
+            raise ValueError('initial Cross source input lost its original work reserve')
+        if capture is not None and (
+                not isinstance(capture, InitialCrossSourceInput)
+                or capture.work_bound != self.initial_cross_source_input_work_bound
+                or capture.source_geometry.frame_spec != self.source_scan_geometry.frame_spec
+                or capture.source_geometry.scale_authority != self.source_scan_geometry.scale_authority
+                or capture.source_geometry.width_state != self.source_scan_geometry.width_state
+                or self.cross_input.fixed_height_px != capture.source_geometry.height_state.extent_projection_px()
+                or self.cross_input.canonical_fixed_height_px != capture.source_geometry.height_state.extent_projection_px().center):
+            raise ValueError('prepared Cross input borrowed a selected H or another source W')
         frame_role_visits = (0 if self.photo_frame_registration_stage is None else
                             self.photo_frame_registration_stage.work.coherent_role_value_visit_bound)
         if self.measurement_work.photo_frame_cross_role_value_visit_bound != frame_role_visits:
@@ -1214,6 +1233,7 @@ class TemplatePlacementWorkReceipt:
     placement_feature_evaluation_count: int
     bound_exceeded: bool = False
     common_h_composition_count: int = 0
+    primary_output_qualification_work: CurrentOutputQualificationWork | None = None
 
     def __post_init__(self) -> None:
         values = (
@@ -1233,6 +1253,9 @@ class TemplatePlacementWorkReceipt:
             raise ValueError("common H composition exceeds the Cross pair bound")
         if not isinstance(self.bound_exceeded, bool):
             raise TypeError("placement bound status must be boolean")
+        if (self.primary_output_qualification_work is not None
+                and not isinstance(self.primary_output_qualification_work, CurrentOutputQualificationWork)):
+            raise TypeError('placement work requires its current qualification receipt')
 
 
 def template_pre_frame_peak_temporary_bytes(lane):
@@ -1285,15 +1308,42 @@ def template_pre_frame_live_temporary_bytes(lane):
         + lane.phase_competition.receipt.peak_temporary_bytes
         + work.membership_cache_peak_temporary_bytes + membership_retained
         + work.photo_domain_support_peak_temporary_bytes + work.photo_domain_support_retained_bytes
-        + base_retained + current_retained + cross_fits + proposals)
+        + base_retained + current_retained + cross_fits + proposals
+        + current_output_retained_byte_bound(lane))
 
 
-def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_frame_output_attempt=None):
+def current_output_retained_byte_bound(lane, qualification=None):
+    """Additional current proof bodies; original source/fit parents are shared."""
+    capture = getattr(lane, 'initial_cross_source_input', None)
+    # Reserve the receipt and two-lane source-parent references before creation,
+    # like the four original proposal slots. Variable proof bodies are extra.
+    return (4096 + 256 * lane.output_slot_count + 640
+        + (0 if capture is None else capture.retained_byte_bound)
+        + (0 if qualification is None else qualification.work.retained_byte_bound))
+
+
+def current_output_parent_live_temporary_bytes(lane):
+    """Current qualification starts after the early Frame bodies were retained."""
+    stage = lane.photo_frame_registration_stage
+    return template_pre_frame_live_temporary_bytes(lane) + (
+        0 if stage is None else stage.started_retained_byte_bound)
+
+
+def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_frame_output_attempt=None,
+                                          current_output_qualification=None):
     """Original pre-Review peak, derived once from the immutable stage receipts."""
     stage=lane.photo_frame_registration_stage
+    capture = getattr(lane, 'initial_cross_source_input', None)
+    qualification_peak = (0 if current_output_qualification is None else
+                          current_output_qualification.work.peak_temporary_byte_bound)
+    current_peak = max(4096 if capture is not None else 0, qualification_peak)
     return max(template_pre_frame_peak_temporary_bytes(lane),
+        0 if capture is None and current_output_qualification is None else
+            current_output_parent_live_temporary_bytes(lane) + current_peak,
         0 if stage is None else max(stage.work.started_peak_temporary_byte_bound,
-            stage.started_retained_byte_bound+template_pre_frame_live_temporary_bytes(lane)),
+            stage.started_retained_byte_bound+template_pre_frame_live_temporary_bytes(lane)
+            + (0 if current_output_qualification is None else
+               current_output_qualification.work.retained_byte_bound)),
         0 if photo_frame_cross is None else photo_frame_cross.work.started_peak_temporary_byte_bound,
         0 if photo_frame_output_attempt is None or not (
             photo_frame_output_attempt.height_measurement_started
@@ -1329,6 +1379,7 @@ class TemplateLaneReconstruction:
     holder_fill_assessment: HolderFillAssessment | None
     content_veto_facts: tuple[ContentVetoFact, ...]
     work: TemplatePlacementWorkReceipt
+    primary_output_qualification: CurrentOutputQualification | None = None
     independent_phase_review: "IndependentPhaseReviewPortfolio | None" = None
     complete_phase_output: CompletePhaseOutputProof | None = None
     photo_frame_cross: PhotoFrameCrossCollection | None = None
@@ -1351,6 +1402,61 @@ class TemplateLaneReconstruction:
     def __post_init__(self) -> None:
         if not self.lane_id or self.prepared.lane.domain.lane_id != self.lane_id:
             raise ValueError("template reconstruction lane authority is invalid")
+        qualification = self.primary_output_qualification
+        if (None if qualification is None else qualification.work) != self.work.primary_output_qualification_work:
+            raise ValueError('current qualification and its paid work cannot be separated')
+        if qualification is not None:
+            proposal = self.placement_proposal
+            if (qualification._prepared_parent is not self.prepared
+                    or qualification.lane_id != self.lane_id
+                    or qualification.proposal_placement_id != proposal.placement_id
+                    or qualification.proposal_geometry_ids != tuple(
+                        output.geometry_id for output in proposal.output_footprints)
+                    or qualification.work.input_capture_work_bound != self.prepared.initial_cross_source_input_work_bound
+                    or qualification.work.maximum_work_units
+                        != self.prepared.measurement_plan.work_bounds.primary_output_qualification_work_units):
+                raise ValueError('current qualification changed its actual primary, input or work reserve')
+            evidence = qualification.evidence
+            if evidence is not None:
+                from .template_output_qualification import (
+                    PhaseOutputGeometryFacts, PhaseMemberCrossInput, PhaseMemberCrossCompetition,
+                )
+                capture = self.prepared.initial_cross_source_input
+                cross_input = self.prepared.cross_input
+                cross = self.prepared.cross_competition
+                registration = self.prepared.cross_registration_work
+                membership = registration.membership
+                context = evidence.cross_context
+                if (capture is None or evidence.phase != PhaseOutputGeometryFacts.from_phase(self.prepared.phase_competition)
+                        or evidence.width != self.prepared.source_frame_width_authority
+                        or evidence.adjacency != next((item for item in
+                            self.prepared.phase_competition.retained_adjacency_assessments
+                            if item.fit == evidence.phase.best), None)
+                        or context.initial_source_scan_geometry != capture.source_geometry
+                        or context.source_scan_geometry != self.prepared.source_scan_geometry
+                        or context.cross_input != PhaseMemberCrossInput(cross_input.template,
+                            cross_input.fixed_height_px, cross_input.canonical_fixed_height_px,
+                            cross_input.longitudinal_support_domain_groups_px,
+                            cross_input.photo_support_role_observation_ids)
+                        or context.competition != PhaseMemberCrossCompetition(cross.status,
+                            cross.best, cross.runner_up, cross.receipt, cross.failure_kind,
+                            cross.aperture_aspect_ratio_authority)
+                        or context.membership_state != (None if membership is None else membership.state)
+                        or context.membership_scope_states != (() if membership is None else
+                            tuple(scope.state for scope in membership.scopes))
+                        or context.solver_top_observation_ids != tuple(
+                            binding.observation_id for binding in cross_input.top_bindings)
+                        or context.solver_bottom_observation_ids != tuple(
+                            binding.observation_id for binding in cross_input.bottom_bindings)
+                        or context.registration_observation_ids != tuple(
+                            observation.observation_id for observation in self.prepared.raw_cross_observations)
+                        or context.photo_domain_support_work != registration.photo_domain_support_work
+                        or evidence.outputs != proposal.output_footprints
+                        or evidence.budgets != proposal.direct_use_budget_assessments):
+                    raise ValueError('current qualification borrowed a different produced context')
+            if self.work.peak_temporary_bytes < template_placement_peak_temporary_bytes(
+                    self.prepared, self.photo_frame_cross, self.photo_frame_output_attempt, qualification):
+                raise ValueError('placement work dropped the current qualification lifetime or scratch')
         recovery=self.global_common_size_recovery
         if recovery is not None:
             from .template_global_common_size import GlobalCommonSizeRecovery
@@ -1728,6 +1834,13 @@ class PhotoGeometryDetectionResult:
         lane_ids = tuple(item.lane_id for item in self.lane_reconstructions)
         if len(set(lane_ids)) != len(lane_ids):
             raise ValueError("detection result lane identities must be unique")
+        source_parents = tuple(lane.prepared.source_scan_geometry for lane in self.lane_reconstructions)
+        for lane in self.lane_reconstructions:
+            qualification = lane.primary_output_qualification
+            if qualification is not None and qualification.evidence is not None:
+                reconciled = qualification.evidence.source_reconciliation
+                if reconciled.lane_ids != lane_ids or reconciled.source_geometries != source_parents:
+                    raise ValueError('current output source restriction omitted or changed a lane parent')
         if self.resolved_output_slots is not None:
             if len(self.output_slot_identities) != self.resolved_output_slots.output_slot_count:
                 raise ValueError("resolved output slots require exact identities")

@@ -266,10 +266,14 @@ class TemplatePixelBounds:
 class TemplateWorkBounds:
     max_query_intents: int
     max_work_units: int
+    primary_output_qualification_work_units: int = 0
 
     def __post_init__(self) -> None:
         if min(self.max_query_intents, self.max_work_units) <= 0:
             raise ValueError("work bounds must be positive")
+        if (type(self.primary_output_qualification_work_units) is not int
+                or not 0 <= self.primary_output_qualification_work_units < self.max_work_units):
+            raise ValueError('primary qualification reserve must stay inside the original work ceiling')
 
 
 @dataclass(frozen=True)

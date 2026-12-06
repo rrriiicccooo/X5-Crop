@@ -328,6 +328,7 @@ def build_native_member_review_from_parents(lane, *, source_output_count, indepe
         return identities
     plan = native_member_review_plan(common, prior_retained_proposal_count=count,
         prior_source_value_visit_bound=visits, prior_peak_temporary_bytes=retained
-            + template_placement_peak_temporary_bytes(lane.prepared, lane.photo_frame_cross, lane.photo_frame_output_attempt),
+            + template_placement_peak_temporary_bytes(lane.prepared, lane.photo_frame_cross,
+                lane.photo_frame_output_attempt, getattr(lane, 'primary_output_qualification', None)),
         occupied_placement_ids=occupied_ids)
     return evaluate_native_member_reviews(common, plan, occupied_placement_ids=tuple(occupied))

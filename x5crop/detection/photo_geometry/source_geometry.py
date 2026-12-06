@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 import math
 
@@ -199,3 +199,43 @@ class SourceScanGeometry:
             self.height_state.intersect_state(other.height_state),
             scale_authority=self.scale_authority,
         )
+
+
+@dataclass(frozen=True)
+class SourceGeometryReconciliation:
+    """The existing source intersection, with its actual lane parents retained.
+
+    This does not make any parent's conditional photograph interpretation
+    authoritative. Source selection still requires every lane's own proofs.
+    """
+
+    lane_ids: tuple[str, ...]
+    source_geometries: tuple[SourceScanGeometry, ...]
+    source_geometry: SourceScanGeometry | None = field(init=False)
+    failure: str | None = field(init=False)
+
+    def __post_init__(self):
+        if (not 1 <= len(self.lane_ids) <= 2
+                or len(self.lane_ids) != len(self.source_geometries)
+                or len(set(self.lane_ids)) != len(self.lane_ids)
+                or any(not identity for identity in self.lane_ids)
+                or any(not isinstance(source, SourceScanGeometry) for source in self.source_geometries)):
+            raise ValueError('source reconciliation lost its actual lane parents')
+        source = self.source_geometries[0]
+        failure = None
+        try:
+            for other in self.source_geometries[1:]:
+                source = source.intersect_source_state(other)
+        except ValueError as error:
+            source, failure = None, str(error)
+        object.__setattr__(self, 'source_geometry', source)
+        object.__setattr__(self, 'failure', failure)
+
+    def source_for_lane(self, lane_id):
+        return self.source_geometries[self.lane_ids.index(lane_id)]
+
+    @property
+    def retained_byte_bound(self):
+        # Parents and the intersection are the original source objects. Only
+        # this receipt and its two bounded reference tuples are additional.
+        return 512 + 64 * len(self.lane_ids)

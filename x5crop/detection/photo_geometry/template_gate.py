@@ -16,6 +16,7 @@ from .template_holder_fill import HolderFillState
 from .template_phase_model import PhaseFailureKind, PhaseFitStatus
 from .template_runtime_model import TemplateLaneReconstruction, TemplateSourceSelection
 from .sequence_polarity_model import SequencePolarityState
+from .template_common_output import CommonHOutput
 
 
 def supported() -> TypedAssessment:
@@ -136,6 +137,19 @@ def build_template_gate(
         for lane in reconstructions
         for output in lane.output_footprints
     )
+    # A provisional selected placement is still subject to CandidateGate.
+    # Complete common outputs retain their own complete-member authority;
+    # an ordinary primary must carry its actually produced geometry proof.
+    current_geometry_missing = next((lane for lane in reconstructions
+        if lane.selected_placement is not None and not isinstance(lane.selected_placement, CommonHOutput)
+        and (lane.primary_output_qualification is None
+             or lane.primary_output_qualification.geometry_state != EvidenceState.SUPPORTED)), None)
+    current_geometry_failure = None if current_geometry_missing is None else failure_fact(
+        GateGap.CURRENT_OUTPUT_GEOMETRY_UNAVAILABLE,
+        detail=('current primary lacks its independent geometry evidence'
+            if current_geometry_missing.primary_output_qualification is None else
+            current_geometry_missing.primary_output_qualification.detail
+            or 'current primary geometry remains unqualified'))
     output_failure = (
         None
         if not unsafe_saturations
@@ -257,7 +271,9 @@ def build_template_gate(
         "source_lane_authority": supported(),
         "selected_output_footprint": (
             supported()
-            if output_safe
+            if output_safe and current_geometry_missing is None
+            else unavailable(GateGap.CURRENT_OUTPUT_GEOMETRY_UNAVAILABLE, current_geometry_failure)
+            if output_safe and current_geometry_missing is not None
             else contradicted(
                 GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,
                 output_failure,

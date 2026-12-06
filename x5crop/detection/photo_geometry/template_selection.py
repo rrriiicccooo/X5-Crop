@@ -7,6 +7,8 @@ from dataclasses import replace
 from ...domain import EvidenceState
 from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
 from .content_veto_model import ContentVetoAssessment
+from .template_current_output import CurrentOutputQualification
+from .template_output_qualification import PhaseOutputGeometryFacts
 from .source_geometry import SourceScanGeometry
 from .template_direct_role_aperture_domain import (
     DirectRoleApertureDomainAuthority,
@@ -33,6 +35,7 @@ def select_lane_template_placement(
     content_assessment: ContentVetoAssessment | None,
     common_h_output: CommonHOutput | None = None,
     common_h_authority: CommonHOutputAuthority | None = None,
+    primary_output_qualification: CurrentOutputQualification | None = None,
 ) -> TemplatePlacementCompetition:
     """Publish the fit owners' winner while retaining one bounded runner."""
 
@@ -203,11 +206,15 @@ def select_lane_template_placement(
     if aperture_domain_required_roles:
         if direct_role_authority is None:
             raise AssertionError("partial-height roles lost direct authority")
-        aperture_domain_authority = assess_direct_role_aperture_domain_authority(
-            phase.best,
-            cross.best,
-            direct_role_authority,
-        )
+        evidence = None if primary_output_qualification is None else primary_output_qualification.evidence
+        if evidence is not None:
+            if (evidence.placement != best or evidence.phase != PhaseOutputGeometryFacts.from_phase(phase)
+                    or evidence.cross_context.competition.best != cross.best):
+                raise ValueError('current aperture proof belongs to another selected input')
+            aperture_domain_authority = evidence.check.aperture_domain_authority
+        if aperture_domain_authority is None:
+            aperture_domain_authority = assess_direct_role_aperture_domain_authority(
+                phase.best, cross.best, direct_role_authority)
     if (
         aperture_domain_authority is not None
         and aperture_domain_authority.state != EvidenceState.SUPPORTED

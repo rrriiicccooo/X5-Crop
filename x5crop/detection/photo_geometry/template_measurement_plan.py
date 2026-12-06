@@ -495,7 +495,8 @@ def _bounds_for_lane(
     )
     return pixel, TemplateWorkBounds(
         max_query_intents=query_count,
-        max_work_units=work_units,
+        max_work_units=MAX_WORK_UNITS,
+        primary_output_qualification_work_units=MAX_WORK_UNITS-work_units,
     )
 
 

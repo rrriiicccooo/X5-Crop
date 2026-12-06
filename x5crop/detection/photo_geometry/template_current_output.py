@@ -1,0 +1,326 @@
+"""Qualify the actual current primary without rebuilding an interpretation.
+
+This evidence is necessary for an ordinary selected placement. It does not
+choose a phase, close another producer's competition, or authorize a common
+output. Existing complete-common authorities keep those responsibilities.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ...domain import EvidenceState
+from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
+from .output_model import OutputFootprint, DirectUseBudgetAssessment
+from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment
+from .template_cross_model import CrossFitStatus
+from .template_frame_width import SourceFrameWidthAuthority
+from .template_native_grid_association import (
+    NativeGridAssociationProof, assess_native_grid_association,
+    native_grid_relation_ordinals, native_grid_work_bound, native_grid_bytes_bound,
+)
+from .template_output_qualification import (
+    PhaseOutputGeometryFacts, PhaseMemberOutputGap, PhaseMemberCrossContext,
+    PhaseMemberCrossInput, PhaseMemberCrossCompetition, IndependentGeometryCheck,
+    inspect_independent_output_geometry, output_qualification_work_bound,
+    output_qualification_bytes_bound,
+)
+from .template_phase_admission import (
+    PhaseMemberAdmissionProof, assess_phase_member_admission,
+    admission_proof_work_bound, admission_proof_bytes_bound,
+)
+from .template_placement import FormatPlacement, resolved_cross_support_domains_px
+from .template_registration import membership_projection_coverage, local_cross_refinements_closed
+
+
+@dataclass(frozen=True)
+class InitialCrossSourceInput:
+    """The actual pre-Cross source; H is still the independent window prior."""
+
+    source_geometry: SourceScanGeometry
+
+    def __post_init__(self):
+        source = self.source_geometry
+        prior = SourceScanGeometry.create(source.frame_spec, scale_authority=source.scale_authority)
+        if source.height_state != prior.height_state:
+            raise ValueError('initial Cross H must preserve the original scan-window prior')
+
+    @property
+    def work_bound(self):
+        source = self.source_geometry
+        a, b = len(source.width_state.vertices), len(source.height_state.vertices)
+        return 512 + 32 * (a + b) + 8 * (a*a + b*b)
+
+    @property
+    def retained_byte_bound(self):
+        source = self.source_geometry
+        return (2048 + 256 * (len(source.width_state.vertices) + len(source.height_state.vertices))
+            + 32 * len(source.width_state.observation_ids))
+
+
+def capture_initial_cross_source(source, *, maximum_work_units, maximum_temporary_bytes):
+    """Admit the additional lifetime before returning the prepared lane."""
+    if maximum_work_units < 32:
+        return None, 0
+    a, b = len(source.width_state.vertices), len(source.height_state.vertices)
+    work = 512 + 32 * (a + b) + 8 * (a*a + b*b)
+    retained = 2048 + 256 * (a+b) + 32 * len(source.width_state.observation_ids)
+    if work > maximum_work_units or retained + 4096 > maximum_temporary_bytes:
+        return None, 32
+    return InitialCrossSourceInput(source), work
+
+
+@dataclass(frozen=True)
+class CurrentOutputQualificationWork:
+    maximum_work_units: int
+    input_capture_work_bound: int
+    planning_work_bound: int = 0
+    membership_check_work_bound: int = 0
+    admission_check_work_bound: int = 0
+    native_grid_projection_work_bound: int = 0
+    native_grid_lp_solve_count: int = 0
+    geometry_check_work_bound: int = 0
+    retained_byte_bound: int = 0
+    peak_temporary_byte_bound: int = 0
+    maximum_temporary_bytes: int = 0
+    evaluated: bool = False
+    work_units: int = field(init=False)
+
+    def __post_init__(self):
+        values = tuple(value for name, value in self.__dict__.items() if name != 'evaluated')
+        if (any(type(value) is not int or value < 0 for value in values)
+                or type(self.evaluated) is not bool):
+            raise ValueError('current output qualification work requires nonnegative integer bounds')
+        units = (self.input_capture_work_bound + self.planning_work_bound
+            + self.membership_check_work_bound + self.admission_check_work_bound
+            + self.native_grid_projection_work_bound + self.native_grid_lp_solve_count
+            + self.geometry_check_work_bound)
+        if (units > self.maximum_work_units
+                or self.peak_temporary_byte_bound > self.maximum_temporary_bytes
+                or self.retained_byte_bound > self.peak_temporary_byte_bound
+                or self.native_grid_lp_solve_count and not self.native_grid_projection_work_bound
+                or not self.evaluated and any((self.membership_check_work_bound,
+                    self.admission_check_work_bound, self.native_grid_projection_work_bound,
+                    self.native_grid_lp_solve_count, self.geometry_check_work_bound))):
+            raise ValueError('current output qualification exceeded its original reserved work or memory')
+        object.__setattr__(self, 'work_units', units)
+
+
+@dataclass(frozen=True)
+class CurrentOutputEvidence:
+    phase: PhaseOutputGeometryFacts
+    width: SourceFrameWidthAuthority | None
+    adjacency: PhaseCandidateAdjacencyAssessment
+    cross_context: PhaseMemberCrossContext
+    admission: PhaseMemberAdmissionProof
+    native_grid: NativeGridAssociationProof | None
+    source_reconciliation: SourceGeometryReconciliation
+    placement: FormatPlacement
+    outputs: tuple[OutputFootprint, ...]
+    budgets: tuple[DirectUseBudgetAssessment, ...]
+    check: IndependentGeometryCheck = field(init=False)
+
+    def __post_init__(self):
+        checked = inspect_independent_output_geometry(phase=self.phase, width=self.width,
+            adjacency=self.adjacency, cross_context=self.cross_context, admission=self.admission,
+            native_grid=self.native_grid, source_reconciliation=self.source_reconciliation,
+            placement=self.placement, outputs=self.outputs, budgets=self.budgets, gaps=())
+        object.__setattr__(self, 'check', checked)
+
+
+@dataclass(frozen=True)
+class CurrentOutputQualification:
+    lane_id: str
+    proposal_placement_id: str | None
+    proposal_geometry_ids: tuple[str, ...]
+    evidence: CurrentOutputEvidence | None
+    precondition_gap: PhaseMemberOutputGap | None
+    precondition_detail: str | None
+    work: CurrentOutputQualificationWork
+    _prepared_parent: object | None = field(default=None, repr=False, compare=False)
+    state: EvidenceState = field(init=False)
+    geometry_state: EvidenceState = field(init=False)
+    gap: PhaseMemberOutputGap | None = field(init=False)
+    detail: str | None = field(init=False)
+
+    def __post_init__(self):
+        if (not self.lane_id or len(set(self.proposal_geometry_ids)) != len(self.proposal_geometry_ids)
+                or (self.evidence is None) != (self.precondition_gap is not None)
+                or (self.precondition_gap is None) != (self.precondition_detail is None)
+                or (self.evidence is not None) != self.work.evaluated):
+            raise ValueError('current output qualification lost its actual proposal or evaluated scope')
+        evidence = self.evidence
+        if evidence is None:
+            state, gap, detail = EvidenceState.UNAVAILABLE, self.precondition_gap, self.precondition_detail
+        else:
+            if (evidence.placement.lane_id != self.lane_id
+                    or evidence.placement.placement_id != self.proposal_placement_id
+                    or tuple(output.geometry_id for output in evidence.outputs) != self.proposal_geometry_ids):
+                raise ValueError('current qualification borrowed another proposal or output set')
+            roles = len(evidence.phase.best.role_bindings)
+            partial = len(evidence.phase.direct_role_binding_authority.aperture_domain_required_role_indices
+                ) if evidence.phase.direct_role_binding_authority is not None else 0
+            if (self.work.admission_check_work_bound != admission_proof_work_bound(roles)
+                    or self.work.membership_check_work_bound < 256 + 8*(
+                        len(evidence.cross_context.registration_observation_ids)
+                        + len(evidence.cross_context.solver_top_observation_ids)
+                        + len(evidence.cross_context.solver_bottom_observation_ids)
+                        + len(evidence.cross_context.membership_scope_states))
+                    or self.work.geometry_check_work_bound != output_qualification_work_bound(
+                        roles, partial_role_count=partial)
+                    or self.work.native_grid_projection_work_bound != (
+                        0 if evidence.native_grid is None else native_grid_work_bound(roles))
+                    or self.work.native_grid_lp_solve_count != (
+                        0 if evidence.native_grid is None else evidence.native_grid.lp_solve_count)):
+                raise ValueError('current qualification lost its own admission, geometry or native/Grid work')
+            state, gap, detail = evidence.check.state, evidence.check.gap, evidence.check.detail
+        object.__setattr__(self, 'state', state)
+        object.__setattr__(self, 'geometry_state', EvidenceState.SUPPORTED
+            if evidence is not None and evidence.check.geometry_supported else EvidenceState.UNAVAILABLE)
+        object.__setattr__(self, 'gap', gap)
+        object.__setattr__(self, 'detail', detail)
+
+
+@dataclass(frozen=True)
+class _MembershipPlan:
+    admitted: bool
+    planning_work: int
+    work: int
+    peak_bytes: int
+    context_bytes: int
+    detail: str | None = None
+    planning_peak_bytes: int = 0
+
+
+def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
+    """Plan from complete frozen lengths before sorting or building unions."""
+    observations = lane.raw_cross_observations
+    inputs = lane.cross_input
+    receipt = lane.cross_registration_work.membership
+    scopes = () if receipt is None else receipt.scopes
+    c = len(observations)
+    b = len(inputs.top_bindings) + len(inputs.bottom_bindings)
+    s = len(scopes)
+    first = 32 + 16*s
+    if first > maximum_work_units:
+        return _MembershipPlan(False, 0, 0, 0, 0, 'membership length planning exceeds current work reserve')
+    groups = sum(len(scope.maximal_member_groups) for scope in scopes)
+    second = 64 + 16*(c+b+s+groups)
+    if second > maximum_work_units:
+        return _MembershipPlan(False, first, 0, 0, 0, 'membership group planning exceeds current work reserve')
+    members = sum(len(group) for scope in scopes for group in scope.maximal_member_groups)
+    planning = 128 + 16*(c+b+s+groups+members)
+    planning_peak = 2048 + 128*c + 32*s
+    if planning > maximum_work_units or planning_peak > maximum_temporary_bytes:
+        return _MembershipPlan(False, second, 0, 0, 0, 'membership input planning exceeds current reserve')
+    by_id = {observation.observation_id: observation for observation in observations}
+    raw = sum(len(observation.transition_ids) for observation in observations)
+    raw_max = max((len(observation.transition_ids) for observation in observations), default=0)
+    union_total = union_max = 0
+    for scope in scopes:
+        for group in scope.maximal_member_groups:
+            size = sum(0 if identity not in by_id else len(by_id[identity].transition_ids) for identity in group)
+            union_total += size
+            union_max = max(union_max, size)
+    # Dictionary/tuple formation, sorting each original and complete union,
+    # and all three identity checks in each coverage fact. No pixels or fits.
+    work = 256 + 8*(c+b+s+members
+        + raw*(1+raw_max.bit_length())
+        + union_total*(1+union_max.bit_length())
+        + members*(1+members.bit_length())
+        + groups*b*(1+b.bit_length()))
+    peak = planning_peak + 256*(raw+union_total+members+groups*b+c+b+s)
+    context = 2048 + 32*(c+b+s)
+    return _MembershipPlan(True, planning, work, peak, context,
+        planning_peak_bytes=planning_peak)
+
+
+def qualify_current_primary(lane, proposal, placement, source_reconciliation, *, available_temporary_bytes):
+    """Inspect the actual primary; never compose, refit or choose a candidate."""
+    maximum = lane.measurement_plan.work_bounds.primary_output_qualification_work_units
+    captured = lane.initial_cross_source_input
+    capture_work = lane.initial_cross_source_input_work_bound
+    proposed_id = None if proposal is None else proposal.placement_id
+    ids = () if proposal is None else tuple(output.geometry_id for output in proposal.output_footprints)
+    planning = 0
+    planning_peak = 0
+
+    def unavailable(gap, detail):
+        work = CurrentOutputQualificationWork(maximum, capture_work, planning_work_bound=planning,
+            peak_temporary_byte_bound=planning_peak, maximum_temporary_bytes=available_temporary_bytes)
+        return CurrentOutputQualification(lane.lane.domain.lane_id, proposed_id,
+            ids, None, gap, detail, work, _prepared_parent=lane)
+
+    if captured is None:
+        return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, 'original Cross source input was not retained within the source reserve')
+    phase = lane.phase_competition
+    fit = phase.best
+    if fit is None or placement is None or proposal is None or not proposal.output_footprints:
+        return unavailable(PhaseMemberOutputGap.OUTPUT_UNAVAILABLE, 'current primary has no complete materialized output')
+    base_planning = 128 + 32*len(fit.role_bindings) + 8*len(fit.role_bindings)**2
+    if capture_work + base_planning > maximum:
+        return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, 'current geometry planning exceeds the original work reserve')
+    planning = base_planning
+    if source_reconciliation is None or source_reconciliation.source_geometry is None:
+        return unavailable(PhaseMemberOutputGap.SOURCE_WIDTH_CONFLICT, 'the actual source lane states do not share a common geometry')
+    if lane.cross_competition.status != CrossFitStatus.RESOLVED:
+        return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')
+    groups = lane.cross_input.longitudinal_support_domain_groups_px
+    try:
+        own = resolved_cross_support_domains_px(fit)
+    except ValueError:
+        return unavailable(PhaseMemberOutputGap.CROSS_CONTEXT_UNAVAILABLE, 'current geometry has no independently usable longitudinal domain')
+    if (not groups or any(group != own for group in groups)
+            or lane.cross_input.photo_frame_measurement_scope is not None):
+        return unavailable(PhaseMemberOutputGap.CROSS_CONTEXT_UNAVAILABLE, 'current Cross input is not the same complete spatial requirement as this primary')
+    adjacency = next((item for item in phase.retained_adjacency_assessments if item.fit == fit), None)
+    if adjacency is None:
+        return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE, 'the primary lacks its own final adjacency proof')
+    roles = len(fit.role_bindings)
+    relations = native_grid_relation_ordinals(fit)
+    partial = 0 if phase.direct_role_binding_authority is None else len(
+        phase.direct_role_binding_authority.aperture_domain_required_role_indices)
+    admission_bound = admission_proof_work_bound(roles)
+    grid_work = 0 if not relations else native_grid_work_bound(roles)
+    check_work = output_qualification_work_bound(roles, partial_role_count=partial)
+    plan = _membership_plan(lane, maximum_work_units=max(0, maximum-capture_work-planning),
+        maximum_temporary_bytes=available_temporary_bytes)
+    planning += plan.planning_work
+    planning_peak = plan.planning_peak_bytes
+    if not plan.admitted:
+        return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, plan.detail)
+    grid_bytes = 0 if not relations else native_grid_bytes_bound(roles)
+    check_bytes = output_qualification_bytes_bound(roles)
+    retained = admission_proof_bytes_bound(roles) + plan.context_bytes + grid_bytes + check_bytes
+    peak = max(plan.peak_bytes, retained + max(grid_bytes, check_bytes))
+    required = capture_work + planning + plan.work + admission_bound + grid_work + 2*len(relations) + check_work
+    if required > maximum or peak > available_temporary_bytes:
+        return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, 'complete current qualification exceeds its original work or memory reserve')
+    coverage = membership_projection_coverage(lane.cross_registration_work.membership,
+        lane.raw_cross_observations, (*lane.cross_input.top_bindings, *lane.cross_input.bottom_bindings))
+    membership = lane.cross_registration_work.membership
+    cross = lane.cross_competition
+    context = PhaseMemberCrossContext(lane.source_scan_geometry, captured.source_geometry,
+        PhaseMemberCrossInput(lane.cross_input.template, lane.cross_input.fixed_height_px,
+            lane.cross_input.canonical_fixed_height_px, groups, lane.cross_input.photo_support_role_observation_ids),
+        PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up, cross.receipt,
+            cross.failure_kind, cross.aperture_aspect_ratio_authority),
+        None if membership is None else membership.state,
+        () if membership is None else tuple(scope.state for scope in membership.scopes),
+        coverage is not None, local_cross_refinements_closed(lane.cross_registration_work),
+        tuple(binding.observation_id for binding in lane.cross_input.top_bindings),
+        tuple(binding.observation_id for binding in lane.cross_input.bottom_bindings),
+        tuple(observation.observation_id for observation in lane.raw_cross_observations),
+        lane.cross_registration_work.photo_domain_support_work)
+    admission = assess_phase_member_admission(fit, fit,
+        holder_span_px=lane.phase_input.holder_span_px, source_domain=lane.phase_input.source_domain)
+    geometry = PhaseOutputGeometryFacts.from_phase(phase)
+    native = assess_native_grid_association(geometry, lane.source_frame_width_authority) if relations else None
+    evidence = CurrentOutputEvidence(geometry, lane.source_frame_width_authority, adjacency,
+        context, admission, native, source_reconciliation, placement,
+        proposal.output_footprints, proposal.direct_use_budget_assessments)
+    work = CurrentOutputQualificationWork(maximum, capture_work, planning,
+        plan.work, admission_bound, grid_work, 0 if native is None else native.lp_solve_count,
+        check_work, retained, peak, available_temporary_bytes, True)
+    return CurrentOutputQualification(lane.lane.domain.lane_id, proposal.placement_id,
+        ids, evidence, None, None, work, _prepared_parent=lane)

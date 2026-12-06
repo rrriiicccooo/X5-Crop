@@ -14,11 +14,18 @@ from typing import TYPE_CHECKING
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .line_observations import PhotoBoundaryObservation
-from .source_geometry import SourceScanGeometry
+from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
+from .template_direct_role_aperture_domain import DirectRoleApertureDomainAuthority
+from .template_direct_role_authority import DirectRoleBindingAuthority
+from .template_adjacency_coverage import AdjacencyObservationCoverage
+from .template_adjacency_topology import AdjacencyContinuityObservation
+from .template_outer_frame_authority import OuterFrameObservationAuthority
+from .template_nominal_grid_model import CalibratedNominalGridEvidence
+from .template_phase_model import GlobalLatticeAuthority
 from .template_aspect_ratio_model import ApertureAspectRatioAuthority
 from .template_cross_model import CrossFailureKind, CrossFit, CrossFitStatus, CrossSearchReceipt
 from .template_family_membership import MembershipState
-from .template_model import SeparatorRelation, TemplateSpec
+from .template_model import SeparatorRelation, TemplateSpec, SequenceFit
 from .template_photo_support import PhotoDomainSupportWork
 from .template_registration import local_cross_refinements_closed, membership_projection_coverage
 
@@ -49,6 +56,59 @@ class PhaseMemberOutputGap(str, Enum):
     OUTPUT_PREREQUISITE_UNAVAILABLE = "output_prerequisite_unavailable"
     OUTPUT_BUDGET_UNAVAILABLE = "output_budget_unavailable"
     WORK_BOUND_EXCEEDED = "work_bound_exceeded"
+
+
+@dataclass(frozen=True)
+class PhaseOutputGeometryFacts:
+    """One unchanged fit's geometry facts, without winner or history claims."""
+
+    best: SequenceFit
+    global_lattice_authority: GlobalLatticeAuthority | None
+    calibrated_nominal_grid_evidence: CalibratedNominalGridEvidence | None
+    adjacency_observation_coverage: tuple[AdjacencyObservationCoverage, ...]
+    adjacency_continuity_observations: tuple[AdjacencyContinuityObservation, ...]
+    direct_role_binding_authority: DirectRoleBindingAuthority | None
+    outer_frame_observation_authority: OuterFrameObservationAuthority | None
+
+    @classmethod
+    def from_phase(cls, phase):
+        if phase.best is None:
+            raise ValueError('output geometry facts require an actual fit')
+        return cls(phase.best, phase.global_lattice_authority,
+            phase.calibrated_nominal_grid_evidence, phase.adjacency_observation_coverage,
+            phase.adjacency_continuity_observations, phase.direct_role_binding_authority,
+            phase.outer_frame_observation_authority)
+
+
+@dataclass(frozen=True)
+class IndependentGeometryCheck:
+    """A geometry assessment, never selection or complete-competition authority."""
+
+    qualification_evaluated: bool
+    relation_count: int
+    gap: PhaseMemberOutputGap | None = None
+    detail: str | None = None
+    aperture_domain_authority: DirectRoleApertureDomainAuthority | None = None
+    geometry_supported: bool = False
+    budget_supported: bool = False
+
+    def __post_init__(self):
+        if (type(self.qualification_evaluated) is not bool
+                or type(self.relation_count) is not int or self.relation_count < 0
+                or self.gap is not None and not isinstance(self.gap, PhaseMemberOutputGap)
+                or type(self.geometry_supported) is not bool or type(self.budget_supported) is not bool
+                or (self.gap is None) != (self.detail is None)
+                or self.geometry_supported and (not self.qualification_evaluated
+                    or self.gap not in (None, PhaseMemberOutputGap.OUTPUT_BUDGET_UNAVAILABLE))
+                or self.geometry_supported and (self.gap is None) != self.budget_supported
+                or not self.qualification_evaluated
+                    and (self.gap is not None or self.aperture_domain_authority is not None
+                        or self.geometry_supported or self.budget_supported)):
+            raise ValueError('independent geometry check lost its evaluated scope')
+
+    @property
+    def state(self):
+        return EvidenceState.SUPPORTED if self.geometry_supported and self.budget_supported else EvidenceState.UNAVAILABLE
 
 
 def _member_registration_ids(observations: tuple[PhotoBoundaryObservation, ...]) -> tuple[ObservationId, ...]:
@@ -203,8 +263,9 @@ def _check_native_grid_relations(fit, native_grid, *, qualified):
     return count
 
 
-def assert_independent_output_geometry(*, phase, width, adjacency, cross_context,
-        admission, native_grid, placement, outputs, budgets, gaps, native_output=None):
+def inspect_independent_output_geometry(*, phase, width, adjacency, cross_context,
+        admission, native_grid, placement, outputs, budgets, gaps, native_output=None,
+        source_reconciliation=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -219,10 +280,12 @@ def assert_independent_output_geometry(*, phase, width, adjacency, cross_context
 
     qualified = not gaps
     if phase is None:
-        if qualified or adjacency is not None or cross_context is not None or placement is not None or outputs:
+        if adjacency is not None or cross_context is not None or placement is not None or outputs:
             raise ValueError('qualified phase member lacks complete safe output')
         assert_output_budget_binding(outputs, budgets)
-        return 0
+        return IndependentGeometryCheck(qualified, 0,
+            PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE if qualified else None,
+            'qualified phase member lacks complete safe output' if qualified else None)
     fit = phase.best
     if fit is None or adjacency is None or adjacency.fit != fit:
         raise ValueError('phase member adjacency belongs to another final fit')
@@ -240,11 +303,16 @@ def assert_independent_output_geometry(*, phase, width, adjacency, cross_context
             and PhaseMemberOutputGap.LATTICE_IDENTITY_UNQUALIFIED not in gaps):
         raise ValueError("phase member borrowed another placement's lattice")
     if cross_context is not None:
-        if (not isinstance(cross_context, PhaseMemberCrossContext)
-                or cross_context.cross_input.template != fit.template
-                or cross_context.cross_input.longitudinal_support_domain_groups_px
-                    != (resolved_cross_support_domains_px(fit),)):
+        if not isinstance(cross_context, PhaseMemberCrossContext):
             raise ValueError('phase member borrowed another longitudinal Cross domain')
+        own_domains = resolved_cross_support_domains_px(fit)
+        groups = cross_context.cross_input.longitudinal_support_domain_groups_px
+        if (cross_context.cross_input.template != fit.template
+                or not groups or any(group != own_domains for group in groups)):
+            raise ValueError('phase member borrowed another longitudinal Cross domain')
+        # Keep the original groups, authority IDs and competition untouched.
+        # Repeated exact requirements are equivalent; a different subgroup
+        # cannot be removed or used as this interpretation's own evidence.
         photo_roles = cross_context.cross_input.photo_support_role_observation_ids
         if photo_roles and photo_roles != tuple(None if binding is None else binding.observation_id
                                                for binding in fit.role_bindings):
@@ -259,48 +327,104 @@ def assert_independent_output_geometry(*, phase, width, adjacency, cross_context
                 raise ValueError('member Cross borrowed a calibrated W without its own authority')
     if native_grid is not None and not native_grid.matches_inputs(phase, width):
         raise ValueError('phase member native/Grid proof changed its own state')
-    relation_count = _check_native_grid_relations(fit, native_grid, qualified=qualified)
+    relation_count = _check_native_grid_relations(fit, native_grid, qualified=False)
     if placement is not None:
+        expected_source = None if cross_context is None else cross_context.source_scan_geometry
+        if source_reconciliation is not None:
+            if (not isinstance(source_reconciliation, SourceGeometryReconciliation)
+                    or source_reconciliation.source_for_lane(placement.lane_id) != expected_source):
+                raise ValueError('output source restriction lost its own lane parent')
+            expected_source = source_reconciliation.source_geometry
         if (cross_context is None or placement.sequence_fit != fit
                 or placement.cross_fit != cross_context.competition.best
-                or placement.source_scan_geometry != cross_context.source_scan_geometry):
+                or placement.source_scan_geometry != expected_source):
             raise ValueError('phase member output changed its own W/H/Cross context')
+        if any(output.envelope.placement_id != placement.placement_id
+                or output.envelope.lane_id != placement.lane_id
+                or output.envelope.lane_ordinal != ordinal
+                or output.fixed_size != placement.source_scan_geometry.fixed_output_size
+                for ordinal, output in enumerate(outputs, start=1)):
+            raise ValueError('output footprint belongs to another placement, slot or source size')
     elif outputs:
         raise ValueError('phase member output has no placement')
     if qualified:
+        aperture = None
+        def unavailable(gap, detail, aperture=None):
+            return IndependentGeometryCheck(True, relation_count, gap, detail, aperture)
+
+        if relation_count and native_grid is None:
+            return unavailable(PhaseMemberOutputGap.NATIVE_GRID_ASSOCIATION_UNAVAILABLE,
+                'qualified output lacks its native/Grid association proof')
         if admission is None:
-            raise ValueError('qualified output lacks its independent admission proof')
-        if (not admission.current_holder_admitted or admission.current_source_domain_admitted is False
-                or not admission.original_holder_admitted or admission.original_source_domain_admitted is False
-                or adjacency.state != EvidenceState.SUPPORTED
-                or conditional_phase_geometry_failure(phase) is not None
-                or width is not None and width.state == EvidenceState.CONTRADICTED
-                or native_grid is not None and native_grid.state != EvidenceState.SUPPORTED):
-            raise ValueError('qualified phase member lacks complete safe output')
+            return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
+                'qualified output lacks its independent admission proof')
+        if not admission.current_holder_admitted or not admission.original_holder_admitted:
+            return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
+                'qualified phase member lacks complete safe output')
+        if admission.current_source_domain_admitted is False or admission.original_source_domain_admitted is False:
+            return unavailable(PhaseMemberOutputGap.SOURCE_DOMAIN_UNAVAILABLE,
+                'qualified phase member lacks complete safe output')
+        if adjacency.state != EvidenceState.SUPPORTED:
+            return unavailable(PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED
+                if adjacency.state == EvidenceState.CONTRADICTED else PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
+                'qualified phase member lacks complete safe output')
+        if conditional_phase_geometry_failure(phase) is not None:
+            return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
+                'qualified phase member lacks complete safe output')
+        if width is not None and width.state == EvidenceState.CONTRADICTED:
+            return unavailable(PhaseMemberOutputGap.SOURCE_WIDTH_CONFLICT,
+                'qualified phase member lacks complete safe output')
+        if native_grid is not None and native_grid.state != EvidenceState.SUPPORTED:
+            return unavailable(PhaseMemberOutputGap.NATIVE_GRID_ASSOCIATION_CONTRADICTED
+                if native_grid.state == EvidenceState.CONTRADICTED else PhaseMemberOutputGap.NATIVE_GRID_ASSOCIATION_UNAVAILABLE,
+                'qualified phase member lacks complete safe output')
         direct = phase.direct_role_binding_authority
         if direct is None or direct.state != EvidenceState.SUPPORTED:
-            raise ValueError('qualified output lacks its own direct-role authority')
+            return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
+                'qualified output lacks its own direct-role authority')
         for index, binding in enumerate(fit.role_bindings):
             if binding is None:
                 continue
             fact = next((item for item in direct.facts if item.role_index == index), None)
             if (fact is None or fact.observation_id != binding.observation_id
                     or fact.state != EvidenceState.SUPPORTED):
-                raise ValueError('qualified output lacks its own direct-role authority')
+                return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
+                    'qualified output lacks its own direct-role authority')
         if native_output is not None:
             if native_output.state != EvidenceState.SUPPORTED:
-                raise ValueError('qualified phase member lacks complete safe output')
+                return unavailable(PhaseMemberOutputGap.OUTPUT_UNAVAILABLE,
+                    'qualified phase member lacks complete safe output')
         elif (placement is None or len(outputs) != placement.output_slot_count
-                or any(budget.state != EvidenceState.SUPPORTED for budget in budgets)
                 or any(not output.source_authority_supported for output in outputs)
                 or cross_context is None or cross_context.competition.status != CrossFitStatus.RESOLVED
                 or not cross_context.membership_projection_complete or not cross_context.local_refinements_closed
                 or cross_context.membership_state != MembershipState.COMPLETE
                 or any(state != MembershipState.COMPLETE for state in cross_context.membership_scope_states)):
-            raise ValueError('qualified phase member lacks complete safe output')
-        elif (placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED
-                or direct.aperture_domain_required_role_indices
-                and assess_direct_role_aperture_domain_authority(
-                    fit, cross_context.competition.best, direct).state != EvidenceState.SUPPORTED):
-            raise ValueError('qualified output lacks its own aperture-domain authority')
-    return relation_count
+            return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                'qualified phase member lacks complete safe output')
+        elif placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED:
+            return unavailable(PhaseMemberOutputGap.ENCLOSING_APERTURE_CONFLICT,
+                'qualified output lacks its own aperture-domain authority')
+        elif direct.aperture_domain_required_role_indices:
+            aperture = assess_direct_role_aperture_domain_authority(fit, cross_context.competition.best, direct)
+            if aperture.state != EvidenceState.SUPPORTED:
+                return unavailable(PhaseMemberOutputGap.APERTURE_DOMAIN_UNAVAILABLE,
+                    'qualified output lacks its own aperture-domain authority', aperture)
+        else:
+            aperture = None
+        budget_supported = native_output is not None or all(
+            budget.state == EvidenceState.SUPPORTED for budget in budgets)
+        return IndependentGeometryCheck(True, relation_count,
+            None if budget_supported else PhaseMemberOutputGap.OUTPUT_BUDGET_UNAVAILABLE,
+            None if budget_supported else 'qualified phase member lacks complete safe output',
+            None if native_output is not None else aperture,
+            geometry_supported=True, budget_supported=budget_supported)
+    return IndependentGeometryCheck(qualified, relation_count)
+
+
+def assert_independent_output_geometry(**inputs):
+    """Historical callers keep explicit gaps and require every positive check."""
+    checked = inspect_independent_output_geometry(**inputs)
+    if checked.gap is not None:
+        raise ValueError(checked.detail)
+    return checked.relation_count

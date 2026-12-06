@@ -78,6 +78,7 @@ class GateGap(str, Enum):
     DUAL_LANE_FILL_UNRESOLVED = "dual_lane_fill_unresolved"
     SOURCE_LANE_AUTHORITY_INVALID = "source_lane_authority_invalid"
     OUTPUT_FOOTPRINT_UNAVAILABLE = "output_footprint_unavailable"
+    CURRENT_OUTPUT_GEOMETRY_UNAVAILABLE = "current_output_geometry_unavailable"
     DIRECT_USE_BUDGET_EXCEEDED = "direct_use_budget_exceeded"
     DIRECT_USE_BUDGET_UNAVAILABLE = "direct_use_budget_unavailable"
 
@@ -116,6 +117,7 @@ class MinimumMissingFact(str, Enum):
     CONTENT_SAFE_PLACEMENT = "content_safe_placement"
     DIRECT_USE_PRECISION = "direct_use_precision"
     SOURCE_PHYSICAL_COMPATIBILITY = "source_physical_compatibility"
+    INDEPENDENT_OUTPUT_GEOMETRY = "independent_output_geometry"
     FILLED_DUAL_LAYOUT = "filled_dual_layout"
 
 
@@ -190,6 +192,11 @@ def failure_fact(
             FailureRecovery.REMEASURE,
             MinimumMissingFact.UNIQUE_PLACEMENT,
             RecoveryAction.OPEN_DEBUG_ANALYSIS,
+        ),
+        GateGap.CURRENT_OUTPUT_GEOMETRY_UNAVAILABLE: (
+            FailureRecovery.REMEASURE,
+            MinimumMissingFact.INDEPENDENT_OUTPUT_GEOMETRY,
+            RecoveryAction.REVIEW_PLACEMENT,
         ),
         GateGap.SOURCE_SCAN_GEOMETRY_UNAVAILABLE: (
             FailureRecovery.REMEASURE,

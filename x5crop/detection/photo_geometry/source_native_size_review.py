@@ -221,7 +221,8 @@ def build_source_native_size_review(lane, *, source_output_count, retained_revie
     plan=source_native_size_review_plan(parent,batch,proposal.output_footprints,
         prior_source_value_visit_bound=source_native_size_prior_value_visits(lane),
         prior_peak_temporary_bytes=template_placement_peak_temporary_bytes(
-            lane.prepared,batch,lane.photo_frame_output_attempt)+retained_review_bytes,
+            lane.prepared,batch,lane.photo_frame_output_attempt,
+            getattr(lane, 'primary_output_qualification', None))+retained_review_bytes,
         prior_retained_proposal_count=prior_count)
     return evaluate_source_native_size_review(parent,batch,proposal.output_footprints,plan)
 

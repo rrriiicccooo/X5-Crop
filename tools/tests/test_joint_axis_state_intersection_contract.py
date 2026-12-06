@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import random
-from types import SimpleNamespace
 import unittest
 
 from scipy.optimize import linprog
@@ -11,7 +10,7 @@ from scipy.optimize import linprog
 from tools.tests.source_scale_fixture_support import shared_source_geometry
 from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 from x5crop.formats import FramePhysicalSpec
-from x5crop.detection.photo_geometry.detector import _shared_geometry
+from x5crop.detection.photo_geometry.source_geometry import SourceGeometryReconciliation
 from x5crop.detection.photo_geometry.joint_axis_geometry import JointAxisGeometry
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 
@@ -739,12 +738,8 @@ class JointAxisStateIntersectionContractTest(unittest.TestCase):
             )
             self.assertEqual(left_state.observation_ids, right_state.observation_ids)
         self.assertIsNone(
-            _shared_geometry(
-                (
-                    SimpleNamespace(source_scan_geometry=conflicting_left),
-                    SimpleNamespace(source_scan_geometry=conflicting_right),
-                )
-            )
+            SourceGeometryReconciliation(("lane:0", "lane:1"),
+                (conflicting_left, conflicting_right)).source_geometry
         )
 
         common_left = lane(
@@ -755,12 +750,8 @@ class JointAxisStateIntersectionContractTest(unittest.TestCase):
             FiniteInterval(370.0, 390.0),
             FiniteInterval(250.0, 270.0),
         )
-        shared = _shared_geometry(
-            (
-                SimpleNamespace(source_scan_geometry=common_left),
-                SimpleNamespace(source_scan_geometry=common_right),
-            )
-        )
+        shared = SourceGeometryReconciliation(("lane:0", "lane:1"),
+            (common_left, common_right)).source_geometry
         self.assertIsNotNone(shared)
         assert shared is not None
         self.assertEqual(shared.width_state.observation_ids, (width_id,))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 import math
 
 from ...configuration.model import DetectionConfiguration, ResolvedSlotCount
@@ -65,7 +66,9 @@ from .template_runtime_model import (
     TemplateMeasurementWorkReceipt,
     combined_measurement_peak,
     photo_frame_early_live_temporary_bytes,
+    current_output_parent_live_temporary_bytes,
 )
+from .template_current_output import capture_initial_cross_source
 from .sequence_connections import (prepare_sequence_connections, apply_sequence_connections,
                                    sequence_connection_persistent_input_bound)
 from .sequence_polarity_views import prepare_sequence_polarity_views
@@ -1437,7 +1440,7 @@ def prepare_template_lane(
     registered_values["cross_boundary_family_resolutions"] = (
         cross.family_resolutions
     )
-    return PreparedTemplateLane(
+    prepared_values = dict(
         **registered_values,
         cross_registration_work=cross.work_receipt,
         base_cross_registration=base_cross,
@@ -1463,3 +1466,13 @@ def prepare_template_lane(
             ),
         ),
     )
+    # The original H exists here; retaining this exact object avoids later
+    # reconstructing an input from a chosen/calibrated output. No refit or
+    # pixel work is performed. The extra lifetime is admitted before return.
+    parent = SimpleNamespace(**prepared_values)
+    capture, capture_work = capture_initial_cross_source(context.initial_source_scan_geometry,
+        maximum_work_units=measurement_plan.work_bounds.primary_output_qualification_work_units,
+        maximum_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
+            - current_output_parent_live_temporary_bytes(parent)))
+    return PreparedTemplateLane(**prepared_values, initial_cross_source_input=capture,
+        initial_cross_source_input_work_bound=capture_work)
