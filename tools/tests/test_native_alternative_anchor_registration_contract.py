@@ -9,6 +9,7 @@ membership receipts, before any output decision or image I/O.
 from __future__ import annotations
 
 from dataclasses import replace
+from copy import deepcopy
 import unittest
 
 from tools.tests.test_photo_frame_cross_scope_contract import (
@@ -182,7 +183,7 @@ def _register(case, *, maximum_runs_per_role=_MAX_RUNS, maximum_membership_visit
             bottom_measurement=bottom,
             width_axis=scope.domain.width_axis,
             height_axis=top.query.boundary_axis,
-            height_scale_px_per_mm=top.query.trace_axis_scale_px_per_mm,
+            height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm,
             lane_reference_trace_px=scope.domain.common_interior_px.center,
             maximum_runs_per_role=maximum_runs_per_role,
             maximum_membership_visits=maximum_membership_visits,
@@ -191,6 +192,28 @@ def _register(case, *, maximum_runs_per_role=_MAX_RUNS, maximum_membership_visit
 
 
 class NativeAlternativeAnchorRegistrationContractTest(unittest.TestCase):
+    def test_typed_replay_recomputes_the_anchored_fact_and_rejects_parent_or_policy_tampering(self):
+        from tools.regression.report_validation import _read_common_proof
+        from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence
+        from x5crop.report.read_models import typed_read_model
+
+        registered = _register(_star_case())
+        raw = typed_read_model(registered)
+        replayed = _read_common_proof(raw, RegisteredCrossEvidence)
+        self.assertEqual(replayed, registered)
+        self.assertTrue(replayed.membership_receipt.scopes[0].has_only_anchored_maximal_groups)
+        self.assertNotIn('_only_anchored_groups', raw['membership_receipt']['scopes'][0])
+        for corruption in ('policy', 'cached_fact', 'parent'):
+            body = deepcopy(raw)
+            if corruption == 'policy':
+                body['membership_receipt']['scopes'][0]['anchor_policy'] = 'fixed_all'
+            elif corruption == 'cached_fact':
+                body['membership_receipt']['scopes'][0]['_only_anchored_groups'] = True
+            else:
+                body['anchor_competitions'] = []
+            with self.subTest(corruption=corruption), self.assertRaises(ValueError):
+                _read_common_proof(body, RegisteredCrossEvidence)
+
     def test_scoped_star_keeps_all_complete_alternative_memberships(self):
         case = _star_case()
         top, bottom, scope, _profile, _top_parent, _bottom_parent = case
@@ -408,7 +431,7 @@ class NativeAlternativeAnchorRegistrationContractTest(unittest.TestCase):
             profile=profile,
             width_axis=scope.domain.width_axis,
             height_axis=top.query.boundary_axis,
-            height_scale_px_per_mm=top.query.trace_axis_scale_px_per_mm,
+            height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm,
             lane_reference_trace_px=scope.domain.common_interior_px.center,
             maximum_runs_per_role=_MAX_RUNS,
             maximum_membership_visits=_MAX_VISITS,
