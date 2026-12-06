@@ -13,7 +13,10 @@ from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
-from x5crop.detection.photo_geometry.template_cross_model import TemplateCrossInput, CrossRoleBinding
+from x5crop.detection.photo_geometry.template_cross_model import (
+    TemplateCrossInput,
+    CrossRoleBinding,
+)
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, TemplatePhaseInput
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
@@ -40,6 +43,7 @@ _ALLOCATED_PREFIXES = frozenset({
     "phase-member-output", "template-output-footprint", "joint-placement-projection",
     "common-phase-footprint", "enclosing-support-aperture", "enclosing-support-aperture-unavailable",
     "membership-proposal-run", "membership-proposal-family",
+    "cross-anchor-competition",
     "registered-cross-run", "constrained-cross-run",
     'phase-member-native-placement', 'phase-member-native-outer-placement',
     'photo-frame-common-output',
@@ -138,6 +142,14 @@ def _registered_replay_identity_context(lane, read_proof):
             prefix, _, _ = identity.rpartition(":")
             if prefix in {"format-role-bound-line", "constrained-family-line", "membership-proposal-line"}:
                 keys.append((prefix, (family["role"], *sorted(transitions)), identity))
+    for competition in lane["base_cross_registration"].get("anchor_competitions", ()):
+        prefix, _, _ = competition["competition_id"].rpartition(":")
+        if prefix == "cross-anchor-competition":
+            keys.append((
+                prefix,
+                (competition["role"], *competition["member_observation_ids"]),
+                competition["competition_id"],
+            ))
     for raw in lane["observations"]["registered_top_bottom_bindings"]:
         binding = read_proof(raw, CrossRoleBinding)
         prefix, _, _ = binding.run_id.rpartition(":")
@@ -230,6 +242,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     width_authority = axis_interval(lane_box, width_axis)
     height_authority = axis_interval(lane_box, height_axis)
     base = read_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
+    anchor_records = lane["observations"].get("cross_anchor_competitions")
+    if (not isinstance(anchor_records, list)
+            or anchor_records != typed_read_model(base.anchor_competitions)):
+        raise ValueError("phase report changed its alternative-anchor parent ledger")
     early_registration = read_photo_frame_registration_stage(lane, read_proof=read_proof)
     validate_photo_frame_membership_initial_state(early_registration, base.membership_receipt)
     initial_visits = MAXIMUM_MEMBERSHIP_VISITS - (

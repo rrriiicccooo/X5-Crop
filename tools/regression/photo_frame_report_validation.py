@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObserv
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority, common_h_fit_members
 from x5crop.detection.photo_geometry.template_cross_model import (
-    CrossBoundaryFamilyUse, CrossBoundaryFamilyResolution, CrossFitCompetition,
+    CrossAnchorCompetition, CrossBoundaryFamilyUse, CrossBoundaryFamilyResolution, CrossFitCompetition,
     CrossFitStatus, CrossRoleBinding, TemplateCrossInput,
 )
 from x5crop.detection.photo_geometry.template_family_membership import MAXIMUM_MEMBERSHIP_VISITS
@@ -156,6 +156,16 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     from .current_output_validation import read_current_output_records, read_current_cross_recovery_source
     capture, qualification = read_current_output_records(production, read_proof=read_proof)
     bindings = tuple(read_proof(item, CrossRoleBinding) for item in lane["observations"]["registered_top_bottom_bindings"])
+    base_registration = (None if lane["base_cross_registration"] is None
+                        else read_proof(lane["base_cross_registration"], RegisteredCrossEvidence))
+    anchor_records = lane["observations"].get("cross_anchor_competitions")
+    if not isinstance(anchor_records, list):
+        raise ValueError("native Frame report lost its alternative-anchor ledger")
+    anchor_competitions = tuple(
+        read_proof(item, CrossAnchorCompetition) for item in anchor_records
+    )
+    if base_registration is not None and anchor_competitions != base_registration.anchor_competitions:
+        raise ValueError("native Frame report changed its alternative-anchor parent ledger")
     prepared = SimpleNamespace(
         phase_competition=phase, phase_input=read_proof(lane["phase_input"], TemplatePhaseInput),
         cross_input=read_proof(lane["cross_input"], TemplateCrossInput),
@@ -173,11 +183,11 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
             for item in lane['observations']['raw_top_bottom_lines']),
         cross_boundary_family_resolutions=tuple(read_proof(item, CrossBoundaryFamilyResolution)
             for item in lane['observations']['cross_boundary_family_resolutions']),
+        cross_anchor_competitions=anchor_competitions,
         output_slot_count=phase.template.count, width_axis=width_axis,
         width_authority_px=width, height_authority_px=height, lane=source_lane,
         source_scan_geometry=source_geometry,
-        base_cross_registration=(None if lane["base_cross_registration"] is None
-                                 else read_proof(lane["base_cross_registration"], RegisteredCrossEvidence)),
+        base_cross_registration=base_registration,
         photo_frame_registration_stage=stage,
     )
     validate_photo_frame_membership_initial_state(stage, prepared.cross_registration_work.membership)
@@ -271,6 +281,8 @@ def _requires_early_registration(prepared):
         and base.registered_top_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and base.registered_bottom_run_count <= prepared.cross_input.maximum_registered_runs_per_role
         and len(project_cross_solver_bindings(canonical)) <= prepared.cross_input.maximum_fitted_observations
-        and any(not item.membership_parent_family_ids
-                and item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
-                and item.state == EvidenceState.UNAVAILABLE for item in base.family_resolutions))
+        and (bool(base.anchor_competitions) or any(
+            not item.membership_parent_family_ids
+            and item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+            and item.state == EvidenceState.UNAVAILABLE
+            for item in base.family_resolutions)))
