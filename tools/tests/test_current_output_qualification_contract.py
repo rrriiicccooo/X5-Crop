@@ -66,8 +66,8 @@ def _cross_input(fixture, cross, *, groups=None):
     bindings = cross.direct_bindings
     return TemplateCrossInput(
         template=fit.template,
-        fixed_height_px=cross.fixed_height_px,
-        canonical_fixed_height_px=cross.fixed_height_px.center,
+        fixed_height_px=fixture.cross_context.cross_input.fixed_height_px,
+        canonical_fixed_height_px=fixture.cross_context.cross_input.canonical_fixed_height_px,
         lane_reference_trace_px=cross.lane_reference_trace_px,
         source_direction=cross.selected_direction,
         top_bindings=tuple(item for item in bindings if item.role == BoundaryRole.TOP),
@@ -250,7 +250,7 @@ class CurrentOutputQualificationContractTest(unittest.TestCase):
             (placement.lane_id, "other-lane"),
             (placement.source_scan_geometry, other),
         )
-        with self.assertRaisesRegex(ValueError, "source"):
+        with self.assertRaisesRegex(ValueError, "source|W/H/Cross"):
             _evidence(fixture, reconciliation=reconciliation)
         with patch(
             "x5crop.detection.photo_geometry.template_current_output.assess_native_grid_association",

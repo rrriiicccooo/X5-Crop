@@ -440,6 +440,7 @@ def _selected_output_gate_fact(
         work=SimpleNamespace(bound_exceeded=False),
         placement_competition=SimpleNamespace(placements=(object(),)),
         selected_placement=object(),
+        primary_output_qualification=None,
         output_footprints=(output,),
         calibrated_nominal_grid_authority=(
             assess_calibrated_nominal_grid_authority(

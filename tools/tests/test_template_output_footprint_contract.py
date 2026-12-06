@@ -236,7 +236,8 @@ class TemplateOutputFootprintContractTest(unittest.TestCase):
             output,
             template_direct_use_budget_assessment(placement, output),
         )
-        self.assertEqual(gate_fact.state, EvidenceState.SUPPORTED)
+        self.assertEqual(gate_fact.state, EvidenceState.UNAVAILABLE)
+        self.assertEqual(gate_fact.gap, GateGap.CURRENT_OUTPUT_GEOMETRY_UNAVAILABLE)
 
     def test_true_source_edge_keeps_mandatory_overflow_visible(self) -> None:
         placement = _placement()
@@ -281,7 +282,8 @@ class TemplateOutputFootprintContractTest(unittest.TestCase):
             output,
             template_direct_use_budget_assessment(placement, output),
         )
-        self.assertEqual(gate_fact.state, EvidenceState.SUPPORTED)
+        self.assertEqual(gate_fact.state, EvidenceState.UNAVAILABLE)
+        self.assertEqual(gate_fact.gap, GateGap.CURRENT_OUTPUT_GEOMETRY_UNAVAILABLE)
 
     def test_internal_lane_edge_cannot_clip_mandatory_content(self) -> None:
         placement = _placement()
