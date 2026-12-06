@@ -159,7 +159,7 @@ def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
             height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm,
             lane_reference_trace_px=scope.domain.common_interior_px.center,
             maximum_runs_per_role=maximum_runs_per_role,maximum_membership_visits=maximum_membership_visits,
-            initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes)
+            initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,photo_frame_scope=scope)
     raw_ids=tuple(sorted((point.transition_id for view in (top,bottom) for point in view.transitions),key=str))
     return PhotoFrameCrossRegistration(scope,namespace_frame_registration(registered,scope,raw_ids),
                                        raw_ids,prepared.tracking_work_bound,prepared.peak_associations)

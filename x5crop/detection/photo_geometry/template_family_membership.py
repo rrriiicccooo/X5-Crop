@@ -15,6 +15,7 @@ from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWA
 
 MAXIMUM_MEMBERSHIP_VISITS = 4096
 _IDENTITY_WORD_BITS = 30
+_ALTERNATIVE_ANCHOR_CACHE_BYTES = 64
 
 
 class MembershipAnchorPolicy(str, Enum):
@@ -50,6 +51,10 @@ def _identity_memory_plan(
     fixed_anchor_count = anchor_count if anchor_policy == MembershipAnchorPolicy.FIXED_ALL else 0
     inputs = (8192 + 128 * transition_count + 256 * atom_count
               + 64 * atom_input_count + 64 * (raw_count + trace_count))
+    if anchor_policy == MembershipAnchorPolicy.ALTERNATIVES:
+        # Extra allowance for the immutable alternative result bit and its
+        # candidate-anchor validation set. The fixed-all plan stays unchanged.
+        inputs += 512 + 128 * anchor_count
     if not anchor_count:
         return inputs, 0, 0, 0, 0, retained_scope_prefix_bytes + inputs
     # At depth <= A, each suspended search frame retains at most six A-long
@@ -260,6 +265,7 @@ class MembershipScope:
     maximal_member_groups: tuple[tuple[ObservationId, ...], ...]
     work: MembershipWork
     anchor_policy: MembershipAnchorPolicy = MembershipAnchorPolicy.FIXED_ALL
+    _only_anchored_groups = False
 
     @property
     def has_only_anchored_maximal_groups(self) -> bool:
@@ -268,9 +274,12 @@ class MembershipScope:
         This is a raw-ledger fact, not a grouping, role or output authority.
         Unanchored alternative groups remain in the ledger when it is false.
         """
-        anchors = frozenset(self.anchor_observation_ids)
+        if self.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES:
+            return self._only_anchored_groups
+        # The fixed-all constructor already requires every group to include
+        # every mandatory anchor. No repeated parent traversal is needed.
         return (self.state == MembershipState.COMPLETE and bool(self.maximal_member_groups)
-                and all(not anchors.isdisjoint(group) for group in self.maximal_member_groups))
+                and bool(self.anchor_observation_ids))
 
     @property
     def cache_temporary_bytes(self) -> int:
@@ -296,6 +305,8 @@ class MembershipScope:
     def retained_bytes(self) -> int:
         """Returned scope/plan/work/group storage, with input identities borrowed."""
         return (8192 + 16 * self.atom_count
+                + (_ALTERNATIVE_ANCHOR_CACHE_BYTES
+                   if self.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES else 0)
                 + sum(96 + 8 * len(group) for group in self.maximal_member_groups))
 
     def __post_init__(self) -> None:
@@ -312,6 +323,20 @@ class MembershipScope:
             anchor_policy=self.anchor_policy)
         has_anchor = bool(self.anchor_observation_ids)
         enabled = plan.state == MembershipIdentityPrecheckState.ENABLED
+        candidate_anchors = frozenset(self.anchor_observation_ids)
+        only_anchored = self.state == MembershipState.COMPLETE and bool(self.maximal_member_groups)
+
+        def valid_group(group):
+            nonlocal only_anchored
+            members = set(group)
+            if self.anchor_policy == MembershipAnchorPolicy.FIXED_ALL:
+                anchored = bool(candidate_anchors) and candidate_anchors.issubset(members)
+            else:
+                anchored = not candidate_anchors.isdisjoint(members)
+            only_anchored = only_anchored and anchored
+            return (bool(group) and tuple(sorted(members, key=str)) == group
+                    and len(group) <= self.atom_count
+                    and (self.anchor_policy != MembershipAnchorPolicy.FIXED_ALL or anchored))
         words = ((self.raw_transition_count + _IDENTITY_WORD_BITS - 1) // _IDENTITY_WORD_BITS
                  + (plan.trace_identity_count + _IDENTITY_WORD_BITS - 1) // _IDENTITY_WORD_BITS)
         index_fields = (
@@ -337,11 +362,7 @@ class MembershipScope:
             or (self.state == MembershipState.NO_INDEPENDENT_ANCHOR) != (not self.anchor_observation_ids)
             or (self.state != MembershipState.COMPLETE and self.maximal_member_groups)
             or len(set(self.maximal_member_groups)) != len(self.maximal_member_groups)
-            or any(tuple(sorted(set(group), key=str)) != group
-                   or not group
-                   or (self.anchor_policy == MembershipAnchorPolicy.FIXED_ALL
-                       and not set(self.anchor_observation_ids).issubset(group))
-                   or len(group) > self.atom_count for group in self.maximal_member_groups)
+            or any(not valid_group(group) for group in self.maximal_member_groups)
             or (self.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES and self.work.anchor_check_count)
             or len(self.maximal_member_groups) > self.work.search_node_count
             or len(self.maximal_member_groups) > (self.work.search_branch_count + 1
@@ -431,6 +452,8 @@ class MembershipScope:
             ))
         ):
             raise ValueError("membership scope is invalid or exceeds finite work bounds")
+        if self.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES:
+            object.__setattr__(self, '_only_anchored_groups', only_anchored)
 
 
 @dataclass(frozen=True)

@@ -1356,8 +1356,8 @@ def prepare_template_lane(
             and cross.registered_bottom_run_count <= limits.max_registered_runs_per_role):
         if (len(project_cross_solver_bindings((*cross.top_bindings, *cross.bottom_bindings)))
                 <= limits.max_fitted_observations
-                and (cross.anchor_competitions or any(item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
-                        and item.state == EvidenceState.UNAVAILABLE for item in cross.family_resolutions))):
+                and any(item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+                        and item.state == EvidenceState.UNAVAILABLE for item in cross.family_resolutions)):
             budget = photo_frame_registration_budget(frame_count=template.count, registration=cross,
                 maximum_registered_runs_per_role=limits.max_registered_runs_per_role,
                 maximum_fitted_observations=limits.max_fitted_observations,
@@ -1440,7 +1440,6 @@ def prepare_template_lane(
     registered_values["cross_boundary_family_resolutions"] = (
         cross.family_resolutions
     )
-    registered_values["cross_anchor_competitions"] = cross.anchor_competitions
     prepared_values = dict(
         **registered_values,
         cross_registration_work=cross.work_receipt,

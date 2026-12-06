@@ -34,7 +34,7 @@ from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
     MembershipReceipt, MembershipState, MembershipTransition, enumerate_membership_scope,
     new_membership_groups,
-    _identity_memory_plan, _cache_temporary_bytes,
+    _identity_memory_plan, _cache_temporary_bytes, _ALTERNATIVE_ANCHOR_CACHE_BYTES,
 )
 from .source_geometry import SourceScanGeometry
 from .coherent_cross_roles import CoherentCrossRoleWork, project_coherent_cross_roles
@@ -52,6 +52,7 @@ from .template_photo_support import (
     PhotoDomainSupportWork, native_photo_support_domains,
     photo_domain_support_for_observation,
 )
+from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
 
 
 def _add(left: FiniteInterval, right: FiniteInterval) -> FiniteInterval:
@@ -231,6 +232,8 @@ def validate_cross_anchor_competitions(competitions, observations):
     if (not isinstance(competitions, tuple)
             or any(not isinstance(item, CrossAnchorCompetition) for item in competitions)):
         raise TypeError('Cross anchor competitions require their typed original ledger')
+    if not competitions:
+        return
     by_id = {item.observation_id: item for item in observations}
     for competition in competitions:
         if any(identity not in by_id for identity in competition.member_observation_ids):
@@ -1068,6 +1071,7 @@ def _partition_cross_families(
     measurement: PhotoBoundaryMeasurementSet,
     height_scale_px_per_mm: PositiveInterval,
     use: CrossBoundaryFamilyUse = CrossBoundaryFamilyUse.CANONICAL_REGISTRATION,
+    allow_anchor_alternatives: bool = False,
 ) -> tuple[tuple[tuple[int, ...], ...], int, tuple[tuple[int, ...], ...]]:
     """Separate incompatible physical tracks before complete-union refitting.
 
@@ -1147,7 +1151,7 @@ def _partition_cross_families(
             # Pairwise compatibility is not transitive. A connected anchor
             # group must also have a common line; otherwise keep each anchor.
             joint = compatible(group)
-            if conditional and not joint:
+            if conditional and allow_anchor_alternatives and not joint:
                 alternatives_needed = True
             groups.extend((group,) if joint else ((index,) for index in group))
         if alternatives_needed:
@@ -1186,6 +1190,7 @@ def _merge_registered_cross_families(
     role: BoundaryRole,
     width_axis: BoundaryAxis,
     height_scale_px_per_mm: PositiveInterval,
+    allow_anchor_alternatives: bool = False,
 ) -> tuple[
     tuple[PhotoBoundaryObservation, ...],
     int,
@@ -1250,6 +1255,7 @@ def _merge_registered_cross_families(
         groups, count, alternative_components = _partition_cross_families(
             inputs, components, measurement=measurement,
             height_scale_px_per_mm=height_scale_px_per_mm, use=use,
+            allow_anchor_alternatives=allow_anchor_alternatives,
         )
         compatibility_count += count
         for component in alternative_components:
@@ -1366,7 +1372,7 @@ def cross_membership_storage_bound(registered, top_measurement, bottom_measureme
     observations = {item.observation_id: item for item in registered.observations
                     if original is None or item.observation_id in original}
     measurements = {BoundaryRole.TOP: top_measurement, BoundaryRole.BOTTOM: bottom_measurement}
-    scratch = atom_total = scope_count = largest = 0
+    scratch = atom_total = scope_count = largest = header_bytes = 0
     for _identity, parent, policy in cross_membership_parents(
             registered.family_resolutions, registered.anchor_competitions):
         atoms = tuple(observations[key] for key in parent.member_observation_ids)
@@ -1383,7 +1389,9 @@ def cross_membership_storage_bound(registered, top_measurement, bottom_measureme
         atom_total += count
         largest = max(largest, count)
         scope_count += 1
-    return scratch + scope_count*8192 + 16*atom_total + (
+        header_bytes += 8192 + (_ALTERNATIVE_ANCHOR_CACHE_BYTES
+                               if policy == MembershipAnchorPolicy.ALTERNATIVES else 0)
+    return scratch + header_bytes + 16*atom_total + (
         (MAXIMUM_MEMBERSHIP_VISITS+scope_count)*(96+8*largest) if scope_count else 0)
 
 
@@ -1541,6 +1549,7 @@ def register_cross_evidence(
     maximum_membership_visits: int = MAXIMUM_MEMBERSHIP_VISITS,
     initial_retained_scope_prefix_bytes: int = 0,
     defer_membership: bool = False,
+    photo_frame_scope: PhotoFrameMeasurementScope | None = None,
 ) -> RegisteredCrossEvidence:
     """Fit every registered top/bottom run once, without placement queries."""
 
@@ -1551,6 +1560,22 @@ def register_cross_evidence(
     if (type(maximum_membership_visits) is not int or not 0 <= maximum_membership_visits <= MAXIMUM_MEMBERSHIP_VISITS
             or type(initial_retained_scope_prefix_bytes) is not int or initial_retained_scope_prefix_bytes < 0):
         raise ValueError('Cross registration shared membership allowance is invalid')
+    if photo_frame_scope is not None:
+        scope = photo_frame_scope
+        if (not isinstance(scope, PhotoFrameMeasurementScope)
+                or not isinstance(top_measurement, PhotoFrameMeasurementView)
+                or not isinstance(bottom_measurement, PhotoFrameMeasurementView)
+                or scope.domain != top_measurement.domain or scope.domain != bottom_measurement.domain
+                or scope.original_top_query != top_measurement.parent.query
+                or scope.original_bottom_query != bottom_measurement.parent.query
+                or scope.registered_trace_coordinates_px != top_measurement.query.trace_positions_px
+                or scope.registered_trace_coordinates_px != bottom_measurement.query.trace_positions_px
+                or width_axis != scope.domain.width_axis
+                or height_axis != top_measurement.query.boundary_axis
+                or lane_reference_trace_px != scope.domain.common_interior_px.center
+                or height_scale_px_per_mm != top_measurement.query.boundary_axis_scale_px_per_mm
+                or height_scale_px_per_mm != bottom_measurement.query.boundary_axis_scale_px_per_mm):
+            raise ValueError('alternative Cross anchors require their exact independently admitted photo scope')
     qualified = cross_registration_runs(profile)
     qualified_top = tuple(
         run for run in qualified if run.role_hint == BoundaryRole.TOP
@@ -1611,6 +1636,7 @@ def register_cross_evidence(
             role=role,
             width_axis=width_axis,
             height_scale_px_per_mm=height_scale_px_per_mm,
+            allow_anchor_alternatives=photo_frame_scope is not None,
         )
         fit_attempt_count += attempts
         family_compatibility_count += compatibility_count
