@@ -36,6 +36,9 @@ from x5crop.detection.photo_geometry.template_cross_model import (
     CrossFitStatus,
     CrossSearchReceipt,
 )
+from x5crop.detection.photo_geometry.template_direct_role_authority import (
+    DirectRoleAuthorityBasis,
+)
 from x5crop.detection.photo_geometry.template_family_membership import (
     MembershipState,
 )
@@ -57,6 +60,7 @@ from x5crop.detection.photo_geometry.template_output_qualification import (
     PhaseMemberCrossContext,
     PhaseMemberCrossInput,
     assert_independent_output_geometry,
+    output_qualification_bytes_bound,
     output_qualification_work_bound,
 )
 from x5crop.detection.photo_geometry.template_phase_admission import (
@@ -64,6 +68,8 @@ from x5crop.detection.photo_geometry.template_phase_admission import (
     assess_phase_member_admission,
 )
 from x5crop.detection.photo_geometry.template_phase_model import (
+    PhaseFitStatus,
+    PhaseWinnerBasis,
     TemplatePhaseInput,
 )
 from x5crop.detection.photo_geometry.template_phase_output import (
@@ -212,6 +218,7 @@ def _all_native_fixture(ordinal: int = 0) -> _CompleteOutputFixture:
         admission_check_bound=admission_proof_work_bound(
             len(fit.role_bindings)
         ),
+        peak_temporary_bytes=output_qualification_bytes_bound(len(fit.role_bindings)),
     )
     proof = PhaseMemberOutputProof(
         "output-qualification-native-scope",
@@ -363,6 +370,10 @@ def _mixed_native_grid_fixture() -> _CompleteOutputFixture:
             len(fit.role_bindings)
         ),
         native_grid_lp_solve_count=native_grid.lp_solve_count,
+        peak_temporary_bytes=max(
+            output_qualification_bytes_bound(len(fit.role_bindings)),
+            native_grid_owner.native_grid_bytes_bound(len(fit.role_bindings)),
+        ),
     )
     proof = PhaseMemberOutputProof(
         "output-qualification-mixed-scope",
@@ -397,6 +408,17 @@ def _mixed_native_grid_fixture() -> _CompleteOutputFixture:
 
 
 class OutputQualificationContractTest(unittest.TestCase):
+    @staticmethod
+    def _check(fixture, **changes):
+        inputs = dict(
+            phase=fixture.phase, width=fixture.width, adjacency=fixture.adjacency,
+            cross_context=fixture.cross_context, admission=fixture.admission,
+            native_grid=fixture.native_grid, placement=fixture.placement,
+            outputs=fixture.outputs, budgets=fixture.budgets, gaps=(),
+        )
+        inputs.update(changes)
+        return assert_independent_output_geometry(**inputs)
+
     def test_complete_all_native_geometry_and_member_wrapper_pass(self):
         fixture = _all_native_fixture()
 
@@ -536,6 +558,39 @@ class OutputQualificationContractTest(unittest.TestCase):
                 budgets=first.budgets,
                 gaps=(),
             )
+
+    def test_empty_gaps_cannot_hide_missing_direct_role_authority(self):
+        fixture = _all_native_fixture()
+        with self.assertRaisesRegex(ValueError, "direct-role authority"):
+            self._check(fixture, phase=replace(
+                fixture.phase, direct_role_binding_authority=None,
+            ))
+
+    def test_partial_role_must_remain_inside_its_own_full_aperture_domain(self):
+        fixture = _all_native_fixture()
+        direct = fixture.phase.direct_role_binding_authority
+        original = direct.facts[0]
+        partial = replace(original, independent_support_region_count=2,
+            bases=(DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR,),
+            trace_coordinates_px=(40, 80))
+        phase = replace(fixture.phase, global_lattice_authority=None,
+            direct_role_binding_authority=replace(direct,
+                facts=(partial, *direct.facts[1:])))
+        self.assertEqual(self._check(fixture, phase=phase), 0)
+        outside = replace(partial, trace_coordinates_px=(0, 50))
+        with self.assertRaisesRegex(ValueError, "aperture-domain authority"):
+            self._check(fixture, phase=replace(phase,
+                direct_role_binding_authority=replace(direct,
+                    facts=(outside, *direct.facts[1:]))))
+
+    def test_shared_core_accepts_resolved_phase_but_history_wrapper_does_not(self):
+        fixture = _all_native_fixture()
+        resolved = replace(fixture.phase, status=PhaseFitStatus.RESOLVED,
+            ambiguity_reason=None, failure_kind=None,
+            winner_basis=PhaseWinnerBasis.ONLY_PHYSICAL_FIT)
+        self.assertEqual(self._check(fixture, phase=resolved), 0)
+        with self.assertRaisesRegex(ValueError, "cannot declare a phase winner"):
+            replace(fixture.proof, phase_assessment=resolved)
 
 
 if __name__ == "__main__":
