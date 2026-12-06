@@ -3247,7 +3247,9 @@ Cross 或另有照片 scope 不沿用该证明。已有完整共同 H／逐照�
 普通 provisional winner 的 `selected_output_footprint` 必须具有 supported 几何核验；原内容、完整竞争、
 独立预算及最终 Gate 分别判断。几何未通过只使该路径进入 Review，保留原候选及物化结果，不自动选择
 另一方案。Partial-role aperture 结果由本次核验交给原 selector 复用，未执行的检查仍由原 owner 执行。
-报告从同一小型事实重放结果，开发报告进一步核对完整原 registration、预留费用及 still-live 父对象。
+局部补边成功拟合并登记，不表示原查询中有歧义的峰已经完整枚举或独立排除；已拟合观察的完整
+membership 与原始局部竞争闭合分别核验，不能用某个当前窗口的安全标签代替后一项证明。
+报告从同一小型事实重放结果，开发报告进一步核对完整原 registration、预留费用及仍活父对象。
 
 `template_member_refutation.py` 只归约本成员已经重放的明确原生反证：唯一登记伙伴的关联冲突，或获权
 native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身份、当前 fit 和原 producer 几何摘要必须
