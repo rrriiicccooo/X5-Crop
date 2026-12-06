@@ -321,8 +321,13 @@ class PhotoFrameCrossRegistrationStage:
             self.unregistered_peak_associations)
         if self.work.solver_retained_byte_bound or self.work.native_direction_proof_visit_bound:
             raise ValueError('Frame registration stage cannot claim a Cross solve')
-        if self.complete and (len(self.registrations) != self.budget.frame_count
-                or any(not item.peak_associations_complete for item in self.registrations)
+        # A logical coverage gap can retain the entire registered measurement
+        # batch for independent metrology. It cannot relax any numerical,
+        # membership, coherent-projection or resource completeness condition.
+        coverage_unavailable = self.failure_kind == PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE
+        if (self.complete or coverage_unavailable) and (len(self.registrations) != self.budget.frame_count
+                or any(not association.complete for item in self.registrations
+                       for association in item.peak_associations)
                 or any(item.registered.coherent_role_work is None for item in self.registrations)
                 or any(item.registered.membership_receipt.state != MembershipState.COMPLETE
                        for item in self.registrations)
@@ -331,6 +336,10 @@ class PhotoFrameCrossRegistrationStage:
                 or self.work.peak_temporary_byte_bound + self.budget.following_reserved_temporary_bytes
                    > self.budget.maximum_temporary_bytes):
             raise ValueError('complete Frame registration stage lost its full bounded raw universe')
+        if self.complete or coverage_unavailable:
+            covered = all(item.peak_associations_complete for item in self.registrations)
+            if covered != self.complete:
+                raise ValueError('Frame registration changed its independent peak coverage outcome')
 
 
 def _unstarted_domain_failure(stage):
@@ -934,8 +943,6 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         prefix+=bounds[index]
         if receipt.state!=MembershipState.COMPLETE:
             return result(PhotoFrameCrossFailureKind.MEMBERSHIP_UNAVAILABLE)
-        if not registered.peak_associations_complete:
-            return result(PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE)
         if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
             return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     # Original tracking, fits, membership and immutable namespacing finish
@@ -988,7 +995,8 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     bounds=tuple(bound+item.registered.coherent_role_work.requested_retained_byte_bound
                  for bound,item in zip(bounds,registrations,strict=True))
     retained=domain_proof_bytes+peak_retained+sum(bounds)
-    return result(None)
+    return result(None if all(item.peak_associations_complete for item in registrations)
+        else PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE)
 
 
 def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse_bindings, solver_budget=None,
@@ -1052,7 +1060,10 @@ def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse
                 work.native_peak_association_retained_byte_bound),
             failure, checkpoint, stage.lattice_domain_input,stage.unregistered_peak_associations)
 
-    if stage.failure_kind is not None:
+    # Every photo has finished its own bounded registration in this logical
+    # failure case. Retain all actual Cross evaluations so other independently
+    # closed photos may donate metrology; the uncovered photo gains no members.
+    if stage.failure_kind not in (None, PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE):
         return result(stage.failure_kind)
     observations=budget.initial_solver_observation_count+sum(len(project_cross_solver_bindings(
         (*item.registered.top_bindings,*item.registered.bottom_bindings))) for item in registrations)
@@ -1092,6 +1103,8 @@ def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse
         fits-=assessed.competition.receipt.evaluated_fit_count
         if pairs<0 or fits<0:
             return result(PhotoFrameCrossFailureKind.CROSS_BOUND_EXCEEDED)
+    if stage.failure_kind == PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE:
+        return result(stage.failure_kind)
     if any(item.member_fits is None for item in assessments):
         return result(PhotoFrameCrossFailureKind.MEMBER_AUTHORITY_UNAVAILABLE)
     if sum(len(item.member_fits) for item in assessments)>MAX_CROSS_PAIRS:

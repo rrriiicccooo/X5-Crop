@@ -1026,6 +1026,14 @@ registered 区域各自的严格 trace 多数。分母不因弱点或缺点缩�
 数值超界或路径物理域无法物化时为 `peak_association_incomplete`，不使用成功前缀。
 新增事实不授予照片身份、序号、rank 或输出资格，全部 Cross 成员、H、内容及窗口预算继续独立判断。
 
+全部原数值关联已完整结束且整批资源准入通过时，单张照片尚缺上述独立登记覆盖，不中止其余照片的
+登记与有界 Cross 评估。`peak_registration_unavailable` 阶段必须保留全部 requested 照片的完整登记、
+membership、连贯角色投影及费用；任何资源或原数值搜索未完成仍整批终止，不能用该状态包住成功前缀。
+未覆盖照片的 Cross 拟合仅作诊断，其 `member_fits` 始终为空；整批仍不 complete，不产生完整共同输出
+或自动权限。其它独立闭合照片的完整边对可按原 donor 规则供实测尺寸 Review 使用；原解释、全部保护、
+单照片一份／多照片至少两份独立 donor、统一尺寸及逐格预算要求保持，不借其它照片补足未决路径的
+身份或连续性。
+
 Broad 公共入口仍只接纳真实 `BroadMaterialTraceObservation`；它与原生照片适配只共享上述纯数值搜索。
 `PhysicalTracePeak` 是原始数值的具名副本，既不是 Broad 对象，也不具有材料或边界权限。Broad 原对象
 不复制，原搜索、排序、工作计数与上限保持；Photo 编译副本和新增工作由自己的原预算 owner 单独计量。
@@ -3248,7 +3256,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 183。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 184。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始

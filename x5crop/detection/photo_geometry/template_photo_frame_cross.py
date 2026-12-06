@@ -91,6 +91,8 @@ def photo_frame_fit_members(cross,registration,inputs):
             or inputs.photo_frame_measurement_scope!=registration.scope
             or cross.template_id!=inputs.template.template_id):
         raise ValueError('Frame Cross fit set borrowed another measurement scope')
+    if not registration.peak_associations_complete:
+        return None
     # The same complete enclosing set already admitted by global Common can
     # cover this independently registered Frame when its formal AP producer
     # is empty. Keep the retained AP diagnostic and its unresolved failure;
@@ -186,8 +188,6 @@ class PhotoFrameCrossAssessment:
 
 
 def assess_photo_frame_cross(original,registration,coarse_bindings,*,maximum_compatible_pairs,maximum_evaluated_fits):
-    if not registration.peak_associations_complete:
-        raise ValueError('Frame Cross assessment requires complete independently covered native peak paths')
     inputs=photo_frame_cross_input(original,registration,coarse_bindings,
         maximum_compatible_pairs=maximum_compatible_pairs,maximum_evaluated_fits=maximum_evaluated_fits)
     cross=fit_template_cross(inputs)
