@@ -143,7 +143,7 @@ class PhotoFramePartialProjectionPlanningContractTest(unittest.TestCase):
             replace(common,work=changed_work)
 
     def test_complete_alternative_member_set_is_included_in_the_forecast(self):
-        case = _fixture(partial=True,alternate_top=2.0)
+        case = _fixture(partial=True,alternate_top=4.0)
         batch,attempt = _produce(case)
         self.assertTrue(batch.complete)
         self.assertGreater(len(batch.frozen_member_fits[0]),len(self.batch.frozen_member_fits[0]))

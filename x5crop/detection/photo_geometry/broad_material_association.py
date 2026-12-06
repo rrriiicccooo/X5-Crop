@@ -9,7 +9,7 @@ from ...domain import ObservationId
 from .cross_height_transition_measurement import spatial_region_trace_ordinals
 from .measurement_model import BroadMaterialTraceObservation, PhotoBoundaryMeasurementQuery
 from .measurement_points import TransitionPoint
-from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC, PhotoBoundaryMeasurementSpec, spatial_support_region_index
+from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC, PhotoBoundaryMeasurementSpec
 from .physical_trace_association import (
     PhysicalAssociationState,
     PhysicalAssociationWork,
@@ -162,22 +162,8 @@ def associate_broad_material(
         if (not isinstance(point, TransitionPoint)
                 or not isinstance(point.transition, BroadMaterialTraceObservation)):
             raise TypeError("broad association requires actual typed broad peaks")
-        raw = point.transition
-        raw.__post_init__()
-        if (not isinstance(raw.transition_id, ObservationId)
-                or not math.isfinite(point.trace) or not math.isfinite(point.coordinate)
-                or point.trace != raw.trace_coordinate_px or point.coordinate != raw.coordinate_px
-                or type(raw.trace_ordinal) is not int
-                or not 0 <= raw.trace_ordinal < len(queried_traces)
-                or queried_traces[raw.trace_ordinal] != point.trace
-                or raw.spatial_region_index != spatial_support_region_index(queried_traces, point.trace)):
-            raise ValueError("broad peak leaves its registered trace identity")
-    identities = tuple(sorted((point.transition.transition_id for point in points), key=str))
-    if len(set(identities)) != len(points) or len({point.transition.query_id for point in points}) > 1:
-        raise ValueError("broad association requires unique peaks from one query")
-    # The shared owner creates its own identity tuple. Do not retain a second
-    # P-entry numeric/index buffer throughout the unchanged bounded search.
-    del identities
+    # Original source validation, lattice identity and uniqueness execute
+    # once in the shared owner, without copying these actual Broad objects.
     physical = associate_physical_trace_peaks(
         points,
         queried_traces,

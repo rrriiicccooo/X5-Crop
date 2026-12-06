@@ -149,6 +149,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     """One owner for shared registration identity, membership and storage."""
     if not isinstance(budget, PhotoFrameCrossBudget) or not isinstance(work, PhotoFrameCrossWork):
         raise TypeError('Frame Cross collection requires its explicit lane budget and work')
+    if scopes:
+        _validate_frame_scopes(scopes)
     if (not isinstance(unregistered_peak_associations, tuple)
             or any(not isinstance(pair, tuple) or len(pair) != 2
                    or any(not isinstance(item, NativePhotoPeakAssociation) for item in pair)
@@ -175,7 +177,6 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     elif work.domain_proof_retained_byte_bound:
         raise ValueError('Frame Cross work retained no original lattice proof body')
     if scopes:
-        _validate_frame_scopes(scopes)
         if len(scopes) != budget.frame_count:
             raise ValueError('Frame Cross collection omitted a requested scope')
         lattice = tuple(scope.domain.lattice_input for scope in scopes

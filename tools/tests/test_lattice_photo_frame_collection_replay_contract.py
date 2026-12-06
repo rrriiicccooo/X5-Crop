@@ -156,10 +156,23 @@ class LatticePhotoFrameCollectionReplayContractTest(unittest.TestCase):
         self.assertEqual((stage.work.domain_proof_visit_bound, stage.work.domain_proof_retained_byte_bound),
                          (visits, retained))
         self.assertEqual(stage.work.retained_byte_bound,
-                         retained+sum(stage.work.registration_retained_byte_bounds))
+                         retained+sum(stage.work.registration_retained_byte_bounds)
+                         +stage.work.native_peak_association_retained_byte_bound)
         self.assertEqual(stage.started_retained_byte_bound, stage.work.retained_byte_bound)
         self.assertEqual(stage.registrations[0].registered.membership_receipt.initial_retained_scope_prefix_bytes,
-                         stage.budget.initial_retained_scope_bytes+retained)
+                         stage.budget.initial_retained_scope_bytes+retained
+                         +stage.work.native_peak_association_retained_byte_bound)
+
+    def test_original_peak_receipts_and_their_live_prefix_cannot_be_erased(self):
+        stage=self.case.stage
+        fee=stage.work.native_peak_association_retained_byte_bound
+        self.assertGreater(fee,0)
+        with self.assertRaises(ValueError):
+            replace(stage,work=replace(stage.work,native_peak_association_retained_byte_bound=0,
+                retained_byte_bound=stage.work.retained_byte_bound-fee))
+        first=stage.registrations[0]
+        with self.assertRaises(ValueError):
+            replace(stage,registrations=(replace(first,peak_associations=()),*stage.registrations[1:]))
 
     def test_memory_preflight_does_not_construct_or_project_a_lattice_body(self):
         case = self.case
@@ -202,7 +215,7 @@ class LatticePhotoFrameCollectionReplayContractTest(unittest.TestCase):
         validate_photo_frame_output_replay(case.prepared, batch, None, source_geometry=case.source,
             source_output_count=3, layout="horizontal", outer_placement=None)
 
-    def test_original_native_route_keeps_zero_new_fees_and_its_original_scope_prefix(self):
+    def test_original_native_route_keeps_zero_lattice_fees_and_its_original_scope_prefix(self):
         case = _native_case()
         prepared = case.prepared
         original = self.case.stage.budget
@@ -217,7 +230,8 @@ class LatticePhotoFrameCollectionReplayContractTest(unittest.TestCase):
         self.assertIsNone(stage.lattice_domain_input)
         self.assertEqual((stage.work.domain_proof_visit_bound, stage.work.domain_proof_retained_byte_bound), (0, 0))
         self.assertTrue(all(scope.identity_prefix == "native-photo-frame-cross-scope" for scope in stage.frame_scopes))
-        self.assertEqual(stage.work.retained_byte_bound, sum(stage.work.registration_retained_byte_bounds))
+        self.assertEqual(stage.work.retained_byte_bound, sum(stage.work.registration_retained_byte_bounds)
+                         +stage.work.native_peak_association_retained_byte_bound)
 
     def test_body_or_new_cost_cannot_be_removed_even_after_no_scopes_survive(self):
         case = _case(traces=(80, 200, 320))

@@ -72,7 +72,8 @@ def _case(*, maximum_bytes=None, warm=0, physical_half_width=0.9):
                     localization_interval_px=FiniteInterval(21.5, 22.5),
                     physical_position_interval_px=FiniteInterval(21.0, 23.0), texture_sample_coordinate_px=22,
                     native_background_texture=replace(point.native_background_texture,
-                        query=replace(point.native_background_texture.query, boundary_coordinate_px=22))))
+                        query=replace(point.native_background_texture.query, boundary_coordinate_px=22),
+                        left_texture_mean=4.0,right_texture_mean=4.0)))
         points = tuple(replace(point, physical_position_interval_px=FiniteInterval(
             point.canonical_coordinate_px-physical_half_width, point.canonical_coordinate_px+physical_half_width))
             for point in points)

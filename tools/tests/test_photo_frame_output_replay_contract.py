@@ -29,7 +29,9 @@ from x5crop.detection.photo_geometry.template_coarse_sides import register_coars
 from x5crop.detection.photo_geometry.template_cross import fit_template_cross
 from x5crop.detection.photo_geometry.template_cross_model import TemplateCrossInput
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitStatus
-from x5crop.detection.photo_geometry.template_photo_frame_collection import build_photo_frame_cross_collection
+from x5crop.detection.photo_geometry.template_photo_frame_collection import (
+    PhotoFrameCrossFailureKind, build_photo_frame_cross_collection,
+)
 from x5crop.detection.photo_geometry.template_photo_frame_measurement import PHOTO_FRAME_SCOPE_ID_PREFIX
 from x5crop.detection.photo_geometry.template_photo_frame_output import build_photo_frame_common_output
 from x5crop.detection.photo_geometry.template_placement import compose_format_placement
@@ -68,7 +70,12 @@ def _rename_top(parent):
             for point in parent.transitions))
 
 
-def _alternative_top(parent, delta, offsets=None, bridge=False):
+def _alternative_top(parent, delta, offsets=None, bridge=False, *, bridge_native_background=False):
+    """Retain whole-region support with an independently neutral bridge.
+
+    Explicit native background on the bridge instead exercises the denser
+    complete-association counterexample below; no exhausted search is hidden.
+    """
     transitions = []
     for point in parent.transitions:
         if bridge and point.trace_coordinate_px % 140 in (bridge if isinstance(bridge, tuple) else (60, 70, 80)):
@@ -78,7 +85,14 @@ def _alternative_top(parent, delta, offsets=None, bridge=False):
                 physical_position_interval_px=FiniteInterval(coordinate - 1.0, coordinate + 1.0),
                 texture_sample_coordinate_px=int(coordinate),
                 native_background_texture=replace(point.native_background_texture,
-                    query=replace(point.native_background_texture.query, boundary_coordinate_px=int(coordinate)))))
+                    query=replace(point.native_background_texture.query, boundary_coordinate_px=int(coordinate)),
+                    # The AP/enclosing replay fixture isolates whole-region
+                    # support. Its bridge is not an independently uniform
+                    # outward native background measurement.
+                    left_texture_mean=(point.native_background_texture.left_texture_mean
+                                       if bridge_native_background else 4.0),
+                    right_texture_mean=(point.native_background_texture.right_texture_mean
+                                        if bridge_native_background else 4.0))))
             continue
         if offsets is not None and point.trace_coordinate_px % 140 not in offsets:
             transitions.append(point)
@@ -96,7 +110,7 @@ def _alternative_top(parent, delta, offsets=None, bridge=False):
 
 
 def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridge=False, coarse=False,
-        pair_limit=4096, maximum_bytes=2_000_000_000):
+        pair_limit=4096, maximum_bytes=2_000_000_000, bridge_native_background=False):
     with source_identity_scope():
         template = phase_template(3)
         template = replace(template, pitch_px=FiniteInterval.exact(140.0),
@@ -131,7 +145,8 @@ def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridg
         _, bottom = _measurement(TRACES, source_extent=EXTENT, boundary=80, role=BoundaryRole.BOTTOM)
         top, bottom = _rename_top(top), _rename_bottom_measurement(bottom)
         if alternate_top is not None:
-            top = _alternative_top(top, alternate_top, alternate_offsets, bridge)
+            top = _alternative_top(top, alternate_top, alternate_offsets, bridge,
+                                   bridge_native_background=bridge_native_background)
         reference = 70.0
         regions = tuple(track_side_transition_regions((measurement,), reference_trace_px=reference,
             boundary_axis_scale_px_per_mm=measurement.query.boundary_axis_scale_px_per_mm,
@@ -258,6 +273,24 @@ class PhotoFrameOutputReplayContractTest(unittest.TestCase):
         cls.batch, cls.attempt = _produce(cls.case)
         if not cls.batch.complete or cls.attempt.common_output is None or cls.attempt.failure is not None:
             raise AssertionError((cls.batch.failure_kind, None if cls.attempt is None else cls.attempt.failure))
+
+    def test_dense_independent_peak_competition_retains_failed_work_without_a_frame_prefix(self):
+        for arguments in (
+            dict(alternate_top=2.0),
+            dict(alternate_top=4.0,bridge=(60,70),bridge_native_background=True),
+        ):
+            with self.subTest(arguments=arguments):
+                batch,attempt=_produce(_fixture(**arguments))
+                self.assertEqual(batch.failure_kind,PhotoFrameCrossFailureKind.PEAK_ASSOCIATION_INCOMPLETE)
+                self.assertIsNone(attempt)
+                self.assertEqual(batch.registrations,())
+                self.assertEqual(len(batch.unregistered_peak_associations),batch.budget.frame_count)
+                self.assertGreater(batch.work.native_peak_association_retained_byte_bound,0)
+                failed=tuple(item for pair in batch.peak_associations for item in pair if not item.complete)
+                self.assertTrue(failed)
+                self.assertTrue(all(not item.result.paths and item.result.failure_reason for item in failed))
+                with self.assertRaises(ValueError):
+                    replace(batch,failure_kind=None)
 
     def test_complete_typed_measurements_reproduce_all_frames_and_fixed_windows(self):
         _validate(self.case, self.batch, self.attempt)

@@ -290,7 +290,8 @@ class PhotoFrameCrossCollectionContractTest(unittest.TestCase):
         remaining_membership = (
             MAXIMUM_MEMBERSHIP_VISITS - budget.initial_membership_visit_count
         )
-        retained_prefix = budget.initial_retained_scope_bytes
+        retained_prefix = (budget.initial_retained_scope_bytes
+                           + collection.work.native_peak_association_retained_byte_bound)
         for index, registration in enumerate(collection.registrations):
             receipt = registration.registered.membership_receipt
             self.assertIsNotNone(receipt)

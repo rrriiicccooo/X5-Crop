@@ -123,24 +123,13 @@ def _validate_physical_point(
         )
         if any(not hasattr(raw, name) for name in required):
             raise TypeError("physical association requires structured trace peaks")
-        if (
-            not isinstance(raw.transition_id, ObservationId)
-            or not isinstance(raw.query_id, str)
-            or not raw.query_id
-            or type(raw.trace_ordinal) is not int
-            or raw.trace_ordinal < 0
-            or type(raw.trace_coordinate_px) is not int
-            or type(raw.canonical_coordinate_px) not in (int, float)
-            or not math.isfinite(raw.canonical_coordinate_px)
-            or not isinstance(raw.physical_position_interval_px, FiniteInterval)
-            or type(raw.polarity) is not int
-            or raw.polarity not in {-1, 1}
-            or not isinstance(getattr(raw.background_side, "value", raw.background_side), str)
-            or getattr(raw.background_side, "value", raw.background_side) not in {"left", "right"}
-            or type(raw.spatial_region_index) is not int
-            or not 0 <= raw.spatial_region_index <= 2
-        ):
-            raise ValueError("physical trace peak has invalid structured identity")
+        # The actual source model owns its numeric contract. In particular,
+        # do not narrow already-valid Broad scalar types or replace its
+        # interval-containment rules while extracting the numerical search.
+        validator = getattr(raw, '__post_init__', None)
+        if not callable(validator):
+            raise TypeError('physical association requires a validated numeric source')
+        validator()
     else:
         raise TypeError("physical association requires typed trace peaks")
     return raw

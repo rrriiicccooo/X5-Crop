@@ -306,7 +306,9 @@ class NativeHeightMemberProtectionContractTest(unittest.TestCase):
                 replace(calibration,**changes)
         # Production admits H as a nested proof of the complete Common root;
         # do not enlarge the standalone proof-root allowlist for this test.
-        _,attempt = _produce(_fixture(alternate_top=2.0))
+        # Separated raw families exercise output replay; unresolved touching
+        # families have their own producer-bound regression test.
+        _,attempt = _produce(_fixture(alternate_top=4.0))
         raw = typed_read_model(attempt.common_output)
         self.assertEqual(_read_common_proof(raw,CommonHOutput),attempt.common_output)
         changed = deepcopy(raw)
@@ -318,7 +320,7 @@ class NativeHeightMemberProtectionContractTest(unittest.TestCase):
                 _read_common_proof(value,CommonHOutput)
 
     def test_internally_valid_subset_or_reorder_cannot_replace_the_actual_complete_batch(self):
-        case = _fixture(alternate_top=2.0)
+        case = _fixture(alternate_top=4.0)
         batch,attempt = _produce(case)
         self.assertTrue(batch.complete)
         self.assertGreater(len(batch.frozen_member_fits[0]),1)
