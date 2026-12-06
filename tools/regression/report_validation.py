@@ -3361,7 +3361,10 @@ def _validate_geometry(
                                         read_proof=_read_common_proof)
         common = None if lane["common_h_output"] is None else _read_common_proof(lane["common_h_output"], CommonHOutput)
         original = expected_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry)
-        output_source = photo_frame_output_source(common, original,
+        from .current_output_validation import read_current_cross_recovery_source
+        recovery_source = read_current_cross_recovery_source(lane,
+            source_output_count=geometry["output_slot_count"], read_proof=_read_common_proof)
+        output_source = photo_frame_output_source(common, recovery_source or original,
             source_output_count=geometry["output_slot_count"])
         frame_output_sources[lane["lane_id"]] = output_source
         if (len(sources) == 1 and common is not None and common.photo_frame_cross is not None

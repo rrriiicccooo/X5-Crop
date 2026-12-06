@@ -26,7 +26,9 @@ from .measurement_model import PhotoBoundaryMeasurementField
 from .broad_material_association import BroadAssociationState
 from .output_model import OutputFootprint, OutputSlotIdentity
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
-from .template_current_output import CurrentOutputQualification, qualify_current_primary
+from .template_current_output import (
+    CurrentOutputQualification, qualify_current_primary, independent_cross_recovery_source,
+)
 from .template_cross_model import CrossFitStatus
 from .template_common_output import (
     CommonHOutput, assess_common_h_output_authority, common_h_fit_members,
@@ -481,10 +483,13 @@ def reconstruct_photo_geometry(
             and proposal is not None and proposal.state == TemplateProposalState.GENERATED
             and any(assessment.state != EvidenceState.SUPPORTED
                     for assessment in proposal.direct_use_budget_assessments))
+        cross_recovery_source = independent_cross_recovery_source(primary_qualification,
+            lane.initial_cross_source_input, source_output_count=resolved.output_slot_count)
         # Recover unfinished Cross/window evidence under the original phase.
         # A remaining phase ambiguity alone does not require another Cross.
         if (members is None and photo_frame_collection_required(
-                lane.phase_competition, lane.cross_competition, native_budget_failed=resolved_budget_failure)
+                lane.phase_competition, lane.cross_competition, native_budget_failed=resolved_budget_failure,
+                native_cross_incomplete=cross_recovery_source is not None)
                 and lane.phase_input.source_domain is not None):
             photo_frame_cross=build_photo_frame_cross_collection(
                 phase=lane.phase_competition,source_width_authority=lane.source_frame_width_authority,
@@ -502,7 +507,8 @@ def reconstruct_photo_geometry(
                 registration_stage=lane.photo_frame_registration_stage)
             if photo_frame_cross is not None and photo_frame_cross.complete:
                 photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
-                    phase=lane.phase_competition,source_geometry=geometry,lane=lane.lane,layout=layout,
+                    phase=lane.phase_competition,source_geometry=cross_recovery_source or geometry,
+                    lane=lane.lane,layout=layout,
                     width_authority_px=lane.width_authority_px,height_authority_px=lane.height_authority_px,
                     outer_placement=best,source_output_count=resolved.output_slot_count)
                 common_h_output=photo_frame_output_attempt.common_output

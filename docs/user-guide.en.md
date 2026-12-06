@@ -92,6 +92,9 @@ Production reports retain the original competing-member ledger, all existing pro
 and the final safety decision. The primary crop must also match its own measured boundaries, dimensions, and range
 admission evidence. Missing or failed proof retains the proposal for manual review; passing geometry checks still
 requires content protection and the complete crop's margin checks.
+When the primary crop's top/bottom competition remains incomplete, the program also checks the complete boundary
+sets already measured within each photo. Recovered output must independently establish a common size and pass
+every member's safety, content-protection, and crop-margin checks; otherwise manual review remains required.
 Completed boundary associations remain available for photo positioning; unresolved
 position alternatives still require manual review. If a common crop exceeds its margin, reports may also retain its native proposals that
 cover every requested photo, with their own boundaries and margins. These proposals still require manual review;

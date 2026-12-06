@@ -10,7 +10,7 @@ from x5crop.domain import EvidenceState
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_current_output import (
     CurrentOutputQualification, CurrentOutputQualificationWork, InitialCrossSourceInput,
-    _membership_plan,
+    _membership_plan, independent_cross_recovery_source,
 )
 from x5crop.detection.photo_geometry.template_measurement_plan_model import MAX_WORK_UNITS
 from x5crop.detection.photo_geometry.template_native_grid_association import (
@@ -53,6 +53,12 @@ def read_current_output_records(lane, *, read_proof):
                 or work.maximum_work_units > MAX_WORK_UNITS)):
         raise ValueError('current primary geometry changed its actual input or own paid work')
     return capture, qualification
+
+
+def read_current_cross_recovery_source(lane, *, source_output_count, read_proof):
+    capture, qualification = read_current_output_records(lane, read_proof=read_proof)
+    return independent_cross_recovery_source(qualification, capture,
+        source_output_count=source_output_count)
 
 
 def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, read_proof):

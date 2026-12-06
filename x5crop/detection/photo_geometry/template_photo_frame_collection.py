@@ -64,13 +64,13 @@ def photo_frame_interpretation_scope(phase):
     }.get(phase.status)
 
 
-def photo_frame_collection_required(phase, cross, *, native_budget_failed):
+def photo_frame_collection_required(phase, cross, *, native_budget_failed, native_cross_incomplete=False):
     """Recover an unfinished Cross or window, without redoing a completed axis."""
-    if type(native_budget_failed) is not bool:
-        raise TypeError('Frame recovery requires the actual native budget outcome')
+    if type(native_budget_failed) is not bool or type(native_cross_incomplete) is not bool:
+        raise TypeError('Frame recovery requires actual native budget and Cross completeness outcomes')
     return photo_frame_interpretation_scope(phase) is not None and (
         cross.status == CrossFitStatus.UNRESOLVED
-        or cross.status == CrossFitStatus.RESOLVED and native_budget_failed)
+        or cross.status == CrossFitStatus.RESOLVED and (native_budget_failed or native_cross_incomplete))
 
 
 @dataclass(frozen=True)

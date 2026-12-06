@@ -396,12 +396,17 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     'qualified phase member lacks complete safe output')
         elif (placement is None or len(outputs) != placement.output_slot_count
                 or any(not output.source_authority_supported for output in outputs)
-                or cross_context is None or cross_context.competition.status != CrossFitStatus.RESOLVED
-                or not cross_context.membership_projection_complete or not cross_context.local_refinements_closed
-                or cross_context.membership_state != MembershipState.COMPLETE
-                or any(state != MembershipState.COMPLETE for state in cross_context.membership_scope_states)):
+                or cross_context is None):
             return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
+        elif cross_context.competition.status != CrossFitStatus.RESOLVED:
+            return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED,
+                'qualified phase member lacks complete safe output')
+        elif (not cross_context.membership_projection_complete or not cross_context.local_refinements_closed
+                or cross_context.membership_state != MembershipState.COMPLETE
+                or any(state != MembershipState.COMPLETE for state in cross_context.membership_scope_states)):
+            return unavailable(PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE,
+                'registered Cross results do not close every original membership and local refinement scope')
         elif placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED:
             return unavailable(PhaseMemberOutputGap.ENCLOSING_APERTURE_CONFLICT,
                 'qualified output lacks its own aperture-domain authority')

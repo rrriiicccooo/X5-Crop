@@ -192,6 +192,33 @@ class _MembershipPlan:
     planning_peak_bytes: int = 0
 
 
+def independent_cross_recovery_source(qualification, capture, *, source_output_count):
+    """Use the actual independent H input when the global Cross set is unfinished.
+
+    This starts no new measurement or solve and does not close a local scope.
+    The existing complete native-Frame owner must establish the new output.
+    A single lane must cover the entire source before its native H metrology
+    may replace the unqualified global H. Other recovery triggers keep their
+    original source input.
+    """
+    if type(source_output_count) is not int or source_output_count <= 0:
+        raise ValueError('native Cross recovery requires the original whole-source count')
+    if qualification is None or capture is None:
+        return None
+    if (not isinstance(qualification, CurrentOutputQualification)
+            or not isinstance(capture, InitialCrossSourceInput)):
+        raise TypeError('native Cross recovery requires its actual qualification and original source input')
+    evidence = qualification.evidence
+    if evidence is None or evidence.check.gap != PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE:
+        return None
+    if evidence.cross_context.initial_source_scan_geometry != capture.source_geometry:
+        raise ValueError('native Cross recovery borrowed a different initial source input')
+    if (evidence.source_reconciliation.lane_ids != (qualification.lane_id,)
+            or source_output_count != evidence.placement.output_slot_count):
+        return None
+    return capture.source_geometry
+
+
 def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
     """Plan from complete frozen lengths before sorting or building unions."""
     observations = lane.raw_cross_observations

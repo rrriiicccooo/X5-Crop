@@ -80,6 +80,7 @@ from .template_direct_role_aperture_domain import (
 from .template_output_qualification import assert_output_budget_binding
 from .template_current_output import (
     InitialCrossSourceInput, CurrentOutputQualification, CurrentOutputQualificationWork,
+    independent_cross_recovery_source,
 )
 from .template_evidence import EvidenceUseFact
 from .template_enclosing_support_aperture import (
@@ -1576,6 +1577,17 @@ class TemplateLaneReconstruction:
                         or common.lane_id!=self.lane_id
                         or any(placement.sequence_fit!=self.prepared.phase_competition.best for placement in common.placements)):
                     raise ValueError('Frame common output changed its original retained phase or collection')
+                recovery_source = independent_cross_recovery_source(qualification,
+                    self.prepared.initial_cross_source_input,
+                    source_output_count=frame_attempt.plan.source_frame_count)
+                if common is not None and recovery_source is not None:
+                    calibration = common.native_photo_height_calibration
+                    sizing = common.native_photo_output_size_proof
+                    if (calibration is not None and calibration.initial_source_geometry != recovery_source
+                            or sizing is not None and sizing.physical_source_geometry != recovery_source
+                            or common.source_scan_geometry != (
+                                recovery_source if calibration is None else calibration.source_geometry)):
+                        raise ValueError('Frame recovery borrowed its unqualified global Cross height')
                 output_peak=(frame_attempt.plan.peak_temporary_byte_bound if frame_attempt.height_measurement_started
                              or frame_attempt.output_size_measurement_started
                              or frame_attempt.common_output is not None else 0)

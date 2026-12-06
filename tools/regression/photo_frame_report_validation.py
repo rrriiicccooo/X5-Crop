@@ -153,7 +153,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     logical_count = len(_query_intents(physical_identity=phase.template.template_id,
         frame_spec=original_source.frame_spec, count=phase.template.count)) + 1
     bounds, work_bounds = _bounds_for_lane(source_lane.domain.work_box, logical_count, phase.template.count)
-    from .current_output_validation import read_current_output_records
+    from .current_output_validation import read_current_output_records, read_current_cross_recovery_source
     capture, qualification = read_current_output_records(production, read_proof=read_proof)
     bindings = tuple(read_proof(item, CrossRoleBinding) for item in lane["observations"]["registered_top_bottom_bindings"])
     prepared = SimpleNamespace(
@@ -192,8 +192,11 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     native_budget_failed = (prepared.cross_competition.status == CrossFitStatus.RESOLVED
         and proposal['state'] == 'generated' and any(
         item['state'] != EvidenceState.SUPPORTED.value for item in proposal['direct_use_budget_assessments']))
+    recovery_source = read_current_cross_recovery_source(production,
+        source_output_count=source_output_count, read_proof=read_proof)
     required_collection = photo_frame_collection_required(
-        phase, prepared.cross_competition, native_budget_failed=native_budget_failed)
+        phase, prepared.cross_competition, native_budget_failed=native_budget_failed,
+        native_cross_incomplete=recovery_source is not None)
     if batch is None:
         if stage is not None:
             validate_photo_frame_registration_replay(prepared, stage)
@@ -209,7 +212,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
                 raise ValueError("native Frame report omitted an applicable complete attempt ledger")
         return prepared
     if not required_collection:
-        raise ValueError('native Frame collection has no unfinished original Cross or native window budget')
+        raise ValueError('native Frame collection has no unfinished original Cross, scope or native window budget')
     expected_compositions = 0 if attempt is None else attempt.composition_attempt_count
     started_peak = batch.work.started_peak_temporary_byte_bound
     if attempt is not None and (attempt.height_measurement_started or attempt.output_size_measurement_started
@@ -247,7 +250,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     elif primary_id is not None:
         raise ValueError("native Frame output invented a canonical outer placement")
     validate_photo_frame_output_replay(prepared, batch, attempt,
-        source_geometry=source_geometry, source_output_count=source_output_count,
+        source_geometry=recovery_source or source_geometry, source_output_count=source_output_count,
         layout=layout, outer_placement=outer,
         additional_retained_temporary_bytes=0 if qualification is None else qualification.work.retained_byte_bound)
     return prepared

@@ -3251,6 +3251,16 @@ Cross 或另有照片 scope 不沿用该证明。已有完整共同 H／逐照�
 membership 与原始局部竞争闭合分别核验，不能用某个当前窗口的安全标签代替后一项证明。
 报告从同一小型事实重放结果，开发报告进一步核对完整原 registration、预留费用及仍活父对象。
 
+当前 primary 已完成几何检查、但本次 Cross 的 membership／局部作用域未闭合时，缺口单列为
+`cross_membership_incomplete`，不能并入预算通过或原始 Cross 已 resolved 的摘要。该缺口可以请求现有
+逐照片完整 Cross 恢复流程；新请求不改变原全图 scope、winner、失败及资格状态。恢复必须消费实际
+保留的 `InitialCrossSourceInput`，不以未获资格的全图 Cross 校准 H 作为新的独立输入。仅当该 lane
+覆盖完整 source，且原初始输入、实际 primary 与 source 父状态相符时，才可请求此项全源 H 恢复；
+不借单 lane 为多 lane source 重定尺寸。其它未评估、准入或几何失败不因此取得恢复权限。
+已有早期逐照片登记由原 collector 继续使用，全部 source、membership、pair／fit 和内存余额仍从
+原前缀扣减，不重置上限或重复登记。恢复输出继续由完整逐照片成员、原生尺寸、内容、固定窗口及
+独立预算证明决定；不能直接转授原 primary 资格。Runtime 与报告回读均绑定同一真实初始 H 输入。
+
 `template_member_refutation.py` 只归约本成员已经重放的明确原生反证：唯一登记伙伴的关联冲突，或获权
 native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身份、当前 fit 和原 producer 几何摘要必须
 同时绑定；反证保留实际伙伴或联合 gap fact，不只保存失败标签。缺证、跨零、未运行求解、残差、holder、
