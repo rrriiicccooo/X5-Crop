@@ -45,7 +45,7 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
     def test_anchor_metadata_is_reserved_for_all_frames_before_any_registration(self):
         inputs = _build_inputs()
         complete = _build_collection(inputs)
-        fee = complete.work.anchor_competition_metadata_visit_bound
+        fee = sum(complete.work.anchor_competition_metadata_plan_visit_bounds)
         self.assertGreater(fee, 0)
         limited = replace(complete.budget, maximum_coherent_role_value_visits=fee-1)
         with patch.object(owner, 'register_prepared_photo_frame_cross',

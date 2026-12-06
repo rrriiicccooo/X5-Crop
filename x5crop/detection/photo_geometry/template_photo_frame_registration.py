@@ -11,8 +11,10 @@ from .profile_adapters import cross_profile_from_regions
 from .observation_types import BasicAxisProfile
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
 from .template_registration import (
-    RegisteredCrossEvidence, register_cross_evidence, cross_registration_retained_byte_bound,
+    RegisteredCrossEvidence, register_cross_evidence, register_cross_membership, cross_registration_retained_byte_bound,
 )
+from .template_photo_frame_resources import PhotoFrameMembershipAdmission, photo_frame_membership_resource_bounds
+from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
 from .transition_tracking import track_side_transition_regions
 from .photo_frame_polarity_tracking import add_photo_frame_polarity_regions, photo_frame_tracking_work_bound
 from .native_photo_peak_association import (
@@ -83,6 +85,7 @@ class PhotoFrameCrossRegistration:
     original_transition_ids: tuple[ObservationId,...]
     tracking_work_bound: int
     peak_associations: tuple[NativePhotoPeakAssociation, ...] = ()
+    membership_admission: PhotoFrameMembershipAdmission | None = None
     _retained_size_bound = 0
 
     @property
@@ -114,6 +117,12 @@ class PhotoFrameCrossRegistration:
                or item.result.reference_trace_px != self.scope.domain.common_interior_px.center
                for item in self.peak_associations):
             raise ValueError('Frame peak association changed its original raw view or reference')
+        if self.membership_admission is not None:
+            if (not isinstance(self.membership_admission,PhotoFrameMembershipAdmission)
+                    or self.membership_admission.scope_id!=self.scope.scope_id):
+                raise ValueError('Frame membership admission borrowed another measurement scope')
+            self.membership_admission.validate_registration(
+                self.registered,len(self.original_transition_ids),len(self.scope.registered_trace_coordinates_px))
         object.__setattr__(self,'_retained_size_bound',_returned_registration_retained_byte_bound(self))
 
 
@@ -174,27 +183,53 @@ def prepare_photo_frame_cross_measurements(top,bottom):
 
 
 def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
-        maximum_membership_visits,initial_retained_scope_prefix_bytes=0):
+        maximum_membership_visits,initial_retained_scope_prefix_bytes=0,
+        maximum_membership_temporary_bytes=None,maximum_membership_metadata_visits=None):
     if not isinstance(prepared,PreparedPhotoFrameCrossMeasurements):
         raise TypeError('Frame Cross registration lost its admitted complete tracking plan')
     if any(not item.complete for item in prepared.peak_associations):
         raise ValueError('Frame Cross registration cannot consume incomplete native peak association')
     scope,top,bottom=prepared.scope,prepared.top,prepared.bottom
+    pixels=scope.domain.source_extent.width*scope.domain.source_extent.height
+    if maximum_membership_temporary_bytes is None:
+        maximum_membership_temporary_bytes=10*pixels+MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
+    if maximum_membership_metadata_visits is None:
+        maximum_membership_metadata_visits=128*pixels
     with source_identity_scope():
         registered=register_cross_evidence(profile=prepared.profile,top_measurement=top,bottom_measurement=bottom,
             width_axis=scope.domain.width_axis,height_axis=top.query.boundary_axis,
             height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm,
             lane_reference_trace_px=scope.domain.common_interior_px.center,
             maximum_runs_per_role=maximum_runs_per_role,maximum_membership_visits=maximum_membership_visits,
-            initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,photo_frame_scope=scope)
+            initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,photo_frame_scope=scope,
+            defer_membership=True)
+        admission=None
+        if (registered.registered_top_run_count<=maximum_runs_per_role
+                and registered.registered_bottom_run_count<=maximum_runs_per_role):
+            scope_bytes,family_bytes,metadata=photo_frame_membership_resource_bounds(
+                registered,len(top.transitions)+len(bottom.transitions),
+                len(scope.registered_trace_coordinates_px),maximum_membership_visits)
+            admission=PhotoFrameMembershipAdmission(scope.scope_id,maximum_membership_visits,
+                initial_retained_scope_prefix_bytes,scope_bytes,family_bytes,metadata,
+                maximum_membership_temporary_bytes,maximum_membership_metadata_visits)
+            if admission.admitted:
+                registered=register_cross_membership(registered,top_measurement=top,bottom_measurement=bottom,
+                    width_axis=scope.domain.width_axis,height_axis=top.query.boundary_axis,
+                    height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm,
+                    lane_reference_trace_px=scope.domain.common_interior_px.center,
+                    maximum_runs_per_role=maximum_runs_per_role,maximum_membership_visits=maximum_membership_visits,
+                    initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes)
     raw_ids=tuple(sorted((point.transition_id for view in (top,bottom) for point in view.transitions),key=str))
     return PhotoFrameCrossRegistration(scope,namespace_frame_registration(registered,scope,raw_ids),
-                                       raw_ids,prepared.tracking_work_bound,prepared.peak_associations)
+                                       raw_ids,prepared.tracking_work_bound,prepared.peak_associations,admission)
 
 
 def register_photo_frame_cross(top,bottom,*,maximum_runs_per_role,
-        maximum_membership_visits,initial_retained_scope_prefix_bytes=0):
+        maximum_membership_visits,initial_retained_scope_prefix_bytes=0,
+        maximum_membership_temporary_bytes=None,maximum_membership_metadata_visits=None):
     """Refit the complete original view; caller admits the whole collection."""
     return register_prepared_photo_frame_cross(prepare_photo_frame_cross_measurements(top,bottom),
         maximum_runs_per_role=maximum_runs_per_role,maximum_membership_visits=maximum_membership_visits,
-        initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes)
+        initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,
+        maximum_membership_temporary_bytes=maximum_membership_temporary_bytes,
+        maximum_membership_metadata_visits=maximum_membership_metadata_visits)

@@ -33,7 +33,7 @@ from .physical_identity import physical_fact_id, physical_observation_id
 from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
     MembershipReceipt, MembershipState, MembershipTransition, enumerate_membership_scope,
-    new_membership_groups, alternative_membership_group_count_bound,
+    new_membership_groups,
     _identity_memory_plan, _cache_temporary_bytes, _ALTERNATIVE_ANCHOR_CACHE_BYTES,
 )
 from .source_geometry import SourceScanGeometry
@@ -773,36 +773,11 @@ def _cross_family_retained_bytes(family: CrossBoundaryFamilyResolution, *, borro
     return size
 
 
-def cross_anchor_competition_group_bounds(run_count, role_run_counts=None):
-    """Different boundary roles never share one alternative atom universe."""
-    if type(run_count) is not int or run_count<0:
-        raise ValueError('anchor competition requires its complete original run count')
-    if role_run_counts is None:
-        return alternative_membership_group_count_bound(run_count),run_count
-    if (not isinstance(role_run_counts,tuple) or len(role_run_counts)!=2
-            or any(type(count) is not int or count<0 for count in role_run_counts)
-            or sum(role_run_counts)!=run_count):
-        raise ValueError('anchor competition changed its original per-role run partition')
-    possible=tuple(count for count in role_run_counts if count>=2)
-    if not possible:
-        return 0,0
-    return (min(MAXIMUM_MEMBERSHIP_VISITS+run_count,
-                sum(alternative_membership_group_count_bound(count) for count in possible)),max(possible))
-
-
-def cross_anchor_competition_storage_bound(run_count, raw_count, *, role_run_counts=None):
-    """Reserve new component snapshots before any registration fit.
-
-    Components partition at most R atoms on each permission pass. Reserve
-    R whole-component headers and R copies of the complete raw ID universe.
-    Also reserve every possible alternative family/provenance record and the
-    new-group dictionary: fit-union count does not bound provenance count.
-    Canonical atom raw tuples and unique numerical receipts remain borrowed;
-    new outer references, complete union tuples and headers are paid here.
-    """
-    groups,largest_role=cross_anchor_competition_group_bounds(run_count,role_run_counts)
-    return (run_count * (8192 + 256 * raw_count + 256 * run_count)
-            + groups*(8192+384*largest_role+128*raw_count))
+def cross_anchor_competition_parent_storage_bound(run_count, raw_count):
+    """Reserve only measured parent snapshots before the canonical fits."""
+    if any(type(value) is not int or value<0 for value in (run_count,raw_count)):
+        raise ValueError('anchor parent storage requires its complete original run and raw counts')
+    return run_count*(8192+256*raw_count+256*run_count)
 
 
 def _cross_anchor_competition_retained_bytes(competition):

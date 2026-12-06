@@ -255,18 +255,24 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
 
     def test_actual_logical_retained_body_fits_pre_fit_provenance_reservation(self):
         from x5crop.detection.photo_geometry.template_photo_frame_collection import _registration_storage_bound
+        from x5crop.detection.photo_geometry.template_photo_frame_resources import photo_frame_membership_resource_bounds
 
         top, bottom, scope, _profile, _top_parent, _bottom_parent = _g4_k3_case()
         pre_fit = _registration_storage_bound(PreparedPhotoFrameCrossMeasurements(
             scope,top,bottom,_profile,tracking_work_bound=0,peak_associations=()))
         registered = _register((top, bottom, scope, _profile, _top_parent, _bottom_parent))
+        membership_scope, membership_family, _metadata = photo_frame_membership_resource_bounds(
+            registered, len(top.transitions)+len(bottom.transitions),
+            len(scope.registered_trace_coordinates_px), 4096)
         before = cross_registration_retained_byte_bound(registered, before_membership=True)
         actual = cross_registration_retained_byte_bound(registered)
 
         self.assertGreater(actual, before)
-        self.assertLessEqual(actual, pre_fit)
-        # The reservation is based on the bounded producer input, not K=3
-        # unique unions; the actual ledger still retains G=4 family headers.
+        self.assertLessEqual(before, pre_fit)
+        self.assertLessEqual(actual, pre_fit+membership_scope+membership_family)
+        # Canonical fitting has a whole-batch reservation. Membership then
+        # reserves every frozen parent, not K=3 unique numerical unions;
+        # the actual ledger still retains G=4 family headers.
         self.assertEqual(
             len(tuple(
                 family for family in registered.family_resolutions

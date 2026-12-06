@@ -172,6 +172,8 @@ Short-axis search completeness, independent boundary evidence, and output eligib
 Even a completed search requires review when independent support is missing or later fitting exceeds its work limit.
 Reports distinguish search completeness from whether the complete set meets later fitting limits; completing the search
 does not itself grant output eligibility.
+Per-photo checks allocate resources for the complete set of measured competitors. If a later check exceeds its limit,
+the measured boundaries and reason remain available for manual review.
 Conflicting combinations that assign different original peaks to the same sampling line are rejected before further
 search, leaving its limited budget for the remaining complete interpretations. Sharing the same peak remains valid.
 Every surviving interpretation still requires the full boundary, independent-evidence, and output-safety checks.

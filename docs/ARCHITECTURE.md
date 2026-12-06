@@ -754,7 +754,7 @@ ordinal；峰坐标和数量受该单 profile 查询域约束。Runtime 与报�
 清晰边界跟踪使用全部已测 trace，仍逐线要求唯一相容峰、原三区域及连续性；缺测不补点，不按候选或
 窗口预算选取子集。原拟合与物理闭合 owner 保持，完整 raw 的实际保留量及九条 trace 的峰捕获预留
 进入同一 source 账本，不增加像素查询或资源池。扩大实际测量范围只减少有依据的域外外推，不授予
-aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 175。
+aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 186。
 
 Coarse 只保留全部合格的独立 broad side raw path，不进行 min×max 配对。每侧先在全局 Cross
 512 observation 剩余额度内拟合一次，整批原始 side 数超过额度时不做部分拟合并返回 typed bound。
@@ -3269,7 +3269,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 185。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 186。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3350,7 +3350,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 175，黄金 record／summary 为 43／45。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 186，黄金 record／summary 为 43／45。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3439,28 +3439,31 @@ registration 保存；Runtime 父核对完整原查询、强峰身份、全部�
 逐照片重拟合消费原 lane 剩余的每侧 registered runs、solver observations、4096 membership visits
 及 Cross pairs／fits 额度，不按照片重置；每份 membership receipt 保存其初始剩余额度与此前保留量。
 替代 anchor 的新增元数据由同一 source `128N` 余额支付，不把数值搜索次数等同于列表、排序和
-完整 raw 重建费用。第一张照片拟合前，按每张完整原 profile 的 R 个 runs、P 个 raw 点冻结全部计划。
-原 TOP／BOTTOM run 数分别为 `R_t/R_b`，两类角色不能出现在同一个 family。只对至少两个 run
-的角色取 `Γ=min(4096+R,Σ_role min(4096+R_role,2^R_role))`，`A_max` 为这些角色的最大 run 数；
-没有这种角色时两者均为零。令 `L(x)=max(1,bit_length(x))`，每张预付
-`1024+128(R+1)(P+R+1)L(P+R+1)+32Γ[A_max P+PL(P)+A_max L(Γ)+A_max+1]+8ΓA_max PL(P)` 次 metadata 访问。
-新增 component 分割各自角色的 canonical 原子，单组不能超过 A_max 个原子，完整组总数同时不超过
-原共享访问的叶数加 scope 数及各角色原子子集数之和；不为跨角色的不存在组合预留空间。
-Γ 项显式覆盖最多五次完整 group/raw union 收集与排序、两次输出覆盖
-核验、两次 scope 构造及完整 group 排序，最后一项覆盖两次新增条件 family 构造中逐原子 raw group 的排序。
-首项覆盖 parent 构造、namespace 和至多五轮登记 DTO 核验。
-此项是保守结构预留，不声称发生了该上界次数的实测访问。`anchor_competition_metadata_plan_visit_bounds`
-保留整批请求；准入不足时不开始任何照片拟合，已执行 tracking 及请求计划继续保存。准入后
-`anchor_competition_metadata_visit_bound` 保留整批上界，后续失败也不清零；与原 coherent role 费用
-之和由 `source_value_visit_bound` 传播至 source receipt、后续测量、尺寸恢复及报告重放。
-新增 parent 快照在每张原登记存储预留外另按 `R(8192+256P+256R)` bytes 预留，所有可能的新增
-条件 family 来源记录与 group 字典再按 `Γ(8192+384A_max+128P)` bytes 预留。不能以不同拟合并集数
-代替不同成员来源数；多个 parent 可以产生同一 raw union。新增 family 借用仍活的 canonical 原子
-raw tuple，保留其外层引用及完整成员身份；同角色同 raw union 的数值 receipt 只由原拟合 cache
-拥有一份。实际仍活计量保留全部来源 header，原子输入借用不重复展开，数值 body 按完整 union
-单列一次；失败数值也不遗漏。scope 原子缓存另含 64-byte 不可变资格事实及 `512+128H` bytes
-构造临时量。全部 scratch、返回组、索引和前缀仍在原内存池；可选 anchor 的索引按 scope 的全部
-A 个真实原子变量规划，原 fixed-all 的 A−H 规划保持。
+完整 raw 重建费用。准入分两阶段，不按全部追踪 runs 假定存在替代分组。第一张照片拟合前，按每张
+完整原 profile 的 R 个 runs、P 个 raw 点为原有拟合及 parent 快照冻结基础存储
+`B0=65536+64P+3R(8192+512P+128R)+R(8192+256P+256R)` bytes；全部 B0、最大单张 B0、仍活父项
+及后续全图预留共同通过后才开始拟合。令 `L(x)=max(1,bit_length(x))`，基础 metadata 预付
+`1024+128(R+1)(P+R+1)L(P+R+1)` 次访问，原整批请求保存在
+`anchor_competition_metadata_plan_visit_bounds`。
+每张照片的原始登记完成后，第二阶段只消费其真实冻结的全部 parent。各 scope 的 A 个原子、H 个独立
+anchor、P_s 个 raw、D 个原子 raw 引用固定；可选变量数分别为 alternatives 的 A 或 fixed-all 的 A−H。
+没有 anchor 时组数界为零，否则 `G_s=min(V+1,2^variables)`；同张照片全部 scope 共享剩余 V 次访问，
+总组数界 `Γ=min(V+S,ΣG_s)`，S 为真实 parent 数。各组必须分别保留来源，不能以唯一拟合并集数替代。
+alternatives 每组预留 `8192+384A+128P_s` bytes；其余固定 anchor 组沿用保守 raw／数值展开，预留
+`8192+384A+256P_s+64D` bytes。总量取逐 scope 上界之和与 Γ 乘最大单组上界的较小者。
+完整输入、DFS、oracle、可选索引、返回组及 scratch 由原 `_identity_memory_plan` 另行预留；输入采用
+完整 native raw 数和完整本地 lattice 长度的上界，不借另一份测量。可选变量索引按真实 A 或 A−H 规划。
+第二阶段 metadata 包含每 scope 的输入／构造费用、最多五次 group/raw 并集重建、两次输出覆盖核验、
+两次 scope／family 构造、完整组排序和逐原子 raw group 排序；唯一数值 owner 为
+`template_photo_frame_resources.py`，不以实际 oracle 次数代替这些工作，也不新增资源池。
+`PhotoFrameMembershipAdmission` 冻结 scope、原 V／存储前缀、完整请求及调用时剩余内存／metadata。
+额外峰值预留两份 scope／family 空间及仍活搜索前缀；仍活基础对象和此前已准入分组不得清零。
+通过后才运行原 membership 及其整批拟合预检。准入失败仍保留已执行 canonical 观察、parent、拟合工作
+及完整请求；仅最后一个已登记 Frame 可有 `membership_receipt=null`，且必须与整批明确的内存／source
+资源失败一致。它不能冒充空的 COMPLETE 搜索；完整或独立路径缺口批次都拒绝这种未执行 membership。
+已准入的基础及分组费用在后续失败时仍保存；与 coherent role 费用之和由 `source_value_visit_bound`
+传播至 source receipt、后续测量、尺寸恢复及报告重放。alternatives 来源记录继续借用 canonical raw
+tuple 和原数值 cache，保留全部来源 header；失败数值也不遗漏，不改变全图 fixed-all 行为或权限。
 原登记 header 另为完整 raw 身份 tuple 预留 `64P` bytes。登记返回后，prepared profiles 和拟合 scratch
 已释放；后续全图搜索、原始 source 捕获及后置核验只保留真实返回 body 的上界，不能把未使用的 Γ
 预留继续当作活内存。每份 Frame 的返回量为 `16384+64P+16T` 加完整 Cross body、全部 membership
@@ -4094,6 +4097,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |
 | `photo_geometry/template_lattice_photo_domain.py` | 原直接 lattice 或已独立闭合校准 Grid 的完整模型测量范围，以及真实坐标／完整格式 W／顺序的有序链范围；弱项只扩大保护，不授予角色或拓扑 |
 | `photo_geometry/template_photo_frame_registration.py`、`template_photo_frame_cross.py`、`template_photo_frame_collection.py` | 逐照片原 tracker／fitter 重用、完整竞争及整批共享剩余预算；不改写全图竞争 |
+| `photo_geometry/template_photo_frame_resources.py` | 冻结真实 parent 后的 membership 输入、来源账本及分组资源预留与明确拒绝；不搜索、拟合或授予输出资格 |
 | `photo_geometry/template_photo_frame_height.py`、`template_photo_frame_output.py` | 整源独立原生 H、部分角色 containment、完整逐照片共同窗口和启动工作账本 |
 | `photo_geometry/template_photo_frame_output_size.py` | 从完整逐照片父账本独立确定公共输出尺寸，保持原物理 source 与全部竞争；不授予角色或缩窄成员 H |
 | `photo_geometry/transition_peak_source.py`、`transition_peak_capture.py`、`transition_peak_validation.py` | 原峰完整来源、受限捕获及 field／baseline／query view／raw 引用对账 |
