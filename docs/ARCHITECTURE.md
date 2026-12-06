@@ -3215,16 +3215,20 @@ placement；资格缺口和真实矛盾分别保存，不借首选的 W/H/Cross�
 W/H、角色、域、membership、窗口及预算条件均成立时才能表示合格。清空缺口、删除 proof 并清零
 对应工作字段不能建立资格；W unavailable 仍按原 Grid 合同处理，不新增统一否决。
 
-每成员在原六百万完整验证池中先预留 `128+512R+8R²` 次新增完整性及身份核验上界，再开始原 admission
+每成员在原六百万完整验证池中先预留 `128+32R+8R²` 次新增完整性及身份核验上界，再开始原 admission
 和重建；不足时该成员保持未评估，全集仍不得输出成功前缀。费用单列为
 `qualification_check_work_bound`，不借旧 Grid solve 或原生方向费用。适用性按已有 role／relation
 流式核对，不建立第二份关系索引、序号数组或数值缓存。正资格还重放本人 partial-role 的 aperture-domain
 包含检查及 enclosing conflict，不能通过删除失败标签跳过；每角色只有上下边各八个原区间角点计算。
+只有确实进入这项正资格重放的 P 个 partial-role 才另收 `512P`，在构造 proof 前从同一剩余池预留；
+不足时先记录 `work_bound_exceeded`，不执行重放，也不授予资格。已有缺口或独立 native output 分支
+不执行这项额外重放，不再按 R 个假定 partial-role 收费。constructor 从本人事实和实际分支重建应付
+费用，正资格不能删除或少报此项费用；其它原有检查和工作继续保留。
 Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接使用首尾原值，不再扫描完整 tuple。
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 179。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 180。
 
 `template_member_refutation.py` 只归约本成员已经重放的明确原生反证：唯一登记伙伴的关联冲突，或获权
 native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身份、当前 fit 和原 producer 几何摘要必须

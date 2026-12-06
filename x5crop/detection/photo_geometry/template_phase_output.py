@@ -74,7 +74,7 @@ from .template_output_qualification import (
     PhaseMemberCrossInput, PhaseMemberCrossCompetition, PhaseMemberCrossContext,
     PhaseMemberOutputGap, _member_registration_ids,
     assert_independent_output_geometry, output_qualification_work_bound,
-    output_qualification_bytes_bound,
+    output_qualification_bytes_bound, output_qualification_partial_role_count,
 )
 
 
@@ -233,6 +233,20 @@ def _member_work_units(work, role_count):
         + work.late_projection_work_bound + work.late_direct_fit_count
         + work.late_nominal_grid_solve_count + work.late_nominal_grid_solve_success_count
         + work.physical_refutation_check_count + work.native_frame_output_work_units)
+
+
+def _reserve_member_qualification_replay(work, phase, gaps, native_output, available_work_units):
+    """Reserve the optional aperture replay before its constructor can run it."""
+    partial = output_qualification_partial_role_count(phase, gaps, native_output)
+    if not partial:
+        return work
+    roles = len(phase.best.role_bindings)
+    reserved = replace(work, qualification_check_work_bound=output_qualification_work_bound(
+        roles, partial_role_count=partial))
+    if _member_work_units(reserved, roles) > available_work_units:
+        gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+        return work
+    return reserved
 
 
 def _member_retained_bytes(proof, role_count):
@@ -394,7 +408,9 @@ class PhaseMemberOutputProof:
             if self.admission is not None and (
                     self.work.admission_check_bound != admission_proof_work_bound(len(fit.role_bindings))):
                 raise ValueError("phase member admission changed its final fit")
-            if self.work.qualification_check_work_bound != output_qualification_work_bound(len(fit.role_bindings)):
+            partial = output_qualification_partial_role_count(self.phase_assessment, self.gaps, native_output)
+            if self.work.qualification_check_work_bound != output_qualification_work_bound(
+                    len(fit.role_bindings), partial_role_count=partial):
                 raise ValueError('phase member lost its independent qualification check work')
             if self.work.peak_temporary_bytes < output_qualification_bytes_bound(len(fit.role_bindings)):
                 raise ValueError('phase member lost its independent qualification memory bound')
@@ -524,6 +540,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             measured_work = replace(measured_work,
                 direct_role_input_lookup_count=direct_role_input_preparation.lookup_count - native_before[0],
                 direct_role_input_preparation_count=direct_role_input_preparation.preparation_count - native_before[1])
+        measured_work = _reserve_member_qualification_replay(
+            measured_work, assessed, gaps, native_output, available_work_units)
         return PhaseMemberOutputProof(scope.scope_id, member.record_ordinal, local, late,
             assessed, width, adjacency, member_cross_context,
             placement, outputs, budgets,

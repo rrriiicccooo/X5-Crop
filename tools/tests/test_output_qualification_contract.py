@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from tools.tests import test_common_source_size_contract as size_fixture
 from tools.tests.output_fixture_support import _lane
@@ -75,6 +76,9 @@ from x5crop.detection.photo_geometry.template_phase_model import (
 from x5crop.detection.photo_geometry.template_phase_output import (
     PhaseMemberOutputProof,
     PhaseMemberOutputWork,
+    PhaseMemberOutputGap,
+    _member_work_units,
+    _reserve_member_qualification_replay,
 )
 from x5crop.detection.photo_geometry.template_placement import (
     resolved_cross_support_domains_px,
@@ -409,6 +413,15 @@ def _mixed_native_grid_fixture() -> _CompleteOutputFixture:
 
 class OutputQualificationContractTest(unittest.TestCase):
     @staticmethod
+    def _partial_phase(fixture, traces=(40, 80)):
+        direct = fixture.phase.direct_role_binding_authority
+        partial = replace(direct.facts[0], independent_support_region_count=2,
+            bases=(DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR,),
+            trace_coordinates_px=traces)
+        return replace(fixture.phase, direct_role_binding_authority=replace(
+            direct, facts=(partial, *direct.facts[1:])))
+
+    @staticmethod
     def _check(fixture, **changes):
         inputs = dict(
             phase=fixture.phase, width=fixture.width, adjacency=fixture.adjacency,
@@ -568,20 +581,48 @@ class OutputQualificationContractTest(unittest.TestCase):
 
     def test_partial_role_must_remain_inside_its_own_full_aperture_domain(self):
         fixture = _all_native_fixture()
-        direct = fixture.phase.direct_role_binding_authority
-        original = direct.facts[0]
-        partial = replace(original, independent_support_region_count=2,
-            bases=(DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR,),
-            trace_coordinates_px=(40, 80))
-        phase = replace(fixture.phase,
-            direct_role_binding_authority=replace(direct,
-                facts=(partial, *direct.facts[1:])))
+        phase = self._partial_phase(fixture)
         self.assertEqual(self._check(fixture, phase=phase), 0)
-        outside = replace(partial, trace_coordinates_px=(0, 50))
         with self.assertRaisesRegex(ValueError, "aperture-domain authority"):
-            self._check(fixture, phase=replace(phase,
-                direct_role_binding_authority=replace(direct,
-                    facts=(outside, *direct.facts[1:]))))
+            self._check(fixture, phase=self._partial_phase(fixture, (0, 50)))
+
+    def test_positive_partial_role_prepays_its_replay_and_cannot_erase_the_fee(self):
+        fixture = _all_native_fixture()
+        phase = self._partial_phase(fixture)
+        roles = len(phase.best.role_bindings)
+        required = replace(fixture.proof.work,
+            qualification_check_work_bound=output_qualification_work_bound(
+                roles, partial_role_count=1))
+        allowance = _member_work_units(required, roles)
+        gaps = []
+        reserved = _reserve_member_qualification_replay(
+            fixture.proof.work, phase, gaps, None, allowance)
+        self.assertFalse(gaps)
+        self.assertEqual(reserved, required)
+        self.assertEqual(replace(fixture.proof, phase_assessment=phase,
+            work=reserved).state.value, "supported")
+        with self.assertRaisesRegex(ValueError, "qualification check work"):
+            replace(fixture.proof, phase_assessment=phase)
+
+    def test_insufficient_partial_replay_budget_keeps_unknown_and_does_not_execute_it(self):
+        fixture = _all_native_fixture()
+        phase = self._partial_phase(fixture)
+        roles = len(phase.best.role_bindings)
+        required = replace(fixture.proof.work,
+            qualification_check_work_bound=output_qualification_work_bound(
+                roles, partial_role_count=1))
+        gaps = []
+        work = _reserve_member_qualification_replay(fixture.proof.work, phase,
+            gaps, None, _member_work_units(required, roles) - 1)
+        self.assertEqual(work, fixture.proof.work)
+        self.assertEqual(gaps, [PhaseMemberOutputGap.WORK_BOUND_EXCEEDED])
+        with patch("x5crop.detection.photo_geometry.template_direct_role_aperture_domain."
+                "assess_direct_role_aperture_domain_authority",
+                side_effect=AssertionError("unpaid aperture replay ran")):
+            proof = replace(fixture.proof, phase_assessment=phase, work=work,
+                gaps=tuple(gaps))
+        self.assertEqual(proof.state.value, "unavailable")
+        self.assertEqual(proof.disposition.value, "unresolved")
 
     def test_shared_core_accepts_resolved_phase_but_history_wrapper_does_not(self):
         fixture = _all_native_fixture()

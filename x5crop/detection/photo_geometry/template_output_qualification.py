@@ -149,13 +149,25 @@ def assert_output_budget_binding(outputs, budgets):
             raise ValueError('proposal budget must cover exactly its output footprints')
 
 
-def output_qualification_work_bound(role_count):
+def output_qualification_work_bound(role_count, *, partial_role_count=0):
     if type(role_count) is not int or role_count < 2 or role_count % 2:
         raise ValueError('output qualification requires a positive even role count')
-    # Presence/applicability, output-ID binding, and an independent replay of
-    # at most R partial-role aperture facts (two eight-corner projections each).
+    if (type(partial_role_count) is not int
+            or not 0 <= partial_role_count <= role_count):
+        raise ValueError('output qualification partial-role count exceeds its roles')
+    # Presence/applicability, ordered output IDs and direct-role lookups are
+    # always checked. Only a positive ordinary placement replays P actual
+    # partial-role aperture facts (two eight-corner projections per fact).
     # Other pre-existing full fingerprints keep their original charges.
-    return 128 + 512 * role_count + 8 * role_count * role_count
+    return 128 + 32 * role_count + 8 * role_count * role_count + 512 * partial_role_count
+
+
+def output_qualification_partial_role_count(phase, gaps, native_output=None):
+    """Count precisely the aperture replays this frozen check will execute."""
+    if phase is None or gaps or native_output is not None:
+        return 0
+    direct = phase.direct_role_binding_authority
+    return 0 if direct is None else len(direct.aperture_domain_required_role_indices)
 
 
 def output_qualification_bytes_bound(role_count):
