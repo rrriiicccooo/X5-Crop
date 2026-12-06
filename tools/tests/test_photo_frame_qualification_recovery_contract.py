@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
 
 from tools.tests.test_current_output_qualification_contract import (
@@ -74,10 +75,14 @@ class PhotoFrameQualificationRecoveryContractTest(unittest.TestCase):
     def test_resolved_cross_with_incomplete_membership_requests_existing_frame_collection(self):
         fixture = _all_native_fixture()
         lane, _proposal, _placement, _reconciliation = _prepared_lane(fixture)
+        # This routing predicate only requests measurement. The qualification
+        # fixture deliberately retains an unresolved historical phase; use an
+        # explicit resolved scope here, without claiming any output authority.
+        phase = SimpleNamespace(best=fixture.phase.best, status=PhaseFitStatus.RESOLVED)
 
         self.assertTrue(
             photo_frame_collection_required(
-                fixture.phase,
+                phase,
                 lane.cross_competition,
                 native_budget_failed=False,
                 native_cross_incomplete=True,
@@ -85,7 +90,7 @@ class PhotoFrameQualificationRecoveryContractTest(unittest.TestCase):
         )
         self.assertTrue(
             photo_frame_collection_required(
-                fixture.phase,
+                phase,
                 lane.cross_competition,
                 native_budget_failed=True,
                 native_cross_incomplete=False,
