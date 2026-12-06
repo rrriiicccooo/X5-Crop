@@ -133,9 +133,6 @@ def _validate_physical_point(
             or type(raw.canonical_coordinate_px) not in (int, float)
             or not math.isfinite(raw.canonical_coordinate_px)
             or not isinstance(raw.physical_position_interval_px, FiniteInterval)
-            or not raw.physical_position_interval_px.contains(
-                raw.canonical_coordinate_px, epsilon=1.0e-12,
-            )
             or type(raw.polarity) is not int
             or raw.polarity not in {-1, 1}
             or not isinstance(getattr(raw.background_side, "value", raw.background_side), str)

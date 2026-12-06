@@ -1010,6 +1010,26 @@ lane reference 上的全部顶点投影。不能先以较窄统计截距完成 H
 同 trace 竞争仍由原 family owner 检查。极性不授予照片身份、角色、序号或 rank；原生边及整个 scope
 仍须独立通过所有配对、方向、H、输出和安全检查。此步骤不读取新像素、不移动核、不改变阈值。
 
+`native_photo_peak_association.py` 另消费同一完整照片视图中逐点达到原 gradient／secondary 门槛、
+原生背景纹理确实支持正确 outward 侧的正／负峰。每个实际原峰保留原身份、坐标和 physical interval；
+局部 trace ordinal 只由完整原照片 lattice 重建。`physical_trace_association.py` 对这份独立数值输入
+复用原有完整极大路径搜索，要求同极性／背景侧、原连接与缺测规则、同一完整物理直线域，以及三个
+registered 区域各自的严格 trace 多数。分母不因弱点或缺点缩小。它不消费候选、格式 W/H 或已选窗口，
+不以采样网格、分数或某个可行代表代替全部极大路径。
+
+原混合及 signed 观察完整保留，只按完全相同的 raw 集合去重；新增路径仍须原完整连续性与两端覆盖。
+路径的完整 raw 和数值工作保存在 `NativePhotoPeakAssociation`，随后交给原 fitter／family owner。
+每份新路径还须由一份同照片、非 conditional、角色获权、三区域、贯通且有原联合域的 canonical
+原生观察覆盖：其原始点是路径的子集时，观察的物理域保守包含该完整路径域；不将此包含关系当作
+完整并集的身份证明。原 canonical 完整并集合并仍按原 owner 核验。其余路径未登记或未覆盖时，
+整批为 `peak_registration_unavailable`，拟合失败不能当作原始路径的物理排除。
+数值超界或路径物理域无法物化时为 `peak_association_incomplete`，不使用成功前缀。
+新增事实不授予照片身份、序号、rank 或输出资格，全部 Cross 成员、H、内容及窗口预算继续独立判断。
+
+Broad 公共入口仍只接纳真实 `BroadMaterialTraceObservation`；它与原生照片适配只共享上述纯数值搜索。
+`PhysicalTracePeak` 是原始数值的具名副本，既不是 Broad 对象，也不具有材料或边界权限。Broad 原对象
+不复制，原搜索、排序、工作计数与上限保持；Photo 编译副本和新增工作由自己的原预算 owner 单独计量。
+
 同一 scope 的直接上下边均有原联合域、三区域及完整贯通连续性时，原局部方向闭合负责这对边的方向。
 局部统计方向不相交时，先使用既有完整物理方向的相容性检查。两侧完整方向仍不相交时，仅完整获权的
 同照片直接原生 `APERTURE_PAIR` 可建立 `IndependentNativeCrossDirectionProof`：各自保留原位置与完整
@@ -3228,7 +3248,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 182。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 183。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3383,6 +3403,17 @@ measurement、membership 和照片支撑 body 不在此重复展开。原 global
 工作和内存上限约束，不额外扩容。无法容纳整批则保留原路径，不授予成功前缀；尚未启动的可选阶段
 不计已完成工作，启动后即保留完整计划检查和已启动的原生域／家族核验费用。保留证明及工作峰值进入
 同一 placement／历史成员 receipt，报告重放相同约束。
+
+原生强峰关联继续使用原数值搜索的 `5P²`、路径数 P、深度和动态引用／顶点上限；其 P 为这份强峰
+输入的真实数量。Photo 整批预规划仍用过滤前完整视图的 P／T，额外搜索、路径投影与父核验的工作界为
+`128(P+T+1)²+128P²(T+1)+512P(T+1)²`。额外编译、数值临时量与候选区域空间在 tracking 启动前按
+`65536+512P+128PT+128T+16[min(P,T)(2T+4)+4T+10]` bytes 预留；原混合／signed 空间继续保留。
+每份结果和失败工作按 `4096+64E+64T+16L+16C` bytes 保留，E 为真实强峰数、L 为全部路径原始 ID
+引用数、C 为满足连续性及两端覆盖的路径数。此项单列 `native_peak_association_retained_byte_bound`，
+进入原 membership 前缀、仍活 stage、后续 solver 与 coherent role 的同存检查；不新增资源池或上限。
+尚未登记的结果由 stage／collection 的 `unregistered_peak_associations` 保存，已登记的只由对应
+registration 保存；Runtime 父核对完整原查询、强峰身份、全部原 lattice 和路径支持，不重复完整搜索。
+开发报告继续从同一原始测量重放整个原生产阶段，不提供较易通过的关联路径。
 
 逐照片重拟合消费原 lane 剩余的每侧 registered runs、solver observations、4096 membership visits
 及 Cross pairs／fits 额度，不按照片重置；每份 membership receipt 保存其初始剩余额度与此前保留量。

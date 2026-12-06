@@ -13,6 +13,9 @@ from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoF
 from .template_registration import RegisteredCrossEvidence, register_cross_evidence
 from .transition_tracking import track_side_transition_regions
 from .photo_frame_polarity_tracking import add_photo_frame_polarity_regions, photo_frame_tracking_work_bound
+from .native_photo_peak_association import (
+    NativePhotoPeakAssociation, add_native_photo_peak_regions, native_photo_peak_paths_registered,
+)
 
 
 def namespace_frame_registration(registered,scope,raw_transition_ids):
@@ -75,6 +78,12 @@ class PhotoFrameCrossRegistration:
     registered: RegisteredCrossEvidence
     original_transition_ids: tuple[ObservationId,...]
     tracking_work_bound: int
+    peak_associations: tuple[NativePhotoPeakAssociation, ...] = ()
+
+    @property
+    def peak_associations_complete(self):
+        return len(self.peak_associations) == 2 and native_photo_peak_paths_registered(
+            self.peak_associations, self.registered)
 
     def __post_init__(self):
         if (not isinstance(self.scope,PhotoFrameMeasurementScope)
@@ -82,12 +91,20 @@ class PhotoFrameCrossRegistration:
                 or any(binding.measurement_scope_id != self.scope.scope_id
                        for binding in (*self.registered.top_bindings,*self.registered.bottom_bindings))
                 or tuple(sorted(set(self.original_transition_ids),key=str)) != self.original_transition_ids
-                or type(self.tracking_work_bound) is not int or self.tracking_work_bound < 0):
+                or type(self.tracking_work_bound) is not int or self.tracking_work_bound < 0
+                or not isinstance(self.peak_associations, tuple)
+                or self.peak_associations and len(self.peak_associations) != 2
+                or any(not isinstance(item, NativePhotoPeakAssociation) for item in self.peak_associations)):
             raise ValueError('Frame registration lost its complete raw view or scope')
         available=frozenset(self.original_transition_ids)
         if any(identity not in available for observation in self.registered.observations
                for identity in observation.transition_ids):
             raise ValueError('Frame registration borrowed a raw peak outside its native view')
+        if any(not set(item.result.input_transition_ids).issubset(available)
+               or item.result.queried_traces != self.scope.registered_trace_coordinates_px
+               or item.result.reference_trace_px != self.scope.domain.common_interior_px.center
+               for item in self.peak_associations):
+            raise ValueError('Frame peak association changed its original raw view or reference')
 
 
 @dataclass(frozen=True)
@@ -97,6 +114,7 @@ class PreparedPhotoFrameCrossMeasurements:
     bottom: PhotoFrameMeasurementView
     profile: BasicAxisProfile
     tracking_work_bound: int
+    peak_associations: tuple[NativePhotoPeakAssociation, ...]
 
 
 def prepare_photo_frame_cross_measurements(top,bottom):
@@ -115,17 +133,23 @@ def prepare_photo_frame_cross_measurements(top,bottom):
                 boundary_axis_scale_px_per_mm=view.query.boundary_axis_scale_px_per_mm,
                 minimum_independent_support_regions=1),reference_trace_px=reference)
             for view in (top,bottom))
+        recovered=tuple(add_native_photo_peak_regions(view, original, reference_trace_px=reference)
+                        for view, original in zip((top,bottom), regions, strict=True))
+        regions=tuple(item[0] for item in recovered)
+        associations=tuple(item[1] for item in recovered)
         raw={str(point.transition_id):point for view in (top,bottom) for point in view.transitions}
         profile=cross_profile_from_regions(*regions,
             coordinate_count=source_extent.height if width_axis == BoundaryAxis.X else source_extent.width,
             transition_by_id=raw)
-    return PreparedPhotoFrameCrossMeasurements(scope,top,bottom,profile,tracking_bound)
+    return PreparedPhotoFrameCrossMeasurements(scope,top,bottom,profile,tracking_bound,associations)
 
 
 def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
         maximum_membership_visits,initial_retained_scope_prefix_bytes=0):
     if not isinstance(prepared,PreparedPhotoFrameCrossMeasurements):
         raise TypeError('Frame Cross registration lost its admitted complete tracking plan')
+    if any(not item.complete for item in prepared.peak_associations):
+        raise ValueError('Frame Cross registration cannot consume incomplete native peak association')
     scope,top,bottom=prepared.scope,prepared.top,prepared.bottom
     with source_identity_scope():
         registered=register_cross_evidence(profile=prepared.profile,top_measurement=top,bottom_measurement=bottom,
@@ -136,7 +160,7 @@ def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
             initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes)
     raw_ids=tuple(sorted((point.transition_id for view in (top,bottom) for point in view.transitions),key=str))
     return PhotoFrameCrossRegistration(scope,namespace_frame_registration(registered,scope,raw_ids),
-                                       raw_ids,prepared.tracking_work_bound)
+                                       raw_ids,prepared.tracking_work_bound,prepared.peak_associations)
 
 
 def register_photo_frame_cross(top,bottom,*,maximum_runs_per_role,

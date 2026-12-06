@@ -175,6 +175,9 @@ def associate_broad_material(
     identities = tuple(sorted((point.transition.transition_id for point in points), key=str))
     if len(set(identities)) != len(points) or len({point.transition.query_id for point in points}) > 1:
         raise ValueError("broad association requires unique peaks from one query")
+    # The shared owner creates its own identity tuple. Do not retain a second
+    # P-entry numeric/index buffer throughout the unchanged bounded search.
+    del identities
     physical = associate_physical_trace_peaks(
         points,
         queried_traces,

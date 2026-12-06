@@ -23,15 +23,19 @@ def photo_frame_tracking_work_bound(point_count, trace_count):
     # 2 P**2; do not price this as a linear or merely quadratic scan.
     # A k-point track emits at most 4k maximal intervals. With k <= T and
     # sum(k) <= P per partition, all added physical clipping is O(P T**2).
+    from .native_photo_peak_association import native_photo_peak_association_work_bound
     return (3 * (point_count * point_count + point_count * trace_count)
             + 256 * point_count * point_count * max(1, point_count.bit_length())
             + 512 * point_count * (trace_count + 1) ** 2
-            + 512 * (point_count + trace_count + 1) * max(1, point_count.bit_length()))
+            + 512 * (point_count + trace_count + 1) * max(1, point_count.bit_length())
+            + native_photo_peak_association_work_bound(point_count, trace_count))
 
 
 def photo_frame_tracking_storage_bound(point_count, trace_count):
     """Original views, signed candidates and their shared raw references."""
-    return 65536 + 12288 * point_count + 384 * point_count * trace_count + 1536 * trace_count
+    from .native_photo_peak_association import native_photo_peak_association_storage_bound
+    return (65536 + 12288 * point_count + 384 * point_count * trace_count + 1536 * trace_count
+            + native_photo_peak_association_storage_bound(point_count, trace_count))
 
 
 def photo_frame_tracking_preflight_bytes(raw_counts, trace_counts):

@@ -57,6 +57,9 @@ Separator gaps retain the full measurement uncertainty of both boundaries. If th
 positive gap from contact, manual review remains required.
 Common-height checks across individual photos retain each boundary's complete native uncertainty and correlated ranges.
 Physical conflicts, missing evidence, or insufficient output margins still require manual review.
+Measured strong boundary points within each photo also undergo a complete association check, retaining the original
+candidates and uncertainty. Automatic output requires independent support for every relevant interpretation and adequate
+margin for their common crop window; successful local tracking still requires the remaining checks.
 Crop proposals distinguish outer ends from internal photo boundaries. Support qualified only for an outer end does not
 mask an independently measured boundary at an internal position.
 Whole-strip spacing is calibrated from independently measured separators. Boundary pairs assigned within one

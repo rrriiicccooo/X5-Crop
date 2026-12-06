@@ -186,6 +186,8 @@ class PhotoFrameCrossAssessment:
 
 
 def assess_photo_frame_cross(original,registration,coarse_bindings,*,maximum_compatible_pairs,maximum_evaluated_fits):
+    if not registration.peak_associations_complete:
+        raise ValueError('Frame Cross assessment requires complete independently covered native peak paths')
     inputs=photo_frame_cross_input(original,registration,coarse_bindings,
         maximum_compatible_pairs=maximum_compatible_pairs,maximum_evaluated_fits=maximum_evaluated_fits)
     cross=fit_template_cross(inputs)
