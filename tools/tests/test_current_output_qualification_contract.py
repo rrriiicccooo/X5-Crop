@@ -122,6 +122,9 @@ def _prepared_lane(
 
     placement = fixture.placement
     cross = _supported_cross(placement)
+    # This is the fixture's actual final Cross parent. Its qualification
+    # metadata must agree with the placement; numerical geometry is unchanged.
+    placement = replace(placement, cross_fit=cross)
     prepared_phase = replace(
         fixture.phase,
         retained_adjacency_assessments=(fixture.adjacency,),

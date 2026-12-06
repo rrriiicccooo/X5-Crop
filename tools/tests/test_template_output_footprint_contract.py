@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 from x5crop.domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
+from x5crop.detection.gate_checks import GateGap
 from x5crop.detection.photo_geometry.model import AuthoritySide, BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.output_model import (
     FootprintSaturationKind,
