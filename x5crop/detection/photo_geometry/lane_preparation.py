@@ -287,6 +287,9 @@ def prepare_template_cross_context(
         raise TypeError('Cross context requires its typed local projection recorder')
     if context_work is not None and context_work.recorded:
         raise ValueError('Cross context cannot reuse a completed local projection recorder')
+    if (isinstance(base,RegisteredCrossEvidence) and base.membership_receipt is not None
+            and base.membership_receipt.native_fit_prefix is not None):
+        raise ValueError('global Cross context cannot borrow native Frame fit credit')
     base = apply_native_continuity(base, registered.native_continuity)
     if sequence_fits is None:
         domains = ()

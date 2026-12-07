@@ -788,6 +788,10 @@ class PreparedTemplateLane(RegisteredTemplateLane):
         if self.base_cross_registration is not None and self.base_cross_registration.anchor_competitions:
             raise ValueError('source-wide Cross cannot borrow photo-scoped alternative anchors')
         if (self.base_cross_registration is not None
+                and self.base_cross_registration.membership_receipt is not None
+                and self.base_cross_registration.membership_receipt.native_fit_prefix is not None):
+            raise ValueError('source-wide Cross cannot borrow native Frame fit credit')
+        if (self.base_cross_registration is not None
                 and self.base_cross_registration.coherent_role_work != self.measurement_work.coherent_cross_role_work):
             raise ValueError('prepared Cross lost its paid original coherent role work')
         if (self.cross_input.coherent_role_work_bound_exceeded
@@ -854,6 +858,9 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             raise TypeError("prepared template lane requires its exact cross input")
         if not isinstance(self.cross_registration_work, CrossRegistrationWorkReceipt):
             raise TypeError("prepared lane requires cross registration work")
+        if (self.cross_registration_work.membership is not None
+                and self.cross_registration_work.membership.native_fit_prefix is not None):
+            raise ValueError('source-wide Cross work cannot borrow native Frame fit credit')
         chain_bytes = self.measurement_work.source_width_chain_retained_bytes
         if (self.cross_registration_work.membership_cache_peak_temporary_bytes + chain_bytes
                 > self.measurement_plan.pixel_bounds.max_peak_temporary_bytes):

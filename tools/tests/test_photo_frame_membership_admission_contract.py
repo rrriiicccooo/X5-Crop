@@ -132,7 +132,7 @@ class PhotoFrameMembershipAdmissionContractTest(unittest.TestCase):
                 len(measurement.query.trace_positions_px),
                 MAXIMUM_MEMBERSHIP_VISITS,
             ),
-            (0, 0, 0),
+            (0, 0, 0, 0),
         )
 
     def test_fixed_all_and_alternative_parent_plans_use_every_real_parent(self):
@@ -151,7 +151,8 @@ class PhotoFrameMembershipAdmissionContractTest(unittest.TestCase):
             len(measurement.query.trace_positions_px),
             MAXIMUM_MEMBERSHIP_VISITS,
         )
-        self.assertTrue(all(value > 0 for value in fixed_bounds))
+        self.assertTrue(all(fixed_bounds[index] > 0 for index in (0,1,3)))
+        self.assertEqual(fixed_bounds[2],0)
 
         prepared = _star_prepared()
         alternative = _deferred_star(prepared)
@@ -175,7 +176,8 @@ class PhotoFrameMembershipAdmissionContractTest(unittest.TestCase):
             len(prepared.scope.registered_trace_coordinates_px),
             MAXIMUM_MEMBERSHIP_VISITS,
         )
-        self.assertTrue(all(value > 0 for value in alternative_bounds))
+        self.assertTrue(all(alternative_bounds[index] > 0 for index in (0,1,3)))
+        self.assertEqual(alternative_bounds[2],0)
 
     def test_admitted_membership_retains_all_alternative_groups_and_sources(self):
         registration = _admit_star()
@@ -311,6 +313,7 @@ class PhotoFrameMembershipAdmissionContractTest(unittest.TestCase):
             {"initial_retained_scope_prefix_bytes": admission.initial_retained_scope_prefix_bytes + 1},
             {"scope_storage_byte_bound": admission.scope_storage_byte_bound + 1},
             {"family_storage_byte_bound": admission.family_storage_byte_bound + 1},
+            {"borrowed_fit_storage_byte_bound": admission.borrowed_fit_storage_byte_bound + 1},
             {"metadata_visit_bound": admission.metadata_visit_bound + 1},
             {"available_temporary_bytes": 0},
             {"available_metadata_visits": 0},

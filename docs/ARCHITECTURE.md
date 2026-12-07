@@ -754,7 +754,7 @@ ordinal；峰坐标和数量受该单 profile 查询域约束。Runtime 与报�
 清晰边界跟踪使用全部已测 trace，仍逐线要求唯一相容峰、原三区域及连续性；缺测不补点，不按候选或
 窗口预算选取子集。原拟合与物理闭合 owner 保持，完整 raw 的实际保留量及九条 trace 的峰捕获预留
 进入同一 source 账本，不增加像素查询或资源池。扩大实际测量范围只减少有依据的域外外推，不授予
-aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 186。
+aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 187。
 
 Coarse 只保留全部合格的独立 broad side raw path，不进行 min×max 配对。每侧先在全局 Cross
 512 observation 剩余额度内拟合一次，整批原始 side 数超过额度时不做部分拟合并返回 typed bound。
@@ -3269,7 +3269,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 186。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 187。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3350,7 +3350,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 186，黄金 record／summary 为 43／45。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 187，黄金 record／summary 为 43／45。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3443,7 +3443,8 @@ registration 保存；Runtime 父核对完整原查询、强峰身份、全部�
 完整原 profile 的 R 个 runs、P 个 raw 点为原有拟合及 parent 快照冻结基础存储
 `B0=65536+64P+3R(8192+512P+128R)+R(8192+256P+256R)` bytes；全部 B0、最大单张 B0、仍活父项
 及后续全图预留共同通过后才开始拟合。令 `L(x)=max(1,bit_length(x))`，基础 metadata 预付
-`1024+128(R+1)(P+R+1)L(P+R+1)` 次访问，原整批请求保存在
+`1536+128(R+1)(P+R+1)L(P+R+1)` 次访问；其中新增固定 512 次覆盖拟合前缀的构造、两角色预算及
+完整顺序对账，原整批请求保存在
 `anchor_competition_metadata_plan_visit_bounds`。
 每张照片的原始登记完成后，第二阶段只消费其真实冻结的全部 parent。各 scope 的 A 个原子、H 个独立
 anchor、P_s 个 raw、D 个原子 raw 引用固定；可选变量数分别为 alternatives 的 A 或 fixed-all 的 A−H。
@@ -3451,6 +3452,12 @@ anchor、P_s 个 raw、D 个原子 raw 引用固定；可选变量数分别为 a
 总组数界 `Γ=min(V+S,ΣG_s)`，S 为真实 parent 数。各组必须分别保留来源，不能以唯一拟合并集数替代。
 alternatives 每组预留 `8192+384A+128P_s` bytes；其余固定 anchor 组沿用保守 raw／数值展开，预留
 `8192+384A+256P_s+64D` bytes。总量取逐 scope 上界之和与 Γ 乘最大单组上界的较小者。
+结转拟合可能超过本张原 `3R` 本体预留，另在启动前按完整 parent 预留新增观察、binding、数值及
+原始区间本体。令本角色组数界为 B_r、原不同 family 并集数为 F_r、前序剩余稳健拟合额度为 C_r，
+新增本体份数界为 `U=min(Γ,Σ_role min(C_r,max(0,B_r-max(0,2R_r−F_r))))`，逐份预留
+`65536+4096(P+T)+512R+32len(scope_id)` bytes。该界覆盖两份 8192-byte 固定头、完整原始／trace
+区间、至多 `2P+4` 个物理顶点及拟合 scratch；family 来源分叉由原组预留另计，后续 coherent proof
+仍单独准入。没有 parent 或没有可能超本人额度的组时此项为零；不为未出现的分组分配虚构本体。
 完整输入、DFS、oracle、可选索引、返回组及 scratch 由原 `_identity_memory_plan` 另行预留；输入采用
 完整 native raw 数和完整本地 lattice 长度的上界，不借另一份测量。可选变量索引按真实 A 或 A−H 规划。
 第二阶段 metadata 包含每 scope 的输入／构造费用、最多五次 group/raw 并集重建、两次输出覆盖核验、
@@ -3473,8 +3480,16 @@ scope 的返回量和实际 coherent proof；原 domain proof 与原生关联结
 前缀绑定实际仍活 body；collection 的 `live_retained_byte_bound` 继续加入原 solver 返回量，不能清除
 原始失败、已执行工作或较高历史峰值。
 原始 trace 分区互不重复，全部局部 tracking 以原峰数和原 lattice 数预规划；先核验整批 runs、内存，
-再拟合与求解。每个局部 registration 沿用原 `3R` 稳健与 `2R` 物理拟合上限，不把 512 run 上限误作
-拟合次数。所有已启动失败工作保持，规划峰值与实际启动峰值分开记录；未准入阶段不冒充已发生内存。
+再拟合与求解。原 `3R` 稳健与 `2R` 物理拟合池在逐照片整批中按同角色累计，不把 512 run 上限误作
+拟合次数。`NativeMembershipFitPrefix` 只记录本 scope／ordinal 之前已完成照片的两角色 R、稳健与
+物理拟合消耗；每个前缀均要求 `fits≤3ΣR`、`constrained≤2ΣR`，且每个已登记 run 至少支付一次
+稳健拟合。本张只使用前序同角色剩余量，不借其它角色、后续照片或全图额度。全部新增不同并集先
+整批预检，每份保守同时扣除两类额度；即使实际没有执行物理 fallback，也不返还该项保守消耗。
+Receipt、两角色 budget、membership 资源准入及实际 Frame 顺序精确绑定同一前缀；不完整搜索或
+资源失败只可终止，不能给后续照片提供额度。新增固定前缀元数据由原 header 预留覆盖；回读与
+checkpoint 的额外顺序校验分别计入原完整核验工作池。全图 factory、prepared lane 与报告回读明确
+拒绝这种 native 前缀，独立全图 registration 仍执行本人原 `3R/2R`，不改变全图角色或输出权限。
+所有已启动失败工作保持，规划峰值与实际启动峰值分开记录；未准入阶段不冒充已发生内存。
 照片登记先行时，全图 receipt 的初值严格等于 `4096−照片实际 visits`，保留前缀等于实际已登记照片的
 存储上界及尚存 scope 元数据；没有早期阶段则仍从 4096／0 开始。早期预检另按原始全图 families、atoms、
 raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储，包含可选 identity index 的保守量。

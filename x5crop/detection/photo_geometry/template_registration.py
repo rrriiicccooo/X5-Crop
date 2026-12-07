@@ -32,7 +32,7 @@ from .robust_line_fit import physical_line_region
 from .physical_identity import physical_fact_id, physical_observation_id
 from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
-    MembershipReceipt, MembershipState, MembershipTransition, enumerate_membership_scope,
+    MembershipReceipt, MembershipState, MembershipTransition, NativeMembershipFitPrefix, enumerate_membership_scope,
     new_membership_groups,
     _identity_memory_plan, _cache_temporary_bytes, _ALTERNATIVE_ANCHOR_CACHE_BYTES,
 )
@@ -403,7 +403,7 @@ def validate_membership_registration(
         expected_budgets.append(MembershipFitBudget(
             role, run_counts[role], len(old),
             sum(family.refit_receipt.constrained_evaluation is not None for family in old.values()),
-            sum(union_role == role for union_role, _union in unions)))
+            sum(union_role == role for union_role, _union in unions), receipt.native_fit_prefix))
     if tuple(expected_budgets) != receipt.fit_budgets:
         raise ValueError("membership fit preflight changed original or proposed work")
     expected = groups if receipt.state == MembershipState.COMPLETE else {}
@@ -636,6 +636,8 @@ class RegisteredCrossEvidence:
             if self.registered_bottom_run_count is None
             else self.registered_bottom_run_count
         )
+        native_fit_prefix = (self.membership_receipt.native_fit_prefix
+                             if isinstance(self.membership_receipt, MembershipReceipt) else None)
         if (
             not isinstance(registered_top_run_count, int)
             or registered_top_run_count < 0
@@ -657,7 +659,8 @@ class RegisteredCrossEvidence:
             or any(
                 len(complete_family_evaluations(tuple(
                     family for family in self.family_resolutions if family.role == role
-                ))) > 2 * count
+                ))) > 2 * count + (0 if native_fit_prefix is None
+                                    else native_fit_prefix.constrained_fit_credit(role))
                 for role, count in (
                     (BoundaryRole.TOP, registered_top_run_count),
                     (BoundaryRole.BOTTOM, registered_bottom_run_count),
@@ -1420,12 +1423,33 @@ def register_cross_membership(
     maximum_runs_per_role: int = 256,
     maximum_membership_visits: int = MAXIMUM_MEMBERSHIP_VISITS,
     initial_retained_scope_prefix_bytes: int = 0,
+    photo_frame_scope: PhotoFrameMeasurementScope | None = None,
+    native_fit_prefix: NativeMembershipFitPrefix | None = None,
 ) -> RegisteredCrossEvidence:
     """Add the complete finite interpretation batch after canonical identity freezes."""
     if not isinstance(registered, RegisteredCrossEvidence):
         raise TypeError("cross membership requires canonical registered evidence")
     if registered.membership_receipt is not None:
         raise ValueError("cross membership cannot be materialized twice")
+    if native_fit_prefix is not None:
+        scope = photo_frame_scope
+        if (not isinstance(native_fit_prefix, NativeMembershipFitPrefix)
+                or not isinstance(scope, PhotoFrameMeasurementScope)
+                or not isinstance(top_measurement, PhotoFrameMeasurementView)
+                or not isinstance(bottom_measurement, PhotoFrameMeasurementView)
+                or scope.domain != top_measurement.domain or scope.domain != bottom_measurement.domain
+                or scope.original_top_query != top_measurement.parent.query
+                or scope.original_bottom_query != bottom_measurement.parent.query
+                or scope.registered_trace_coordinates_px != top_measurement.query.trace_positions_px
+                or scope.registered_trace_coordinates_px != bottom_measurement.query.trace_positions_px
+                or native_fit_prefix.scope_id != scope.scope_id
+                or native_fit_prefix.frame_ordinal != scope.domain.frame_ordinal
+                or width_axis != scope.domain.width_axis
+                or height_axis != top_measurement.query.boundary_axis
+                or lane_reference_trace_px != scope.domain.common_interior_px.center
+                or height_scale_px_per_mm != top_measurement.query.boundary_axis_scale_px_per_mm
+                or height_scale_px_per_mm != bottom_measurement.query.boundary_axis_scale_px_per_mm):
+            raise ValueError('native membership fit prefix requires its exact admitted Frame measurement scope')
     if type(maximum_runs_per_role) is not int or maximum_runs_per_role <= 0:
         raise ValueError("cross membership run bound must be positive")
     if (registered.registered_top_run_count > maximum_runs_per_role
@@ -1466,7 +1490,7 @@ def register_cross_membership(
     if any(scope.state == MembershipState.SEARCH_BOUND_EXCEEDED for scope in scopes):
         return replace(registered, membership_receipt=MembershipReceipt(
             MembershipState.SEARCH_BOUND_EXCEEDED, scope_records, (), frozen_ids,
-            maximum_membership_visits, initial_retained_scope_prefix_bytes))
+            maximum_membership_visits, initial_retained_scope_prefix_bytes, native_fit_prefix))
     existing = {(item.role, item.transition_ids) for item in registered.observations}
     existing.update((family.role, family.member_transition_ids) for family in registered.family_resolutions)
     groups = new_membership_groups(scope_records, atoms, existing)
@@ -1479,13 +1503,14 @@ def register_cross_membership(
             role, count, len(original),
             sum(family.refit_receipt.constrained_evaluation is not None for family in original.values()),
             sum(union_role == role for union_role, _union in new_unions),
+            native_fit_prefix,
         ))
     if registered.fit_attempt_count != sum(item.registered_run_count + item.original_family_fit_count for item in budgets):
         raise ValueError("membership preflight lost original fit attempts")
     admitted = all(item.admits_all for item in budgets)
     receipt = MembershipReceipt(MembershipState.COMPLETE if admitted else MembershipState.FIT_BOUND_EXCEEDED,
                                 scope_records, tuple(budgets), frozen_ids,
-                                maximum_membership_visits, initial_retained_scope_prefix_bytes)
+                                maximum_membership_visits, initial_retained_scope_prefix_bytes, native_fit_prefix)
     if not admitted:
         return replace(registered, membership_receipt=receipt)
     cache = {}

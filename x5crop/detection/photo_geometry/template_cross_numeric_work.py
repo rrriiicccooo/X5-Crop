@@ -161,13 +161,13 @@ def frame_cross_collection_work_bound(parent, work):
     # membership prefix accounting, raw disjointness, memory prefix sums;
     # tracking, both role counts and projected solver observations.
     ledger=(1+5*F+ownership+scope_equality+scopes+sum(raw)+intersections+F*(F-1)//2
-        +6*F+F*(F+1)//2+scopes+3*F+bindings)
+        +6*F+F*(F+1)//2+scopes+3*F+bindings+512*F)
     checkpoint=parent.registration_checkpoint
     if checkpoint is not None:
         ledger+=(1 if checkpoint.resolved_grid_domain_completion else ledger+F)
     # Collection repeats role/observation/membership counts, chronological
     # allowance checks and all three final complete-member traversals.
-    collection=(1+2*F+bindings+scopes+F+registration_equality+3*F
+    collection=(1+2*F+bindings+scopes+F+registration_equality+3*F+512*F
         +sum(len(item.member_fits) for item in parent.assessments))
     if checkpoint is not None:
         collection+=10+scopes+F

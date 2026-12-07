@@ -14,6 +14,7 @@ from .template_registration import (
     RegisteredCrossEvidence, register_cross_evidence, register_cross_membership, cross_registration_retained_byte_bound,
 )
 from .template_photo_frame_resources import PhotoFrameMembershipAdmission, photo_frame_membership_resource_bounds
+from .template_family_membership import NativeMembershipFitPrefix
 from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
 from .transition_tracking import track_side_transition_regions
 from .photo_frame_polarity_tracking import add_photo_frame_polarity_regions, photo_frame_tracking_work_bound
@@ -123,6 +124,9 @@ class PhotoFrameCrossRegistration:
                 raise ValueError('Frame membership admission borrowed another measurement scope')
             self.membership_admission.validate_registration(
                 self.registered,len(self.original_transition_ids),len(self.scope.registered_trace_coordinates_px))
+            prefix=self.membership_admission.native_fit_prefix
+            if prefix is not None and prefix.frame_ordinal!=self.scope.domain.frame_ordinal:
+                raise ValueError('Frame membership fit credit borrowed another photo ordinal')
         object.__setattr__(self,'_retained_size_bound',_returned_registration_retained_byte_bound(self))
 
 
@@ -184,12 +188,18 @@ def prepare_photo_frame_cross_measurements(top,bottom):
 
 def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
         maximum_membership_visits,initial_retained_scope_prefix_bytes=0,
-        maximum_membership_temporary_bytes=None,maximum_membership_metadata_visits=None):
+        maximum_membership_temporary_bytes=None,maximum_membership_metadata_visits=None,
+        native_fit_prefix=None):
     if not isinstance(prepared,PreparedPhotoFrameCrossMeasurements):
         raise TypeError('Frame Cross registration lost its admitted complete tracking plan')
     if any(not item.complete for item in prepared.peak_associations):
         raise ValueError('Frame Cross registration cannot consume incomplete native peak association')
     scope,top,bottom=prepared.scope,prepared.top,prepared.bottom
+    if native_fit_prefix is not None and (
+            not isinstance(native_fit_prefix,NativeMembershipFitPrefix)
+            or native_fit_prefix.scope_id!=scope.scope_id
+            or native_fit_prefix.frame_ordinal!=scope.domain.frame_ordinal):
+        raise ValueError('Frame membership fit credit lost its original photo scope')
     pixels=scope.domain.source_extent.width*scope.domain.source_extent.height
     if maximum_membership_temporary_bytes is None:
         maximum_membership_temporary_bytes=10*pixels+MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
@@ -206,19 +216,21 @@ def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
         admission=None
         if (registered.registered_top_run_count<=maximum_runs_per_role
                 and registered.registered_bottom_run_count<=maximum_runs_per_role):
-            scope_bytes,family_bytes,metadata=photo_frame_membership_resource_bounds(
+            scope_bytes,family_bytes,borrowed_body,metadata=photo_frame_membership_resource_bounds(
                 registered,len(top.transitions)+len(bottom.transitions),
-                len(scope.registered_trace_coordinates_px),maximum_membership_visits)
+                len(scope.registered_trace_coordinates_px),maximum_membership_visits,
+                native_fit_prefix=native_fit_prefix)
             admission=PhotoFrameMembershipAdmission(scope.scope_id,maximum_membership_visits,
-                initial_retained_scope_prefix_bytes,scope_bytes,family_bytes,metadata,
-                maximum_membership_temporary_bytes,maximum_membership_metadata_visits)
+                initial_retained_scope_prefix_bytes,scope_bytes,family_bytes,borrowed_body,metadata,
+                maximum_membership_temporary_bytes,maximum_membership_metadata_visits,native_fit_prefix)
             if admission.admitted:
                 registered=register_cross_membership(registered,top_measurement=top,bottom_measurement=bottom,
                     width_axis=scope.domain.width_axis,height_axis=top.query.boundary_axis,
                     height_scale_px_per_mm=top.query.boundary_axis_scale_px_per_mm,
                     lane_reference_trace_px=scope.domain.common_interior_px.center,
                     maximum_runs_per_role=maximum_runs_per_role,maximum_membership_visits=maximum_membership_visits,
-                    initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes)
+                    initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,
+                    photo_frame_scope=scope,native_fit_prefix=native_fit_prefix)
     raw_ids=tuple(sorted((point.transition_id for view in (top,bottom) for point in view.transitions),key=str))
     return PhotoFrameCrossRegistration(scope,namespace_frame_registration(registered,scope,raw_ids),
                                        raw_ids,prepared.tracking_work_bound,prepared.peak_associations,admission)
@@ -226,10 +238,12 @@ def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
 
 def register_photo_frame_cross(top,bottom,*,maximum_runs_per_role,
         maximum_membership_visits,initial_retained_scope_prefix_bytes=0,
-        maximum_membership_temporary_bytes=None,maximum_membership_metadata_visits=None):
+        maximum_membership_temporary_bytes=None,maximum_membership_metadata_visits=None,
+        native_fit_prefix=None):
     """Refit the complete original view; caller admits the whole collection."""
     return register_prepared_photo_frame_cross(prepare_photo_frame_cross_measurements(top,bottom),
         maximum_runs_per_role=maximum_runs_per_role,maximum_membership_visits=maximum_membership_visits,
         initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,
         maximum_membership_temporary_bytes=maximum_membership_temporary_bytes,
-        maximum_membership_metadata_visits=maximum_membership_metadata_visits)
+        maximum_membership_metadata_visits=maximum_membership_metadata_visits,
+        native_fit_prefix=native_fit_prefix)

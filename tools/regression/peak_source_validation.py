@@ -45,6 +45,9 @@ def validate_ordinary_peak_associations(record, *, read_proof, source_extent):
                 or lane['coherent_cross_role_work'] is not None) != (raw_base is not None):
             raise ValueError("native association lost its candidate-independent base registration")
         base = None if raw_base is None else read_proof(raw_base, RegisteredCrossEvidence)
+        if (base is not None and base.membership_receipt is not None
+                and base.membership_receipt.native_fit_prefix is not None):
+            raise ValueError('ordinary Cross base borrowed native Frame fit credit')
         if ((None if base is None else typed_read_model(base.coherent_role_work))
                 != lane['coherent_cross_role_work']):
             raise ValueError('ordinary Cross role work lost its complete base registration')

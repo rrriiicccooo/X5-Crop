@@ -174,6 +174,8 @@ Reports distinguish search completeness from whether the complete set meets late
 does not itself grant output eligibility.
 Per-photo checks allocate resources for the complete set of measured competitors. If a later check exceeds its limit,
 the measured boundaries and reason remain available for manual review.
+Unused fit allowance from earlier photos may support later photos in the same fit category. The whole-batch limit
+remains unchanged, and every new result must pass all safety checks.
 Conflicting combinations that assign different original peaks to the same sampling line are rejected before further
 search, leaving its limited budget for the remaining complete interpretations. Sharing the same peak remains valid.
 Every surviving interpretation still requires the full boundary, independent-evidence, and output-safety checks.

@@ -10,7 +10,10 @@ import math
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
 from .robust_line_fit import physical_line_region
-from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
+from .template_measurement_plan_model import (
+    MAX_CROSS_REGISTERED_RUNS_PER_ROLE,
+    MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES,
+)
 
 
 MAXIMUM_MEMBERSHIP_VISITS = 4096
@@ -457,20 +460,70 @@ class MembershipScope:
 
 
 @dataclass(frozen=True)
+class NativeMembershipFitPrefix:
+    """Already consumed same-role fit allowances before one native Frame.
+
+    Counts are ordered TOP, BOTTOM.  This is a mathematical prefix receipt;
+    the native collection owner binds it to the actual preceding Frames.
+    Each registered run already paid its canonical fit; constrained attempts
+    can only come from the remaining family and membership fit attempts.
+    """
+
+    scope_id: str
+    frame_ordinal: int
+    prior_registered_run_counts: tuple[int, int]
+    prior_fit_attempt_counts: tuple[int, int]
+    prior_constrained_fit_attempt_counts: tuple[int, int]
+
+    def __post_init__(self) -> None:
+        counts = (self.prior_registered_run_counts, self.prior_fit_attempt_counts,
+                  self.prior_constrained_fit_attempt_counts)
+        if (type(self.scope_id) is not str or not self.scope_id
+                or type(self.frame_ordinal) is not int or self.frame_ordinal < 1
+                or any(type(values) is not tuple or len(values) != 2
+                       or any(type(value) is not int or value < 0 for value in values)
+                       for values in counts)):
+            raise ValueError('native membership fit prefix requires typed non-negative role counts')
+        if (any(runs > MAX_CROSS_REGISTERED_RUNS_PER_ROLE
+                or not runs <= fits <= 3 * runs
+                or constrained > 2 * runs or constrained > fits - runs
+                for runs, fits, constrained in zip(*counts, strict=True))
+                or self.frame_ordinal == 1 and any(value for values in counts for value in values)):
+            raise ValueError('native membership fit prefix exceeds its original role allowances')
+
+    @staticmethod
+    def _role_index(role: BoundaryRole) -> int:
+        if not isinstance(role, BoundaryRole) or role not in (BoundaryRole.TOP, BoundaryRole.BOTTOM):
+            raise ValueError('native membership fit prefix requires a Cross role')
+        return 0 if role == BoundaryRole.TOP else 1
+
+    def fit_credit(self, role: BoundaryRole) -> int:
+        index = self._role_index(role)
+        return 3 * self.prior_registered_run_counts[index] - self.prior_fit_attempt_counts[index]
+
+    def constrained_fit_credit(self, role: BoundaryRole) -> int:
+        index = self._role_index(role)
+        return (2 * self.prior_registered_run_counts[index]
+                - self.prior_constrained_fit_attempt_counts[index])
+
+
+@dataclass(frozen=True)
 class MembershipFitBudget:
     role: BoundaryRole
     registered_run_count: int
     original_family_fit_count: int
     original_constrained_fit_count: int
     additional_union_count: int
+    native_fit_prefix: NativeMembershipFitPrefix | None = None
 
     @property
     def admits_all(self) -> bool:
+        prefix = self.native_fit_prefix
         return (
             self.registered_run_count + self.original_family_fit_count + self.additional_union_count
-            <= 3 * self.registered_run_count
+            <= 3 * self.registered_run_count + (0 if prefix is None else prefix.fit_credit(self.role))
             and self.original_constrained_fit_count + self.additional_union_count
-            <= 2 * self.registered_run_count
+            <= 2 * self.registered_run_count + (0 if prefix is None else prefix.constrained_fit_credit(self.role))
         )
 
     def __post_init__(self) -> None:
@@ -479,6 +532,13 @@ class MembershipFitBudget:
                 self.registered_run_count, self.original_family_fit_count,
                 self.original_constrained_fit_count, self.additional_union_count)):
             raise ValueError("membership fit preflight is invalid")
+        prefix = self.native_fit_prefix
+        if prefix is not None:
+            if not isinstance(prefix, NativeMembershipFitPrefix):
+                raise ValueError('membership fit preflight requires a typed native prefix')
+            index = prefix._role_index(self.role)
+            if prefix.prior_registered_run_counts[index] + self.registered_run_count > MAX_CROSS_REGISTERED_RUNS_PER_ROLE:
+                raise ValueError('native membership fit preflight exceeds the shared registered-run allowance')
 
 
 @dataclass(frozen=True)
@@ -489,12 +549,15 @@ class MembershipReceipt:
     original_observation_ids: tuple[ObservationId, ...]
     initial_visit_budget: int = MAXIMUM_MEMBERSHIP_VISITS
     initial_retained_scope_prefix_bytes: int = 0
+    native_fit_prefix: NativeMembershipFitPrefix | None = None
 
     def __post_init__(self) -> None:
         exhausted = any(scope.state == MembershipState.SEARCH_BOUND_EXCEEDED for scope in self.scopes)
         if (type(self.initial_visit_budget) is not int or not 0 <= self.initial_visit_budget <= MAXIMUM_MEMBERSHIP_VISITS
                 or type(self.initial_retained_scope_prefix_bytes) is not int
-                or self.initial_retained_scope_prefix_bytes < 0):
+                or self.initial_retained_scope_prefix_bytes < 0
+                or self.native_fit_prefix is not None
+                    and not isinstance(self.native_fit_prefix, NativeMembershipFitPrefix)):
             raise ValueError('membership receipt lost its shared initial allowance')
         retained_prefix = self.initial_retained_scope_prefix_bytes
         remaining = self.initial_visit_budget
@@ -514,6 +577,8 @@ class MembershipReceipt:
             or (exhausted and self.fit_budgets)
             or (not exhausted and tuple(item.role for item in self.fit_budgets)
                 != (BoundaryRole.TOP, BoundaryRole.BOTTOM))
+            or (not exhausted and any(item.native_fit_prefix != self.native_fit_prefix
+                                      for item in self.fit_budgets))
             or (not exhausted and (self.state == MembershipState.COMPLETE)
                 != all(item.admits_all for item in self.fit_budgets))
         ):

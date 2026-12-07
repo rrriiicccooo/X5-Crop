@@ -14,7 +14,7 @@ from .native_photo_peak_association import (
     NativePhotoPeakAssociation, validate_native_photo_peak_association,
 )
 from .template_family_membership import (
-    MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState,
+    MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState, NativeMembershipFitPrefix,
 )
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_model import SequenceBindingUse
@@ -258,15 +258,19 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     retained = (budget.initial_retained_scope_bytes + work.domain_proof_retained_byte_bound
                 + work.native_peak_association_retained_byte_bound)
     extra_memory=extra_metadata=0
+    fit_prefix_counts=((0,0),(0,0),(0,0))
     admission_peaks=[]
     for index, item in enumerate(registrations):
         receipt = item.registered.membership_receipt
         admission=admissions[index]
+        expected_fit_prefix=NativeMembershipFitPrefix(item.scope.scope_id,item.scope.domain.frame_ordinal,
+                                                      *fit_prefix_counts)
         runs=item.registered.registered_top_run_count+item.registered.registered_bottom_run_count
         base_bound=(65536+64*len(item.original_transition_ids)
                         +3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
                         +cross_anchor_competition_parent_storage_bound(runs,len(item.original_transition_ids)))
-        if (item.scope != scopes[index] or admission.initial_visit_budget!=remaining
+        if (item.scope != scopes[index] or admission.native_fit_prefix!=expected_fit_prefix
+                or admission.initial_visit_budget!=remaining
                 or admission.initial_retained_scope_prefix_bytes!=retained
                 or admission.available_temporary_bytes!=max(0,budget.maximum_temporary_bytes-persistent-extra_memory)
                 or admission.available_metadata_visits!=budget.maximum_coherent_role_value_visits-base_metadata-extra_metadata
@@ -283,6 +287,10 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
         if admission.admitted:
             extra_memory+=admission.retained_byte_bound
             extra_metadata+=admission.metadata_visit_bound
+        if receipt is not None and receipt.state==MembershipState.COMPLETE:
+            fit_prefix_counts=_advance_native_fit_prefix(expected_fit_prefix,receipt)
+        elif index+1<len(registrations):
+            raise ValueError('Frame fit credit cannot pass an incomplete membership search')
         # Coherent proofs are appended only after every original membership
         # search; they did not occupy the earlier per-Frame search prefixes.
         retained += original_bounds[index]
@@ -579,6 +587,7 @@ def _validate_following_budget(stage, budget):
 def validate_photo_frame_following_membership(stage, membership):
     """Bind the later full-query search to the actual earlier allocation."""
     if (not isinstance(stage, PhotoFrameCrossRegistrationStage) or not isinstance(membership, MembershipReceipt)
+            or membership.native_fit_prefix is not None
             or membership.initial_visit_budget != MAXIMUM_MEMBERSHIP_VISITS-stage.own_membership_visit_count
             or membership.initial_retained_scope_prefix_bytes != stage.started_retained_byte_bound):
         raise ValueError('global membership lost the preceding native registration work')
@@ -608,7 +617,30 @@ def _registration_metadata_work_bound(run_count, raw_count):
             or type(raw_count) is not int or raw_count<0):
         raise ValueError('anchor metadata requires complete original run and raw counts')
     input_sort=max(1,(run_count+raw_count+1).bit_length())
-    return 1024+128*(run_count+1)*(raw_count+run_count+1)*input_sort
+    # The additional fixed 512 visits cover construction, both role-budget
+    # comparisons and all chronological prefix checks/replays. Variable
+    # parent/group metadata remains separately admitted after fitting.
+    return 1536+128*(run_count+1)*(raw_count+run_count+1)*input_sort
+
+
+def _advance_native_fit_prefix(prefix,receipt):
+    """Charge every completed union conservatively in its original role.
+
+    New unions debit both fit categories even when no constrained fallback
+    was needed. No future Frame or another role supplies credit.
+    """
+    if receipt.state!=MembershipState.COMPLETE or receipt.native_fit_prefix!=prefix:
+        raise ValueError('native fit credit requires the exact complete earlier receipt')
+    runs=tuple(prior+budget.registered_run_count for prior,budget in zip(
+        prefix.prior_registered_run_counts,receipt.fit_budgets,strict=True))
+    fits=tuple(prior+budget.registered_run_count+budget.original_family_fit_count+budget.additional_union_count
+               for prior,budget in zip(prefix.prior_fit_attempt_counts,receipt.fit_budgets,strict=True))
+    constrained=tuple(prior+budget.original_constrained_fit_count+budget.additional_union_count
+                     for prior,budget in zip(prefix.prior_constrained_fit_attempt_counts,receipt.fit_budgets,strict=True))
+    if any(not run<=fit<=3*run or con>2*run or con>fit-run
+           for run,fit,con in zip(runs,fits,constrained,strict=True)):
+        raise ValueError('native fit prefix exceeded its original cumulative 3R/2R allowance')
+    return runs,fits,constrained
 
 
 def _coherent_role_preview_bytes(registrations):
@@ -1039,12 +1071,15 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     extra_memory=0
     remaining=MAXIMUM_MEMBERSHIP_VISITS-budget.initial_membership_visit_count
     prefix=budget.initial_retained_scope_bytes+domain_proof_bytes+peak_retained
+    fit_prefix_counts=((0,0),(0,0),(0,0))
     for index,item in enumerate(prepared):
+        fit_prefix=NativeMembershipFitPrefix(item.scope.scope_id,item.scope.domain.frame_ordinal,*fit_prefix_counts)
         registered=register_prepared_photo_frame_cross(item,
             maximum_runs_per_role=budget.maximum_registered_runs_per_role,maximum_membership_visits=remaining,
             initial_retained_scope_prefix_bytes=prefix,
             maximum_membership_temporary_bytes=max(0,maximum_temporary_bytes-membership_persistent-extra_memory),
-            maximum_membership_metadata_visits=budget.maximum_coherent_role_value_visits-anchor_metadata_visits)
+            maximum_membership_metadata_visits=budget.maximum_coherent_role_value_visits-anchor_metadata_visits,
+            native_fit_prefix=fit_prefix)
         registrations.append(registered)
         admission=registered.membership_admission
         requested_peak=(membership_persistent-budget.following_reserved_temporary_bytes
@@ -1065,6 +1100,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         prefix+=bounds[index]
         if receipt.state!=MembershipState.COMPLETE:
             return result(PhotoFrameCrossFailureKind.MEMBERSHIP_UNAVAILABLE)
+        fit_prefix_counts=_advance_native_fit_prefix(fit_prefix,receipt)
         if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
             return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     # Original tracking, fits, membership and immutable namespacing finish

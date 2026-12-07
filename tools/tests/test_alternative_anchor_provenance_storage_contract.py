@@ -261,7 +261,7 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
         pre_fit = _registration_storage_bound(PreparedPhotoFrameCrossMeasurements(
             scope,top,bottom,_profile,tracking_work_bound=0,peak_associations=()))
         registered = _register((top, bottom, scope, _profile, _top_parent, _bottom_parent))
-        membership_scope, membership_family, _metadata = photo_frame_membership_resource_bounds(
+        membership_scope, membership_family, borrowed_body, _metadata = photo_frame_membership_resource_bounds(
             registered, len(top.transitions)+len(bottom.transitions),
             len(scope.registered_trace_coordinates_px), 4096)
         before = cross_registration_retained_byte_bound(registered, before_membership=True)
@@ -269,7 +269,8 @@ class AlternativeAnchorProvenanceStorageContractTest(unittest.TestCase):
 
         self.assertGreater(actual, before)
         self.assertLessEqual(before, pre_fit)
-        self.assertLessEqual(actual, pre_fit+membership_scope+membership_family)
+        self.assertEqual(borrowed_body,0)
+        self.assertLessEqual(actual, pre_fit+membership_scope+membership_family+borrowed_body)
         # Canonical fitting has a whole-batch reservation. Membership then
         # reserves every frozen parent, not K=3 unique numerical unions;
         # the actual ledger still retains G=4 family headers.

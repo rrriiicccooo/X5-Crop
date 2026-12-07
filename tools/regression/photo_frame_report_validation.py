@@ -71,6 +71,8 @@ def read_photo_frame_registration_stage(lane, *, read_proof):
 
 def validate_photo_frame_membership_initial_state(stage, membership):
     """Bind even an empty global search to its independently proved parent."""
+    if membership is not None and membership.native_fit_prefix is not None:
+        raise ValueError('global membership borrowed native Frame fit credit')
     if stage is not None:
         validate_photo_frame_following_membership(stage, membership)
     elif membership is not None and (
