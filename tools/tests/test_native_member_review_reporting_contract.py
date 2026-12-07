@@ -79,7 +79,7 @@ def _ordinary_fixture():
         'primary_output_qualification': None, 'primary_output_qualification_work': None,
         'common_h_authority': typed_read_model(authority), 'native_member_review': typed_read_model(portfolio),
         'placement_proposal': typed_read_model(proposal), 'alternative_placement_proposals': [],
-        'independent_phase_review': None, 'source_native_size_review': None,
+        'independent_phase_review': None, 'source_native_size_review': None, 'fixed_window_center_review': None,
         'global_common_size_recovery': None, 'photo_frame_cross_attempt': None,
         'photo_frame_output_work': None, 'photo_frame_registration_stage': None,
         'selected_placement_id': None, 'peak_temporary_bytes': portfolio.peak_temporary_bytes}
@@ -138,7 +138,7 @@ def _development_fixture():
         'placement_proposal': {'placement_id': original.placement_proposal.placement_id},
         'placement_competition': {'placements': typed_read_model((parent,))},
         'alternative_placement_proposals': [], 'independent_phase_review': None,
-        'source_native_size_review': None, 'global_common_size_recovery': None,
+        'source_native_size_review': None, 'global_common_size_recovery': None, 'fixed_window_center_review': None,
         'photo_frame_cross_attempt': None, 'photo_frame_output_work': None,
         'photo_frame_registration_stage': None, 'selected_placement_id': None,
         'peak_temporary_bytes': portfolio.peak_temporary_bytes}

@@ -27,7 +27,7 @@ def _fixture(delta=5):
     lane = {"placement_proposal": typed_read_model(retained_proposal_fixture("native", generated=False)),
             "alternative_placement_proposals": [], "conditional_proposal_placement_id": None,
             "independent_phase_review": None, "common_h_output": common_record,
-            "source_native_size_review": None}
+            "source_native_size_review": None, "fixed_window_center_review": None}
     return gold, lane
 
 

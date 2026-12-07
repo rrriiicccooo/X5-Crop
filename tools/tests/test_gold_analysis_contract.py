@@ -780,6 +780,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
             "independent_phase_review": None,
             "common_h_output": None,
             "source_native_size_review": None,
+            "fixed_window_center_review": None,
         }
 
         def diagnostic(_record, proposal):

@@ -4,7 +4,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-from x5crop.domain import Box, EvidenceState
+from x5crop.domain import Box, EvidenceState, FiniteInterval
 from x5crop.detection.gate_checks import GateGap
 from x5crop.detection.photo_geometry.fixed_window_center_review import (
     FixedWindowCenterFailure,
@@ -227,7 +227,18 @@ class FixedWindowCenterReviewContractTest(unittest.TestCase):
         )
 
     def test_budget_failures_are_retained_for_outer_annotation(self):
-        parent = _contact_placement(shared_uncertainty_px=60.0)
+        parent = _contact_placement()
+        top, bottom = parent.cross_fit.direct_bindings
+        top_interval, bottom_interval = FiniteInterval.exact(-20.), FiniteInterval.exact(450.)
+        top = replace(top, coordinate_interval_px=top_interval, fit_interval_px=top_interval,
+            full_interval_px=top_interval)
+        bottom = replace(bottom, coordinate_interval_px=bottom_interval, fit_interval_px=bottom_interval,
+            full_interval_px=bottom_interval)
+        parent = replace(parent, cross_fit=replace(parent.cross_fit,
+            fixed_height_px=FiniteInterval.exact(470.), top_canonical_px=-20., bottom_canonical_px=450.,
+            top_fit_interval_px=top_interval, bottom_fit_interval_px=bottom_interval,
+            top_full_interval_px=top_interval, bottom_full_interval_px=bottom_interval,
+            direct_bindings=(top, bottom)))
         original = _outputs(parent)
         plan = _plan(parent, original)
         review = evaluate_fixed_window_center_review(parent, original, plan)
