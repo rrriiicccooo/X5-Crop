@@ -16,7 +16,7 @@ from .photo_frame_report_validation import (
     photo_frame_output_source, read_photo_frame_output_records, read_photo_frame_registration_stage,
     validate_photo_frame_membership_initial_state, validate_photo_frame_report,
 )
-from x5crop.detection.gate_checks import DetectionFailureFact
+from x5crop.detection.gate_checks import DetectionFailureFact, GateGap
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
 )
@@ -2526,6 +2526,23 @@ def _read_aggregate_edge_work(value: Any) -> tuple[AggregateEdgeWork, ...]:
     if typed_read_model(works) != value:
         raise ValueError("aggregate edge work stages changed their typed budget records")
     return works
+
+
+def _validate_aggregate_gate_binding(record: dict[str, Any]) -> None:
+    works = tuple(work for lane in record["photo_geometry"]["lanes"]
+                  for work in _read_aggregate_edge_work(lane["aggregate_edge_work"]))
+    if not any(work.bound_exceeded for work in works):
+        return
+    if (record["candidate_gate"]["passed"] or record["decision"]["gate"]["passed"]
+            or record["decision"]["status"] == "approved_auto"
+            or any(lane["selected_placement_id"] is not None for lane in record["photo_geometry"]["lanes"])):
+        raise ValueError("unfinished aggregate resolution cannot approve or select output")
+    for gate in (record["candidate_gate"], record["decision"]["gate"]):
+        for check in gate["checks"]:
+            if (check["evaluated"] and check["code"] in {"observation_completeness", "producer_coverage"}
+                    and (check["state"] != EvidenceState.CONTRADICTED.value
+                         or check["gap"] != GateGap.PRODUCER_BOUND_EXCEEDED.value)):
+                raise ValueError("Gate lost the unfinished aggregate producer bound")
 
 
 def _common_authority_record(lane: dict[str, Any]) -> CommonHOutputAuthority | None:
@@ -5348,6 +5365,7 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     _validate_geometry(record, source_extent)
     _validate_gate(record["candidate_gate"], "candidate")
     _validate_gate(record["decision"]["gate"], "decision")
+    _validate_aggregate_gate_binding(record)
     status = record["decision"].get("status")
     reasons = tuple(record["decision"].get("final_review_reasons", ()))
     if (

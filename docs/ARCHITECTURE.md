@@ -702,6 +702,12 @@ Mask 使用正数包含／排除运算，初始移位计入进位 limb；补集 
 两类测量都不知道 role、ordinal 或 placement。`aggregate_edge_support.py` 是 edge resolution 与
 separator pair 投影的唯一 owner：
 
+匹配先沿用原 query、polarity、角色和完整位置／方向范围检查；两边均有 `PhysicalLineRegion` 时，
+还必须在同一 reference 下存在共同的位置／斜率物理域。保护余量的独立投影重叠不能代替该联合条件。
+交集由 `robust_line_fit.intersect_physical_line_regions` 以原闭集裁剪和 `1e-9` 容差计算；
+点、线段和相切仍保留。缺少任一物理域属于未知，保持原条件匹配，不冒充已证实的不相容。
+每份原始 edge 的 query 集、角色集与空间区域数只编译一次，跨候选比较复用同一份原事实。
+
 | aggregate 与既有 edge/material 的关系 | typed resolution | 权限 |
 |---|---|---|
 | cross-height 唯一匹配一条空间支持不足的 direct edge | `bound_direct_edge` | 保留 direct native coordinate，以 `aggregate_union` 补足三区域支持，只计一份相关证据 |
@@ -3319,7 +3325,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 191。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 192。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3424,7 +3430,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 191，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 192，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3441,6 +3447,19 @@ state、interval、成员和引用关系必须一致。编号预留只防止碰�
 
 ## 12. 工作量、性能与 TIFF
 
+两次 aggregate edge 解析按 cross-height、broad 的原顺序各保存一份 `AggregateEdgeWork`。
+原生 polarity 完成后的实际 source 余额和仍活输入构成首阶段上限；下一阶段扣除已执行费用、加上
+前阶段保留量。规划、来源元数据、完整物理域检查及结果物化均先预检，计入原 value／临时存储池。
+右域 V 个顶点产生至多 `H=2V+4` 个半平面；左域 U 个顶点的裁剪顶点访问上界为
+`H(U+1)+H(H-1)/2`，支撑投影为 `2V+V²`，reference 变换为 V 次。
+裁剪中原 tuple、输出 list、返回 tuple 与右域支撑数组的共存数值槽上界为
+`3(U+H)+3V+8`；同次所有候选检查先按完整输入求上界，不逐个争抢余额或保留成功前缀。
+空 aggregate 阶段显式记录完成及零费用。资源失败保留原始边、已付费用和较高峰值，整阶段不发布
+resolution；不能选择正式输出，`observation_completeness` 与 `producer_coverage` 明确阻断。
+普通报告保存两阶段状态，开发报告从原 polarity 观察、全部 query／raw edge 与实际 source 余额重放
+全部匹配、失败和费用，再重建 material／placement。后续连接、精测及输出统一扣除实际已付费用，
+存活量按同一 source 前缀取峰，避免重复叠加。当前报告 schema 为 192。
+
 短轴邻域连接的规划、原峰核对、整批密集测量、候选清单、物理传播、最终 polygon／精确 raw 凸包与
 所有共享成员的后续消费容量均进入原 source pixel／value 和临时存储池。先保留既有 output-size／
 partial-role 工作容量，不重写已经付费的 early Frame receipt。唯一行只裁剪一次；每次竞争传播都核验
@@ -3448,7 +3467,7 @@ partial-role 工作容量，不重写已经付费的 early Frame receipt。唯�
 资源失败不交出成功证明前缀；已有测量、失败费用、较高历史峰及真实仍活 body 继续记账。
 Bridge 的 streaming scratch 释放后不再与输出 scratch 叠加；源证明和完整峰 payload 仍在晚期阶段存活。
 输出 attempt 是该证明的唯一报告 owner，后续独立 Review 消费已执行工作、预留容量与像素费用，
-报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 191。
+报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 192。
 
 Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟合、LP 或缓存。右域有 V 个顶点时，
 两轴投影和边法向支撑区间至多产生 `2V+4` 个半平面；与 U 顶点左域相交的工作为 `O(V(U+V))`，
@@ -4226,7 +4245,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |
 | `photo_geometry/registered_*.py`、`observations.py`、`separator_*.py` | 一次性 measurement、role-free edge 与 material band |
 | `photo_geometry/cross_height_transition_measurement.py`、`broad_material_transition_measurement.py`、`broad_material_association.py` | 同一 registered baseline 上的三区域局部弱信号、逐线双尺度宽缓 material 测量及有界完整关联 |
-| `photo_geometry/aggregate_edge_support.py`、`outer_material.py` | aggregate edge 的唯一解析、相关证据去重、完整三区域 separator pair 投影，以及最外侧窄材料带对首张 START / 末张 END 的内侧边界假设；窄带不否定外侧 edge 的独立权限 |
+| `photo_geometry/aggregate_edge_support.py`、`aggregate_edge_work.py`、`outer_material.py` | aggregate edge 的完整联合域解析与分阶段工作、相关证据去重、完整三区域 separator pair 投影，以及最外侧窄材料带对首张 START / 末张 END 的内侧边界假设；窄带不否定外侧 edge 的独立权限 |
 | `photo_geometry/template_separator_support.py` | 共享 physical edge 的 separator band connected component、唯一相关 evidence group、source-wide pair 原子角色权限与 typed component failure；不读取像素或选择 placement |
 | `photo_geometry/template_contact.py` | candidate-independent `ContactEdgeObservation`：从既有 authoritative edge ledger 证明唯一共享 physical edge，不读取像素或选择 ordinal |
 | `photo_geometry/template_overlap.py` | candidate-independent `OverlapEdgePairObservation`：从既有 authoritative edge ledger 登记唯一反序 END/START pair，不读取像素或选择 ordinal |

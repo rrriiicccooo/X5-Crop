@@ -6,10 +6,18 @@ import json
 import re
 
 from x5crop.detection.photo_geometry.aggregate_edge_support import (
-    placement_sequence_edges_with_material_support, resolve_aggregate_separator_support,
+    placement_sequence_edges_with_material_support, resolve_aggregate_edge_support,
+    resolve_aggregate_separator_support,
+)
+from x5crop.detection.photo_geometry.aggregate_edge_work import (
+    AggregateEdgeWork, validate_aggregate_edge_work_stages,
+)
+from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
+from x5crop.detection.photo_geometry.sequence_connections import (
+    SequenceConnectionEvidence, apply_sequence_connections,
 )
 from x5crop.detection.photo_geometry.observation_types import (
-    AggregateEdgeResolution, AggregateEdgeResolutionKind, BoundaryEdgeMeasurementBasis,
+    AggregateEdgeResolution, BoundaryEdgeMeasurementBasis,
     BasicAxisProfile, BoundaryEdgeObservation, OuterMaterialBoundaryObservation,
     SeparatorBandMeasurementBasis, SeparatorBandObservation,
 )
@@ -47,6 +55,51 @@ def _derived_physical_records(values, *, outer=False):
     return Counter(records)
 
 
+def replay_registered_aggregate_edges(lane, *, read_proof):
+    """Rebuild both complete stages from the pre-connection source ledger."""
+    proof = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
+    source = proof.source
+    if source is None or not source.measurements:
+        raise ValueError("aggregate resolution lost its original registered source")
+    baseline = source.normalization_baseline or source.measurements[0]
+    lattice = baseline.query.trace_positions_px
+    original = (proof.baseline_observations if proof.coherent_role_projection is None
+                else proof.coherent_role_projection)
+    phase_input = read_proof(lane["phase_input"], TemplatePhaseInput)
+    if phase_input.sequence_measurement_sets != source.measurements:
+        raise ValueError("aggregate resolution changed its original query inventory")
+    transitions = {str(point.transition_id): point
+                   for measurement in source.measurements
+                   for point in (*measurement.transitions, *measurement.cross_height_transitions,
+                                 *measurement.broad_material_transitions)}
+    works = tuple(read_proof(item, AggregateEdgeWork)
+                  for item in lane["measurement_work"]["aggregate_edge_work"])
+    validate_aggregate_edge_work_stages(works)
+    remaining = max(0, source.maximum_value_visits - proof.work.value_visit_bound)
+    persistent = proof.work.persistent_input_bytes + proof.work.retained_bytes
+    resolved = original
+    for basis, key, result_key, recorded_work in zip(
+            (BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+             BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE),
+            ("cross_height_edges", "broad_material_edges"),
+            ("cross_height_edge_resolutions", "broad_material_edge_resolutions"), works, strict=True):
+        aggregates = tuple(read_proof(item, BoundaryEdgeObservation)
+                           for item in lane["observations"][key])
+        result = resolve_aggregate_edge_support(resolved, aggregates, transitions,
+            registered_trace_lattice=lattice, aggregate_basis=basis,
+            bind_direct_edge=basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+            maximum_value_visits=remaining, maximum_temporary_bytes=source.maximum_temporary_bytes,
+            persistent_input_bytes=persistent)
+        recorded = tuple(read_proof(item, AggregateEdgeResolution)
+                         for item in lane["observations"][result_key])
+        if result.work != recorded_work or result.resolutions != recorded:
+            raise ValueError("aggregate resolution changed its complete physical matches or original work")
+        resolved = result.edges
+        remaining = max(0, remaining - result.work.value_visit_bound)
+        persistent += result.work.retained_byte_bound
+    return resolved
+
+
 def validate_registered_material_evidence(lane):
     # Decode through the same strict typed owner used by the other report
     # replays; importing locally avoids a validator module cycle.
@@ -66,6 +119,7 @@ def validate_registered_material_evidence(lane):
     resolutions = (*cross_resolutions, *broad_resolutions)
     outer = read("outer_material_boundaries", OuterMaterialBoundaryObservation)
     phase_input = _read_common_proof(lane["phase_input"], TemplatePhaseInput)
+    resolved = replay_registered_aggregate_edges(lane, read_proof=_read_common_proof)
     transitions = {str(point.transition_id): point
                    for measurement in phase_input.sequence_measurement_sets
                    for point in (*measurement.transitions, *measurement.cross_height_transitions,
@@ -84,16 +138,9 @@ def validate_registered_material_evidence(lane):
                 (SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE, "cross_height_transition_regions"),
                 (SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE, "broad_material_transition_regions"))})
 
-    # Before placement filtering, every supported standalone aggregate was
-    # still present. Rebuild that original input rather than using a fit or
-    # the already filtered placement pool to manufacture an outermost pair.
-    standalone = {item.support_observation_id for item in resolutions
-                  if item.kind == AggregateEdgeResolutionKind.STANDALONE_EDGE}
-    resolved = tuple(sorted((
-        *(edge for edge in edges if edge.measurement_basis in (
-            BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)),
-        *(edge for edge in (*cross, *broad) if edge.observation_id in standalone),
-    ), key=lambda edge: (edge.fit_position_interval_px.center, str(edge.observation_id))))
+    # Replay retains the entire pre-filter pool, including standalone facts
+    # that do not yet have material/phase permission. A failed stage supplies
+    # only its unchanged original input, never a successful resolution prefix.
     direct = tuple(b for b in bands if b.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE)
     projected_cross = resolve_aggregate_separator_support(
         tuple(b for b in bands if b.measurement_basis == SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE),
@@ -123,6 +170,9 @@ def validate_registered_material_evidence(lane):
     expected_ids = {edge.observation_id for edge in expected_edges}
     expected_outer = tuple(item for item in observed if {
         item.boundary_edge_observation_id, item.exterior_edge_observation_id}.issubset(expected_ids))
+    connection = (None if lane["sequence_connections"] is None else
+                  _read_common_proof(lane["sequence_connections"], SequenceConnectionEvidence))
+    expected_edges = apply_sequence_connections(expected_edges, connection)
     if (_derived_physical_records(expected_outer, outer=True) != _derived_physical_records(outer, outer=True)
             or expected_edges != edges):
         raise ValueError("outer material or placement edges changed their original registered evidence")

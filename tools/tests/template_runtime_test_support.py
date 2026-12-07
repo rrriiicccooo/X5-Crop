@@ -29,6 +29,8 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, QueryPurpose
 from x5crop.detection.photo_geometry.registered_measurement import measure_registered_queries
 from x5crop.detection.photo_geometry.exterior_region_measurement import measure_exterior_region
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
+from x5crop.detection.photo_geometry.aggregate_edge_support import resolve_aggregate_edge_support
 from x5crop.detection.photo_geometry.search_model import (
     SequenceAnchorDiscoveryDomain,
     SequenceAnchorWindow,
@@ -206,6 +208,16 @@ def prepared_template_lane() -> PreparedTemplateLane:
         make_native_test_field(np.zeros((322, 2320), dtype=np.uint8), "horizontal"),
         plan.exterior_region_query,
     )
+    aggregate_work = tuple(resolve_aggregate_edge_support((), (), {},
+        registered_trace_lattice=next(item.query.trace_positions_px for item in measurement_sets
+            if item.query.purpose == QueryPurpose.SEQUENCE_BASELINE),
+        aggregate_basis=basis,
+        bind_direct_edge=basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+        maximum_value_visits=plan.pixel_bounds.max_pixel_queries,
+        maximum_temporary_bytes=plan.pixel_bounds.max_peak_temporary_bytes,
+        persistent_input_bytes=0).work for basis in (
+            BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+            BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE))
     registered = RegisteredTemplateLane(
         exterior_region_measurement=exterior,
         lane=lane,
@@ -287,6 +299,7 @@ def prepared_template_lane() -> PreparedTemplateLane:
             max(exterior.work.peak_temporary_bytes, *(item.peak_temporary_bytes for item in coverage)),
             coverage,
             exterior_work=exterior.work,
+            aggregate_edge_work=aggregate_work,
         ),
         measurement_plan=plan,
     )

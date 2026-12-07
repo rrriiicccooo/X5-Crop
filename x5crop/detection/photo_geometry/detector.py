@@ -549,7 +549,7 @@ def reconstruct_photo_geometry(
             common_h_authority=common_h_authority,
             primary_output_qualification=primary_qualification,
         )
-        if any(
+        if any(not work.qualification_complete for work in lane.measurement_work.aggregate_edge_work) or any(
             item.broad_material_association is not None
             and item.broad_material_association.state == BroadAssociationState.BOUND_EXCEEDED
             for item in lane.measurement_sets
@@ -698,6 +698,7 @@ def reconstruct_photo_geometry(
         bound_exceeded = (
             lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED
             or lane.cross_competition.status == CrossFitStatus.BOUND_EXCEEDED
+            or any(work.bound_exceeded for work in lane.measurement_work.aggregate_edge_work)
         )
         content_assessment = values.content_assessment
         reconstructions.append(

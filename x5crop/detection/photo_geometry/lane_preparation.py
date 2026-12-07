@@ -74,6 +74,7 @@ from .template_current_output import capture_initial_cross_source
 from .sequence_connections import (prepare_sequence_connections, apply_sequence_connections,
                                    sequence_connection_persistent_input_bound)
 from .sequence_polarity_views import prepare_sequence_polarity_views
+from .aggregate_edge_work import aggregate_edge_retained_byte_bound, aggregate_edge_value_visit_bound
 from .template_measurement_plan import compile_template_measurement_plan
 from .template_registration import (
     RegisteredCrossEvidence,
@@ -865,10 +866,10 @@ def prepare_template_lane(
             SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE
         ),
     )
-    (
-        resolved_sequence_edges,
-        cross_height_edge_resolutions,
-    ) = resolve_aggregate_edge_support(
+    aggregate_source_values = max(0, measurement_plan.pixel_bounds.max_pixel_queries
+        - original_pixels - sum(item.value_visit_bound for item in coverage) - polarity_work.value_visit_bound)
+    aggregate_source_memory = polarity_work.persistent_input_bytes + polarity_work.retained_bytes
+    cross_resolution = resolve_aggregate_edge_support(
         direct_sequence_edges,
         cross_height_edges,
         transition_by_id,
@@ -879,12 +880,12 @@ def prepare_template_lane(
             BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
         ),
         bind_direct_edge=True,
+        maximum_value_visits=aggregate_source_values,
+        maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        persistent_input_bytes=aggregate_source_memory,
     )
-    (
-        resolved_sequence_edges,
-        broad_material_edge_resolutions,
-    ) = resolve_aggregate_edge_support(
-        resolved_sequence_edges,
+    broad_resolution = resolve_aggregate_edge_support(
+        cross_resolution.edges,
         broad_material_edges,
         transition_by_id,
         registered_trace_lattice=(
@@ -894,7 +895,14 @@ def prepare_template_lane(
             BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
         ),
         bind_direct_edge=False,
+        maximum_value_visits=max(0, aggregate_source_values - cross_resolution.work.value_visit_bound),
+        maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        persistent_input_bytes=aggregate_source_memory + cross_resolution.work.retained_byte_bound,
     )
+    aggregate_work = (cross_resolution.work, broad_resolution.work)
+    resolved_sequence_edges = broad_resolution.edges
+    cross_height_edge_resolutions = cross_resolution.resolutions
+    broad_material_edge_resolutions = broad_resolution.resolutions
     sequence_profile = direct_sequence_profile
     projected_cross_height_separator_bands = (
         resolve_aggregate_separator_support(
@@ -988,11 +996,13 @@ def prepare_template_lane(
     sequence_connections = prepare_sequence_connections(field,placement_sequence_edges,measurement_sets,
         maximum_value_visits=max(0,measurement_plan.pixel_bounds.max_pixel_queries-original_pixels
                                  -sum(c.value_visit_bound for c in coverage)
-                                 -polarity_work.value_visit_bound),
+                                 -polarity_work.value_visit_bound
+                                 -aggregate_edge_value_visit_bound(aggregate_work)),
         maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
-        persistent_input_bytes=sequence_connection_persistent_input_bound(measurement_sets,
+        persistent_input_bytes=max(sequence_connection_persistent_input_bound(measurement_sets,
             len(placement_sequence_edges),measurement_plan.exterior_region_query.work_box.height)
-            +polarity_work.retained_bytes)
+            +polarity_work.retained_bytes, aggregate_source_memory)
+            +aggregate_edge_retained_byte_bound(aggregate_work))
     sequence_work = None if sequence_connections is None else sequence_connections.work
     placement_sequence_edges = apply_sequence_connections(placement_sequence_edges,sequence_connections)
     topology_sequence_edges = apply_sequence_connections(topology_sequence_edges,sequence_connections)
@@ -1001,11 +1011,12 @@ def prepare_template_lane(
         pixel_query_count=original_pixels+(0 if sequence_work is None else sequence_work.pixel_query_count),
         completed_query_count=sum(item.complete for item in coverage) + 1,
         peak_temporary_bytes=combined_measurement_peak(coverage,exterior_region_measurement.work,sequence_work,
-                                                      sequence_polarity=polarity_work),
+            sequence_polarity=polarity_work,aggregate_edge_work=aggregate_work),
         coverage_receipts=coverage,
         exterior_work=exterior_region_measurement.work,
         sequence_connection_work=sequence_work,
         sequence_polarity_work=polarity_work,
+        aggregate_edge_work=aggregate_work,
     )
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
@@ -1221,7 +1232,7 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, work.coherent_cross_role_work,
-            snapshot_work))
+            snapshot_work,work.aggregate_edge_work))
     if pitch_lattice_bound_exceeded:
         phase_candidate = replace(
             phase_candidate,
@@ -1280,7 +1291,8 @@ def prepare_template_lane(
         source_width_chain_value_visit_bound=width_chain_visits,
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
-            width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,work.projection_snapshot_work))
+            width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,work.projection_snapshot_work,
+            work.aggregate_edge_work))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1364,7 +1376,7 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work,
-            work.projection_snapshot_work))
+            work.projection_snapshot_work,work.aggregate_edge_work))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1415,7 +1427,7 @@ def prepare_template_lane(
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                        work.sequence_connection_work,association_work,work.native_continuity_work,
                        width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
-                       work.projection_snapshot_work))
+                       work.projection_snapshot_work,work.aggregate_edge_work))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1428,7 +1440,7 @@ def prepare_template_lane(
             peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
                 width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
-                work.projection_snapshot_work))
+                work.projection_snapshot_work,work.aggregate_edge_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)

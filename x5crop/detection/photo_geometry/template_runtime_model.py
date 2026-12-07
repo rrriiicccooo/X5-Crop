@@ -116,16 +116,24 @@ from .sequence_connections import SequenceConnectionEvidence
 from .sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
 from .coherent_cross_roles import CoherentCrossRoleWork
 from .template_projection_snapshots import PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork
+from .aggregate_edge_work import (
+    AggregateEdgeWork, aggregate_edge_retained_byte_bound, aggregate_edge_value_visit_bound,
+    validate_aggregate_edge_work_stages,
+)
 
 
 def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                           source_width_chain_retained_bytes=0, sequence_polarity=None,
-                          coherent_cross_role=None, projection_snapshot_work=None):
+                          coherent_cross_role=None, projection_snapshot_work=None,
+                          aggregate_edge_work=()):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
     polarity_persistent = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes
                           else sequence_polarity.persistent_input_bytes + sequence_polarity.retained_bytes)
-    return (max(original,0 if sequence is None else sequence.persistent_input_bytes,polarity_persistent)
+    aggregate_persistent = max((work.persistent_input_bytes + work.retained_byte_bound
+                               for work in aggregate_edge_work if work.peak_temporary_bytes), default=0)
+    return (max(original,0 if sequence is None else sequence.persistent_input_bytes,
+                polarity_persistent,aggregate_persistent)
             +(0 if sequence is None else sequence.retained_bytes)
             +(0 if association is None else association.peak_temporary_bytes)
             +(0 if continuity is None else continuity.peak_temporary_bytes)
@@ -136,10 +144,11 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
 
 def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                               source_width_chain_retained_bytes=0, sequence_polarity=None,
-                              coherent_cross_role=None, projection_snapshot_work=None):
+                              coherent_cross_role=None, projection_snapshot_work=None,
+                              aggregate_edge_work=()):
     late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
                                source_width_chain_retained_bytes,sequence_polarity,coherent_cross_role,
-                               projection_snapshot_work)
+                               projection_snapshot_work,aggregate_edge_work)
     polarity_peak = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes else
                      sequence_polarity.persistent_input_bytes + sequence_polarity.peak_temporary_bytes)
     coherent_peak = (0 if coherent_cross_role is None or not coherent_cross_role.peak_temporary_byte_bound
@@ -150,8 +159,9 @@ def combined_measurement_peak(coverage, exterior, sequence=None, association=Non
                      + (0 if not projection_snapshot_work.peak_retained_byte_bound else
                         projection_snapshot_work.plan.original_phase_memory_bound)
                      + projection_snapshot_work.peak_retained_byte_bound)
+    aggregate_peak = max((work.source_peak_temporary_bytes for work in aggregate_edge_work), default=0)
     return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes,
-               polarity_peak,coherent_peak,snapshot_peak)
+               polarity_peak,coherent_peak,snapshot_peak,aggregate_peak)
 
 
 @dataclass(frozen=True)
@@ -173,16 +183,19 @@ class TemplateMeasurementWorkReceipt:
     coherent_cross_role_work: CoherentCrossRoleWork | None = None
     photo_frame_cross_role_value_visit_bound: int = 0
     projection_snapshot_work: ProjectionSnapshotWork | None = None
+    aggregate_edge_work: tuple[AggregateEdgeWork, ...] = ()
 
     @property
     def late_stage_peak_temporary_bytes(self):
         return late_measurement_peak(self.coverage_receipts,self.exterior_work,self.sequence_connection_work,
             self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes,
-            self.sequence_polarity_work,self.coherent_cross_role_work,self.projection_snapshot_work)
+            self.sequence_polarity_work,self.coherent_cross_role_work,self.projection_snapshot_work,
+            self.aggregate_edge_work)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
-        return (sum(item.peak_source_value_visit_bound + item.native_texture_value_visit_bound
+        return (aggregate_edge_value_visit_bound(self.aggregate_edge_work)
+                + sum(item.peak_source_value_visit_bound + item.native_texture_value_visit_bound
                     for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
                    self.coarse_native_association_work.value_visit_bound)
@@ -197,7 +210,8 @@ class TemplateMeasurementWorkReceipt:
 
     @property
     def peak_source_retained_bytes(self) -> int:
-        return (sum(item.retained_bytes for item in self.coverage_receipts)
+        return (aggregate_edge_retained_byte_bound(self.aggregate_edge_work)
+                + sum(item.retained_bytes for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
                    self.coarse_native_association_work.retained_bytes)
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.retained_bytes)
@@ -207,6 +221,10 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.projection_snapshot_work is None else self.projection_snapshot_work.retained_byte_bound))
 
     def __post_init__(self) -> None:
+        if type(self.aggregate_edge_work) is not tuple:
+            raise TypeError('aggregate work requires its original ordered source tuple')
+        if self.aggregate_edge_work:
+            validate_aggregate_edge_work_stages(self.aggregate_edge_work)
         if self.projection_snapshot_work is not None and not isinstance(self.projection_snapshot_work, ProjectionSnapshotWork):
             raise TypeError('projection snapshots require their original source work receipt')
         if self.coherent_cross_role_work is not None and not isinstance(self.coherent_cross_role_work,CoherentCrossRoleWork):
@@ -255,7 +273,7 @@ class TemplateMeasurementWorkReceipt:
         if self.peak_temporary_bytes != combined_measurement_peak(self.coverage_receipts,self.exterior_work,
                 self.sequence_connection_work,association,self.native_continuity_work,
                 self.source_width_chain_retained_bytes,self.sequence_polarity_work,self.coherent_cross_role_work,
-                self.projection_snapshot_work):
+                self.projection_snapshot_work,self.aggregate_edge_work):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -317,6 +335,16 @@ class RegisteredTemplateLane:
     sequence_polarity_views: SequencePolarityProof | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.measurement_plan, TemplateMeasurementPlan):
+            raise TypeError("registered template lane requires a compiled plan")
+        validate_aggregate_edge_work_stages(self.measurement_work.aggregate_edge_work)
+        aggregate_work = self.measurement_work.aggregate_edge_work
+        if (aggregate_work[0].aggregate_edge_count != len(self.cross_height_edges)
+                or aggregate_work[1].aggregate_edge_count != len(self.broad_material_edges)
+                or aggregate_work[1].existing_edge_count != aggregate_work[0].existing_edge_count
+                    + sum(r.kind == AggregateEdgeResolutionKind.STANDALONE_EDGE
+                          for r in self.cross_height_edge_resolutions)):
+            raise ValueError('registered aggregate work changed its complete original source counts')
         if ((self.sequence_polarity_views is None) != (self.measurement_work.sequence_polarity_work is None)
                 or self.sequence_polarity_views is not None and (
                     not isinstance(self.sequence_polarity_views,SequencePolarityProof)
@@ -326,6 +354,32 @@ class RegisteredTemplateLane:
             raise ValueError("native raw correlation cannot outlive its registered source proof")
         if self.sequence_polarity_views is not None:
             self.sequence_polarity_views.validate_native_observations(self.sequence_edges)
+            native = (self.sequence_polarity_views.coherent_role_projection
+                if self.sequence_polarity_views.coherent_role_projection is not None
+                else self.sequence_polarity_views.baseline_observations)
+            if aggregate_work[0].existing_edge_count != len(native):
+                raise ValueError('aggregate resolution borrowed another original native edge ledger')
+            source = self.sequence_polarity_views.source
+            baseline = None if source is None else source.normalization_baseline
+            if baseline is not None and any(work.registered_trace_count != len(baseline.query.trace_positions_px)
+                                            for work in aggregate_work):
+                raise ValueError('aggregate work changed its complete original registered lattice')
+            polarity = self.measurement_work.sequence_polarity_work
+            original_pixels = (sum(c.pixel_query_count for c in self.measurement_work.coverage_receipts)
+                + (0 if self.measurement_work.exterior_work is None
+                   else self.measurement_work.exterior_work.pixel_query_count))
+            remaining = max(0, self.measurement_plan.pixel_bounds.max_pixel_queries - original_pixels
+                - sum(c.value_visit_bound for c in self.measurement_work.coverage_receipts)
+                - polarity.value_visit_bound)
+            persistent = polarity.persistent_input_bytes + polarity.retained_bytes
+            for stage_work in aggregate_work:
+                if stage_work.aggregate_edge_count and (
+                        stage_work.maximum_value_visits != remaining
+                        or stage_work.maximum_temporary_bytes != self.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                        or stage_work.persistent_input_bytes != persistent):
+                    raise ValueError('aggregate work borrowed another source prefix or resource allowance')
+                remaining = max(0, remaining - stage_work.value_visit_bound)
+                persistent += stage_work.retained_byte_bound
         if ((self.sequence_connections is None) != (self.measurement_work.sequence_connection_work is None)
                 or self.sequence_connections is not None and self.sequence_connections.work != self.measurement_work.sequence_connection_work):
             raise ValueError("registered Sequence connection lost its complete work")
@@ -340,8 +394,6 @@ class RegisteredTemplateLane:
             raise ValueError("registered lane lost its independent continuity work")
         if not isinstance(self.lane, SourceLaneEvidence):
             raise TypeError("registered template lane requires source authority")
-        if not isinstance(self.measurement_plan, TemplateMeasurementPlan):
-            raise TypeError("registered template lane requires a compiled plan")
         if (
             not isinstance(self.coarse_support, CoarseStripSupport)
             or self.coarse_support.lane_id != self.lane.domain.lane_id
@@ -517,12 +569,13 @@ class RegisteredTemplateLane:
         }
         if len(resolution_by_id) != len(all_resolutions):
             raise ValueError("aggregate supports must be resolved once")
-        for edge_basis, _band_basis, raw_edges, resolutions in aggregate_families:
+        for stage, (edge_basis, _band_basis, raw_edges, resolutions) in enumerate(aggregate_families):
             resolution_ids = {
                 item.support_observation_id for item in resolutions
             }
             raw_ids = {item.observation_id for item in raw_edges}
-            if resolution_ids != raw_ids:
+            if (aggregate_work[stage].qualification_complete and resolution_ids != raw_ids
+                    or not aggregate_work[stage].qualification_complete and resolutions):
                 raise ValueError(
                     "aggregate edges and resolutions must share identity"
                 )
@@ -1675,6 +1728,10 @@ class TemplateLaneReconstruction:
                 )
                 if self.placement_competition.common_h_authority.membership_coverage != coverage:
                     raise ValueError("common H authority changed the registered interpretation coverage")
+        if self.selected_placement is not None and any(
+            not work.qualification_complete for work in self.prepared.measurement_work.aggregate_edge_work
+        ):
+            raise ValueError("incomplete aggregate resolution cannot select a placement")
         if self.selected_placement is not None and any(
             item.broad_material_association is not None
             and item.broad_material_association.state == BroadAssociationState.BOUND_EXCEEDED

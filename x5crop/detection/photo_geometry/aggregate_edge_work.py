@@ -64,7 +64,7 @@ class AggregateEdgeWork:
                 else self.persistent_input_bytes + self.peak_temporary_bytes)
 
     def __post_init__(self) -> None:
-        if self.aggregate_basis not in (
+        if not isinstance(self.aggregate_basis, BoundaryEdgeMeasurementBasis) or self.aggregate_basis not in (
             BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
             BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE,
         ):

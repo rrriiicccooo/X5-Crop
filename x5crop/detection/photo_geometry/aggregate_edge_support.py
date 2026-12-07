@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from hashlib import sha256
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
 from .interval_math import intersect
+from .aggregate_edge_work import AggregateEdgeWork, AggregateEdgeWorkFailure
+from .robust_line_fit import (
+    intersect_physical_line_regions, physical_line_region_intersection_work_bound,
+)
 from .measurement_model import SequenceTransitionObservation
 from .model import (
     BoundaryEvidenceState,
@@ -36,21 +41,18 @@ def _query_ids(
     )
 
 
-def _physically_compatible(
+def _marginally_compatible(
     existing: BoundaryEdgeObservation,
     aggregate: BoundaryEdgeObservation,
-    transitions: dict[str, SequenceTransitionObservation],
+    query_ids: dict[ObservationId, frozenset[str]],
+    roles: dict[ObservationId, frozenset[BoundaryRole]],
 ) -> bool:
     if (
         existing.measurement_basis == aggregate.measurement_basis
         or existing.polarity != aggregate.polarity
         or existing.polarity == 0
-        or not set(existing.qualified_anchor_roles).intersection(
-            aggregate.qualified_anchor_roles
-        )
-        or not _query_ids(existing, transitions).intersection(
-            _query_ids(aggregate, transitions)
-        )
+        or roles[existing.observation_id].isdisjoint(roles[aggregate.observation_id])
+        or query_ids[existing.observation_id].isdisjoint(query_ids[aggregate.observation_id])
         or intersect(
             existing.full_position_interval_px,
             aggregate.full_position_interval_px,
@@ -72,6 +74,100 @@ def _physically_compatible(
     )
 
 
+@dataclass(frozen=True)
+class AggregateEdgeSupportResult:
+    edges: tuple[BoundaryEdgeObservation, ...]
+    resolutions: tuple[AggregateEdgeResolution, ...]
+    work: AggregateEdgeWork
+
+    def __post_init__(self):
+        if (not isinstance(self.work, AggregateEdgeWork)
+                or type(self.edges) is not tuple or type(self.resolutions) is not tuple
+                or any(not isinstance(e, BoundaryEdgeObservation) for e in self.edges)
+                or any(not isinstance(r, AggregateEdgeResolution) for r in self.resolutions)):
+            raise TypeError('aggregate resolution requires its original typed result and work')
+        if self.work.qualification_complete:
+            if (len(self.resolutions) != self.work.aggregate_edge_count
+                    or len({r.support_observation_id for r in self.resolutions}) != len(self.resolutions)):
+                raise ValueError('complete aggregate stage lost an original resolution')
+        elif self.resolutions:
+            raise ValueError('unfinished aggregate resolution cannot retain a successful prefix')
+
+
+class _AggregateBoundExceeded(RuntimeError):
+    def __init__(self, kind):
+        self.kind = kind
+
+
+class _AggregateBudget:
+    def __init__(self, basis, bind, existing, aggregate, traces, maximum_value_visits,
+                 maximum_temporary_bytes, persistent_input_bytes):
+        if any(type(v) is not int or v < 0 for v in (
+                maximum_value_visits, maximum_temporary_bytes, persistent_input_bytes)):
+            raise ValueError('aggregate resolution requires the remaining shared source limits')
+        self.base = dict(aggregate_basis=basis, bind_direct_edge=bind,
+            existing_edge_count=len(existing), aggregate_edge_count=len(aggregate),
+            registered_trace_count=len(traces), maximum_value_visits=maximum_value_visits,
+            maximum_temporary_bytes=maximum_temporary_bytes, persistent_input_bytes=persistent_input_bytes)
+        self.counts = dict(planning_value_visit_bound=0, metadata_value_visit_bound=0,
+            numerical_value_visit_bound=0, metadata_work_preflight_bound=0,
+            numerical_work_preflight_bound=0, metadata_complete=False, numerical_complete=False,
+            physical_pair_count=0, polygon_clip_count=0, polygon_vertex_evaluation_count=0,
+            retained_byte_bound=0, peak_temporary_bytes=0, input_fingerprint=None, failure_kind=None)
+
+    @property
+    def visits(self):
+        return sum(self.counts[k] for k in ('planning_value_visit_bound',
+            'metadata_value_visit_bound', 'numerical_value_visit_bound'))
+
+    def preflight(self, amount, failure):
+        if self.visits + amount > self.base['maximum_value_visits']:
+            raise _AggregateBoundExceeded(failure)
+
+    def charge(self, field, amount, failure):
+        self.preflight(amount, failure)
+        self.counts[field] += amount
+
+    def reserve(self, amount, failure):
+        if self.base['persistent_input_bytes'] + amount > self.base['maximum_temporary_bytes']:
+            raise _AggregateBoundExceeded(failure)
+        self.counts['peak_temporary_bytes'] = max(self.counts['peak_temporary_bytes'], amount)
+
+    def freeze(self):
+        return AggregateEdgeWork(**self.base, **self.counts)
+
+
+def _sort_work_bound(count, identity_characters):
+    return 16 * (identity_characters + 1) * count * (max(1, (count - 1).bit_length()) + 1)
+
+
+def _result_work_bound(existing_count, aggregate_count, matches, identity_characters,
+                       *, final_count):
+    sizes = tuple(len(items) for items in matches.values())
+    return (256 * (1 + existing_count + aggregate_count)
+        + 16 * (identity_characters + 1) * sum(sizes)
+        + _sort_work_bound(aggregate_count, identity_characters)
+        + _sort_work_bound(final_count, identity_characters)
+        + sum(_sort_work_bound(count, identity_characters) for count in sizes))
+
+
+def _aggregate_input_key(edge, queries):
+    # Only original source facts enter the identity; no placement or winner
+    # participates. These are all inputs to compatibility, support and alias
+    # resolution. The unchanged original objects still own the other fields.
+    interval = lambda value: None if value is None else (float(value.minimum), float(value.maximum))
+    region = edge.physical_line_region
+    return (str(edge.observation_id), edge.measurement_basis.value, int(edge.polarity),
+        tuple(role.value for role in edge.qualified_anchor_roles), interval(edge.full_position_interval_px),
+        interval(edge.full_direction_interval_degrees), None if region is None else
+            (float(region.reference_trace_px), tuple((float(p), float(m)) for p, m in region.vertices)),
+        float(edge.reference_trace_px), tuple(str(value) for value in edge.transition_ids),
+        tuple(float(value) for value in edge.trace_coordinates_px),
+        None if edge.aggregate_support_id is None else str(edge.aggregate_support_id),
+        None if edge.raw_evidence_group_id is None else str(edge.raw_evidence_group_id),
+        tuple(sorted(str(value) for value in queries)))
+
+
 def resolve_aggregate_edge_support(
     existing_edges: tuple[BoundaryEdgeObservation, ...],
     aggregate_edges: tuple[BoundaryEdgeObservation, ...],
@@ -80,10 +176,10 @@ def resolve_aggregate_edge_support(
     registered_trace_lattice: tuple[int, ...],
     aggregate_basis: BoundaryEdgeMeasurementBasis,
     bind_direct_edge: bool,
-) -> tuple[
-    tuple[BoundaryEdgeObservation, ...],
-    tuple[AggregateEdgeResolution, ...],
-]:
+    maximum_value_visits: int,
+    maximum_temporary_bytes: int,
+    persistent_input_bytes: int,
+) -> AggregateEdgeSupportResult:
     """Resolve each aggregate once without giving correlated pixels two votes."""
 
     if not registered_trace_lattice:
@@ -95,28 +191,142 @@ def resolve_aggregate_edge_support(
         raise ValueError("aggregate edge support basis is invalid")
     if not isinstance(bind_direct_edge, bool):
         raise TypeError("aggregate direct-edge binding policy must be boolean")
-    if any(
-        edge.measurement_basis != aggregate_basis
-        for edge in aggregate_edges
-    ):
-        raise ValueError("aggregate support changed measurement basis")
-    aggregate_support_counts = {
-        aggregate.observation_id: independent_spatial_support_count(
-            registered_trace_lattice,
-            aggregate.trace_coordinates_px,
-        )
-        for aggregate in aggregate_edges
-    }
-    matches = {
-        aggregate.observation_id: tuple(
-            existing
-            for existing in existing_edges
-            if _physically_compatible(existing, aggregate, transitions)
-        )
-        for aggregate in aggregate_edges
-        if aggregate_support_counts[aggregate.observation_id]
-        == SPATIAL_SUPPORT_REGION_COUNT
-    }
+    if bind_direct_edge != (aggregate_basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE):
+        raise ValueError('aggregate resolution changed its original binding policy')
+    budget = _AggregateBudget(aggregate_basis, bind_direct_edge, existing_edges, aggregate_edges,
+        registered_trace_lattice, maximum_value_visits, maximum_temporary_bytes, persistent_input_bytes)
+    if not aggregate_edges:
+        budget.counts.update(metadata_complete=True, numerical_complete=True)
+        return AggregateEdgeSupportResult(existing_edges, (), budget.freeze())
+    n, e, a, t = len(existing_edges) + len(aggregate_edges), len(existing_edges), len(aggregate_edges), len(registered_trace_lattice)
+    try:
+        planning = 128 * (n + t + 1)
+        planning_memory = 8192 + 512 * (n + t + 1)
+        budget.preflight(planning, AggregateEdgeWorkFailure.PLANNING_WORK)
+        budget.reserve(planning_memory, AggregateEdgeWorkFailure.PLANNING_STORAGE)
+        budget.charge('planning_value_visit_bound', planning, AggregateEdgeWorkFailure.PLANNING_WORK)
+        points = vertices = trace_count = 0
+        seen = set()
+        for edges in (existing_edges, aggregate_edges):
+            for edge in edges:
+                if not isinstance(edge, BoundaryEdgeObservation) or edge.observation_id in seen:
+                    raise ValueError('aggregate resolution requires unique original source edges')
+                seen.add(edge.observation_id)
+                if edge.sequence_connection_constraint is not None:
+                    raise ValueError('aggregate resolution cannot borrow later sequence connections')
+                points += len(edge.transition_ids)
+                trace_count += len(edge.trace_coordinates_px)
+                vertices += 0 if edge.physical_line_region is None else len(edge.physical_line_region.vertices)
+        # Input lengths, rather than a new peak/vertex cap, own the next
+        # reservation. The original producers retain their own size limits.
+        # Every original point/query and observed trace is visited once.
+        # The support owner additionally scans the registered lattice twice
+        # per edge. No Cartesian product of traces is executed.
+        planning_extra = 64 * (points + trace_count + vertices + 2 * n * t + n + t + 1)
+        planning_memory += 128 * (n + points + trace_count + vertices + t + 1)
+        budget.preflight(planning_extra, AggregateEdgeWorkFailure.PLANNING_WORK)
+        budget.reserve(planning_memory, AggregateEdgeWorkFailure.PLANNING_STORAGE)
+        budget.charge('planning_value_visit_bound', planning_extra, AggregateEdgeWorkFailure.PLANNING_WORK)
+        del seen
+        query_ids, spatial_supports, roles = {}, {}, {}
+        characters = maximum_key_bytes = identity_characters = 0
+        for edges in (existing_edges, aggregate_edges):
+            for edge in edges:
+                queries = _query_ids(edge, transitions)
+                query_ids[edge.observation_id] = queries
+                roles[edge.observation_id] = frozenset(edge.qualified_anchor_roles)
+                spatial_supports[edge.observation_id] = independent_spatial_support_count(
+                    registered_trace_lattice, edge.trace_coordinates_px)
+                p = len(edge.transition_ids)
+                v = 0 if edge.physical_line_region is None else len(edge.physical_line_region.vertices)
+                chars = (len(str(edge.observation_id)) + len(edge.run_id)
+                    + sum(len(str(identity)) for identity in edge.transition_ids)
+                    + sum(len(identity) for identity in queries)
+                    + (0 if edge.aggregate_support_id is None else len(str(edge.aggregate_support_id)))
+                    + (0 if edge.raw_evidence_group_id is None else len(str(edge.raw_evidence_group_id))))
+                characters += chars
+                maximum_key_bytes = max(maximum_key_bytes, 2048 + 128 * (p + v) + 16 * chars)
+                identity_characters = max(identity_characters, len(str(edge.observation_id)))
+        if any(edge.measurement_basis != aggregate_basis for edge in aggregate_edges):
+            raise ValueError('aggregate support changed measurement basis')
+        query_comparisons = min(
+            max((len(query_ids[edge.observation_id]) for edge in existing_edges), default=0),
+            max((len(query_ids[edge.observation_id]) for edge in aggregate_edges), default=0))
+        metadata = (2048 * (n + 1) + 128 * (points + vertices + t + 1)
+                    + 16 * characters + 64 * e * a * (query_comparisons + 1))
+        metadata_memory = planning_memory + 16 * e * a + 128 * (n + a + 1) + 8 * maximum_key_bytes
+        budget.counts['metadata_work_preflight_bound'] = metadata
+        budget.preflight(metadata, AggregateEdgeWorkFailure.METADATA_WORK)
+        budget.reserve(metadata_memory, AggregateEdgeWorkFailure.METADATA_STORAGE)
+        budget.charge('metadata_value_visit_bound', metadata, AggregateEdgeWorkFailure.METADATA_WORK)
+        identity = sha256(repr((aggregate_basis.value, bind_direct_edge,
+            tuple(float(value) for value in registered_trace_lattice))).encode('utf-8'))
+        for group, edges in enumerate((existing_edges, aggregate_edges)):
+            identity.update(str(group).encode('ascii'))
+            for edge in edges:
+                encoded = repr(_aggregate_input_key(edge, query_ids[edge.observation_id])).encode('utf-8')
+                if len(encoded) > maximum_key_bytes:
+                    raise RuntimeError('aggregate input identity exceeded its preflight representation')
+                identity.update(str(len(encoded)).encode('ascii') + b':' + encoded)
+        budget.counts['input_fingerprint'] = identity.hexdigest()
+        aggregate_support_counts = {edge.observation_id: spatial_supports[edge.observation_id]
+                                    for edge in aggregate_edges}
+        matches = {aggregate.observation_id: tuple(existing for existing in existing_edges
+            if _marginally_compatible(existing, aggregate, query_ids, roles)) for aggregate in aggregate_edges
+            if aggregate_support_counts[aggregate.observation_id] == SPATIAL_SUPPORT_REGION_COUNT}
+        numerical = numerical_memory = maximum_clips = maximum_vertex_evaluations = 0
+        for aggregate in aggregate_edges:
+            for existing in matches.get(aggregate.observation_id, ()):
+                if existing.physical_line_region is None or aggregate.physical_line_region is None:
+                    continue
+                bound = physical_line_region_intersection_work_bound(
+                    len(existing.physical_line_region.vertices), len(aggregate.physical_line_region.vertices))
+                numerical += 64 * (bound['polygon_vertex_evaluation_count']
+                    + bound['support_projection_evaluation_count'] + bound['reference_change_vertex_count']
+                    + 8 * bound['half_plane_count'] + 32)
+                numerical_memory = max(numerical_memory, 128 * bound['scratch_vertex_bound'])
+                maximum_clips += bound['polygon_clip_count']
+                maximum_vertex_evaluations += bound['polygon_vertex_evaluation_count']
+        result_upper = _result_work_bound(e, a, matches, identity_characters, final_count=e + a)
+        budget.counts['metadata_work_preflight_bound'] += result_upper
+        budget.counts.update(metadata_complete=True, retained_byte_bound=4096,
+            numerical_work_preflight_bound=numerical + result_upper)
+        # Reserve the unchanged result materialization before any physical
+        # check. Only the actually executed part is charged below.
+        budget.preflight(numerical + result_upper, AggregateEdgeWorkFailure.NUMERICAL_WORK)
+        retained_upper = 4096 + 128 * n + 512 * a + 16 * e * a + 1024 * min(e, a)
+        budget.reserve(metadata_memory + numerical_memory + retained_upper,
+                       AggregateEdgeWorkFailure.NUMERICAL_STORAGE)
+        budget.charge('numerical_value_visit_bound', numerical, AggregateEdgeWorkFailure.NUMERICAL_WORK)
+        clips = dict(polygon_clip_count=0, polygon_vertex_evaluation_count=0)
+        for aggregate in aggregate_edges:
+            candidates = matches.get(aggregate.observation_id)
+            if candidates is None:
+                continue
+            accepted = []
+            for existing in candidates:
+                left, right = existing.physical_line_region, aggregate.physical_line_region
+                if left is not None and right is not None:
+                    budget.counts['physical_pair_count'] += 1
+                    if intersect_physical_line_regions(left, right, work=clips) is None:
+                        continue
+                accepted.append(existing)
+            matches[aggregate.observation_id] = tuple(accepted)
+        budget.counts.update(clips)
+        if (clips['polygon_clip_count'] > maximum_clips
+                or clips['polygon_vertex_evaluation_count'] > maximum_vertex_evaluations):
+            raise RuntimeError('aggregate physical checks exceeded their original complete work bound')
+        final_count = e + sum(not matches.get(edge.observation_id)
+            and aggregate_support_counts[edge.observation_id] == SPATIAL_SUPPORT_REGION_COUNT
+            for edge in aggregate_edges)
+        result_work = _result_work_bound(e, a, matches, identity_characters, final_count=final_count)
+        if result_work > result_upper:
+            raise RuntimeError('aggregate result exceeded its complete materialization reservation')
+        budget.charge('metadata_value_visit_bound', result_work, AggregateEdgeWorkFailure.NUMERICAL_WORK)
+        budget.counts['numerical_complete'] = True
+    except _AggregateBoundExceeded as error:
+        budget.counts['failure_kind'] = error.kind
+        return AggregateEdgeSupportResult(existing_edges, (), budget.freeze())
     supports_by_existing: dict[
         ObservationId,
         list[BoundaryEdgeObservation],
@@ -201,13 +411,7 @@ def resolve_aggregate_edge_support(
             )
             continue
         existing = compatible[0]
-        existing_source_wide = (
-            independent_spatial_support_count(
-                registered_trace_lattice,
-                existing.trace_coordinates_px,
-            )
-            == SPATIAL_SUPPORT_REGION_COUNT
-        )
+        existing_source_wide = spatial_supports[existing.observation_id] == SPATIAL_SUPPORT_REGION_COUNT
         if (
             existing_source_wide
             or existing.measurement_basis
@@ -284,15 +488,16 @@ def resolve_aggregate_edge_support(
             ),
         )
     )
-    return (
-        final_edges,
-        tuple(
+    resolutions = tuple(
             sorted(
                 resolutions,
                 key=lambda item: str(item.support_observation_id),
             )
-        ),
     )
+    budget.counts['retained_byte_bound'] = (4096 + 128 * n + 512 * a
+        + 16 * sum(len(values) for values in matches.values())
+        + 1024 * sum(r.kind == AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE for r in resolutions))
+    return AggregateEdgeSupportResult(final_edges, resolutions, budget.freeze())
 
 
 def resolve_aggregate_separator_support(

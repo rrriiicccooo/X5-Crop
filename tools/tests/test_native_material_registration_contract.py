@@ -19,6 +19,9 @@ from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 from x5crop.formats import FramePhysicalSpec
 from x5crop.report.read_models import typed_read_model
+from x5crop.detection.photo_geometry.sequence_polarity_views import prepare_sequence_polarity_views
+from x5crop.detection.photo_geometry.aggregate_edge_support import resolve_aggregate_edge_support
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 
 
 def _measurement():
@@ -71,7 +74,19 @@ def _fixture():
         outer_material_boundaries=outer,
         sequence_measurement_sets=(measured,))
     profiles = _profiles(edges)
+    polarity = prepare_sequence_polarity_views((measured,), (),
+        profiles[SeparatorBandMeasurementBasis.DIRECT_TRACE], edges,
+        reference_trace_px=10., boundary_axis_scale_px_per_mm=1.,
+        maximum_value_visits=0, maximum_temporary_bytes=1_000_000, persistent_input_bytes=0)
+    aggregate_work = tuple(resolve_aggregate_edge_support(edges, (), {},
+        registered_trace_lattice=measured.query.trace_positions_px, aggregate_basis=basis,
+        bind_direct_edge=basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+        maximum_value_visits=0, maximum_temporary_bytes=1_000_000, persistent_input_bytes=0).work
+        for basis in (BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+                      BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE))
     lane = {"phase_input":typed_read_model(phase), "source_scan_geometry":typed_read_model(_source_geometry()),
+        "sequence_polarity_views":typed_read_model(polarity.proof), "sequence_connections":None,
+        "measurement_work":{"aggregate_edge_work":typed_read_model(aggregate_work)},
         "search":{key: typed_read_model(profiles[basis]) for basis, key in (
             (SeparatorBandMeasurementBasis.DIRECT_TRACE, "sequence_profile"),
             (SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE, "cross_height_profile"),

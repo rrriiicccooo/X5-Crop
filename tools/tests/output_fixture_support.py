@@ -29,6 +29,8 @@ from x5crop.detection.photo_geometry.template_cross_model import (
     EnclosingSupportPair,
 )
 from x5crop.detection.photo_geometry.template_gate import build_template_gate
+from x5crop.detection.photo_geometry.aggregate_edge_support import resolve_aggregate_edge_support
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 from x5crop.detection.photo_geometry.template_holder_fill import HolderFillState
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitStatus
 from x5crop.detection.photo_geometry.template_nominal_grid_authority import (
@@ -430,6 +432,12 @@ def _selected_output_gate_fact(
             measurement_work=SimpleNamespace(
                 completed_query_count=1,
                 measurement_query_count=1,
+                aggregate_edge_work=tuple(resolve_aggregate_edge_support((), (), {},
+                    registered_trace_lattice=(0, 10, 20), aggregate_basis=basis,
+                    bind_direct_edge=basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+                    maximum_value_visits=0, maximum_temporary_bytes=0, persistent_input_bytes=0).work
+                    for basis in (BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+                                  BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE)),
             ),
             phase_competition=SimpleNamespace(
                 status=PhaseFitStatus.RESOLVED,

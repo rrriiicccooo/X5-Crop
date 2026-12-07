@@ -39,6 +39,10 @@ does not remove, merge, or reorder blank slots. V5 has no full/partial mode.
 
 ### Automatic Approval and Review
 
+Boundaries found by different measurement methods are checked for a common physical line. Overlapping protection
+margins alone do not merge distinct measured boundaries. An incomplete check requires review; retained observations
+still need photo attribution, complete competition checks, and adequate output margins.
+
 The program builds a physical template with a common W/H from the supplied format/count, then locates it using whole-strip
 and local-edge evidence. Directly observed photo boundaries retain their native coordinates. Missing boundaries may be
 inferred only from established common dimensions, position anchors, and checked adjacency relations. Aspect-ratio

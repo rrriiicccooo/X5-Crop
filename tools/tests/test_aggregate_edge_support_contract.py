@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
+
+from x5crop.detection.photo_geometry import aggregate_edge_support as aggregate_owner
+from x5crop.detection.photo_geometry.aggregate_edge_work import AggregateEdgeWorkFailure
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 
 from x5crop.detection.photo_geometry.aggregate_edge_support import (
     placement_sequence_edges_with_material_support,
@@ -90,7 +95,7 @@ def _edge(
 
 
 class AggregateEdgeSupportContractTest(unittest.TestCase):
-    def _resolve(
+    def _attempt(
         self,
         direct_values: tuple[
             tuple[
@@ -111,6 +116,9 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
             BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
         ),
         bind_direct_edge: bool = True,
+        maximum_value_visits: int = 100_000_000,
+        maximum_temporary_bytes: int = 64 * 1024 * 1024,
+        persistent_input_bytes: int = 4096,
     ):
         direct_edges = tuple(item[0] for item in direct_values)
         aggregate_edges = tuple(item[0] for item in aggregate_values)
@@ -126,7 +134,82 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
             registered_trace_lattice=tuple(range(0, 81, 10)),
             aggregate_basis=aggregate_basis,
             bind_direct_edge=bind_direct_edge,
+            maximum_value_visits=maximum_value_visits,
+            maximum_temporary_bytes=maximum_temporary_bytes,
+            persistent_input_bytes=persistent_input_bytes,
         )
+
+    def _resolve(self, *args, **kwargs):
+        result = self._attempt(*args, **kwargs)
+        return result.edges, result.resolutions
+
+    def _joint_values(self, *, disjoint):
+        direct = _edge('joint-short',100.,(0,10),BoundaryEdgeMeasurementBasis.DIRECT_TRACE)
+        aggregate = _edge('joint-aggregate',100.,(10,40,70),BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE)
+        left = PhysicalLineRegion(40.,((99.8,-.001),(100.2,.001)))
+        right = (PhysicalLineRegion(40.,((100.,-.001),(100.4,.001))) if disjoint else left)
+        return ((replace(direct[0],physical_line_region=left),direct[1]),
+                (replace(aggregate[0],physical_line_region=right),aggregate[1]))
+
+    def test_overlapping_margins_cannot_merge_disjoint_correlated_physical_parents(self):
+        direct,aggregate = self._joint_values(disjoint=True)
+        result = self._attempt((direct,),(aggregate,))
+        self.assertTrue(result.work.qualification_complete)
+        self.assertEqual(result.work.physical_pair_count,1)
+        self.assertGreater(result.work.numerical_value_visit_bound,0)
+        self.assertEqual(result.resolutions[0].kind,AggregateEdgeResolutionKind.STANDALONE_EDGE)
+        self.assertEqual(len(result.edges),2)
+        self.assertIn(direct[0],result.edges)
+        self.assertIn(aggregate[0],result.edges)
+
+    def test_query_origins_are_compiled_once_per_original_parent(self):
+        direct = tuple(_edge(f'cached-direct-{i}',100.,(0,10),BoundaryEdgeMeasurementBasis.DIRECT_TRACE)
+                       for i in range(4))
+        aggregate = tuple(_edge(f'cached-aggregate-{i}',100.,(10,40,70),BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE)
+                          for i in range(3))
+        with patch.object(aggregate_owner,'_query_ids',wraps=aggregate_owner._query_ids) as query:
+            result = self._attempt(direct,aggregate)
+        self.assertTrue(result.work.qualification_complete)
+        self.assertEqual(query.call_count,len(direct)+len(aggregate))
+        self.assertTrue(all(r.kind==AggregateEdgeResolutionKind.AMBIGUOUS_EXISTING_MATCH
+                            for r in result.resolutions))
+
+    def test_zero_allowance_does_not_read_origins_or_publish_partial_resolution(self):
+        direct,aggregate = self._joint_values(disjoint=False)
+        with patch.object(aggregate_owner,'_query_ids',side_effect=AssertionError('unpaid parent access')):
+            result = self._attempt((direct,),(aggregate,),maximum_value_visits=0)
+        self.assertFalse(result.work.qualification_complete)
+        self.assertEqual(result.work.failure_kind,AggregateEdgeWorkFailure.PLANNING_WORK)
+        self.assertEqual(result.work.value_visit_bound,0)
+        self.assertEqual(result.resolutions,())
+        self.assertEqual(result.edges,(direct[0],))
+
+    def test_failed_numerical_preflight_preserves_paid_metadata_and_original_edges(self):
+        direct,aggregate = self._joint_values(disjoint=False)
+        complete = self._attempt((direct,),(aggregate,))
+        allowance = complete.work.planning_value_visit_bound + complete.work.metadata_value_visit_bound
+        with patch.object(aggregate_owner,'intersect_physical_line_regions',side_effect=AssertionError('unpaid check')):
+            result = self._attempt((direct,),(aggregate,),maximum_value_visits=allowance)
+        self.assertEqual(result.work.failure_kind,AggregateEdgeWorkFailure.NUMERICAL_WORK)
+        self.assertTrue(result.work.metadata_complete)
+        self.assertFalse(result.work.numerical_complete)
+        self.assertGreater(result.work.metadata_value_visit_bound,0)
+        self.assertEqual(result.work.numerical_value_visit_bound,0)
+        self.assertLess(result.work.value_visit_bound,complete.work.value_visit_bound)
+        self.assertEqual(result.edges,(direct[0],))
+        self.assertEqual(result.resolutions,())
+
+    def test_failed_numerical_storage_reservation_never_runs_a_check(self):
+        direct,aggregate = self._joint_values(disjoint=False)
+        complete = self._attempt((direct,),(aggregate,))
+        cap=complete.work.source_peak_temporary_bytes-1
+        with patch.object(aggregate_owner,'intersect_physical_line_regions',side_effect=AssertionError('unpaid scratch')):
+            result = self._attempt((direct,),(aggregate,),maximum_temporary_bytes=cap)
+        self.assertEqual(result.work.failure_kind,AggregateEdgeWorkFailure.NUMERICAL_STORAGE)
+        self.assertTrue(result.work.metadata_complete)
+        self.assertEqual(result.work.physical_pair_count,0)
+        self.assertLessEqual(result.work.source_peak_temporary_bytes,cap)
+        self.assertEqual(result.resolutions,())
 
     def test_unique_aggregate_enhances_one_short_direct_edge_once(self) -> None:
         direct = _edge(

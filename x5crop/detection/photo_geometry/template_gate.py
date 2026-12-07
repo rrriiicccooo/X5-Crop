@@ -17,6 +17,15 @@ from .template_phase_model import PhaseFailureKind, PhaseFitStatus
 from .template_runtime_model import TemplateLaneReconstruction, TemplateSourceSelection
 from .sequence_polarity_model import SequencePolarityState
 from .template_common_output import CommonHOutput
+from .aggregate_edge_work import validate_aggregate_edge_work_stages
+
+
+def _aggregate_complete(works):
+    try:
+        validate_aggregate_edge_work_stages(works)
+    except (TypeError, ValueError):
+        return False
+    return all(work.qualification_complete for work in works)
 
 
 def supported() -> TypedAssessment:
@@ -53,6 +62,7 @@ def build_template_gate(
         not lane.work.bound_exceeded
         and (lane.prepared.sequence_polarity_views is None
              or lane.prepared.sequence_polarity_views.work.state != SequencePolarityState.BOUND_EXCEEDED)
+        and not any(work.bound_exceeded for work in lane.prepared.measurement_work.aggregate_edge_work)
         and all(
             item.broad_material_association is None
             or item.broad_material_association.state == BroadAssociationState.COMPLETE
@@ -68,6 +78,8 @@ def build_template_gate(
         lane.prepared.sequence_polarity_views is None
         or lane.prepared.sequence_polarity_views.qualification_complete
         for lane in reconstructions)
+    aggregate_complete = all(_aggregate_complete(lane.prepared.measurement_work.aggregate_edge_work)
+                             for lane in reconstructions)
     complete = all(lane.placement_competition.placements for lane in reconstructions)
     content_rejected = any(lane.content_veto_facts for lane in reconstructions)
     selected = source_selection.state == EvidenceState.SUPPORTED
@@ -230,7 +242,7 @@ def build_template_gate(
         "output_slot_count": supported(),
         "observation_completeness": (
             supported()
-            if measurement_complete and bounds_valid and native_views_complete
+            if measurement_complete and bounds_valid and native_views_complete and aggregate_complete
             else contradicted(GateGap.PRODUCER_BOUND_EXCEEDED)
             if not measurement_complete or not bounds_valid
             else unavailable(GateGap.DIRECT_ROLE_BINDING_AUTHORITY_UNAVAILABLE)
@@ -246,8 +258,10 @@ def build_template_gate(
         ),
         "producer_coverage": (
             supported()
-            if bounds_valid
+            if bounds_valid and aggregate_complete
             else contradicted(GateGap.PRODUCER_BOUND_EXCEEDED)
+            if not bounds_valid
+            else unavailable(GateGap.DIRECT_ROLE_BINDING_AUTHORITY_UNAVAILABLE)
         ),
         "adjacency_relation_authority": (
             unavailable(
