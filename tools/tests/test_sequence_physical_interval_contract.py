@@ -14,7 +14,7 @@ import numpy as np
 from scipy.optimize import linprog
 
 from tools.tests.template_test_support import (
-    phase_template, placement_sequence, unavailable_nominal_grid_prior,
+    phase_edge, phase_template, placement_sequence, unavailable_nominal_grid_prior,
 )
 from tools.tests.test_native_grid_association_contract import _phase
 from x5crop.detection.photo_geometry.template_feasible_geometry import (
@@ -218,8 +218,12 @@ class SequencePhysicalIntervalContractTest(unittest.TestCase):
 
     def test_registered_physical_phase_still_limits_uncompiled_global_domain(self):
         fit, _ = _uncompiled_global_fit(native_shift=2.)
+        binding = fit.role_bindings[0]
+        observed = replace(phase_edge(str(binding.observation_id), binding.canonical_position_px),
+            fit_position_interval_px=binding.fit_position_interval_px,
+            full_position_interval_px=binding.full_position_interval_px)
         authority = assess_global_lattice_authority(fit, TemplatePhaseInput(
-            observations=(), separator_bands=(), template=fit.template,
+            observations=(observed,), separator_bands=(), template=fit.template,
             scale_px_per_mm=None, holder_span_px=None,
             phase_authority_px=FiniteInterval(22., 22.5),
             global_lattice_evidence=GlobalLatticeAuthorityEvidence(
