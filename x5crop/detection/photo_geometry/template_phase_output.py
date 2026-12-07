@@ -67,6 +67,7 @@ from .template_phase_admission import (
     admission_proof_work_bound, admission_proof_bytes_bound,
 )
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
+from .template_projection_snapshots import PhaseProjectionSnapshot
 from .template_phase_native_output import (
     ConditionalNativeFramePreparation, PhaseMemberNativeOutputProof,
 )
@@ -323,6 +324,7 @@ class PhaseMemberOutputProof:
     native_grid_association: NativeGridAssociationProof | None = None
     admission: PhaseMemberAdmissionProof | None = None
     native_photo_output: PhaseMemberNativeOutputProof | None = None
+    projection_snapshot: PhaseProjectionSnapshot | None = None
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
 
@@ -335,6 +337,18 @@ class PhaseMemberOutputProof:
             raise ValueError("phase member proof lost output budgets")
         if self.adjacency is not None and self.phase_assessment is None:
             raise ValueError("phase member adjacency lacks its own final phase assessment")
+        snapshot = self.projection_snapshot
+        if snapshot is not None and (
+                not isinstance(snapshot, PhaseProjectionSnapshot)
+                or (snapshot.scope_id, snapshot.record_ordinal) != (self.scope_id, self.record_ordinal)
+                or PhaseMemberOutputGap.PROJECTION_FAILED not in self.gaps
+                or self.phase_assessment is None or self.adjacency is None
+                or self.phase_assessment.best != snapshot.checked_fit
+                or self.phase_assessment.best_phase_candidate_authority_projection != snapshot.projection
+                or any((self.local_fit, self.late_projection, self.adjacency_propagation,
+                        self.source_frame_width_authority, self.cross_context, self.native_grid_association,
+                        self.placement, self.output_footprints, self.budgets, self.native_photo_output))):
+            raise ValueError('rejected projection provenance cannot acquire downstream output permission')
         if (self.late_projection is not None) != bool(self.work.late_projection_count):
             raise ValueError("phase member lost its late projection work")
         if (self.admission is not None) != bool(self.work.admission_check_bound):
@@ -471,6 +485,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     local = late = assessed = width = adjacency = context = placement = propagation = None
     member_cross_context = None
     native_grid = admission = native_output = None
+    snapshot = None
     fit = member.input_fit
     admission_bound = admission_proof_work_bound(len(fit.role_bindings))
     qualification_bound = output_qualification_work_bound(len(fit.role_bindings))
@@ -546,12 +561,58 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             assessed, width, adjacency, member_cross_context,
             placement, outputs, budgets,
             tuple(dict.fromkeys(gaps)), detail, measured_work, adjacency_propagation=propagation,
-            native_grid_association=native_grid, admission=own_admission, native_photo_output=native_output)
+            native_grid_association=native_grid, admission=own_admission, native_photo_output=native_output,
+            projection_snapshot=snapshot)
 
     unprojected = member.projection is None
     if not unprojected and (not member.projection.eligible or member.projected_fit is None):
         gaps.append(PhaseMemberOutputGap.PROJECTION_FAILED)
         detail = member.projection.reason
+        portfolio = getattr(lane, 'phase_projection_snapshots', None)
+        lookup_bound = 0 if portfolio is None else 2 * len(portfolio.snapshots)
+        if current_work_units() + lookup_bound > available_work_units:
+            gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+            return result()
+        work = replace(work, registered_fact_check_bound=lookup_bound)
+        captured = None if portfolio is None else portfolio.lookup(scope.scope_id, member.record_ordinal)
+        if captured is not None:
+            captured.validate_member(member)
+            original = scope.input_context
+            if original is None:
+                raise ValueError('rejected projection lost its registered input context')
+            queries = tuple(item for item in lane.phase_input.sequence_measurement_sets
+                            if item.query.query_id in original.sequence_measurement_query_ids)
+            pairs = tuple(item for item in lane.phase_input.overlap_edge_pair_observations
+                          if item.observation_id in original.overlap_observation_ids)
+            if (tuple(item.query.query_id for item in queries) != original.sequence_measurement_query_ids
+                    or tuple(item.observation_id for item in pairs) != original.overlap_observation_ids):
+                raise ValueError('rejected projection borrowed another registered query or topology pair')
+            phase_input = replace(lane.phase_input, template=captured.checked_fit.template,
+                phase_authority_px=scope.phase_authority_px, sequence_measurement_sets=queries,
+                overlap_edge_pair_observations=pairs)
+            # The snapshot is only the already-computed numeric state. The
+            # original physical owner must reproduce the actual contradiction.
+            reserve = _pre_cross_work_reserve(captured.checked_fit, phase_input)
+            if current_work_units() + reserve + pending_group_work(captured.checked_fit.template) > available_work_units:
+                gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+                return result()
+            fit = captured.checked_fit
+            snapshot = captured
+            assessed = _conditional_phase(lane, scope, fit, captured.projection)
+            coverage_preparation = AdjacencyCoveragePreparation(queries, fit.template)
+            adjacency = assess_phase_candidate_adjacency(fit, phase_input.observations,
+                phase_input.separator_bands, queries, pairs,
+                outer_material_boundaries=phase_input.outer_material_boundaries,
+                direct_role_input_preparation=direct_role_input_preparation,
+                adjacency_coverage_preparation=coverage_preparation)
+            work = replace(work, phase_authority_check_bound=1,
+                registered_fact_check_bound=lookup_bound + len(phase_input.observations)
+                    + len(phase_input.separator_bands) + sum(len(item.transitions) for item in queries)
+                    + len(fit.role_bindings),
+                adjacency_relation_check_count=adjacency.adjacency_check_count,
+                adjacency_trace_check_count=adjacency.coverage_trace_check_count)
+            if adjacency.state == EvidenceState.CONTRADICTED:
+                gaps.append(PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED)
         return result()
     if not (member.input_residual_compatible if unprojected else member.projected_residual_compatible):
         gaps.append(PhaseMemberOutputGap.RESIDUAL_INCOMPATIBLE)
@@ -1015,6 +1076,8 @@ class CompletePhaseOutputProof:
             raise ValueError("common source size omitted a complete producer member")
         for proof, (producer_scope, producer) in zip(self.members,
                 ((s, m) for s in self.scopes for m in s.members), strict=True):
+            if proof.projection_snapshot is not None:
+                proof.projection_snapshot.validate_member(producer)
             admission = proof.admission
             if admission is not None and (
                     not admission.matches_original_fit(producer.input_fit)
@@ -1074,6 +1137,11 @@ def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
 def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, direct_preparation,
                                 native_preparation) -> CompletePhaseOutputProof:
     scopes = lane.phase_competition.competition_scopes
+    snapshots = getattr(lane, 'phase_projection_snapshots', None)
+    # These source-owned numeric parents remain live throughout the historical
+    # check. Do not fold them into the unchanged scope storage or count them a
+    # second time in this proof's own returned body.
+    retained_review_bytes += 0 if snapshots is None else snapshots.work.retained_byte_bound
     proofs = []
     # The complete ledger remains payable even when a member exhausts the pool.
     partition_work = 3 * sum(len(scope.members) for scope in scopes) + 2 * len(scopes)

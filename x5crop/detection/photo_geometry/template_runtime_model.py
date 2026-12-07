@@ -115,11 +115,12 @@ from .sequence_connection_model import SequenceConnectionWork
 from .sequence_connections import SequenceConnectionEvidence
 from .sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
 from .coherent_cross_roles import CoherentCrossRoleWork
+from .template_projection_snapshots import PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork
 
 
 def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                           source_width_chain_retained_bytes=0, sequence_polarity=None,
-                          coherent_cross_role=None):
+                          coherent_cross_role=None, projection_snapshot_work=None):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
     polarity_persistent = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes
@@ -129,21 +130,28 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
             +(0 if association is None else association.peak_temporary_bytes)
             +(0 if continuity is None else continuity.peak_temporary_bytes)
             + source_width_chain_retained_bytes
-            + (0 if coherent_cross_role is None else coherent_cross_role.retained_byte_bound))
+            + (0 if coherent_cross_role is None else coherent_cross_role.retained_byte_bound)
+            + (0 if projection_snapshot_work is None else projection_snapshot_work.retained_byte_bound))
 
 
 def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                               source_width_chain_retained_bytes=0, sequence_polarity=None,
-                              coherent_cross_role=None):
+                              coherent_cross_role=None, projection_snapshot_work=None):
     late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
-                               source_width_chain_retained_bytes,sequence_polarity,coherent_cross_role)
+                               source_width_chain_retained_bytes,sequence_polarity,coherent_cross_role,
+                               projection_snapshot_work)
     polarity_peak = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes else
                      sequence_polarity.persistent_input_bytes + sequence_polarity.peak_temporary_bytes)
     coherent_peak = (0 if coherent_cross_role is None or not coherent_cross_role.peak_temporary_byte_bound
                      else coherent_cross_role.persistent_input_bytes
                           + coherent_cross_role.peak_temporary_byte_bound)
+    snapshot_peak = (0 if projection_snapshot_work is None else
+                     projection_snapshot_work.plan.prior_source_peak_bytes
+                     + (0 if not projection_snapshot_work.peak_retained_byte_bound else
+                        projection_snapshot_work.plan.original_phase_memory_bound)
+                     + projection_snapshot_work.peak_retained_byte_bound)
     return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes,
-               polarity_peak,coherent_peak)
+               polarity_peak,coherent_peak,snapshot_peak)
 
 
 @dataclass(frozen=True)
@@ -164,12 +172,13 @@ class TemplateMeasurementWorkReceipt:
     sequence_polarity_work: SequencePolarityWork | None = None
     coherent_cross_role_work: CoherentCrossRoleWork | None = None
     photo_frame_cross_role_value_visit_bound: int = 0
+    projection_snapshot_work: ProjectionSnapshotWork | None = None
 
     @property
     def late_stage_peak_temporary_bytes(self):
         return late_measurement_peak(self.coverage_receipts,self.exterior_work,self.sequence_connection_work,
             self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes,
-            self.sequence_polarity_work,self.coherent_cross_role_work)
+            self.sequence_polarity_work,self.coherent_cross_role_work,self.projection_snapshot_work)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
@@ -182,7 +191,9 @@ class TemplateMeasurementWorkReceipt:
                 + self.source_width_chain_value_visit_bound
                 + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.value_visit_bound)
                 + (0 if self.coherent_cross_role_work is None else self.coherent_cross_role_work.value_visit_bound)
-                + self.photo_frame_cross_role_value_visit_bound)
+                + self.photo_frame_cross_role_value_visit_bound
+                + (0 if self.projection_snapshot_work is None else
+                   self.projection_snapshot_work.charged_value_visit_bound))
 
     @property
     def peak_source_retained_bytes(self) -> int:
@@ -192,9 +203,12 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.native_continuity_work is None else self.native_continuity_work.retained_bytes)
                 + (0 if self.sequence_connection_work is None else self.sequence_connection_work.retained_bytes)
                 + (0 if self.sequence_polarity_work is None else self.sequence_polarity_work.retained_bytes)
-                + (0 if self.coherent_cross_role_work is None else self.coherent_cross_role_work.retained_byte_bound))
+                + (0 if self.coherent_cross_role_work is None else self.coherent_cross_role_work.retained_byte_bound)
+                + (0 if self.projection_snapshot_work is None else self.projection_snapshot_work.retained_byte_bound))
 
     def __post_init__(self) -> None:
+        if self.projection_snapshot_work is not None and not isinstance(self.projection_snapshot_work, ProjectionSnapshotWork):
+            raise TypeError('projection snapshots require their original source work receipt')
         if self.coherent_cross_role_work is not None and not isinstance(self.coherent_cross_role_work,CoherentCrossRoleWork):
             raise TypeError('Cross role work requires its complete typed source receipt')
         if type(self.photo_frame_cross_role_value_visit_bound) is not int or self.photo_frame_cross_role_value_visit_bound < 0:
@@ -240,7 +254,8 @@ class TemplateMeasurementWorkReceipt:
             raise TypeError("measurement work requires typed native association work")
         if self.peak_temporary_bytes != combined_measurement_peak(self.coverage_receipts,self.exterior_work,
                 self.sequence_connection_work,association,self.native_continuity_work,
-                self.source_width_chain_retained_bytes,self.sequence_polarity_work,self.coherent_cross_role_work):
+                self.source_width_chain_retained_bytes,self.sequence_polarity_work,self.coherent_cross_role_work,
+                self.projection_snapshot_work):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -759,9 +774,21 @@ class PreparedTemplateLane(RegisteredTemplateLane):
     photo_frame_registration_stage: PhotoFrameCrossRegistrationStage | None = None
     initial_cross_source_input: InitialCrossSourceInput | None = None
     initial_cross_source_input_work_bound: int = 0
+    phase_projection_snapshots: PhaseProjectionSnapshotPortfolio | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        snapshots = self.phase_projection_snapshots
+        if ((None if snapshots is None else snapshots.work) != self.measurement_work.projection_snapshot_work
+                or snapshots is not None and not isinstance(snapshots, PhaseProjectionSnapshotPortfolio)):
+            raise ValueError('prepared phase lost its paid numeric snapshot portfolio')
+        if snapshots is not None:
+            scopes = {scope.scope_id: scope for scope in self.phase_competition.competition_scopes}
+            for snapshot in snapshots.snapshots:
+                scope = scopes.get(snapshot.scope_id)
+                if scope is None or snapshot.record_ordinal >= len(scope.members):
+                    raise ValueError('projection snapshot leaves the complete producer ledger')
+                snapshot.validate_member(scope.members[snapshot.record_ordinal])
         capture = self.initial_cross_source_input
         if (type(self.initial_cross_source_input_work_bound) is not int
                 or not 0 <= self.initial_cross_source_input_work_bound
@@ -875,7 +902,9 @@ class PreparedTemplateLane(RegisteredTemplateLane):
                     self.measurement_plan.pixel_bounds.max_peak_temporary_bytes, self.photo_frame_registration_stage,
                     self.measurement_work.late_stage_peak_temporary_bytes,
                     self.phase_competition.receipt.peak_temporary_bytes + chain_bytes,
-                    self.cross_registration_work.membership_cache_peak_temporary_bytes + chain_bytes)
+                    self.cross_registration_work.membership_cache_peak_temporary_bytes + chain_bytes,
+                    projection_snapshot_bytes=(0 if self.measurement_work.projection_snapshot_work is None else
+                        self.measurement_work.projection_snapshot_work.retained_byte_bound))
                 or photo_work.maximum_work_units is not None):
             raise ValueError('canonical photo-local support changed its compiled work bounds')
         if photo_bindings:
@@ -1285,7 +1314,8 @@ def photo_frame_early_live_temporary_bytes(measurement, phase_peak, registration
         measurement.sequence_connection_work,
         source_width_chain_retained_bytes=measurement.source_width_chain_retained_bytes,
         sequence_polarity=measurement.sequence_polarity_work,
-        coherent_cross_role=measurement.coherent_cross_role_work)
+        coherent_cross_role=measurement.coherent_cross_role_work,
+        projection_snapshot_work=measurement.projection_snapshot_work)
     return measured + phase_peak + cross_registration_retained_byte_bound(
         registration, before_membership=True)
 

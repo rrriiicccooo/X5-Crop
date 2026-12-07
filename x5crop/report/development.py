@@ -315,6 +315,7 @@ def development_report_facts(
                 "measurement_work": typed_read_model(
                     lane.prepared.measurement_work
                 ),
+                "phase_projection_snapshots": typed_read_model(lane.prepared.phase_projection_snapshots),
                 "sequence_polarity_views": typed_read_model(lane.prepared.sequence_polarity_views),
                 "work": {
                     "measurement_query_count": (

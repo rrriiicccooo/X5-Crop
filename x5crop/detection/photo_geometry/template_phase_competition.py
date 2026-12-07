@@ -253,6 +253,7 @@ def fit_template_phase(
         tuple[tuple[int, ObservationId], ...] | None
     ) = None,
     max_observations: int = 512,
+    projection_snapshot_capture=None,
 ) -> PhaseFitResult:
     """Fit `{phase, W, pitch}` without building a chain product."""
 
@@ -383,6 +384,8 @@ def fit_template_phase(
                 tuple(item.observation_id for item in contact_edges),
                 tuple(item.observation_id for item in overlap_pairs)),
         )
+        if projection_snapshot_capture is not None:
+            projection_snapshot_capture.commit_scope(scope)
         return replace(result, competition_scopes=(scope,),
             competition_scope_evaluations=(scope.scope_id,),
             current_competition_scope_id=scope.scope_id,
@@ -881,6 +884,8 @@ def fit_template_phase(
                 direct_role_authority=projection.input_direct_role_authority,
             )
             if conflicts:
+                if projection_snapshot_capture is not None:
+                    projection_snapshot_capture.capture(index, candidate.fit, projected.fit, projection)
                 projected = None
                 projection = replace(
                     projection,

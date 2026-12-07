@@ -156,6 +156,69 @@ def _registered_replay_identity_context(lane, read_proof):
     return source_identity_scope(reserved_ids=names, registered_keys=keys)
 
 
+def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, queries, read_proof):
+    """Recreate capture in the original full-input flow, without a second LP per snapshot."""
+    from x5crop.detection.photo_geometry.template_projection_snapshots import (
+        PhaseProjectionSnapshotPortfolio, ProjectionSnapshotCapture,
+    )
+    from x5crop.detection.photo_geometry.projection_snapshot_context import projection_snapshot_plan
+    from x5crop.detection.photo_geometry.template_runtime_model import (
+        TemplateMeasurementWorkReceipt, combined_measurement_peak,
+    )
+    from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane
+    from x5crop.detection.photo_geometry.template_phase import fit_template_phase_candidate_with_adjacency_relations
+    raw = lane.get('phase_projection_snapshots')
+    if 'phase_projection_snapshots' not in lane or raw != production.get('phase_projection_snapshots'):
+        raise ValueError('projection snapshots changed between ordinary and development reports')
+    measured = read_proof(lane['measurement_work'], TemplateMeasurementWorkReceipt)
+    portfolio = None if raw is None else read_proof(raw, PhaseProjectionSnapshotPortfolio)
+    if (None if portfolio is None else portfolio.work) != measured.projection_snapshot_work:
+        raise ValueError('projection snapshots lost their original source work charge')
+    if production.get('projection_snapshot_work') != typed_read_model(measured.projection_snapshot_work):
+        raise ValueError('projection snapshot work changed between reports')
+    initial = replace(measured, coarse_native_association_work=None, native_continuity_work=None,
+        source_width_chain_retained_bytes=0, source_width_chain_value_visit_bound=0,
+        coherent_cross_role_work=None, photo_frame_cross_role_value_visit_bound=0,
+        projection_snapshot_work=None,
+        pixel_query_count=(sum(item.pixel_query_count for item in measured.coverage_receipts)
+            + (0 if measured.exterior_work is None else measured.exterior_work.pixel_query_count)
+            + (0 if measured.sequence_connection_work is None else measured.sequence_connection_work.pixel_query_count)),
+        peak_temporary_bytes=combined_measurement_peak(measured.coverage_receipts, measured.exterior_work,
+            measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work))
+    original_inputs = replace(inputs, global_lattice_evidence=replace(inputs.global_lattice_evidence,
+                                                                    frame_width_observation_ids=()))
+    bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, inputs.template.count)
+    plan = projection_snapshot_plan(original_inputs, initial, bounds)
+    if plan is None:
+        if portfolio is not None:
+            raise ValueError('projection snapshot portfolio has no registered topology inputs')
+        return None, {}
+    if portfolio is None or portfolio.plan != plan:
+        raise ValueError('projection snapshot plan changed its exact original source allowance')
+    collector = ProjectionSnapshotCapture(plan)
+    query_ids = tuple(item.query.query_id for item in original_inputs.sequence_measurement_sets)
+    original_scopes = tuple(scope for scope in phase.competition_scopes
+        if scope.input_context is not None
+        and scope.input_context.sequence_measurement_query_ids == query_ids
+        and scope.phase_authority_px == original_inputs.phase_authority_px
+        and scope.input_context.contact_observation_ids == tuple(
+            item.observation_id for item in original_inputs.contact_edge_observations)
+        and scope.input_context.overlap_observation_ids == tuple(
+            item.observation_id for item in original_inputs.overlap_edge_pair_observations))
+    replay_scopes = ()
+    if original_scopes:
+        with source_identity_scope():
+            replay = fit_template_phase_candidate_with_adjacency_relations(
+                original_inputs, projection_snapshot_capture=collector)
+        replay_scopes = replay.result.competition_scopes
+        if set(scope.scope_id for scope in replay_scopes) != set(scope.scope_id for scope in original_scopes):
+            raise ValueError('projection snapshots changed their actual producing scope set')
+    expected = collector.finish()
+    if expected != portfolio:
+        raise ValueError('projection snapshots or paid work cannot replay from registered source inputs')
+    return portfolio, {scope.scope_id: scope for scope in replay_scopes}
+
+
 def validate_complete_phase_output(lane, production, measurement, *, layout, read_proof,
                                    complete_phase_validation_requested, source_output_count):
     if type(complete_phase_validation_requested) is not bool or not complete_phase_validation_requested:
@@ -188,6 +251,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     if sequence != inputs.sequence_measurement_sets or inputs.scale_px_per_mm != scales.width_axis_px_per_mm:
         raise ValueError("complete phase output changed its registered sequence measurement domain")
     by_query = {item.query.query_id: item for item in sequence}
+    snapshots, captured_scopes = _replay_projection_snapshots(
+        lane, production, inputs, phase, source_lane, queries, read_proof)
     for scope in phase.competition_scopes:
         context = scope.input_context
         if (context is None or context.scale_px_per_mm != scales.width_axis_px_per_mm
@@ -202,6 +267,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         if (tuple(item.observation_id for item in contact) != context.contact_observation_ids
                 or tuple(item.observation_id for item in overlap) != context.overlap_observation_ids):
             raise ValueError("complete phase producer lost registered topology inputs")
+        if scope.scope_id in captured_scopes:
+            if captured_scopes[scope.scope_id] != scope:
+                raise ValueError('projection snapshot replay changed its complete producer scope')
+            continue
         with source_identity_scope():
             replay = fit_template_phase(inputs.observations, scope.template,
                 separator_bands=inputs.separator_bands, outer_material_boundaries=inputs.outer_material_boundaries,
@@ -323,6 +392,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 else measurement_work.sequence_polarity_work.value_visit_bound
             )
             pre_source_visits += measurement_work.source_width_chain_value_visit_bound
+            pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
+                                 measurement_work.projection_snapshot_work.charged_value_visit_bound)
             pre_late_peak = late_measurement_peak(
                 measurement_work.coverage_receipts,
                 measurement_work.exterior_work,
@@ -332,6 +403,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 ),
                 sequence_polarity=measurement_work.sequence_polarity_work,
                 coherent_cross_role=None,
+                projection_snapshot_work=measurement_work.projection_snapshot_work,
             )
             stripped_base = replace(
                 base,
@@ -394,6 +466,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from .current_output_validation import read_current_output_records
     capture, qualification = read_current_output_records(production, read_proof=read_proof)
     prepared = SimpleNamespace(lane=source_lane, layout=layout, phase_input=inputs,
+        phase_projection_snapshots=snapshots,
         cross_input=cross_input,
         initial_cross_source_input=capture, output_slot_count=phase.template.count,
         source_frame_width_authority=read_proof(lane['source_frame_width_authority'],SourceFrameWidthAuthority),

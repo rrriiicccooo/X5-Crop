@@ -43,6 +43,8 @@ from .output_model import ResolvedOutputSlots, SharedStripDirection
 from .profile_adapters import cross_profile_from_regions, sequence_profile_from_regions
 from .registered_measurement import measure_registered_queries
 from .transition_peak_validation import validate_peak_source_measurements
+from .projection_snapshot_context import projection_snapshot_plan
+from .template_projection_snapshots import ProjectionSnapshotCapture
 from .sequence_edge_families import merge_sequence_edge_families
 from .separator_observations import build_format_separator_bands
 from .observation_types import (
@@ -1205,11 +1207,21 @@ def prepare_template_lane(
     )
     # A producer bound is terminal even when a fresh fit could stay inside
     # the aggregate receipt limit. Do not restart competition after it.
+    snapshot_plan = projection_snapshot_plan(phase_input, work, measurement_plan.pixel_bounds)
+    snapshot_capture = None if snapshot_plan is None else ProjectionSnapshotCapture(snapshot_plan)
     phase_candidate = (
         TemplatePhaseCandidateCompetition(base_phase, ())
         if base_phase.status == PhaseFitStatus.BOUND_EXCEEDED
-        else fit_template_phase_candidate_with_adjacency_relations(phase_input)
+        else fit_template_phase_candidate_with_adjacency_relations(phase_input,
+            projection_snapshot_capture=snapshot_capture)
     )
+    phase_projection_snapshots = None if snapshot_capture is None else snapshot_capture.finish()
+    snapshot_work = None if phase_projection_snapshots is None else phase_projection_snapshots.work
+    work = replace(work, projection_snapshot_work=snapshot_work,
+        peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
+            work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
+            work.source_width_chain_retained_bytes, work.sequence_polarity_work, work.coherent_cross_role_work,
+            snapshot_work))
     if pitch_lattice_bound_exceeded:
         phase_candidate = replace(
             phase_candidate,
@@ -1268,7 +1280,7 @@ def prepare_template_lane(
         source_width_chain_value_visit_bound=width_chain_visits,
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
-            width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work))
+            width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,work.projection_snapshot_work))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1351,7 +1363,8 @@ def prepare_template_lane(
     work = replace(work, coherent_cross_role_work=cross.coherent_role_work,
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
-            work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work))
+            work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work,
+            work.projection_snapshot_work))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1401,7 +1414,8 @@ def prepare_template_lane(
     work = replace(work, coarse_native_association_work=association_work,
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                        work.sequence_connection_work,association_work,work.native_continuity_work,
-                       width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work))
+                       width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
+                       work.projection_snapshot_work))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1413,7 +1427,8 @@ def prepare_template_lane(
             pixel_query_count=work.pixel_query_count + continuity.work.pixel_query_count,
             peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
-                width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work))
+                width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
+                work.projection_snapshot_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)
@@ -1427,7 +1442,8 @@ def prepare_template_lane(
         photo_support_maximum_temporary_bytes=photo_frame_following_support_memory_bound(
             measurement_plan.pixel_bounds.max_peak_temporary_bytes, frame_registration,
             work.late_stage_peak_temporary_bytes, phase.receipt.peak_temporary_bytes + width_chain_bytes,
-            cross.work_receipt.membership_cache_peak_temporary_bytes + width_chain_bytes),
+            cross.work_receipt.membership_cache_peak_temporary_bytes + width_chain_bytes,
+            projection_snapshot_bytes=0 if snapshot_work is None else snapshot_work.retained_byte_bound),
     )
     source_geometry = context.source_scan_geometry
     phase = context.phase_competition
@@ -1453,6 +1469,7 @@ def prepare_template_lane(
         source_scan_geometry=source_geometry,
         source_frame_width_authority=source_frame_width_authority,
         phase_input=phase_input,
+        phase_projection_snapshots=phase_projection_snapshots,
         cross_input=cross_input,
         phase_competition=phase,
         cross_competition=cross_competition,

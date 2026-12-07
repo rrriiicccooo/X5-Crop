@@ -291,6 +291,7 @@ def retain_pre_local_phase_proposal(
 
 def fit_template_phase_candidate_with_adjacency_relations(
     phase_input: TemplatePhaseInput,
+    *, projection_snapshot_capture=None,
 ) -> TemplatePhaseCandidateCompetition:
     """Resolve discrete/local competition before placement-bound source W."""
 
@@ -326,6 +327,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
             phase_input.calibrated_nominal_grid_prior
         ),
         max_observations=max_observations,
+        projection_snapshot_capture=projection_snapshot_capture,
     )
     if normal.status != PhaseFitStatus.RESOLVED or normal.best is None:
         # Discrete identity ambiguity does not erase a positioned candidate's
@@ -481,6 +483,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
             and binding.use == SequenceBindingUse.PHASE_ANCHOR
         ),
         max_observations=max_observations,
+        projection_snapshot_capture=projection_snapshot_capture,
     )
     adjusted = replace(
         adjusted,

@@ -618,10 +618,11 @@ def validate_photo_frame_following_membership(stage, membership):
 
 
 def photo_frame_following_support_memory_bound(maximum_temporary_bytes, stage,
-        late_measurement_temporary_bytes, phase_peak_temporary_bytes, membership_peak_temporary_bytes):
+        late_measurement_temporary_bytes, phase_peak_temporary_bytes, membership_peak_temporary_bytes,
+        *, projection_snapshot_bytes=0):
     """Reserve retained late inputs while earlier native registration stays alive."""
     if stage is None:
-        return maximum_temporary_bytes
+        return max(0, maximum_temporary_bytes-projection_snapshot_bytes)
     return max(0, maximum_temporary_bytes-stage.started_retained_byte_bound-max(
         late_measurement_temporary_bytes, phase_peak_temporary_bytes, membership_peak_temporary_bytes))
 

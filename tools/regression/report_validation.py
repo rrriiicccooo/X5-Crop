@@ -2399,6 +2399,9 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.template_current_output import (
         CurrentOutputQualification, CurrentOutputQualificationWork, InitialCrossSourceInput,
     )
+    from x5crop.detection.photo_geometry.template_projection_snapshots import (
+        PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork,
+    )
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2422,7 +2425,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      GlobalCommonSizeRecovery, NativeMemberReviewPortfolio, FixedWindowCenterReview,
                      SourceGeometryReconciliation, CurrentOutputQualification,
                      CurrentOutputQualificationWork, InitialCrossSourceInput,
-                     CoherentCrossRoleSupport, CoherentCrossRoleWork):
+                     CoherentCrossRoleSupport, CoherentCrossRoleWork,
+                     PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -4648,6 +4652,10 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         coherent_work = (None if work.get('coherent_cross_role_work') is None else
                          _read_common_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
         coherent_visits = 0 if coherent_work is None else coherent_work.value_visit_bound
+        from x5crop.detection.photo_geometry.template_projection_snapshots import ProjectionSnapshotWork
+        snapshot_work = (None if work.get('projection_snapshot_work') is None else
+                         _read_common_proof(work['projection_snapshot_work'], ProjectionSnapshotWork))
+        snapshot_visits = 0 if snapshot_work is None else snapshot_work.charged_value_visit_bound
         frame_coherent_visits = work.get('photo_frame_cross_role_value_visit_bound', 0)
         if type(frame_coherent_visits) is not int or frame_coherent_visits < 0:
             raise ValueError("Frame Cross role work source charge is invalid")
@@ -4662,7 +4670,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["completed_query_count"] != sum(item["complete"] for item in receipts) + 1
             or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + dense.pixel_query_count + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
-                dense,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work)
+                dense,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work,
+                snapshot_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
@@ -4712,6 +4721,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + sequence_visits
                 + polarity_visits
                 + chain_visits
+                + snapshot_visits
             )
             pre_late_peak = late_measurement_peak(
                 tuple(
@@ -4723,6 +4733,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 source_width_chain_retained_bytes=chain_retained,
                 sequence_polarity=polarity_work,
                 coherent_cross_role=None,
+                projection_snapshot_work=snapshot_work,
             )
             expected_persistent_bytes = (
                 pre_late_peak
@@ -4758,7 +4769,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"]
                 + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
-                + polarity_visits + coherent_visits + frame_coherent_visits > bounds.max_pixel_queries
+                + polarity_visits + coherent_visits + frame_coherent_visits + snapshot_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -4771,7 +4782,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         if "work" in lane and lane["work"]["peak_source_value_visit_bound"] != (
                 sum(item["peak_source_value_visit_bound"] + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
-                + polarity_visits + coherent_visits + frame_coherent_visits):
+                + polarity_visits + coherent_visits + frame_coherent_visits + snapshot_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations

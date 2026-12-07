@@ -109,6 +109,14 @@ class ReportWriteViewContractTest(unittest.TestCase):
         class MappingModel(dict):
             value: int = 7
 
+        @dataclass
+        class SequenceModel(list):
+            value: int = 9
+
+        @dataclass(frozen=True, init=False)
+        class TupleModel(tuple):
+            value: int = 11
+
         mapping_model = MappingModel()
         mapping_model["ignored_mapping_entry"] = 3
         source = Model(
@@ -126,6 +134,8 @@ class ReportWriteViewContractTest(unittest.TestCase):
                                  {"1": "one", "(2, 3)": "tuple-key"})
                 self.assertNotIn("_private", result)
                 self.assertEqual(convert(mapping_model), {"value": 7})
+                self.assertEqual(convert(SequenceModel()), {"value": 9})
+                self.assertEqual(convert(TupleModel(("hidden",))), {"value": 11})
 
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / "report.jsonl"

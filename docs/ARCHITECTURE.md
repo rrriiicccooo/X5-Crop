@@ -3330,6 +3330,27 @@ native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身�
 `disposition=physically_refuted` 只解除这份条件解释的共同窗口义务，不排除其原始 observation 的其它映射。
 其余记录分别为 `qualified_output` 或 `unresolved`；未知成员仍阻断完整证明。
 
+正式完整输入的正常／实测邻接 phase flow 在唯一登记伙伴反证使候选终止前，可由
+`template_projection_snapshots.py` 保留当时已经计算的 input fit、checked fit 和原 eligible projection。
+`PhaseProjectionSnapshot.scope=numeric_snapshot_only` 仅证明数值来源，绑定原 scope、record ordinal、
+完整输入及原失败 projection 的角色退出 provenance；不保留物理结论、不改原失败记录、scope identity、
+候选次序或原有输出资格。原始 fit 与 checked fit 的联合包络不得混用。
+后置历史核验只在该成员自己的 checked fit 和原 scope 的具名 query／pair 上重新调用原邻接 owner；
+完整走廊、唯一伙伴、原生角色与完整 signed-gap 条件仍须实际通过。失败标签和 reason 文本不能成为
+反证。即使恢复反证，`projection_failed` 及其它准入缺口继续保留，不能取得 W／H／Cross 或输出权限。
+
+`projection_snapshot_context.py` 在读取数值正文前，用原登记观察／band 数、role 数、trace 数和六次
+fit 上限，推导原 seed、scope、数值缓存及 coverage 临存包络；先从原 source 池扣除早期测量和该包络，
+再准入额外快照。计划工作为 `4096+128*(N+R+Q+ΣT)`，单份完整冻结结构有 n 个值节点时，额外逻辑
+存储为 `4096+64n`、来源值费用为 `4096+17n`，分别覆盖正文／引用元数据、一次 shape 预检和至多十六次
+构造或父来源核对。不是进程 RSS，也不新增资源池。容量沿用原观察／role 推导的 seed 上界乘六次 fit；
+逐份预检剩余来源值和完整正文存储，失败清空整个额外组合，保留已付工作、尝试数与较高峰值。
+`TemplateMeasurementWorkReceipt.projection_snapshot_work` 在 source W、coherent、Frame、后续关联及
+当前输出之前计入原 `128N_source` 与 `10N_source+32 MiB` 余额；快照正文由 Prepared lane 单独持有，
+不重复计入原 scope 存储。完整历史验证另预留其持续存活量，不用历史峰代替存活量。
+普通／开发报告保存同一组合和来源费用；严格回放重建实际完整输入 flow 及原余额，额外早期 scope
+仍按其自身上下文重放。物理反证不触发额外 fit、LP 或像素查询，仍消费原全集历史验证额度。
+
 全局 Cross 未闭合且其余成员前提完整时，`template_phase_native_output.py` 可消费本 source 已冻结的逐照片
 测量父项。成员先由自己的原生边、direct-role facts 和 W 建立全部原生 domain；自身 W 与当前测量父项的
 W 必须各自 supported，完整物理输入逐字段相同。两份真实 W 的 `authority_id` 和 `placement_scope`
@@ -4207,6 +4228,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_phase_native_output.py`、`template_cross_numeric_reuse.py` | 历史成员自己的原生域与完整输入核对、同源完整数值复用、独立逐照片输出资格；不借用当前解释权限或选择历史解释 |
 | `photo_geometry/template_member_numeric_work.py`、`template_cross_numeric_work.py`、`template_photo_frame_output_work.py` | 条件原生输出的实际比较、构造／验证／窗口循环与临时内存预留，沿用原历史工作池 |
 | `photo_geometry/template_member_refutation.py` | 归约本成员的明确原生物理反证；保留完整记录，解除具名条件解释的共同窗口义务；不将缺证当排除或选择 winner |
+| `photo_geometry/template_projection_snapshots.py`、`projection_snapshot_context.py` | 在原 source 额度内保留终止前已算数值状态及其来源账目；仅供原物理 owner 独立复核，不授予反证或输出权限 |
 | `photo_geometry/template_common_source_size.py` | 全部具名成员共同认可的原生完整 pair、独立直接 H、共同固定尺寸及逐成员条件尺寸对账；不改写成员自身几何 |
 | `photo_geometry/template_gate.py` | selected-only CandidateGate facts；不生成、选择或删除 proposal |
 | `x5crop/detection/output_deskew.py` | approved-only 6–24 trace、role-free、candidate-independent 的可选输出角度 observation |

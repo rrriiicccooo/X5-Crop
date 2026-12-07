@@ -64,15 +64,23 @@ def _convert_read_model(value: Any, *, share_frozen_templates: bool) -> Any:
         return item
 
     def convert(item):
-        if type(item) in _SCALAR_TYPES:
+        item_type = type(item)
+        if item_type in _SCALAR_TYPES:
             return item
-        if type(item) in _INTERVAL_TYPES:
+        if item_type in _INTERVAL_TYPES:
             # Fixed value objects have only these two public fields. A fresh
             # leaf dict is cheaper than occupying a frozen graph memo slot.
             minimum, maximum = item.minimum, item.maximum
             return {"minimum": minimum if type(minimum) in _SCALAR_TYPES else convert(minimum),
                     "maximum": maximum if type(maximum) in _SCALAR_TYPES else convert(maximum)}
-        kind,frozen,names = _model_layout(type(item))
+        # Exact built-in containers have no model fields. Subclasses still
+        # use the original dataclass-before-container conversion precedence.
+        if item_type is tuple or item_type is list:
+            return [child if type(child) in _SCALAR_TYPES else convert(child) for child in item]
+        if item_type is dict:
+            return {str(key): child if type(child) in _SCALAR_TYPES else convert(child)
+                    for key, child in item.items()}
+        kind,frozen,names = _model_layout(item_type)
         if kind == 'bytes':
             return f"<bytes:{len(item)}>"
         if kind == 'enum':

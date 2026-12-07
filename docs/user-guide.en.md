@@ -115,6 +115,9 @@ Independent native width measurements retained within a joint width result can a
 top/bottom checks. Their full measured range and original weak-boundary uncertainty remain protected.
 Refuted records and their evidence remain visible; common windows cover the complete remaining set. Missing evidence,
 failed fitting, or failed budgets do not exclude an interpretation. This validation does not automatically select another proposal.
+When a positioning proposal terminates because of a registered adjacent-boundary conflict, reports can retain its
+actual numeric state before rejection and recheck the original measurements in that state. The original failure remains
+visible; only independently established physical evidence removes that interpretation's common-window obligation.
 Members with missing qualification evidence remain in the set;
 when prerequisites are unmet, their evidence remains and output geometry and budget are explicitly marked unevaluated.
 Registered adjacency relations are jointly checked against each member's original boundaries. Missing independent
