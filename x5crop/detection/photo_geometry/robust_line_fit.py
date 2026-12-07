@@ -138,6 +138,140 @@ def physical_line_region_in_slopes(
     return PhysicalLineRegion(reference_trace_px, vertices)
 
 
+def physical_line_region_intersection_work_bound(
+    left_vertex_count: int,
+    right_vertex_count: int,
+) -> dict[str, int]:
+    """Return a conservative bound for one complete region intersection.
+
+    The left region is the polygon being clipped and the right region supplies
+    the support slabs.  Four axis slabs and two slabs for each right edge give
+    ``H = 2 * Vr + 4`` possible clips.  A clip can add at most one vertex, so
+    the sum of the repeated closing-vertex evaluations is bounded by
+    ``H * (Vl + 1) + H * (H - 1) // 2``.  The other entries keep the
+    reference-change and support-projection work visible without adding fields
+    to an existing numerical-work receipt.  The scratch bound counts borrowed
+    input vertices separately from the simultaneously live polygon and support
+    slots: a clip may retain the old tuple while its result list and returned
+    tuple coexist, while the changed right tuple and support values remain live.
+    """
+
+    if (
+        type(left_vertex_count) is not int
+        or left_vertex_count < 1
+        or type(right_vertex_count) is not int
+        or right_vertex_count < 1
+    ):
+        raise ValueError("physical line intersection counts must be positive integers")
+    half_plane_count = 2 * right_vertex_count + 4
+    return {
+        "half_plane_count": half_plane_count,
+        "polygon_clip_count": half_plane_count,
+        "polygon_vertex_evaluation_count": (
+            half_plane_count * (left_vertex_count + 1)
+            + half_plane_count * (half_plane_count - 1) // 2
+        ),
+        # Two axis projections plus one projection for every right vertex per
+        # possible right edge.  Zero-length edges only reduce the actual work.
+        "support_projection_evaluation_count": (
+            2 * right_vertex_count + right_vertex_count * right_vertex_count
+        ),
+        "reference_change_vertex_count": right_vertex_count,
+        # Three polygon slots cover the largest input tuple, result list, and
+        # returned tuple during a clip.  Three right-domain slots cover the
+        # borrowed input, changed-basis tuple, and support values.  The fixed
+        # allowance covers one crossing vertex per result plus scalar/edge
+        # temporaries; input vertices are not charged as newly allocated data.
+        "scratch_vertex_bound": (
+            3 * (left_vertex_count + half_plane_count)
+            + 3 * right_vertex_count
+            + 8
+        ),
+    }
+
+
+def intersect_physical_line_regions(
+    left: PhysicalLineRegion,
+    right: PhysicalLineRegion,
+    *,
+    work: dict[str, int] | None = None,
+) -> PhysicalLineRegion | None:
+    """Intersect two complete correlated physical line regions.
+
+    Both inputs are already-typed raw physical domains; this helper does not
+    infer membership, roles, or any independent position/slope votes.  The
+    returned region uses ``left.reference_trace_px``.  Right vertices are
+    changed to that basis with ``p_new = p_old + slope * (new_ref - old_ref)``
+    before the complete convex intersection is clipped.  Axis and edge-normal
+    support slabs retain point, segment, tangent, and two-dimensional domains.
+    """
+
+    if not isinstance(left, PhysicalLineRegion) or not isinstance(right, PhysicalLineRegion):
+        raise ValueError("physical line intersection requires typed regions")
+    if work is not None:
+        if not isinstance(work, dict):
+            raise TypeError("physical line intersection work must be a mutable dictionary")
+        for key in ("polygon_clip_count", "polygon_vertex_evaluation_count"):
+            value = work.setdefault(key, 0)
+            if type(value) is not int or value < 0:
+                raise ValueError("physical line intersection work counts must be non-negative integers")
+
+    reference = left.reference_trace_px
+    reference_delta = reference - right.reference_trace_px
+    right_vertices = tuple(
+        (position + slope * reference_delta, slope)
+        for position, slope in right.vertices
+    )
+    if any(
+        not math.isfinite(value)
+        for vertex in right_vertices
+        for value in vertex
+    ):
+        raise ValueError("physical line intersection change of basis is non-finite")
+
+    vertices = left.vertices
+
+    def clip_support(normal_x: float, normal_y: float, values: tuple[float, ...]) -> bool:
+        nonlocal vertices
+        minimum = min(values)
+        maximum = max(values)
+        vertices = _clip_line_region(
+            vertices, normal_x, normal_y, maximum, _work=work,
+        )
+        if not vertices:
+            return False
+        vertices = _clip_line_region(
+            vertices, -normal_x, -normal_y, -minimum, _work=work,
+        )
+        return bool(vertices)
+
+    # Axis slabs are necessary for point and segment regions, even when no
+    # non-zero edge normal exists.
+    for axis in (0, 1):
+        values = tuple(vertex[axis] for vertex in right_vertices)
+        if not clip_support(1.0 if axis == 0 else 0.0,
+                            1.0 if axis == 1 else 0.0, values):
+            return None
+
+    previous = right_vertices[-1]
+    for current in right_vertices:
+        delta_position = current[0] - previous[0]
+        delta_slope = current[1] - previous[1]
+        previous = current
+        length = math.hypot(delta_position, delta_slope)
+        if length == 0.0:
+            continue
+        normal_x = -delta_slope / length
+        normal_y = delta_position / length
+        values = tuple(
+            normal_x * position + normal_y * slope
+            for position, slope in right_vertices
+        )
+        if not clip_support(normal_x, normal_y, values):
+            return None
+    return PhysicalLineRegion(reference, vertices) if vertices else None
+
+
 def physical_line_alternative_work_bound(
     vertex_count: int, candidate_counts: tuple[int, ...],
 ) -> int:
