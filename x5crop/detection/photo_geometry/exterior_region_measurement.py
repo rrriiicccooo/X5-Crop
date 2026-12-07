@@ -312,8 +312,11 @@ def _weak_prefixes(sums: np.ndarray, query: ExteriorRegionQuery) -> tuple[np.nda
             # own median/MAD and the returned mask keeps source coordinates.
             scratch = field.T.copy()
             center = np.median(scratch, axis=1, overwrite_input=True)
-            np.subtract(field.T, center[:, None], out=scratch)
-            np.abs(scratch, out=scratch)
+            # Every caller owns a fresh field and discards it after this
+            # mask. Keep its signed deviation for the final z predicate;
+            # only the absolute copy is partitioned for the original MAD.
+            np.subtract(field.T, center[:, None], out=field.T)
+            np.abs(field.T, out=scratch)
             minimum_scale = KERNEL_AREA*REGISTERED_UINT8_QUANTIZATION_STEP
             # A strict majority below this outward-safe bound proves that
             # the original MAD scale is clamped to its existing floor.
@@ -325,9 +328,8 @@ def _weak_prefixes(sums: np.ndarray, query: ExteriorRegionQuery) -> tuple[np.nda
             else:
                 mad = np.median(scratch, axis=1, overwrite_input=True)
                 scale = np.maximum(minimum_scale, NORMAL_MAD_SCALE*mad)
-            np.subtract(field.T, center[:, None], out=scratch)
-            scratch /= scale[:, None]
-            mask = (scratch >= threshold).T
+            np.divide(field.T, scale[:, None], out=field.T)
+            mask = (field.T >= threshold).T
             peak = max(peak, base + field.nbytes + scratch.nbytes + mask.nbytes
                        + 4*center.nbytes)
             return mask

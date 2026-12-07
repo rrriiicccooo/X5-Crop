@@ -153,6 +153,9 @@ class ExteriorRegionMeasurementContractTest(unittest.TestCase):
         overlapping_window_domains = set()
         for height in (600, 605):
             source = rng.integers(0, 256, (height, 101), dtype=np.uint8)
+            # Borrowed source pixels must remain immutable while private
+            # gradient/tone/texture buffers are consumed in place.
+            source.flags.writeable = False
             for scale in (10., 75., 300.):
                 for layout in ("horizontal", "vertical"):
                     with self.subTest(height=height, scale=scale, layout=layout):

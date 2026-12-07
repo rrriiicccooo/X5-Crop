@@ -341,21 +341,20 @@ def associate_physical_trace_peaks(
             physical_cache[key] = bounds
         return bounds
 
-    def add_required(required, bounds, additions, ranges=None):
+    def add_required(required, bounds, additions, ranges):
         lower, upper, lower_owners, upper_owners = bounds
-        charge('dominance_member_check_count', len(required))
-        changed = list(required)
-        changed_set = set(required)
-        for index in additions:
+        # All callers pass distinct new members from the current pool.
+        # Propagation excludes alternatives on required traces, and each
+        # cached range already includes every old required pair constraint.
+        # Check the extension before materializing the unchanged prefix.
+        for position, index in enumerate(additions):
             charge('dominance_member_check_count')
-            if index in changed_set:
-                continue
-            cached = ranges.get(index) if ranges is not None else None
-            if cached is not None:
-                lower, upper = max(lower, cached[0]), min(upper, cached[1])
-                if lower > upper:
-                    return None
-            for prior in changed[len(required):] if cached is not None else changed:
+            cached = ranges[index]
+            lower, upper = max(lower, cached[0]), min(upper, cached[1])
+            if lower > upper:
+                return None
+            for prior_position in range(position):
+                prior = additions[prior_position]
                 if orders[prior] == orders[index]:
                     return None
                 lo, hi = pair_bounds(prior, index)
@@ -365,9 +364,11 @@ def associate_physical_trace_peaks(
                     upper, upper_owners = hi, (prior, index)
                 if lower > upper:
                     return None
-            changed.append(index)
-            charge('dominance_member_check_count')
-            changed_set.add(index)
+        # Successful construction pays the original prefix and additions;
+        # a rejected extension retains its real checks without making copies.
+        charge('dominance_member_check_count', len(required) + len(additions))
+        changed = list(required)
+        changed.extend(additions)
         # The immutable membership is shared by propagation and child entry;
         # rebuilding it there would scan the same required identities again.
         return frozenset(changed), (lower, upper, lower_owners, upper_owners)
