@@ -276,7 +276,8 @@ class NativeTraceContinuityContractTest(unittest.TestCase):
             longitudinal_support_domain_groups_px=((FiniteInterval(0., 800.),),),
             minimum_shared_trace_support=3, maximum_evaluated_candidates=16)
         self.assertIsNotNone(pool.best)
-        placement = SimpleNamespace(cross_fit=SimpleNamespace(enclosing_support_pair=pool.best.pair,
+        placement = SimpleNamespace(support_connection_for=lambda _identity: None,
+            cross_fit=SimpleNamespace(enclosing_support_pair=pool.best.pair,
             direct_bindings=(pool.best.top_binding, pool.best.bottom_binding)))
         vertices, _ = _support_cross_vertices(placement)
         self.assertTrue(vertices)

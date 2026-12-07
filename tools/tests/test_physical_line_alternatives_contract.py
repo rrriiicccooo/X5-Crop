@@ -55,7 +55,8 @@ class PhysicalLineAlternativesContractTest(unittest.TestCase):
         common, choices, _ = propagate_physical_line_alternatives(parent, rows)
         self.assertEqual(choices, ((0,), (0,)))
         self.assertEqual(common.project(0.), FiniteInterval(1., 2.))
-        self.assertEqual(common.project(10.), FiniteInterval(2., 4.))
+        self.assertAlmostEqual(common.project(10.).minimum, 2., places=12)
+        self.assertAlmostEqual(common.project(10.).maximum, 4., places=12)
 
     def test_no_exact_feasible_branch_is_lost_under_row_or_peak_permutations(self):
         parent = PhysicalLineRegion(0., ((0., -.5), (4., -.5), (4., .5), (0., .5)))

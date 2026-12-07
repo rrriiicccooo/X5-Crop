@@ -766,6 +766,7 @@ class TemplateOutputReprojectionContractTest(unittest.TestCase):
                 # ledger fixed while varying signed W/H and reference state.
                 context = SimpleNamespace(
                     frame_spec=placement.frame_spec,
+                    support_connection_for=lambda _identity: None,
                     sequence_fit=SimpleNamespace(template=SimpleNamespace(direction=direction),
                                                  adjacency_relations=()),
                     cross_fit=SimpleNamespace(

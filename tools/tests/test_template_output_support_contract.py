@@ -723,6 +723,7 @@ class TemplateOutputSupportContractTest(unittest.TestCase):
                 for binding in placement.cross_fit.direct_bindings)))
             for direction in (1, -1):
                 directed = SimpleNamespace(frame_spec=context.frame_spec, cross_fit=context.cross_fit,
+                    support_connection_for=lambda _identity: None,
                     sequence_fit=SimpleNamespace(template=SimpleNamespace(direction=direction), adjacency_relations=()))
                 directed_frame = frame if direction == 1 else replace(frame,
                     start=replace(frame.end, role=BoundaryRole.START),
