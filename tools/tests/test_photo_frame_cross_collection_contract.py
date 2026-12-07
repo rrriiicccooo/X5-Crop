@@ -305,10 +305,7 @@ class PhotoFrameCrossCollectionContractTest(unittest.TestCase):
             )
             coherent = registration.registered.coherent_role_work
             self.assertIsNotNone(coherent)
-            retained_prefix += (
-                collection.work.registration_retained_byte_bounds[index]
-                - coherent.requested_retained_byte_bound
-            )
+            retained_prefix += registration.precoherent_retained_byte_bound
 
         remaining_pairs = (
             budget.maximum_compatible_pairs - budget.initial_compatible_pair_count

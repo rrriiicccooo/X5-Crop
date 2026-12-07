@@ -157,6 +157,19 @@ class PhotoFrameCrossWork:
             raise ValueError('Frame Cross batch lost its started work or retained storage')
 
 
+def _registration_live_bounds(base_bounds, registrations, *, include_coherent=True):
+    """Keep unstarted profiles and the actual immutable returned bodies.
+
+    Admission requests remain in the original plan ledger. Unused search
+    reservations are not allocations that survive a completed Frame.
+    """
+    return tuple(bound if index>=len(registrations) else
+        registrations[index].precoherent_retained_byte_bound
+        +(0 if not include_coherent or registrations[index].registered.coherent_role_work is None
+          else registrations[index].registered.coherent_role_work.requested_retained_byte_bound)
+        for index,bound in enumerate(base_bounds))
+
+
 def _validate_registration_ledger(budget, scopes, registrations, work, lattice_domain_input,
                                   unregistered_peak_associations=(), *, failure_kind=None):
     """One owner for shared registration identity, membership and storage."""
@@ -234,6 +247,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
                       for index,bound in enumerate(original_bounds))
     if any(bound<0 for bound in base_bounds):
         raise ValueError('Frame membership reservation exceeds its complete retained plan')
+    live_bounds=_registration_live_bounds(base_bounds,registrations)
+    precoherent_bounds=_registration_live_bounds(base_bounds,registrations,include_coherent=False)
     base_metadata=sum(work.anchor_competition_metadata_plan_visit_bounds)
     expected_metadata=(base_metadata if registrations else 0)+sum(
         item.metadata_visit_bound for item in admissions if item.admitted)
@@ -257,7 +272,9 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     remaining = MAXIMUM_MEMBERSHIP_VISITS - budget.initial_membership_visit_count
     retained = (budget.initial_retained_scope_bytes + work.domain_proof_retained_byte_bound
                 + work.native_peak_association_retained_byte_bound)
-    extra_memory=extra_metadata=0
+    pending_base_memory=sum(base_bounds)
+    fixed_persistent=persistent-pending_base_memory
+    returned_memory=extra_metadata=0
     fit_prefix_counts=((0,0),(0,0),(0,0))
     admission_peaks=[]
     for index, item in enumerate(registrations):
@@ -272,35 +289,37 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
         if (item.scope != scopes[index] or admission.native_fit_prefix!=expected_fit_prefix
                 or admission.initial_visit_budget!=remaining
                 or admission.initial_retained_scope_prefix_bytes!=retained
-                or admission.available_temporary_bytes!=max(0,budget.maximum_temporary_bytes-persistent-extra_memory)
+                or admission.available_temporary_bytes!=max(0,budget.maximum_temporary_bytes
+                    -fixed_persistent-pending_base_memory-returned_memory)
                 or admission.available_metadata_visits!=budget.maximum_coherent_role_value_visits-base_metadata-extra_metadata
                 or base_bounds[index]!=base_bound
                 or work.anchor_competition_metadata_plan_visit_bounds[index]
                     !=_registration_metadata_work_bound(runs,len(item.original_transition_ids))):
             raise ValueError('Frame Cross registration reset its shared membership allowance')
-        if item.retained_byte_bound>bounds[index]:
+        if item.retained_byte_bound>bounds[index] or item.retained_byte_bound>live_bounds[index]:
             raise ValueError('returned Frame body exceeds its original pre-fit reservation')
-        admission_peaks.append(persistent-budget.following_reserved_temporary_bytes+extra_memory
-                               +admission.temporary_byte_bound)
+        admission_peaks.append(fixed_persistent-budget.following_reserved_temporary_bytes
+                               +pending_base_memory+returned_memory+admission.temporary_byte_bound)
         if receipt is not None:
             remaining -= sum(scope.work.visited_count for scope in receipt.scopes)
         if admission.admitted:
-            extra_memory+=admission.retained_byte_bound
             extra_metadata+=admission.metadata_visit_bound
+        pending_base_memory-=base_bounds[index]
+        returned_memory+=item.precoherent_retained_byte_bound
         if receipt is not None and receipt.state==MembershipState.COMPLETE:
             fit_prefix_counts=_advance_native_fit_prefix(expected_fit_prefix,receipt)
         elif index+1<len(registrations):
             raise ValueError('Frame fit credit cannot pass an incomplete membership search')
         # Coherent proofs are appended only after every original membership
         # search; they did not occupy the earlier per-Frame search prefixes.
-        retained += original_bounds[index]
+        retained += item.precoherent_retained_byte_bound
     raw_sets = tuple(set(item.original_transition_ids) for item in registrations)
     if any(left & right for index, left in enumerate(raw_sets) for right in raw_sets[index + 1:]):
         raise ValueError('Frame Cross batch counted the same original raw peak in different photos')
-    if work.retained_byte_bound != (sum(bounds) + work.solver_retained_byte_bound
+    if work.retained_byte_bound != (sum(live_bounds) + work.solver_retained_byte_bound
                                     + work.domain_proof_retained_byte_bound
                                     + work.native_peak_association_retained_byte_bound):
-        raise ValueError('Frame Cross work dropped planned retained registration or solver storage')
+        raise ValueError('Frame Cross work lost its live registration or solver storage')
     proof_peak = (budget.prior_peak_temporary_bytes + work.domain_proof_retained_byte_bound
                   + work.native_peak_association_retained_byte_bound)
     if lattice_domain_input is not None and work.started_peak_temporary_byte_bound < proof_peak:
@@ -309,20 +328,21 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
     if original_bounds:
         required_peak = max(required_peak, proof_peak + sum(base_bounds) + max(base_bounds),*admission_peaks)
     if work.solver_retained_byte_bound:
-        required_peak = max(required_peak, proof_peak + sum(bounds)
+        required_peak = max(required_peak, proof_peak + sum(live_bounds)
                             + 2 * work.solver_retained_byte_bound)
     for index, item in enumerate(registrations):
         receipt=item.registered.membership_receipt
         if receipt is not None:
-            required_peak = max(required_peak, proof_peak + sum(original_bounds[:index + 1])
+            required_peak = max(required_peak, proof_peak
+                +sum(previous.precoherent_retained_byte_bound for previous in registrations[:index+1])
                 + max((scope.cache_temporary_bytes for scope in receipt.scopes), default=0))
     if work.coherent_role_planning_value_visit_bound:
         preview_bytes=_coherent_role_preview_bytes(registrations)
-        required_peak=max(required_peak,proof_peak+sum(original_bounds)+preview_bytes)
+        required_peak=max(required_peak,proof_peak+sum(precoherent_bounds)+preview_bytes)
     if projected:
         spent=work.coherent_role_planning_value_visit_bound+work.anchor_competition_metadata_visit_bound
         for item in projected:
-            persistent=(proof_peak+budget.following_reserved_temporary_bytes+sum(original_bounds)
+            persistent=(proof_peak+budget.following_reserved_temporary_bytes+sum(precoherent_bounds)
                         +sum(coherent_bounds)-item.requested_retained_byte_bound+preview_bytes)
             if (item.maximum_value_visits != budget.maximum_coherent_role_value_visits-spent
                     or item.maximum_temporary_bytes != budget.maximum_temporary_bytes
@@ -395,6 +415,9 @@ class PhotoFrameCrossRegistrationStage:
         # batch for independent metrology. It cannot relax any numerical,
         # membership, coherent-projection or resource completeness condition.
         coverage_unavailable = self.failure_kind == PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE
+        if ((self.complete or coverage_unavailable)
+                and self.work.started_peak_temporary_byte_bound!=self.work.peak_temporary_byte_bound):
+            raise ValueError('complete Frame registration lost its admitted memory peak')
         if (self.complete or coverage_unavailable) and (len(self.registrations) != self.budget.frame_count
                 or any(not association.complete for item in self.registrations
                        for association in item.peak_associations)
@@ -532,9 +555,7 @@ class PhotoFrameCrossCollection:
             required = budget.prior_peak_temporary_bytes + stage.started_retained_byte_bound
             if self.work.solver_retained_byte_bound:
                 required = max(required, budget.prior_peak_temporary_bytes
-                    + self.work.domain_proof_retained_byte_bound
-                    + self.work.native_peak_association_retained_byte_bound
-                    + sum(self.work.registration_retained_byte_bounds) + 2*self.work.solver_retained_byte_bound)
+                    + self.work.retained_byte_bound+self.work.solver_retained_byte_bound)
             if self.work.peak_temporary_byte_bound < max(required, stage.work.peak_temporary_byte_bound):
                 raise ValueError('Frame Cross collection dropped its chronological memory peak')
         if len(self.assessments)>len(self.registrations):
@@ -549,6 +570,9 @@ class PhotoFrameCrossCollection:
             pairs-=item.competition.receipt.compatible_pair_count
             fits-=item.competition.receipt.evaluated_fit_count
         coverage_unavailable = self.failure_kind == PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE
+        if ((self.complete or coverage_unavailable)
+                and self.work.started_peak_temporary_byte_bound!=self.work.peak_temporary_byte_bound):
+            raise ValueError('complete Frame Cross collection lost its admitted memory peak')
         if (self.complete or coverage_unavailable) and (
                 len(self.registrations)!=budget.frame_count or len(self.assessments)!=budget.frame_count
                 or any(not association.complete for item in self.registrations
@@ -683,10 +707,14 @@ def _validate_coherent_role_original_inputs(batch, per_side_raw_counts):
         return
     original_bounds=tuple(bound-(0 if child is None else child.requested_retained_byte_bound)
         for bound,child in zip(work.registration_retained_byte_bounds,children,strict=True))
+    base_bounds=tuple(bound-(item.membership_admission.retained_byte_bound
+        if item.membership_admission.admitted else 0)
+        for bound,item in zip(original_bounds,registrations,strict=True))
+    live_bounds=_registration_live_bounds(base_bounds,registrations,include_coherent=False)
     metadata_bytes=_coherent_role_preview_bytes(registrations)
     preview_peak=(batch.budget.prior_peak_temporary_bytes+work.domain_proof_retained_byte_bound
                   +work.native_peak_association_retained_byte_bound
-                  +sum(original_bounds)+metadata_bytes)
+                  +sum(live_bounds)+metadata_bytes)
     if preview_peak+batch.budget.following_reserved_temporary_bytes>batch.budget.maximum_temporary_bytes:
         if (any(child is not None for child in children)
                 or batch.failure_kind != PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED
@@ -1038,7 +1066,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     # Independent interiors partition the original source lattice. This
     # additional tracking batch is bounded by one original full-query pass,
     # rather than N full-source passes; all native peaks on each trace remain.
-    prepared=tuple(prepare_photo_frame_cross_measurements(top,bottom) for top,bottom in views)
+    prepared=[prepare_photo_frame_cross_measurements(top,bottom) for top,bottom in views]
     scopes=tuple(item.scope for item in prepared)
     all_associations=tuple(item.peak_associations for item in prepared)
     peak_retained=sum(item.retained_byte_bound for pair in all_associations for item in pair)
@@ -1053,6 +1081,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         runs=cross_registration_runs(item.profile)
         top+=sum(run.role_hint==BoundaryRole.TOP for run in runs)
         bottom+=sum(run.role_hint==BoundaryRole.BOTTOM for run in runs)
+    del item,runs
     if top>budget.maximum_registered_runs_per_role or bottom>budget.maximum_registered_runs_per_role:
         return result(PhotoFrameCrossFailureKind.REGISTERED_RUN_BOUND_EXCEEDED)
     if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
@@ -1066,9 +1095,11 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
     anchor_metadata_visits=metadata_visits
     base_bounds=bounds
+    live_bounds=base_bounds
     membership_persistent=(prior_peak_temporary_bytes+domain_proof_bytes+peak_retained
-        +sum(base_bounds)+max(base_bounds,default=0)+budget.following_reserved_temporary_bytes)
-    extra_memory=0
+        +max(base_bounds,default=0)+budget.following_reserved_temporary_bytes)
+    pending_base_memory=sum(base_bounds)
+    returned_memory=0
     remaining=MAXIMUM_MEMBERSHIP_VISITS-budget.initial_membership_visit_count
     prefix=budget.initial_retained_scope_bytes+domain_proof_bytes+peak_retained
     fit_prefix_counts=((0,0),(0,0),(0,0))
@@ -1077,27 +1108,35 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         registered=register_prepared_photo_frame_cross(item,
             maximum_runs_per_role=budget.maximum_registered_runs_per_role,maximum_membership_visits=remaining,
             initial_retained_scope_prefix_bytes=prefix,
-            maximum_membership_temporary_bytes=max(0,maximum_temporary_bytes-membership_persistent-extra_memory),
+            maximum_membership_temporary_bytes=max(0,maximum_temporary_bytes
+                -membership_persistent-pending_base_memory-returned_memory),
             maximum_membership_metadata_visits=budget.maximum_coherent_role_value_visits-anchor_metadata_visits,
             native_fit_prefix=fit_prefix)
         registrations.append(registered)
         admission=registered.membership_admission
         requested_peak=(membership_persistent-budget.following_reserved_temporary_bytes
-                        +extra_memory+admission.temporary_byte_bound)
+                        +pending_base_memory+returned_memory+admission.temporary_byte_bound)
         peak=max(peak,requested_peak)
+        # No later stage uses this prepared profile. Drop both owners before
+        # charging only the immutable returned registration to the next Frame.
+        prepared[index]=None
+        del item
+        pending_base_memory-=base_bounds[index]
+        returned_memory+=registered.precoherent_retained_byte_bound
+        live_bounds=_registration_live_bounds(base_bounds,registrations,include_coherent=False)
+        retained=domain_proof_bytes+peak_retained+sum(live_bounds)
         if not admission.admitted:
             return result(PhotoFrameCrossFailureKind(admission.failure_kind.value))
         anchor_metadata_visits+=admission.metadata_visit_bound
-        extra_memory+=admission.retained_byte_bound
         bounds=(*bounds[:index],bounds[index]+admission.retained_byte_bound,*bounds[index+1:])
-        retained=domain_proof_bytes+peak_retained+sum(bounds)
         started_peak=max(started_peak,requested_peak)
         receipt=registered.registered.membership_receipt
         remaining-=sum(scope.work.visited_count for scope in receipt.scopes)
-        peak=max(peak,prior_peak_temporary_bytes+domain_proof_bytes+peak_retained+sum(bounds[:index+1])
+        peak=max(peak,prior_peak_temporary_bytes+domain_proof_bytes+peak_retained
+            +sum(previous.precoherent_retained_byte_bound for previous in registrations)
             +max((scope.cache_temporary_bytes for scope in receipt.scopes),default=0))
         started_peak=max(started_peak,peak)
-        prefix+=bounds[index]
+        prefix+=registered.precoherent_retained_byte_bound
         if receipt.state!=MembershipState.COMPLETE:
             return result(PhotoFrameCrossFailureKind.MEMBERSHIP_UNAVAILABLE)
         fit_prefix_counts=_advance_native_fit_prefix(fit_prefix,receipt)
@@ -1111,7 +1150,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         return result(PhotoFrameCrossFailureKind.SOURCE_VALUE_BOUND_EXCEEDED)
     coherent_visits=coherent_planning=preview
     metadata_bytes=_coherent_role_preview_bytes(registrations)
-    preview_peak=prior_peak_temporary_bytes+domain_proof_bytes+peak_retained+sum(bounds)+metadata_bytes
+    preview_peak=prior_peak_temporary_bytes+domain_proof_bytes+peak_retained+sum(live_bounds)+metadata_bytes
     peak=max(peak,preview_peak)
     if peak+budget.following_reserved_temporary_bytes>maximum_temporary_bytes:
         return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
@@ -1133,7 +1172,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     for item,(top,bottom),plan in zip(registrations,views,plans,strict=True):
         persistent=(prior_peak_temporary_bytes+budget.following_reserved_temporary_bytes+domain_proof_bytes
                     +peak_retained
-                    +sum(bounds)+role_retained-plan[1]+metadata_bytes)
+                    +sum(live_bounds)+role_retained-plan[1]+metadata_bytes)
         updated=apply_coherent_cross_roles(item.registered,top_measurement=top,bottom_measurement=bottom,
             maximum_value_visits=budget.maximum_coherent_role_value_visits-anchor_metadata_visits-coherent_visits,
             maximum_temporary_bytes=maximum_temporary_bytes,persistent_input_bytes=persistent)
@@ -1152,7 +1191,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     registrations=projected
     bounds=tuple(bound+item.registered.coherent_role_work.requested_retained_byte_bound
                  for bound,item in zip(bounds,registrations,strict=True))
-    retained=domain_proof_bytes+peak_retained+sum(bounds)
+    retained=domain_proof_bytes+peak_retained+sum(_registration_live_bounds(base_bounds,registrations))
     return result(None if all(item.peak_associations_complete for item in registrations)
         else PhotoFrameCrossFailureKind.PEAK_REGISTRATION_UNAVAILABLE)
 

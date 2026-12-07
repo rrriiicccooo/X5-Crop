@@ -88,10 +88,16 @@ class PhotoFrameCrossRegistration:
     peak_associations: tuple[NativePhotoPeakAssociation, ...] = ()
     membership_admission: PhotoFrameMembershipAdmission | None = None
     _retained_size_bound = 0
+    _precoherent_retained_size_bound = 0
 
     @property
     def retained_byte_bound(self):
         return self._retained_size_bound
+
+    @property
+    def precoherent_retained_byte_bound(self):
+        """The actual returned body before the later coherent batch ran."""
+        return self._precoherent_retained_size_bound
 
     @property
     def peak_associations_complete(self):
@@ -127,7 +133,11 @@ class PhotoFrameCrossRegistration:
             prefix=self.membership_admission.native_fit_prefix
             if prefix is not None and prefix.frame_ordinal!=self.scope.domain.frame_ordinal:
                 raise ValueError('Frame membership fit credit borrowed another photo ordinal')
-        object.__setattr__(self,'_retained_size_bound',_returned_registration_retained_byte_bound(self))
+        retained=_returned_registration_retained_byte_bound(self)
+        coherent=self.registered.coherent_role_work
+        object.__setattr__(self,'_retained_size_bound',retained)
+        object.__setattr__(self,'_precoherent_retained_size_bound',retained
+                           -(0 if coherent is None else coherent.retained_byte_bound))
 
 
 @dataclass(frozen=True)
@@ -152,11 +162,23 @@ def _returned_registration_retained_byte_bound(registration):
     registered=registration.registered
     membership=registered.membership_receipt
     coherent=registered.coherent_role_work
+    # Cross bindings already own every immutable witness body. The coherent
+    # receipt's returned bound includes those same witnesses, so only its
+    # remaining metadata is additional storage in this returned Frame.
+    coherent_metadata=0
+    if coherent is not None:
+        witnesses=sum(binding.coherent_role_support.retained_byte_bound
+            for binding in (*registered.top_bindings,*registered.bottom_bindings)
+            if binding.coherent_role_support is not None)
+        coherent_metadata=coherent.retained_byte_bound-witnesses
+        if (coherent_metadata<0 or not coherent.bound_exceeded
+                and coherent_metadata!=2048+128*len(coherent.input_observation_ids)):
+            raise ValueError('Frame coherent storage lost its complete witness or receipt metadata')
     return (16384+64*len(registration.original_transition_ids)
             +16*len(registration.scope.registered_trace_coordinates_px)
             +cross_registration_retained_byte_bound(registered)
             +(0 if membership is None else sum(scope.retained_bytes for scope in membership.scopes))
-            +(0 if coherent is None else coherent.retained_byte_bound))
+            +coherent_metadata)
 
 
 def prepare_photo_frame_cross_measurements(top,bottom):
