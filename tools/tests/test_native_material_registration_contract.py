@@ -216,6 +216,7 @@ class NativeMaterialRegistrationContractTest(unittest.TestCase):
         edges, _band, _outer, lane = _fixture()
         measurement = lane["phase_input"]["sequence_measurement_sets"][0]
         middle_ids = []
+        middle_points = []
         for point in _measurement().transitions:
             if point.canonical_coordinate_px != 10.:
                 continue
@@ -224,6 +225,14 @@ class NativeMaterialRegistrationContractTest(unittest.TestCase):
                              physical_position_interval_px=FiniteInterval(14.5, 15.5))
             measurement["transitions"].append(typed_read_model(middle))
             middle_ids.append(middle.transition_id)
+            middle_points.append(middle)
+        original = _measurement()
+        measured = replace(original, transitions=(*original.transitions, *middle_points))
+        polarity = prepare_sequence_polarity_views((measured,), (),
+            _profiles(edges)[SeparatorBandMeasurementBasis.DIRECT_TRACE], edges,
+            reference_trace_px=10., boundary_axis_scale_px_per_mm=measured.query.boundary_axis_scale_px_per_mm,
+            maximum_value_visits=0, maximum_temporary_bytes=1_000_000, persistent_input_bytes=0)
+        lane["sequence_polarity_views"] = typed_read_model(polarity.proof)
         middle_run = replace(_profiles(edges)[SeparatorBandMeasurementBasis.DIRECT_TRACE].runs[0],
                              run_id="unfitted:middle", coordinate_interval_px=FiniteInterval(14.8, 15.2),
                              transition_ids=tuple(middle_ids))
