@@ -45,6 +45,18 @@ def _compare(expected, actual, preserved):
         preserved_ids=preserved)
 
 
+def assert_original_review_output_protection(parent, native, expected_source_extent):
+    """Rebuild the unchanged physical proposal before any derived window."""
+    projection = project_format_placement(parent)
+    for ordinal, output in enumerate(native, 1):
+        expected_envelope = joint_placement_envelope(parent, projection, ordinal)
+        expected_envelope = replace(expected_envelope, projection_id=output.envelope.projection_id)
+        mandatory = _footprint(parent, parent.frames[ordinal-1], projection,
+            apply_residual=True, source_extent=expected_source_extent)
+        if output.envelope != expected_envelope or output.mandatory_source_footprint != mandatory:
+            raise ValueError('Review changed complete original physical protection')
+
+
 def validate_source_native_size_review(lane, *, source_output_count, source_geometry,
                                       expected_source_extent, read_proof):
     """Ordinary reports replay donors, complete physical protection and all work."""
@@ -73,14 +85,7 @@ def validate_source_native_size_review(lane, *, source_output_count, source_geom
         raise ValueError('source-size Review changed its original whole-source parent or output authority')
     preserved=_identities(typed_read_model(batch),typed_read_model(parent),proposal)
     with source_identity_scope(reserved_ids=preserved):
-        projection=project_format_placement(parent)
-        for ordinal,output in enumerate(native,1):
-            expected_envelope=joint_placement_envelope(parent,projection,ordinal)
-            expected_envelope=replace(expected_envelope,projection_id=output.envelope.projection_id)
-            mandatory=_footprint(parent,parent.frames[ordinal-1],projection,
-                apply_residual=True,source_extent=expected_source_extent)
-            if output.envelope!=expected_envelope or output.mandatory_source_footprint!=mandatory:
-                raise ValueError('source-size Review changed complete original physical protection')
+        assert_original_review_output_protection(parent, native, expected_source_extent)
         plan=source_native_size_review_plan(parent,batch,native,
             prior_source_value_visit_bound=review.work.plan.prior_source_value_visit_bound,
             prior_peak_temporary_bytes=review.work.plan.prior_peak_temporary_bytes,

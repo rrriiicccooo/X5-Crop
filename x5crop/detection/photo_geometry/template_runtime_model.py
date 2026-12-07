@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from .template_phase_output import CompletePhaseOutputProof
     from .source_native_size_review import SourceNativeSizeReview
     from .native_member_review import NativeMemberReviewPortfolio
+    from .fixed_window_center_review import FixedWindowCenterReview
     from .template_global_common_size import GlobalCommonSizeRecovery
 
 from ...domain import EvidenceState, FiniteInterval
@@ -1397,6 +1398,7 @@ class TemplateLaneReconstruction:
     source_native_size_review: SourceNativeSizeReview | None = None
     global_common_size_recovery: GlobalCommonSizeRecovery | None = None
     native_member_review: NativeMemberReviewPortfolio | None = None
+    fixed_window_center_review: FixedWindowCenterReview | None = None
 
     @property
     def common_h_output(self) -> CommonHOutput | None:
@@ -1518,6 +1520,17 @@ class TemplateLaneReconstruction:
                     or self.selected_placement is not None and self.selected_placement.placement_id
                         in {item.placement_id for item in members.reviews}):
                 raise ValueError('native member Review changed its original complete parent or output authority')
+        centered = self.fixed_window_center_review
+        if centered is not None:
+            from .fixed_window_center_review import FixedWindowCenterReview
+            from .fixed_window_center_context import build_fixed_window_center_review
+            if (not isinstance(centered, FixedWindowCenterReview)
+                    or centered.lane_id != self.lane_id
+                    or self.selected_placement is not None
+                    or centered != build_fixed_window_center_review(
+                        self, source_output_count=centered.work.plan.frame_count)
+                    or centered.peak_temporary_bytes > self.work.peak_temporary_bytes):
+                raise ValueError('window Review changed its original primary or post-Gate resource context')
         if self.complete_phase_output is not None:
             from .template_phase_output import CompletePhaseOutputProof
             if (not isinstance(self.complete_phase_output, CompletePhaseOutputProof)

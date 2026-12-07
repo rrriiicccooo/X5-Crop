@@ -417,6 +417,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     native_members=production['native_member_review']
     retained += (0 if native_members is None else
         read_proof(native_members,NativeMemberReviewPortfolio).own_retained_byte_bound)
+    from x5crop.detection.photo_geometry.fixed_window_center_review import FixedWindowCenterReview
+    centered = production['fixed_window_center_review']
+    retained += (0 if centered is None else
+        read_proof(centered, FixedWindowCenterReview).own_retained_byte_bound)
     from x5crop.detection.photo_geometry.template_global_common_size import GlobalCommonSizeRecovery
     recovery=production['global_common_size_recovery']
     retained += 0 if recovery is None else read_proof(recovery,GlobalCommonSizeRecovery).own_retained_byte_bound

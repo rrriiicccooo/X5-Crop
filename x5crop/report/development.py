@@ -269,6 +269,7 @@ def development_report_facts(
                 ),
                 "common_h_output": typed_read_model(lane.common_h_output),
                 "source_native_size_review": typed_read_model(lane.source_native_size_review),
+                "fixed_window_center_review": typed_read_model(lane.fixed_window_center_review),
                 "native_member_review": typed_read_model(lane.native_member_review),
                 "global_common_size_recovery": typed_read_model(lane.global_common_size_recovery),
                 "common_h_authority": typed_read_model(lane.placement_competition.common_h_authority),

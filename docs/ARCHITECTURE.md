@@ -760,7 +760,7 @@ ordinal；峰坐标和数量受该单 profile 查询域约束。Runtime 与报�
 清晰边界跟踪使用全部已测 trace，仍逐线要求唯一相容峰、原三区域及连续性；缺测不补点，不按候选或
 窗口预算选取子集。原拟合与物理闭合 owner 保持，完整 raw 的实际保留量及九条 trace 的峰捕获预留
 进入同一 source 账本，不增加像素查询或资源池。扩大实际测量范围只减少有依据的域外外推，不授予
-aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 188。
+aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 189。
 
 Coarse 只保留全部合格的独立 broad side raw path，不进行 min×max 配对。每侧先在全局 Cross
 512 observation 剩余额度内拟合一次，整批原始 side 数超过额度时不做部分拟合并返回 typed bound。
@@ -2753,6 +2753,21 @@ canonical frame 中心，仍使用完整可见需求中点。
 避免将可用固定窗口浪费在未记录的源外区域；交集为空则沿用原可见需求中心区间及合法源边截断。
 该平移不改变尺寸、拟合、完整 mandatory 或权限，不按内部 lane 裁小需求；共同输出使用同一规则。
 
+尚未选定输出的整源 primary 可在原三十五份总名额的空位内，额外保留至多一份
+`fixed_window_center_review`。它在 Gate 冻结后构造，以原 primary 的完整逐格 mandatory 使用上述
+可见需求中点及真实 source 限制，原物理 placement、固定尺寸、方向及原生窗口均保留。
+低层单 parent `CommonOutputFootprint` 只重放窗口与自身预算，不证明竞争集合完整，不产生新的尺寸
+authority、ranking features 或自动资格。构造成功但预算失败仍保留整份窗口和失败预算；构造异常不保留正前缀。
+设 F 为完整 slot 数，V 为原 mandatory／requested／required／canonical 四类 polygon 顶点总数，
+I 为原 parent、lane、输出、authority 和尺寸 source ID 的字符总数，R 为此前全部保留位置数。
+先以 `4096+128(F+R+1)` 次访问及 `8192+256(F+R+1)` bytes 预检，再扫描 V/I。
+窗口及重放预留为 `4[4096F+256(V+F)max(1,bit_length(V+1))+128F²]+16I` 次访问；
+保留量为 `B=16384+8192F+256V+8I`，自身峰为 `B+16384+512(F+R)+256V+32F²` bytes。
+原计量、尺寸／成员 Review、全图恢复费用及全部仍活父体进入同一 `128N_source` 和
+`10N_source+32MiB` 池；不借后置历史验证的额度。预检拒绝或容量已满不扫描顶点和身份；已开始
+构造的全部预留及失败费用保留。新增返回体同时进入后置历史验证的内存准入，普通／开发报告独立
+绑定原 primary、完整 slot、原保护和实际资源前缀；此提案以 `window_center_review` 单独比较，不替换旧结果。
+
 `DirectUseBudgetAssessment` 只证明内容包含。每边保存从固定窗口中心到可见 mandatory
 最远点的非负 `required_extent_px`、该轴固定半尺寸 `available_extent_px` 和 `within_limit`。
 比较只吸收 `1e-8 px` 浮点误差；四边全部成立才是 supported。Mandatory 仅与完整真实 TIFF
@@ -3275,7 +3290,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 188。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 189。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3356,7 +3371,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 188，黄金 record／summary 为 43／45。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 189，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -4379,7 +4394,8 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   `native_member_review` 标签读取原 footprint 和自身预算，位于尺寸 Review 之后、唯一 Common 之前。
   各项不能借用其它提案的安全、预算或特征向量，也不进入单 placement 排序实验；缺证和失败照实
   计入。容量未准入的尺寸诊断保留在原报告中，不新增 retained label。全部记录仍受同一三十五份总上限
-  约束，原单 placement／phase 子集上限保持。该统计不授予 Runtime 权限。
+  约束，原单 placement／phase 子集上限保持。居中窗口以 `window_center_review` 另列在这些已有提案
+  之后，只使用剩余位置，分别比较本人完整窗口和预算，不进入原生 placement 排名。该统计不授予 Runtime 权限。
   保留开发分析产物使用 `tools/verify diagnostic --gold-analysis --output-root <path>`，可用重复的
   `--sample-id` 进行专项诊断；该入口只薄调用同一 analysis owner，不复制验证或改变默认 `report` gate。
   同时指定 `--keep-reports` 时，`development_reports/` 保存正式 CLI 的原始报告；通过校验的文件为
@@ -4440,7 +4456,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   metadata 预留为 `4096+128(Q+L)+256P+512R` 次访问、`8192+1024(Q+L+P+2R)` bytes；值访问加入
   原 `128N` 总池，索引／锚点保留量加入原内存预检。先按长度预检，再建索引与读像素，失败整批不读。
   所需预留量与是否完成处理分别记录，不把失败的预留值声称为已测量工作。
-  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 43／45。
+  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 44／46。
   它们帮助区分测量缺口与关联缺口，不改变黄金包含判据、Gate 或共同窗口资格。
   `tools/verify accuracy` 继续负责完整 release detection gate。
 - 边界特征研究使用 `tools/verify diagnostic --gold-boundary-features --axes HW --output-root <new-root>`。
