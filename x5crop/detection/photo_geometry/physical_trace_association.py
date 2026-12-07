@@ -402,11 +402,17 @@ def associate_physical_trace_peaks(
                     # interval. Only after actual clipping failed do we seek
                     # a smaller outward-certified conflict (at most 4 raw).
                     # The new raw made the previously clipped prefix empty.
-                    # In a competing component, try that raw and the full
-                    # trace-span endpoints before unrelated physical pairs.
-                    # This only schedules the same outward certificates;
-                    # one-peak-per-trace components keep their original order.
-                    failed_rank = (0 if unique_traces else len(pool) - 1 if rank == 1
+                    # Try the raw that actually made this ordered clipping
+                    # pass empty before unrelated physical pairs.  This only
+                    # schedules the same outward certificates: the complete
+                    # original pool and OR/fallback behavior remain intact;
+                    # a smaller certificate is accepted only after the same
+                    # outward-conservative arithmetic recheck. One-peak-
+                    # per-trace components therefore use the actual failed
+                    # rank too; same-trace components retain the original
+                    # endpoint schedule for their competing alternatives.
+                    failed_rank = (rank if unique_traces
+                                   else len(pool) - 1 if rank == 1
                                    else max(0, rank - 1))
 
                     def certificate_owner(position):

@@ -1230,6 +1230,116 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             self.assertLessEqual(result.work.peak_point_reference_count,
                                  2 * len(points) * len(traces) + 2 * len(traces))
 
+    def test_unique_trace_failed_clip_uses_actual_rank_and_preserves_oracle(self) -> None:
+        """A failed physical clip must schedule its actual raw first.
+
+        The first raw establishes a non-empty interval, so the earliest
+        possible empty clip is rank 1.  The three cases then place the
+        contradictory raw at the first, middle, and last possible positions.
+        The exhaustive one-or-none oracle remains independent of certificate
+        owner ordering; the trace hook only observes the dispatch witness.
+        """
+        queried_traces = tuple(range(9))
+        bounds = dict(
+            connection_px=5.0,
+            maximum_slope=0.3,
+            maximum_missing_lattice_steps=1,
+        )
+
+        def make_case(bad_rank, *, reverse_traces=False, mirror=False):
+            points = []
+            for ordinal in range(len(queried_traces)):
+                output_ordinal = (
+                    len(queried_traces) - ordinal - 1
+                    if reverse_traces else ordinal
+                )
+                center = 100.0 + (0.55 if ordinal == bad_rank else 0.0)
+                center = -center if mirror else center
+                physical = (center - 0.05, center + 0.05)
+                points.append(_broad_point(
+                    queried_traces,
+                    output_ordinal,
+                    center,
+                    identity=f"failed-rank:{bad_rank}:{ordinal}",
+                    physical=physical,
+                ))
+            return tuple(points)
+
+        for bad_rank in (1, 4, 8):
+            for reverse_traces in (False, True):
+                for mirror in (False, True):
+                    for input_reversed in (False, True):
+                        points = make_case(
+                            bad_rank,
+                            reverse_traces=reverse_traces,
+                            mirror=mirror,
+                        )
+                        if input_reversed:
+                            # Reversing caller input must not become a hidden
+                            # search preference; the physical owner sorts by
+                            # registered lattice order before clipping.
+                            points = tuple(reversed(points))
+                        observed = []
+
+                        def observe(frame, event, _argument):
+                            if (event == "call"
+                                    and frame.f_code.co_name == "certificate_owner"
+                                    and _association_frame_matches(
+                                        frame, physical_trace_association.__name__
+                                    )):
+                                conflict = frame.f_back
+                                observed.append((
+                                    conflict.f_locals["rank"],
+                                    conflict.f_locals["failed_rank"],
+                                    conflict.f_locals["unique_traces"],
+                                ))
+                            return observe
+
+                        previous_trace = sys.gettrace()
+                        sys.settrace(observe)
+                        try:
+                            result = physical_trace_association.associate_physical_trace_peaks(
+                                points,
+                                queried_traces,
+                                reference_trace_px=4.0,
+                                **bounds,
+                            )
+                        finally:
+                            sys.settrace(previous_trace)
+
+                        expected = _oracle_maximal_sets(points, queried_traces, **bounds)
+                        with self.subTest(
+                            bad_rank=bad_rank,
+                            reverse_traces=reverse_traces,
+                            mirror=mirror,
+                            input_reversed=input_reversed,
+                        ):
+                            self.assertEqual(
+                                result.state,
+                                physical_trace_association.PhysicalAssociationState.COMPLETE,
+                            )
+                            self.assertEqual(
+                                {frozenset(path) for path in result.paths},
+                                expected,
+                            )
+                            self.assertTrue(observed)
+                            self.assertTrue(all(unique for _, _, unique in observed))
+                            self.assertTrue(all(
+                                rank == failed_rank
+                                for rank, failed_rank, _ in observed
+                            ))
+                            expected_rank = (
+                                max(1, bad_rank) if not reverse_traces
+                                else max(1, len(queried_traces) - bad_rank - 1)
+                            )
+                            self.assertTrue(any(
+                                rank == expected_rank for rank, _, _ in observed
+                            ))
+                            self.assertLessEqual(
+                                result.work.charged_work,
+                                5 * len(points) ** 2,
+                            )
+
     def test_pairwise_physical_fits_do_not_replace_common_line_feasibility(self) -> None:
         traces = tuple(range(12))
         points = tuple(_broad_point(
