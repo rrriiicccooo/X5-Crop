@@ -132,6 +132,8 @@ Reports retain separate proofs for actual native-to-template boundary associatio
 Classification as clipping at a true source edge does not automatically grant range admission.
 Reports list the native pairs and measured adjacencies used in joint validation, roles lacking qualification,
 and the original observation, when present, for each model coordinate outside the admitted range.
+Independently qualified joint geometry retains the full original measurement ranges; narrower positions from a
+single fit cannot replace physical protection. Manual review remains necessary when the full ranges exceed the fixed crop margin.
 When a calibrated template has not been established, reports still list the original positioning anchors and their
 qualification gaps. Raw observations with incomplete associations continue to require manual review.
 Original complete-photo boundaries independently accepted by every interpretation can establish common dimensions;

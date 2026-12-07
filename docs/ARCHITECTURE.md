@@ -2428,10 +2428,17 @@ frame；实际可达位置与两轴保护的消费合同见第 10 节。只有�
 额外的精确 W 约束而丢弃仍可行的完整域。单侧或推导位置仍按原 canonical W 核验，固定尺寸和完整联合
 可行集合继续由原输出保护及预算检查负责，不移动直接位置或缩窄其完整测量区间。
 
-共同 phase／W／pitch／local delta 的物理可行系统使用 `model_full_role_intervals_px` 约束角色表达式，
-同时保留原获权 native full anchor、实测 signed gap 和同状态尺度关系。较窄的
-`model_role_intervals_px` 只参与统计拟合及代表，不得删除完整物理约束允许的状态；重新消费 source W
-时，native full 不变也不能用重建后的统计 fit hull 间接缩窄输出保护。
+共同 phase／W／pitch／local delta 的物理可行系统由 `template_feasible_geometry.sequence_feasible_system`
+独占。已编译 nominal 状态复用其完整参数／角色包络、原获权 native full anchor、实测 signed gap
+与同状态尺度关系。尚无 nominal 状态但已有匹配且 `supported` 的 `GlobalLatticeAuthority` 时，
+cycle 使用 `0 ≤ cycle ≤ pitch` 的同状态闭包，保留原 W／pitch／gap、local delta 和该 authority 的全部
+原生完整坐标及独立 absolute-phase 约束；不得消费一次最小二乘残差生成的 cycle／absolute phase
+范围或 `model_full_role_intervals_px`。后者对未观察角色仍可能只是从拟合 phase 传播的范围，
+字段名 `full` 不能代替来源证明。该改正不新增变量、求解或角色权限，约束行数不超过原上界。
+没有获权 global／nominal 状态的调用仍只生成原条件提案，不授予 Grid 或反证资格；原生关联
+继续在权限不齐时停止。较窄的统计 `model_role_intervals_px`、残差 phase 和重建后的 fit hull 均不得
+删除获权完整物理约束允许的状态；source W 重建也不能间接缩窄输出保护。原代表点及其独立
+相容性检查保持，不从扩大的域另选有利代表点。
 
 ### 9.1 当前选择合同
 

@@ -13,7 +13,9 @@ import unittest
 import numpy as np
 from scipy.optimize import linprog
 
-from tools.tests.template_test_support import phase_template, placement_sequence
+from tools.tests.template_test_support import (
+    phase_template, placement_sequence, unavailable_nominal_grid_prior,
+)
 from tools.tests.test_native_grid_association_contract import _phase
 from x5crop.detection.photo_geometry.template_feasible_geometry import (
     sequence_feasible_system,
@@ -27,6 +29,12 @@ from x5crop.detection.photo_geometry.template_model import (
     SequenceBindingUse,
     SourceFrameWidthAuthorityBasis,
 )
+from x5crop.detection.photo_geometry.template_lattice_authority import assess_global_lattice_authority
+from x5crop.detection.photo_geometry.template_native_grid_association import assess_native_grid_association
+from x5crop.detection.photo_geometry.template_phase_model import (
+    GlobalLatticeAuthorityEvidence, TemplatePhaseInput,
+)
+from x5crop.detection.photo_geometry.template_member_refutation import phase_member_physical_refutation
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId
 
 
@@ -137,8 +145,8 @@ def _single_frame_width_authority(fit) -> SourceFrameWidthAuthority:
     )
 
 
-def _phase_extrema(fit) -> tuple[float, float]:
-    system, _roles = sequence_feasible_system(fit)
+def _phase_extrema(fit, authority=None) -> tuple[float, float]:
+    system, _roles = sequence_feasible_system(fit, authority)
     extrema = []
     for sign in (1.0, -1.0):
         objective = np.zeros(len(system.bounds), dtype=np.float64)
@@ -156,7 +164,69 @@ def _phase_extrema(fit) -> tuple[float, float]:
     return tuple(extrema)
 
 
+def _uncompiled_global_fit(*, native_shift=0.0):
+    """Three independent native anchors, deliberately tighter statistical boxes."""
+    fit = _physical_fit(count=3, native_frame=1)
+    original = placement_sequence(fit.template)
+    bindings = list(fit.role_bindings)
+    bindings[4] = original.role_bindings[4]
+    full = list(fit.model_full_role_intervals_px)
+    for role in (0, 1, 4):
+        coordinate = fit.model_role_positions_px[role] + native_shift
+        bindings[role] = replace(
+            bindings[role], use=SequenceBindingUse.PHASE_ANCHOR,
+            canonical_position_px=coordinate,
+            fit_position_interval_px=FiniteInterval(coordinate - .1, coordinate + .1),
+            full_position_interval_px=FiniteInterval(coordinate - 1., coordinate + 1.),
+        )
+        full[role] = FiniteInterval(min(coordinate - 1., fit.model_role_positions_px[role]),
+                                   max(coordinate + 1., fit.model_role_positions_px[role]))
+    for role in (2, 3, 5):
+        coordinate = fit.model_role_positions_px[role]
+        full[role] = FiniteInterval(coordinate - .1, coordinate + .1)
+    fit = replace(fit, role_bindings=tuple(bindings), model_full_role_intervals_px=tuple(full),
+        model_role_intervals_px=tuple(FiniteInterval.exact(p) for p in fit.model_role_positions_px),
+        phase_lattice_fit=replace(fit.phase_lattice_fit,
+            cycle_phase_interval_px=FiniteInterval(19.9, 20.1),
+            absolute_phase_interval_px=FiniteInterval(19.9, 20.1)))
+    authority = assess_global_lattice_authority(fit, TemplatePhaseInput(
+        observations=(), separator_bands=(), template=fit.template,
+        scale_px_per_mm=None, holder_span_px=None, phase_authority_px=None,
+        calibrated_nominal_grid_prior=unavailable_nominal_grid_prior(fit.template)))
+    if authority.state != EvidenceState.SUPPORTED:
+        raise AssertionError('fixture must have independent rank-three native coordinates')
+    return fit, authority
+
+
 class SequencePhysicalIntervalContractTest(unittest.TestCase):
+    def test_uncompiled_global_domain_does_not_consume_statistical_phase_or_role_boxes(self):
+        fit, authority = _uncompiled_global_fit()
+        self.assertIsNone(fit.calibrated_nominal_grid_fit_state)
+        self.assertEqual(_phase_extrema(fit, authority), (19.0, 21.0))
+        # The no-authority call remains a proposal, with no new permission.
+        self.assertEqual(_phase_extrema(fit), (19.9, 20.1))
+
+    def test_disjoint_fit_phase_cannot_falsely_refute_authorized_native_state(self):
+        fit, authority = _uncompiled_global_fit(native_shift=2.)
+        self.assertEqual(_phase_extrema(fit, authority), (21.0, 23.0))
+        phase = replace(_phase(fit, direct_roles=(0, 1, 4)), global_lattice_authority=authority)
+        proof = assess_native_grid_association(phase)
+        self.assertIsNotNone(proof)
+        self.assertTrue(all(f.joint_system_feasible for f in proof.facts))
+        self.assertFalse(any(f.state == EvidenceState.CONTRADICTED for f in proof.facts))
+        self.assertIsNone(phase_member_physical_refutation(None, proof))
+
+    def test_registered_physical_phase_still_limits_uncompiled_global_domain(self):
+        fit, _ = _uncompiled_global_fit(native_shift=2.)
+        authority = assess_global_lattice_authority(fit, TemplatePhaseInput(
+            observations=(), separator_bands=(), template=fit.template,
+            scale_px_per_mm=None, holder_span_px=None,
+            phase_authority_px=FiniteInterval(22., 22.5),
+            global_lattice_evidence=GlobalLatticeAuthorityEvidence(
+                phase_observation_ids=(fit.role_bindings[0].observation_id,)),
+            calibrated_nominal_grid_prior=unavailable_nominal_grid_prior(fit.template)))
+        self.assertEqual(_phase_extrema(fit, authority), (22., 22.5))
+
     def test_model_hull_change_cannot_shrink_native_full_phase_states(self):
         narrow_fit = _physical_fit(count=2, native_frame=2)
         wide_fit = replace(

@@ -8,7 +8,7 @@ import math
 import numpy as np
 from scipy.optimize import linprog
 
-from ...domain import FiniteInterval, PositiveInterval
+from ...domain import EvidenceState, FiniteInterval, PositiveInterval
 from ...run_local_identity import run_local_id
 from .model import BoundaryRole, PositionSource
 from .output_model import (
@@ -25,6 +25,7 @@ from .template_model import (
 from .template_cross_model import CrossHeightProjectionBasis
 from .robust_line_fit import _clip_line_region
 from .template_phase_model import GlobalLatticeAuthority, GlobalLatticeConstraintKind
+from .template_lattice_authority import global_lattice_authority_matches_fit
 from .template_placement import FormatPlacement
 
 
@@ -284,16 +285,30 @@ def sequence_feasible_system(
     sequence: SequenceFit,
     global_lattice_authority: GlobalLatticeAuthority | None = None,
 ) -> tuple[_FeasibleSystem, tuple[_LinearExpression, ...]]:
-    """Reuse the original correlated state before or after Cross composition."""
+    """Reuse measured correlations without turning fit statistics into facts.
+
+    A compiled nominal state carries physical parameter envelopes. Without
+    that state, only a matching supported global authority can replace the
+    proposal's residual-based phase/model boxes with a physical joint system.
+    No-authority calls retain their existing conditional proposal domain;
+    they do not acquire Grid or physical-refutation permission here.
+    """
     lattice = sequence.phase_lattice_fit
     relations = sequence.adjacency_relations
     nominal_state = sequence.calibrated_nominal_grid_fit_state
+    if global_lattice_authority is not None and (
+        global_lattice_authority.state != EvidenceState.SUPPORTED
+        or not global_lattice_authority_matches_fit(global_lattice_authority, sequence)
+    ):
+        raise ValueError("joint physical system requires matching supported global authority")
+    independent_global = nominal_state is None and global_lattice_authority is not None
     scale_index = 3 + len(relations) if nominal_state is not None else None
     variable_count = 3 + len(relations) + int(nominal_state is not None)
     bounds: tuple[tuple[float, float], ...] = (
         (
-            lattice.cycle_phase_interval_px.minimum,
-            lattice.cycle_phase_interval_px.maximum,
+            0.0 if independent_global else lattice.cycle_phase_interval_px.minimum,
+            sequence.pitch_fit.pitch_interval_px.maximum if independent_global
+            else lattice.cycle_phase_interval_px.maximum,
         ),
         (
             sequence.pitch_fit.frame_width_px.minimum,
@@ -406,7 +421,7 @@ def sequence_feasible_system(
             authority_constraints.append(
                 (roles[role_index], binding.full_position_interval_px)
             )
-    constraints = tuple(
+    model_constraints = () if independent_global else tuple(
         (expression, interval)
         for expression, interval in zip(
             roles,
@@ -421,8 +436,19 @@ def sequence_feasible_system(
             _LinearExpression(absolute_phase, origin),
             lattice.absolute_phase_interval_px,
         ),
+    )
+    constraints = model_constraints + (
         (_LinearExpression(gap, 0.0), sequence.pitch_fit.gap_interval_px),
     ) + tuple(topology_constraints) + tuple(authority_constraints)
+    if independent_global:
+        # The discrete offset is fixed by this interpretation, but the cycle
+        # must vary with the same unknown pitch. Residual-based cycle and
+        # absolute-phase boxes use one fitted period and are not necessary
+        # physical constraints. Keep the closed cycle boundary conservatively.
+        cycle = np.zeros(variable_count, dtype=np.float64)
+        cycle[0], cycle[2] = 1.0, -1.0
+        constraints += ((_LinearExpression(cycle, 0.0),
+                         FiniteInterval(-sequence.pitch_fit.pitch_interval_px.maximum, 0.0)),)
     inequality_rows, inequality_limits = _constraints(constraints)
     if nominal_state is not None:
         assert scale_index is not None
