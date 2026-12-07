@@ -98,6 +98,9 @@ case "${1:-}" in
         elif [ "${1:-}" = "--placement-ranking" ]; then
             shift
             "$PYTHON" -m tools.regression.placement_ranking "$@"
+        elif [ "${1:-}" = "--performance-profile" ]; then
+            shift
+            "$PYTHON" -m tools.regression.performance_diagnostic "$@"
         else
             "$PYTHON" -m tools.regression.diagnostic_cohort "$@"
         fi

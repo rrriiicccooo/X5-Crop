@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import pstats
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -31,6 +32,8 @@ STAGE_NAMES = (
     "readback",
     "publish",
 )
+PROFILE_ARTIFACT_FILENAME = "production.pstats"
+REPORT_ARTIFACT_FILENAME = "x5_crop_report.jsonl"
 
 
 @dataclass(frozen=True)
@@ -235,7 +238,17 @@ def _runtime_peak_temporary(report: dict[str, Any]) -> int:
     )
 
 
-def profile_source(source) -> ProfiledSource:
+def profile_source(
+    source,
+    *,
+    artifact_root: Path | None = None,
+) -> ProfiledSource:
+    if artifact_root is not None:
+        artifact_root = Path(artifact_root)
+        if artifact_root.exists() or artifact_root.is_symlink():
+            raise ValueError(
+                f"profile artifact root already exists: {artifact_root}"
+            )
     with TemporaryDirectory(prefix="x5crop-performance-profile-") as temporary:
         root = Path(temporary)
         output = root / "x5_crop_output"
@@ -274,6 +287,16 @@ def profile_source(source) -> ProfiledSource:
         report = rows[0]
         validate_current_report_record(report)
         stages = _stage_times(profile_path, wall)
+        if artifact_root is not None:
+            artifact_root.mkdir(parents=True, exist_ok=False)
+            shutil.copyfile(
+                profile_path,
+                artifact_root / PROFILE_ARTIFACT_FILENAME,
+            )
+            shutil.copyfile(
+                output / REPORT_ARTIFACT_FILENAME,
+                artifact_root / REPORT_ARTIFACT_FILENAME,
+            )
         return ProfiledSource(
             sample_id=source.sample_id,
             wall_seconds=wall,

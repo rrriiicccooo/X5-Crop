@@ -3971,6 +3971,10 @@ gather，保留原减法和除法顺序；乱序、重复、裁边及可能整�
 开发提交默认不运行该验证，也不要求每次提交生成性能 receipt。
 平台入口与独立性能入口均先保存完整测量记录再验证 Gate；失败数据保留供诊断，但不能生成通过的
 平台回执，也不在重试时静默覆盖已有失败记录。
+`tools/verify diagnostic --performance-profile --sample-id <id> --output-root <new-path>`
+可对固定性能 cohort 中显式指定的样片运行同一完整生产 CLI，并保存逐函数 `production.pstats`、
+经现行 schema 严格校验的原始报告、源码／环境／cohort 与 source SHA。输出目录必须不存在；
+不保留大 TIFF。该插桩诊断明确不参与速度 Gate，不生成正式性能 receipt，其耗时不能替代未插桩计时。
 正式计时子进程同时由外部观察未插桩 peak RSS；该值与
 带 cProfile 的阶段归因 RSS 分开记录。`runtime_peak_temporary_bytes` 只描述 detector 自报的有界
 临时测量缓冲，不代表进程 RSS。Cross 与 sequence 两组 baseline 顺序测量，一组全部窗口消费完后释放
