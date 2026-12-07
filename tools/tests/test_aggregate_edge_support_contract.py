@@ -444,6 +444,7 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
             aggregate_basis=(
                 BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
             ),
+            bind_direct_edge=False,
         )
         self.assertEqual(
             placement_sequence_edges_with_material_support(edges, (), ()),
@@ -872,6 +873,7 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
             aggregate_basis=(
                 BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
             ),
+            bind_direct_edge=False,
         )
 
         self.assertEqual(edges, (existing[0],))

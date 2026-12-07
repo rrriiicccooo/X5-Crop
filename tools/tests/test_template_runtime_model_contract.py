@@ -404,6 +404,7 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
                 max(prepared.exterior_region_measurement.work.peak_temporary_bytes, *(item.peak_temporary_bytes for item in coverage)),
                 coverage,
                 exterior_work=prepared.exterior_region_measurement.work,
+                aggregate_edge_work=prepared.measurement_work.aggregate_edge_work,
             ),
         )
         self.assertEqual(valid.measurement_sets[-1].query.lane_id, "lane:0")
@@ -437,6 +438,7 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
                 sum(item.complete for item in coverage) + 1,
                 max(prepared.exterior_region_measurement.work.peak_temporary_bytes, *(item.peak_temporary_bytes for item in coverage)), coverage,
                 exterior_work=prepared.exterior_region_measurement.work,
+                aggregate_edge_work=prepared.measurement_work.aggregate_edge_work,
             )
             with self.subTest(purpose=purpose), self.assertRaisesRegex(ValueError, "baseline"):
                 replace(prepared, measurement_sets=measurements, measurement_work=work)

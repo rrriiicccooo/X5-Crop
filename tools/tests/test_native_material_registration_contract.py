@@ -76,7 +76,7 @@ def _fixture():
     profiles = _profiles(edges)
     polarity = prepare_sequence_polarity_views((measured,), (),
         profiles[SeparatorBandMeasurementBasis.DIRECT_TRACE], edges,
-        reference_trace_px=10., boundary_axis_scale_px_per_mm=1.,
+        reference_trace_px=10., boundary_axis_scale_px_per_mm=measured.query.boundary_axis_scale_px_per_mm,
         maximum_value_visits=0, maximum_temporary_bytes=1_000_000, persistent_input_bytes=0)
     aggregate_work = tuple(resolve_aggregate_edge_support(edges, (), {},
         registered_trace_lattice=measured.query.trace_positions_px, aggregate_basis=basis,

@@ -460,6 +460,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
         record["photo_geometry"]["lanes"] = [production_lane]
         measurement_work = {
             "aggregate_edge_work": _empty_aggregate_edge_work(),
+            "projection_snapshot_work": None,
             "coverage_receipts": [item["coverage"] for item in queries],
             "exterior_work": typed_read_model(exterior.work),
             "coarse_native_association_work": typed_read_model(association_work),
