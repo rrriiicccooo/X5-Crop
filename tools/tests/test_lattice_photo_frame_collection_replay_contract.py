@@ -156,7 +156,9 @@ class LatticePhotoFrameCollectionReplayContractTest(unittest.TestCase):
         self.assertEqual((stage.work.domain_proof_visit_bound, stage.work.domain_proof_retained_byte_bound),
                          (visits, retained))
         self.assertEqual(stage.work.retained_byte_bound,
-                         retained+sum(stage.work.registration_retained_byte_bounds)
+                         retained+sum(item.precoherent_retained_byte_bound
+                             +item.registered.coherent_role_work.requested_retained_byte_bound
+                             for item in stage.registrations)
                          +stage.work.native_peak_association_retained_byte_bound)
         self.assertEqual(stage.started_retained_byte_bound,
                          retained+sum(item.retained_byte_bound for item in stage.registrations)
@@ -233,7 +235,9 @@ class LatticePhotoFrameCollectionReplayContractTest(unittest.TestCase):
         self.assertIsNone(stage.lattice_domain_input)
         self.assertEqual((stage.work.domain_proof_visit_bound, stage.work.domain_proof_retained_byte_bound), (0, 0))
         self.assertTrue(all(scope.identity_prefix == "native-photo-frame-cross-scope" for scope in stage.frame_scopes))
-        self.assertEqual(stage.work.retained_byte_bound, sum(stage.work.registration_retained_byte_bounds)
+        self.assertEqual(stage.work.retained_byte_bound, sum(item.precoherent_retained_byte_bound
+                             +item.registered.coherent_role_work.requested_retained_byte_bound
+                             for item in stage.registrations)
                          +stage.work.native_peak_association_retained_byte_bound)
 
     def test_body_or_new_cost_cannot_be_removed_even_after_no_scopes_survive(self):

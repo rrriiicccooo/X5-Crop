@@ -116,8 +116,8 @@ class PhotoFrameRegistrationStageContractTest(unittest.TestCase):
         traces = tuple(len(a.query.trace_positions_px)+len(b.query.trace_positions_px) for a,b in views)
         required = (stage.budget.prior_peak_temporary_bytes+stage.work.domain_proof_retained_byte_bound
                     +photo_frame_tracking_preflight_bytes(raw,traces))
-        forged = replace(stage,work=replace(stage.work,started_peak_temporary_byte_bound=required-1))
-        with self.assertRaisesRegex(ValueError,'simultaneous signed tracking'):
+        with self.assertRaisesRegex(ValueError,'admitted memory peak|simultaneous signed tracking'):
+            forged = replace(stage,work=replace(stage.work,started_peak_temporary_byte_bound=required-1))
             owner._validate_registration_original_inputs(case.prepared,forged)
 
     def test_registration_then_assessment_matches_complete_owner(self):
