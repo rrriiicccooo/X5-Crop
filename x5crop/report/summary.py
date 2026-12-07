@@ -101,6 +101,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                         or lane.prepared.photo_frame_registration_stage is not None
                         or lane.prepared.measurement_work.coherent_cross_role_work is not None) else None),
                 "coherent_cross_role_work": lane.prepared.measurement_work.coherent_cross_role_work,
+                "aggregate_edge_work": lane.prepared.measurement_work.aggregate_edge_work,
                 "coarse_native_association_work": (
                     lane.prepared.measurement_work.coarse_native_association_work),
                 "native_continuity": lane.prepared.native_continuity,

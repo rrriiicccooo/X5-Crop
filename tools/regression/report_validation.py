@@ -150,6 +150,11 @@ from x5crop.detection.photo_geometry.measurement_model import (
 from x5crop.detection.photo_geometry.observation_types import (
     AggregateEdgeResolution, BoundaryEdgeObservation, SeparatorBandObservation,
 )
+from x5crop.detection.photo_geometry.aggregate_edge_work import (
+    AggregateEdgeWork, AggregateEdgeWorkFailure,
+    aggregate_edge_value_visit_bound,
+    validate_aggregate_edge_work_stages,
+)
 from x5crop.detection.photo_geometry.template_adjacency_topology import (
     AdjacencyContinuityObservation, observe_adjacency_continuity,
     assess_phase_candidate_adjacency, PhaseCandidateAdjacencyAssessment,
@@ -192,6 +197,10 @@ CURRENT_REPORT_SECTIONS = (
     "output",
     "runtime_identity",
     "development",
+)
+
+_MEASUREMENT_WORK_FIELDS = frozenset(
+    field.name for field in fields(TemplateMeasurementWorkReceipt)
 )
 
 _AUTHORITY_SIDES = ("left", "top", "right", "bottom")
@@ -2411,6 +2420,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      IndependentPhaseReview, IndependentPhaseReviewPortfolio, MatchedHolder, TemplatePhaseInput,
                      TemplateSpec, PhotoBoundaryCoverageReceipt,
                      SeparatorBandObservation, BoundaryEdgeObservation, AggregateEdgeResolution,
+                     AggregateEdgeWork, AggregateEdgeWorkFailure,
                      BroadMaterialTraceObservation, BroadAssociationResult,
                      AdjacencyContinuityObservation, AdjacencyObservationCoverage, OverlapEdgePairObservation,
                      SourceFrameWidthAuthority, OuterMaterialBoundaryObservation,
@@ -2502,6 +2512,20 @@ def _read_common_proof(value: Any, model: type) -> Any:
         return result
     except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as error:
         raise ValueError("common-output proof is malformed") from error
+
+
+def _read_aggregate_edge_work(value: Any) -> tuple[AggregateEdgeWork, ...]:
+    """Read the registered aggregate stages without allowing an omitted prefix."""
+    if not isinstance(value, list):
+        raise ValueError("aggregate edge work stages must be a JSON array")
+    try:
+        works = tuple(_read_common_proof(item, AggregateEdgeWork) for item in value)
+        validate_aggregate_edge_work_stages(works)
+    except (TypeError, ValueError) as error:
+        raise ValueError("aggregate edge work stages are incomplete or out of order") from error
+    if typed_read_model(works) != value:
+        raise ValueError("aggregate edge work stages changed their typed budget records")
+    return works
 
 
 def _common_authority_record(lane: dict[str, Any]) -> CommonHOutputAuthority | None:
@@ -3410,6 +3434,9 @@ def _validate_geometry(
         lane_id = lane.get("lane_id")
         if not isinstance(lane_id, str) or not lane_id:
             raise ValueError("source lane identity is invalid")
+        if "aggregate_edge_work" not in lane:
+            raise ValueError("source lane lost its complete aggregate edge work")
+        _read_aggregate_edge_work(lane["aggregate_edge_work"])
         if not isinstance(lane.get("template_spec"), dict):
             raise ValueError("source lane lost its current complete template")
         current_template = _read_common_proof(lane["template_spec"], TemplateSpec)
@@ -4626,6 +4653,9 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 ):
                     raise ValueError("normalization baseline work receipt is incomplete")
         work = lane["measurement_work"]
+        if not isinstance(work, dict) or set(work) != _MEASUREMENT_WORK_FIELDS:
+            raise ValueError("measurement work fields are incomplete or out of order")
+        aggregate_edge_work = _read_aggregate_edge_work(work["aggregate_edge_work"])
         from x5crop.detection.photo_geometry.coarse_native_association_model import CoarseNativeAssociationWork
         raw_association_work = work["coarse_native_association_work"]
         association_work = (None if raw_association_work is None else
@@ -4673,7 +4703,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + dense.pixel_query_count + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
                 dense,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work,
-                snapshot_work)
+                snapshot_work,aggregate_edge_work=aggregate_edge_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
@@ -4723,6 +4753,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + sequence_visits
                 + polarity_visits
                 + chain_visits
+                + aggregate_edge_value_visit_bound(aggregate_edge_work)
                 + snapshot_visits
             )
             pre_late_peak = late_measurement_peak(
@@ -4736,6 +4767,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 sequence_polarity=polarity_work,
                 coherent_cross_role=None,
                 projection_snapshot_work=snapshot_work,
+                aggregate_edge_work=aggregate_edge_work,
             )
             expected_persistent_bytes = (
                 pre_late_peak
@@ -4771,7 +4803,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"]
                 + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
-                + polarity_visits + coherent_visits + frame_coherent_visits + snapshot_visits > bounds.max_pixel_queries
+                + polarity_visits + coherent_visits + frame_coherent_visits
+                + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -4784,7 +4817,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         if "work" in lane and lane["work"]["peak_source_value_visit_bound"] != (
                 sum(item["peak_source_value_visit_bound"] + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
-                + polarity_visits + coherent_visits + frame_coherent_visits + snapshot_visits):
+                + polarity_visits + coherent_visits + frame_coherent_visits
+                + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
@@ -4947,9 +4981,15 @@ def _validate_development(record: dict[str, Any]) -> None:
             or winner["runner_up_placement_id"] != production_lane["runner_up_placement_id"]
         ):
             raise ValueError("development template ledger is invalid")
+        raw_measurement_work = lane.get("measurement_work")
+        if (not isinstance(raw_measurement_work, dict)
+                or set(raw_measurement_work) != _MEASUREMENT_WORK_FIELDS):
+            raise ValueError("development measurement work fields are incomplete or out of order")
         development_measurement_work = _read_common_proof(
-            lane["measurement_work"], TemplateMeasurementWorkReceipt
+            raw_measurement_work, TemplateMeasurementWorkReceipt
         )
+        if typed_read_model(development_measurement_work.aggregate_edge_work) != production_lane["aggregate_edge_work"]:
+            raise ValueError("development and ordinary reports changed aggregate edge work")
         if "coherent_cross_role_work" not in production_lane:
             raise ValueError("ordinary report lane lost its coherent Cross work field")
         ordinary_coherent_raw = production_lane["coherent_cross_role_work"]

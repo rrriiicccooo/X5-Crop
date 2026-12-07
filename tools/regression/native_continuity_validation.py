@@ -45,6 +45,17 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
                    read_proof(work['coarse_native_association_work'], CoarseNativeAssociationWork))
     source_width_chain_bytes = work['source_width_chain_retained_bytes']
     source_width_chain_visits = work['source_width_chain_value_visit_bound']
+    from x5crop.detection.photo_geometry.aggregate_edge_work import (
+        AggregateEdgeWork, aggregate_edge_value_visit_bound,
+        validate_aggregate_edge_work_stages,
+    )
+    if "aggregate_edge_work" not in work:
+        raise ValueError("native continuity lost its aggregate edge work")
+    aggregate_edge_work = tuple(
+        read_proof(item, AggregateEdgeWork)
+        for item in work["aggregate_edge_work"]
+    )
+    validate_aggregate_edge_work_stages(aggregate_edge_work)
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
     polarity = (None if work['sequence_polarity_work'] is None else
                 read_proof(work['sequence_polarity_work'],SequencePolarityWork))
@@ -52,6 +63,7 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     prior_pixels = exterior.work.pixel_query_count + sum(c.pixel_query_count for c in coverage)
     prior_values = sum(c.value_visit_bound for c in coverage)
     prior_values += source_width_chain_visits
+    prior_values += aggregate_edge_value_visit_bound(aggregate_edge_work)
     prior_values += 0 if snapshots is None else snapshots.charged_value_visit_bound
     prior_values += 0 if polarity is None else polarity.value_visit_bound
     from x5crop.detection.photo_geometry.coherent_cross_roles import CoherentCrossRoleWork
@@ -68,7 +80,8 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     memory = max(0, bounds.max_peak_temporary_bytes-late_measurement_peak(
         coverage, exterior.work, sequence, association,
         source_width_chain_retained_bytes=source_width_chain_bytes,sequence_polarity=polarity,
-        coherent_cross_role=coherent, projection_snapshot_work=snapshots))
+        coherent_cross_role=coherent, projection_snapshot_work=snapshots,
+        aggregate_edge_work=aggregate_edge_work))
     if 'photo_frame_registration_stage' in lane:
         from .photo_frame_report_validation import read_photo_frame_registration_stage
         stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)

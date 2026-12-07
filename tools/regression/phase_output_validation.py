@@ -171,6 +171,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
     if 'phase_projection_snapshots' not in lane or raw != production.get('phase_projection_snapshots'):
         raise ValueError('projection snapshots changed between ordinary and development reports')
     measured = read_proof(lane['measurement_work'], TemplateMeasurementWorkReceipt)
+    from x5crop.detection.photo_geometry.aggregate_edge_work import validate_aggregate_edge_work_stages
+    validate_aggregate_edge_work_stages(measured.aggregate_edge_work)
     portfolio = None if raw is None else read_proof(raw, PhaseProjectionSnapshotPortfolio)
     if (None if portfolio is None else portfolio.work) != measured.projection_snapshot_work:
         raise ValueError('projection snapshots lost their original source work charge')
@@ -184,7 +186,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             + (0 if measured.exterior_work is None else measured.exterior_work.pixel_query_count)
             + (0 if measured.sequence_connection_work is None else measured.sequence_connection_work.pixel_query_count)),
         peak_temporary_bytes=combined_measurement_peak(measured.coverage_receipts, measured.exterior_work,
-            measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work))
+            measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work,
+            aggregate_edge_work=measured.aggregate_edge_work))
     original_inputs = replace(inputs, global_lattice_evidence=replace(inputs.global_lattice_evidence,
                                                                     frame_width_observation_ids=()))
     bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, inputs.template.count)
@@ -367,6 +370,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             measurement_work = read_proof(
                 lane["measurement_work"], TemplateMeasurementWorkReceipt
             )
+            from x5crop.detection.photo_geometry.aggregate_edge_work import (
+                aggregate_edge_value_visit_bound, validate_aggregate_edge_work_stages,
+            )
+            validate_aggregate_edge_work_stages(measurement_work.aggregate_edge_work)
             if measurement_work.coherent_cross_role_work != base.coherent_role_work:
                 raise ValueError("phase replay changed its paid coherent Cross work")
             pixel_bounds, _ = _bounds_for_lane(
@@ -392,6 +399,9 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 else measurement_work.sequence_polarity_work.value_visit_bound
             )
             pre_source_visits += measurement_work.source_width_chain_value_visit_bound
+            pre_source_visits += aggregate_edge_value_visit_bound(
+                measurement_work.aggregate_edge_work
+            )
             pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
                                  measurement_work.projection_snapshot_work.charged_value_visit_bound)
             pre_late_peak = late_measurement_peak(
@@ -404,6 +414,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 sequence_polarity=measurement_work.sequence_polarity_work,
                 coherent_cross_role=None,
                 projection_snapshot_work=measurement_work.projection_snapshot_work,
+                aggregate_edge_work=measurement_work.aggregate_edge_work,
             )
             stripped_base = replace(
                 base,

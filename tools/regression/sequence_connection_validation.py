@@ -73,13 +73,30 @@ def validate_development_sequence_connections(lane, production, measurements, *,
         raise ValueError('Sequence connection changed its complete registered query inventory')
     pixels = exterior.work.pixel_query_count+sum(m.coverage.pixel_query_count for m in measurements)
     visits = sum(m.coverage.value_visit_bound for m in measurements)
-    persistent = sequence_connection_persistent_input_bound(measurements,len(original),exterior.query.work_box.height)
+    sequence_persistent = sequence_connection_persistent_input_bound(
+        measurements, len(original), exterior.query.work_box.height)
+    from x5crop.detection.photo_geometry.aggregate_edge_work import (
+        AggregateEdgeWork, aggregate_edge_retained_byte_bound,
+        aggregate_edge_value_visit_bound, validate_aggregate_edge_work_stages,
+    )
+    if "aggregate_edge_work" not in lane["measurement_work"]:
+        raise ValueError("Sequence connection lost its aggregate edge work")
+    aggregate_edge_work = tuple(
+        read_proof(item, AggregateEdgeWork)
+        for item in lane["measurement_work"]["aggregate_edge_work"]
+    )
+    validate_aggregate_edge_work_stages(aggregate_edge_work)
+    visits += aggregate_edge_value_visit_bound(aggregate_edge_work)
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
     polarity = (None if production['sequence_polarity_work'] is None else
                 read_proof(production['sequence_polarity_work'],SequencePolarityWork))
+    polarity_persistent = 0 if polarity is None else polarity.persistent_input_bytes
+    polarity_retained = 0 if polarity is None else polarity.retained_bytes
+    persistent = (max(sequence_persistent, polarity_persistent)
+                  + polarity_retained
+                  + aggregate_edge_retained_byte_bound(aggregate_edge_work))
     if polarity is not None:
         visits += polarity.value_visit_bound
-        persistent += polarity.retained_bytes
     budget = evidence.budget
     if (budget.maximum_value_visits != max(0,bounds.max_pixel_queries-pixels-visits)
             or budget.maximum_temporary_bytes != bounds.max_peak_temporary_bytes

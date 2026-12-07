@@ -108,8 +108,20 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
                  read_proof(work['projection_snapshot_work'], ProjectionSnapshotWork))
     source_width_chain_bytes = work["source_width_chain_retained_bytes"]
     source_width_chain_visits = work["source_width_chain_value_visit_bound"]
+    from x5crop.detection.photo_geometry.aggregate_edge_work import (
+        AggregateEdgeWork, aggregate_edge_value_visit_bound,
+        validate_aggregate_edge_work_stages,
+    )
+    if "aggregate_edge_work" not in work:
+        raise ValueError("coarse/native association lost its aggregate edge work")
+    aggregate_edge_work = tuple(
+        read_proof(item, AggregateEdgeWork)
+        for item in work["aggregate_edge_work"]
+    )
+    validate_aggregate_edge_work_stages(aggregate_edge_work)
     base_visits = sum(item.coverage.value_visit_bound for item in measurements)
     base_visits += source_width_chain_visits
+    base_visits += aggregate_edge_value_visit_bound(aggregate_edge_work)
     base_visits += 0 if snapshots is None else snapshots.charged_value_visit_bound
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
@@ -129,7 +141,8 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     base_peak = late_measurement_peak(tuple(item.coverage for item in measurements),
         ExteriorRegionWork(**work['exterior_work']), sequence_work,
         source_width_chain_retained_bytes=source_width_chain_bytes, sequence_polarity=polarity,
-        coherent_cross_role=coherent, projection_snapshot_work=snapshots)
+        coherent_cross_role=coherent, projection_snapshot_work=snapshots,
+        aggregate_edge_work=aggregate_edge_work)
     proofs, association_work = associate_coarse_native_lines(coarse, measurements, base,
         maximum_value_visits=max(0, bounds.max_pixel_queries - work["pixel_query_count"]
                                 + (0 if work["native_continuity_work"] is None else
