@@ -2391,6 +2391,24 @@ Enclosing pair 以 source 已闭合的 `fixed_height_px` 与 canonical H 检查�
 是同一 placement 多个联合可行状态的并集，不能把不同状态的 top 与 bottom 组合成新的高度，因而
 不能用其包围盒反向计算 enclosing budget。
 
+已闭合 phase 的完整逐照片集合可在首次共同输出前，为原 scoped、三区域、source-spanning 的直接
+支撑测量两端各自最近的原 query lattice 邻居。查询只由原父边端点和原采样网格确定，使用完整原
+TOP／BOTTOM 窗口、共同 baseline 与原归一化；不按目标窗口、峰强度或中心距离选峰。两窗口共用
+所需行，保留完整峰清单。每段必须与原端点的实际原峰同极性四连通、逐行覆盖且不触测量走廊侧边；
+原采样行的信号来源、组侧翼与所有仍物理相容的峰来源另行核对。
+
+密集行有多个相容峰时，先将全部唯一行编译为共同物理域，再把所有竞争行的完整区间 hull 一起
+相交；只有被这个完整联合域严格排除的分支才可删除。仍有多峰、断开、缺证或空域时，不产生新约束，
+原解释继续保留。成功证明保存原 raw 与全部新实测行的完整区间，只收紧同一原支撑的坐标／斜率域。
+约束由 `FormatPlacement.native_support_connections` 消费，同一父边用于该集合的全部 enclosing
+成员组合；原 `CrossRoleBinding`、AP 角色、rank、scope lattice、W／H、照片序号、真实终端及完整成员
+集合保持。历史解释和未闭合 phase 不借用该证明。
+
+输出必须另外保护所有新 raw 区间。完整序列 span 包含全部实测 trace 时，用原有限二进制端点的精确
+整数凸包保留所有线性方向极值，并保留极值 trace 的完整区间；部分 span 不能借此删点。共同输出先
+核对同一父边的全部成员均满足完整 span 消费条件，否则该父边在整集合沿用原约束。没有测量的中段仍保留原稀疏
+账本，不能宣称已密集测量；域外方向保护按实际新增范围计算，原方向误差不缩窄。
+
 ## 9. Compose、竞争、闭环与 holder fill
 
 `compose_format_placement` 一次把 `TemplateSpec + SequenceFit + CrossFit` 编译为全部 source-axis
@@ -3416,6 +3434,15 @@ state、interval、成员和引用关系必须一致。编号预留只防止碰�
 
 ## 12. 工作量、性能与 TIFF
 
+短轴邻域连接的规划、原峰核对、整批密集测量、候选清单、物理传播、最终 polygon／精确 raw 凸包与
+所有共享成员的后续消费容量均进入原 source pixel／value 和临时存储池。先保留既有 output-size／
+partial-role 工作容量，不重写已经付费的 early Frame receipt。唯一行只裁剪一次；每次竞争传播都核验
+完整剩余竞争行，每次非终止传播至少排除一个峰，因此有有限的事前工作上界。完整请求整体预检，
+资源失败不交出成功证明前缀；已有测量、失败费用、较高历史峰及真实仍活 body 继续记账。
+Bridge 的 streaming scratch 释放后不再与输出 scratch 叠加；源证明和完整峰 payload 仍在晚期阶段存活。
+输出 attempt 是该证明的唯一报告 owner，后续独立 Review 消费已执行工作、预留容量与像素费用，
+报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 191。
+
 Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟合、LP 或缓存。右域有 V 个顶点时，
 两轴投影和边法向支撑区间至多产生 `2V+4` 个半平面；与 U 顶点左域相交的工作为 `O(V(U+V))`，
 同时存活的顶点／投影临时量为 `O(U+V)`，随本次合并释放。点／线段由同一闭集裁剪处理，不用面积阈值
@@ -4186,6 +4213,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/transition_peak_source.py`、`transition_peak_capture.py`、`transition_peak_validation.py` | 原峰完整来源、受限捕获及 field／baseline／query view／raw 引用对账 |
 | `photo_geometry/coarse_native_association.py`、`coarse_native_association_model.py` | 候选无关的 coarse／native 原峰对应、完整延续集合的共同必要约束及一次性联合物理域 |
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |
+| `photo_geometry/native_support_connections.py`、`native_support_connection_model.py` | 原 scoped 支撑的最近网格邻域测量、完整峰竞争传播与共享输出坐标证明；不授予 AP、照片或终端身份 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |

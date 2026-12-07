@@ -35,6 +35,10 @@ from x5crop.detection.photo_geometry.template_photo_frame_output import (
     build_photo_frame_common_output,
 )
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement
+from x5crop.detection.photo_geometry.native_support_connection_model import NativeSupportConnectionConstraint
+from x5crop.detection.photo_geometry.native_support_connections import (
+    native_support_connections_applicable, validate_native_support_connection_replay,
+)
 from x5crop.detection.photo_geometry.template_registration import cross_membership_storage_bound
 from x5crop.run_local_identity import source_identity_scope
 
@@ -170,6 +174,9 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
             key = _longitudinal_key(value)
             if key is not None:
                 add(*key, value.authority_id)
+        elif isinstance(value, NativeSupportConnectionConstraint):
+            add('native-support-connection', (value.source_id, value.observation_id, value.trace_intervals_px),
+                value.connection_id)
     common = None if attempt is None else attempt.common_output
     if common is not None:
         calibration = common.native_photo_height_calibration
@@ -205,7 +212,9 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
                 constraints = (() if authority is None
                     else tuple(item.constraint_id for item in authority.constraints))
                 add("joint-placement-projection", (placement.placement_id, basis.value, constraints,
-                    *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal))), native.envelope.projection_id)
+                    *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
+                    *(() if not placement.native_support_connections else
+                      (tuple(c.connection_id for c in placement.native_support_connections),))), native.envelope.projection_id)
                 add("template-output-footprint", (placement.placement_id, native.envelope.lane_ordinal),
                     native.geometry_id)
             add("common-h-footprint", (*sorted(native.geometry_id for native in output.members),
@@ -352,12 +361,19 @@ def validate_photo_frame_output_replay(
                 return
             if saved_attempt is None:
                 raise ValueError("photo-frame output replay omitted the complete collection's output attempt")
+            support = saved_attempt.support_connection_evidence
+            if (support is not None) != native_support_connections_applicable(prepared, replayed):
+                raise ValueError('photo-frame output replay omitted or invented the source connection stage')
+            if support is not None:
+                validate_native_support_connection_replay(support, prepared, replayed,
+                    additional_retained_temporary_bytes=additional_retained_temporary_bytes)
             actual_attempt = build_photo_frame_common_output(
                 replayed, phase=prepared.phase_competition, source_geometry=source_geometry,
                 lane=prepared.lane, layout=layout,
                 width_authority_px=prepared.width_authority_px,
                 height_authority_px=prepared.height_authority_px,
                 outer_placement=outer_placement, source_output_count=source_output_count,
+                support_connection_evidence=support,
             )
             _same(saved_attempt, actual_attempt, "attempt")
     except (AttributeError, IndexError, KeyError, TypeError, OverflowError, StopIteration) as error:

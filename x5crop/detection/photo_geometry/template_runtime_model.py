@@ -1386,6 +1386,8 @@ def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_
             + (0 if current_output_qualification is None else
                current_output_qualification.work.retained_byte_bound)),
         0 if photo_frame_cross is None else photo_frame_cross.work.started_peak_temporary_byte_bound,
+        0 if photo_frame_output_attempt is None else
+            photo_frame_output_attempt.plan.support_connection_peak_temporary_byte_bound,
         0 if photo_frame_output_attempt is None or not (
             photo_frame_output_attempt.height_measurement_started
             or photo_frame_output_attempt.output_size_measurement_started
@@ -1397,8 +1399,9 @@ def photo_frame_post_gate_retained_byte_bound(batch, attempt):
     """Late Frame parents remain alive during independent historical validation."""
     if batch is None:
         return 0
-    return batch.live_retained_byte_bound + (
-        attempt.plan.retained_byte_bound if attempt is not None and attempt.plan.admitted else 0)
+    return batch.live_retained_byte_bound + (0 if attempt is None else
+        attempt.plan.support_connection_retained_byte_bound
+            + (attempt.plan.retained_byte_bound if attempt.plan.admitted else 0))
 
 
 @dataclass(frozen=True)
@@ -1605,6 +1608,18 @@ class TemplateLaneReconstruction:
             if self.work.peak_temporary_bytes < frame_batch.work.started_peak_temporary_byte_bound:
                 raise ValueError('Frame Cross work dropped its started memory peak')
             if frame_attempt is not None:
+                from .native_support_connections import (
+                    native_support_connection_budget, native_support_connections_applicable,
+                )
+                support = frame_attempt.support_connection_evidence
+                if ((support is not None) != native_support_connections_applicable(self.prepared, frame_batch)
+                        or support is not None and (support.budget != native_support_connection_budget(
+                            self.prepared, frame_batch, additional_retained_temporary_bytes=(
+                                0 if qualification is None else qualification.work.retained_byte_bound))
+                            or support.measurements != tuple(m for m in self.prepared.measurement_sets
+                                if m.query.purpose in (QueryPurpose.CROSS_BASELINE, QueryPurpose.TOP_CORRIDOR,
+                                                       QueryPurpose.BOTTOM_CORRIDOR)))):
+                    raise ValueError('Frame output changed its source connection applicability, input or budget')
                 if (not frame_batch.complete or not isinstance(frame_attempt,PhotoFrameOutputAttempt)
                         or frame_attempt.plan.member_count!=sum(len(members) for members in frame_batch.frozen_member_fits)
                         or frame_attempt.plan.frame_count!=self.prepared.output_slot_count
@@ -1632,7 +1647,8 @@ class TemplateLaneReconstruction:
                 output_peak=(frame_attempt.plan.peak_temporary_byte_bound if frame_attempt.height_measurement_started
                              or frame_attempt.output_size_measurement_started
                              or frame_attempt.common_output is not None else 0)
-                if self.work.peak_temporary_bytes<max(frame_batch.work.started_peak_temporary_byte_bound,output_peak):
+                if self.work.peak_temporary_bytes<max(frame_batch.work.started_peak_temporary_byte_bound,output_peak,
+                        frame_attempt.plan.support_connection_peak_temporary_byte_bound):
                     raise ValueError('Frame output work dropped a started metadata or output memory peak')
             elif frame_batch.complete or common is not None or self.work.common_h_composition_count:
                 raise ValueError('Frame Cross collection has no matching complete output attempt')

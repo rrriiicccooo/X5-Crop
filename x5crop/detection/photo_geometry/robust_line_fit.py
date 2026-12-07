@@ -138,6 +138,92 @@ def physical_line_region_in_slopes(
     return PhysicalLineRegion(reference_trace_px, vertices)
 
 
+def physical_line_alternative_work_bound(
+    vertex_count: int, candidate_counts: tuple[int, ...],
+) -> int:
+    """Bound complete hull propagation before evaluating any line state."""
+    if (type(vertex_count) is not int or vertex_count < 1 or type(candidate_counts) is not tuple
+            or any(type(count) is not int or count < 0 for count in candidate_counts)):
+        raise ValueError('physical alternatives require finite non-negative input counts')
+    rows = len(candidate_counts)
+    unique = sum(count == 1 for count in candidate_counts)
+    ambiguous = sum(count > 1 for count in candidate_counts)
+    candidates = sum(count for count in candidate_counts if count > 1)
+    passes = 1 + sum(max(0, count - 1) for count in candidate_counts)
+    # Single-choice rows have immutable constraints and are compiled once.
+    # Every later nonterminal pass removes at least one ambiguous candidate.
+    # Two clips per row add at most two vertices, including failed passes.
+    return (4096 + 64 * (unique + 1) * (vertex_count + 2 * unique + 8)
+            + 64 * passes * ((ambiguous + 1) * (vertex_count + 2 * rows + 8)
+                             + candidates + 8))
+
+
+def propagate_physical_line_alternatives(
+    original: PhysicalLineRegion,
+    rows: tuple[tuple[float, tuple[FiniteInterval, ...]], ...],
+) -> tuple[PhysicalLineRegion | None, tuple[tuple[int, ...], ...], int]:
+    """Remove only choices excluded by the complete common physical domain.
+
+    Each row's interval hull is a necessary constraint, never a selected
+    peak. Compile every row before testing any alternative; no favorable
+    prefix, canonical line or marginal slope/location combination is used.
+    A remaining multi-choice row is still unresolved. The result carries
+    no measurement identity, role, connection or output permission.
+    """
+    if (not isinstance(original, PhysicalLineRegion)
+            or type(rows) is not tuple
+            or any(type(row) is not tuple or len(row) != 2 for row in rows)
+            or any(type(choices) is not tuple or type(trace) not in (int, float) or not math.isfinite(trace)
+                   or any(not isinstance(value, FiniteInterval) for value in choices)
+                   for trace, choices in rows)):
+        raise ValueError('physical alternatives require complete frozen interval rows')
+    indices = tuple(tuple(range(len(choices))) for _, choices in rows)
+    if any(not choices for choices in indices):
+        return None, tuple(() for _ in rows), 0
+    if not rows:
+        return original, (), 0
+    maximum_passes = 1 + sum(len(choices) - 1 for choices in indices)
+    fixed = original.vertices
+    ambiguous = []
+    for index, (trace, choices) in enumerate(rows):
+        if len(choices) != 1:
+            ambiguous.append(index)
+            continue
+        distance = trace - original.reference_trace_px
+        fixed = _clip_line_region(fixed, 1.0, distance, choices[0].maximum)
+        fixed = _clip_line_region(fixed, -1.0, -distance, -choices[0].minimum)
+        if not fixed:
+            return None, tuple(() for _ in rows), 1
+    for pass_count in range(1, maximum_passes + 1):
+        vertices = fixed
+        for index in ambiguous:
+            trace, choices = rows[index]
+            allowed = indices[index]
+            distance = trace - original.reference_trace_px
+            low = min(choices[index].minimum for index in allowed)
+            high = max(choices[index].maximum for index in allowed)
+            vertices = _clip_line_region(vertices, 1.0, distance, high)
+            vertices = _clip_line_region(vertices, -1.0, -distance, -low)
+            if not vertices:
+                return None, tuple(() for _ in rows), pass_count
+        common = PhysicalLineRegion(original.reference_trace_px, vertices)
+        survivors = list(indices)
+        for index in ambiguous:
+            trace, choices = rows[index]
+            allowed = indices[index]
+            projection = common.project(trace)
+            survivors[index] = tuple(choice for choice in allowed
+                if choices[choice].maximum >= projection.minimum - LINE_REGION_ARITHMETIC_EPSILON_PX
+                and choices[choice].minimum <= projection.maximum + LINE_REGION_ARITHMETIC_EPSILON_PX)
+        retained = tuple(survivors)
+        if any(not choices for choices in retained):
+            return None, tuple(() for _ in rows), pass_count
+        if retained == indices:
+            return common, retained, pass_count
+        indices = retained
+    raise AssertionError('complete physical propagation exceeded its strict elimination bound')
+
+
 def _huber_edge_minimum(
     residuals: tuple[float, ...],
     changes: tuple[float, ...],

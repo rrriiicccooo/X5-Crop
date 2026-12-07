@@ -18,6 +18,7 @@ from .template_direct_role_authority import DirectRoleAuthorityBasis
 from .template_feasible_geometry import project_format_placement
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import common_h_output_footprint,output_footprint_from_template_placement
+from .native_support_connections import NativeSupportConnectionEvidence
 from .template_photo_frame_height import (
     frame_partial_role_aperture_authority,native_photo_frame_height_calibration,
     native_photo_frame_height_measurement_bounds,
@@ -45,6 +46,8 @@ class PhotoFrameOutputPlan:
     native_partial_projection_retained_byte_bound: int = 0
     native_output_size_measurement_visit_bound: int = 0
     native_output_size_measurement_retained_byte_bound: int = 0
+    support_connection_retained_byte_bound: int = 0
+    support_connection_peak_temporary_byte_bound: int = 0
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in vars(self).values())
@@ -72,7 +75,9 @@ class PhotoFrameOutputPlan:
 
     @property
     def peak_temporary_byte_bound(self):
-        return self.prior_peak_temporary_bytes+self.retained_byte_bound+self.member_storage_bound
+        return max(self.support_connection_peak_temporary_byte_bound,
+            self.prior_peak_temporary_bytes+self.retained_byte_bound+self.member_storage_bound
+                +self.support_connection_retained_byte_bound)
 
     @property
     def admitted(self):
@@ -89,6 +94,7 @@ class PhotoFrameOutputAttempt:
     composition_attempt_count: int = 0
     partial_role_evaluation_count: int = 0
     output_size_measurement_started: bool = False
+    support_connection_evidence: NativeSupportConnectionEvidence | None = None
 
     def __post_init__(self):
         if (not isinstance(self.plan,PhotoFrameOutputPlan) or type(self.height_measurement_started) is not bool
@@ -103,6 +109,12 @@ class PhotoFrameOutputAttempt:
                 or not self.plan.admitted and (self.height_measurement_started or self.output_size_measurement_started
                                                or self.common_output is not None)):
             raise ValueError('Frame output attempt exposed an unadmitted or incomplete prefix')
+        support = self.support_connection_evidence
+        if (support is not None and not isinstance(support, NativeSupportConnectionEvidence)
+                or self.plan.support_connection_retained_byte_bound != (0 if support is None else support.work.retained_bytes)
+                or self.plan.support_connection_peak_temporary_byte_bound != (
+                    0 if support is None else support.source_peak_temporary_byte_bound)):
+            raise ValueError('Frame output attempt dropped its source-owned connection lifetime')
         common=self.common_output
         if common is not None and (common.photo_frame_cross is None
                 or len(common.placements)!=self.plan.member_count
@@ -119,6 +131,8 @@ class PhotoFrameOutputAttempt:
                 or common.work.native_partial_projection_retained_byte_bound != self.plan.native_partial_projection_retained_byte_bound
                 or common.work.native_output_size_measurement_visit_bound != self.plan.native_output_size_measurement_visit_bound
                 or common.work.native_output_size_measurement_retained_byte_bound != self.plan.native_output_size_measurement_retained_byte_bound
+                or common.work.support_connection_retained_byte_bound != self.plan.support_connection_retained_byte_bound
+                or common.work.support_connection_peak_temporary_byte_bound != self.plan.support_connection_peak_temporary_byte_bound
                 or self.authority.placement_id!=common.placement_id or self.authority.failure!=self.failure):
             raise ValueError('Frame output attempt changed its planned complete output or authority')
         if common is not None:
@@ -148,10 +162,18 @@ class PhotoFrameOutputAttempt:
 
 def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         width_authority_px,height_authority_px,outer_placement,source_output_count,
-        conditional_context=None,numeric_work=None,remaining_temporary_bytes=None):
+        conditional_context=None,numeric_work=None,remaining_temporary_bytes=None,
+        support_connection_evidence=None):
     """One fixed source size; complete separate uncertainty sets for every slot."""
     if not batch.complete:
         raise ValueError('Frame common output requires the entire independent Cross batch')
+    if support_connection_evidence is not None:
+        from .template_photo_frame_collection import PhotoFrameInterpretationScope
+        if (not isinstance(support_connection_evidence, NativeSupportConnectionEvidence)
+                or conditional_context is not None
+                or batch.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE
+                or support_connection_evidence.source_extent != batch.frame_scopes[0].domain.source_extent):
+            raise ValueError('Frame connection evidence borrowed a historical interpretation or source')
     if conditional_context is None:
         interpretation_scope = photo_frame_interpretation_scope(phase)
         if numeric_work is not None or remaining_temporary_bytes is not None:
@@ -184,10 +206,13 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         maximum_bytes = min(maximum_bytes, remaining_temporary_bytes)
     plan=PhotoFrameOutputPlan(len(frozen),phase.template.count,source_output_count,
         max((len(binding.effective_trace_coordinates_px) for fit in frozen for binding in fit.direct_bindings),default=0),
-        batch.work.peak_temporary_byte_bound,maximum_bytes,*height_bounds,*partial_bounds,*size_bounds)
+        batch.work.peak_temporary_byte_bound,maximum_bytes,*height_bounds,*partial_bounds,*size_bounds,
+        0 if support_connection_evidence is None else support_connection_evidence.work.retained_bytes,
+        0 if support_connection_evidence is None else support_connection_evidence.source_peak_temporary_byte_bound)
     if not plan.admitted:
         return PhotoFrameOutputAttempt(plan,False,None,None,failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
-            detail='complete native photo output exceeds the existing source memory allowance'))
+            detail='complete native photo output exceeds the existing source memory allowance'),
+            support_connection_evidence=support_connection_evidence)
     if numeric_work is not None:
         from .template_photo_frame_output_work import (
             photo_frame_compose_work_bound,photo_frame_projection_work_bound,native_photo_output_work_bound,
@@ -207,7 +232,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     except ValueError as error:
         return PhotoFrameOutputAttempt(plan,height_started,None,None,
             failure_fact(GateGap.CROSS_AUTHORITY_UNAVAILABLE,detail=str(error)),
-            output_size_measurement_started=size_possible)
+            output_size_measurement_started=size_possible, support_connection_evidence=support_connection_evidence)
     geometry=source_geometry if calibration is None else calibration.source_geometry
     placements=[];frame_indices=[];group_indices=[[],[]];enclosing_indices=[];member_ordinals=[]
     aspects=[];domains=[];membership=[]
@@ -238,6 +263,8 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     width_axis=scope.domain.width_axis,height_axis=assessment.cross_input.boundary_axis,
                     width_authority_px=width_authority_px,height_authority_px=height_authority_px,
                     photo_frame_measurement_scope=scope if fit.measurement_scope_id is not None else None,
+                    native_support_connections=(() if support_connection_evidence is None else
+                        support_connection_evidence.constraints_for_fit(fit)),
                     placement_id=placement_identity))
                 if fit.boundary_use==OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR:
                     placements[-1]=replace(placements[-1],
@@ -260,7 +287,24 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     except ValueError as error:
         return PhotoFrameOutputAttempt(plan,height_started,None,None,
             failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error)),composition_count,partial_count,
-            output_size_measurement_started=size_possible)
+            output_size_measurement_started=size_possible, support_connection_evidence=support_connection_evidence)
+    # The source reservation covers exact whole-ledger envelopes. If any
+    # shared consumer needs only a partial span, retain the measured proof
+    # as evidence and retain that parent's original constraint throughout the
+    # collection. No subset of a parent's member combinations is upgraded.
+    from ...domain import FiniteInterval
+    partial_parent_ids = {connection.observation_id
+            for placement, ordinal in zip(placements, member_ordinals, strict=True)
+            for connection in placement.native_support_connections
+            if not connection.whole_span_is_covered(FiniteInterval(
+            min(placement.frames[ordinal-1].start.full_position_interval_px.minimum,
+                placement.frames[ordinal-1].end.full_position_interval_px.minimum),
+            max(placement.frames[ordinal-1].start.full_position_interval_px.maximum,
+                placement.frames[ordinal-1].end.full_position_interval_px.maximum)))}
+    if partial_parent_ids:
+        placements = [replace(placement, native_support_connections=tuple(
+            c for c in placement.native_support_connections if c.observation_id not in partial_parent_ids))
+            for placement in placements]
     if not 1<=len(placements)<=MAX_CROSS_PAIRS:
         raise ValueError('Frame common output exceeds the existing complete-member bound')
     outputs=[];native=[];projections=[]
@@ -306,7 +350,8 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             plan.retained_byte_bound,plan.peak_temporary_byte_bound,
             0 if calibration is None else calibration.member_height_evaluation_count,partial_count,
             height_bounds[0] if height_started else 0,height_bounds[1] if height_started else 0,*partial_bounds,
-            *size_bounds,size_pair_count),
+            *size_bounds,size_pair_count,plan.support_connection_retained_byte_bound,
+            plan.support_connection_peak_temporary_byte_bound),
         frame_member_indices=tuple(frame_indices),photo_frame_cross=batch,
         native_photo_height_calibration=calibration,outer_placement=outer_placement,
         enclosing_member_indices=tuple(enclosing_indices),native_photo_output_size_proof=size_proof)
@@ -333,4 +378,5 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         tuple(placement.enclosing_support_aperture_authority for placement in placements),state,authority_failure,
         tuple(scope.scope_id for scope in batch.frame_scopes),uses if enclosing else ())
     return PhotoFrameOutputAttempt(plan,height_started,common,authority,authority_failure,
-                                   composition_count,partial_count,output_size_measurement_started=size_possible)
+        composition_count,partial_count,output_size_measurement_started=size_possible,
+        support_connection_evidence=support_connection_evidence)

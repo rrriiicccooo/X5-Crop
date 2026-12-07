@@ -2384,6 +2384,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.native_trace_continuity import (
         NativeTraceContinuityEvidence, NativeTraceContinuityWork,
     )
+    from x5crop.detection.photo_geometry.native_support_connections import NativeSupportConnectionEvidence
     from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
@@ -2418,6 +2419,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      RegisteredCrossEvidence, SourceLaneEvidence, BasicAxisProfile,
                      CoarseNativeAssociationWork, CoarseNativeLineAssociation,
                      NativeTraceContinuityEvidence, NativeTraceContinuityWork,
+                     NativeSupportConnectionEvidence,
                      SequenceConnectionEvidence, SequenceConnectionWork, SequencePolarityProof, SequencePolarityWork, PhotoDomainSupport,
                      PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
                      TemplateMeasurementWorkReceipt, PhotoFrameOutputPlan, DetectionFailureFact,
@@ -5295,6 +5297,8 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     validate_ordinary_peak_associations(record, read_proof=_read_common_proof, source_extent=source_extent)
     from .native_continuity_validation import validate_native_continuity
     validate_native_continuity(record, read_proof=_read_common_proof)
+    from .native_support_connection_validation import validate_native_support_connections
+    validate_native_support_connections(record, read_proof=_read_common_proof)
     from .sequence_connection_validation import validate_sequence_connections
     validate_sequence_connections(record,read_proof=_read_common_proof)
     from .sequence_polarity_validation import validate_sequence_polarity

@@ -497,6 +497,8 @@ def _frame_boundary_residuals(
     }
     bindings = {role: _cross_binding_for_role(placement, role)
                 for role in (BoundaryRole.TOP, BoundaryRole.BOTTOM)}
+    connections = {role: placement.support_connection_for(binding.observation_id)
+                   for role, binding in bindings.items()}
     aperture_extents: dict[tuple[BoundaryRole, FiniteInterval], tuple[float, ...]] = {}
 
     def aperture_extent(role: BoundaryRole, support: FiniteInterval) -> tuple[float, ...]:
@@ -566,7 +568,8 @@ def _frame_boundary_residuals(
             if enclosing:
                 state_slope = float(state.enclosing_support_slope)
                 departure = _support_cross_outward_departure_px(placement, frame, state, role, sequence_span)
-                extrapolation = _support_direction_departure_px(binding, state_slope, sequence_span)
+                extrapolation = _support_direction_departure_px(binding, state_slope, sequence_span,
+                                                                 connection=connections[role])
                 signed_departures[role] = departure
                 base[role] += departure + extrapolation
                 observed = _support_observed_direction(binding)
@@ -587,12 +590,17 @@ def _frame_boundary_residuals(
 
     # One shared trace ledger is essential: an interior reference frame can
     # cover a trace that neither of the two extreme reference frames covers.
-    support_intervals = {role: tuple(_support_trace_intervals(binding)) for role, binding in bindings.items()}
+    support_intervals = {role: tuple(_support_trace_intervals(binding, connection=connections[role],
+                                                           protection_span=sequence_span))
+                         for role, binding in bindings.items()}
     admitted = {role: {i for i, (trace, _) in enumerate(support_intervals[role])
                        if sequence_span.contains(float(trace))}
                 for role, binding in bindings.items()}
     endpoint_count = sum(len(items) for items in support_intervals.values())
-    for _ in range(endpoint_count + 1):
+    # Every further pass admits at least one previously external raw entry.
+    # Entries already covered by the initial full span cannot add a pass.
+    outside_count = endpoint_count - sum(len(indices) for indices in admitted.values())
+    for _ in range(outside_count + 1):
         support_closure = None
         if enclosing:
             # One outer span covers the convex interior as well as retained
@@ -627,6 +635,7 @@ def _frame_boundary_residuals(
                 for role, binding in bindings.items():
                     expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + _support_direction_departure_px(
                         binding, float(state.enclosing_support_slope), expanded_support,
+                        connection=connections[role],
                     )
             expansions.append(expansion)
         endpoints = tuple(
@@ -652,7 +661,8 @@ def _frame_boundary_residuals(
                     signed[role] = max(signed[role], departure)
                     base[role] = PIXEL_CENTER_EXTENT_PX + max(0.0, signed[role])
                     if enclosing:
-                        base[role] += _support_direction_departure_px(binding, float(state.enclosing_support_slope), sequence_span)
+                        base[role] += _support_direction_departure_px(binding, float(state.enclosing_support_slope),
+                            sequence_span, connection=connections[role])
         if not added:
             raw_positions = {} if enclosing else {
                 role: tuple(value for index in admitted[role]
@@ -678,6 +688,7 @@ def _frame_boundary_residuals(
                         # still bounds continuous states in every hull direction.
                         expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + _support_direction_departure_px(
                             binding, float(state.enclosing_support_slope), support,
+                            connection=connections[role],
                         )
                     else:
                         positions = aperture_extent(role, support) + raw_positions[role]
@@ -689,9 +700,15 @@ def _frame_boundary_residuals(
     raise ValueError("aperture protection exceeded its registered endpoint bound")
 
 
-def _support_trace_intervals(binding: CrossRoleBinding):
-    yield from zip(binding.effective_trace_coordinates_px if binding.effective_trace_position_intervals_px else (),
-                   binding.effective_trace_position_intervals_px, strict=True)
+def _support_trace_intervals(binding: CrossRoleBinding, *, connection=None, protection_span=None):
+    if connection is None:
+        yield from zip(binding.effective_trace_coordinates_px if binding.effective_trace_position_intervals_px else (),
+                       binding.effective_trace_position_intervals_px, strict=True)
+    else:
+        if connection.whole_span_is_covered(protection_span):
+            yield from connection.protection_trace_intervals_px
+        else:
+            yield from zip(connection.trace_coordinates_px, connection.trace_position_intervals_px, strict=True)
     associated = binding.coarse_native_constraint
     if associated is not None:
         yield from zip(associated.trace_coordinates_px, associated.trace_position_intervals_px, strict=True)
@@ -731,7 +748,8 @@ def _support_cross_outward_departure_px(
     if state_slope is None:
         raise ValueError("enclosing support state lost its shared slope")
     raw_departure = 0.0
-    for trace, interval in _support_trace_intervals(binding):
+    for trace, interval in _support_trace_intervals(binding,
+            connection=placement.support_connection_for(binding.observation_id), protection_span=support):
         trace_px = float(trace)
         if not support.contains(trace_px):
             continue
@@ -751,6 +769,8 @@ def _support_direction_departure_px(
     binding: CrossRoleBinding,
     state_slope: float,
     support: FiniteInterval,
+    *,
+    connection=None,
 ) -> float:
     """Protect extrapolation beyond independently proven continuous support."""
     direction_uncertainty = _support_observed_direction(binding)
@@ -758,6 +778,9 @@ def _support_direction_departure_px(
         return 0.0
     lower = float(binding.effective_trace_coordinates_px[0])
     upper = float(binding.effective_trace_coordinates_px[-1])
+    if connection is not None:
+        lower = min(lower, float(connection.trace_coordinates_px[0]))
+        upper = max(upper, float(connection.trace_coordinates_px[-1]))
     associated = binding.coarse_native_constraint
     if associated is not None:
         lower = min(lower, float(associated.trace_coordinates_px[0]))

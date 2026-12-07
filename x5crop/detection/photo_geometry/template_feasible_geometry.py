@@ -623,7 +623,8 @@ def _support_cross_vertices(
             # coarse intervals/directions and every necessary native interval.
             polygons.append(vertices)
             continue
-        native = binding.native_continuity_constraint
+        native = (placement.support_connection_for(binding.observation_id)
+                  or binding.native_continuity_constraint)
         if native is not None:
             region = native.physical_line_region
             vertices = tuple((p + m * (support.reference_trace_px - region.reference_trace_px), m)
@@ -793,6 +794,8 @@ def project_format_placement(
             constraint_basis.value,
             constraint_ids,
             *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
+            *(() if not placement.native_support_connections else
+              (tuple(item.connection_id for item in placement.native_support_connections),)),
         ),
         placement_id=placement.placement_id,
         frame_states=tuple(frames),

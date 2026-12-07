@@ -28,6 +28,7 @@ from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     photo_frame_collection_required,
 )
 from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFrameOutputAttempt, PhotoFrameOutputPlan
+from x5crop.detection.photo_geometry.native_support_connections import NativeSupportConnectionEvidence
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement, compose_format_placement
 from x5crop.detection.photo_geometry.template_registration import (
     CrossRegistrationWorkReceipt, RegisteredCrossEvidence, project_cross_solver_bindings,
@@ -101,6 +102,8 @@ def read_photo_frame_output_records(lane, *, source_output_count, read_proof):
         **work,
         "plan": read_proof(work["plan"], PhotoFrameOutputPlan),
         "failure": None if work["failure"] is None else read_proof(work["failure"], DetectionFailureFact),
+        "support_connection_evidence": (None if work["support_connection_evidence"] is None else
+            read_proof(work["support_connection_evidence"], NativeSupportConnectionEvidence)),
         "common_output": common,
         "authority": authority,
     })
@@ -230,6 +233,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         raise ValueError('native Frame collection has no unfinished original Cross, scope or native window budget')
     expected_compositions = 0 if attempt is None else attempt.composition_attempt_count
     started_peak = batch.work.started_peak_temporary_byte_bound
+    if attempt is not None:
+        started_peak = max(started_peak, attempt.plan.support_connection_peak_temporary_byte_bound)
     if attempt is not None and (attempt.height_measurement_started or attempt.output_size_measurement_started
                                 or attempt.common_output is not None):
         started_peak = max(started_peak, attempt.plan.peak_temporary_byte_bound)

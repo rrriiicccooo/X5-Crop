@@ -16,6 +16,7 @@ from .interval_math import (
     subtract as _interval_difference,
 )
 from .model import BoundaryAxis, BoundaryRole, PositionSource
+from .native_support_connection_model import NativeSupportConnectionConstraint
 from .output_model import FrameBoundaryGeometry, OutputBoundaryUse
 from .source_geometry import SourceScanGeometry
 from .template_cross_model import CrossFit
@@ -158,6 +159,7 @@ class FormatPlacement:
     )
     frames: tuple[TemplateFrame, ...]
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
+    native_support_connections: tuple[NativeSupportConnectionConstraint, ...] = ()
 
     def __post_init__(self) -> None:
         template = self.sequence_fit.template
@@ -218,10 +220,31 @@ class FormatPlacement:
             raise ValueError(
                 "format placement support and aperture authority disagree"
             )
+        connections = self.native_support_connections
+        if (type(connections) is not tuple or len(connections) > 2
+                or any(not isinstance(item, NativeSupportConnectionConstraint) for item in connections)
+                or len({item.observation_id for item in connections}) != len(connections)):
+            raise ValueError('enclosing coordinates require distinct frozen native parent constraints')
+        if connections:
+            bindings = {binding.observation_id: binding for binding in self.cross_fit.direct_bindings}
+            expected_ids = tuple(binding.observation_id for binding in self.cross_fit.direct_bindings
+                                 if any(item.observation_id == binding.observation_id for item in connections))
+            if (not support_output or scope is None
+                    or tuple(item.observation_id for item in connections) != expected_ids
+                    or any(item.observation_id not in bindings
+                        or not item.matches_binding(bindings[item.observation_id])
+                        or not item.matches_scope(scope) for item in connections)):
+                raise ValueError('enclosing coordinates borrowed another scope or physical parent')
+            for item in connections:
+                item.physical_line_region
         for frame in self.frames:
             for boundary in (frame.top, frame.bottom, frame.start, frame.end):
                 if boundary.line.source_axis_long != self.width_axis:
                     raise ValueError("frame boundary authority disagrees with placement")
+
+    def support_connection_for(self, observation_id):
+        return next((item for item in self.native_support_connections
+                     if item.observation_id == observation_id), None)
 
 
 @dataclass(frozen=True)
@@ -737,6 +760,7 @@ def compose_format_placement(
     template: TemplateSpec | None = None,
     placement_id: str | None = None,
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None,
+    native_support_connections: tuple[NativeSupportConnectionConstraint, ...] = (),
 ) -> FormatPlacement:
     """Compose fixed-size frames once from one sequence/cross fit pair."""
     if not lane_id or not isinstance(frame_spec, FramePhysicalSpec):
@@ -907,6 +931,8 @@ def compose_format_placement(
         template.template_id,
         source_scan_geometry.geometry_id,
         realized_geometry_identity,
+        *(() if not native_support_connections else
+          (tuple(item.connection_id for item in native_support_connections),)),
     )
     return FormatPlacement(
         placement_id=identity,
@@ -918,6 +944,7 @@ def compose_format_placement(
         global_lattice_authority=global_lattice_authority,
         cross_fit=cross_fit,
         photo_frame_measurement_scope=photo_frame_measurement_scope,
+        native_support_connections=native_support_connections,
         width_axis=width_axis,
         height_axis=height_axis,
         width_authority_px=width_authority_px,

@@ -506,11 +506,15 @@ def reconstruct_photo_geometry(
                     + primary_qualification.work.retained_byte_bound),
                 registration_stage=lane.photo_frame_registration_stage)
             if photo_frame_cross is not None and photo_frame_cross.complete:
+                from .native_support_connections import prepare_native_support_connections
+                support_connections = prepare_native_support_connections(field, lane, photo_frame_cross,
+                    additional_retained_temporary_bytes=primary_qualification.work.retained_byte_bound)
                 photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
                     phase=lane.phase_competition,source_geometry=cross_recovery_source or geometry,
                     lane=lane.lane,layout=layout,
                     width_authority_px=lane.width_authority_px,height_authority_px=lane.height_authority_px,
-                    outer_placement=best,source_output_count=resolved.output_slot_count)
+                    outer_placement=best,source_output_count=resolved.output_slot_count,
+                    support_connection_evidence=support_connections)
                 common_h_output=photo_frame_output_attempt.common_output
                 common_h_authority=photo_frame_output_attempt.authority
         if global_common_size_recovery_required(lane,common_h_output,common_h_authority,

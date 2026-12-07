@@ -172,6 +172,11 @@ boundaries and full protection requirements. Missing members, insufficient evide
 still require review.
 
 Short-axis search completeness, independent boundary evidence, and output eligibility are checked separately.
+When the photo extent and supporting boundary have independent evidence, the program may also measure original
+pixels near the boundary's endpoints to check continuity and reduce positional uncertainty. New measurements of
+the same edge apply to every relevant boundary combination, with all added measurement uncertainty protected.
+Competing peaks, broken connections, or insufficient resources retain the original proposals for review. Automatic
+TIFF output still requires the complete competing set, crop margins, and all scan safety checks to pass.
 Even a completed search requires review when independent support is missing or later fitting exceeds its work limit.
 Reports distinguish search completeness from whether the complete set meets later fitting limits; completing the search
 does not itself grant output eligibility.

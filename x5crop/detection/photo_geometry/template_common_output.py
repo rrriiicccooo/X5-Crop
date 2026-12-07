@@ -167,6 +167,8 @@ class CommonHOutputWork:
     native_output_size_measurement_visit_bound: int = 0
     native_output_size_measurement_retained_byte_bound: int = 0
     native_output_size_pair_evaluation_count: int = 0
+    support_connection_retained_byte_bound: int = 0
+    support_connection_peak_temporary_byte_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (self.member_count,self.reused_projection_count,self.projection_count,
@@ -177,6 +179,7 @@ class CommonHOutputWork:
             self.native_partial_projection_visit_bound,self.native_partial_projection_retained_byte_bound,
             self.native_output_size_measurement_visit_bound,self.native_output_size_measurement_retained_byte_bound,
             self.native_output_size_pair_evaluation_count,
+            self.support_connection_retained_byte_bound,self.support_connection_peak_temporary_byte_bound,
             *self.frame_member_counts)
         if any(type(value) is not int or value < 0 for value in values) or (
             not 1 <= self.member_count <= MAX_CROSS_PAIRS
@@ -312,7 +315,9 @@ class CommonHOutput:
                 self.work.native_partial_projection_retained_byte_bound,
                 self.work.native_output_size_measurement_retained_byte_bound)
             if (self.work.retained_byte_bound != retained
-                    or self.work.peak_temporary_byte_bound != batch.work.peak_temporary_byte_bound+retained+member_storage
+                    or self.work.peak_temporary_byte_bound != max(self.work.support_connection_peak_temporary_byte_bound,
+                        batch.work.peak_temporary_byte_bound+retained+member_storage
+                            +self.work.support_connection_retained_byte_bound)
                     or self.work.peak_temporary_byte_bound > batch.budget.maximum_temporary_bytes):
                 raise ValueError('Frame common output changed its admitted complete storage plan')
             outer=self.outer_placement
@@ -330,6 +335,8 @@ class CommonHOutput:
                 or self.work.native_output_size_measurement_visit_bound
                 or self.work.native_output_size_measurement_retained_byte_bound
                 or self.work.native_output_size_pair_evaluation_count
+                or self.work.support_connection_retained_byte_bound
+                or self.work.support_connection_peak_temporary_byte_bound
                 or len(ids)<=1 or any(p.photo_frame_measurement_scope is not None for p in self.placements)):
             raise ValueError('global common H output cannot consume Frame-scoped placement evidence')
         if not frame_mode and self.native_photo_output_size_proof is not None:

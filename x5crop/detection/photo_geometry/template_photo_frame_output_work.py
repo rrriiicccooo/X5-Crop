@@ -126,10 +126,21 @@ def photo_frame_projection_work_bound(placement: FormatPlacement) -> int:
     qcross = _QCROSS_ENCLOSING if placement.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR else _QCROSS_APERTURE
     S_bound = sum(_qseq(placement, ordinal) * qcross for ordinal in ordinals)
     total = _sequence_system_work(sequence, placement.global_lattice_authority) + 130 * len(ordinals) + 64 + _DTO + 2 * len(ordinals) + 6 * S_bound
-    return total + (0 if placement.global_lattice_authority is None else len(placement.global_lattice_authority.constraints))
+    return (total + (0 if placement.global_lattice_authority is None else len(placement.global_lattice_authority.constraints))
+            + sum(128 * (len(c.physical_line_region.vertices) + 8) ** 2
+                  for c in placement.native_support_connections))
 
 
-def _cross_profile(binding: CrossRoleBinding) -> tuple[int, int, int, int]:
+def _cross_profile(binding: CrossRoleBinding, connection=None, *, protection_span=None) -> tuple[int, int, int, int]:
+    if connection is not None:
+        # The source connection owner has already compiled this immutable
+        # polygon before attaching it to a placement. Its complete native
+        # rows remain part of protection; no new cold clipping is done here.
+        count = (len(connection.protection_trace_intervals_px)
+                 if connection.whole_span_is_covered(protection_span) else len(connection.trace_position_intervals_px))
+        return (count, 0,
+            max(1, len(connection.physical_line_region.vertices)),
+            8 + _cross_binding_scan(binding) + len(binding.source_observation_ids))
     continuation, coarse = binding.native_continuity_constraint, binding.coarse_native_constraint
     coordinates = binding.trace_coordinates_px if continuation is None else continuation.trace_coordinates_px
     intervals = binding.trace_position_intervals_px if continuation is None else continuation.trace_position_intervals_px
@@ -196,10 +207,28 @@ def _native_protection_work(placement: FormatPlacement, frame, states: Sequence)
     if not S:
         raise ValueError("native output requires a nonempty frozen state tuple")
     top, bottom = _cross_binding(cross, BoundaryRole.TOP), _cross_binding(cross, BoundaryRole.BOTTOM)
-    profiles = (_cross_profile(top), _cross_profile(bottom))
+    enclosing = cross.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+    span = None
+    if enclosing:
+        from ...domain import FiniteInterval
+        span = FiniteInterval(
+            min(frame.start.full_position_interval_px.minimum, frame.end.full_position_interval_px.minimum),
+            max(frame.start.full_position_interval_px.maximum, frame.end.full_position_interval_px.maximum))
+    connections = tuple(placement.support_connection_for(binding.observation_id) if enclosing else None
+                        for binding in (top, bottom))
+    profiles = tuple(_cross_profile(binding, connection, protection_span=span)
+                     for binding, connection in zip((top, bottom), connections, strict=True))
     t, a = sum(p[0] for p in profiles), sum(p[1] for p in profiles)
     n, h = t + a, t + a + 1
+    span_scan = 0
+    if enclosing:
+        from .template_output import _support_trace_intervals
+        h = 1 + sum(not span.contains(float(trace))
+            for binding, connection in zip((top, bottom), connections, strict=True)
+            for trace, _ in _support_trace_intervals(binding, connection=connection, protection_span=span))
+        span_scan = 4 * n
     total = _DTO + 4 * S + S + 2 * S + 2 * S + 2 * n + n * h + h * (4 * S + (8 * S if cross.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR else 0) + 6 * S) + n * S + 2 * S
+    total += span_scan
     total += sum(p[3] for p in profiles) + _sequence_line_work(frame.start) + _sequence_line_work(frame.end)
     if cross.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR:
         total += 4 * S + n * S + S * (3 * n + 6) * 5
