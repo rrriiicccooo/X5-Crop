@@ -501,11 +501,16 @@ class PhotoFrameCrossCollectionContractTest(unittest.TestCase):
                 second.registered,
                 membership_receipt=tampered_receipt,
             )
-            tampered_registration = replace(
-                second,
-                registered=tampered_registered,
-            )
             with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    replace(second, registered=tampered_registered)
+                # Even a coordinated edit of the child receipt and its
+                # admission cannot reset the collection's shared allowance.
+                tampered_registration = replace(
+                    second,
+                    registered=tampered_registered,
+                    membership_admission=replace(second.membership_admission, **{field: value}),
+                )
                 with self.assertRaises(ValueError):
                     replace(
                         collection,

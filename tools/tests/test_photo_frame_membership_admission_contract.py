@@ -1,8 +1,9 @@
 """Contracts for the second-stage native membership resource admission.
 
-The fixtures are complete typed photo views and the production Cross fitter.
-They stop at canonical registration, membership, and admission receipts: no
-solver, coherent output, TIFF, detector, or Gate decision is involved.
+The fixtures use typed photo views and the production Cross fitter. Stage
+fixtures also construct their original solver context; resource-refused
+batches must retain no assessments or output attempt. No TIFF, detector, or
+Gate decision is exercised.
 """
 
 from __future__ import annotations
