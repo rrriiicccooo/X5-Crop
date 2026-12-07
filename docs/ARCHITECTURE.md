@@ -3350,6 +3350,9 @@ fit 上限，推导原 seed、scope、数值缓存及 coverage 临存包络；�
 不重复计入原 scope 存储。完整历史验证另预留其持续存活量，不用历史峰代替存活量。
 普通／开发报告保存同一组合和来源费用；严格回放重建实际完整输入 flow 及原余额，额外早期 scope
 仍按其自身上下文重放。物理反证不触发额外 fit、LP 或像素查询，仍消费原全集历史验证额度。
+这项后置历史核验只改变开发诊断，不进入当前生产 Gate。自动 TIFF 仍由选中输出的
+`CommonHOutputAuthority` 或 `CurrentOutputQualification` 及完整 Candidate／Decision Gate 决定；
+恢复历史反证不等于恢复自动出片资格。
 
 全局 Cross 未闭合且其余成员前提完整时，`template_phase_native_output.py` 可消费本 source 已冻结的逐照片
 测量父项。成员先由自己的原生边、direct-role facts 和 W 建立全部原生 domain；自身 W 与当前测量父项的
