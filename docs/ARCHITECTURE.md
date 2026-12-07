@@ -764,7 +764,7 @@ ordinal；峰坐标和数量受该单 profile 查询域约束。Runtime 与报�
 清晰边界跟踪使用全部已测 trace，仍逐线要求唯一相容峰、原三区域及连续性；缺测不补点，不按候选或
 窗口预算选取子集。原拟合与物理闭合 owner 保持，完整 raw 的实际保留量及九条 trace 的峰捕获预留
 进入同一 source 账本，不增加像素查询或资源池。扩大实际测量范围只减少有依据的域外外推，不授予
-aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 189。
+aperture、照片序号、phase 或自动输出权限。Coarse 查询 revision 为 v3，当前报告 schema 为 191。
 
 Coarse 只保留全部合格的独立 broad side raw path，不进行 min×max 配对。每侧先在全局 Cross
 512 observation 剩余额度内拟合一次，整批原始 side 数超过额度时不做部分拟合并返回 typed bound。
@@ -3312,7 +3312,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 189。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 191。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3417,7 +3417,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 189，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 191，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
