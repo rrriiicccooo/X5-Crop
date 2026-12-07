@@ -17,18 +17,28 @@ def _clip_joint_polygon(
     if not polygon:
         return ()
     output: list[tuple[float, float]] = []
+
+    def retain(point: tuple[float, float]) -> None:
+        # A crossing exactly at an existing vertex is one geometric vertex,
+        # not another weight in the source-size representative. Keep distinct
+        # points exactly: this removes no physical state or uncertainty.
+        if not output or output[-1] != point:
+            output.append(point)
+
     previous = polygon[-1]
     previous_inside = inside(previous)
     for current in polygon:
         current_inside = inside(current)
         if current_inside:
             if not previous_inside:
-                output.append(intersect(previous, current))
-            output.append(current)
+                retain(intersect(previous, current))
+            retain(current)
         elif previous_inside:
-            output.append(intersect(previous, current))
+            retain(intersect(previous, current))
         previous = current
         previous_inside = current_inside
+    if len(output) > 1 and output[0] == output[-1]:
+        output.pop()
     return tuple(output)
 
 

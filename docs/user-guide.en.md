@@ -223,7 +223,9 @@ inside a long scan. Every photo and its full uncertainty must pass; missing boun
 interpretations still require manual review.
 When photo order and longitudinal boundaries have independent evidence, the program can also measure top/bottom
 boundaries for each photo, retain every complete interpretation, and protect them with one fixed box per photo using
-the source-wide size. Independent pairs from complete photos may establish the source-wide height; partial boundaries
+the source-wide size. Shared dimensions preserve the full measured range and avoid size shifts caused by repeated
+representations of the same geometry. Independent pairs from complete photos may establish the source-wide height;
+partial boundaries
 still require independent position and height evidence. Official TIFFs require every photo, competing member,
 protection budget, and source-wide safety check to pass.
 Complete boundary pairs from unambiguous photos may independently establish the common crop size. Direct-boundary
