@@ -123,10 +123,7 @@ def _partial_fixture():
         retained_direct_constraint_rank=3,
         reason=None,
     )
-    checked_fit = replace(
-        fit,
-        role_bindings=(None,) + fit.role_bindings[1:],
-    )
+    checked_fit = placement_sequence(fit.template, missing=(0,))
     failed = replace(
         positive,
         outcome=PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID_CONFLICT,
