@@ -31,6 +31,7 @@ EXTERIOR_BAND_RATIO = 0.2
 
 
 class ExteriorRegionAvailability(str, Enum):
+    NOT_REQUESTED = "not_requested"
     AVAILABLE = "available"
     SEED_DEPARTURE_UNOBSERVABLE = "seed_departure_unobservable"
     QUERY_UNOBSERVABLE = "query_unobservable"
@@ -202,6 +203,11 @@ class ExteriorRegionMeasurement:
         if (not isinstance(query, ExteriorRegionQuery) or not isinstance(work, ExteriorRegionWork)
                 or not isinstance(self.availability, ExteriorRegionAvailability)):
             raise TypeError("exterior measurement requires typed query and work")
+        if self.availability == ExteriorRegionAvailability.NOT_REQUESTED:
+            if (self.sides != () or work.query_id != query.query_id
+                    or any(type(v) is not int or v != 0 for k, v in vars(work).items() if k != "query_id")):
+                raise ValueError("unrequested exterior query cannot supply prefixes or work")
+            return
         if (
             work.query_id != query.query_id
             or any(type(v) is not int or v < 0 for k, v in vars(work).items() if k != "query_id")
@@ -257,6 +263,12 @@ class ExteriorRegionMeasurement:
             else ExteriorRegionAvailability.SEED_DEPARTURE_UNOBSERVABLE)
         if self.availability != expected:
             raise ValueError("exterior availability disagrees with observed seed departures")
+
+    @classmethod
+    def not_requested(cls, query: ExteriorRegionQuery) -> ExteriorRegionMeasurement:
+        """Retain the compiled query identity without registering pixel work."""
+        return cls(query, ExteriorRegionAvailability.NOT_REQUESTED, (),
+                   ExteriorRegionWork(query.query_id, 0, 0, 0, 0, 0, 0, 0, 0))
 
 
 def _box_sums(values: np.ndarray) -> tuple[np.ndarray, int]:

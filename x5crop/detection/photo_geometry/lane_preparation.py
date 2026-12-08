@@ -24,7 +24,7 @@ from .template_coarse_sides import (
     coarse_enclosing_binding as _coarse_enclosing_binding,
     register_coarse_side_facts,
 )
-from .exterior_region_measurement import measure_exterior_region
+from .exterior_region_measurement import ExteriorRegionMeasurement
 from .coarse_enclosing_model import CoarseSharedDirection
 from .measurement_model import (
     PhotoBoundaryMeasurementField,
@@ -637,13 +637,7 @@ def prepare_template_lane(
         layout=layout,
         scale_authority=scales,
     )
-    measurement_plan.validate_measurement_receipt(
-        pixel_query_count=measurement_plan.exterior_region_query.expected_pixel_work,
-        peak_temporary_bytes=measurement_plan.exterior_region_query.temporary_buffer_bound,
-    )
-    # Complete and release dense pixel buffers before sparse baseline buffers
-    # exist. Only scalar prefix/provenance records remain in the lane ledger.
-    exterior_region_measurement = measure_exterior_region(field, measurement_plan.exterior_region_query)
+    exterior_region_measurement = ExteriorRegionMeasurement.not_requested(measurement_plan.exterior_region_query)
     coarse_support, coarse_measurement_sets = observe_coarse_strip_support(
         field,
         lane,
@@ -675,22 +669,21 @@ def prepare_template_lane(
         item.query for item in coarse_measurement_sets
     ) + queries
     measurement_plan.validate_execution(
-        registered_query_count=len(all_queries) + 1,
+        registered_query_count=len(all_queries),
         trace_position_count=sum(
             len(query.trace_positions_px) for query in all_queries
-        ) + exterior_region_measurement.work.registered_trace_count,
+        ),
         coordinate_sample_count=sum(
             max(1, int(math.ceil(interval.width)) + 1)
             for query in all_queries
             for interval in query.search_intervals_px
-        ) + exterior_region_measurement.work.coordinate_sample_count,
+        ),
     )
     precision_measurement_sets = measure_registered_queries(
         field,
         queries,
         registration_start=len(coarse_measurement_sets),
-        existing_pixel_query_count=(exterior_region_measurement.work.pixel_query_count
-                                   + sum(m.coverage.pixel_query_count for m in coarse_measurement_sets)),
+        existing_pixel_query_count=sum(m.coverage.pixel_query_count for m in coarse_measurement_sets),
         max_pixel_query_count=measurement_plan.pixel_bounds.max_pixel_queries,
         max_peak_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         existing_peak_source_retained_bytes=sum(m.coverage.retained_bytes for m in coarse_measurement_sets),
@@ -818,8 +811,7 @@ def prepare_template_lane(
         ),
     )
     coverage = tuple(item.coverage for item in measurement_sets)
-    original_pixels = (sum(item.pixel_query_count for item in coverage)
-                       + exterior_region_measurement.work.pixel_query_count)
+    original_pixels = sum(item.pixel_query_count for item in coverage)
     polarity_views = prepare_sequence_polarity_views(
         sequence_measurement_sets, side_regions, direct_sequence_profile, direct_sequence_edges,
         reference_trace_px=height_authority.center,
@@ -1007,13 +999,13 @@ def prepare_template_lane(
     placement_sequence_edges = apply_sequence_connections(placement_sequence_edges,sequence_connections)
     topology_sequence_edges = apply_sequence_connections(topology_sequence_edges,sequence_connections)
     work = TemplateMeasurementWorkReceipt(
-        measurement_query_count=len(coverage) + 1,
+        measurement_query_count=len(coverage),
         pixel_query_count=original_pixels+(0 if sequence_work is None else sequence_work.pixel_query_count),
-        completed_query_count=sum(item.complete for item in coverage) + 1,
-        peak_temporary_bytes=combined_measurement_peak(coverage,exterior_region_measurement.work,sequence_work,
+        completed_query_count=sum(item.complete for item in coverage),
+        peak_temporary_bytes=combined_measurement_peak(coverage,None,sequence_work,
             sequence_polarity=polarity_work,aggregate_edge_work=aggregate_work),
         coverage_receipts=coverage,
-        exterior_work=exterior_region_measurement.work,
+        exterior_work=None,
         sequence_connection_work=sequence_work,
         sequence_polarity_work=polarity_work,
         aggregate_edge_work=aggregate_work,

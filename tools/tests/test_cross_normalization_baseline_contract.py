@@ -216,8 +216,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             field,
             (coarse_long, coarse_short, top, bottom, baseline, sequence, window),
         )
-        exterior = measure_exterior_region(
-            field,
+        exterior = ExteriorRegionMeasurement.not_requested(
             ExteriorRegionQuery(
                 "lane:0", "horizontal", Box(0, 0, 51, 1998),
                 81.5144220962, "plan:test",
@@ -228,7 +227,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             exterior.query.work_box, len(measured) + 1, phase.template.count,
         )
         coverage = tuple(item.coverage for item in measured)
-        pixel_queries = exterior.work.pixel_query_count + sum(
+        pixel_queries = sum(
             item.pixel_query_count for item in coverage
         )
         value_visits = sum(item.value_visit_bound for item in coverage)
@@ -313,7 +312,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
         ) + polarity.proof.work.value_visit_bound
         pre_late_peak = late_measurement_peak(
             coverage,
-            exterior.work,
+            None,
             sequence=None,
             source_width_chain_retained_bytes=0,
             sequence_polarity=polarity.proof.work,
@@ -383,7 +382,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                 bounds.max_peak_temporary_bytes
                 - late_measurement_peak(
                     coverage,
-                    exterior.work,
+                    None,
                     sequence=None,
                     source_width_chain_retained_bytes=0,
                     sequence_polarity=polarity.proof.work,
@@ -445,6 +444,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
         }
         production_lane = {
             "lane_id": "lane:0",
+            "exterior_region_measurement": typed_read_model(exterior),
             "aggregate_edge_work": _empty_aggregate_edge_work(),
             "coarse_native_associations": [],
             "coarse_native_association_work": typed_read_model(association_work),
@@ -462,7 +462,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "aggregate_edge_work": _empty_aggregate_edge_work(),
             "projection_snapshot_work": None,
             "coverage_receipts": [item["coverage"] for item in queries],
-            "exterior_work": typed_read_model(exterior.work),
+            "exterior_work": None,
             "coarse_native_association_work": typed_read_model(association_work),
             "native_continuity_work": None,
             "sequence_connection_work": None,
@@ -471,13 +471,12 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "photo_frame_cross_role_value_visit_bound": 0,
             "source_width_chain_retained_bytes": 0,
             "source_width_chain_value_visit_bound": 0,
-            "measurement_query_count": len(measured) + 1,
-            "completed_query_count": sum(item["coverage"]["complete"] for item in queries) + 1,
-            "pixel_query_count": sum(item["coverage"]["pixel_query_count"] for item in queries)
-            + exterior.work.pixel_query_count,
+            "measurement_query_count": len(measured),
+            "completed_query_count": sum(item["coverage"]["complete"] for item in queries),
+            "pixel_query_count": sum(item["coverage"]["pixel_query_count"] for item in queries),
             "peak_temporary_bytes": combined_measurement_peak(
                 coverage,
-                exterior.work,
+                None,
                 None,
                 association_work,
                 None,
@@ -647,27 +646,25 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                 item["coverage"]
                 for item in value["development"]["measurement"]["queries"]
             ]
-            dense = work["exterior_work"]
             work["coverage_receipts"] = deepcopy(receipts)
-            work["measurement_query_count"] = len(receipts) + 1
+            work["measurement_query_count"] = len(receipts)
             work["completed_query_count"] = (
-                sum(item["complete"] for item in receipts) + 1
+                sum(item["complete"] for item in receipts)
             )
             work["pixel_query_count"] = (
                 sum(item["pixel_query_count"] for item in receipts)
-                + dense["pixel_query_count"]
             )
             # Keep the already-paid polarity/CoH live owners in the peak
             # while reflecting any raw coverage peak edits.
             work["peak_temporary_bytes"] = max(
                 work["peak_temporary_bytes"],
-                dense["peak_temporary_bytes"],
                 *(item["peak_temporary_bytes"] for item in receipts),
             )
 
         for fault in ("missing", "evidence", "axis", "lane_extent", "pixels", "memory", "ledger",
                       "region_missing", "region_duplicate", "region_column", "region_seed", "region_scale",
-                      "region_parent", "region_work"):
+                      "region_parent", "region_work", "region_completed", "region_registered_work",
+                      "region_measured"):
             invalid = deepcopy(record)
             members = invalid["development"]["measurement"]["queries"]
             raw = members[4]
@@ -697,22 +694,29 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                 elif fault == "region_duplicate":
                     regions.append(deepcopy(region))
                 elif fault == "region_column":
-                    region["sides"][0]["color_prefix_px"].pop()
+                    region["sides"] = [{"maximum_side": False}]
                 elif fault == "region_seed":
-                    region["sides"][0]["seed_departure_count_by_third"][0] = 999
+                    region["availability"] = "query_unobservable"
                 elif fault == "region_work":
-                    region["work"]["pixel_query_count"] = 0
+                    region["work"]["pixel_query_count"] = 1
+                elif fault in {"region_completed", "region_registered_work"}:
+                    pass
+                elif fault == "region_measured":
+                    regions[0] = typed_read_model(measure_exterior_region(
+                        make_native_test_field(self._source(1926), "horizontal"), exterior.query,
+                    ))
                 else:
                     query = replace(exterior.query, **(
                         {"scale_px_per_mm": 10.} if fault == "region_scale"
                         else {"registration_provenance_id": "different-plan"}
                     ))
-                    # Recomputed internally consistent facts cannot change
-                    # the registered source scale or parent plan identity.
-                    regions[0] = typed_read_model(measure_exterior_region(
-                        make_native_test_field(self._source(1926), "horizontal"), query,
-                    ))
+                    regions[0] = typed_read_model(ExteriorRegionMeasurement.not_requested(query))
             relink_work(invalid)
+            if fault == "region_completed":
+                invalid["development"]["lanes"][0]["measurement_work"]["measurement_query_count"] += 1
+                invalid["development"]["lanes"][0]["measurement_work"]["completed_query_count"] += 1
+            elif fault == "region_registered_work":
+                invalid["development"]["lanes"][0]["measurement_work"]["exterior_work"] = typed_read_model(exterior.work)
             if fault == "ledger":
                 invalid["development"]["lanes"][0]["measurement_work"]["pixel_query_count"] -= 1
             with self.subTest(fault=fault), self.assertRaises(ValueError):

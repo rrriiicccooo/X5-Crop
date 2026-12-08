@@ -27,7 +27,7 @@ from .content_veto_model import ContentVetoFact
 from .coarse_strip_support import CoarseStripSupport
 from .coarse_native_association_model import CoarseNativeAssociationWork, CoarseNativeLineAssociation
 from .native_trace_continuity import NativeTraceContinuityEvidence, NativeTraceContinuityWork
-from .exterior_region_measurement import ExteriorRegionMeasurement, ExteriorRegionWork
+from .exterior_region_measurement import ExteriorRegionAvailability, ExteriorRegionMeasurement, ExteriorRegionWork
 from .line_observations import PhotoBoundaryObservation, SideTransitionRegion
 from .measurement_model import (
     PhotoBoundaryCoverageReceipt,
@@ -404,9 +404,10 @@ class RegisteredTemplateLane:
         if (
             not isinstance(self.exterior_region_measurement, ExteriorRegionMeasurement)
             or self.exterior_region_measurement.query != self.measurement_plan.exterior_region_query
-            or self.measurement_work.exterior_work != self.exterior_region_measurement.work
+            or self.exterior_region_measurement.availability != ExteriorRegionAvailability.NOT_REQUESTED
+            or self.measurement_work.exterior_work is not None
         ):
-            raise ValueError("registered lane lost its planned exterior region measurement")
+            raise ValueError("registered lane must retain its unrequested exterior query without work")
         if self.output_slot_count <= 0 or self.measurement_slot_count < self.output_slot_count:
             raise ValueError("template lane slot counts are inconsistent")
         if self.width_axis == self.height_axis:

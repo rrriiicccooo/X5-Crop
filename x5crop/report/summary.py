@@ -86,6 +86,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "lane_id": lane.lane_id,
                 "template_id": lane.prepared.template_spec.template_id,
                 "template_spec": lane.prepared.template_spec,
+                "exterior_region_measurement": lane.prepared.exterior_region_measurement,
                 "source_scan_geometry": (
                     lane.prepared.source_scan_geometry
                 ),

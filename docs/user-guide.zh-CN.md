@@ -334,8 +334,8 @@ python3 X5_Crop.py /path/to/scans --format 120-66 --count 2
 
 Debug Analysis 显示模板、实际观察、winner/runner、画幅比例原始/保护区间及推导 H、固定原图坐标窗口的
 尺寸与位置、内容保护证据和首个阻断原因。页面并标明 `DESKEW APPLIED`、`ROTATION NOT NEEDED` 或 typed
-`DESKEW SKIPPED`。它只读取同次检测事实，不会重新求解。开发报告另记录外侧区域的颜色连续性、弱信号和
-测量可用状态；测量可用不代表已经识别为片夹，也不单独授权裁切。
+`DESKEW SKIPPED`。它只读取同次检测事实，不会重新求解。开发报告保留外侧区域计划的未请求状态；
+这类统计尚未纳入自动测量，也不提供片夹身份或裁切权限。
 
 默认输出：
 

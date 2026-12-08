@@ -35,7 +35,9 @@ from . import report_sequence_validation as sequence_validation
 from . import report_value_validation as value_validation
 from x5crop.detection.photo_geometry.template_measurement_plan_model import MAX_CROSS_PAIRS
 from x5crop.detection.photo_geometry.template_measurement_plan import _bounds_for_lane
-from x5crop.detection.photo_geometry.exterior_region_measurement import ExteriorRegionMeasurement
+from x5crop.detection.photo_geometry.exterior_region_measurement import (
+    ExteriorRegionAvailability, ExteriorRegionMeasurement,
+)
 from x5crop.detection.photo_geometry.template_common_output import (
     CommonHOutput, CommonHOutputAuthority, assess_common_h_output_authority,
     CompleteCrossHeightCalibration, complete_cross_height_calibration,
@@ -4521,6 +4523,49 @@ def _read_measurement_query(value: dict[str, Any]) -> PhotoBoundaryMeasurementQu
         raise ValueError("registered normalization query is invalid") from error
 
 
+def _validate_production_exterior_measurements(record: dict[str, Any], source_extent: WorkspaceExtent) -> None:
+    """Recompile the unexecuted plan from the ordinary source authority."""
+    from x5crop.formats import format_spec
+    from x5crop.detection.source_core import SourceStripValidationDomain
+    from x5crop.detection.photo_geometry.template_measurement_plan import compile_template_measurement_plan
+
+    geometry = record["photo_geometry"]
+    lanes = geometry["lanes"]
+    if not lanes:
+        return
+    spec = format_spec(record["configuration"]["format_id"])
+    holder = _read_common_proof(geometry["matched_holder"], MatchedHolder)
+    layout = record["measurement"]["layout"]
+    if layout not in {"horizontal", "vertical"}:
+        raise ValueError("exterior plan lost its source layout")
+    long_extent, cross_extent = ((source_extent.width, source_extent.height)
+        if layout == "horizontal" else (source_extent.height, source_extent.width))
+    counts = geometry["resolved_output_slots"]["lane_output_slot_counts"]
+    if (len(lanes) != spec.layout.lane_count or len(counts) != len(lanes)
+            or cross_extent % spec.layout.lane_count or holder.full_count % spec.layout.lane_count):
+        raise ValueError("exterior plan lost its complete source partition")
+    height = cross_extent // spec.layout.lane_count
+    for index, (lane, count) in enumerate(zip(lanes, counts, strict=True)):
+        if "exterior_region_measurement" not in lane:
+            raise ValueError("ordinary lane lost its unrequested exterior plan")
+        region = _read_common_proof(lane["exterior_region_measurement"], ExteriorRegionMeasurement)
+        domain = SourceStripValidationDomain(
+            f"lane:{index}", Box(0, index*height, long_extent, (index+1)*height),
+            "x" if layout == "horizontal" else "y", holder.profile.profile_id,
+        )
+        plan = compile_template_measurement_plan(
+            format_spec=spec, frame_spec=spec.frame, count=count,
+            full_count=holder.full_count // spec.layout.lane_count,
+            holder_full_count=holder.full_count, lane_authority=domain,
+            layout=layout, scale_authority=holder.axis_scales,
+        )
+        if (region.availability != ExteriorRegionAvailability.NOT_REQUESTED
+                or lane["lane_id"] != domain.lane_id
+                or region.query != plan.exterior_region_query
+                or lane["template_id"] != plan.template_spec.template_id):
+            raise ValueError("ordinary exterior plan changed its source, scale or physical identity")
+
+
 def _validate_exterior_measurements(record: dict[str, Any]) -> dict[str, ExteriorRegionMeasurement]:
     development = record["development"]
     measurement = development["measurement"]
@@ -4529,12 +4574,15 @@ def _validate_exterior_measurements(record: dict[str, Any]) -> dict[str, Exterio
         raise ValueError("registered exterior region ledger is missing")
     source_lanes = {item["domain"]["lane_id"]: item for item in measurement["source_lanes"]}
     lanes = {item["lane_id"]: item for item in development["lanes"]}
+    production_lanes = {item["lane_id"]: item for item in record["photo_geometry"]["lanes"]}
     result = {}
     for value in values:
         region = _read_common_proof(value, ExteriorRegionMeasurement)
         query = region.query
-        if query.lane_id in result or query.lane_id not in lanes or query.lane_id not in source_lanes:
-            raise ValueError("exterior region must be measured once per registered lane")
+        if (region.availability != ExteriorRegionAvailability.NOT_REQUESTED
+                or query.lane_id in result or query.lane_id not in lanes
+                or query.lane_id not in source_lanes or query.lane_id not in production_lanes):
+            raise ValueError("exterior region must retain one unrequested plan per registered lane")
         source = source_lanes[query.lane_id]
         lane = lanes[query.lane_id]
         extent = record["measurement"]["source_extent"]
@@ -4547,6 +4595,7 @@ def _validate_exterior_measurements(record: dict[str, Any]) -> dict[str, Exterio
             or query.work_box.right > long_extent or query.work_box.bottom > cross_extent
             or query.scale_px_per_mm != source["axis_scale_intervals"]["height_axis_px_per_mm"]["maximum"]
             or query.registration_provenance_id + ":spec" != lane["template_spec"]["template_id"]
+            or typed_read_model(region) != production_lanes[query.lane_id].get("exterior_region_measurement")
         ):
             raise ValueError("exterior region changed registered source, scale or plan provenance")
         result[query.lane_id] = region
@@ -4711,15 +4760,14 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         chain_retained = work["source_width_chain_retained_bytes"]
         chain_visits = work["source_width_chain_value_visit_bound"]
         receipts = [item["coverage"] for item in members]
-        dense = exterior[lane_id].work
         if (
             work["coverage_receipts"] != receipts
-            or work["exterior_work"] != typed_read_model(dense)
-            or work["measurement_query_count"] != len(receipts) + 1
-            or work["completed_query_count"] != sum(item["complete"] for item in receipts) + 1
-            or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + dense.pixel_query_count + continuity_pixels + sequence_pixels
+            or work["exterior_work"] is not None
+            or work["measurement_query_count"] != len(receipts)
+            or work["completed_query_count"] != sum(item["complete"] for item in receipts)
+            or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
-                dense,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work,
+                None,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work,
                 snapshot_work,aggregate_edge_work=aggregate_edge_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
@@ -4758,7 +4806,6 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             )
             pre_pixel_queries = (
                 sum(item["pixel_query_count"] for item in receipts)
-                + dense.pixel_query_count
                 + sequence_pixels
             )
             pre_source_visits = (
@@ -4778,7 +4825,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                     _read_common_proof(item, PhotoBoundaryCoverageReceipt)
                     for item in work["coverage_receipts"]
                 ),
-                dense,
+                None,
                 sequence_work,
                 source_width_chain_retained_bytes=chain_retained,
                 sequence_polarity=polarity_work,
@@ -4809,14 +4856,14 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         from x5crop.detection.photo_geometry.native_background_texture import validate_native_background_texture_batches
         validate_native_background_texture_batches(tuple(decoded_measurements),
             WorkspaceExtent(**record["measurement"]["source_extent"]), PHOTO_BOUNDARY_MEASUREMENT_SPEC,
-            existing_pixel_query_count=dense.pixel_query_count,
+            existing_pixel_query_count=0,
             max_pixel_query_count=bounds.max_pixel_queries,
             max_peak_temporary_bytes=bounds.max_peak_temporary_bytes)
         if (
-            len(queries)+1 > bounds.max_registered_queries
-            or sum(len(q.trace_positions_px) for q in queries)+dense.registered_trace_count > bounds.max_trace_positions
+            len(queries) > bounds.max_registered_queries
+            or sum(len(q.trace_positions_px) for q in queries) > bounds.max_trace_positions
             or sum(max(1, int(math.ceil(i.width))+1) for q in queries for i in q.search_intervals_px)
-                + dense.coordinate_sample_count > bounds.max_coordinate_samples
+                > bounds.max_coordinate_samples
             or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"]
                 + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
@@ -5350,6 +5397,7 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     if record["configuration"]["measurement"].get("coarse_broad_intensity") != native_coarse_intensity_read_model():
         raise ValueError("report changed native coarse intensity units or scope")
     source_extent = validate_report_source_extent(record)
+    _validate_production_exterior_measurements(record, source_extent)
     from .peak_source_validation import validate_ordinary_peak_associations
     validate_ordinary_peak_associations(record, read_proof=_read_common_proof, source_extent=source_extent)
     from .native_continuity_validation import validate_native_continuity

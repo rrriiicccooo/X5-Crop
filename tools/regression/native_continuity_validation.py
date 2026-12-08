@@ -60,7 +60,7 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     polarity = (None if work['sequence_polarity_work'] is None else
                 read_proof(work['sequence_polarity_work'],SequencePolarityWork))
     coverage = tuple(m.coverage for m in measurements)
-    prior_pixels = exterior.work.pixel_query_count + sum(c.pixel_query_count for c in coverage)
+    prior_pixels = sum(c.pixel_query_count for c in coverage)
     prior_values = sum(c.value_visit_bound for c in coverage)
     prior_values += source_width_chain_visits
     prior_values += aggregate_edge_value_visit_bound(aggregate_edge_work)
@@ -78,7 +78,7 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
         prior_values += association.value_visit_bound
     values = max(0, bounds.max_pixel_queries-prior_pixels-prior_values)
     memory = max(0, bounds.max_peak_temporary_bytes-late_measurement_peak(
-        coverage, exterior.work, sequence, association,
+        coverage, None, sequence, association,
         source_width_chain_retained_bytes=source_width_chain_bytes,sequence_polarity=polarity,
         coherent_cross_role=coherent, projection_snapshot_work=snapshots,
         aggregate_edge_work=aggregate_edge_work))

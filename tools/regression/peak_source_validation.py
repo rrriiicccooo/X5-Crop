@@ -126,7 +126,6 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
     from x5crop.detection.photo_geometry.template_runtime_model import late_measurement_peak
-    from x5crop.detection.photo_geometry.exterior_region_measurement import ExteriorRegionWork
     sequence_work = (None if work['sequence_connection_work'] is None else
                      read_proof(work['sequence_connection_work'],SequenceConnectionWork))
     polarity = (None if work['sequence_polarity_work'] is None else
@@ -139,7 +138,7 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     base_visits += 0 if coherent is None else coherent.value_visit_bound
     base_visits += work['photo_frame_cross_role_value_visit_bound']
     base_peak = late_measurement_peak(tuple(item.coverage for item in measurements),
-        ExteriorRegionWork(**work['exterior_work']), sequence_work,
+        None, sequence_work,
         source_width_chain_retained_bytes=source_width_chain_bytes, sequence_polarity=polarity,
         coherent_cross_role=coherent, projection_snapshot_work=snapshots,
         aggregate_edge_work=aggregate_edge_work)

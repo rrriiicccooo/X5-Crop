@@ -27,7 +27,7 @@ from x5crop.detection.photo_geometry.measurement_model import (
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis, QueryPurpose
 from x5crop.detection.photo_geometry.registered_measurement import measure_registered_queries
-from x5crop.detection.photo_geometry.exterior_region_measurement import measure_exterior_region
+from x5crop.detection.photo_geometry.exterior_region_measurement import ExteriorRegionMeasurement
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 from x5crop.detection.photo_geometry.aggregate_edge_support import resolve_aggregate_edge_support
@@ -204,10 +204,7 @@ def prepared_template_lane() -> PreparedTemplateLane:
         ),
     )
     coverage = tuple(item.coverage for item in measurement_sets)
-    exterior = measure_exterior_region(
-        make_native_test_field(np.zeros((322, 2320), dtype=np.uint8), "horizontal"),
-        plan.exterior_region_query,
-    )
+    exterior = ExteriorRegionMeasurement.not_requested(plan.exterior_region_query)
     aggregate_work = tuple(resolve_aggregate_edge_support((), (), {},
         registered_trace_lattice=next(item.query.trace_positions_px for item in measurement_sets
             if item.query.purpose == QueryPurpose.SEQUENCE_BASELINE),
@@ -293,12 +290,12 @@ def prepared_template_lane() -> PreparedTemplateLane:
         raw_cross_observations=(),
         cross_boundary_family_resolutions=(),
         measurement_work=TemplateMeasurementWorkReceipt(
-            len(coverage) + 1,
-            sum(item.pixel_query_count for item in coverage) + exterior.work.pixel_query_count,
-            sum(item.complete for item in coverage) + 1,
-            max(exterior.work.peak_temporary_bytes, *(item.peak_temporary_bytes for item in coverage)),
+            len(coverage),
+            sum(item.pixel_query_count for item in coverage),
+            sum(item.complete for item in coverage),
+            max(item.peak_temporary_bytes for item in coverage),
             coverage,
-            exterior_work=exterior.work,
+            exterior_work=None,
             aggregate_edge_work=aggregate_work,
         ),
         measurement_plan=plan,

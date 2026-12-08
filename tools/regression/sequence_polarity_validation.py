@@ -121,7 +121,7 @@ def validate_development_sequence_polarity(lane, production, measurements, *, bo
     baseline = next(item for item in measurements if item.query.purpose == QueryPurpose.SEQUENCE_BASELINE)
     if source is None or source.measurements != windows or source.normalization_baseline != baseline:
         raise ValueError('native polarity changed its complete registered original queries')
-    pixels = exterior.work.pixel_query_count+sum(item.coverage.pixel_query_count for item in measurements)
+    pixels = sum(item.coverage.pixel_query_count for item in measurements)
     visits = sum(item.coverage.value_visit_bound for item in measurements)
     count = (len(proof.baseline_observations)+len(lane['observations']['cross_height_edges'])
              +len(lane['observations']['broad_material_edges']))

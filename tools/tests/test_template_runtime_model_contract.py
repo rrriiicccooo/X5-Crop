@@ -151,6 +151,31 @@ def _unresolved_result() -> PhotoGeometryDetectionResult:
 
 
 class TemplateRuntimeModelContractTest(unittest.TestCase):
+    def test_registered_lane_rejects_measured_or_falsely_completed_exterior_plan(self) -> None:
+        from x5crop.detection.photo_geometry.exterior_region_measurement import (
+            ExteriorRegionAvailability, measure_exterior_region,
+        )
+
+        prepared = _prepared()
+        region = prepared.exterior_region_measurement
+        self.assertEqual(region.availability, ExteriorRegionAvailability.NOT_REQUESTED)
+        self.assertIsNone(prepared.measurement_work.exterior_work)
+        coverage = prepared.measurement_work.coverage_receipts
+        self.assertEqual(prepared.measurement_work.measurement_query_count, len(coverage))
+        self.assertEqual(prepared.measurement_work.completed_query_count, sum(item.complete for item in coverage))
+        measured = measure_exterior_region(
+            make_native_test_field(np.zeros((322, 2320), dtype=np.uint8), "horizontal"), region.query,
+        )
+        with self.assertRaisesRegex(ValueError, "unrequested exterior query"):
+            replace(prepared, exterior_region_measurement=measured)
+        forged_work = replace(
+            prepared.measurement_work, exterior_work=region.work,
+            measurement_query_count=len(coverage) + 1,
+            completed_query_count=sum(item.complete for item in coverage) + 1,
+        )
+        with self.assertRaisesRegex(ValueError, "unrequested exterior query"):
+            replace(prepared, measurement_work=forged_work)
+
     def test_complete_runner_forms_source_proposal_without_acquiring_eligibility(self) -> None:
         prepared = _prepared()
         template = placement_template(1)
@@ -364,10 +389,8 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
         measurements = (*measurements[:-1], measured)
         coverage = tuple(item.coverage for item in measurements)
         work = replace(prepared.measurement_work, coverage_receipts=coverage,
-            pixel_query_count=(sum(item.pixel_query_count for item in coverage)
-                               + prepared.exterior_region_measurement.work.pixel_query_count),
-            peak_temporary_bytes=max(prepared.exterior_region_measurement.work.peak_temporary_bytes,
-                                     *(item.peak_temporary_bytes for item in coverage)))
+            pixel_query_count=sum(item.pixel_query_count for item in coverage),
+            peak_temporary_bytes=max(item.peak_temporary_bytes for item in coverage))
 
         def regions(item):
             return track_broad_material_transition_regions((item,), reference_trace_px=40.0,
@@ -398,12 +421,12 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
             prepared,
             measurement_sets=measurements,
             measurement_work=TemplateMeasurementWorkReceipt(
-                len(coverage) + 1,
-                sum(item.pixel_query_count for item in coverage) + prepared.exterior_region_measurement.work.pixel_query_count,
-                sum(item.complete for item in coverage) + 1,
-                max(prepared.exterior_region_measurement.work.peak_temporary_bytes, *(item.peak_temporary_bytes for item in coverage)),
+                len(coverage),
+                sum(item.pixel_query_count for item in coverage),
+                sum(item.complete for item in coverage),
+                max(item.peak_temporary_bytes for item in coverage),
                 coverage,
-                exterior_work=prepared.exterior_region_measurement.work,
+                exterior_work=None,
                 aggregate_edge_work=prepared.measurement_work.aggregate_edge_work,
             ),
         )
@@ -434,10 +457,10 @@ class TemplateRuntimeModelContractTest(unittest.TestCase):
             )
             coverage = tuple(item.coverage for item in measurements)
             work = TemplateMeasurementWorkReceipt(
-                len(coverage) + 1, sum(item.pixel_query_count for item in coverage) + prepared.exterior_region_measurement.work.pixel_query_count,
-                sum(item.complete for item in coverage) + 1,
-                max(prepared.exterior_region_measurement.work.peak_temporary_bytes, *(item.peak_temporary_bytes for item in coverage)), coverage,
-                exterior_work=prepared.exterior_region_measurement.work,
+                len(coverage), sum(item.pixel_query_count for item in coverage),
+                sum(item.complete for item in coverage),
+                max(item.peak_temporary_bytes for item in coverage), coverage,
+                exterior_work=None,
                 aggregate_edge_work=prepared.measurement_work.aggregate_edge_work,
             )
             with self.subTest(purpose=purpose), self.assertRaisesRegex(ValueError, "baseline"):

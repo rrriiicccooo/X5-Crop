@@ -340,14 +340,22 @@ Sharp track 的跨 query 关联只按第 6.4 节完整原峰来源及连续延�
 `registered_normalization_revision` 绑定计划与报告身份。开发报告重建登记合同，拒绝基线缺失、额外
 边界证据、lane 范围漂移或不完整工作账本；不保留旧小窗口归一化路径。
 
-`ExteriorRegionQuery` 同时冻结 lane、方向、尺度、物理计划身份与固定外侧测量带，身份由这些字段的
+生产检测保留已编译的 `ExteriorRegionQuery`，但不自动执行尚无生产事实消费者的外侧密集统计。
+普通与开发报告保存同一 `not_requested` 计划项，空 sides、零 work 与原 query 身份严格绑定；
+`measurement_work.exterior_work=None`，实际 query／completed 数均不包含该未执行项。
+`query_unobservable` 仅表示真实执行的查询不可观察，不能代替未请求状态。正式与开发检测共用同一路径，
+不因报告详情而补测或改变 Gate。原编译上限、source 分区、scale 与 physical-plan 身份保持，后续准入和
+报告重放均从真实零密集前缀计算；释放的额度可能使后续测量完成，不能假定输出逐值保持。
+
+纯 `measure_exterior_region` 保留为显式独立诊断 API。其 `ExteriorRegionQuery` 同时冻结 lane、方向、
+尺度、物理计划身份与固定外侧测量带，身份由这些字段的
 稳定摘要绑定，可跨进程回读。每侧观察短轴外侧 20% 的全部 5×5 kernel-valid 列，按原生整数像素和
 计算区域平均；没有 padding，也不假称源边两列已测。固定 8 灰度码／种子 6 MAD 的连续偏离与同一
 平均场上的全列 gradient/tone/texture 弱信号分别保留，弱信号使用现有测量尺度与判据。
 `available` 仅表示源侧种子在三个长轴分区均有可观察偏离，不证明片夹身份、照片内缘或方向。
 没有偏离的列保留 null；区域事实不生成 transition、Cross binding 或自动输出权限。
 
-该区域查询与稀疏查询共用原 lane 像素、坐标和内存上限。工作账本计入两侧读取、25 像素平均核、
+显式调用方须按原 lane 像素、坐标和内存上限准入该区域查询；返回账本计入两侧读取、25 像素平均核、
 颜色／全源种子比较、连续性扫描、种子统计和弱信号窗口的逻辑样本访问；数组优化不减少登记成本。
 25 像素整数和及差值使用 `int16`（和最大为 6375），累积窗口仍使用 `int64`，归一化使用 `float64`。
 种子统计保留完整列域与全源极值，颜色偏离、连续性与弱信号在同一个有界列块内消费；不改变 kernel、
@@ -365,9 +373,10 @@ Gradient 的完整绝对偏差域若严格多数不超过向外保守的 `noise_
 连续 gradient／contrast 坐标使用同域只读切片。左右累计窗口的起点域重叠时只计算一次并集窗口，
 再取原两段作差；不重叠时分别求差。保留原 `int64` 累计和、转浮点、除窗口及绝对值顺序，完整采样域
 和登记成本保持；并集行数少于两倍原窗口数，不增加同时存活缓冲上界。
-密集像素缓冲在稀疏 baseline 建立前释放；全部阶段的同时存活数值数组按维度登记保守峰值上界，
-运行时核对数组账本，报告无像素重放同一上界，不能只保留卷积阶段的较小内存数。开发报告保留完整逐列结果和独立 work，回读
-重建查询与覆盖、核对来源计划／尺度／lane，并核验合并工作上限；不能只验证一个自洽的汇总数字。
+显式调用返回前释放密集像素缓冲；全部阶段的同时存活数值数组按维度登记保守峰值上界，
+运行时核对数组账本，不能只保留卷积阶段的较小内存数。生产报告从普通 source authority 重编译未请求计划，
+开发报告再核对同一对象及真实零费用前缀；伪造 prefixes、已完成查询或实际测量状态均拒绝。
+独立诊断结果不能回灌本次生产判断，原测量反例与权限边界继续适用。
 
 正常片条在 outer、phase/pitch、separator topology、闭环、content 和输出预算均唯一且相容时停止。
 Registered measurement 始终 candidate-independent；每个已唯一绑定的直接 separator 可以在同一次
@@ -3327,7 +3336,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 192。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 193。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3432,7 +3441,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 192，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 193，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3460,7 +3469,7 @@ state、interval、成员和引用关系必须一致。编号预留只防止碰�
 resolution；不能选择正式输出，`observation_completeness` 与 `producer_coverage` 明确阻断。
 普通报告保存两阶段状态，开发报告从原 polarity 观察、全部 query／raw edge 与实际 source 余额重放
 全部匹配、失败和费用，再重建 material／placement。后续连接、精测及输出统一扣除实际已付费用，
-存活量按同一 source 前缀取峰，避免重复叠加。当前报告 schema 为 192。
+存活量按同一 source 前缀取峰，避免重复叠加。当前报告 schema 为 193。
 
 短轴邻域连接的规划、原峰核对、整批密集测量、候选清单、物理传播、最终 polygon／精确 raw 凸包与
 所有共享成员的后续消费容量均进入原 source pixel／value 和临时存储池。先保留既有 output-size／
@@ -3469,7 +3478,7 @@ partial-role 工作容量，不重写已经付费的 early Frame receipt。唯�
 资源失败不交出成功证明前缀；已有测量、失败费用、较高历史峰及真实仍活 body 继续记账。
 Bridge 的 streaming scratch 释放后不再与输出 scratch 叠加；源证明和完整峰 payload 仍在晚期阶段存活。
 输出 attempt 是该证明的唯一报告 owner，后续独立 Review 消费已执行工作、预留容量与像素费用，
-报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 192。
+报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 193。
 
 Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟合、LP 或缓存。右域有 V 个顶点时，
 两轴投影和边法向支撑区间至多产生 `2V+4` 个半平面；与 U 顶点左域相交的工作为 `O(V(U+V))`，
@@ -3772,8 +3781,8 @@ scope 的窗口保留量一起计入同一 source 内存。共同窗口另外计
 任何上界不足都显式产生 `producer_bound_exceeded`，不得 silent first-N。
 原生二维纹理在旧 baseline 数组释放后消费已登记窗口，不增加顶层 query intent；TOP／BOTTOM 与
 Sequence anchor window 都使用完整原峰账本，窗口数各不超过原完成坐标数的两倍。
-Cross 整组先完成，再处理 Sequence；原注册和返回顺序保持。每组全部窗口先与已有 coarse、exterior、
-precision 像素及已完成兄弟组的来源访问和保留量共同预检；任一工作或内存超界，本组整批不可用，
+Cross 整组先完成，再处理 Sequence；原注册和返回顺序保持。每组全部窗口先与已有 coarse、
+precision 像素及已完成兄弟组的来源访问和保留量共同预检；未请求的 exterior 实际费用为零。任一工作或内存超界，本组整批不可用，
 不读取有利前缀，也不撤销先前组的已完成事实。
 单窗轴向高度 `h = 2(window+gap)+3`、切向宽度 `w = 2radius+1`；仅原始纹理的独立核源通道与相邻像素
 访问上界为 `3hw + 4[h(w-1)+(h-1)w] + 8h + 4window`。仅原始纹理组复用时，同一连续矩形并集使用该组最大
@@ -3951,7 +3960,7 @@ preflight、guard 和完整物理证明费用均保持。只有完整 strip cove
 才结算；失败 batch 的 W 为 0，但已执行规划、preflight 与其它阶段继续独立收费。物理证明失败、
 最终未被采用的峰同样全部计费，不能按成功父边或有利子集退款。后续共同池使用 W，不把尚未执行
 测量的预期稀疏性用于准入。信号阶段不提峰，W 与 U 相同。
-开发回放从原 coverage、exterior、Sequence 和 association 工作重建 Cross 之前的剩余 pixel／value
+开发回放从原 coverage、Sequence 和 association 工作及未请求 exterior 的真实零前缀重建 Cross 之前的剩余 pixel／value
 池与 `late_measurement_peak`，绑定原始三份 Cross 测量，依次重放 metadata、planning、proof 与原
 bridge owner 的 U／内存准入；不能仅因最终 W 能容纳就接受成功 batch。字节对齐的原 packed mask
 行直接复制准确 hex 片段，非对齐行仍按原 bit 次序重排，最终完整编码校验与费用上界均保留。
@@ -4035,8 +4044,8 @@ E 与组索引的 metadata 查找先按 `4096+128(B+O+P+G)+16BO` 次访问和 `4
 开始规划后，原 raster run 不连通也保留为 unavailable 义务并计入工作。
 每个实际待证 parent 的原点数加计划密集行数为 n，待证数为 J，证明预留
 `4096+48C max(1,J)+Σ64n(n+8)` 次访问；保留量为 `4096+256Σ(support_raw_count+1)+Σ512n` bytes，
-临时量再加 `20C+Σ128n` bytes，覆盖独立 OR mask 的解码与完整 flank 检查。规划、完整行像素、峰来源、结构预检、证明与原 coarse／exterior／
-capture／association 工作共同受 `128N_source` 与 `10N_source+32 MiB` 约束。规划尚未完成时明确
+临时量再加 `20C+Σ128n` bytes，覆盖独立 OR mask 的解码与完整 flank 检查。规划、完整行像素、峰来源、结构预检、证明与原 coarse／
+capture／association 工作共同受 `128N_source` 与 `10N_source+32 MiB` 约束；未请求的 exterior 实际费用为零。规划尚未完成时明确
 保存 `planning_completed=false`，不能把空集合解释为没有缺口；任何失败均不生成批准前缀。
 规划与后续测量／证明分阶段执行，报告的连续性峰值取 `max(规划临时量, 证明临时量+batch临时量)`，
 不遗漏已释放的规划阶段，也不把它与后续阶段同时相加。
@@ -4226,7 +4235,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `x5crop/detection/source_core.py`、`evidence/scan_canvas.py` | source/lane 与 matched-holder authority |
 | `photo_geometry/coarse_strip_support.py`、`coarse_enclosing_model.py`、`coarse_enclosing_support.py`、`template_coarse_sides.py` | role-free coarse query、sharp/broad 固定 trace view、粗片带 interval、完整 raw side、Cross 内的单侧登记与共同物理闭合 |
 | `photo_geometry/template_measurement_plan*.py` | pixel-free 模板、有限 query intents、停止与工作上界 |
-| `photo_geometry/exterior_region_measurement.py` | 固定外侧带的全列区域／弱信号事实、注册身份与实际工作账本；不授予片夹或输出权限 |
+| `photo_geometry/exterior_region_measurement.py` | 生产未请求计划及纯独立诊断 API；固定外侧带的全列区域／弱信号事实、身份与实际工作账本，不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
 | `photo_geometry/native_texture_profile.py`、`native_texture_batch.py` | 原生两轴差分的同序数值核、原窗口并集内的有界复用及可重放工作；不改变原窗口或新增测量权限 |
 | `photo_geometry/native_coherent_texture.py`、`coherent_boundary_roles.py`、`coherent_sequence_roles.py`、`coherent_cross_roles.py` | 原窗口内精确有效均值场的两轴纹理、完整 Sequence／Cross 角色投影及独立费用；不授予照片、终端或序号身份 |

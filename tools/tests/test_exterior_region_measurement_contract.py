@@ -40,6 +40,41 @@ def _measure(gray, *, layout="horizontal", box=None, scale=10.):
 
 
 class ExteriorRegionMeasurementContractTest(unittest.TestCase):
+    def test_unrequested_plan_keeps_identity_without_observation_or_work(self):
+        for box in (Box(0, 0, 1500, 600), Box(0, 0, 20, 20)):
+            with self.subTest(box=box):
+                query = ExteriorRegionQuery("lane:0", "horizontal", box, 10., "physical-plan:test")
+                result = ExteriorRegionMeasurement.not_requested(query)
+                self.assertIs(result.query, query)
+                self.assertEqual(result.availability, ExteriorRegionAvailability.NOT_REQUESTED)
+                self.assertEqual(result.sides, ())
+                self.assertEqual(result.work.query_id, query.query_id)
+                self.assertTrue(all(value == 0 for key, value in vars(result.work).items() if key != "query_id"))
+                self.assertEqual(_read_common_proof(typed_read_model(result), ExteriorRegionMeasurement), result)
+                measured = _measure(np.zeros((box.height, box.width), dtype=np.uint8))
+                self.assertNotEqual(measured.availability, result.availability)
+                self.assertEqual(measured.availability, (
+                    ExteriorRegionAvailability.SEED_DEPARTURE_UNOBSERVABLE if query.observable
+                    else ExteriorRegionAvailability.QUERY_UNOBSERVABLE))
+                with self.assertRaises(ValueError):
+                    replace(result, query=replace(query, registration_provenance_id="another-plan"))
+                with self.assertRaises(ValueError):
+                    replace(result, work=replace(result.work, query_id="another-query"))
+                for key in vars(result.work):
+                    if key == "query_id":
+                        continue
+                    for value in (1, False, 0.):
+                        with self.subTest(field=key, value=value), self.assertRaises(ValueError):
+                            replace(result, work=replace(result.work, **{key: value}))
+                        invalid = typed_read_model(result)
+                        invalid["work"][key] = value
+                        with self.subTest(replay_field=key, value=value), self.assertRaises(ValueError):
+                            _read_common_proof(invalid, ExteriorRegionMeasurement)
+                with self.assertRaises(ValueError):
+                    replace(result, sides=list(result.sides))
+                with self.assertRaises(ValueError):
+                    replace(result, sides=_measure(_source()).sides)
+
     def test_numeric_buffer_bound_includes_numpy_axis_reduction_copies(self):
         # This shape makes color/persistence dominate the weak streaming
         # buffers. Non-contiguous argmax once escaped the declared bound.

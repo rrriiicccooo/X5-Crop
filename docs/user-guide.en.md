@@ -458,8 +458,8 @@ Each input has exactly one terminal state:
 Debug Analysis shows the template, observations, winner/runner, raw and guarded aspect-ratio intervals, inferred H, the
 fixed source-space window's size and position, content-protection evidence, and first blocking reason. It also shows
 `DESKEW APPLIED`, `ROTATION NOT NEEDED`, or a typed `DESKEW SKIPPED`. It reads the same detection facts and never solves
-geometry again. The development report also records exterior color continuity, weak signals, and measurement
-availability; an available measurement does not establish holder identity or authorize a crop by itself.
+geometry again. The development report retains the exterior-region plan as not requested. These statistics are
+not part of automatic measurement and provide no holder identity or crop authority.
 
 Default output:
 

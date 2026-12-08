@@ -650,7 +650,13 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
             self.assertIsNotNone(normal_outcome.artifacts.review_copy)
             self.assertIsNone(normal_outcome.artifacts.debug_analysis)
 
-    def test_production_report_is_compact_and_debug_report_has_development_detail(self) -> None:
+    @mock.patch(
+        "x5crop.detection.photo_geometry.exterior_region_measurement.measure_exterior_region",
+        side_effect=AssertionError("production must not request dense exterior pixels"),
+    )
+    def test_production_report_is_compact_and_debug_report_has_development_detail(self, dense_measure) -> None:
+        from x5crop.detection.photo_geometry.exterior_region_measurement import ExteriorRegionQuery
+
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = (root / "135.tif").resolve()
@@ -699,6 +705,52 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
                 ],
             )
             validate_current_report_record(analysis_outcome.result)
+            validate_current_report_record(outcome.result)
+            dense_measure.assert_not_called()
+            production_region = outcome.result["photo_geometry"]["lanes"][0]["exterior_region_measurement"]
+            development_region = analysis_outcome.result["development"]["measurement"]["exterior_regions"][0]
+            self.assertEqual(development_region, production_region)
+            self.assertEqual(production_region["availability"], "not_requested")
+            self.assertEqual(production_region["sides"], [])
+            work = analysis_outcome.result["development"]["lanes"][0]["measurement_work"]
+            self.assertIsNone(work["exterior_work"])
+            self.assertEqual(work["measurement_query_count"], len(work["coverage_receipts"]))
+            self.assertEqual(work["completed_query_count"], sum(row["complete"] for row in work["coverage_receipts"]))
+            self.assertEqual(outcome.result["candidate_gate"], analysis_outcome.result["candidate_gate"])
+            self.assertEqual(outcome.result["decision"], analysis_outcome.result["decision"])
+            for field in ("output_footprints", "final_boxes"):
+                self.assertEqual(outcome.result["output"]["finalization"][field],
+                                 analysis_outcome.result["output"]["finalization"][field])
+            for target in ("production", "development"):
+                for fault in ("missing", "source_box", "source_scale", "plan", "lane", "layout", "availability", "work"):
+                    invalid = deepcopy(outcome.result if target == "production" else analysis_outcome.result)
+                    lane = invalid["photo_geometry"]["lanes"][0]
+                    region = lane["exterior_region_measurement"]
+                    if fault == "missing":
+                        lane.pop("exterior_region_measurement")
+                    elif fault == "source_box":
+                        region["query"]["work_box"]["right"] -= 1
+                    elif fault == "source_scale":
+                        region["query"]["scale_px_per_mm"] *= 2
+                    elif fault == "plan":
+                        region["query"]["registration_provenance_id"] = "another-plan"
+                    elif fault == "lane":
+                        region["query"]["lane_id"] = "lane:another"
+                    elif fault == "layout":
+                        region["query"]["layout"] = "vertical"
+                    elif fault == "availability":
+                        region["availability"] = "query_unobservable"
+                    else:
+                        region["work"]["pixel_query_count"] = 1
+                    if fault in {"source_box", "source_scale", "plan", "lane", "layout"}:
+                        # Preserve internal identity so the ordinary source
+                        # authority, rather than a stale digest, rejects it.
+                        query = ExteriorRegionQuery(**(region["query"] | {
+                            "work_box": Box(**region["query"]["work_box"]),
+                        }))
+                        region["work"]["query_id"] = query.query_id
+                    with self.subTest(target=target, fault=fault), self.assertRaises(ValueError):
+                        validate_current_report_record(invalid)
             for field in (
                 "proposal_projection_count", "proposal_output_evaluation_count",
                 "proposal_budget_evaluation_count", "placement_feature_evaluation_count",
