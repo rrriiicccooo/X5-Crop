@@ -99,7 +99,7 @@ def _case(*, maximum_bytes=None, traces=None, geometry=None):
         source_extent=geometry["source_extent"], width_axis=geometry["width_axis"], budget=budget)
     prepared.measurement_work = replace(
         prepared.measurement_work,
-        photo_frame_cross_role_value_visit_bound=stage.work.coherent_role_value_visit_bound,
+        photo_frame_cross_role_value_visit_bound=stage.work.source_value_visit_bound,
     )
     following = register_cross_membership(canonical, top_measurement=top, bottom_measurement=bottom,
         width_axis=BoundaryAxis.X, height_axis=BoundaryAxis.Y,
