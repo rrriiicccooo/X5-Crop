@@ -140,7 +140,6 @@ def _register_stage_with_coverage_gap(inputs, budget):
             source_extent=inputs.source_extent,
             width_axis=inputs.width_axis,
             budget=budget,
-            use_resolved_grid_scope=True,
         )
     return stage, tuple(calls)
 
@@ -161,7 +160,6 @@ class PhotoFrameIncompleteRegistrationMetrologyContractTest(unittest.TestCase):
             source_extent=cls.inputs.source_extent,
             width_axis=cls.inputs.width_axis,
             budget=cls.baseline.budget,
-            use_resolved_grid_scope=True,
         )
         if cls.stage is None or not cls.stage.complete:
             raise AssertionError("complete typed Frame registration fixture was not built")

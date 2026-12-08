@@ -17,9 +17,8 @@ from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipReceipt, MembershipState, NativeMembershipFitPrefix,
 )
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
-from .template_model import SequenceBindingUse
 from .template_lattice_photo_domain import (
-    LatticePhotoFrameDomain, PhotoFrameSpatialDomainBasis, QualifiedLatticePhotoFrameInput,
+    LatticePhotoFrameDomain, QualifiedLatticePhotoFrameInput,
     lattice_photo_frame_input_bounds, prepare_lattice_photo_frame_domains,
 )
 from .template_phase_model import PhaseFitStatus
@@ -435,24 +434,6 @@ class PhotoFrameCrossRegistrationStage:
                 raise ValueError('Frame registration changed its independent peak coverage outcome')
 
 
-def _unstarted_domain_failure(stage):
-    """Only an empty pre-Cross domain check may await a new qualified basis."""
-    return (isinstance(stage, PhotoFrameCrossRegistrationStage)
-        and stage.failure_kind == PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE
-        and not stage.frame_scopes and not stage.registrations and stage.lattice_domain_input is None
-        and not stage.work.tracked_frame_count and not stage.work.tracking_work_bound
-        and not stage.work.registration_retained_byte_bounds and not stage.work.retained_byte_bound
-        and not stage.work.solver_retained_byte_bound and not stage.work.domain_proof_visit_bound
-        and not stage.work.domain_proof_retained_byte_bound
-        and not stage.work.native_direction_proof_visit_bound
-        and not stage.work.coherent_role_value_visit_bound
-        and not stage.work.coherent_role_planning_value_visit_bound
-        and not stage.work.native_peak_association_retained_byte_bound
-        and not stage.unregistered_peak_associations
-        and stage.work.started_peak_temporary_byte_bound == stage.budget.prior_peak_temporary_bytes
-        and stage.work.peak_temporary_byte_bound == stage.budget.prior_peak_temporary_bytes)
-
-
 @dataclass(frozen=True)
 class PhotoFrameRegistrationCheckpoint:
     """Small chronological root; registration bodies remain stored only once."""
@@ -460,14 +441,6 @@ class PhotoFrameRegistrationCheckpoint:
     budget: PhotoFrameCrossBudget
     work: PhotoFrameCrossWork
     failure_kind: PhotoFrameCrossFailureKind | None
-    resolved_grid_domain_completion: bool = False
-
-    def __post_init__(self):
-        if type(self.resolved_grid_domain_completion) is not bool:
-            raise TypeError('Frame checkpoint requires a typed domain-completion marker')
-        if self.resolved_grid_domain_completion and not _unstarted_domain_failure(
-                PhotoFrameCrossRegistrationStage(self.budget, (), (), self.work, self.failure_kind)):
-            raise ValueError('resolved Grid completion lost its original empty domain failure')
 
 
 @dataclass(frozen=True)
@@ -498,9 +471,6 @@ class PhotoFrameCrossCollection:
     @property
     def early_registration_stage(self):
         checkpoint = self.registration_checkpoint
-        if checkpoint is not None and checkpoint.resolved_grid_domain_completion:
-            return PhotoFrameCrossRegistrationStage(
-                checkpoint.budget, (), (), checkpoint.work, checkpoint.failure_kind)
         return None if checkpoint is None else PhotoFrameCrossRegistrationStage(
             checkpoint.budget, self.frame_scopes, self.registrations,
             checkpoint.work, checkpoint.failure_kind, self.lattice_domain_input,
@@ -535,12 +505,7 @@ class PhotoFrameCrossCollection:
             raise TypeError('Frame Cross collection requires its original interpretation scope')
         budget=self.budget
         stage = self.early_registration_stage
-        domain_completion = (self.registration_checkpoint is not None
-            and self.registration_checkpoint.resolved_grid_domain_completion)
-        registration_budget = budget if stage is None or domain_completion else stage.budget
-        if (domain_completion and self.lattice_domain_input is not None
-                and self.lattice_domain_input.basis != PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID):
-            raise ValueError('empty domain completion requires the independent resolved Grid basis')
+        registration_budget = budget if stage is None else stage.budget
         _validate_registration_ledger(registration_budget, self.frame_scopes, self.registrations,
                                       self.work, self.lattice_domain_input, self.unregistered_peak_associations,
                                       failure_kind=self.failure_kind)
@@ -808,11 +773,11 @@ def validate_photo_frame_collection_parent(prepared,batch,*,additional_retained_
             or batch.interpretation_scope != photo_frame_interpretation_scope(phase)
             or prepared.phase_input.source_domain is None):
         raise ValueError('Frame Cross collection changed its original lane budget or interpretation scope')
-    if batch.early_registration_stage is not None:
-        validate_photo_frame_registration_parent(prepared, batch.early_registration_stage)
-    if (batch.early_registration_stage is None or batch.registration_checkpoint is not None
-            and batch.registration_checkpoint.resolved_grid_domain_completion):
+    stage = batch.early_registration_stage
+    if stage is None:
         _validate_registration_original_inputs(prepared, batch)
+    else:
+        validate_photo_frame_registration_parent(prepared, stage)
     coarse=tuple(binding for binding in (*prepared.top_cross_bindings,*prepared.bottom_cross_bindings)
                  if binding.coarse_side_fact is not None)
     proof_visits = (photo_frame_native_direction_proof_bounds(batch.registrations, coarse)[0]
@@ -820,7 +785,7 @@ def validate_photo_frame_collection_parent(prepared,batch,*,additional_retained_
     if batch.work.native_direction_proof_visit_bound != proof_visits:
         raise ValueError('Frame Cross work changed its full native direction proof reservation')
     checkpoint = batch.registration_checkpoint
-    if (checkpoint is not None and not checkpoint.resolved_grid_domain_completion
+    if (checkpoint is not None
             and batch.work.planning_visit_bound != checkpoint.work.planning_visit_bound + proof_visits):
         raise ValueError('Frame Cross work changed its original registration or direction planning')
     for item in batch.assessments:
@@ -837,7 +802,7 @@ def _registration_planning_bound(sequence_edges, measurements, frame_count):
 
 
 def _registration_domains(phase, source_width_authority, sequence_edges, *, source_extent, width_axis,
-                          budget, use_resolved_grid_scope=False):
+                          budget):
     """Admit the single new shared input before constructing or projecting it."""
     domains = native_photo_frame_domains(phase.best, phase.direct_role_binding_authority, sequence_edges,
         source_extent=source_extent, width_axis=width_axis, source_width_authority=source_width_authority)
@@ -846,7 +811,7 @@ def _registration_domains(phase, source_width_authority, sequence_edges, *, sour
     lattice = getattr(phase, 'global_lattice_authority', None)
     bounds = lattice_photo_frame_input_bounds(phase.best, lattice, sequence_edges)
     scope_arguments = {}
-    if bounds is None and use_resolved_grid_scope and phase.status == PhaseFitStatus.RESOLVED:
+    if bounds is None and phase.status == PhaseFitStatus.RESOLVED:
         # A supported pre-Cross Grid can own reference-coordinate ranges
         # without direct rank three. It supplies measurement scope only;
         # preserve every original direct/ordered path when already available.
@@ -872,15 +837,12 @@ def _validate_registration_original_inputs(prepared, batch):
     body, expected_domains, visits, _retained, _memory_failure = _registration_domains(
         phase, prepared.source_frame_width_authority, prepared.sequence_edges,
         source_extent=prepared.phase_input.source_domain.source_extent, width_axis=prepared.width_axis,
-        budget=batch.budget, use_resolved_grid_scope=isinstance(batch, PhotoFrameCrossCollection))
+        budget=batch.budget)
     measurements={item.query.purpose:item for item in prepared.measurement_sets
                   if item.query.purpose in (QueryPurpose.TOP_CORRIDOR,QueryPurpose.BOTTOM_CORRIDOR)}
-    checkpoint = getattr(batch, 'registration_checkpoint', None)
-    prior_planning = (checkpoint.work.planning_visit_bound
-        if checkpoint is not None and checkpoint.resolved_grid_domain_completion else 0)
     if (batch.lattice_domain_input != body or batch.work.domain_proof_visit_bound != visits
             or batch.work.domain_proof_retained_byte_bound != (0 if body is None else body.retained_byte_bound)
-            or batch.work.planning_visit_bound != (prior_planning + visits
+            or batch.work.planning_visit_bound != (visits
                 + batch.work.native_direction_proof_visit_bound) + _registration_planning_bound(
                 prepared.sequence_edges, measurements.values(), batch.budget.frame_count)):
         raise ValueError('Frame Cross collection changed its original lattice proof or planning work')
@@ -968,26 +930,6 @@ def validate_photo_frame_registration_parent(prepared, stage):
     _validate_registration_original_inputs(prepared, stage)
 
 
-def _resolved_grid_domain_completion_available(stage, phase, sequence_edges):
-    if not _unstarted_domain_failure(stage) or phase.status != PhaseFitStatus.RESOLVED:
-        return False
-    lattice = getattr(phase, 'global_lattice_authority', None)
-    # An unavailable ordered/direct proof may not be bypassed with a Grid.
-    if lattice_photo_frame_input_bounds(phase.best, lattice, sequence_edges) is not None:
-        return False
-    direct = phase.direct_role_binding_authority
-    if direct is None:
-        return False
-    facts = {fact.role_index: fact for fact in direct.facts}
-    if any(facts.get(index) is None or not facts[index].has_width_independent_coordinate_authority
-           for index, binding in enumerate(phase.best.role_bindings)
-           if binding is not None and binding.use == SequenceBindingUse.PHASE_ANCHOR):
-        return False
-    return lattice_photo_frame_input_bounds(phase.best, lattice, sequence_edges,
-        nominal_grid_evidence=getattr(phase, 'calibrated_nominal_grid_evidence', None),
-        phase_status=phase.status) is not None
-
-
 def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_edges,measurement_sets,
         source_extent,width_axis,original_cross_input,original_cross,original_registration_work,
         coarse_bindings,maximum_temporary_bytes,maximum_coherent_role_value_visits,
@@ -1009,29 +951,23 @@ def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_e
         initial_retained,prior_peak_temporary_bytes,original.maximum_registered_runs_per_role,
         original.maximum_fitted_observations,original.maximum_compatible_pairs,original.maximum_evaluated_fits,
         maximum_temporary_bytes,maximum_coherent_role_value_visits)
-    registration_parent = None
-    if (registration_stage is not None and _resolved_grid_domain_completion_available(
-            registration_stage, phase, sequence_edges)):
-        registration_parent = registration_stage
-    elif registration_stage is not None:
+    if registration_stage is not None:
         return assess_photo_frame_cross_stage(registration_stage, phase=phase, original_cross_input=original,
             coarse_bindings=coarse_bindings, solver_budget=budget, following_membership=membership)
     stage = register_photo_frame_cross_stage(phase=phase, source_width_authority=source_width_authority,
         sequence_edges=sequence_edges, measurement_sets=measurement_sets, source_extent=source_extent,
-        width_axis=width_axis, budget=budget, use_resolved_grid_scope=True)
+        width_axis=width_axis, budget=budget)
     return assess_photo_frame_cross_stage(stage, phase=phase, original_cross_input=original,
-        coarse_bindings=coarse_bindings, registration_parent=registration_parent)
+        coarse_bindings=coarse_bindings)
 
 
 def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_edges, measurement_sets,
-                                     source_extent, width_axis, budget, use_resolved_grid_scope=False):
+                                     source_extent, width_axis, budget):
     """Materialize the entire native registration before requesting a solver."""
     # Registration has no placement/output authority. A later Cross context
     # may withhold the phase while retaining these already measured facts.
     if phase.best is None:
         return None
-    if type(use_resolved_grid_scope) is not bool:
-        raise TypeError('resolved Grid measurement scope requires a typed stage marker')
     measurements = {item.query.purpose: item for item in measurement_sets
                     if item.query.purpose in (QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR)}
     if set(measurements) != {QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR}:
@@ -1057,8 +993,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
                 anchor_competition_metadata_plan_visit_bounds=anchor_metadata_plan),failure,lattice_domain_input,
                 all_associations[len(registrations):])
     lattice_domain_input,domains,domain_proof_visits,planned_domain_bytes,memory_failure = _registration_domains(
-        phase,source_width_authority,sequence_edges,source_extent=source_extent,width_axis=width_axis,budget=budget,
-        use_resolved_grid_scope=use_resolved_grid_scope)
+        phase,source_width_authority,sequence_edges,source_extent=source_extent,width_axis=width_axis,budget=budget)
     planning+=domain_proof_visits
     peak=max(peak,prior_peak_temporary_bytes+planned_domain_bytes)
     if memory_failure:
@@ -1221,7 +1156,7 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
 
 
 def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse_bindings, solver_budget=None,
-                                  following_membership=None, registration_parent=None):
+                                  following_membership=None):
     """Solve a frozen registration once, consuming the later remaining budget."""
     if stage is None:
         return None
@@ -1236,14 +1171,7 @@ def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse
         'initial_membership_visit_count', 'initial_retained_scope_bytes', 'prior_peak_temporary_bytes',
         'maximum_registered_runs_per_role', 'maximum_temporary_bytes', 'maximum_coherent_role_value_visits')
     checkpoint = None
-    if registration_parent is not None:
-        if (solver_budget is not None or following_membership is not None
-                or not _unstarted_domain_failure(registration_parent)):
-            raise ValueError('resolved Grid completion cannot restart executed registration work')
-        _validate_following_budget(registration_parent, budget)
-        checkpoint = PhotoFrameRegistrationCheckpoint(registration_parent.budget,
-            registration_parent.work, registration_parent.failure_kind, True)
-    elif following_membership is not None:
+    if following_membership is not None:
         validate_photo_frame_following_membership(stage, following_membership)
         _validate_following_budget(stage, budget)
         if (budget.initial_membership_visit_count != sum(scope.work.visited_count for scope in following_membership.scopes)
@@ -1257,10 +1185,6 @@ def assess_photo_frame_cross_stage(stage, *, phase, original_cross_input, coarse
     scopes, registrations = stage.frame_scopes, stage.registrations
     work = stage.work
     planning, tracking, tracked = work.planning_visit_bound, work.tracking_work_bound, work.tracked_frame_count
-    if registration_parent is not None:
-        # These metadata checks really happened before global membership.
-        # The empty parent owns no tracking, scope, fit or retained prefix.
-        planning += registration_parent.work.planning_visit_bound
     bounds, retained = work.registration_retained_byte_bounds, work.retained_byte_bound
     peak, started_peak = work.peak_temporary_byte_bound, work.started_peak_temporary_byte_bound
     solver_retained = 0

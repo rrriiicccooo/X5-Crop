@@ -164,7 +164,7 @@ def frame_cross_collection_work_bound(parent, work):
         +6*F+F*(F+1)//2+scopes+3*F+bindings+512*F)
     checkpoint=parent.registration_checkpoint
     if checkpoint is not None:
-        ledger+=(1 if checkpoint.resolved_grid_domain_completion else ledger+F)
+        ledger+=ledger+F
     # Collection repeats role/observation/membership counts, chronological
     # allowance checks and all three final complete-member traversals.
     collection=(1+2*F+bindings+scopes+F+registration_equality+3*F+512*F

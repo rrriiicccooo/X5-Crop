@@ -33,7 +33,7 @@ from x5crop.detection.photo_geometry.template_photo_frame_collection import (
 )
 from x5crop.detection.photo_geometry.template_photo_frame_support import native_photo_frame_domains
 from x5crop.detection.photo_geometry.template_registration import (
-    register_cross_evidence, register_cross_membership,
+    cross_membership_storage_bound, register_cross_evidence, register_cross_membership,
 )
 from x5crop.detection.photo_geometry.template_runtime_model import (
     TemplateMeasurementWorkReceipt, combined_measurement_peak,
@@ -92,7 +92,8 @@ def _case(*, maximum_bytes=None, traces=None, geometry=None):
             - prepared.measurement_work.pixel_query_count
             - prepared.measurement_work.peak_source_value_visit_bound),
         prior_peak_temporary_bytes=photo_frame_early_live_temporary_bytes(
-            prepared.measurement_work, phase.receipt.peak_temporary_bytes, canonical))
+            prepared.measurement_work, phase.receipt.peak_temporary_bytes, canonical),
+        following_reserved_temporary_bytes=cross_membership_storage_bound(canonical, top, bottom))
     stage = register_photo_frame_cross_stage(phase=phase, source_width_authority=None,
         sequence_edges=geometry["edges"], measurement_sets=prepared.measurement_sets,
         source_extent=geometry["source_extent"], width_axis=geometry["width_axis"], budget=budget)

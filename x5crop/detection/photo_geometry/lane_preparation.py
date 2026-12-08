@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import math
 
 from ...configuration.model import DetectionConfiguration, ResolvedSlotCount
-from ...domain import EvidenceState, WorkspaceExtent
+from ...domain import EvidenceState, FiniteInterval, WorkspaceExtent
 from ...formats import OUTPUT_PROTECTION_SPEC
 from ..source_core import SourceLaneEvidence
 from .axis_layout import axis_interval, coordinate_count, source_axes
@@ -264,6 +264,20 @@ class CrossContextWork:
         self.scope_count, self.trace_count = scopes, traces
 
 
+def _checked_phase_cross_support(
+    phase: PhaseFitResult,
+) -> tuple[PhaseFitResult, tuple[tuple[FiniteInterval, ...], ...]]:
+    """Validate the original phase's realized support before Cross registration."""
+    try:
+        return phase, retained_cross_support_domain_groups_px(phase)
+    except ValueError as error:
+        if phase.status == PhaseFitStatus.RESOLVED:
+            phase = replace(phase, status=PhaseFitStatus.UNRESOLVED,
+                ambiguity_reason=str(error), failure_kind=PhaseFailureKind.CROSS_SUPPORT_DOMAIN_UNAVAILABLE,
+                winner_basis=None)
+        return phase, ()
+
+
 def prepare_template_cross_context(
     registered: RegisteredTemplateLane,
     base: RegisteredCrossEvidence,
@@ -294,17 +308,10 @@ def prepare_template_cross_context(
             and base.membership_receipt.native_fit_prefix is not None):
         raise ValueError('global Cross context cannot borrow native Frame fit credit')
     base = apply_native_continuity(base, registered.native_continuity)
-    if sequence_fits is None:
-        domains = ()
-        try:
-            domains = retained_cross_support_domain_groups_px(phase)
-        except ValueError as error:
-            if phase.status == PhaseFitStatus.RESOLVED:
-                phase = replace(phase, status=PhaseFitStatus.UNRESOLVED,
-                    ambiguity_reason=str(error), failure_kind=PhaseFailureKind.CROSS_SUPPORT_DOMAIN_UNAVAILABLE,
-                    winner_basis=None)
-    else:
+    if sequence_fits is not None:
         domains = tuple(resolved_cross_support_domains_px(fit) for fit in sequence_fits)
+    else:
+        phase, domains = _checked_phase_cross_support(phase)
     top_measurement = next(item for item in registered.measurement_sets
                            if item.query.purpose == QueryPurpose.TOP_CORRIDOR)
     bottom_measurement = next(item for item in registered.measurement_sets
@@ -1378,6 +1385,12 @@ def prepare_template_lane(
                 <= limits.max_fitted_observations
                 and any(item.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
                         and item.state == EvidenceState.UNAVAILABLE for item in cross.family_resolutions)):
+            frame_phase = phase
+            if (phase.status == PhaseFitStatus.RESOLVED
+                    and phase.best.calibrated_nominal_grid_fit_state is not None):
+                # Check that the Grid survives canonical support geometry. Only
+                # its phase state is needed here; the intervals belong to Cross.
+                frame_phase = _checked_phase_cross_support(phase)[0]
             budget = photo_frame_registration_budget(frame_count=template.count, registration=cross,
                 maximum_registered_runs_per_role=limits.max_registered_runs_per_role,
                 maximum_fitted_observations=limits.max_fitted_observations,
@@ -1390,7 +1403,7 @@ def prepare_template_lane(
                     work, phase.receipt.peak_temporary_bytes, cross),
                 following_reserved_temporary_bytes=cross_membership_storage_bound(cross,
                     top_measurement, bottom_measurement))
-            frame_registration = register_photo_frame_cross_stage(phase=phase,
+            frame_registration = register_photo_frame_cross_stage(phase=frame_phase,
                 source_width_authority=source_frame_width_authority, sequence_edges=placement_sequence_edges,
                 measurement_sets=registered.measurement_sets, source_extent=field.source_extent,
                 width_axis=width_axis, budget=budget)

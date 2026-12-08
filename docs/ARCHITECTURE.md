@@ -983,8 +983,10 @@ candidate projection 和 direct-role authority 各自通过；不能只因 lane 
 的角色、rank、照片序号或终端权限。
 
 原直接 lattice 不具 rank 3 时，已独立闭合的 `CalibratedNominalGridEvidence` 可通过
-`CALIBRATED_NOMINAL_GRID` 提供同一逐照片测量域。该分支只消费原全图 Cross 结束后仍为 resolved 的
-phase，且不存在可复用的早期登记；原有 native／direct／ordered 路径优先，原路径空域或缺证不被覆盖。
+`CALIBRATED_NOMINAL_GRID` 提供同一逐照片测量域。原 phase 须为 resolved 且通过实际照片范围的
+Cross support 编译。全图存在未闭合的 conditional family 时，沿用早期逐照片登记分配原共享预算；
+其它合格请求可沿用全图 Cross 后的剩余预算。原有 native／direct／ordered 路径优先，原路径空域或缺证
+不被覆盖。
 原 fit、校准状态、全部 anchor 对应、Grid evidence 及完整角色区间逐项绑定。每个原 phase anchor 必须
 具有宽度独立的坐标权限和完整原生线族；partial、仅 outer、Contact 反角色或借 W 排除竞争的 anchor
 不能提供该范围，已有 bound 边缺方向时仍整批拒绝。不借用依赖 Cross 的最终 Grid 输出权限。
@@ -3685,12 +3687,10 @@ checkpoint 的额外顺序校验分别计入原完整核验工作池。全图 fa
 raw 与完整 visit 上限预留后来 membership 的全部工作／返回存储，包含可选 identity index 的保守量。
 预留量只用于准入，不伪装成已发生内存；随后粗测关联、密集连续性和照片支撑均扣除仍存的照片登记量。
 最终 collection 的预算绑定实际全图工作，轻量 `registration_checkpoint` 保存此前登记时的预算与工作。
-早期只因缺范围而失败，且 scope、tracking、registration、物理证明与拟合均未启动时，后续独立闭合的
-校准 Grid 可完成一次尚未执行的登记。`resolved_grid_domain_completion` 保留真正旧空阶段、完整旧预算、
-失败及计划费用；新登记使用全图 Cross 后的剩余额度。共同 receipt 的 planning 为旧计划加新计划，
-当前 domain proof、tracking、membership 和 solver 各计一次；普通早期复用不再累加旧计划。
-有实际 scope、证明访问、追踪、拟合或其它失败的阶段均不进入此补全，不重置上限或丢弃失败证据。
-父校验分别重放旧空阶段和新的完整 Grid 范围，历史峰取最大值，新增活集仍按同时存活量计费。
+已登记的范围与失败由同一 checkpoint 进入后续核验。校准 Grid 使用相同登记、预算和回读入口，
+以全图 Cross 前通过同一范围编译规则的 phase 为父项。早期几何检查至多编译一次完整照片范围，
+临时区间在登记前释放。逐照片登记复用原测量，失败与已消耗工作继续计入全程。未触发早期登记的请求按
+后续剩余额度准入。普通与开发报告回放实际费用、完整 Grid 范围和原始逐照片集合，schema 为 196。
 当逐照片正式 AP 组完全为空、原 membership／投影覆盖均已完成时，该 scope 可复用全图 Common
 已有的完整 enclosing support 集合准入。共享 owner `template_cross_output_membership.py` 核对原
 `support_output_eligible`、全部 support pair／fit 一一对应、原上限与 conditional 依赖；局部入口比全图
