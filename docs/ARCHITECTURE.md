@@ -3121,7 +3121,7 @@ competition、alternatives、source proposal、共同 H、selected output 与两
 报告保存相同的完整记录。黄金原单 placement 集合上限为三十四份，完整共同输出最多一份；单 parent
 实测尺寸 Review 及完整原生成员 Review 可借剩余位置，全部 retained 输出总上限仍为三十五。canonical selection 两份与额外 Cross 提案的
 边界由第 9 节定义，独立 Review 不占用这些位置。
-记录按 `native_endpoint → source_clipped_terminal → intrinsic_refit → projection_input` 排序；前三类各自
+记录按 `native_endpoint → source_clipped_terminal → intrinsic_refit → projection_input` 排列原前缀；前三类各自
 上限为十二、六、十二份。前三类完成后，原三十份总量有空位时，最多追加两份原 projection input 的
 独立 Review。追加记录不挤占前三类，不改变 canonical／Gate，也不触发 intrinsic 重拟合。
 
@@ -3187,10 +3187,35 @@ projection 成功。不具备 intrinsic 或 validation-only 集合、关系依�
 独立提案用原 frame spec 和 scan-canvas axis scales 新建初始 source W/H，不继承 canonical 校准。
 仅消费既有 Cross input 中 `DIRECT` binding；原 fixed H/center 必须等于初始 H，避免重新解释依赖校准 H
 的粗测分类。它的 longitudinal authority 域为空，Review 域只来自所选 fit；aspect authority unavailable。
-每份完整解释最多运行一次原有界 Cross 数值求解，只取 best，保留原 status/failure/receipt，不改选 runner。
-每份最多一次 compose，`global_lattice_authority=None`，使用独立 placement ID namespace。该构建发生在
-canonical selection 与 Gate 完成之后；失败仅使独立槽 unavailable，不改变规范路径或自动批准。
+每份完整解释最多运行一次原有界 Cross 数值求解，原记录继续只取 best，保留原 status/failure/receipt。
+canonical selection 与 Gate 完成后新建的独立组合，可在原三十份总量内尾部追加至多一份同次完整 Cross 的
+runner 输出方案。先为原生端点、源截断、全部潜在 intrinsic 重拟合及两份 projection input 预留原位置；
+上界 `min(30,2N+C+2)` 再加一超过三十时不捕获。只取原顺序中首个未超界且确有 runner 的调用，
+无论其 best 是否 compose 成功；首个 source 预检拒绝或 runner 构建失败后均不换 parent、不重试。
+`cross_choice` 与 `parent_review_index` 区分原 best 和尾部 runner；runner 保留相同原 phase kind、
+source、Cross input/best/status/failure/receipt，只用自己的 runner compose、投影、完整保护及全部预算。
+它不增加 Cross 调用或 fit，使用独立 placement ID namespace；黄金标签为 `independent_cross_runner`，
+不冒充 canonical `cross_runner`。原前缀、intrinsic 触发、projection input 去重和三十五份 retained 总上限保持。
+全局共同尺寸恢复前的 early 组合明确不请求该追加，后置流程原样复用该 cache，不重建或增加求解。
+普通、development 与黄金使用相同阶段策略；失败仅使独立槽 unavailable，不改变规范路径或自动批准。
 Report validator 重放独立 source、Cross 上下文、compose、完整保护和预算；Debug 只读展示并明确标为 Review。
+
+追加 compose 前，在原 source 临时上限内预检完整 late parent 前缀、原全部 Review 保留量、未来 scratch、
+runner 输出和 metadata。原完整 Cross 的 `4096+evaluated_fit_count×1024` 预留持续覆盖 runner 存活，
+同一份调用不重复相加；intrinsic scratch 至少为原 32 MiB allowance 与原完整输入临时界的较大值。
+source 预检拒绝只保存首 parent、plan、完整 context 与真实 metadata 费用，不生成 Review 行或占输出位置；
+准入后的失败保留尾部记录并计入原三十／三十五上限。普通报告复用既有 source、base registration、
+Frame、qualification 与 common 事实，补存原 measurement/phase/Cross parents 和 phase evaluation ledger；
+从完整父项重建 source 预算，不能信任单独声称的 prior peak。重复 scope 按实际 evaluation 次序逐次计费，
+development 逐值回链同一次 Prepared，不能从去重 scope 数推导执行次数。
+原 registered queries 与 coarse support 只借用引用，不复制 measurement set 或像素。普通报告从同一
+holder、source、lane、count 与尺度重编译计划，再由原注册 owner 核对完整 query 几何、顺序、来源、
+coverage、像素和 block 费用；按原数组尺寸核验严格内存下界，数据相关 capture 仍由原 typed receipt
+保存，不把该下界核验称为重新测量实际峰值。Cross work 必须保持 base membership／coherent 父项，
+并与实际 local scope、photo-domain 和已保存的 qualification 事实交叉核对，不能清空可选父项降低预算。
+新增 plan 的 metadata 上界为 `3392+64M+128Q` bytes，M 为原 Review 保守数量、Q 为原注册 query 数且
+不超过原六十四项上限；实际 receipt 依真实扫描和是否准入计费。十三个父引用、query 引用 tuple 及
+Prepared 核验时的临时 tuple 均计入该界，source 预检拒绝也保留已发生的费用。
 
 初始 source W/H 的 `observation_ids` 为空时，其固定尺寸来自未经实测收紧的 format/canvas 状态，
 不是新增的独立尺寸测量。独立 Review 与 canonical 即使具有完全相同的 canonical frame，仍须分别
@@ -3199,7 +3224,8 @@ canonical 漏传了尺寸事实，也不授权将该尺寸或窗口转授 canoni
 
 失败的阶段调用计数须与 typed failure 对应；compose 失败须从同一 registered source/Cross/fit 真实重放，
 才能触发固定重拟合。Development 保存该重拟合的 prepared phase input，重放核对原 ledger 中全部身份、
-源域与完整已登记 sequence measurement sets，再复现固定拟合及 receipt。
+源域与完整已登记 sequence measurement sets，再复现固定拟合及 receipt。原 best 与追加 runner 的输出失败
+均由同一生产纯几何核逐格重放，核对第一个真实错误的次数、详情和已付费用；不能虚报失败或成功前缀。
 
 Debug Analysis 只读取同一次 runtime facts，不重算几何、不改变决定、不写正式 TIFF。它必须展示：
 
@@ -3336,7 +3362,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 193。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 194。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3441,7 +3467,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 193，黄金 record／summary 为 44／46。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 194，黄金 record／summary 为 45／47。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3469,7 +3495,7 @@ state、interval、成员和引用关系必须一致。编号预留只防止碰�
 resolution；不能选择正式输出，`observation_completeness` 与 `producer_coverage` 明确阻断。
 普通报告保存两阶段状态，开发报告从原 polarity 观察、全部 query／raw edge 与实际 source 余额重放
 全部匹配、失败和费用，再重建 material／placement。后续连接、精测及输出统一扣除实际已付费用，
-存活量按同一 source 前缀取峰，避免重复叠加。当前报告 schema 为 193。
+存活量按同一 source 前缀取峰，避免重复叠加。当前报告 schema 为 194。
 
 短轴邻域连接的规划、原峰核对、整批密集测量、候选清单、物理传播、最终 polygon／精确 raw 凸包与
 所有共享成员的后续消费容量均进入原 source pixel／value 和临时存储池。先保留既有 output-size／
@@ -3478,7 +3504,7 @@ partial-role 工作容量，不重写已经付费的 early Frame receipt。唯�
 资源失败不交出成功证明前缀；已有测量、失败费用、较高历史峰及真实仍活 body 继续记账。
 Bridge 的 streaming scratch 释放后不再与输出 scratch 叠加；源证明和完整峰 payload 仍在晚期阶段存活。
 输出 attempt 是该证明的唯一报告 owner，后续独立 Review 消费已执行工作、预留容量与像素费用，
-报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 193。
+报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 194。
 
 Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟合、LP 或缓存。右域有 V 个顶点时，
 两轴投影和边法向支撑区间至多产生 `2V+4` 个半平面；与 U 顶点左域相交的工作为 `O(V(U+V))`，
@@ -4550,7 +4576,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   metadata 预留为 `4096+128(Q+L)+256P+512R` 次访问、`8192+1024(Q+L+P+2R)` bytes；值访问加入
   原 `128N` 总池，索引／锚点保留量加入原内存预检。先按长度预检，再建索引与读像素，失败整批不读。
   所需预留量与是否完成处理分别记录，不把失败的预留值声称为已测量工作。
-  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 44／46。
+  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 45／47。
   它们帮助区分测量缺口与关联缺口，不改变黄金包含判据、Gate 或共同窗口资格。
   `tools/verify accuracy` 继续负责完整 release detection gate。
 - 边界特征研究使用 `tools/verify diagnostic --gold-boundary-features --axes HW --output-root <new-root>`。

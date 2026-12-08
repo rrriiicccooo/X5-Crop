@@ -203,6 +203,9 @@ sampled regions. Rejecting combinations that cannot coexist leaves the existing 
 interpretations, while preserving touching boundaries and each edge's original uncertainty.
 When both photo positioning and top/bottom boundaries are ambiguous, reports retain existing alternatives for each
 axis for manual review. These proposals still require complete safety qualification.
+When capacity permits, reports may also retain another top/bottom interpretation already found during independent
+positioning, with its own complete protection and crop-margin checks. Missing evidence or insufficient margins still
+require manual review; retaining an alternative does not trigger automatic TIFF output.
 When top/bottom interpretations remain ambiguous, Review proposals prioritize boundary pairs whose fitted height is
 compatible with the current photo dimensions. All original competitors and uncertainty protection remain; proposal
 ordering alone does not qualify automatic output.
