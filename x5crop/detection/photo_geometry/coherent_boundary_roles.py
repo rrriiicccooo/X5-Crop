@@ -108,6 +108,15 @@ def coherent_background_supported_sides(
         directions.setdefault(point.trace_coordinate_px, set()).add(
             value.coherent_background_preference_side
         )
+    return coherent_trace_side_majorities(
+        trace_lattice, edge_trace_coordinates, directions, excluded_sides,
+    )
+
+
+def coherent_trace_side_majorities(
+    trace_lattice, edge_trace_coordinates, directions, excluded_sides,
+) -> tuple[int, ...]:
+    """Apply the original complete-lattice test to registered row votes."""
     # Repeated parents on one trace never become independent votes.  A
     # disagreement rejects new support for the whole edge; it is not a
     # per-row unknown vote.
@@ -119,6 +128,7 @@ def coherent_background_supported_sides(
 
     # Every registered row remains in both denominators.  A row missing from
     # this native line is unknown, never an extra favorable vote.
+    lattice = trace_lattice.traces
     votes = tuple(
         next(iter(directions[trace])) if trace in directions else 0
         for trace in lattice
@@ -154,12 +164,12 @@ def coherent_background_supported_sides(
         source_spanning_continuous_trace_support(
             lattice,
             edge_trace_coordinates,
-            spec=spec,
+            spec=PHOTO_BOUNDARY_MEASUREMENT_SPEC,
         )
         and trace_support_is_one_connected_run(
             lattice,
             edge_trace_coordinates,
-            spec=spec,
+            spec=PHOTO_BOUNDARY_MEASUREMENT_SPEC,
         )
     ):
         return ()

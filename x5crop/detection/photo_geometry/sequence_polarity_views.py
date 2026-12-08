@@ -303,16 +303,18 @@ def prepare_sequence_polarity_views(
             # Reserve construction and the proof constructor's independent
             # replay before reading the complete native role parents.
             budget.bucket = 'coherent_roles'
-            budget.charge(2*(64+16*len(all_edges)))
+            budget.charge(2*(64+16*(len(all_edges)+len(measurement_sets))))
             lattice = measurement_sets[0].query.trace_positions_px
             if any(item.query.trace_positions_px != lattice for item in measurement_sets):
                 raise ValueError("coherent native roles require one registered trace lattice")
             role_units, role_retained, role_scratch = coherent_role_projection_bounds(
-                all_edges, p, len(lattice))
+                all_edges, p, len(lattice), sum(len(item.peak_source_groups) for item in measurement_sets))
             budget.preflight_work(2*role_units)
             budget.reserve(retained+role_retained+role_scratch)
             budget.charge(2*role_units)
-            coherent_roles = project_coherent_sequence_roles(all_edges, raw_by_id, lattice)
+            coherent_roles = project_coherent_sequence_roles(
+                all_edges, raw_by_id, lattice, measurements=measurement_sets,
+            )
             all_edges = coherent_roles
             retained += role_retained
     except SequencePolarityBudgetExceeded as error:

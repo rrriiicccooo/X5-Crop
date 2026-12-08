@@ -12,7 +12,7 @@ from x5crop.detection.photo_geometry.sequence_polarity_model import (
 
 
 def complete_work():
-    role_units = 2 * 64 + 2 * coherent_role_projection_bounds((), 3, 3)[0]
+    role_units = 2 * (64 + 16) + 2 * coherent_role_projection_bounds((), 3, 3)[0]
     return SequencePolarityWork(SequencePolarityState.COMPLETE,
         registered_query_count=1, registered_view_count=2, completed_view_count=2,
         input_transition_count=3, planning_value_visit_bound=128,

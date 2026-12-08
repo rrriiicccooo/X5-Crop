@@ -42,6 +42,8 @@ does not remove, merge, or reorder blank slots. V5 has no full/partial mode.
 Boundaries found by different measurement methods are checked for a common physical line. Overlapping protection
 margins alone do not merge distinct measured boundaries. An incomplete check requires review; retained observations
 still need photo attribution, complete competition checks, and adequate output margins.
+When a narrow band obscures a boundary's direction, the program can use original image texture on either side of the
+band and check each crop interpretation separately.
 Association checks use confirmed physical conflicts to complete more checks within the existing budget. All feasible
 interpretations remain represented, and incomplete checks still require review.
 

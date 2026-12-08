@@ -19,6 +19,9 @@ from x5crop.detection.photo_geometry.observation_types import (
     BoundaryEdgeObservation,
 )
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
+from x5crop.detection.photo_geometry.transition_peak_source import (
+    TransitionPeakGroupSource, TransitionPeakReference, TransitionPeakTraceSource,
+)
 
 
 TRACE_LATTICE = (100, 101, 102, 103, 104, 105)
@@ -154,7 +157,80 @@ def _raw_for_edge(
     return raw
 
 
+def _balanced_peak_measurement(edge, *, blocked_traces=(), distinct_source=False, gradient_delta=0.0):
+    groups = []
+    points = []
+    partners = []
+    for identity, trace in zip(edge.transition_ids, edge.trace_coordinates_px, strict=True):
+        source = TransitionPeakTraceSource(
+            "registered-source", WorkspaceExtent(1000, 1000), BoundaryAxis.X,
+            trace, (20, 980), 12, 2, 4.0, 3.0, "a" * 64,
+        )
+        partner = ObservationId(f"partner:{trace}")
+        partners.append(partner)
+        for point_id, coordinate, polarity, direction in (
+            (partner, 197, 1, -1), (identity, 200, -1, 1),
+        ):
+            point_source = replace(source, signal_sha256="b" * 64) if distinct_source and polarity == 1 else source
+            group = TransitionPeakGroupSource(
+                point_source, (20, 980), (coordinate, coordinate),
+                ((polarity, (coordinate,)),), (coordinate,), "gradient", False,
+            )
+            point = _point(str(point_id), trace, direction)
+            if polarity == 1:
+                point.gradient_z += gradient_delta
+            point.peak_source = TransitionPeakReference(group.primitive_id, 0, coordinate, polarity)
+            native = point.native_background_texture
+            native_query = replace(native.query, query_id="registered-query", boundary_coordinate_px=coordinate)
+            point.native_background_texture = replace(native, query=native_query)
+            if polarity == -1:
+                point.native_background_texture = replace(
+                    point.native_background_texture,
+                    left_texture_mean=30.0, right_texture_mean=20.0,
+                    coherent_left_texture_mean=30.0, coherent_right_texture_mean=20.0,
+                )
+            points.append(point)
+            groups.append(group)
+        if trace in blocked_traces:
+            groups.append(TransitionPeakGroupSource(
+                source, (20, 980), (198, 198), (), (198,), "secondary", False,
+            ))
+    return SimpleNamespace(transitions=tuple(points), peak_source_groups=tuple(groups)), tuple(partners)
+
+
 class CoherentSequenceRolesContractTest(unittest.TestCase):
+    def test_shared_derivative_sample_uses_only_exterior_kernels(self):
+        edge = _edge("edge:ridge")
+        measurement, _ = _balanced_peak_measurement(edge, blocked_traces=TRACE_LATTICE[:2])
+        raw = {point.transition_id: point for point in measurement.transitions}
+
+        self.assertEqual(project_coherent_sequence_roles((edge,), raw, TRACE_LATTICE), (edge,))
+        projected, = project_coherent_sequence_roles(
+            (edge,), raw, TRACE_LATTICE, measurements=(measurement,),
+        )
+        self.assertEqual(projected, replace(edge, qualified_anchor_roles=(BoundaryRole.START, BoundaryRole.END)))
+
+    def test_ambiguous_peaks_remain_unknown_in_the_full_lattice(self):
+        edge = _edge("edge:ambiguous-ridge")
+        cases = ({"blocked_traces": TRACE_LATTICE[:3]}, {"distinct_source": True}, {"gradient_delta": 1.0})
+        for options in cases:
+            with self.subTest(options=options):
+                measurement, _ = _balanced_peak_measurement(edge, **options)
+                raw = {point.transition_id: point for point in measurement.transitions}
+                self.assertEqual(project_coherent_sequence_roles(
+                    (edge,), raw, TRACE_LATTICE, measurements=(measurement,),
+                ), (edge,))
+
+    def test_paired_kernels_are_unavailable_when_both_responses_support_edges(self):
+        edge = _edge("edge:already-owned")
+        measurement, partners = _balanced_peak_measurement(edge)
+        other = replace(_edge("edge:partner", roles=(BoundaryRole.START,)), transition_ids=partners)
+        raw = {point.transition_id: point for point in measurement.transitions}
+
+        self.assertEqual(project_coherent_sequence_roles(
+            (edge, other), raw, TRACE_LATTICE, measurements=(measurement,),
+        ), (edge, other))
+
     def test_complete_lattice_and_two_independent_region_majorities_add_role_only(self):
         edge = _edge("edge:complete", directions=(-1, -1, -1, -1, 1, 1))
         raw = _raw_for_edge(edge, directions=(-1, -1, -1, -1, 1, 1))

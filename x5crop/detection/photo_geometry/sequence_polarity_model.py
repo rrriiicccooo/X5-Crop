@@ -369,12 +369,13 @@ class SequencePolarityProof:
                 if any(item.query.trace_positions_px != lattice for item in measurements):
                     raise ValueError("coherent native roles changed the registered trace lattice")
                 raw = {point.transition_id: point for item in measurements for point in item.transitions}
-                expected = project_coherent_sequence_roles(originals, raw, lattice)
+                expected = project_coherent_sequence_roles(originals, raw, lattice, measurements=measurements)
                 if self.coherent_role_projection != expected:
                     raise ValueError("coherent native role projection changed its original pixel facts")
                 units, _retained, _scratch = coherent_role_projection_bounds(originals,
-                    self.work.input_transition_count, len(lattice))
-                required = 2*(64+16*len(originals)) + 2*units
+                    self.work.input_transition_count, len(lattice),
+                    sum(len(item.peak_source_groups) for item in measurements))
+                required = 2*(64+16*(len(originals)+len(measurements))) + 2*units
                 if self.work.coherent_role_value_visit_bound < required:
                     raise ValueError("coherent native role projection lost its construction or verification work")
         elif (self.additional_region_ids or self.raw_identity_groups or self.edge_assessments
