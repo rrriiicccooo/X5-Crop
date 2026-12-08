@@ -283,9 +283,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
         expected_fit_prefix=NativeMembershipFitPrefix(item.scope.scope_id,item.scope.domain.frame_ordinal,
                                                       *fit_prefix_counts)
         runs=item.registered.registered_top_run_count+item.registered.registered_bottom_run_count
-        base_bound=(65536+64*len(item.original_transition_ids)
-                        +3*runs*(8192+512*len(item.original_transition_ids)+128*runs)
-                        +cross_anchor_competition_parent_storage_bound(runs,len(item.original_transition_ids)))
+        peak_paths=sum(len(parent.eligible_path_indices) for parent in item.peak_associations)
+        base_bound=_registration_cardinality_storage_bound(runs,len(item.original_transition_ids),peak_paths)
         if (item.scope != scopes[index] or admission.native_fit_prefix!=expected_fit_prefix
                 or admission.initial_visit_budget!=remaining
                 or admission.initial_retained_scope_prefix_bytes!=retained
@@ -294,7 +293,7 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
                 or admission.available_metadata_visits!=budget.maximum_coherent_role_value_visits-base_metadata-extra_metadata
                 or base_bounds[index]!=base_bound
                 or work.anchor_competition_metadata_plan_visit_bounds[index]
-                    !=_registration_metadata_work_bound(runs,len(item.original_transition_ids))):
+                    !=_registration_metadata_work_bound(runs,len(item.original_transition_ids),peak_paths)):
             raise ValueError('Frame Cross registration reset its shared membership allowance')
         if item.retained_byte_bound>bounds[index] or item.retained_byte_bound>live_bounds[index]:
             raise ValueError('returned Frame body exceeds its original pre-fit reservation')
@@ -633,19 +632,42 @@ def _registration_storage_bound(prepared):
     # This bound is frozen before numerical fitting, including failed fits.
     runs=len(cross_registration_runs(prepared.profile))
     raw=len(prepared.top.transitions)+len(prepared.bottom.transitions)
-    return 65536+64*raw+3*runs*(8192+512*raw+128*runs)+cross_anchor_competition_parent_storage_bound(runs,raw)
+    paths=sum(len(parent.eligible_path_indices) for parent in prepared.peak_associations)
+    return _registration_cardinality_storage_bound(runs,raw,paths)
 
 
-def _registration_metadata_work_bound(run_count, raw_count):
+def _registration_cardinality_storage_bound(run_count,raw_count,native_peak_path_count):
+    """Pre-fit bodies plus the full raw-set coverage guard and path indices.
+
+    Canonical coverage retention reuses an equal original union object and
+    keeps at most R observations. Original 3R bodies remain sufficient; the
+    guard's R raw sets and all R*L returned path-index references are extra.
+    """
+    if any(type(value) is not int or value<0
+           for value in (run_count,raw_count,native_peak_path_count)):
+        raise ValueError('native registration storage requires complete cardinalities')
+    extra=(4096+128*(run_count+1)*(raw_count+1)+64*run_count*native_peak_path_count
+           if native_peak_path_count else 0)
+    return (65536+64*raw_count+3*run_count*(8192+512*raw_count+128*run_count)
+            +cross_anchor_competition_parent_storage_bound(run_count,raw_count)+extra)
+
+
+def _registration_metadata_work_bound(run_count, raw_count, native_peak_path_count=0):
     """Prepay canonical registration/parent metadata; membership is separate."""
-    if (type(run_count) is not int or run_count<0
-            or type(raw_count) is not int or raw_count<0):
+    if any(type(value) is not int or value<0
+           for value in (run_count,raw_count,native_peak_path_count)):
         raise ValueError('anchor metadata requires complete original run and raw counts')
     input_sort=max(1,(run_count+raw_count+1).bit_length())
     # The additional fixed 512 visits cover construction, both role-budget
     # comparisons and all chronological prefix checks/replays. Variable
     # parent/group metadata remains separately admitted after fitting.
-    return 1536+128*(run_count+1)*(raw_count+run_count+1)*input_sort
+    # At most R canonical members/groups inspect L complete native paths.
+    # Each raw-set/whole-observation comparison reads O(P+R) bounded scalar
+    # slots, including existing fit receipts and <=2P+4 joint vertices. This
+    # pays structural equality and repeated typed checks, not new geometry.
+    coverage=(128*(run_count+1)*(raw_count+run_count+1)*(native_peak_path_count+1)
+              if native_peak_path_count else 0)
+    return 1536+128*(run_count+1)*(raw_count+run_count+1)*input_sort+coverage
 
 
 def _advance_native_fit_prefix(prefix,receipt):
@@ -1089,7 +1111,8 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
         return result(PhotoFrameCrossFailureKind.MEMORY_BOUND_EXCEEDED)
     started_peak=peak
     anchor_metadata_plan=tuple(_registration_metadata_work_bound(
-        len(cross_registration_runs(item.profile)),len(item.top.transitions)+len(item.bottom.transitions))
+        len(cross_registration_runs(item.profile)),len(item.top.transitions)+len(item.bottom.transitions),
+        sum(len(parent.eligible_path_indices) for parent in item.peak_associations))
         for item in prepared)
     metadata_visits=sum(anchor_metadata_plan)
     if metadata_visits>budget.maximum_coherent_role_value_visits:

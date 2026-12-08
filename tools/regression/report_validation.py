@@ -28,6 +28,7 @@ from x5crop.detection.photo_geometry.template_registration import (
     RegisteredCrossEvidence,
     cross_membership_storage_bound,
     cross_registration_retained_byte_bound,
+    validate_global_cross_family_uses,
 )
 from x5crop.detection.source_core import SourceLaneEvidence
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
@@ -1307,6 +1308,7 @@ def _validate_cross_measurement_support(
         base_registration = _read_common_proof(
             lane["base_cross_registration"], RegisteredCrossEvidence
         )
+        validate_global_cross_family_uses(base_registration.family_resolutions)
         if (base_registration.anchor_competitions
                 or any(item.membership_parent_competition_ids
                        for item in base_registration.family_resolutions)):
@@ -1509,6 +1511,7 @@ def _validate_cross_measurement_support(
     families = []
     for item in family_records:
         family = _read_common_proof(item, CrossBoundaryFamilyResolution)
+        validate_global_cross_family_uses((family,))
         if any(str(identity) not in transitions for identity in family.member_transition_ids):
             raise ValueError("Cross family lost its original transition provenance")
         families.append(family)
@@ -5506,6 +5509,8 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     validate_native_continuity(record, read_proof=_read_common_proof)
     from .native_support_connection_validation import validate_native_support_connections
     validate_native_support_connections(record, read_proof=_read_common_proof)
+    from .native_coverage_retention_validation import validate_ordinary_native_coverage_retention
+    validate_ordinary_native_coverage_retention(record, read_proof=_read_common_proof, source_extent=source_extent)
     from .sequence_connection_validation import validate_sequence_connections
     validate_sequence_connections(record,read_proof=_read_common_proof)
     from .sequence_polarity_validation import validate_sequence_polarity

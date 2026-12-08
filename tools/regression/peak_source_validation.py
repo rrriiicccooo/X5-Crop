@@ -4,7 +4,9 @@ from x5crop.report.read_models import typed_read_model
 from x5crop.detection.photo_geometry.coarse_native_association import associate_coarse_native_lines, native_line_alternatives
 from x5crop.detection.photo_geometry.coarse_native_association_model import CoarseNativeLineAssociation
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
-from x5crop.detection.photo_geometry.template_registration import RegisteredCrossEvidence
+from x5crop.detection.photo_geometry.template_registration import (
+    RegisteredCrossEvidence, validate_global_cross_family_uses,
+)
 from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 
@@ -45,6 +47,8 @@ def validate_ordinary_peak_associations(record, *, read_proof, source_extent):
                 or lane['coherent_cross_role_work'] is not None) != (raw_base is not None):
             raise ValueError("native association lost its candidate-independent base registration")
         base = None if raw_base is None else read_proof(raw_base, RegisteredCrossEvidence)
+        if base is not None:
+            validate_global_cross_family_uses(base.family_resolutions)
         if (base is not None and base.membership_receipt is not None
                 and base.membership_receipt.native_fit_prefix is not None):
             raise ValueError('ordinary Cross base borrowed native Frame fit credit')
@@ -96,6 +100,7 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     validate_peak_source_measurements(measurements, source_id=source_id,
                                       source_extent=source_extent, coarse_support=coarse)
     base = read_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
+    validate_global_cross_family_uses(base.family_resolutions)
     stage = _early_frame_stage(lane, read_proof)
     if production_lane["base_cross_registration"] != (
             lane["base_cross_registration"] if (production_lane["coarse_native_associations"]

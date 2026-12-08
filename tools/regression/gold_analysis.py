@@ -61,8 +61,8 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v45"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v47"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v46"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v48"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -81,6 +81,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/independent_phase_runner_validation.py",
     "tools/regression/material_registration_validation.py",
     "tools/regression/native_continuity_validation.py",
+    "tools/regression/native_coverage_retention_validation.py",
     "tools/regression/native_support_connection_validation.py",
     "tools/regression/native_member_review_validation.py",
     "tools/regression/fixed_window_center_validation.py",

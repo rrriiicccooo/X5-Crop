@@ -233,6 +233,9 @@ alone does not establish a photo boundary.
 Boundary pairing retains the full position range allowed by the original measurements, reducing omissions caused
 by narrower fitted positions. Final crops must still contain the complete measurement uncertainty and pass all
 safety checks.
+When boundary measurements are merged, original boundaries that still establish complete coverage are retained.
+Every competing interpretation and its full uncertainty remain subject to safety checks; missing independent
+evidence still requires manual review.
 When both longitudinal boundaries of every photo are independently established, the program also checks sampling
 coverage and background texture within each photo's actual extent. A short photo can therefore retain valid support
 inside a long scan. Every photo and its full uncertainty must pass; missing boundaries or unresolved competing

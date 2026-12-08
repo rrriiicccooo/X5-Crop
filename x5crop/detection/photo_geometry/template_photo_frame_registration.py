@@ -20,6 +20,8 @@ from .transition_tracking import track_side_transition_regions
 from .photo_frame_polarity_tracking import add_photo_frame_polarity_regions, photo_frame_tracking_work_bound
 from .native_photo_peak_association import (
     NativePhotoPeakAssociation, add_native_photo_peak_regions, native_photo_peak_paths_registered,
+    validate_native_photo_peak_coverage_retention,
+    native_photo_peak_origins_complete,
 )
 
 
@@ -124,6 +126,7 @@ class PhotoFrameCrossRegistration:
                or item.result.reference_trace_px != self.scope.domain.common_interior_px.center
                for item in self.peak_associations):
             raise ValueError('Frame peak association changed its original raw view or reference')
+        validate_native_photo_peak_coverage_retention(self.peak_associations, self.registered)
         if self.membership_admission is not None:
             if (not isinstance(self.membership_admission,PhotoFrameMembershipAdmission)
                     or self.membership_admission.scope_id!=self.scope.scope_id):
@@ -227,6 +230,8 @@ def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
         maximum_membership_temporary_bytes=10*pixels+MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES
     if maximum_membership_metadata_visits is None:
         maximum_membership_metadata_visits=128*pixels
+    coverage_parents = (prepared.peak_associations if all(native_photo_peak_origins_complete(view.parent)
+        for view in (top,bottom)) else ())
     with source_identity_scope():
         registered=register_cross_evidence(profile=prepared.profile,top_measurement=top,bottom_measurement=bottom,
             width_axis=scope.domain.width_axis,height_axis=top.query.boundary_axis,
@@ -234,7 +239,7 @@ def register_prepared_photo_frame_cross(prepared,*,maximum_runs_per_role,
             lane_reference_trace_px=scope.domain.common_interior_px.center,
             maximum_runs_per_role=maximum_runs_per_role,maximum_membership_visits=maximum_membership_visits,
             initial_retained_scope_prefix_bytes=initial_retained_scope_prefix_bytes,photo_frame_scope=scope,
-            defer_membership=True)
+            defer_membership=True,native_peak_associations=coverage_parents)
         admission=None
         if (registered.registered_top_run_count<=maximum_runs_per_role
                 and registered.registered_bottom_run_count<=maximum_runs_per_role):

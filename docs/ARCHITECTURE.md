@@ -1050,6 +1050,8 @@ registered 区域各自的严格 trace 多数。分母不因弱点或缺点缩�
 原生观察覆盖：其原始点是路径的子集时，观察的物理域保守包含该完整路径域；不将此包含关系当作
 完整并集的身份证明。原 canonical 完整并集合并仍按原 owner 核验。其余路径未登记或未覆盖时，
 整批为 `peak_registration_unavailable`，拟合失败不能当作原始路径的物理排除。
+第 8 节的 `CANONICAL_COVERAGE_RETENTION` 保留已独立获权的原生覆盖 core；完整并集数值成功
+不再自动消费仍承担完整路径覆盖义务的原成员，缺少原 core 时不能借此取得登记资格。
 数值超界或路径物理域无法物化时为 `peak_association_incomplete`，不使用成功前缀。
 新增事实不授予照片身份、序号、rank 或输出资格，全部 Cross 成员、H、内容及窗口预算继续独立判断。
 
@@ -1981,9 +1983,41 @@ refit 成功的 component 不会被拆分；最终合并继续要求至少两个
 
 | registration 事实 | 结果 |
 |---|---|
-| 一次 robust refit 精确保留完整 transition union | 合并为一个 canonical observation，`state=supported` |
+| 一次 robust refit 精确保留完整 transition union，且未触发下述覆盖保全 | 合并为一个 canonical observation，`state=supported` |
+| 完整数值成功、成功观察已与某原成员逐值相等，但消费原成员会丢失既有完整原生路径覆盖 | `canonical_coverage_retention`，保持 `state=supported`，保留该组全部原观察 |
 | refit 丢弃任一 transition 或无法成线 | 全部原 observation 原样保留，`complete_transition_union_refit_rejected` |
 | 只有一个 observation | 不建立多余 family record |
+
+覆盖保全只消费真实 `PreparedPhotoFrameCrossMeasurements` 的完整两侧 `NativePhotoPeakAssociation`。
+原 core 必须已有普通稳健拟合 receipt、原角色正确外侧背景、三区域、完整贯通与原联合域，且 raw 是
+某 eligible 完整路径的子集。仅当成功并集与路径 raw 互不包含、会使上述原覆盖消失，且成功观察与
+组内某个原观察的身份、几何、receipt 及其余字段全部相等时，才使用
+`CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION`。该 family 的数值成功、完整并集和 final
+身份保持；全部原成员逐值保留，不贴 conditional 标签，不把约束拟合、缺证或非贯通片段升级。
+生产 scoped 登记还须有两侧完整原峰来源：原 capture 已启动、未超界，原始点与 peak reference 数量
+逐项账本一致，且保有原 group。缺少这项来源时继续原登记与 Review，不为保全重读像素或扩大预算。
+`native_peak_coverage_path_indices` 精确回链该侧全部触发路径；普通报告从原 scope、query 和峰账本
+重放，不接纳全图借用、外部路径、删成员、同身份换几何或缩减费用。
+普通报告优先复用既有 native continuity 或支撑连接证据中的完整测量父项；存在覆盖保全且两处均缺少时，
+`native_coverage_replay_measurements` 仅补一份原 `CROSS_BASELINE`／`TOP_CORRIDOR`／`BOTTOM_CORRIDOR`。
+Baseline 持有原 normalization 来源，不能由两侧查询或筛选后的测点临时补造。
+新用途的普通回读还须有真实 baseline origin 与两侧完整 peak references；空来源账本不能仅凭外层
+source 字符串取得原测量身份。
+三份原对象本来由 lane reconstruction 持有至报告，不新增像素或响应数组，也不构造筛选后的伪测量。
+外部验证器核对 source、query、完整 normalization 与 scope，使用原 membership／coherent 预算重放
+同一 prepare／register／coherent owner，并逐值核验每份完整登记；不能仅比较报告里互相同步修改的对象，
+也不能按 scope 身份略过一份不同的副本。该重放只属于报告验证，不在生产 DTO 构造中重复拟合；新增
+序列化范围受原三份完整测量约束，报告写出成本仍纳入正式生产计时。
+
+成功并集本身已是原成员，因此保全不新增 canonical 观察身份：原分区每组输出不超过原成员数，
+canonical pass 全体仍不超过 R，原 `3R`／`2R` 拟合及全部 membership、Cross 上限保持。保留成员会
+改变后续真实分组、原子全集和竞争；所有成员及完整物理域都进入原 Cross 评估，不能只传 best／runner，
+相关原始点和 trace 不增加独立票数或尺寸 donor。没有新像素、路径或目标并集重拟合。
+令 P 为该照片两侧全部原点数、L 为两侧 eligible 路径总数；拟合前在原资源 owner 另预留
+`128(R+1)(P+R+1)(L+1)` 元数据访问，以及
+`4096+128(R+1)(P+1)+64RL` 字节的集合、临时槽与路径索引共存量，L 为零时不启动该处理。
+返回后的路径索引、观察和 binding 按实际存活量进入原前缀，不把阶段预留当作免费常驻池。
+完整覆盖仅恢复登记前提；角色配对、完整竞争、共同窗口、内容与整源安全仍分别检查。
 
 同一 registration owner 随后把上述 canonical observation 作为不可拆分的输入，再生成有条件的
 分组解释。每条 trace 只能贡献一个不同 transition；完整 component 不相容时，沿用同一 anchor
@@ -2003,7 +2037,7 @@ gradient、全部顶点的 first-order gap，并要求 `gap <= robust_fit_tolera
 必然属于不同 family；两项验收事实分别保存在 `BoundaryFamilyFitReceipt`。同一并集的 canonical
 失败记录与 conditional 成功记录共用一次数值结果，账本按完整 raw union 去重计数。新增线与 family
 使用独立编号前缀，不改变原有两侧 registration 和后续精修的编号顺序。
-完整并集已经成为 canonical observation 的 family 只保留该 observation 与 receipt，不再持有后续
+未触发覆盖保全、完整并集已经成为 canonical observation 的 family 只保留该 observation 与 receipt，不再持有后续
 不会消费的原拟合数组和 prepared points；未通过 canonical 规则的 family 仍保留全部原输入及稳健
 拟合，供上述完整约束精修使用。同一并集的局部索引直接使用原不可变 `ObservationId` tuple，
 不另复制字符串键；原数值 LRU 的容量及 source 结束时释放规则保持，不据此新增可用内存或权限。
@@ -3362,7 +3396,7 @@ Direct-role traces 已由原 typed owner 保证严格有序，区间端点直接
 核验临时界为 `8192+4096R` bytes，覆盖原与重放的 aperture facts 同存；它对所有合法 R 均不超过
 已在成员启动前预留的 `8192+512R(R+10)` 原生关联 scratch。两个阶段不同时执行，共用同一已准入池，
 并将实际核验上界计入成员峰值；不新增存储额度。原生关联 fingerprint、Cross H 重放及其它已有本体
-检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 194。
+检查仍由原 owner 计费。原输入、原数值、全部成员义务及内容／最终 Gate 保持；当前报告 schema 为 195。
 
 普通 primary 的独立几何核验由 `template_current_output.py` 消费本次实际产生的输入，不调用历史成员
 重建、不构造历史 key、不重新选择 phase，也不改写完整竞争。Preparation 在 Cross 校准前保留原始
@@ -3467,7 +3501,7 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 `common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
 验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
 
-当前报告 schema 为 194，黄金 record／summary 为 45／47。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
+当前报告 schema 为 195，黄金 record／summary 为 46／48。`PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
 提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
 开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
@@ -3495,7 +3529,7 @@ state、interval、成员和引用关系必须一致。编号预留只防止碰�
 resolution；不能选择正式输出，`observation_completeness` 与 `producer_coverage` 明确阻断。
 普通报告保存两阶段状态，开发报告从原 polarity 观察、全部 query／raw edge 与实际 source 余额重放
 全部匹配、失败和费用，再重建 material／placement。后续连接、精测及输出统一扣除实际已付费用，
-存活量按同一 source 前缀取峰，避免重复叠加。当前报告 schema 为 194。
+存活量按同一 source 前缀取峰，避免重复叠加。当前报告 schema 为 195。
 
 短轴邻域连接的规划、原峰核对、整批密集测量、候选清单、物理传播、最终 polygon／精确 raw 凸包与
 所有共享成员的后续消费容量均进入原 source pixel／value 和临时存储池。先保留既有 output-size／
@@ -3504,7 +3538,7 @@ partial-role 工作容量，不重写已经付费的 early Frame receipt。唯�
 资源失败不交出成功证明前缀；已有测量、失败费用、较高历史峰及真实仍活 body 继续记账。
 Bridge 的 streaming scratch 释放后不再与输出 scratch 叠加；源证明和完整峰 payload 仍在晚期阶段存活。
 输出 attempt 是该证明的唯一报告 owner，后续独立 Review 消费已执行工作、预留容量与像素费用，
-报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 194。
+报告按原 source／query、完整桥接 payload 和同一预算重放，不能只信任成功摘要。报告 schema 为 195。
 
 Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟合、LP 或缓存。右域有 V 个顶点时，
 两轴投影和边法向支撑区间至多产生 `2V+4` 个半平面；与 U 顶点左域相交的工作为 `O(V(U+V))`，
@@ -4337,6 +4371,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `tools/verify`、`tools/regression/` | 唯一验证入口、外部 report validator、方向性黄金验收与 accuracy/diagnostic/performance/platform 分层证据 |
 | `tools/regression/report_sequence_validation.py`、`report_value_validation.py` | 独立 sequence/topology/width 检查与纯值检查；主 report validator 单向调用，全部 leaf 纳入 comparator 来源身份 |
 | `tools/regression/photo_domain_support_validation.py` | 原生照片范围证明的外部角色对账、完整原输入和整批资格重放；纳入 comparator 来源身份 |
+| `tools/regression/native_coverage_retention_validation.py` | 普通报告覆盖保全的原三查询来源、全部登记副本及原 producer 重放；不在生产检测中重新拟合 |
 | `tools/regression/photo_frame_output_validation.py`、`photo_frame_report_validation.py` | 原 lane 事实与逐照片完整集合、原 H／count、独立 outer、实际窗口／预算／工作逐项重放；纳入 comparator 来源身份 |
 | `tools/regression/cross_retention.py` | 同源现行开发报告之间的 base Cross 原始测量与解释保留审计；不进入 Runtime、Gate 或黄金 verdict |
 | `tools/manual_annotation/` | source-SHA-bound 的本地 proposal、原 TIFF 有界精修、原图坐标人工审核与最内侧可接受裁切基准冻结；不进入 production 或 release |
@@ -4576,7 +4611,7 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   metadata 预留为 `4096+128(Q+L)+256P+512R` 次访问、`8192+1024(Q+L+P+2R)` bytes；值访问加入
   原 `128N` 总池，索引／锚点保留量加入原内存预检。先按长度预检，再建索引与读像素，失败整批不读。
   所需预留量与是否完成处理分别记录，不把失败的预留值声称为已测量工作。
-  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 45／47。
+  以上诊断随 development gold 绑定 source SHA 与 comparator manifest；分析记录／汇总 schema 为 46／48。
   它们帮助区分测量缺口与关联缺口，不改变黄金包含判据、Gate 或共同窗口资格。
   `tools/verify accuracy` 继续负责完整 release detection gate。
 - 边界特征研究使用 `tools/verify diagnostic --gold-boundary-features --axes HW --output-root <new-root>`。

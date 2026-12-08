@@ -53,6 +53,10 @@ from .template_photo_support import (
     photo_domain_support_for_observation,
 )
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
+from .native_photo_peak_association import (
+    NativePhotoPeakAssociation, native_photo_peak_coverage_retention_indices,
+    validate_native_photo_peak_association,
+)
 
 
 def _add(left: FiniteInterval, right: FiniteInterval) -> FiniteInterval:
@@ -244,6 +248,12 @@ def validate_cross_anchor_competitions(competitions, observations):
             raise ValueError('Cross anchor competition changed its independent anchor candidates')
 
 
+def validate_global_cross_family_uses(families) -> None:
+    """Native path-retaining families require their complete photo parent."""
+    if any(family.use == CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION for family in families):
+        raise ValueError('native coverage retention requires its complete scoped path parents')
+
+
 def validate_cross_family_provenance(
     families: tuple[CrossBoundaryFamilyResolution, ...],
     observations: dict[ObservationId, tuple[BoundaryRole, tuple[ObservationId, ...]]],
@@ -289,10 +299,12 @@ def validate_cross_family_provenance(
             if (parent is None or parent.role != family.role
                     or not set(family.member_observation_ids).issubset(parent.member_observation_ids)):
                 raise ValueError('membership proposal lost its complete alternative-anchor parent')
-        if not conditional and family.state == EvidenceState.SUPPORTED and any(
+        coverage_retained = family.use == CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION
+        if (family.use == CrossBoundaryFamilyUse.CANONICAL_REGISTRATION
+                and family.state == EvidenceState.SUPPORTED and any(
             identity in observations and identity not in family.final_observation_ids
             for identity in family.member_observation_ids
-        ):
+        )):
             raise ValueError("canonical cross family did not consume its members")
         for identity, transitions in zip(
             family.member_observation_ids, family.member_transition_groups,
@@ -302,6 +314,10 @@ def validate_cross_family_provenance(
                 identity not in observations or identity in conditional_outputs
             ):
                 raise ValueError("conditional cross family lost its canonical atom")
+            if coverage_retained and (
+                identity not in observations or identity in conditional_outputs
+            ):
+                raise ValueError('native coverage retention lost an original canonical member')
             if identity in known and known[identity] != fact:
                 raise ValueError("cross family changed a member transition group")
             known[identity] = fact
@@ -767,7 +783,8 @@ def _cross_family_retained_bytes(family: CrossBoundaryFamilyResolution, *, borro
                                 borrowed_numeric=False) -> int:
     size = (4096 + 4 * len(family.family_id)
             + 64 * (len(family.member_observation_ids) + len(family.member_transition_ids)
-                    + len(family.final_observation_ids) + len(family.membership_parent_ids))
+                    + len(family.final_observation_ids) + len(family.membership_parent_ids)
+                    + len(family.native_peak_coverage_path_indices))
             + 128 * len(family.member_transition_groups))
     if not borrowed_atom_groups:
         size += 64 * sum(len(group) for group in family.member_transition_groups)
@@ -1211,6 +1228,7 @@ def _merge_registered_cross_families(
     width_axis: BoundaryAxis,
     height_scale_px_per_mm: PositiveInterval,
     allow_anchor_alternatives: bool = False,
+    native_peak_association: NativePhotoPeakAssociation | None = None,
 ) -> tuple[
     tuple[PhotoBoundaryObservation, ...],
     int,
@@ -1309,13 +1327,21 @@ def _merge_registered_cross_families(
                 or member_transition_ids in fit_cache
             ):
                 continue
-            family_id = physical_fact_id(
-                "cross-boundary-family", role.value, use.value,
-                *(str(identity) for identity in member_observation_ids),
-            )
             evaluation = fit(members)
             observation = evaluation.canonical_observation
-            if observation is not None:
+            retained_paths = (() if conditional else native_photo_peak_coverage_retention_indices(
+                native_peak_association, members, observation))
+            family_use = (CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION
+                          if retained_paths else use)
+            family_id = physical_fact_id(
+                "cross-boundary-family", role.value, family_use.value,
+                *(str(identity) for identity in member_observation_ids),
+            )
+            if retained_paths:
+                # The entire union observation already equals one original
+                # member. Keep every original object and complete domain.
+                merged.extend(members)
+            elif observation is not None:
                 merged.append(observation)
             elif not conditional:
                 merged.extend(members)
@@ -1323,7 +1349,7 @@ def _merge_registered_cross_families(
                 CrossBoundaryFamilyResolution(
                     family_id=family_id,
                     role=role,
-                    use=use,
+                    use=family_use,
                     state=(EvidenceState.SUPPORTED if observation is not None else EvidenceState.UNAVAILABLE),
                     member_observation_ids=member_observation_ids,
                     member_transition_ids=member_transition_ids,
@@ -1335,6 +1361,7 @@ def _merge_registered_cross_families(
                     ),
                     failure_kind=(None if observation is not None else
                         CrossBoundaryFamilyFailureKind.COMPLETE_TRANSITION_UNION_REFIT_REJECTED),
+                    native_peak_coverage_path_indices=retained_paths,
                 )
             )
     # Freeze both original registration passes before producing a constrained
@@ -1592,6 +1619,7 @@ def register_cross_evidence(
     initial_retained_scope_prefix_bytes: int = 0,
     defer_membership: bool = False,
     photo_frame_scope: PhotoFrameMeasurementScope | None = None,
+    native_peak_associations: tuple[NativePhotoPeakAssociation, ...] = (),
 ) -> RegisteredCrossEvidence:
     """Fit every registered top/bottom run once, without placement queries."""
 
@@ -1618,6 +1646,19 @@ def register_cross_evidence(
                 or height_scale_px_per_mm != top_measurement.query.boundary_axis_scale_px_per_mm
                 or height_scale_px_per_mm != bottom_measurement.query.boundary_axis_scale_px_per_mm):
             raise ValueError('alternative Cross anchors require their exact independently admitted photo scope')
+    if not isinstance(native_peak_associations, tuple):
+        raise ValueError('native coverage retention requires an immutable complete parent tuple')
+    if native_peak_associations:
+        if (photo_frame_scope is None or not isinstance(native_peak_associations, tuple)
+                or len(native_peak_associations) != 2
+                or any(not isinstance(item, NativePhotoPeakAssociation) or not item.complete
+                       for item in native_peak_associations)):
+            raise ValueError('native coverage retention requires its exact complete photo scope')
+        for association, measurement in zip(native_peak_associations,
+                (top_measurement, bottom_measurement), strict=True):
+            validate_native_photo_peak_association(association, measurement,
+                registered_traces=photo_frame_scope.registered_trace_coordinates_px,
+                reference_trace_px=lane_reference_trace_px)
     qualified = cross_registration_runs(profile)
     qualified_top = tuple(
         run for run in qualified if run.role_hint == BoundaryRole.TOP
@@ -1668,10 +1709,10 @@ def register_cross_evidence(
     family_resolutions: list[CrossBoundaryFamilyResolution] = []
     anchor_competitions = []
     family_compatibility_count = 0
-    for role, measurement in (
+    for index, (role, measurement) in enumerate((
         (BoundaryRole.TOP, top_measurement),
         (BoundaryRole.BOTTOM, bottom_measurement),
-    ):
+    )):
         values, attempts, resolutions, compatibility_count, alternatives = _merge_registered_cross_families(
             tuple(observations_by_role[role].values()),
             measurement=measurement,
@@ -1679,6 +1720,7 @@ def register_cross_evidence(
             width_axis=width_axis,
             height_scale_px_per_mm=height_scale_px_per_mm,
             allow_anchor_alternatives=photo_frame_scope is not None,
+            native_peak_association=(native_peak_associations[index] if native_peak_associations else None),
         )
         fit_attempt_count += attempts
         family_compatibility_count += compatibility_count

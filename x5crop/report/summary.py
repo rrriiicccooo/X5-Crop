@@ -11,6 +11,89 @@ from ..detection.photo_geometry.template_alignment_diagnostic import (
 from .read_models import _report_write_view, typed_read_model
 
 
+NATIVE_COVERAGE_REPLAY_PURPOSES = ('cross_baseline', 'top_corridor', 'bottom_corridor')
+
+
+def contains_native_coverage_retention(value):
+    """Inspect the complete already bounded report tree, including all copies."""
+    pending = [value]
+    seen = set()
+    while pending:
+        item = pending.pop()
+        if type(item) not in (dict, list, tuple) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, dict):
+            if item.get('use') == 'canonical_coverage_retention':
+                return True
+            pending.extend(item.values())
+        else:
+            pending.extend(item)
+    return False
+
+
+def complete_native_coverage_measurements(records):
+    """Select only the three unchanged, complete original query parents."""
+    if not isinstance(records, (tuple, list)):
+        return None
+    selected = []
+    for purpose in NATIVE_COVERAGE_REPLAY_PURPOSES:
+        matches = tuple(item for item in records if isinstance(item, dict)
+            and isinstance(item.get('query'), dict) and item['query'].get('purpose') == purpose)
+        if (len(matches) != 1 or matches[0].get('state') != 'supported'
+                or not isinstance(matches[0].get('coverage'), dict)
+                or matches[0]['coverage'].get('complete') is not True):
+            return None
+        selected.append(matches[0])
+    if len({item['query'].get('query_id') for item in selected}) != 3:
+        return None
+    return tuple(selected)
+
+
+def existing_native_coverage_measurements(lane):
+    """Reuse full ordinary parents without choosing between conflicting owners."""
+    continuity = lane.get('native_continuity')
+    work = lane.get('photo_frame_output_work')
+    connection = work.get('support_connection_evidence') if isinstance(work, dict) else None
+    parents = tuple(value for owner in (continuity, connection) if isinstance(owner, dict)
+        and (value := complete_native_coverage_measurements(owner.get('measurements'))) is not None)
+    if parents and any(value != parents[0] for value in parents[1:]):
+        raise ValueError('ordinary native coverage parents disagree between original owners')
+    return None if not parents else parents[0]
+
+
+def _attach_native_coverage_replay_measurements(snapshot, detection, convert):
+    """Add three borrowed parents only when no ordinary owner already has them.
+
+    Detection -> reconstruction -> prepared -> registered keeps the original
+    measurement_sets alive until this report snapshot. This adds at most
+    three references per lane before the normal typed-to-report conversion;
+    no detector DTO, pixel, response array, query or numerical fit is copied.
+    Tree inspection visits the existing bounded report containers once. The
+    extra conversion visits only the three complete retained metadata bodies;
+    report serialization and I/O remain in normal production CLI timing.
+    """
+    reconstructions = detection.candidate.geometry.lane_reconstructions
+    if len(snapshot['lanes']) != len(reconstructions):
+        raise ValueError('native coverage report lost its original lane order')
+    for row, lane in zip(snapshot['lanes'], reconstructions, strict=True):
+        row['native_coverage_replay_measurements'] = None
+        if not contains_native_coverage_retention(row) or existing_native_coverage_measurements(row) is not None:
+            continue
+        parents = []
+        for purpose in NATIVE_COVERAGE_REPLAY_PURPOSES:
+            matches = tuple(item for item in lane.prepared.measurement_sets if item.query.purpose.value == purpose)
+            if len(matches) != 1:
+                raise ValueError('native coverage report lost its unique original measurement parents')
+            parents.append(matches[0])
+        parents = tuple(parents)
+        converted = convert(parents)
+        if complete_native_coverage_measurements(converted) is None:
+            raise ValueError('native coverage report lost its complete original measurement parents')
+        row['native_coverage_replay_measurements'] = converted
+    return snapshot
+
+
 def photo_frame_output_work(attempt: object) -> dict[str, Any] | None:
     """Keep bounded attempt work once; common output and authority own the proof."""
     if attempt is None:
@@ -42,12 +125,14 @@ def measurement_summary(detection: object, workspace: object) -> dict[str, Any]:
 
 
 def photo_geometry_summary(detection: object) -> dict[str, Any]:
-    return typed_read_model(_photo_geometry_facts(detection))
+    return _attach_native_coverage_replay_measurements(
+        typed_read_model(_photo_geometry_facts(detection)), detection, typed_read_model)
 
 
 def _photo_geometry_write_view(detection: object) -> dict[str, Any]:
     """Private snapshot consumed without mutation by record output sinks."""
-    return _report_write_view(_photo_geometry_facts(detection))
+    return _attach_native_coverage_replay_measurements(
+        _report_write_view(_photo_geometry_facts(detection)), detection, _report_write_view)
 
 
 def _photo_geometry_facts(detection: object) -> dict[str, Any]:

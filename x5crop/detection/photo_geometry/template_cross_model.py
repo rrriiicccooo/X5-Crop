@@ -348,6 +348,7 @@ class CrossBoundaryFamilyFailureKind(str, Enum):
 
 class CrossBoundaryFamilyUse(str, Enum):
     CANONICAL_REGISTRATION = "canonical_registration"
+    CANONICAL_COVERAGE_RETENTION = "canonical_coverage_retention"
     CONDITIONAL_PROPOSAL = "conditional_proposal"
 
 
@@ -394,6 +395,8 @@ class CrossBoundaryFamilyResolution:
     A supported family retains the complete transition union. Canonical
     registration may replace its members; a conditional proposal keeps them
     as indivisible inputs and does not grant resolved family identity.
+    Coverage retention keeps all original canonical members when an equal
+    existing union would otherwise consume independent complete-path cores.
     """
 
     family_id: str
@@ -408,6 +411,7 @@ class CrossBoundaryFamilyResolution:
     use: CrossBoundaryFamilyUse = CrossBoundaryFamilyUse.CANONICAL_REGISTRATION
     membership_parent_family_ids: tuple[str, ...] = ()
     membership_parent_competition_ids: tuple[str, ...] = ()
+    native_peak_coverage_path_indices: tuple[int, ...] = ()
 
     @property
     def membership_parent_ids(self) -> tuple[str, ...]:
@@ -419,6 +423,7 @@ class CrossBoundaryFamilyResolution:
         supported = self.state == EvidenceState.SUPPORTED
         unavailable = self.state == EvidenceState.UNAVAILABLE
         conditional = self.use == CrossBoundaryFamilyUse.CONDITIONAL_PROPOSAL
+        coverage_retained = self.use == CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION
         if (
             not self.family_id
             or tuple(sorted(set(self.membership_parent_family_ids))) != self.membership_parent_family_ids
@@ -427,6 +432,12 @@ class CrossBoundaryFamilyResolution:
             or len(set(self.membership_parent_ids)) != len(self.membership_parent_ids)
             or (self.membership_parent_ids and not conditional)
             or not isinstance(self.use, CrossBoundaryFamilyUse)
+            or not isinstance(self.native_peak_coverage_path_indices, tuple)
+            or any(type(index) is not int or index < 0
+                   for index in self.native_peak_coverage_path_indices)
+            or tuple(sorted(set(self.native_peak_coverage_path_indices)))
+                != self.native_peak_coverage_path_indices
+            or bool(self.native_peak_coverage_path_indices) != coverage_retained
             or self.role not in {BoundaryRole.TOP, BoundaryRole.BOTTOM}
             or not (supported or unavailable)
             or len(self.member_observation_ids) < 2
@@ -463,6 +474,16 @@ class CrossBoundaryFamilyResolution:
         constrained = self.refit_receipt.constrained_evaluation
         robust_complete = retained == self.member_transition_ids
         constrained_complete = constrained is not None and constrained.solution is not None
+        if coverage_retained and (
+            not supported or not robust_complete or constrained is not None
+            or self.membership_parent_ids
+            or len(self.final_observation_ids) != 1
+            or self.final_observation_ids[0] not in self.member_observation_ids
+            or self.member_transition_groups[
+                self.member_observation_ids.index(self.final_observation_ids[0])]
+                != self.member_transition_ids
+        ):
+            raise ValueError('native coverage retention requires the existing complete robust union identity')
         if (
             not set(retained).issubset(self.member_transition_ids)
             or (robust_complete and constrained is not None)
