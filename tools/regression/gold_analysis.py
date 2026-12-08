@@ -375,9 +375,13 @@ def _physical_prior_diagnostic(record: dict[str, Any]) -> dict[str, Any]:
     frame_width_prior_containment: list[bool] = []
     frame_height_prior_containment: list[bool] = []
     excluded_frame_count = 0
+    shared_directly_visible = all(
+        edge["review_basis"] == "directly_visible" for edge in shared
+    )
     for start, end, slot_kind in pairs.values():
         if (
-            slot_kind != "image"
+            not shared_directly_visible
+            or slot_kind != "image"
             or start["review_basis"] != "directly_visible"
             or end["review_basis"] != "directly_visible"
         ):

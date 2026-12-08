@@ -118,6 +118,37 @@ class GoldAnalysisContractTest(unittest.TestCase):
                 calibrated_formats.add(format_id)
         self.assertEqual(calibrated_formats, {"135", "half", "120-66", "120-67"})
 
+    def test_physical_frame_calibration_requires_both_direct_shared_edges(self) -> None:
+        original = self.records["S051"]
+        before = gold_analysis._physical_prior_diagnostic(original)
+        self.assertTrue(before["frame_ratio_measurements"])
+        for edge_index in (0, 1):
+            for basis in ("visible_content_limit", "human_width_estimate"):
+                with self.subTest(edge_index=edge_index, basis=basis):
+                    record = deepcopy(original)
+                    record["confirmed_geometry"]["shared_edges"][edge_index]["review_basis"] = basis
+                    diagnostic = gold_analysis._physical_prior_diagnostic(record)
+                    for key in (
+                        "frame_ratio_measurements",
+                        "holder_normalized_frame_width_estimates_mm",
+                        "holder_normalized_frame_height_estimates_mm",
+                        "frame_width_prior_containment",
+                        "frame_height_prior_containment",
+                    ):
+                        self.assertEqual(diagnostic[key], [])
+                    self.assertEqual(diagnostic["excluded_frame_count"],
+                        before["excluded_frame_count"] + len(before["frame_ratio_measurements"]))
+                    # The shared edges do not authorize these independent
+                    # longitudinal measurements, so their facts stay usable.
+                    for key in (
+                        "holder_normalized_separator_gap_estimates_mm",
+                        "separator_gap_prior_containment",
+                        "holder_normalized_pitch_estimates_mm",
+                        "pitch_prior_containment",
+                        "excluded_separator_count",
+                    ):
+                        self.assertEqual(diagnostic[key], before[key])
+
     def test_sequence_diagnostic_separates_binding_from_observation(self) -> None:
         geometry = self.records["S001"]["confirmed_geometry"]
         pool = {line["line_id"]: line for line in geometry["boundary_pool"]}

@@ -86,6 +86,8 @@ Frame 校准：只接受 `slot_kind=image` 且 START、END、共享 top/bottom �
 0.05 mm 与 0.001 ratio。全部合格 source 都参与统计，超出 q95 guard 的 source 进入 review 诊断，不变成
 format 或样片例外。该 development 校准尚未经过 sealed 数据验证，因此不能宣称未见来源泛化；缺少
 sealed cohort 本身不阻断首版发布。
+校准 producer 逐 Frame 检查上述四边资格；共享上下边任一非直接可见时，该 Frame 不贡献成对 W/H
+及比例测量。原 gap／pitch 按各自长轴边资格独立统计，不因共享边缺证而丢弃已成立的长轴事实。
 
 设计 W/H 是跨相机的有界生成先验，不是每台相机共享的绝对片门尺寸。可靠局部角色配对形成后，同一
 source 的直接 START/END 可以收紧共同 W，唯一直接 aperture top/bottom pair 可以收紧共同 H。Direct
