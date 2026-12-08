@@ -630,6 +630,27 @@ def broad_material_trace_measurement(
     )
 
 
+def trace_measurement_coordinate_bounds(source_length, interval, scale_px_per_mm, spec):
+    """The exact source clipping used by the scalar measurement owner."""
+    window = spec.local_window_px(scale_px_per_mm)
+    gap = spec.transition_gap_px(scale_px_per_mm)
+    return (max(window + gap, int(math.ceil(interval.minimum))),
+            min(source_length - window - gap, int(math.floor(interval.maximum)) + 1))
+
+
+def trace_measurement_array_lower_bound(source_length, interval, scale_px_per_mm, spec):
+    """Proven sharp-array floor, excluding data-dependent capture/broad work.
+
+    Nonempty scalar traces retain eight float64 vectors and int32 coordinates.
+    Their explicit temporary receipt additionally counts five float64 vectors,
+    coordinates and the full float64 difference row. Optional broad arrays,
+    prefix caches and peak provenance can only increase these two quantities.
+    """
+    lower, upper = trace_measurement_coordinate_bounds(source_length, interval, scale_px_per_mm, spec)
+    count = max(0, upper - lower)
+    return (68 * count, 44 * count + 8 * (source_length - 1) if count else 0)
+
+
 def measure_trace(
     values_u8: np.ndarray,
     interval: FiniteInterval,
@@ -643,11 +664,7 @@ def measure_trace(
     cache_allowed = _prefix_cache_allowed(values_u8.size, prefix_cache_capacity_bytes)
     window = spec.local_window_px(scale_px_per_mm)
     gap = spec.transition_gap_px(scale_px_per_mm)
-    lower = max(window + gap, int(math.ceil(interval.minimum)))
-    upper = min(
-        values_u8.size - window - gap,
-        int(math.floor(interval.maximum)) + 1,
-    )
+    lower, upper = trace_measurement_coordinate_bounds(values_u8.size, interval, scale_px_per_mm, spec)
     if upper <= lower:
         empty = np.empty(0, dtype=np.float64)
         return TraceMeasurement(

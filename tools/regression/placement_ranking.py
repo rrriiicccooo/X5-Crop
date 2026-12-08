@@ -63,6 +63,7 @@ class RankingExample:
                 "source_clipped_terminal",
                 "intrinsic_refit",
                 "projection_input",
+                "independent_cross_runner",
             }
             or type(self.gold_safe) is not bool
             or len(self.features) != _FEATURE_COUNT

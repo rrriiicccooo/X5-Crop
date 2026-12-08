@@ -416,7 +416,10 @@ def reconstruct_photo_geometry(
     )
     source_reconciliation = _source_reconciliation(prepared)
     shared_geometry = None if source_reconciliation is None else source_reconciliation.source_geometry
-    from .template_phase_review import build_independent_phase_review
+    from .template_phase_review import (
+        build_independent_phase_review, IndependentPhaseReviewProducerStage, IndependentPhaseCrossRunnerBudget,
+    )
+    from .template_runtime_model import independent_phase_review_late_parent_byte_bound
     from .template_global_common_size import global_common_size_recovery_required, recover_global_common_size
     early_independent_reviews = {}
     provisional: list[_ProvisionalLanePlacement] = []
@@ -521,7 +524,9 @@ def reconstruct_photo_geometry(
                 source_output_count=resolved.output_slot_count):
             # Cache the ordinary independent Review before metrology so its
             # retained allocation is reserved once. It grants no authority.
-            independent=build_independent_phase_review(lane)
+            independent=build_independent_phase_review(lane,
+                producer_stage=IndependentPhaseReviewProducerStage.BEFORE_GLOBAL_SIZE_RECOVERY,
+                cross_runner_requested=False)
             early_independent_reviews[lane.lane.domain.lane_id]=independent
             global_size_recovery,common_h_output=recover_global_common_size(
                 lane,common_h_output,common_h_authority,source_output_count=resolved.output_slot_count,
@@ -768,8 +773,15 @@ def reconstruct_photo_geometry(
     evidence_lanes = []
     for lane in reconstructed:
         independent = (early_independent_reviews[lane.lane_id] if lane.lane_id in early_independent_reviews
-                       else build_independent_phase_review(lane.prepared))
+                       else build_independent_phase_review(lane.prepared,
+                           producer_stage=IndependentPhaseReviewProducerStage.AFTER_GATE,
+                           cross_runner_requested=True,
+                           cross_runner_budget=IndependentPhaseCrossRunnerBudget(
+                               independent_phase_review_late_parent_byte_bound(lane),
+                               lane.prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes)))
         retained = (0 if independent is None else independent.peak_temporary_bytes)
+        independent_source_peak = (retained if independent is None or independent.cross_runner_budget is None
+            else independent.cross_runner_budget.prior_peak_temporary_bytes + retained)
         retained += (0 if lane.global_common_size_recovery is None else
                      lane.global_common_size_recovery.own_retained_byte_bound)
         sized=build_source_native_size_review(lane,source_output_count=resolved.output_slot_count,
@@ -795,7 +807,7 @@ def reconstruct_photo_geometry(
             native_member_review=members,
             fixed_window_center_review=centered,
             complete_phase_output=complete, work=replace(lane.work,
-                peak_temporary_bytes=max(lane.work.peak_temporary_bytes,sized_peak,member_peak,
+                peak_temporary_bytes=max(lane.work.peak_temporary_bytes,independent_source_peak,sized_peak,member_peak,
                     centered_peak,retained + complete_peak))))
     reconstructed = tuple(evidence_lanes)
     return PhotoGeometryDetectionResult(

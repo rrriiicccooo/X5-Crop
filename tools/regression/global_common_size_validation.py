@@ -6,7 +6,9 @@ from x5crop.detection.photo_geometry.template_global_common_size import (
     GlobalCommonSizeRecovery, evaluate_global_common_size, global_common_retained_byte_bound,
     global_common_size_recovery_required,
 )
-from x5crop.detection.photo_geometry.template_phase_review import IndependentPhaseReviewPortfolio
+from x5crop.detection.photo_geometry.template_phase_review import (
+    IndependentPhaseReviewPortfolio, IndependentPhaseReviewProducerStage,
+)
 from x5crop.detection.photo_geometry.template_runtime_model import (
     template_pre_frame_live_temporary_bytes, template_pre_frame_peak_temporary_bytes,
 )
@@ -20,9 +22,14 @@ from .source_native_size_validation import _compare, _identities
 
 def _independent_bytes(lane,read_proof):
     raw=lane['independent_phase_review']
+    portfolio=None if raw is None else read_proof(raw,IndependentPhaseReviewPortfolio)
+    if portfolio is not None and (portfolio.producer_stage
+            != IndependentPhaseReviewProducerStage.BEFORE_GLOBAL_SIZE_RECOVERY
+            or portfolio.cross_runner_requested):
+        raise ValueError('global common metrology changed its original early Review producer')
     from .current_output_validation import read_current_output_records
     _, qualification = read_current_output_records(lane, read_proof=read_proof)
-    return ((0 if raw is None else read_proof(raw,IndependentPhaseReviewPortfolio).peak_temporary_bytes)
+    return ((0 if portfolio is None else portfolio.peak_temporary_bytes)
         + (0 if qualification is None else qualification.work.retained_byte_bound))
 
 

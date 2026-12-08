@@ -989,8 +989,25 @@ def output_footprint_from_template_placement(
     if lane.domain.lane_id != placement.lane_id:
         raise ValueError("source-lane authority disagrees with placement")
     envelope = joint_placement_envelope(placement, projection, lane_ordinal)
-    parameter_footprint = envelope.feasible_source_footprint
     source_extent = _source_canvas_extent(lane, layout)
+    return _output_footprint_from_geometry(placement, projection, frame=frame, envelope=envelope,
+        source_extent=source_extent, authority=_source_lane_authority(lane, layout),
+        authority_profile_id=lane.domain.authority_profile_id)
+
+
+def _output_footprint_from_geometry(
+    placement: FormatPlacement,
+    projection: FeasiblePlacementProjection,
+    *,
+    frame: TemplateFrame,
+    envelope: JointPlacementEnvelope,
+    source_extent: WorkspaceExtent,
+    authority: Box,
+    authority_profile_id: str,
+) -> OutputFootprint:
+    """Same output kernel for real source input and exact report replay."""
+    lane_ordinal = frame.lane_ordinal
+    parameter_footprint = envelope.feasible_source_footprint
     protected = _frame_boundary_residuals(placement, frame, projection.states_for_frame(lane_ordinal),
                                           source_extent=source_extent)
     local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
@@ -1004,7 +1021,6 @@ def output_footprint_from_template_placement(
                         (min(y for _, y in polygon) + max(y for _, y in polygon)) / 2.0)
     requested = fixed_output_rectangle(fixed_size, placement.width_axis, mandatory,
                                        source_extent, preferred_center=preferred_center)
-    authority = _source_lane_authority(lane, layout)
     authority_bounds = sampling_authority_bounds(authority, source_extent)
     saturation = _saturation_facts(
         requested,
@@ -1066,7 +1082,7 @@ def output_footprint_from_template_placement(
         saturation_facts=saturation,
         sampling_authority_box=authority,
         source_extent=source_extent,
-        authority_profile_id=lane.domain.authority_profile_id,
+        authority_profile_id=authority_profile_id,
     )
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from types import SimpleNamespace
 
 from ...domain import EvidenceState
 from ...run_local_identity import run_local_id
@@ -26,12 +27,21 @@ from .template_cross_model import (
     CrossFitCompetition,
     CrossFitStatus,
     CrossSearchReceipt,
+    CrossRoleBinding,
+    CrossBoundaryFamilyResolution,
     TemplateCrossInput,
 )
 from .template_feasible_geometry import project_format_placement
-from .template_model import SequenceFit
+from .template_model import SequenceFit, TemplateSearchReceipt
+from .line_observations import PhotoBoundaryObservation
+from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation
+from .template_registration import CrossRegistrationWorkReceipt
+from .coarse_strip_support import CoarseStripSupport
+from .measurement_model import PhotoBoundaryMeasurementQuery
 from .model import MINIMUM_INDEPENDENT_SUPPORT_REGIONS
-from .template_measurement_plan_model import MAX_CROSS_PAIRS
+from .template_measurement_plan_model import (
+    MAX_CROSS_PAIRS, MAX_REGISTERED_QUERIES, MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES,
+)
 from .template_output import (
     output_footprint_from_template_placement,
     template_direct_use_budget_assessment,
@@ -46,12 +56,15 @@ from .template_projection_input_review import (
     MAX_PROJECTION_INPUT_PHASE_REVIEWS,
     ProjectionInputPhaseReviewDiagnostic,
     ProjectionInputPhaseRetention,
+    projection_input_retained_byte_bound,
+    projection_input_selection_temporary_bound,
     select_projection_input_phase_retention,
 )
 from .template_intrinsic_review_refit import (
     IntrinsicPhaseRefitResult,
     IntrinsicPhaseReviewDiagnostic,
     build_intrinsic_phase_refit,
+    _temporary_byte_bound as _intrinsic_refit_temporary_byte_bound,
 )
 from .template_source_clipped import (
     SourceClippedPhaseDiagnostic,
@@ -67,6 +80,7 @@ from .template_runtime_model import (
     PreparedTemplateLane,
     TemplatePlacementProposal,
     TemplateProposalState,
+    TemplateMeasurementWorkReceipt,
 )
 from .source_geometry import SourceScanGeometry
 
@@ -74,6 +88,7 @@ from .source_geometry import SourceScanGeometry
 # Conservative receipt proxy for one temporary output geometry record.  The
 # value is a fixed per-slot accounting constant, not a Cross search bound.
 _REVIEW_OUTPUT_TEMPORARY_BYTES = 4096
+_REVIEW_CROSS_FIT_TEMPORARY_BYTES = 1024
 MAX_INDEPENDENT_PHASE_REVIEWS = (
     2 * NATIVE_PHASE_RETENTION_CLASS_COUNT + SOURCE_CLIPPED_CLASS_COUNT
 )
@@ -100,7 +115,7 @@ def _review_peak_temporary_bound(
     """Return the conservative live-structure bound for one review run."""
 
     cross_bound = (
-        MAX_CROSS_PAIRS + cross_evaluated_fit_count * 1024
+        MAX_CROSS_PAIRS + cross_evaluated_fit_count * _REVIEW_CROSS_FIT_TEMPORARY_BYTES
         if cross_call_count
         else 0
     )
@@ -117,6 +132,218 @@ class IndependentPhaseReviewKind(str, Enum):
     SOURCE_CLIPPED_TERMINAL = "source_clipped_terminal"
     INTRINSIC_REFIT = "intrinsic_refit"
     PROJECTION_INPUT = "projection_input"
+
+
+class IndependentPhaseCrossChoice(str, Enum):
+    BEST = "best"
+    RUNNER_UP = "runner_up"
+
+
+class IndependentPhaseReviewProducerStage(str, Enum):
+    BEFORE_GLOBAL_SIZE_RECOVERY = "before_global_size_recovery"
+    AFTER_GATE = "after_gate"
+
+
+class IndependentPhaseCrossRunnerStatus(str, Enum):
+    NOT_REQUESTED = "not_requested"
+    CAPACITY_UNAVAILABLE = "capacity_unavailable"
+    RUNNER_UNAVAILABLE = "runner_unavailable"
+    RETAINED = "retained"
+    SOURCE_CAPACITY_UNAVAILABLE = "source_capacity_unavailable"
+
+
+def _original_review_count_bound(native_count: int, clipped_count: int) -> int:
+    return min(MAX_INDEPENDENT_PHASE_REVIEWS,
+        2 * native_count + clipped_count + MAX_PROJECTION_INPUT_PHASE_REVIEWS)
+
+
+def _review_retained_byte_bound(role_count: int, output_count: int) -> int:
+    return 2048 + role_count * 256 + output_count * _REVIEW_OUTPUT_TEMPORARY_BYTES
+
+
+@dataclass(frozen=True)
+class IndependentPhaseCrossRunnerBudget:
+    prior_peak_temporary_bytes: int
+    maximum_temporary_bytes: int
+
+    def __post_init__(self) -> None:
+        if any(type(value) is not int or value < 0 for value in (
+                self.prior_peak_temporary_bytes, self.maximum_temporary_bytes)):
+            raise ValueError("independent Cross runner source budget is invalid")
+
+
+@dataclass(frozen=True)
+class IndependentPhaseReviewLateParentContext:
+    """Borrow only original parents absent from the ordinary report."""
+
+    measurement_work: TemplateMeasurementWorkReceipt
+    phase_receipt: TemplateSearchReceipt
+    cross_registration_work: CrossRegistrationWorkReceipt
+    cross_competition: CrossFitCompetition
+    top_cross_bindings: tuple[CrossRoleBinding, ...]
+    bottom_cross_bindings: tuple[CrossRoleBinding, ...]
+    raw_cross_observations: tuple[PhotoBoundaryObservation, ...]
+    cross_boundary_family_resolutions: tuple[CrossBoundaryFamilyResolution, ...]
+    phase_observations: tuple[BoundaryEdgeObservation, ...]
+    phase_separator_bands: tuple[SeparatorBandObservation, ...]
+    phase_scope_evaluations: tuple[str, ...]
+    registered_queries: tuple[PhotoBoundaryMeasurementQuery, ...]
+    coarse_support: CoarseStripSupport
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.measurement_work, TemplateMeasurementWorkReceipt)
+                or not isinstance(self.phase_receipt, TemplateSearchReceipt)
+                or not isinstance(self.cross_registration_work, CrossRegistrationWorkReceipt)
+                or not isinstance(self.cross_competition, CrossFitCompetition)
+                or not isinstance(self.coarse_support, CoarseStripSupport)
+                or not isinstance(self.registered_queries, tuple)
+                or not 1 <= len(self.registered_queries) <= MAX_REGISTERED_QUERIES
+                or any(not isinstance(query, PhotoBoundaryMeasurementQuery) for query in self.registered_queries)
+                or any(not isinstance(value, tuple) for value in (
+                    self.top_cross_bindings, self.bottom_cross_bindings,
+                    self.raw_cross_observations, self.cross_boundary_family_resolutions,
+                    self.phase_observations, self.phase_separator_bands, self.phase_scope_evaluations))):
+            raise ValueError("independent Review lost its original typed late parents")
+
+    @classmethod
+    def from_prepared(cls, lane: PreparedTemplateLane) -> IndependentPhaseReviewLateParentContext:
+        return cls(lane.measurement_work, lane.phase_competition.receipt, lane.cross_registration_work,
+            lane.cross_competition, lane.top_cross_bindings, lane.bottom_cross_bindings,
+            lane.raw_cross_observations, lane.cross_boundary_family_resolutions,
+            lane.phase_input.observations, lane.phase_input.separator_bands,
+            lane.phase_competition.competition_scope_evaluations,
+            tuple(measured.query for measured in lane.measurement_sets), lane.coarse_support)
+
+    def prepared(self, *, source_scan_geometry, template, base_cross_registration,
+                 initial_cross_source_input, photo_frame_registration_stage):
+        # Existing ordinary owners keep source, base registration, current
+        # qualification, Frame stages and common output. No duplicate copy of
+        # those payloads or the complete phase scopes is introduced here.
+        return SimpleNamespace(measurement_work=self.measurement_work,
+            phase_competition=SimpleNamespace(receipt=self.phase_receipt),
+            cross_registration_work=self.cross_registration_work, cross_competition=self.cross_competition,
+            top_cross_bindings=self.top_cross_bindings, bottom_cross_bindings=self.bottom_cross_bindings,
+            raw_cross_observations=self.raw_cross_observations,
+            cross_boundary_family_resolutions=self.cross_boundary_family_resolutions,
+            source_scan_geometry=source_scan_geometry, output_slot_count=template.count,
+            base_cross_registration=base_cross_registration, initial_cross_source_input=initial_cross_source_input,
+            photo_frame_registration_stage=photo_frame_registration_stage)
+
+
+@dataclass(frozen=True)
+class IndependentPhaseCrossRunnerPlan:
+    """Reserve the original worst-case Review pool before an extra compose."""
+
+    budget: IndependentPhaseCrossRunnerBudget
+    original_review_count_bound: int
+    output_slot_count: int
+    native_refit_possible: bool
+    retention_peak_temporary_byte_bound: int
+    parent_review_index: int
+    parent_cross_receipt: CrossSearchReceipt
+    refit_input_observation_count: int
+    refit_input_band_count: int
+    registered_query_count: int
+    parent_cross_live_byte_bound: int = field(init=False)
+    original_retained_byte_bound: int = field(init=False)
+    original_scratch_byte_bound: int = field(init=False)
+    runner_retained_byte_bound: int = field(init=False)
+    metadata_peak_temporary_byte_bound: int = field(init=False)
+    own_peak_temporary_byte_bound: int = field(init=False)
+    required_source_peak_temporary_bytes: int = field(init=False)
+    admitted: bool = field(init=False)
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.budget, IndependentPhaseCrossRunnerBudget)
+                or not isinstance(self.parent_cross_receipt, CrossSearchReceipt)
+                or type(self.native_refit_possible) is not bool
+                or any(type(value) is not int or value < 0 for value in (
+                    self.original_review_count_bound, self.output_slot_count,
+                    self.retention_peak_temporary_byte_bound, self.parent_review_index,
+                    self.refit_input_observation_count, self.refit_input_band_count, self.registered_query_count))
+                or not 1 <= self.registered_query_count <= MAX_REGISTERED_QUERIES
+                or not 1 <= self.original_review_count_bound < MAX_INDEPENDENT_PHASE_REVIEWS
+                or self.output_slot_count < 1
+                or self.parent_review_index >= self.original_review_count_bound
+                or self.parent_cross_receipt.evaluated_fit_count > MAX_CROSS_PAIRS):
+            raise ValueError("independent Cross runner plan changed its bounded original inputs")
+        # SequenceFit.__post_init__ binds all four role vectors, including
+        # None binding slots, to 2F. Native retention also binds its role_count
+        # to each complete diagnostic ledger.
+        role_count = 2 * self.output_slot_count
+        original_retained = (self.original_review_count_bound
+            * _review_retained_byte_bound(role_count, self.output_slot_count)
+            + projection_input_retained_byte_bound(role_count, MAX_PROJECTION_INPUT_PHASE_REVIEWS))
+        original_scratch = max(
+            _review_peak_temporary_bound(cross_call_count=1,
+                cross_evaluated_fit_count=MAX_CROSS_PAIRS + 1, placement_projection_count=1,
+                output_evaluation_count=self.output_slot_count),
+            projection_input_selection_temporary_bound(role_count,
+                self.original_review_count_bound, MAX_PROJECTION_INPUT_PHASE_REVIEWS),
+            max(MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES,
+                _intrinsic_refit_temporary_byte_bound(
+                    self.refit_input_observation_count, self.refit_input_observation_count,
+                    self.refit_input_band_count, role_count, role_count)) if self.native_refit_possible else 0)
+        parent_live = _review_peak_temporary_bound(cross_call_count=1,
+            cross_evaluated_fit_count=self.parent_cross_receipt.evaluated_fit_count,
+            placement_projection_count=0, output_evaluation_count=0)
+        runner_retained = _review_retained_byte_bound(role_count, self.output_slot_count)
+        # One capacity check, every possible original index, one budget check,
+        # and the seven exact Review parent-context field comparisons. Only scalar
+        # values and references are added; the complete parent payload stays
+        # in its original reservation.
+        metadata_peak = (256 + 64 * self.original_review_count_bound + 256
+            + 20 * 64 + 256 + 13 * 64 + 2 * (256 + 64 * self.registered_query_count))
+        own_peak = metadata_peak + max(self.retention_peak_temporary_byte_bound,
+            original_retained + parent_live + runner_retained + original_scratch)
+        required_peak = self.budget.prior_peak_temporary_bytes + own_peak
+        for name, value in (
+                ("parent_cross_live_byte_bound", parent_live),
+                ("original_retained_byte_bound", original_retained),
+                ("original_scratch_byte_bound", original_scratch),
+                ("runner_retained_byte_bound", runner_retained),
+                ("metadata_peak_temporary_byte_bound", metadata_peak),
+                ("own_peak_temporary_byte_bound", own_peak),
+                ("required_source_peak_temporary_bytes", required_peak),
+                ("admitted", required_peak <= self.budget.maximum_temporary_bytes)):
+            object.__setattr__(self, name, value)
+
+
+@dataclass(frozen=True)
+class IndependentPhaseCrossRunnerWork:
+    capacity_evaluation_count: int
+    review_scan_count: int
+    source_budget_evaluation_count: int
+    parent_context_field_check_count: int
+    late_parent_reference_count: int
+    registered_query_reference_count: int
+    peak_temporary_bytes: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        if (any(type(value) is not int or value < 0 for value in (
+                self.capacity_evaluation_count, self.review_scan_count,
+                self.source_budget_evaluation_count, self.parent_context_field_check_count,
+                self.late_parent_reference_count, self.registered_query_reference_count))
+                or self.capacity_evaluation_count not in (0, 1)
+                or self.review_scan_count > MAX_INDEPENDENT_PHASE_REVIEWS
+                or self.source_budget_evaluation_count not in (0, 1)
+                or self.parent_context_field_check_count not in (0, 13, 20)
+                or self.late_parent_reference_count not in (0, 13)
+                or self.registered_query_reference_count > MAX_REGISTERED_QUERIES
+                or bool(self.registered_query_reference_count) != bool(self.late_parent_reference_count)
+                or not self.capacity_evaluation_count and (
+                    self.review_scan_count or self.source_budget_evaluation_count
+                    or self.parent_context_field_check_count or self.late_parent_reference_count
+                    or self.registered_query_reference_count)):
+            raise ValueError("independent Cross runner metadata work is invalid")
+        object.__setattr__(self, "peak_temporary_bytes",
+            256 * self.capacity_evaluation_count + 64 * self.review_scan_count
+            + 256 * self.source_budget_evaluation_count + 64 * self.parent_context_field_check_count
+            + (256 + 64 * self.late_parent_reference_count if self.late_parent_reference_count else 0)
+            # One retained query-reference tuple plus the exact Prepared
+            # comparison's temporary tuple. The queries remain borrowed.
+            + (2 * (256 + 64 * self.registered_query_reference_count)
+               if self.registered_query_reference_count else 0))
 
 
 PhaseReviewDiagnostic = (
@@ -190,6 +417,7 @@ class IndependentPhaseReviewWorkReceipt:
     feature_evaluation_count: int
     output_slot_count: int
     peak_temporary_bytes: int
+    parent_cross_live_byte_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (
@@ -204,6 +432,7 @@ class IndependentPhaseReviewWorkReceipt:
             self.feature_evaluation_count,
             self.output_slot_count,
             self.peak_temporary_bytes,
+            self.parent_cross_live_byte_bound,
         )
         if any(type(value) is not int or value < 0 for value in values):
             raise ValueError("independent phase review work is invalid")
@@ -411,12 +640,27 @@ class IndependentPhaseReview:
     proposal: TemplatePlacementProposal
     failure: IndependentPhaseReviewFailure | None
     work: IndependentPhaseReviewWorkReceipt
+    cross_choice: IndependentPhaseCrossChoice = IndependentPhaseCrossChoice.BEST
+    parent_review_index: int | None = None
+    cross_runner: CrossFit | None = None
+    cross_runner_available: bool | None = None
     kind: IndependentPhaseReviewKind = field(init=False)
     scope: str = field(default="review_only", init=False)
 
     def __post_init__(self) -> None:
         if self.scope != "review_only":
             raise ValueError("independent phase review scope is invalid")
+        if not isinstance(self.cross_choice, IndependentPhaseCrossChoice):
+            raise TypeError("independent phase review Cross choice is invalid")
+        is_runner = self.cross_choice == IndependentPhaseCrossChoice.RUNNER_UP
+        if (self.cross_runner_available is not None and type(self.cross_runner_available) is not bool
+                or not is_runner and (self.parent_review_index is not None or self.cross_runner is not None)
+                or is_runner and (type(self.parent_review_index) is not int or self.parent_review_index < 0
+                    or not isinstance(self.cross_runner, CrossFit)
+                    or self.cross_runner_available is not True
+                    or self.cross_status in {None, CrossFitStatus.BOUND_EXCEEDED}
+                    or self.cross_best is None or self.cross_receipt is None)):
+            raise ValueError("independent phase review changed its typed Cross parent or selection")
         diagnostic = self.phase_diagnostic
         object.__setattr__(self, "kind", _phase_review_kind(diagnostic))
         if not isinstance(self.source_scan_geometry, SourceScanGeometry):
@@ -427,12 +671,21 @@ class IndependentPhaseReview:
             raise TypeError("independent phase review work is invalid")
         if self.work.output_slot_count != diagnostic.fit.template.count:
             raise ValueError("independent phase review changed template count")
-        if self.work.peak_temporary_bytes < _review_peak_temporary_bound(
+        parent_cross_live = (0 if not is_runner else _review_peak_temporary_bound(
+            cross_call_count=1,
+            cross_evaluated_fit_count=self.cross_receipt.evaluated_fit_count,
+            placement_projection_count=0,
+            output_evaluation_count=0,
+        ))
+        required_peak = parent_cross_live + _review_peak_temporary_bound(
             cross_call_count=self.work.cross_call_count,
             cross_evaluated_fit_count=self.work.cross_evaluated_fit_count,
             placement_projection_count=self.work.placement_projection_count,
             output_evaluation_count=self.work.output_evaluation_count,
-        ):
+        )
+        if (self.work.parent_cross_live_byte_bound != parent_cross_live
+                or self.work.peak_temporary_bytes < required_peak
+                or is_runner and self.work.peak_temporary_bytes != required_peak):
             raise ValueError("independent phase review peak receipt is below its bound")
         if self.cross_input is not None and not isinstance(
             self.cross_input,
@@ -554,10 +807,12 @@ class IndependentPhaseReview:
         elif self.cross_status is not None and self.cross_best is not None:
             if self.cross_best.template_id != fit.template.template_id:
                 raise ValueError("native endpoint Cross best changed template")
-        if self.cross_best is not None:
-            if self.cross_best.template_id != fit.template.template_id or any(
+        for cross_fit in (self.cross_best, self.cross_runner):
+            if cross_fit is None:
+                continue
+            if cross_fit.template_id != fit.template.template_id or any(
                 binding.evidence != CrossEvidence.DIRECT
-                for binding in self.cross_best.direct_bindings
+                for binding in cross_fit.direct_bindings
             ):
                 raise ValueError("native endpoint Cross best changed direct identity")
             if self.cross_input is None or any(
@@ -569,7 +824,7 @@ class IndependentPhaseReview:
                         *self.cross_input.bottom_bindings,
                     )
                 }
-                for binding in self.cross_best.direct_bindings
+                for binding in cross_fit.direct_bindings
             ):
                 raise ValueError("native endpoint Cross best escaped its input IDs")
 
@@ -580,10 +835,11 @@ class IndependentPhaseReview:
                 self.placement.sequence_fit != fit
                 or self.placement.source_scan_geometry != self.source_scan_geometry
                 or self.placement.global_lattice_authority is not None
-                or self.cross_best is None
-                or self.placement.cross_fit != self.cross_best
+                or self.selected_cross_fit is None
+                or self.placement.cross_fit != self.selected_cross_fit
                 or not self.placement.placement_id.startswith(
-                    _review_placement_prefix(self.kind)
+                    "independent-cross-runner-review-placement" if is_runner
+                    else _review_placement_prefix(self.kind)
                 )
             ):
                 raise ValueError("independent phase review placement changed authority")
@@ -601,7 +857,7 @@ class IndependentPhaseReview:
             if self.placement is None or self.proposal.state != TemplateProposalState.GENERATED:
                 raise ValueError("independent phase review failure state is incomplete")
             if (
-                self.work.cross_call_count != 1
+                self.work.cross_call_count != int(not is_runner)
                 or self.work.compose_call_count != 1
                 or self.work.placement_projection_count != 1
                 or self.cross_receipt is None
@@ -632,11 +888,20 @@ class IndependentPhaseReview:
                 expected_calls = (1, 1, 0)
             else:
                 expected_calls = (1, 1, 1)
+            if is_runner:
+                expected_calls = (0, *expected_calls[1:])
+                if kind in {
+                    IndependentPhaseReviewFailureKind.INITIAL_HEIGHT_DEPENDENCY_UNAVAILABLE,
+                    IndependentPhaseReviewFailureKind.CROSS_INPUT_UNAVAILABLE,
+                    IndependentPhaseReviewFailureKind.CROSS_BOUND_EXCEEDED,
+                    IndependentPhaseReviewFailureKind.CROSS_BEST_UNAVAILABLE,
+                }:
+                    raise ValueError("independent Cross runner invented an earlier parent failure")
             if (
                 (self.work.cross_call_count, self.work.compose_call_count,
                  self.work.placement_projection_count) != expected_calls
                 or (self.placement is not None) != bool(expected_calls[2])
-                or expected_calls[1] and self.cross_best is None
+                or expected_calls[1] and self.selected_cross_fit is None
                 or kind == IndependentPhaseReviewFailureKind.CROSS_BEST_UNAVAILABLE
                 and self.cross_best is not None
                 or kind == IndependentPhaseReviewFailureKind.CROSS_BOUND_EXCEEDED
@@ -645,17 +910,21 @@ class IndependentPhaseReview:
                 and self.work.output_evaluation_count != 0
                 or kind == IndependentPhaseReviewFailureKind.OUTPUT_UNAVAILABLE
                 and self.work.output_evaluation_count == 0
+                or self.work.budget_evaluation_count != 0
+                or self.proposal.acceptability_features is not None
             ):
                 raise ValueError("independent phase review failure changed its bounded stage")
+            if self.proposal.failure != failure_fact(_proposal_gap(kind), detail=self.failure.detail):
+                raise ValueError("independent phase review changed its typed proposal failure")
 
         if self.cross_receipt is None:
             if self.work.cross_evaluated_fit_count:
                 raise ValueError("independent phase review lost Cross receipt")
-        elif self.work.cross_evaluated_fit_count != self.cross_receipt.evaluated_fit_count:
+        elif self.work.cross_evaluated_fit_count != (0 if is_runner else self.cross_receipt.evaluated_fit_count):
             raise ValueError("independent phase review Cross work disagrees with receipt")
         if self.cross_status is None and self.work.cross_call_count:
             raise ValueError("independent phase review counted an absent Cross call")
-        if self.cross_status is not None and self.work.cross_call_count != 1:
+        if self.cross_status is not None and self.work.cross_call_count != int(not is_runner):
             raise ValueError("independent phase review lost its Cross call")
         if not self.work.placement_projection_count and self.work.extreme_evaluation_count:
             raise ValueError("independent phase review counted absent projection work")
@@ -679,10 +948,34 @@ class IndependentPhaseReview:
         elif self.work.output_count:
             raise ValueError("failed independent phase review retained outputs")
 
+    @property
+    def selected_cross_fit(self) -> CrossFit | None:
+        return self.cross_runner if self.cross_choice == IndependentPhaseCrossChoice.RUNNER_UP else self.cross_best
+
+
+@dataclass
+class _IndependentPhaseCrossRunnerCapture:
+    """One optional extra attempt, materialized while its original Cross lives."""
+
+    budget: IndependentPhaseCrossRunnerBudget
+    original_review_count_bound: int
+    output_slot_count: int
+    native_refit_possible: bool
+    retention_peak_temporary_byte_bound: int
+    next_review_index: int = 0
+    review: IndependentPhaseReview | None = None
+    plan: IndependentPhaseCrossRunnerPlan | None = None
+    parent_context: IndependentPhaseReviewLateParentContext | None = None
+
 
 def _build_independent_phase_review(
     lane: PreparedTemplateLane,
     diagnostic: PhaseReviewDiagnostic,
+    *,
+    capture: _IndependentPhaseCrossRunnerCapture | None = None,
+    parent: IndependentPhaseReview | None = None,
+    cross_runner: CrossFit | None = None,
+    parent_review_index: int | None = None,
 ) -> IndependentPhaseReview:
     """Run one bounded independent review reconstruction for a prepared lane."""
 
@@ -692,18 +985,31 @@ def _build_independent_phase_review(
     if fit.template != lane.template_spec:
         raise ValueError("independent phase review phase fit changed lane template")
 
-    scales = lane.lane.scan_canvas.axis_scales
-    if scales is None:
-        raise ValueError("independent phase review requires scan-canvas scales")
-    source = SourceScanGeometry.create(
-        lane.source_scan_geometry.frame_spec,
-        scale_authority=scales,
-    )
-    cross_input: TemplateCrossInput | None = None
-    cross_best: CrossFit | None = None
-    cross_status: CrossFitStatus | None = None
-    cross_failure_kind: CrossFailureKind | None = None
-    cross_receipt: CrossSearchReceipt | None = None
+    if parent is None:
+        scales = lane.lane.scan_canvas.axis_scales
+        if scales is None:
+            raise ValueError("independent phase review requires scan-canvas scales")
+        source = SourceScanGeometry.create(
+            lane.source_scan_geometry.frame_spec,
+            scale_authority=scales,
+        )
+    else:
+        # Borrow the exact original objects. This is a second output recipe
+        # under one same-call Cross, not a numerically matched cache lookup.
+        source = parent.source_scan_geometry
+    cross_input = None if parent is None else parent.cross_input
+    cross_best = None if parent is None else parent.cross_best
+    cross_status = None if parent is None else parent.cross_status
+    cross_failure_kind = None if parent is None else parent.cross_failure_kind
+    cross_receipt = None if parent is None else parent.cross_receipt
+    cross_competition: CrossFitCompetition | None = None
+    cross_runner_available = None if capture is None else False
+    if parent is not None:
+        cross_runner_available = True
+    review_index = None
+    if capture is not None:
+        review_index = capture.next_review_index
+        capture.next_review_index += 1
     placement: FormatPlacement | None = None
     failure: IndependentPhaseReviewFailure | None = None
     output_evaluation_count = 0
@@ -718,16 +1024,17 @@ def _build_independent_phase_review(
     features: PlacementAcceptabilityFeatures | None = None
     proposal: TemplatePlacementProposal | None = None
 
-    try:
-        cross_input = independent_phase_cross_input(
-            lane.cross_input,
-            source,
-            fit,
-        )
-    except _IndependentPhaseCrossInputError as error:
-        failure = IndependentPhaseReviewFailure(error.kind, str(error))
+    if parent is None:
+        try:
+            cross_input = independent_phase_cross_input(
+                lane.cross_input,
+                source,
+                fit,
+            )
+        except _IndependentPhaseCrossInputError as error:
+            failure = IndependentPhaseReviewFailure(error.kind, str(error))
 
-    if failure is None:
+    if failure is None and parent is None:
         assert cross_input is not None
         cross_call_count = 1
         cross_competition = fit_template_cross(cross_input)
@@ -740,6 +1047,11 @@ def _build_independent_phase_review(
         cross_receipt = cross_competition.receipt
         cross_best = cross_competition.best
         cross_evaluated_fit_count = cross_receipt.evaluated_fit_count
+        if capture is not None:
+            cross_runner_available = (
+                cross_status != CrossFitStatus.BOUND_EXCEEDED
+                and cross_competition.runner_up is not None
+            )
         if cross_status == CrossFitStatus.BOUND_EXCEEDED:
             failure = IndependentPhaseReviewFailure(
                 IndependentPhaseReviewFailureKind.CROSS_BOUND_EXCEEDED,
@@ -764,10 +1076,13 @@ def _build_independent_phase_review(
             )
         ):
             raise ValueError("independent Cross receipt exceeds its input or owner bound")
-        if failure is None and cross_best is None:
+    selected_cross_fit = cross_best if parent is None else cross_runner
+    if failure is None:
+        if selected_cross_fit is None:
             failure = IndependentPhaseReviewFailure(
                 IndependentPhaseReviewFailureKind.CROSS_BEST_UNAVAILABLE,
-                cross_competition.reason or "independent Cross has no best fit",
+                (cross_competition.reason if cross_competition is not None else None)
+                or "independent Cross has no best fit",
             )
         elif failure is None:
             compose_call_count = 1
@@ -778,20 +1093,24 @@ def _build_independent_phase_review(
                     source_scan_geometry=source,
                     sequence_fit=fit,
                     global_lattice_authority=None,
-                    cross_fit=cross_best,
+                    cross_fit=selected_cross_fit,
                     width_axis=lane.width_axis,
                     height_axis=lane.height_axis,
                     width_authority_px=lane.width_authority_px,
                     height_authority_px=lane.height_authority_px,
                     template=fit.template,
-                    placement_id=_review_placement_id(
+                    placement_id=(run_local_id(
+                        "independent-cross-runner-review-placement",
+                        lane.lane.domain.lane_id,
+                        parent_review_index,
+                    ) if parent is not None else _review_placement_id(
                         lane,
                         source,
                         fit,
                         diagnostic,
                         cross_input,
                         cross_best,
-                    ),
+                    )),
                 )
             except ValueError as error:
                 failure = IndependentPhaseReviewFailure(
@@ -867,7 +1186,13 @@ def _build_independent_phase_review(
             features,
         )
 
-    peak_temporary_bytes = _review_peak_temporary_bound(
+    parent_cross_live_byte_bound = (0 if parent is None else _review_peak_temporary_bound(
+        cross_call_count=1,
+        cross_evaluated_fit_count=parent.cross_receipt.evaluated_fit_count,
+        placement_projection_count=0,
+        output_evaluation_count=0,
+    ))
+    peak_temporary_bytes = parent_cross_live_byte_bound + _review_peak_temporary_bound(
         cross_call_count=cross_call_count,
         cross_evaluated_fit_count=cross_evaluated_fit_count,
         placement_projection_count=placement_projection_count,
@@ -885,8 +1210,9 @@ def _build_independent_phase_review(
         feature_evaluation_count=feature_evaluation_count,
         output_slot_count=fit.template.count,
         peak_temporary_bytes=peak_temporary_bytes,
+        parent_cross_live_byte_bound=parent_cross_live_byte_bound,
     )
-    return IndependentPhaseReview(
+    review = IndependentPhaseReview(
         phase_diagnostic=diagnostic,
         source_scan_geometry=source,
         cross_input=cross_input,
@@ -898,7 +1224,29 @@ def _build_independent_phase_review(
         proposal=proposal,
         failure=failure,
         work=work,
+        cross_choice=(IndependentPhaseCrossChoice.BEST if parent is None else IndependentPhaseCrossChoice.RUNNER_UP),
+        parent_review_index=parent_review_index,
+        cross_runner=cross_runner,
+        cross_runner_available=cross_runner_available,
     )
+    if capture is not None and capture.plan is None and cross_runner_available:
+        # The first eligible original attempt owns the one extra slot even
+        # when its best or its runner output recipe fails. Never try a later
+        # parent to replace that failure.
+        assert cross_competition is not None
+        capture.parent_context = IndependentPhaseReviewLateParentContext.from_prepared(lane)
+        capture.plan = IndependentPhaseCrossRunnerPlan(capture.budget,
+            capture.original_review_count_bound, capture.output_slot_count,
+            capture.native_refit_possible, capture.retention_peak_temporary_byte_bound,
+            review_index, cross_competition.receipt,
+            len(capture.parent_context.phase_observations), len(capture.parent_context.phase_separator_bands),
+            len(capture.parent_context.registered_queries))
+        if capture.plan.admitted:
+            capture.review = _build_independent_phase_review(
+                lane, diagnostic, parent=review, cross_runner=cross_competition.runner_up,
+                parent_review_index=review_index,
+            )
+    return review
 
 
 @dataclass(frozen=True)
@@ -910,6 +1258,14 @@ class IndependentPhaseReviewPortfolio:
     source_clipped_phase_retention: SourceClippedPhaseRetention | None = None
     intrinsic_refits: tuple[IntrinsicPhaseRefitResult, ...] = ()
     projection_input_retention: ProjectionInputPhaseRetention | None = None
+    producer_stage: IndependentPhaseReviewProducerStage = IndependentPhaseReviewProducerStage.AFTER_GATE
+    cross_runner_requested: bool = False
+    cross_runner_budget: IndependentPhaseCrossRunnerBudget | None = None
+    cross_runner_plan: IndependentPhaseCrossRunnerPlan | None = None
+    cross_runner_parent_context: IndependentPhaseReviewLateParentContext | None = None
+    original_review_count_bound: int = field(init=False)
+    cross_runner_status: IndependentPhaseCrossRunnerStatus = field(init=False)
+    cross_runner_work: IndependentPhaseCrossRunnerWork = field(init=False)
     scope: str = field(default="review_only", init=False)
     peak_temporary_bytes: int = field(init=False)
 
@@ -923,6 +1279,19 @@ class IndependentPhaseReviewPortfolio:
             raise TypeError("independent phase portfolio source retention is invalid")
         if raw is not None and not isinstance(raw, ProjectionInputPhaseRetention):
             raise TypeError("independent phase portfolio input retention is invalid")
+        if (not isinstance(self.producer_stage, IndependentPhaseReviewProducerStage)
+                or type(self.cross_runner_requested) is not bool
+                or self.producer_stage == IndependentPhaseReviewProducerStage.BEFORE_GLOBAL_SIZE_RECOVERY
+                and self.cross_runner_requested):
+            raise ValueError("independent phase portfolio changed its runner producer request")
+        if (self.cross_runner_requested != isinstance(self.cross_runner_budget, IndependentPhaseCrossRunnerBudget)
+                or not self.cross_runner_requested and self.cross_runner_budget is not None
+                or self.cross_runner_plan is not None
+                    and not isinstance(self.cross_runner_plan, IndependentPhaseCrossRunnerPlan)
+                or (self.cross_runner_plan is not None) != isinstance(
+                    self.cross_runner_parent_context, IndependentPhaseReviewLateParentContext)
+                or self.cross_runner_plan is None and self.cross_runner_parent_context is not None):
+            raise ValueError("independent phase portfolio lost its source runner budget")
         if (
             not isinstance(self.reviews, tuple)
             or not 0 <= len(self.reviews) <= MAX_INDEPENDENT_PHASE_REVIEWS
@@ -937,9 +1306,24 @@ class IndependentPhaseReviewPortfolio:
             (() if native is None else native.diagnostics)
             + (() if clipped is None else clipped.diagnostics)
         )
+        original_bound = _original_review_count_bound(
+            0 if native is None else len(native.diagnostics), 0 if clipped is None else len(clipped.diagnostics))
+        object.__setattr__(self, "original_review_count_bound", original_bound)
+        capture_permitted = self.cross_runner_requested and original_bound + 1 <= MAX_INDEPENDENT_PHASE_REVIEWS
+        base_reviews = tuple(item for item in self.reviews
+                             if item.cross_choice == IndependentPhaseCrossChoice.BEST)
+        extra_reviews = self.reviews[len(base_reviews):]
+        if (self.reviews[:len(base_reviews)] != base_reviews or len(extra_reviews) > 1
+                or any(item.cross_choice != IndependentPhaseCrossChoice.RUNNER_UP for item in extra_reviews)
+                or any((type(item.cross_runner_available) is not bool if capture_permitted
+                        else item.cross_runner_available is not None) for item in base_reviews)
+                or any(item.cross_runner_available and (
+                    item.cross_status in {None, CrossFitStatus.BOUND_EXCEEDED}
+                    or item.cross_best is None) for item in base_reviews)):
+            raise ValueError("independent phase portfolio changed its original prefix or runner capture")
         expected_refit_origins = tuple(
             item.phase_diagnostic
-            for item in self.reviews
+            for item in base_reviews
             if item.kind == IndependentPhaseReviewKind.NATIVE_ENDPOINT
             and item.failure is not None
             and item.failure.kind == IndependentPhaseReviewFailureKind.COMPOSE_UNAVAILABLE
@@ -955,8 +1339,49 @@ class IndependentPhaseReviewPortfolio:
         ):
             raise ValueError("projection-input retention changed spare Review capacity")
         expected_diagnostics = completed_diagnostics + (() if raw is None else raw.diagnostics)
-        if tuple(item.phase_diagnostic for item in self.reviews) != expected_diagnostics:
+        if tuple(item.phase_diagnostic for item in base_reviews) != expected_diagnostics:
             raise ValueError("independent phase portfolio lost complete class representatives")
+        eligible_parent_indices = tuple(index for index, item in enumerate(base_reviews)
+                                        if item.cross_runner_available)
+        plan = self.cross_runner_plan
+        if (bool(plan) != bool(eligible_parent_indices)
+                or plan is not None and (
+                    not capture_permitted or plan.parent_review_index != eligible_parent_indices[0]
+                    or plan.budget != self.cross_runner_budget
+                    or plan.original_review_count_bound != original_bound
+                    or plan.output_slot_count != base_reviews[plan.parent_review_index].work.output_slot_count
+                    or plan.native_refit_possible != (native is not None)
+                    or plan.refit_input_observation_count != len(self.cross_runner_parent_context.phase_observations)
+                    or plan.refit_input_band_count != len(self.cross_runner_parent_context.phase_separator_bands)
+                    or plan.registered_query_count != len(self.cross_runner_parent_context.registered_queries)
+                    or plan.retention_peak_temporary_byte_bound != max(
+                        0 if native is None else native.peak_temporary_bytes,
+                        0 if clipped is None else clipped.peak_temporary_bytes)
+                    or plan.parent_cross_receipt != base_reviews[plan.parent_review_index].cross_receipt)
+                or bool(extra_reviews) != bool(plan is not None and plan.admitted)):
+            raise ValueError("independent phase portfolio omitted or invented its first Cross runner attempt")
+        if extra_reviews:
+            runner = extra_reviews[0]
+            index = runner.parent_review_index
+            if not capture_permitted or index != eligible_parent_indices[0]:
+                raise ValueError("independent phase portfolio changed its first Cross runner parent index")
+            parent = base_reviews[index]
+            if any(getattr(runner, name) != getattr(parent, name) for name in (
+                    "phase_diagnostic", "source_scan_geometry", "cross_input", "cross_best",
+                    "cross_status", "cross_failure_kind", "cross_receipt")):
+                raise ValueError("independent phase portfolio runner changed its exact original parent context")
+        object.__setattr__(self, "cross_runner_status",
+            IndependentPhaseCrossRunnerStatus.NOT_REQUESTED if not self.cross_runner_requested else
+            IndependentPhaseCrossRunnerStatus.CAPACITY_UNAVAILABLE if not capture_permitted else
+            IndependentPhaseCrossRunnerStatus.SOURCE_CAPACITY_UNAVAILABLE if plan is not None and not plan.admitted else
+            IndependentPhaseCrossRunnerStatus.RETAINED if extra_reviews else
+            IndependentPhaseCrossRunnerStatus.RUNNER_UNAVAILABLE)
+        metadata_work = IndependentPhaseCrossRunnerWork(
+            int(self.cross_runner_requested), len(base_reviews) if capture_permitted else 0,
+            int(plan is not None), (13 + (7 if extra_reviews else 0)) if plan is not None else 0,
+            13 if plan is not None else 0,
+            len(self.cross_runner_parent_context.registered_queries) if plan is not None else 0)
+        object.__setattr__(self, "cross_runner_work", metadata_work)
         placement_ids = tuple(
             item.placement.placement_id
             for item in self.reviews if item.placement is not None
@@ -968,39 +1393,82 @@ class IndependentPhaseReviewPortfolio:
         # the largest temporary Cross/projection structure, without repeating
         # the phase classification receipt for every attempt.
         retained_bytes = sum(
-            2048
-            + len(item.phase_diagnostic.fit.role_bindings) * 256
-            + item.work.output_count * _REVIEW_OUTPUT_TEMPORARY_BYTES
-            for item in self.reviews
+            _review_retained_byte_bound(len(item.phase_diagnostic.fit.role_bindings), item.work.output_count)
+            for item in base_reviews
         ) + (0 if raw is None else raw.retained_bytes)
-        object.__setattr__(self, "peak_temporary_bytes", max(
+        original_scratch = max(
+            (0, 0 if raw is None else raw.peak_temporary_bytes)
+            + tuple(item.work.peak_temporary_bytes for item in base_reviews)
+            + tuple(item.work.peak_temporary_bytes for item in self.intrinsic_refits))
+        runner_peak = 0
+        if extra_reviews:
+            runner = extra_reviews[0]
+            # Keep the full original Cross reservation while its retained
+            # runner lives; do not assume a constant-size CrossFit. At the
+            # capture stage that same reservation covers the still-live full
+            # Competition once. Later original calls use separate scratch.
+            retained_runner = _review_retained_byte_bound(
+                len(runner.phase_diagnostic.fit.role_bindings), runner.work.output_count)
+            later_scratch = max(
+                (0, 0 if raw is None else raw.peak_temporary_bytes,
+                 runner.work.peak_temporary_bytes - runner.work.parent_cross_live_byte_bound)
+                + tuple(item.work.peak_temporary_bytes
+                        for item in base_reviews[runner.parent_review_index + 1:])
+                + tuple(item.work.peak_temporary_bytes for item in self.intrinsic_refits))
+            runner_peak = (retained_bytes + retained_runner
+                + runner.work.parent_cross_live_byte_bound + later_scratch)
+        peak = metadata_work.peak_temporary_bytes + max(
             0 if native is None else native.peak_temporary_bytes,
             0 if clipped is None else clipped.peak_temporary_bytes,
-            retained_bytes + max(
-                (0, 0 if raw is None else raw.peak_temporary_bytes)
-                + tuple(item.work.peak_temporary_bytes for item in self.reviews)
-                + tuple(item.work.peak_temporary_bytes for item in self.intrinsic_refits)
-            ),
-        ))
+            retained_bytes + original_scratch,
+            runner_peak,
+        )
+        if extra_reviews and (peak > plan.own_peak_temporary_byte_bound
+                or self.cross_runner_budget.prior_peak_temporary_bytes + peak
+                > self.cross_runner_budget.maximum_temporary_bytes):
+            raise ValueError("independent Cross runner exceeded its preflight reservation")
+        object.__setattr__(self, "peak_temporary_bytes", peak)
 
 
 def build_independent_phase_review(
     lane: PreparedTemplateLane,
+    *,
+    producer_stage: IndependentPhaseReviewProducerStage = IndependentPhaseReviewProducerStage.AFTER_GATE,
+    cross_runner_requested: bool = False,
+    cross_runner_budget: IndependentPhaseCrossRunnerBudget | None = None,
 ) -> IndependentPhaseReviewPortfolio | None:
     """Materialize fixed classes, then refit only failed native compositions."""
 
     if not isinstance(lane, PreparedTemplateLane):
         raise TypeError("independent phase review requires PreparedTemplateLane")
+    if (not isinstance(producer_stage, IndependentPhaseReviewProducerStage)
+            or type(cross_runner_requested) is not bool
+            or producer_stage == IndependentPhaseReviewProducerStage.BEFORE_GLOBAL_SIZE_RECOVERY
+            and cross_runner_requested):
+        raise ValueError("independent phase review changed its runner producer request")
+    if (cross_runner_requested != isinstance(cross_runner_budget, IndependentPhaseCrossRunnerBudget)
+            or not cross_runner_requested and cross_runner_budget is not None):
+        raise ValueError("independent phase review requires its original source runner budget")
     native = lane.phase_competition._native_phase_retention
     clipped = lane.phase_competition._source_clipped_phase_retention
     native = native if native is not None and native.diagnostics else None
     clipped = clipped if clipped is not None and clipped.diagnostics else None
+    # Reserve every possible original refit and both original projection-input
+    # positions before any Cross runs. The optional tail never displaces an
+    # original representative, and no unused Cross result is cached.
+    original_bound = _original_review_count_bound(
+        0 if native is None else len(native.diagnostics), 0 if clipped is None else len(clipped.diagnostics))
+    capture = (_IndependentPhaseCrossRunnerCapture(cross_runner_budget, original_bound,
+        lane.template_spec.count, native is not None, max(
+            0 if native is None else native.peak_temporary_bytes,
+            0 if clipped is None else clipped.peak_temporary_bytes))
+        if cross_runner_requested and original_bound + 1 <= MAX_INDEPENDENT_PHASE_REVIEWS else None)
     native_reviews = tuple(
-        _build_independent_phase_review(lane, diagnostic)
+        _build_independent_phase_review(lane, diagnostic, capture=capture)
         for diagnostic in (() if native is None else native.diagnostics)
     )
     clipped_reviews = tuple(
-        _build_independent_phase_review(lane, diagnostic)
+        _build_independent_phase_review(lane, diagnostic, capture=capture)
         for diagnostic in (() if clipped is None else clipped.diagnostics)
     )
     refits = tuple(
@@ -1010,7 +1478,7 @@ def build_independent_phase_review(
         and item.failure.kind == IndependentPhaseReviewFailureKind.COMPOSE_UNAVAILABLE
     )
     refit_reviews = tuple(
-        _build_independent_phase_review(lane, item.diagnostic)
+        _build_independent_phase_review(lane, item.diagnostic, capture=capture)
         for item in refits if item.diagnostic is not None
     )
     completed_reviews = native_reviews + clipped_reviews + refit_reviews
@@ -1027,7 +1495,7 @@ def build_independent_phase_review(
         )
     )
     raw_reviews = tuple(
-        _build_independent_phase_review(lane, diagnostic)
+        _build_independent_phase_review(lane, diagnostic, capture=capture)
         for diagnostic in (() if raw is None else raw.diagnostics)
     )
     if not completed_reviews and raw is None:
@@ -1037,7 +1505,13 @@ def build_independent_phase_review(
         source_clipped_phase_retention=clipped,
         intrinsic_refits=refits,
         projection_input_retention=raw,
-        reviews=completed_reviews + raw_reviews,
+        reviews=completed_reviews + raw_reviews + (
+            () if capture is None or capture.review is None else (capture.review,)),
+        producer_stage=producer_stage,
+        cross_runner_requested=cross_runner_requested,
+        cross_runner_budget=cross_runner_budget,
+        cross_runner_plan=None if capture is None else capture.plan,
+        cross_runner_parent_context=None if capture is None else capture.parent_context,
     )
 
 
@@ -1048,6 +1522,13 @@ __all__ = [
     "IndependentPhaseReviewFailure",
     "IndependentPhaseReviewFailureKind",
     "IndependentPhaseReviewWorkReceipt",
+    "IndependentPhaseCrossChoice",
+    "IndependentPhaseReviewProducerStage",
+    "IndependentPhaseCrossRunnerStatus",
+    "IndependentPhaseCrossRunnerBudget",
+    "IndependentPhaseCrossRunnerPlan",
+    "IndependentPhaseCrossRunnerWork",
+    "IndependentPhaseReviewLateParentContext",
     "projection_input_review_capacity",
     "build_independent_phase_review",
     "independent_phase_cross_input",

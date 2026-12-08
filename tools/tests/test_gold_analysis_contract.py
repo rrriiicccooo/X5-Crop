@@ -793,7 +793,8 @@ class GoldAnalysisContractTest(unittest.TestCase):
                    side_effect=diagnostic):
             self.assertEqual([item["role"] for item in
                               _retained_placement_gold_labels(gold, lane)], ["primary"])
-            lane["independent_phase_review"] = {"scope": "review_only", "reviews": [{"kind": "native_endpoint", "proposal": native}]}
+            lane["independent_phase_review"] = {"scope": "review_only", "reviews": [
+                {"kind": "native_endpoint", "cross_choice": "best", "proposal": native}]}
             labels = _retained_placement_gold_labels(gold, lane)
             self.assertEqual([item["role"] for item in labels], ["primary", "native_endpoint"])
             self.assertEqual([item["geometry_conformance"] for item in labels], ["unsafe", "safe"])
@@ -867,9 +868,13 @@ class GoldAnalysisContractTest(unittest.TestCase):
             ["intrinsic_refit", "source_clipped_terminal"],
             ["projection_input"] * 3,
             ["projection_input", "intrinsic_refit"],
+            ["independent_cross_runner", "projection_input"],
+            ["independent_cross_runner"] * 2,
             # Unused canonical slots cannot enlarge the independent total.
             ["native_endpoint"] * 12 + ["source_clipped_terminal"] * 6
             + ["intrinsic_refit"] * 12 + ["projection_input"],
+            ["native_endpoint"] * 12 + ["source_clipped_terminal"] * 6
+            + ["intrinsic_refit"] * 12 + ["independent_cross_runner"],
             ["primary", "unknown_phase_kind"],
             ["primary", "cross_runner"],
         ):
@@ -1258,6 +1263,17 @@ class GoldAnalysisContractTest(unittest.TestCase):
                 validate_gold_analysis_artifacts(root),
                 summary,
             )
+            for old_record, old_summary in (
+                    ("x5crop_development_gold_analysis_record_v44", summary["summary_schema"]),
+                    (record["record_schema"], "x5crop_development_gold_analysis_summary_v46")):
+                (root / "gold_analysis_records.jsonl").write_text(
+                    json.dumps({**record, "record_schema": old_record}) + "\n", encoding="utf-8")
+                (root / "gold_analysis_summary.json").write_text(
+                    json.dumps({**summary, "summary_schema": old_summary}) + "\n", encoding="utf-8")
+                with self.subTest(old_record=old_record, old_summary=old_summary), self.assertRaisesRegex(
+                        ValueError, "artifact is invalid"):
+                    validate_gold_analysis_artifacts(root)
+            (root / "gold_analysis_records.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
             summary["retained_placement_gold"]["at_least_one_safe_task_count"] = 1
             (root / "gold_analysis_summary.json").write_text(
                 json.dumps(summary) + "\n", encoding="utf-8",
@@ -1272,6 +1288,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
             "tools/regression/report_sequence_validation.py",
             "tools/regression/report_value_validation.py",
             "tools/regression/source_native_size_validation.py",
+            "tools/regression/independent_phase_runner_validation.py",
         )
         self.assertTrue(set(helper_paths) <= set(COMPARATOR_SOURCE_PATHS))
         with isolated_git_environment(), TemporaryDirectory() as temporary:

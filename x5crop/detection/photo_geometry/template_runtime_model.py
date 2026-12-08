@@ -1458,6 +1458,20 @@ def photo_frame_post_gate_retained_byte_bound(batch, attempt):
             + (attempt.plan.retained_byte_bound if attempt.plan.admitted else 0))
 
 
+def independent_phase_review_late_parent_byte_bound(lane):
+    """Existing late parents, before independent/sized/member Review exists."""
+    if lane.global_common_size_recovery is not None:
+        raise ValueError('late independent Review cannot replace its original early recovery cache')
+    retained = photo_frame_post_gate_retained_byte_bound(lane.photo_frame_cross, lane.photo_frame_output_attempt)
+    retained += current_output_retained_byte_bound(lane.prepared, lane.primary_output_qualification)
+    common = lane.common_h_output
+    if common is not None and common.photo_frame_cross is None:
+        from .template_global_common_size import global_common_retained_byte_bound
+        retained += global_common_retained_byte_bound(common)
+    return retained + template_placement_peak_temporary_bytes(lane.prepared,
+        lane.photo_frame_cross, lane.photo_frame_output_attempt, lane.primary_output_qualification)
+
+
 @dataclass(frozen=True)
 class TemplateLaneReconstruction:
     """One lane's proposal, eligibility competition, and selected-only outputs."""
@@ -1614,10 +1628,31 @@ class TemplateLaneReconstruction:
                 raise ValueError("complete phase output changed the registered member collection")
         portfolio = self.independent_phase_review
         if portfolio is not None:
-            from .template_phase_review import IndependentPhaseReviewPortfolio
+            from .template_phase_review import (
+                IndependentPhaseReviewPortfolio, IndependentPhaseReviewProducerStage, IndependentPhaseCrossRunnerBudget,
+                IndependentPhaseReviewLateParentContext,
+            )
 
             if not isinstance(portfolio, IndependentPhaseReviewPortfolio):
                 raise TypeError("independent phase review is invalid")
+            expected_stage = (IndependentPhaseReviewProducerStage.BEFORE_GLOBAL_SIZE_RECOVERY
+                if recovery is not None else IndependentPhaseReviewProducerStage.AFTER_GATE)
+            if (portfolio.producer_stage != expected_stage
+                    or portfolio.cross_runner_requested != (recovery is None)
+                    or portfolio.peak_temporary_bytes > self.work.peak_temporary_bytes):
+                raise ValueError("independent phase review changed its actual producer stage or retained peak")
+            if recovery is None:
+                expected_budget = IndependentPhaseCrossRunnerBudget(
+                    independent_phase_review_late_parent_byte_bound(self),
+                    self.prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes)
+                if (portfolio.cross_runner_budget != expected_budget
+                        or expected_budget.prior_peak_temporary_bytes + portfolio.peak_temporary_bytes
+                        > self.work.peak_temporary_bytes):
+                    raise ValueError("independent phase review changed its complete late source budget")
+                if (portfolio.cross_runner_parent_context is not None
+                        and portfolio.cross_runner_parent_context != IndependentPhaseReviewLateParentContext.from_prepared(
+                            self.prepared)):
+                    raise ValueError("independent phase review changed its original complete late parents")
             canonical_ids = {
                 item.placement_id
                 for item in self.placement_competition.placements

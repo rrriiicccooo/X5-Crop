@@ -76,6 +76,14 @@ def projection_input_selection_temporary_bound(
     )
 
 
+def projection_input_retained_byte_bound(role_count: int, diagnostic_count: int) -> int:
+    if (type(role_count) is not int or role_count <= 0 or role_count % 2
+            or type(diagnostic_count) is not int
+            or not 0 <= diagnostic_count <= MAX_PROJECTION_INPUT_PHASE_REVIEWS):
+        raise ValueError("projection-input retained dimensions are invalid")
+    return 1024 + diagnostic_count * (512 + 128 * role_count)
+
+
 @dataclass(frozen=True)
 class ProjectionInputPhaseReviewDiagnostic:
     """One original producer member, with its successful or failed projection."""
@@ -175,7 +183,7 @@ class ProjectionInputPhaseRetention:
     @property
     def retained_bytes(self) -> int:
         """Charge the new wrappers and references to existing member payloads."""
-        return 1024 + len(self.diagnostics) * (512 + 128 * self.role_count)
+        return projection_input_retained_byte_bound(self.role_count, len(self.diagnostics))
 
 
 def _eligible_scope(scope: PhaseCompetitionScope, template: TemplateSpec) -> bool:

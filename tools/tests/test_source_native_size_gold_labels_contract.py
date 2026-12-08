@@ -209,7 +209,7 @@ class SourceNativeSizeGoldLabelsContractTest(unittest.TestCase):
         lane['conditional_proposal_placement_id']='conditional'
         kinds=(('native_endpoint',12),('source_clipped_terminal',6),('intrinsic_refit',12))
         lane['independent_phase_review']={'scope':'review_only','reviews':[
-            {'kind':kind,'proposal':typed_read_model(retained_proposal_fixture(
+            {'kind':kind,'cross_choice':'best','proposal':typed_read_model(retained_proposal_fixture(
                 f'{kind}:{i}',generated=False))} for kind,count in kinds for i in range(count)]}
         labels=_retained_placement_gold_labels(gold,lane)
         self.assertEqual(len(labels),MAX_RETAINED_SOURCE_PROPOSALS)

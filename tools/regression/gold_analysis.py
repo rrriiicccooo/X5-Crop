@@ -61,8 +61,8 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v44"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v46"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v45"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v47"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -78,6 +78,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/gold_native_association.py",
     "tools/regression/gold_native_connections.py",
     "tools/regression/gold_spatial_incidence.py",
+    "tools/regression/independent_phase_runner_validation.py",
     "tools/regression/material_registration_validation.py",
     "tools/regression/native_continuity_validation.py",
     "tools/regression/native_support_connection_validation.py",
@@ -1144,8 +1145,11 @@ def _retained_placement_gold_labels(
     if portfolio is not None:
         if portfolio["scope"] != "review_only":
             raise ValueError("independent phase proposal must remain review-only")
+        if any(review.get("cross_choice") not in {"best", "runner_up"} for review in portfolio["reviews"]):
+            raise ValueError("independent phase proposal lost its selected Cross role")
         proposals += tuple(
-            (review["kind"], review["proposal"])
+            ("independent_cross_runner" if review["cross_choice"] == "runner_up" else review["kind"],
+             review["proposal"])
             for review in portfolio["reviews"]
         )
     common = lane["common_h_output"]
@@ -1245,6 +1249,7 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         derived_roles = roles[len(roles)-derived_count:]
         independent_kinds = (
             "native_endpoint", "source_clipped_terminal", "intrinsic_refit", "projection_input",
+            "independent_cross_runner",
         )
         independent_start = next(
             (index for index, role in enumerate(native_roles) if role in independent_kinds),
@@ -1267,7 +1272,7 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
             or any(independent_roles.count(kind) > limit for kind, limit in
                    zip(independent_kinds, (NATIVE_PHASE_RETENTION_CLASS_COUNT,
                        SOURCE_CLIPPED_CLASS_COUNT, NATIVE_PHASE_RETENTION_CLASS_COUNT,
-                       MAX_PROJECTION_INPUT_PHASE_REVIEWS), strict=True))
+                       MAX_PROJECTION_INPUT_PHASE_REVIEWS, 1), strict=True))
             or any(not isinstance(identity, str) or not identity for identity in ids)
             or canonical_roles
             not in ([], ["primary"], ["runner"], ["primary", "runner"],

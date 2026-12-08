@@ -2875,6 +2875,7 @@ def _validate_independent_phase_attempt(
     *,
     expected_source_extent: WorkspaceExtent,
     matched_holder: MatchedHolder | None,
+    source_domain: PhaseSourceDomain | None = None,
 ) -> IndependentPhaseReview:
     """Replay the independent Review geometry without selecting it."""
 
@@ -2927,12 +2928,14 @@ def _validate_independent_phase_attempt(
     )
     placement = review.placement
     if placement is None:
+        if review.cross_choice.value == "runner_up":
+            _validate_independent_phase_compose_failure(review, lane["lane_id"], source_domain)
         return review
     from x5crop.detection.photo_geometry.template_placement import compose_format_placement
     replay = compose_format_placement(
         lane_id=placement.lane_id, frame_spec=initial.frame_spec,
         source_scan_geometry=initial, sequence_fit=diagnostic.fit,
-        global_lattice_authority=None, cross_fit=review.cross_best,
+        global_lattice_authority=None, cross_fit=review.selected_cross_fit,
         width_axis=placement.width_axis, height_axis=placement.height_axis,
         width_authority_px=placement.width_authority_px,
         height_authority_px=placement.height_authority_px,
@@ -2957,6 +2960,13 @@ def _validate_independent_phase_attempt(
         return review
     if review.failure is not None and review.failure.kind.value == "placement_projection_unavailable":
         raise ValueError("independent phase Review invented its projection failure")
+    if projection.extreme_evaluation_count != review.work.extreme_evaluation_count:
+        raise ValueError("independent phase Review changed its projection work")
+    if review.failure is not None and review.failure.kind.value == "output_unavailable":
+        _validate_independent_phase_output_failure(review, projection, source_domain=source_domain,
+            expected_source_extent=expected_source_extent,
+            authority_profile_id=matched_holder.profile.profile_id)
+        return review
     for ordinal, output in enumerate(outputs, 1):
         envelope = joint_placement_envelope(placement, projection, ordinal)
         envelope = replace(envelope, projection_id=output["envelope"]["projection_id"])
@@ -2979,10 +2989,63 @@ def _validate_independent_phase_attempt(
     return review
 
 
+def _validate_independent_phase_output_failure(
+    review, projection, *, source_domain, expected_source_extent, authority_profile_id,
+):
+    """Replay every started slot through the same production geometry kernel."""
+    if (source_domain is None or source_domain.source_extent != expected_source_extent
+            or source_domain.lane_id != review.proposal.lane_id
+            or source_domain.width_axis != review.placement.width_axis):
+        raise ValueError("independent phase Review output failure lacks its original source domain")
+    from x5crop.detection.photo_geometry.template_output import (
+        _frame, _output_footprint_from_geometry, joint_placement_envelope,
+    )
+    for ordinal in range(1, review.work.output_slot_count + 1):
+        try:
+            frame = _frame(review.placement, ordinal)
+            envelope = joint_placement_envelope(review.placement, projection, ordinal)
+            _output_footprint_from_geometry(review.placement, projection, frame=frame, envelope=envelope,
+                source_extent=expected_source_extent, authority=source_domain.sampling_authority_box,
+                authority_profile_id=authority_profile_id)
+        except ValueError as error:
+            if ordinal != review.work.output_evaluation_count or str(error) != review.failure.detail:
+                raise ValueError("independent phase Review changed its first output failure or paid slot count") from error
+            return
+    raise ValueError("independent phase Review invented its output failure")
+
+
+def _validate_independent_phase_compose_failure(review, lane_id, source_domain):
+    """Reproduce a failed output recipe under its exact registered lane box."""
+    if review.failure is None or review.failure.kind.value != "compose_unavailable":
+        return
+    if source_domain is None:
+        raise ValueError("independent phase Review compose failure lacks its source domain")
+    from x5crop.detection.photo_geometry.template_placement import compose_format_placement
+    box = source_domain.sampling_authority_box
+    width_axis = source_domain.width_axis
+    height_axis = BoundaryAxis.Y if width_axis == BoundaryAxis.X else BoundaryAxis.X
+    try:
+        compose_format_placement(
+            lane_id=lane_id, frame_spec=review.source_scan_geometry.frame_spec,
+            source_scan_geometry=review.source_scan_geometry, sequence_fit=review.phase_diagnostic.fit,
+            global_lattice_authority=None, cross_fit=review.selected_cross_fit,
+            width_axis=width_axis, height_axis=height_axis,
+            width_authority_px=axis_interval(box, width_axis),
+            height_authority_px=axis_interval(box, height_axis),
+            template=review.phase_diagnostic.fit.template, placement_id="review-compose-failure-replay",
+        )
+    except ValueError as error:
+        if str(error) != review.failure.detail:
+            raise ValueError("independent phase Review changed its compose failure") from error
+    else:
+        raise ValueError("independent phase Review invented its compose failure")
+
+
 def _validate_independent_phase_attempt_context(
     lane: dict[str, Any], value: dict[str, Any],
     *, source_domain: PhaseSourceDomain | None = None,
-) -> None:
+    parent_cross_replay: CrossFitCompetition | None = None,
+) -> CrossFitCompetition | None:
     """Replay the single DIRECT-only Cross context against registered input."""
 
     from x5crop.detection.photo_geometry.template_phase_review import (
@@ -3017,7 +3080,12 @@ def _validate_independent_phase_attempt_context(
         return
     if review.cross_input != expected:
         raise ValueError("independent phase Review changed registered Cross context")
-    replay = fit_template_cross(expected)
+    if review.cross_choice.value == "runner_up":
+        if not isinstance(parent_cross_replay, CrossFitCompetition):
+            raise ValueError("independent phase Review runner lost its original parent Cross replay")
+        replay = parent_cross_replay
+    else:
+        replay = fit_template_cross(expected)
 
     def comparison(fit):
         result = typed_read_model(fit)
@@ -3030,30 +3098,14 @@ def _validate_independent_phase_attempt_context(
     if (replay.status != review.cross_status
             or replay.failure_kind != review.cross_failure_kind
             or replay.receipt != review.cross_receipt
-            or comparison(replay.best) != comparison(review.cross_best)):
+            or comparison(replay.best) != comparison(review.cross_best)
+            or review.cross_runner_available is not None and review.cross_runner_available != (
+                replay.status != CrossFitStatus.BOUND_EXCEEDED and replay.runner_up is not None)
+            or review.cross_choice.value == "runner_up"
+                and comparison(replay.runner_up) != comparison(review.cross_runner)):
         raise ValueError("independent phase Review Cross best or bounded work is not reproducible")
-    if review.failure is not None and review.failure.kind == IndependentPhaseReviewFailureKind.COMPOSE_UNAVAILABLE:
-        if source_domain is None:
-            raise ValueError("independent phase Review compose failure lacks its source domain")
-        from x5crop.detection.photo_geometry.template_placement import compose_format_placement
-        box = source_domain.sampling_authority_box
-        width_axis = source_domain.width_axis
-        horizontal = width_axis == BoundaryAxis.X
-        try:
-            compose_format_placement(
-                lane_id=lane["lane_id"], frame_spec=review.source_scan_geometry.frame_spec,
-                source_scan_geometry=review.source_scan_geometry, sequence_fit=diagnostic.fit,
-                global_lattice_authority=None, cross_fit=review.cross_best,
-                width_axis=width_axis, height_axis=BoundaryAxis.Y if horizontal else BoundaryAxis.X,
-                width_authority_px=axis_interval(box, width_axis),
-                height_authority_px=axis_interval(box, BoundaryAxis.Y if horizontal else BoundaryAxis.X),
-                template=diagnostic.fit.template, placement_id="review-compose-failure-replay",
-            )
-        except ValueError as error:
-            if str(error) != review.failure.detail:
-                raise ValueError("independent phase Review changed its compose failure") from error
-        else:
-            raise ValueError("independent phase Review invented its compose failure")
+    _validate_independent_phase_compose_failure(review, lane["lane_id"], source_domain)
+    return replay
 
 
 def _validate_projection_input_retention(
@@ -3108,7 +3160,7 @@ def _validate_projection_input_retention(
         expected_refit_origins = tuple(
             item.phase_diagnostic
             for item in portfolio.reviews
-            if item.kind.value == "native_endpoint"
+            if item.kind.value == "native_endpoint" and item.cross_choice.value == "best"
             and item.failure is not None
             and item.failure.kind.value == "compose_unavailable"
         )
@@ -3179,12 +3231,28 @@ def _portfolio_contains_projection_input(
     )
 
 
+def _validate_independent_phase_producer_stage(lane, portfolio):
+    if portfolio is None:
+        return
+    if "global_common_size_recovery" in lane:
+        from x5crop.detection.photo_geometry.template_phase_review import IndependentPhaseReviewProducerStage
+        early = lane["global_common_size_recovery"] is not None
+        expected_stage = (IndependentPhaseReviewProducerStage.BEFORE_GLOBAL_SIZE_RECOVERY
+            if early else IndependentPhaseReviewProducerStage.AFTER_GATE)
+        if portfolio.producer_stage != expected_stage or portfolio.cross_runner_requested != (not early):
+            raise ValueError("independent phase Review changed its actual producer stage or runner request")
+    if "peak_temporary_bytes" in lane and portfolio.peak_temporary_bytes > lane["peak_temporary_bytes"]:
+        raise ValueError("independent phase Review dropped its retained peak")
+
+
 def _validate_independent_phase_review(
     lane: dict[str, Any],
     *,
     expected_source_extent: WorkspaceExtent,
     matched_holder: MatchedHolder | None,
     source_width_axis: BoundaryAxis | None = None,
+    source_output_count: int | None = None,
+    measurement_plan=None,
 ) -> IndependentPhaseReviewPortfolio | None:
     """Validate every complete physical endpoint class without selecting it."""
 
@@ -3197,6 +3265,7 @@ def _validate_independent_phase_review(
     portfolio = None if value is None else _read_common_proof(
         value, IndependentPhaseReviewPortfolio
     )
+    _validate_independent_phase_producer_stage(lane, portfolio)
     has_projection_input = (
         portfolio is not None and _portfolio_contains_projection_input(portfolio)
     )
@@ -3209,6 +3278,8 @@ def _validate_independent_phase_review(
             raise ValueError(
                 "projection-input Review lacks complete source scopes, template, or phase status"
             )
+        if portfolio is not None and portfolio.cross_runner_parent_context is not None:
+            raise ValueError("independent runner lost its complete ordinary source parents")
         if portfolio is None:
             return None
         for review in value["reviews"]:
@@ -3245,10 +3316,24 @@ def _validate_independent_phase_review(
     )
     if portfolio is None:
         return None
+    current_domain = next((scope.source_domain for scope in scopes
+        if scope.scope_id == lane.get("current_competition_scope_id")), None)
+    if current_domain is None:
+        domains = tuple(scope.source_domain for scope in scopes if scope.source_domain is not None)
+        if domains and all(domain == domains[0] for domain in domains):
+            current_domain = domains[0]
+    if portfolio.cross_runner_parent_context is not None:
+        from .independent_phase_runner_validation import validate_independent_phase_runner_source
+        if source_output_count is None:
+            raise ValueError("independent runner source budget lost its complete requested source count")
+        validate_independent_phase_runner_source(lane, portfolio, source_domain=current_domain,
+            source_output_count=source_output_count, expected_source_extent=expected_source_extent,
+            read_proof=_read_common_proof, measurement_plan=measurement_plan)
     for review in value["reviews"]:
         _validate_independent_phase_attempt(
             lane, review, expected_source_extent=expected_source_extent,
             matched_holder=matched_holder,
+            source_domain=current_domain,
         )
     return portfolio
 
@@ -3267,6 +3352,7 @@ def _validate_independent_phase_context(
     if production_lane.get("current_competition_scope_id") != phase.current_competition_scope_id:
         raise ValueError("current phase producer identity changed between reports")
     portfolio = None if value is None else _read_common_proof(value, IndependentPhaseReviewPortfolio)
+    _validate_independent_phase_producer_stage(production_lane, portfolio)
     expected_template = typed_read_model(phase.template)
     if (
         lane.get("template_spec") != expected_template
@@ -3289,6 +3375,8 @@ def _validate_independent_phase_context(
     )
     if value is None:
         return
+    from .independent_phase_runner_validation import validate_independent_phase_runner_context
+    validate_independent_phase_runner_context(lane, portfolio, measurement=measurement)
     for retention in (portfolio.native_phase_retention, portfolio.source_clipped_phase_retention):
         if retention is not None and retention.record_scan_count > (
             phase.receipt.candidate_direct_role_projection_evaluation_count
@@ -3311,8 +3399,17 @@ def _validate_independent_phase_context(
         portfolio.source_clipped_phase_retention.source_domain != source_domain
     ):
         raise ValueError("source-clipped Review changed its registered lane domain")
-    for review in value["reviews"]:
-        _validate_independent_phase_attempt_context(lane, review, source_domain=source_domain)
+    runner_index = next((item.parent_review_index for item in portfolio.reviews
+                         if item.cross_choice.value == "runner_up"), None)
+    for index, (review, raw_review) in enumerate(zip(portfolio.reviews, value["reviews"], strict=True)):
+        if review.cross_choice.value == "runner_up":
+            continue
+        replay = _validate_independent_phase_attempt_context(lane, raw_review, source_domain=source_domain)
+        if index == runner_index:
+            # Reuse only this exact original parent's full replay, while it
+            # lives. The extra output recipe never runs another Cross.
+            _validate_independent_phase_attempt_context(lane, value["reviews"][-1],
+                source_domain=source_domain, parent_cross_replay=replay)
     refit_input = lane.get("intrinsic_refit_input")
     if not portfolio.intrinsic_refits:
         if refit_input is not None:
@@ -3345,7 +3442,7 @@ def _validate_independent_phase_context(
 
 
 def _validate_geometry(
-    record: dict[str, Any], expected_source_extent: WorkspaceExtent
+    record: dict[str, Any], expected_source_extent: WorkspaceExtent, *, measurement_plans=None,
 ) -> None:
     geometry = record["photo_geometry"]
     complete_requested = geometry.get("complete_phase_validation_requested")
@@ -3556,6 +3653,8 @@ def _validate_geometry(
         _validate_independent_phase_review(
             lane, expected_source_extent=expected_source_extent,
             matched_holder=matched_holder,
+            measurement_plan=None if measurement_plans is None else measurement_plans[lane['lane_id']],
+            source_output_count=geometry['output_slot_count'],
             source_width_axis=(
                 BoundaryAxis.X
                 if record["measurement"].get("layout") == "horizontal"
@@ -4523,7 +4622,7 @@ def _read_measurement_query(value: dict[str, Any]) -> PhotoBoundaryMeasurementQu
         raise ValueError("registered normalization query is invalid") from error
 
 
-def _validate_production_exterior_measurements(record: dict[str, Any], source_extent: WorkspaceExtent) -> None:
+def _validate_production_exterior_measurements(record: dict[str, Any], source_extent: WorkspaceExtent) -> dict:
     """Recompile the unexecuted plan from the ordinary source authority."""
     from x5crop.formats import format_spec
     from x5crop.detection.source_core import SourceStripValidationDomain
@@ -4532,7 +4631,7 @@ def _validate_production_exterior_measurements(record: dict[str, Any], source_ex
     geometry = record["photo_geometry"]
     lanes = geometry["lanes"]
     if not lanes:
-        return
+        return {}
     spec = format_spec(record["configuration"]["format_id"])
     holder = _read_common_proof(geometry["matched_holder"], MatchedHolder)
     layout = record["measurement"]["layout"]
@@ -4545,6 +4644,7 @@ def _validate_production_exterior_measurements(record: dict[str, Any], source_ex
             or cross_extent % spec.layout.lane_count or holder.full_count % spec.layout.lane_count):
         raise ValueError("exterior plan lost its complete source partition")
     height = cross_extent // spec.layout.lane_count
+    plans = {}
     for index, (lane, count) in enumerate(zip(lanes, counts, strict=True)):
         if "exterior_region_measurement" not in lane:
             raise ValueError("ordinary lane lost its unrequested exterior plan")
@@ -4564,6 +4664,8 @@ def _validate_production_exterior_measurements(record: dict[str, Any], source_ex
                 or region.query != plan.exterior_region_query
                 or lane["template_id"] != plan.template_spec.template_id):
             raise ValueError("ordinary exterior plan changed its source, scale or physical identity")
+        plans[domain.lane_id] = plan
+    return plans
 
 
 def _validate_exterior_measurements(record: dict[str, Any]) -> dict[str, ExteriorRegionMeasurement]:
@@ -5397,7 +5499,7 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     if record["configuration"]["measurement"].get("coarse_broad_intensity") != native_coarse_intensity_read_model():
         raise ValueError("report changed native coarse intensity units or scope")
     source_extent = validate_report_source_extent(record)
-    _validate_production_exterior_measurements(record, source_extent)
+    measurement_plans = _validate_production_exterior_measurements(record, source_extent)
     from .peak_source_validation import validate_ordinary_peak_associations
     validate_ordinary_peak_associations(record, read_proof=_read_common_proof, source_extent=source_extent)
     from .native_continuity_validation import validate_native_continuity
@@ -5410,7 +5512,7 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
     validate_sequence_polarity(record,read_proof=_read_common_proof)
     from .photo_domain_support_validation import validate_photo_domain_support
     validate_photo_domain_support(record,read_proof=_read_common_proof,source_extent=source_extent)
-    _validate_geometry(record, source_extent)
+    _validate_geometry(record, source_extent, measurement_plans=measurement_plans)
     _validate_gate(record["candidate_gate"], "candidate")
     _validate_gate(record["decision"]["gate"], "decision")
     _validate_aggregate_gate_binding(record)

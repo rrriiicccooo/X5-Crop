@@ -512,17 +512,17 @@ class NativeReviewContractTests(TestCase):
         )
 
     def test_unavailable_output_retains_placement_without_inventing_feature_work(self):
-        from tools.regression.report_validation import _validate_independent_phase_review
+        from tools.regression.report_validation import _validate_independent_phase_attempt
+        from tools.tests.test_independent_cross_runner_review_contract import _partial_output_failure_lane
+        from x5crop.detection.photo_geometry.template_source_domain import PhaseSourceDomain
+        from x5crop.detection.photo_geometry.model import BoundaryAxis
+        from x5crop.domain import Box
         from x5crop.detection.evidence.scan_canvas import MatchedHolder
         from x5crop.report.read_models import typed_read_model
         from x5crop.domain import WorkspaceExtent
 
-        lane = self._retained_lane()
-        with patch("x5crop.detection.photo_geometry.template_phase_review.fit_template_cross",
-                   return_value=self._cross_competition(lane)), patch(
-            "x5crop.detection.photo_geometry.template_phase_review.output_footprint_from_template_placement",
-            side_effect=ValueError("fixture output unavailable")):
-            review = self._build_single_review(lane)
+        lane = _partial_output_failure_lane()
+        review = self._build_single_review(lane)
         self.assertIsNotNone(review.placement)
         self.assertEqual(review.failure.kind.value, "output_unavailable")
         self.assertIsNone(review.proposal.placement_id)
@@ -543,8 +543,10 @@ class NativeReviewContractTests(TestCase):
             "selected_placement_id": None, "runner_up_placement_id": None,
             "conditional_proposal_placement_id": None, "common_h_output": None,
         }
-        self.assertEqual(_validate_independent_phase_review(record,
-            expected_source_extent=WorkspaceExtent(2320, 322), matched_holder=holder).reviews[0], review)
+        self.assertEqual(_validate_independent_phase_attempt(record, typed_read_model(review),
+            expected_source_extent=WorkspaceExtent(2320, 322), matched_holder=holder,
+            source_domain=PhaseSourceDomain(lane.lane.domain.lane_id, Box(0, 0, 2320, 322),
+                                           WorkspaceExtent(2320, 322), BoundaryAxis.X)), review)
 
     def test_build_runs_one_cross_one_projection_and_keeps_review_only_ids(self):
         lane = self._retained_lane()

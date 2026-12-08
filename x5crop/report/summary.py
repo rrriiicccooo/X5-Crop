@@ -100,7 +100,9 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     lane.prepared.base_cross_registration if (
                         lane.prepared.coarse_native_associations or lane.prepared.native_continuity is not None
                         or lane.prepared.photo_frame_registration_stage is not None
-                        or lane.prepared.measurement_work.coherent_cross_role_work is not None) else None),
+                        or lane.prepared.measurement_work.coherent_cross_role_work is not None
+                        or lane.independent_phase_review is not None
+                            and lane.independent_phase_review.cross_runner_parent_context is not None) else None),
                 "coherent_cross_role_work": lane.prepared.measurement_work.coherent_cross_role_work,
                 "aggregate_edge_work": lane.prepared.measurement_work.aggregate_edge_work,
                 "coarse_native_association_work": (
