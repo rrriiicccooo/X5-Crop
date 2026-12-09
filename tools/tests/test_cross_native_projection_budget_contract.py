@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from x5crop.domain import FiniteInterval, PositiveInterval
 from x5crop.detection.photo_geometry import lane_preparation as owner
-from x5crop.detection.photo_geometry.model import BoundaryAxis, QueryPurpose
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.template_phase_output import PhaseMemberOutputWork, _member_work_units
 
 
@@ -16,8 +16,24 @@ class ReachedLocalRegistration(Exception):
 
 
 class CrossNativeProjectionBudgetContractTest(unittest.TestCase):
-    def test_complete_opposite_trace_bound_precedes_first_local_fit(self):
-        base = SimpleNamespace(top_bindings=(object(),)*2,bottom_bindings=(object(),)*3)
+    @staticmethod
+    def _binding(role, **overrides):
+        fields = dict(role=role, role_authorized=True, conditional_family_ids=(),
+                      canonical_direction_degrees=0.0,
+                      full_direction_interval_degrees=FiniteInterval(-0.1, 0.1),
+                      has_independent_spatial_support=True)
+        fields.update(overrides)
+        return SimpleNamespace(**fields)
+
+    def test_only_eligible_seeds_reserve_projection_before_first_local_fit(self):
+        top = self._binding(BoundaryRole.TOP)
+        bottom = self._binding(BoundaryRole.BOTTOM)
+        base = SimpleNamespace(
+            top_bindings=(self._binding(BoundaryRole.TOP, role_authorized=False), top,
+                          self._binding(BoundaryRole.TOP, has_independent_spatial_support=False)),
+            bottom_bindings=(bottom, self._binding(BoundaryRole.BOTTOM, conditional_family_ids=("family",)),
+                             self._binding(BoundaryRole.BOTTOM, full_direction_interval_degrees=None)),
+        )
         measurements = tuple(SimpleNamespace(query=SimpleNamespace(purpose=purpose,
             trace_positions_px=tuple(range(count)))) for purpose,count in (
                 (QueryPurpose.TOP_CORRIDOR,5),(QueryPurpose.BOTTOM_CORRIDOR,7)))
@@ -28,31 +44,42 @@ class CrossNativeProjectionBudgetContractTest(unittest.TestCase):
                 height_axis_px_per_mm=PositiveInterval.exact(1.0)))))
         source = SimpleNamespace(height_state=SimpleNamespace(
             extent_projection_px=lambda:FiniteInterval(230.0,250.0)))
-        bound = 2*(64+16*(4+2*7)) + 3*(64+16*(4+2*5))
+        binding_count = 6
+        bound = binding_count + (64 + 16 * (4 + 2 * 7)) + (64 + 16 * (4 + 2 * 5))
         kwargs = dict(template=object(),phase=object(),source_geometry=source,
             source_frame_width_authority=None,sequence_fits=(object(),))
         with patch.object(owner,'apply_native_continuity',return_value=base), \
                 patch.object(owner,'resolved_cross_support_domains_px',return_value=(FiniteInterval(1.0,2.0),)), \
                 patch.object(owner,'register_template_local_cross_refinements',
                              side_effect=ReachedLocalRegistration) as registration:
-            with self.assertRaises(owner.CrossProjectionWorkBoundError):
+            meter = owner.CrossContextWork()
+            with self.assertRaisesRegex(owner.CrossProjectionWorkBoundError, 'anchor preflight'):
+                owner.prepare_template_cross_context(lane, base,
+                    photo_support_maximum_work_units=binding_count-1, context_work=meter, **kwargs)
+            self.assertEqual(meter.projection_preflight_binding_count, 0)
+            with self.assertRaisesRegex(owner.CrossProjectionWorkBoundError, 'projection work'):
                 owner.prepare_template_cross_context(lane,base,
-                    photo_support_maximum_work_units=bound-1,**kwargs)
+                    photo_support_maximum_work_units=bound-1, context_work=meter, **kwargs)
+            self.assertEqual(meter.projection_preflight_binding_count, binding_count)
+            self.assertEqual(meter.work_units, 0)
             registration.assert_not_called()
             with self.assertRaises(ReachedLocalRegistration):
                 owner.prepare_template_cross_context(lane,base,
                     photo_support_maximum_work_units=bound,**kwargs)
             registration.assert_called_once()
+            self.assertEqual(registration.call_args.kwargs["seed_bindings"], (top, bottom))
 
     def test_member_ledger_consumes_projection_work_without_recharging_shared_base(self):
         original = PhaseMemberOutputWork(cross_context_count=1)
-        delta = replace(original,cross_native_position_work_bound=352)
-        self.assertEqual(_member_work_units(delta,3)-_member_work_units(original,3),352)
+        delta = replace(original,cross_native_position_work_bound=352,
+                        cross_local_anchor_preflight_binding_count=7)
+        self.assertEqual(_member_work_units(delta,3)-_member_work_units(original,3),359)
         with self.assertRaisesRegex(ValueError,'nonnegative integers'):
             PhaseMemberOutputWork(cross_native_position_work_bound=True)
 
     def test_later_context_failure_retains_completed_projection_cost(self):
-        base = SimpleNamespace(top_bindings=(object(),),bottom_bindings=(object(),),
+        base = SimpleNamespace(top_bindings=(self._binding(BoundaryRole.TOP),),
+            bottom_bindings=(self._binding(BoundaryRole.BOTTOM),),
             native_position_projection_count=2,native_position_projection_vertex_count=8,
             work_receipt=SimpleNamespace(fit_attempt_count=2,constrained_fit_event_count=0,
                 local_refinement_scope_count=0,local_refinement_scopes=()))
@@ -81,3 +108,4 @@ class CrossNativeProjectionBudgetContractTest(unittest.TestCase):
         self.assertTrue(meter.recorded)
         self.assertEqual((meter.call_count,meter.vertex_count,meter.work_units),(1,5,144))
         self.assertEqual((meter.fit_attempt_count,meter.scope_count,meter.trace_count),(1,1,3))
+        self.assertEqual(meter.projection_preflight_binding_count, 2)

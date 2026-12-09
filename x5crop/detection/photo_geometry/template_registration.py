@@ -1802,11 +1802,9 @@ def register_cross_evidence(
     )
 
 
-def local_cross_refinement_anchors(top_bindings, bottom_bindings, fixed_height_px, domains):
-    """Return every scope of the existing generator before its single fit."""
-    if not domains:
-        return ()
-    anchors = tuple(
+def local_cross_refinement_seeds(top_bindings, bottom_bindings) -> tuple[CrossRoleBinding, ...]:
+    """Find bindings with the original role and support required to start a local fit."""
+    return tuple(
         binding
         for binding in (*top_bindings, *bottom_bindings)
         if binding.role_authorized
@@ -1814,13 +1812,21 @@ def local_cross_refinement_anchors(top_bindings, bottom_bindings, fixed_height_p
         and binding.canonical_direction_degrees is not None
         and binding.full_direction_interval_degrees is not None
         and binding.has_independent_spatial_support
-        and (
-            binding.effective_source_spanning_continuous
-            or covers_all_template_domains(
-                binding.trace_coordinates_px,
-                domains,
-            )
-        )
+    )
+
+
+def local_cross_refinement_anchors(
+    top_bindings, bottom_bindings, fixed_height_px, domains, *, seeds=None,
+):
+    """Return every scope of the existing generator before its single fit."""
+    if not domains:
+        return ()
+    if seeds is None:
+        seeds = local_cross_refinement_seeds(top_bindings, bottom_bindings)
+    anchors = tuple(
+        binding for binding in seeds
+        if binding.effective_source_spanning_continuous
+        or covers_all_template_domains(binding.trace_coordinates_px, domains)
     )
 
     def has_direct_opposite_closure(anchor: CrossRoleBinding) -> bool:
@@ -1940,6 +1946,7 @@ def register_template_local_cross_refinements(
     fixed_height_px: FiniteInterval,
     canonical_height_px: float,
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...],
+    seed_bindings: tuple[CrossRoleBinding, ...] | None = None,
 ) -> RegisteredCrossEvidence:
     """Refine the missing cross side inside a template-projected local window.
 
@@ -1961,7 +1968,7 @@ def register_template_local_cross_refinements(
         return registered
 
     anchors = local_cross_refinement_anchors(registered.top_bindings, registered.bottom_bindings,
-        fixed_height_px, domains)
+        fixed_height_px, domains, seeds=seed_bindings)
     if not anchors:
         return registered
     observations = {

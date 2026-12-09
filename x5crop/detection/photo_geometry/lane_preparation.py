@@ -84,6 +84,7 @@ from .template_registration import (
     apply_coherent_cross_roles,
     cross_registration_retained_byte_bound,
     cross_membership_storage_bound,
+    local_cross_refinement_seeds,
     register_template_local_cross_refinements,
     apply_native_photo_domain_support,
     native_position_projection_work_bound,
@@ -242,6 +243,7 @@ class CrossContextWork:
     event_count: int = field(default=0, init=False)
     scope_count: int = field(default=0, init=False)
     trace_count: int = field(default=0, init=False)
+    projection_preflight_binding_count: int = field(default=0, init=False)
     recorded: bool = field(default=False, init=False)
 
     @property
@@ -302,8 +304,8 @@ def prepare_template_cross_context(
 
     if context_work is not None and not isinstance(context_work, CrossContextWork):
         raise TypeError('Cross context requires its typed local projection recorder')
-    if context_work is not None and context_work.recorded:
-        raise ValueError('Cross context cannot reuse a completed local projection recorder')
+    if context_work is not None and (context_work.recorded or context_work.projection_preflight_binding_count):
+        raise ValueError('Cross context cannot reuse a local projection recorder with recorded work')
     if (isinstance(base,RegisteredCrossEvidence) and base.membership_receipt is not None
             and base.membership_receipt.native_fit_prefix is not None):
         raise ValueError('global Cross context cannot borrow native Frame fit credit')
@@ -316,17 +318,27 @@ def prepare_template_cross_context(
                            if item.query.purpose == QueryPurpose.TOP_CORRIDOR)
     bottom_measurement = next(item for item in registered.measurement_sets
                               if item.query.purpose == QueryPurpose.BOTTOM_CORRIDOR)
-    if photo_support_maximum_work_units is not None:
-        if type(photo_support_maximum_work_units) is not int or photo_support_maximum_work_units < 0:
+    seeds = None
+    photo_units = photo_support_maximum_work_units
+    if photo_units is not None:
+        if type(photo_units) is not int or photo_units < 0:
             raise ValueError('Cross context requires a nonnegative complete work bound')
-        # Every existing side can be an anchor at most once. Each opposite
-        # query contributes at most one selected peak per original trace.
-        # Reserve before constructing any new local observation or binding.
-        calls = len(base.top_bindings) + len(base.bottom_bindings) if domains else 0
-        vertices = (len(base.top_bindings) * (4 + 2 * len(bottom_measurement.query.trace_positions_px))
-            + len(base.bottom_bindings) * (4 + 2 * len(top_measurement.query.trace_positions_px))) if domains else 0
-        if native_position_projection_work_bound(calls, vertices) > photo_support_maximum_work_units:
-            raise CrossProjectionWorkBoundError('complete native Cross projection work bound exceeded')
+        if domains:
+            binding_count = len(base.top_bindings) + len(base.bottom_bindings)
+            if binding_count > photo_units:
+                raise CrossProjectionWorkBoundError('native Cross local anchor preflight work bound exceeded')
+            seeds = local_cross_refinement_seeds(base.top_bindings, base.bottom_bindings)
+            if context_work is not None:
+                context_work.projection_preflight_binding_count = binding_count
+            photo_units -= binding_count
+            # Each eligible side can start at most one fit. The opposite query
+            # contributes at most one selected peak per original trace.
+            top_count = sum(seed.role == BoundaryRole.TOP for seed in seeds)
+            bottom_count = len(seeds) - top_count
+            vertices = top_count * (4 + 2 * len(bottom_measurement.query.trace_positions_px))
+            vertices += bottom_count * (4 + 2 * len(top_measurement.query.trace_positions_px))
+            if native_position_projection_work_bound(len(seeds), vertices) > photo_units:
+                raise CrossProjectionWorkBoundError('complete native Cross projection work bound exceeded')
     scales = registered.lane.scan_canvas.axis_scales
     if scales is None:
         raise ValueError("Cross context requires scan-canvas axis scales")
@@ -339,6 +351,7 @@ def prepare_template_cross_context(
         lane_reference_trace_px=registered.width_authority_px.center,
         fixed_height_px=fixed_height, canonical_height_px=canonical_height,
         longitudinal_support_domain_groups_px=domains,
+        seed_bindings=seeds,
     )
     if context_work is not None:
         context_work.record_delta(base, cross)
@@ -357,10 +370,7 @@ def prepare_template_cross_context(
             if type(photo_support_maximum_temporary_bytes) is not int or photo_support_maximum_temporary_bytes < 0:
                 raise ValueError('photo-local support requires a nonnegative whole-batch memory bound')
             photo_memory = min(photo_memory,photo_support_maximum_temporary_bytes)
-        photo_units = photo_support_maximum_work_units
         if photo_units is not None:
-            if type(photo_units) is not int or photo_units < 0:
-                raise ValueError('photo-local support requires a nonnegative complete metadata work bound')
             before,after = base.work_receipt,cross.work_receipt
             projection_work = (after.native_position_projection_work_bound
                                - before.native_position_projection_work_bound)

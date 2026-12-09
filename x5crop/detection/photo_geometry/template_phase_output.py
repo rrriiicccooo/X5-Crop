@@ -166,6 +166,7 @@ class PhaseMemberOutputWork:
     cross_local_event_count: int = 0
     cross_local_scope_count: int = 0
     cross_local_trace_count: int = 0
+    cross_local_anchor_preflight_binding_count: int = 0
     cross_native_position_work_bound: int = 0
     cross_photo_support_work_units: int = 0
     cross_photo_support_retained_bytes: int = 0
@@ -201,6 +202,7 @@ class PhaseMemberOutputWork:
                 or self.adjacency_direct_fit_count + self.adjacency_nominal_grid_solve_count > self.adjacency_refit_count
                 or self.adjacency_nominal_grid_solve_success_count > self.adjacency_nominal_grid_solve_count
                 or self.cross_context_count > 1 or self.composition_count > 1
+                or self.cross_local_anchor_preflight_binding_count > 0 and not self.cross_context_count
                 or self.projection_count > self.composition_count
                 or self.coarse_geometry_preparation_count > self.coarse_geometry_lookup_count
                 or self.direct_role_input_preparation_count > self.direct_role_input_lookup_count
@@ -215,7 +217,7 @@ def _member_work_units(work, role_count):
         + work.cross_evaluated_fit_count + work.output_evaluation_count
         + work.budget_evaluation_count + work.cross_local_fit_count
         + work.cross_local_event_count + work.adjacency_relation_check_count
-        + work.cross_local_scope_count + work.cross_local_trace_count
+        + work.cross_local_scope_count + work.cross_local_trace_count + work.cross_local_anchor_preflight_binding_count
         + work.cross_native_position_work_bound
         + work.cross_photo_support_work_units
         + work.adjacency_trace_check_count + work.registered_fact_check_bound
@@ -851,6 +853,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         detail = str(error)
     finally:
         work = replace(work,cross_native_position_work_bound=context_work.work_units,
+            cross_local_anchor_preflight_binding_count=context_work.projection_preflight_binding_count,
             cross_local_fit_count=context_work.fit_attempt_count,
             cross_local_event_count=context_work.event_count,
             cross_local_scope_count=context_work.scope_count,
