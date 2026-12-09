@@ -4,8 +4,6 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
-import numpy as np
-
 from tools.tests.template_test_support import (
     calibrated_nominal_grid_prior,
     phase_sequence_measurement,
@@ -147,8 +145,7 @@ class TemplatePitchContractTest(unittest.TestCase):
         self.assertEqual(tuple(identity for identity,_ in centers),(bands[2].observation_id,))
 
     def test_lane_preserves_phase_producer_bounds_without_retry(self) -> None:
-        from tools.tests.photo_geometry_support import make_native_test_field
-        from tools.tests.template_runtime_test_support import runtime_lane
+        from tools.tests.template_runtime_test_support import runtime_lane, three_frame_separator_field
         from x5crop.configuration.registry import get_detection_configuration
         from x5crop.detection.photo_geometry.lane_preparation import prepare_template_lane
 
@@ -161,19 +158,25 @@ class TemplatePitchContractTest(unittest.TestCase):
                 phase = replace(
                     phase, status=PhaseFitStatus.BOUND_EXCEEDED,
                     best=None, runner_up=None, winner_basis=None,
+                    retained_proposal_basis=None,
                     failure_kind=PhaseFailureKind.HYPOTHESIS_BOUND_EXCEEDED,
                     ambiguity_reason=f"phase pass {bound_pass} producer bound exceeded",
                     best_phase_candidate_authority_projection=None,
                     runner_phase_candidate_authority_projection=None,
+                    _terminal_diagnostic=None,
+                    _native_phase_retention=None,
+                    _source_clipped_phase_retention=None,
                 )
             fits.append(phase)
             return phase
 
-        def proposed_pitch(compiled, *args, **kwargs):
+        def proposed_pitch(compiled, _phase, _edges, bands, **_kwargs):
+            band_ids = tuple(band.observation_id for band in bands
+                             if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE)
+            self.assertEqual(len(band_ids), 2)
             return TemplatePitchCalibration(
                 compiled, None, FiniteInterval(40.0, 41.0),
-                (ObservationId("separator:1"), ObservationId("separator:2")),
-                (), 1, False,
+                band_ids, (), 1, False,
             )
 
         for bound_pass in (1, 2, 3):
@@ -185,7 +188,7 @@ class TemplatePitchContractTest(unittest.TestCase):
                     patch(owner + "fit_template_phase_candidate_with_adjacency_relations") as retry,
                 ):
                     prepared = prepare_template_lane(
-                        make_native_test_field(np.zeros((322, 2320), dtype=np.uint8), "horizontal"),
+                        three_frame_separator_field(),
                         runtime_lane(), layout="horizontal", output_slot_count=3,
                         measurement_slot_count=6, configuration=get_detection_configuration("135"),
                     )

@@ -105,6 +105,14 @@ def runtime_lane() -> SourceLaneEvidence:
     )
 
 
+def three_frame_separator_field():
+    pixels = np.full((322, 2320), 230, dtype=np.uint8)
+    pixels[34:287, 35:2280] = 12
+    for start in (445, 835, 1225):
+        pixels[40:282, start:start + 360] = 125
+    return make_native_test_field(pixels, "horizontal")
+
+
 def runtime_axis_profile(axis_name: str) -> BasicAxisProfile:
     return BasicAxisProfile(
         axis_name=axis_name,

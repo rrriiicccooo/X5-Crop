@@ -39,11 +39,12 @@ from x5crop.runtime.workflow import process_one
 from x5crop.detection.photo_geometry import lane_preparation
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementField
 from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.observation_types import SeparatorBandMeasurementBasis
 from x5crop.detection.photo_geometry.template_pitch import TemplatePitchCalibration
-from x5crop.domain import Box, FiniteInterval, ObservationId, WorkspaceExtent
+from x5crop.domain import Box, FiniteInterval, WorkspaceExtent
 from x5crop.io.orientation import orientation_mapping
 from tools.tests.photo_geometry_support import make_native_test_field
-from tools.tests.template_runtime_test_support import runtime_lane
+from tools.tests.template_runtime_test_support import runtime_lane, three_frame_separator_field
 
 
 def _run_config(
@@ -116,13 +117,16 @@ class PhaseSourceDomainFactoryContractTest(unittest.TestCase):
         self.assertEqual(proof.width_axis, BoundaryAxis.Y)
 
     def test_three_preparation_fits_and_registered_input_share_one_proof(self) -> None:
-        field = make_native_test_field(np.zeros((322, 2320), dtype=np.uint8), "horizontal")
+        field = three_frame_separator_field()
         lane = runtime_lane()
         configuration = get_detection_configuration("135", 3)
 
-        def unclosed_hypothesis(compiled, *_args, **_kwargs):
+        def unclosed_hypothesis(compiled, _phase, _edges, bands, **_kwargs):
+            band_ids = tuple(band.observation_id for band in bands
+                             if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE)
+            self.assertEqual(len(band_ids), 2)
             return TemplatePitchCalibration(compiled, None, FiniteInterval.exact(100.0),
-                (ObservationId("test:band:1"), ObservationId("test:band:2")), (), 0, False)
+                band_ids, (), 0, False)
 
         with (
             mock.patch.object(lane_preparation, "fit_template_phase", wraps=lane_preparation.fit_template_phase) as fits,
