@@ -21,10 +21,11 @@ from tools.tests import test_complete_phase_diagnostic_mode_contract as mode_fix
 from x5crop.domain import WorkspaceExtent
 from x5crop.report.read_models import typed_read_model
 from x5crop.detection.photo_geometry.native_photo_peak_association import native_photo_peak_origins_complete
+from x5crop.detection.photo_geometry.template_cross_model import CrossBoundaryFamilyUse
 from x5crop.detection.photo_geometry.template_photo_frame_registration import register_prepared_photo_frame_cross
 from x5crop.report.summary import (
-    _attach_native_coverage_replay_measurements, complete_native_coverage_measurements,
-    existing_native_coverage_measurements,
+    _attach_native_coverage_replay_measurements, _photo_geometry_write_view,
+    complete_native_coverage_measurements, existing_native_coverage_measurements, photo_geometry_summary,
 )
 from x5crop.runtime.outcome import CompletedInput
 from x5crop.run_local_identity import source_identity_scope
@@ -76,6 +77,24 @@ class NativeCoverageOrdinaryReportContractTest(unittest.TestCase):
         row['native_continuity'] = None
         unused = _attach_native_coverage_replay_measurements({'lanes': [row]}, detection, typed_read_model)
         self.assertIsNone(unused['lanes'][0]['native_coverage_replay_measurements'])
+
+    def test_write_view_keeps_replay_parents_on_only_the_lanes_with_typed_retention(self):
+        prepared, _, raw, _, _ = _parents()
+        lane = SimpleNamespace(prepared=prepared)
+        detection = SimpleNamespace(candidate=SimpleNamespace(geometry=SimpleNamespace(
+            lane_reconstructions=(lane, lane))))
+        for retains in (False, True):
+            with self.subTest(retains=retains):
+                first, second = _lane(raw), _lane(raw)
+                if retains:
+                    first['family'] = {'use': CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION}
+                with patch('x5crop.report.summary._photo_geometry_facts',
+                           return_value={'lanes': [first, second]}):
+                    result = _photo_geometry_write_view(detection)
+                    self.assertEqual(result, photo_geometry_summary(detection))
+                actual = result['lanes'][0]['native_coverage_replay_measurements']
+                self.assertEqual(actual, list(raw) if retains else None)
+                self.assertIsNone(result['lanes'][1]['native_coverage_replay_measurements'])
 
     def test_fallback_cannot_omit_baseline_duplicate_a_purpose_or_hide_extra_items(self):
         _, _, raw, source_id, extent = _parents()

@@ -30,7 +30,7 @@ def _model_layout(model_type: type):
 
 def typed_read_model(value: Any) -> Any:
     """Return independently mutable branches, preserving opaque leaves."""
-    return _convert_read_model(value, share_frozen_templates=False)
+    return _convert_read_model(value, share_frozen_templates=False)[0]
 
 
 def _report_write_view(value: Any) -> Any:
@@ -41,14 +41,22 @@ def _report_write_view(value: Any) -> Any:
     No raw model is retained in place of a converted model, and mutable input
     containers are still copied. The existing opaque-leaf policy is unchanged.
     """
-    return _convert_read_model(value, share_frozen_templates=True)
+    return _convert_read_model(value, share_frozen_templates=True)[0]
 
 
-def _convert_read_model(value: Any, *, share_frozen_templates: bool) -> Any:
+def _report_write_view_with_enum_presence(value: Any, member: Enum) -> tuple[Any, bool]:
+    """Also record whether the converted typed data contained this enum member."""
+    return _convert_read_model(value, share_frozen_templates=True, watched_enum=member)
+
+
+def _convert_read_model(
+    value: Any, *, share_frozen_templates: bool, watched_enum: Enum | None = None,
+) -> tuple[Any, bool]:
     # One call-local bounded template memo. Public projections copy on hits;
     # the private write-only snapshot can retain the same converted template.
     memo: OrderedDict[int, tuple[object, dict[str, Any]]] = OrderedDict()
     opaque_containers: set[int] = set()
+    enum_seen = False
 
     def copy_tree(item):
         kind = type(item)
@@ -64,6 +72,7 @@ def _convert_read_model(value: Any, *, share_frozen_templates: bool) -> Any:
         return item
 
     def convert(item):
+        nonlocal enum_seen
         item_type = type(item)
         if item_type in _SCALAR_TYPES:
             return item
@@ -84,6 +93,8 @@ def _convert_read_model(value: Any, *, share_frozen_templates: bool) -> Any:
         if kind == 'bytes':
             return f"<bytes:{len(item)}>"
         if kind == 'enum':
+            if item is watched_enum:
+                enum_seen = True
             result = item.value
             if type(result) in (dict, list):
                 opaque_containers.add(id(result))
@@ -109,7 +120,8 @@ def _convert_read_model(value: Any, *, share_frozen_templates: bool) -> Any:
             return [child if type(child) in _SCALAR_TYPES else convert(child) for child in item]
         return item
 
-    return convert(value)
+    converted = convert(value)
+    return converted, enum_seen
 
 
 def gate_check_read_model(check: GateCheck) -> dict[str, Any]:

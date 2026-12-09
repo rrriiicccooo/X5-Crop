@@ -8,8 +8,9 @@ from typing import Any
 from ..detection.photo_geometry.template_alignment_diagnostic import (
     template_alignment_diagnostic,
 )
+from ..detection.photo_geometry.template_cross_model import CrossBoundaryFamilyUse
 from ..detection.photo_geometry.template_pitch import separator_pitch_input
-from .read_models import _report_write_view, typed_read_model
+from .read_models import _report_write_view, _report_write_view_with_enum_presence, typed_read_model
 
 
 NATIVE_COVERAGE_REPLAY_PURPOSES = ('cross_baseline', 'top_corridor', 'bottom_corridor')
@@ -21,15 +22,19 @@ def contains_native_coverage_retention(value):
     seen = set()
     while pending:
         item = pending.pop()
-        if type(item) not in (dict, list, tuple) or id(item) in seen:
-            continue
-        seen.add(id(item))
-        if isinstance(item, dict):
+        kind = type(item)
+        if kind is dict:
             if item.get('use') == 'canonical_coverage_retention':
                 return True
-            pending.extend(item.values())
+            children = item.values()
+        elif kind is list or kind is tuple:
+            children = item
         else:
-            pending.extend(item)
+            continue
+        identity = id(item)
+        if identity not in seen:
+            seen.add(identity)
+            pending.extend(children)
     return False
 
 
@@ -63,7 +68,7 @@ def existing_native_coverage_measurements(lane):
     return None if not parents else parents[0]
 
 
-def _attach_native_coverage_replay_measurements(snapshot, detection, convert):
+def _attach_native_coverage_replay_measurements(snapshot, detection, convert, *, retention_possible=True):
     """Add three borrowed parents only when no ordinary owner already has them.
 
     Detection -> reconstruction -> prepared -> registered keeps the original
@@ -79,7 +84,8 @@ def _attach_native_coverage_replay_measurements(snapshot, detection, convert):
         raise ValueError('native coverage report lost its original lane order')
     for row, lane in zip(snapshot['lanes'], reconstructions, strict=True):
         row['native_coverage_replay_measurements'] = None
-        if not contains_native_coverage_retention(row) or existing_native_coverage_measurements(row) is not None:
+        if (not retention_possible or not contains_native_coverage_retention(row)
+                or existing_native_coverage_measurements(row) is not None):
             continue
         parents = []
         for purpose in NATIVE_COVERAGE_REPLAY_PURPOSES:
@@ -132,8 +138,13 @@ def photo_geometry_summary(detection: object) -> dict[str, Any]:
 
 def _photo_geometry_write_view(detection: object) -> dict[str, Any]:
     """Private snapshot consumed without mutation by record output sinks."""
+    # In the typed facts, the replay marker comes from one enum member on a
+    # Cross family. A positive occurrence still needs its precise lane and
+    # complete original measurement parents checked on the converted data.
+    snapshot, retention_possible = _report_write_view_with_enum_presence(
+        _photo_geometry_facts(detection), CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION)
     return _attach_native_coverage_replay_measurements(
-        _report_write_view(_photo_geometry_facts(detection)), detection, _report_write_view)
+        snapshot, detection, _report_write_view, retention_possible=retention_possible)
 
 
 def _photo_geometry_facts(detection: object) -> dict[str, Any]:
