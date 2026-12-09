@@ -203,6 +203,16 @@ required binding 和完整关系定义。相容桶以其中一份原始参数作
 原始参数与几何 key 分离后，每个实际几何桶另预留 16 bytes，key 比较临时量另预留 64 bytes；
 它们进入原 seed 峰值及 32 MiB phase 数值 allowance，不增加 hypothesis 或内存上限。
 
+普通 topology 的首末格可共同测试同角色两点 seed，其中一边须有原 cross-height 区域色调为这个角色新增的
+方向证据。两边各自须有 intrinsic coordinate basis、原物理直线域和该角色的原登记证据，且至少一边为贯穿
+原 trace lattice 的三区域 direct edge。按读序坐标与新增方向索引，在编译 pitch 与原 adjacency prefix 给出的
+范围内遍历所有相符的测量代表，相关 evidence group 只支持单份证据。
+首末序号由该次 seed 假设，和原有 seed 一起接受完整离散竞争。canonical 差值只供 seed 初始化，候选投影
+从两个完整原生区间及完整关系重求同状态 Grid，公共 source pitch 仍由独立材料 lattice 决定。
+此路径仅在已有校准 Grid 且当前 pass 未冻结 anchor ceiling 时运行。每次生成遍历两个角色的索引，成对访问至多
+原 `H × max(6,R)` 加一次超界检查，超界进入原 hypothesis failure。峰值另预留 `512+128(D+A)` bytes，
+D 为原 direct fact 数，A 为新增方向证据数。冲突桶仍最多重放一次同一生成器，原候选及最终预算各自核验。
+
 Normal separator 在至少两个独立高度区域成立时，其实测有序 pair 可以测试既有 required-pair seed，
 即使单边 texture hint 与材料角色相反。豁免只属于同一 adjacency 原子绑定的 `END → START` pair；
 不修改原 observation 的 `qualified_anchor_roles`，不生成反向角色 singleton seed，也不让 optional
@@ -720,6 +730,14 @@ separator pair 投影的唯一 owner：
 交集由 `robust_line_fit.intersect_physical_line_regions` 以原闭集裁剪和 `1e-9` 容差计算；
 点、线段和相切仍保留。缺少任一物理域属于未知，保持原条件匹配，不冒充已证实的不相容。
 每份原始 edge 的 query 集、角色集与空间区域数只编译一次，跨候选比较复用同一份原事实。
+
+唯一绑定到 direct edge 且两边原联合物理域相交时，cross-height 支撑可追加一个由区域色调支持的角色。
+原同一 query 的三个完整分区须各有达到原梯度与色调门槛的同号响应，两侧所有原均值至少隔一个原 8-bit
+码值。恰有一侧在各区均值的跨度不超过一个码值时，该侧支持相应 START／END。通过
+`AggregateEdgeResolution.added_regional_tone_role` 将该证据绑到原边与支撑 ID，并把同一角色传给 phase。
+原角色及联合位置／斜率域进入同一账本，相关证据只计一次。开发报告从完整原始分区与物理匹配重放角色。
+cross-height metadata 另按 `1024A+16T(A+1)` 预留访问，A 为原 aggregate 数，T 为原 lattice 大小。
+查询及像素数量沿用原登记。
 
 | aggregate 与既有 edge/material 的关系 | typed resolution | 权限 |
 |---|---|---|

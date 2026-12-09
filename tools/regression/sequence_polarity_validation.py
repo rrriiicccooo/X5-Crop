@@ -4,7 +4,7 @@ from x5crop.domain import WorkspaceExtent
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry.model import QueryPurpose
-from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
+from x5crop.detection.photo_geometry.observation_types import AggregateEdgeResolution, BoundaryEdgeObservation
 from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 from x5crop.detection.photo_geometry.sequence_polarity_views import prepare_sequence_polarity_views
 from x5crop.detection.photo_geometry.sequence_connections import sequence_connection_persistent_input_bound
@@ -107,8 +107,11 @@ def validate_sequence_polarity(record, *, read_proof):
                     or detail['search']['sequence_profile'] != typed_read_model(replayed.sequence_profile)):
                 raise ValueError('native polarity changed its original profiles or published a partial view')
             if replayed is not None:
-                proof.validate_native_observations(tuple(read_proof(edge,BoundaryEdgeObservation)
-                    for edge in detail['observations']['sequence_edges']))
+                observations = detail['observations']
+                proof.validate_native_observations(
+                    tuple(read_proof(edge, BoundaryEdgeObservation) for edge in observations['sequence_edges']),
+                    tuple(read_proof(item, AggregateEdgeResolution) for item in observations['cross_height_edge_resolutions']),
+                )
 
 
 def validate_development_sequence_polarity(lane, production, measurements, *, bounds, exterior, read_proof):

@@ -104,6 +104,7 @@ class BoundaryEdgeObservation:
     position_protection_interval_px: FiniteInterval | None = None
     sequence_connection_constraint: SequenceConnectionConstraint | None = None
     raw_evidence_group_id: ObservationId | None = None
+    added_regional_tone_role: BoundaryRole | None = None
 
     @property
     def effective_full_position_interval_px(self):
@@ -167,6 +168,16 @@ class BoundaryEdgeObservation:
             or (
                 self.aggregate_support_id is not None
                 and self.aggregate_support_id == self.observation_id
+            )
+            or (
+                self.added_regional_tone_role is not None
+                and (
+                    not isinstance(self.added_regional_tone_role, BoundaryRole)
+                    or self.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
+                    or self.added_regional_tone_role not in self.qualified_anchor_roles
+                    or len(self.qualified_anchor_roles) != 2
+                    or self.physical_line_region is None
+                )
             )
             or (
                 (self.canonical_direction_degrees is None)
@@ -251,6 +262,7 @@ class AggregateEdgeResolution:
     compatible_existing_edge_ids: tuple[ObservationId, ...]
     final_edge_observation_id: ObservationId | None
     failure_kind: AggregateEdgeResolutionFailureKind | None
+    added_regional_tone_role: BoundaryRole | None = None
 
     def __post_init__(self) -> None:
         ambiguous = self.kind == (
@@ -271,6 +283,9 @@ class AggregateEdgeResolution:
             not isinstance(self.support_observation_id, ObservationId)
             or not isinstance(self.state, EvidenceState)
             or not isinstance(self.kind, AggregateEdgeResolutionKind)
+            or (self.added_regional_tone_role is not None
+                and (not isinstance(self.added_regional_tone_role, BoundaryRole)
+                     or self.kind != AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE))
             or tuple(sorted(set(self.compatible_existing_edge_ids)))
             != self.compatible_existing_edge_ids
             or any(

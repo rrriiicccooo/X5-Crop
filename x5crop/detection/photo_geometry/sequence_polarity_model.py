@@ -12,9 +12,9 @@ import math
 
 from ...domain import ObservationId, PositiveInterval
 from .line_observations import PhysicalLineRegion, SideTransitionRegion, TransitionRegionMeasurementBasis
-from .observation_types import BasicAxisProfile, BoundaryEdgeObservation, BoundaryEdgeMeasurementBasis
+from .observation_types import AggregateEdgeResolution, BasicAxisProfile, BoundaryEdgeObservation, BoundaryEdgeMeasurementBasis
 from .measurement_model import PhotoBoundaryMeasurementSet
-from .model import QueryPurpose
+from .model import BoundaryRole, QueryPurpose
 
 
 class SequencePolarityState(str, Enum):
@@ -389,7 +389,10 @@ class SequencePolarityProof:
                 and (not self.registered_query_ids or self.coherent_role_projection is not None)
                 and all(item.observation is not None for item in self.edge_assessments))
 
-    def validate_native_observations(self, observations: tuple[BoundaryEdgeObservation, ...]) -> None:
+    def validate_native_observations(
+        self, observations: tuple[BoundaryEdgeObservation, ...],
+        aggregate_resolutions: tuple[AggregateEdgeResolution, ...] = (),
+    ) -> None:
         """Keep every measured native and all its original geometry downstream."""
         groups = {identity:group.group_id for group in self.raw_identity_groups for identity in group.observation_ids}
         expected = {edge.observation_id:replace(edge,raw_evidence_group_id=groups.get(edge.observation_id))
@@ -401,8 +404,24 @@ class SequencePolarityProof:
             BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE})
         if len(native) != len(expected) or {edge.observation_id for edge in native} != set(expected):
             raise ValueError("native polarity consumer omitted or added an original native observation")
+        tone_bindings = tuple(item for item in aggregate_resolutions if item.added_regional_tone_role is not None)
+        added_roles = {(item.final_edge_observation_id, item.support_observation_id):
+                       item.added_regional_tone_role for item in tone_bindings}
+        if len(added_roles) != len(tone_bindings):
+            raise ValueError("aggregate tone evidence duplicated a native binding")
         for edge in native:
+            parent = expected[edge.observation_id]
+            added_role = added_roles.pop((edge.observation_id, edge.aggregate_support_id), None)
+            if edge.added_regional_tone_role != added_role:
+                raise ValueError("native role authority does not match its aggregate tone evidence")
+            if added_role is not None:
+                if len(parent.qualified_anchor_roles) != 1 or added_role in parent.qualified_anchor_roles:
+                    raise ValueError("aggregate tone evidence changed an original role")
+                parent = replace(parent, qualified_anchor_roles=(BoundaryRole.START, BoundaryRole.END))
             original = replace(edge,measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
-                               aggregate_support_id=None,sequence_connection_constraint=None)
-            if original != expected[edge.observation_id]:
+                               aggregate_support_id=None,sequence_connection_constraint=None,
+                               added_regional_tone_role=None)
+            if original != parent:
                 raise ValueError("native polarity consumer changed original native geometry or raw membership")
+        if added_roles:
+            raise ValueError("aggregate tone evidence left its registered native binding")

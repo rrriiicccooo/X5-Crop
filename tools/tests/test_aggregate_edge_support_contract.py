@@ -21,6 +21,7 @@ from x5crop.detection.photo_geometry.observation_types import (
     SeparatorBandMeasurementBasis,
 )
 from x5crop.detection.photo_geometry.measurement_model import (
+    CrossHeightTransitionRegionObservation,
     PhotoBoundaryTransition,
 )
 from x5crop.detection.photo_geometry.model import BoundaryRole
@@ -210,6 +211,54 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
         self.assertEqual(result.work.physical_pair_count,0)
         self.assertLessEqual(result.work.source_peak_temporary_bytes,cap)
         self.assertEqual(result.resolutions,())
+
+    def test_uniform_regional_tone_adds_an_opposite_role_to_the_bound_native_edge(self):
+        direct, aggregate = self._joint_values(disjoint=False)
+        native = (replace(direct[0], polarity=-1), tuple(
+            replace(point, polarity=-1, left_tone_mean=100.0) for point in direct[1]
+        ))
+        support = replace(aggregate[0], polarity=-1)
+        points = tuple(
+            CrossHeightTransitionRegionObservation(
+                transition_id=point.transition_id,
+                query_id=point.query_id,
+                spatial_region_index=i,
+                trace_ordinal=3 * i + 1,
+                trace_coordinate_px=point.trace_coordinate_px,
+                contributing_trace_ordinals=(3 * i, 3 * i + 1, 3 * i + 2),
+                contributing_trace_coordinates_px=(30 * i, 30 * i + 10, 30 * i + 20),
+                canonical_coordinate_px=point.canonical_coordinate_px,
+                localization_interval_px=point.localization_interval_px,
+                physical_position_interval_px=point.physical_position_interval_px,
+                gradient_z=4.0,
+                tone_z=4.0,
+                texture_z=0.0,
+                left_tone_mean=100.0 - 20.0 * i,
+                right_tone_mean=20.0 + 0.4 * i,
+                left_texture_mean=2.0,
+                right_texture_mean=5.0,
+                polarity=-1,
+                polarity_support_count=3,
+                peak_width_px=1.0,
+                prominence=4.0,
+                local_noise=0.0,
+            )
+            for i, point in enumerate(aggregate[1])
+        )
+        edges, resolutions = self._resolve((native,), ((support, points),))
+        self.assertEqual(resolutions[0].added_regional_tone_role, BoundaryRole.END)
+        self.assertEqual(edges, (replace(native[0],
+            measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE,
+            aggregate_support_id=support.observation_id,
+            qualified_anchor_roles=(BoundaryRole.START, BoundaryRole.END),
+            added_regional_tone_role=BoundaryRole.END,
+        ),))
+
+        dispersed = (*points[:-1], replace(points[-1], right_tone_mean=22.0))
+        edges, resolutions = self._resolve((native,), ((support, dispersed),))
+        self.assertIsNone(resolutions[0].added_regional_tone_role)
+        self.assertIsNone(edges[0].added_regional_tone_role)
+        self.assertEqual(edges[0].qualified_anchor_roles, (BoundaryRole.START,))
 
     def test_unique_aggregate_enhances_one_short_direct_edge_once(self) -> None:
         direct = _edge(

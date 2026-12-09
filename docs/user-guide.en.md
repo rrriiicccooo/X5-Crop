@@ -44,6 +44,8 @@ margins alone do not merge distinct measured boundaries. An incomplete check req
 still need photo attribution, complete competition checks, and adequate output margins.
 When a narrow band obscures a boundary's direction, the program can use original image texture on either side of the
 band and check each crop interpretation separately.
+A consistent tone on one side across multiple measured regions can help establish boundary direction. That edge can
+be checked together with an independently measured same-side edge on the photo at the opposite end of the strip.
 Association checks use confirmed physical conflicts to complete more checks within the existing budget. All feasible
 interpretations remain represented, and incomplete checks still require review.
 

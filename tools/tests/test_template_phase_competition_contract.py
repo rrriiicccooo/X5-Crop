@@ -5,6 +5,7 @@ import math
 import unittest
 
 from tools.tests.template_test_support import (
+    calibrated_nominal_grid_prior,
     phase_edge as edge,
     placement_sequence,
     phase_sequence_measurement,
@@ -12,8 +13,10 @@ from tools.tests.template_test_support import (
     phase_template as template,
     unavailable_nominal_grid_prior,
 )
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, BoundaryRole
 from x5crop.detection.photo_geometry.observation_types import (
+    BoundaryEdgeMeasurementBasis,
     SeparatorMaterialPolarity,
     SeparatorMaterialRegionObservation,
     SeparatorMaterialRegionState,
@@ -48,11 +51,44 @@ from x5crop.detection.photo_geometry.template_residual import (
     ResidualPattern,
     derive_adjacency_relations,
 )
-from x5crop.domain import EvidenceState, FiniteInterval, ObservationId
+from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from tools.tests.phase_test_support import _continuity_for_residual
 
 
 class TemplatePhaseCompetitionContractTest(unittest.TestCase):
+    def test_new_regional_tone_role_pairs_with_an_independent_end_anchor(self):
+        base = template(3)
+        pitch = PositiveInterval(110.0, 134.0)
+        spec = replace(base, pitch_px=pitch, nominal_gap_px=FiniteInterval(10.0, 34.0),
+                       phase_lattice_authority=replace(base.phase_lattice_authority, period_px=pitch))
+        first = replace(edge("measured-first-end", 140.0), polarity=-1)
+        last = replace(edge("measured-last-end", 404.0), qualified_anchor_roles=(BoundaryRole.END,))
+        first, last = tuple(replace(item, canonical_direction_degrees=0.0,
+            fit_direction_interval_degrees=FiniteInterval.exact(0.0),
+            full_direction_interval_degrees=FiniteInterval.exact(0.0),
+            physical_line_region=PhysicalLineRegion(10.0, ((item.canonical_position_px, 0.0),)),
+        ) for item in (first, last))
+        first = replace(first,
+            measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE,
+            aggregate_support_id=ObservationId("aggregate:first-end"),
+        )
+
+        holder = FiniteInterval(0.0, 550.0)
+        for added_role in (None, BoundaryRole.START, BoundaryRole.END):
+            with self.subTest(added_role=added_role):
+                result = fit_template_phase(
+                    (replace(first, added_regional_tone_role=added_role), last), spec,
+                    holder_span_px=holder,
+                    sequence_measurement_sets=(phase_sequence_measurement("two-end-anchors", holder),),
+                    calibrated_nominal_grid_prior=calibrated_nominal_grid_prior(spec),
+                )
+                self.assertEqual(added_role == BoundaryRole.END, any(
+                    member.input_fit.binding_observation_ids[1] == first.observation_id
+                    and member.input_fit.binding_observation_ids[5] == last.observation_id
+                    for scope in result.competition_scopes
+                    for member in scope.members
+                ))
+
     def test_supported_contact_cannot_be_rejected_by_support_totals(self) -> None:
         spec = template(2)
         normal = placement_sequence(spec)

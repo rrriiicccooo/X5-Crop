@@ -7,15 +7,21 @@ from hashlib import sha256
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
+from ..robust_statistics import REGISTERED_UINT8_QUANTIZATION_STEP
+from .cross_height_transition_measurement import spatial_region_trace_ordinals
 from .interval_math import intersect
 from .aggregate_edge_work import AggregateEdgeWork, AggregateEdgeWorkFailure
 from .robust_line_fit import (
     intersect_physical_line_regions, physical_line_region_intersection_work_bound,
 )
-from .measurement_model import SequenceTransitionObservation
+from .measurement_model import (
+    CrossHeightTransitionRegionObservation,
+    SequenceTransitionObservation,
+)
 from .model import (
     BoundaryEvidenceState,
     BoundaryRole,
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
 )
@@ -39,6 +45,48 @@ def _query_ids(
         transitions[str(identity)].query_id
         for identity in edge.transition_ids
     )
+
+
+def _regional_tone_evidence(edge, transitions, queries, trace_regions):
+    if (not trace_regions or len(edge.transition_ids) != SPATIAL_SUPPORT_REGION_COUNT
+            or len(queries) != 1):
+        return ()
+    points = tuple(transitions[str(identity)] for identity in edge.transition_ids)
+    if (not all(isinstance(point, CrossHeightTransitionRegionObservation) for point in points)
+            or {point.spatial_region_index for point in points} != set(range(SPATIAL_SUPPORT_REGION_COUNT))
+            or any(point.contributing_trace_coordinates_px != trace_regions[point.spatial_region_index]
+                   for point in points)):
+        return ()
+    return tuple(
+        (point.spatial_region_index, point.polarity, point.gradient_z, point.tone_z,
+         point.left_tone_mean, point.right_tone_mean)
+        for point in points
+    )
+
+
+def _regional_tone_role(evidence, polarity):
+    """Find one shared tone across the complete registered height regions."""
+    spec = PHOTO_BOUNDARY_MEASUREMENT_SPEC
+    if not evidence or not polarity or any(
+        direction != polarity or gradient < spec.gradient_z_minimum
+        or tone < spec.tone_or_texture_z_minimum
+        for _, direction, gradient, tone, _, _ in evidence
+    ):
+        return None
+    left = tuple(row[4] for row in evidence)
+    right = tuple(row[5] for row in evidence)
+    left_min, left_max = min(left), max(left)
+    right_min, right_max = min(right), max(right)
+    quantum = REGISTERED_UINT8_QUANTIZATION_STEP
+    separated = (left_max + quantum < right_min if polarity > 0
+                 else right_max + quantum < left_min)
+    if not separated:
+        return None
+    left_consistent = left_max - left_min <= quantum
+    right_consistent = right_max - right_min <= quantum
+    if left_consistent == right_consistent:
+        return None
+    return BoundaryRole.START if left_consistent else BoundaryRole.END
 
 
 def _marginally_compatible(
@@ -165,6 +213,7 @@ def _aggregate_input_key(edge, queries):
         tuple(float(value) for value in edge.trace_coordinates_px),
         None if edge.aggregate_support_id is None else str(edge.aggregate_support_id),
         None if edge.raw_evidence_group_id is None else str(edge.raw_evidence_group_id),
+        None if edge.added_regional_tone_role is None else edge.added_regional_tone_role.value,
         tuple(sorted(str(value) for value in queries)))
 
 
@@ -254,17 +303,35 @@ def resolve_aggregate_edge_support(
             max((len(query_ids[edge.observation_id]) for edge in aggregate_edges), default=0))
         metadata = (2048 * (n + 1) + 128 * (points + vertices + t + 1)
                     + 16 * characters + 64 * e * a * (query_comparisons + 1))
+        if bind_direct_edge:
+            metadata += 1024 * a + 16 * t * (a + 1)
+            maximum_key_bytes += 1024
         metadata_memory = planning_memory + 16 * e * a + 128 * (n + a + 1) + 8 * maximum_key_bytes
+        if bind_direct_edge:
+            metadata_memory += 256 * a + 128 * t
         budget.counts['metadata_work_preflight_bound'] = metadata
         budget.preflight(metadata, AggregateEdgeWorkFailure.METADATA_WORK)
         budget.reserve(metadata_memory, AggregateEdgeWorkFailure.METADATA_STORAGE)
         budget.charge('metadata_value_visit_bound', metadata, AggregateEdgeWorkFailure.METADATA_WORK)
         identity = sha256(repr((aggregate_basis.value, bind_direct_edge,
             tuple(float(value) for value in registered_trace_lattice))).encode('utf-8'))
+        tone_trace_regions = ()
+        if bind_direct_edge:
+            tone_trace_regions = tuple(tuple(registered_trace_lattice[i] for i in ordinals)
+                for ordinals in spatial_region_trace_ordinals(registered_trace_lattice))
+        regional_tone_roles = {}
         for group, edges in enumerate((existing_edges, aggregate_edges)):
             identity.update(str(group).encode('ascii'))
             for edge in edges:
-                encoded = repr(_aggregate_input_key(edge, query_ids[edge.observation_id])).encode('utf-8')
+                queries = query_ids[edge.observation_id]
+                key = _aggregate_input_key(edge, queries)
+                if bind_direct_edge and group == 1:
+                    evidence = _regional_tone_evidence(edge, transitions, queries, tone_trace_regions)
+                    key += (evidence,)
+                    role = _regional_tone_role(evidence, edge.polarity)
+                    if role is not None:
+                        regional_tone_roles[edge.observation_id] = role
+                encoded = repr(key).encode('utf-8')
                 if len(encoded) > maximum_key_bytes:
                     raise RuntimeError('aggregate input identity exceeded its preflight representation')
                 identity.update(str(len(encoded)).encode('ascii') + b':' + encoded)
@@ -461,12 +528,22 @@ def resolve_aggregate_edge_support(
                 )
             )
             continue
+        qualified_roles = existing.qualified_anchor_roles
+        tone_role = regional_tone_roles.get(aggregate.observation_id)
+        added_tone_role = None
+        if (len(qualified_roles) == 1 and tone_role is not None and tone_role not in qualified_roles
+                and existing.physical_line_region is not None
+                and aggregate.physical_line_region is not None):
+            qualified_roles = (BoundaryRole.START, BoundaryRole.END)
+            added_tone_role = tone_role
         final_edges[existing.observation_id] = replace(
             existing,
             measurement_basis=(
                 BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
             ),
             aggregate_support_id=aggregate.observation_id,
+            qualified_anchor_roles=qualified_roles,
+            added_regional_tone_role=added_tone_role,
         )
         resolutions.append(
             AggregateEdgeResolution(
@@ -476,6 +553,7 @@ def resolve_aggregate_edge_support(
                 compatible_existing_edge_ids=compatible_ids,
                 final_edge_observation_id=existing.observation_id,
                 failure_kind=None,
+                added_regional_tone_role=added_tone_role,
             )
         )
 

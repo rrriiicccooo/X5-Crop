@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 from typing import Callable, Sequence
 
@@ -475,6 +475,19 @@ def fit_template_phase(
             }
         )
     )
+    terminal_role_evidence = (
+        {
+            item.observation_id: item.added_regional_tone_role
+            for item in observations
+            if item.added_regional_tone_role is not None
+        }
+        if template.count > 1
+        and effective_phase_anchor_authority_ceiling is None
+        and calibrated_nominal_grid_prior is not None
+        and calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED
+        and all(isinstance(item, SeparatorRelation) for item in relations)
+        else {}
+    )
 
     def prepare_seed(seed: _candidate_model._PhaseSeed) -> _candidate_model._PhaseSeed | None:
         if nonseparator_required_bindings:
@@ -534,6 +547,7 @@ def fit_template_phase(
             seed_values[key] = None
 
     def generate_seeds(register_seed: Callable[[_candidate_model._PhaseSeed], None]) -> None:
+        nonlocal seed_registration_overflow
         existing_contact = any(
             isinstance(item, ContactRelation) for item in relations
         )
@@ -654,6 +668,52 @@ def fit_template_phase(
                             relations,
                         )
                     )
+        if terminal_role_evidence and not seed_registration_overflow:
+            # Feed the newly supported direction into the calibrated terminal
+            # fit with an independent same-side edge.
+            distance = template.count - 1
+            minimum_span = distance * pitch_authority.minimum + prefixes[-1]
+            maximum_span = distance * pitch_authority.maximum + prefixes[-1]
+            oriented = direct if template.direction > 0 else tuple(reversed(direct))
+            pair_visits = 0
+            for first_index, role in enumerate((BoundaryRole.START, BoundaryRole.END)):
+                eligible = tuple(item for item in oriented if item.intrinsic_coordinate_basis
+                    and role in item.qualified_anchor_roles and item.line_evidence is not None
+                    and item.line_evidence.physical_line_region is not None)
+                added_role_indices = tuple(i for i, item in enumerate(eligible)
+                    if terminal_role_evidence.get(item.observation_id) == role)
+                if not added_role_indices:
+                    continue
+                axis_positions = tuple(template.direction * item.coordinate_px for item in eligible)
+                role_offset = 0.0 if role == BoundaryRole.START else width0
+                for i, first in enumerate(eligible):
+                    left = axis_positions[i]
+                    minimum = bisect_left(axis_positions, left + minimum_span, i + 1)
+                    maximum = bisect_right(axis_positions, left + maximum_span, minimum)
+                    if terminal_role_evidence.get(first.observation_id) == role:
+                        partner_indices = range(minimum, maximum)
+                    else:
+                        start = bisect_left(added_role_indices, minimum)
+                        stop = bisect_left(added_role_indices, maximum, start)
+                        partner_indices = added_role_indices[start:stop]
+                    for j in partner_indices:
+                        pair_visits += 1
+                        if pair_visits > maximum_hypotheses:
+                            seed_registration_overflow = True
+                            return
+                        last = eligible[j]
+                        if (first.evidence_group_id == last.evidence_group_id
+                                or not (first.source_spanning_direct_line or last.source_spanning_direct_line)):
+                            continue
+                        pitch = (axis_positions[j] - left - prefixes[-1]) / distance
+                        register_seed(_candidate_model._PhaseSeed(
+                            first.coordinate_px - template.direction * role_offset,
+                            pitch,
+                            ((first_index, first.observation_id), (2 * distance + first_index, last.observation_id)),
+                            relations,
+                        ))
+                        if seed_registration_overflow:
+                            return
         # Missing or dark outer frames are common.  A direct role-qualified edge
         # therefore seeds every compatible indexed role.  The pixel observation
         # remains the phase authority; the template contributes only the finite
@@ -714,9 +774,12 @@ def fit_template_phase(
         generate_seeds(retain_conflicting_seed)
     seeds = tuple(retained_seeds)
     seed_peak_bytes = ((len(seed_values) + len(seeds)) * len(roles) * 32
-                       + 16 * len(seed_values) + 64)
+                       + 16 * len(seed_values) + 64
+                       + (512 + 128 * (len(direct) + len(terminal_role_evidence))
+                          if terminal_role_evidence else 0))
     seed_values.clear()
     retained_seeds.clear()
+    terminal_role_evidence.clear()
     if seed_registration_overflow:
         rejected_seed_count = maximum_hypotheses + 1
         receipt = TemplateSearchReceipt(

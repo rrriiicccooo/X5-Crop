@@ -353,7 +353,9 @@ class RegisteredTemplateLane:
         if self.sequence_polarity_views is None and any(edge.raw_evidence_group_id is not None for edge in self.sequence_edges):
             raise ValueError("native raw correlation cannot outlive its registered source proof")
         if self.sequence_polarity_views is not None:
-            self.sequence_polarity_views.validate_native_observations(self.sequence_edges)
+            self.sequence_polarity_views.validate_native_observations(
+                self.sequence_edges, self.cross_height_edge_resolutions,
+            )
             native = (self.sequence_polarity_views.coherent_role_projection
                 if self.sequence_polarity_views.coherent_role_projection is not None
                 else self.sequence_polarity_views.baseline_observations)
