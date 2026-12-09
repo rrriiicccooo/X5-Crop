@@ -265,7 +265,7 @@ def _check_native_grid_relations(fit, native_grid, *, qualified):
 
 def inspect_independent_output_geometry(*, phase, width, adjacency, cross_context,
         admission, native_grid, placement, outputs, budgets, gaps, native_output=None,
-        source_reconciliation=None):
+        source_reconciliation=None, raster_axis_coverage=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -292,6 +292,8 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
     if len(outputs) > fit.template.count:
         raise ValueError('phase member output exceeds its own slot count')
     assert_output_budget_binding(outputs, budgets)
+    if raster_axis_coverage is None and any(output.raster_axis_long_start_px is not None for output in outputs):
+        raise ValueError('whole-axis output requires its independent complete coverage proof')
     if admission is not None and not admission.matches_current_fit(fit):
         raise ValueError('phase member admission changed its final fit')
     if (width is not None and width.state == EvidenceState.SUPPORTED
@@ -399,6 +401,20 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                 or cross_context is None):
             return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
+        elif raster_axis_coverage is not None:
+            from .template_raster_axis_coverage import plan_raster_axis_coverage, raster_axis_output_footprint
+            from .template_output import template_direct_use_budget_assessment
+            if (direct.aperture_domain_required_role_indices
+                    or source_reconciliation.lane_ids != (placement.lane_id,)
+                    or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
+                    or cross_context.competition.status != CrossFitStatus.UNRESOLVED
+                    or cross_context.competition.aperture_aspect_ratio_authority.blocks_cross_resolution
+                    or plan_raster_axis_coverage(placement, phase, raster_axis_coverage.source_extent) != raster_axis_coverage
+                    or any(raster_axis_output_footprint(placement, output, raster_axis_coverage) != output
+                           or template_direct_use_budget_assessment(placement, output) != budget
+                           for output, budget in zip(outputs, budgets, strict=True))):
+                return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                    'whole-axis output does not cover its independently established Frame intervals')
         elif cross_context.competition.status != CrossFitStatus.RESOLVED:
             return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED,
                 'qualified phase member lacks complete safe output')

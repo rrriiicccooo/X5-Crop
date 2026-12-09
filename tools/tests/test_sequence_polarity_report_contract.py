@@ -54,6 +54,7 @@ class SequencePolarityReportContract(unittest.TestCase):
         lane = {'lane_id':'lane:0','sequence_polarity_views':self.raw,
                 'sequence_polarity_work':typed_read_model(self.result.proof.work),
                 'native_broad_registration':None,'aggregate_edge_work':[],
+                'native_separator_core_work':None,'separator_bands':[],'retained_adjacency_assessments':[],
                 'observations':typed_read_model(self.result.sequence_edges)}
         record = {'measurement':{'source_id':'source:test','source_extent':{'width':2000,'height':2000}},
                   'photo_geometry':{'lanes':[lane]},'development':None}

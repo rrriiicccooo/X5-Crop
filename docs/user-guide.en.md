@@ -344,6 +344,9 @@ boundary does not support the outer pair. Local and source-wide separator relati
 with insufficient evidence remain subject to review.
 When transition pixels affect the separator measurement, the program can check the interior bounded by both edges
 using the original 16-bit pixels.
+When the fixed crop height covers the entire scanned short axis, confirmed photo order and independently
+measured long-axis bounds can qualify a crop that keeps the full scan height or width. Neighboring crops
+share a pixel boundary.
 Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
 so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
 actual overlaps are assessed using independent overlap evidence.

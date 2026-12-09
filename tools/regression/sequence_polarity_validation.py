@@ -90,7 +90,15 @@ def validate_sequence_polarity(record, *, read_proof):
             groups = {str(edge.observation_id):typed_read_model(edge.raw_evidence_group_id)
                       for edge in replayed.sequence_edges}
         validate_native_broad_registration(lane, proof, source_extent=extent, read_proof=read_proof)
-        core_records = lane['native_separator_core_bands']
+        separator_bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane['separator_bands'])
+        registered_bands = {str(item.observation_id): item for item in separator_bands}
+        if len(registered_bands) != len(separator_bands):
+            raise ValueError('ordinary separator material identities must be unique')
+        for assessment in lane['retained_adjacency_assessments']:
+            for continuity in assessment['continuity']:
+                if any(identity not in registered_bands for identity in continuity['separator_band_observation_ids']):
+                    raise ValueError('ordinary adjacency lost its registered separator material')
+        bands = tuple(band for band in separator_bands if band.native_uniform_core is not None)
         core_work = lane['native_separator_core_work']
         if core_work is not None:
             work = read_proof(core_work, NativeSeparatorCoreWork)
@@ -103,12 +111,9 @@ def validate_sequence_polarity(record, *, read_proof):
                 available_temporary_bytes=source.maximum_temporary_bytes)
             if work != expected:
                 raise ValueError('native separator core changed its original reservation dimensions')
-        if core_records:
+        if bands:
             if core_work is None:
                 raise ValueError('native separator core bands have no original reservation')
-            bands = tuple(read_proof(item, SeparatorBandObservation) for item in core_records)
-            if any(band.native_uniform_core is None for band in bands):
-                raise ValueError('native separator core inventory contains an unrelated band')
             transitions = {str(point.transition_id): point
                            for measured in source.measurements for point in measured.transitions}
             basis = SeparatorBandMeasurementBasis.DIRECT_TRACE
@@ -130,9 +135,8 @@ def validate_sequence_polarity(record, *, read_proof):
         visit(lane)
         if lane['lane_id'] in development:
             detail = development[lane['lane_id']]
-            if core_records != [band for band in detail['observations']['raw_material_bands']
-                                if band['native_uniform_core'] is not None]:
-                raise ValueError('development native separator cores changed the original ordinary evidence')
+            if lane['separator_bands'] != detail['observations']['separator_bands']:
+                raise ValueError('development separator material changed its original ordinary evidence')
             if (detail['sequence_polarity_views'] != raw
                     or detail['measurement_work']['sequence_polarity_work'] != raw_work):
                 raise ValueError('development native polarity changed production facts')

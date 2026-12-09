@@ -179,7 +179,7 @@ def _ordinary_parents(lane, portfolio):
     for name in ('coarse_native_association_work', 'native_continuity_work', 'sequence_connection_work',
                  'source_width_chain_retained_bytes', 'source_width_chain_value_visit_bound',
                  'sequence_polarity_work', 'coherent_cross_role_work', 'projection_snapshot_work',
-                 'aggregate_edge_work'):
+                 'aggregate_edge_work', 'native_separator_core_work'):
         result[name] = typed_read_model(getattr(work, name))
     return result
 

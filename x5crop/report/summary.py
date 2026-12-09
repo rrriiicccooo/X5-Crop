@@ -209,8 +209,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "sequence_connection_work": lane.prepared.measurement_work.sequence_connection_work,
                 "sequence_polarity_work": lane.prepared.measurement_work.sequence_polarity_work,
                 "native_separator_core_work": lane.prepared.measurement_work.native_separator_core_work,
-                "native_separator_core_bands": tuple(band for band in lane.prepared.raw_material_bands
-                                                     if band.native_uniform_core is not None),
+                "separator_bands": lane.prepared.separator_bands,
                 "sequence_polarity_views": lane.prepared.sequence_polarity_views,
                 "source_frame_width_authority": (
                     lane.prepared.source_frame_width_authority

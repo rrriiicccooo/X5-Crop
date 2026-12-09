@@ -53,6 +53,10 @@ def select_lane_template_placement(
     if len({item.placement_id for item in placements}) != len(placements):
         raise ValueError("template winner and runner identities must differ")
     target = common_h_output or best
+    evidence = None if primary_output_qualification is None else primary_output_qualification.evidence
+    raster_output = evidence is not None and evidence.raster_axis_coverage is not None
+    if raster_output and (evidence.placement != best or evidence.phase != PhaseOutputGeometryFacts.from_phase(phase)):
+        raise ValueError("whole-axis output belongs to another selected phase")
     if (common_h_output is None) != (common_h_authority is None):
         raise ValueError("common output requires its complete member authority")
     if content_assessment is not None and (
@@ -60,7 +64,7 @@ def select_lane_template_placement(
         or target is None
         or content_assessment.placement_id != target.placement_id
         or phase.status != PhaseFitStatus.RESOLVED
-        or common_h_output is None and cross.status != CrossFitStatus.RESOLVED
+        or common_h_output is None and cross.status != CrossFitStatus.RESOLVED and not raster_output
     ):
         raise ValueError("content veto requires the actual complete output selection")
 
@@ -158,6 +162,17 @@ def select_lane_template_placement(
             EvidenceState.CONTRADICTED if content_assessment.vetoed else EvidenceState.SUPPORTED,
             failure_fact(GateGap.CONTENT_VETO_REJECTED) if content_assessment.vetoed else None,
             selected=None if content_assessment.vetoed else common_h_output.placement_id,
+        )
+    if raster_output:
+        if primary_output_qualification.state != EvidenceState.SUPPORTED:
+            return result(EvidenceState.UNAVAILABLE, failure_fact(GateGap.CURRENT_OUTPUT_GEOMETRY_UNAVAILABLE,
+                detail=primary_output_qualification.detail))
+        if content_assessment is None:
+            raise ValueError("whole-axis output requires its own content check")
+        return result(
+            EvidenceState.CONTRADICTED if content_assessment.vetoed else EvidenceState.SUPPORTED,
+            failure_fact(GateGap.CONTENT_VETO_REJECTED) if content_assessment.vetoed else None,
+            selected=None if content_assessment.vetoed else best.placement_id,
         )
     if cross.status != CrossFitStatus.RESOLVED or cross.best is None:
         aspect = cross.aperture_aspect_ratio_authority

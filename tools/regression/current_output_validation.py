@@ -26,6 +26,7 @@ from x5crop.detection.photo_geometry.template_phase_admission import (
 from x5crop.detection.photo_geometry.template_registration import (
     membership_projection_coverage, local_cross_refinements_closed,
 )
+from x5crop.detection.photo_geometry.template_raster_axis_coverage import raster_axis_coverage_bounds
 from x5crop.detection.photo_geometry.template_runtime_model import (
     current_output_parent_live_temporary_bytes, template_placement_peak_temporary_bytes,
 )
@@ -87,6 +88,8 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
     evidence = qualification.evidence
     if evidence is None:
         return
+    if evidence.raster_axis_coverage is not None and lane['phase_status'] != 'resolved':
+        raise ValueError('whole-axis geometry requires the independently selected photo sequence')
     alignment = lane['template_alignment']
     context = evidence.cross_context
     competition = context.competition
@@ -187,13 +190,20 @@ def validate_current_output_context(lane, production, prepared, *, read_proof):
         raise ValueError('current primary geometry changed its full registry, admission or actual phase/Cross inputs')
     roles = len(phase.best.role_bindings)
     base_planning = output_qualification_work_bound(roles)
+    raster_bytes = 0
+    if evidence.raster_axis_coverage is not None:
+        if (phase.status.value != 'resolved'
+                or evidence.raster_axis_coverage.source_extent != prepared.phase_input.source_domain.source_extent):
+            raise ValueError('whole-axis geometry borrowed another phase or raster')
+        raster_visits, raster_bytes = raster_axis_coverage_bounds(evidence.placement)
+        base_planning += raster_visits
     plan = _membership_plan(prepared,
         maximum_work_units=max(0, reserve-work.input_capture_work_bound-base_planning),
-        maximum_temporary_bytes=available)
+        maximum_temporary_bytes=max(0, available-raster_bytes))
     grid_bytes = 0 if evidence.native_grid is None else native_grid_bytes_bound(roles)
     check_bytes = output_qualification_bytes_bound(roles)
-    retained = admission_proof_bytes_bound(roles) + plan.context_bytes + grid_bytes + check_bytes
-    peak = max(plan.peak_bytes, retained + max(grid_bytes, check_bytes))
+    retained = admission_proof_bytes_bound(roles) + plan.context_bytes + grid_bytes + check_bytes + raster_bytes
+    peak = max(plan.peak_bytes+raster_bytes, retained + max(grid_bytes, check_bytes))
     if (not plan.admitted or work.planning_work_bound != base_planning+plan.planning_work
             or work.membership_check_work_bound != plan.work
             or work.retained_byte_bound != retained or work.peak_temporary_byte_bound != peak):

@@ -478,6 +478,9 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
         (min(x for x, _ in canonical) + max(x for x, _ in canonical)) / 2.0,
         (min(y for _, y in canonical) + max(y for _, y in canonical)) / 2.0,
     )
+    if isinstance(output, OutputFootprint) and output.raster_axis_long_start_px is not None:
+        preferred = raster_axis_window_center(output.fixed_size, output.width_axis,
+            output.source_extent, output.raster_axis_long_start_px)
     expected_window = fixed_output_rectangle(output.fixed_size, output.width_axis,
         output.mandatory_source_footprint, output.source_extent, preferred_center=preferred)
     if output.requested_source_footprint != expected_window:
@@ -541,6 +544,7 @@ class OutputFootprint:
     sampling_authority_box: Box
     source_extent: WorkspaceExtent
     authority_profile_id: str
+    raster_axis_long_start_px: FiniteInterval | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.fixed_size, SourceFixedOutputSize):
@@ -549,6 +553,11 @@ class OutputFootprint:
             raise ValueError("fixed output requires source axis ownership")
         if not isinstance(self.envelope, JointPlacementEnvelope):
             raise ValueError("output footprint is invalid")
+        if self.raster_axis_long_start_px is not None and (
+                not isinstance(self.raster_axis_long_start_px, FiniteInterval)
+                or self.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height)):
+            raise ValueError("whole-axis footprint requires typed positioning on the real source")
         _validate_source_requirement(self)
         if tuple(item.role for item in self.boundary_protections) != (
             BoundaryRole.START,
@@ -592,6 +601,13 @@ class OutputFootprint:
     @property
     def boundary_use(self) -> OutputBoundaryUse:
         return self.envelope.boundary_use
+
+
+def raster_axis_window_center(size, width_axis, extent, long_start):
+    long_center = long_start.center + size.output_width_px / 2.0
+    if width_axis == BoundaryAxis.X:
+        return long_center, (extent.height - 1) / 2
+    return (extent.width - 1) / 2, long_center
 
 
 @dataclass(frozen=True)

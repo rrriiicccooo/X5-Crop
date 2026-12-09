@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ...domain import EvidenceState
+from ...domain import Box, EvidenceState
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
 from .output_model import OutputFootprint, DirectUseBudgetAssessment
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment
-from .template_cross_model import CrossFitStatus
+from .template_cross_model import CrossFailureKind, CrossFitStatus
 from .template_frame_width import SourceFrameWidthAuthority
 from .template_native_grid_association import (
     NativeGridAssociationProof, assess_native_grid_association,
@@ -30,6 +30,11 @@ from .template_phase_admission import (
     admission_proof_work_bound, admission_proof_bytes_bound,
 )
 from .template_placement import FormatPlacement, resolved_cross_support_domains_px
+from .template_phase_model import PhaseFitStatus
+from .template_raster_axis_coverage import (
+    RasterAxisCoverage, plan_raster_axis_coverage, raster_axis_coverage_bounds, raster_axis_output_footprint,
+)
+from .template_output import template_direct_use_budget_assessment
 from .template_registration import membership_projection_coverage, local_cross_refinements_closed
 
 
@@ -118,13 +123,15 @@ class CurrentOutputEvidence:
     placement: FormatPlacement
     outputs: tuple[OutputFootprint, ...]
     budgets: tuple[DirectUseBudgetAssessment, ...]
+    raster_axis_coverage: RasterAxisCoverage | None = None
     check: IndependentGeometryCheck = field(init=False)
 
     def __post_init__(self):
         checked = inspect_independent_output_geometry(phase=self.phase, width=self.width,
             adjacency=self.adjacency, cross_context=self.cross_context, admission=self.admission,
             native_grid=self.native_grid, source_reconciliation=self.source_reconciliation,
-            placement=self.placement, outputs=self.outputs, budgets=self.budgets, gaps=())
+            placement=self.placement, outputs=self.outputs, budgets=self.budgets, gaps=(),
+            raster_axis_coverage=self.raster_axis_coverage)
         object.__setattr__(self, 'check', checked)
 
 
@@ -290,8 +297,37 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     planning = base_planning
     if source_reconciliation is None or source_reconciliation.source_geometry is None:
         return unavailable(PhaseMemberOutputGap.SOURCE_WIDTH_CONFLICT, 'the actual source lane states do not share a common geometry')
-    if lane.cross_competition.status != CrossFitStatus.RESOLVED:
-        return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')
+    outputs = proposal.output_footprints
+    budgets = proposal.direct_use_budget_assessments
+    raster_proof = None
+    raster_bytes = 0
+    cross = lane.cross_competition
+    if cross.status != CrossFitStatus.RESOLVED:
+        source_domain = lane.phase_input.source_domain
+        eligible = (cross.status == CrossFitStatus.UNRESOLVED and cross.best is not None
+            and cross.failure_kind in (CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE,
+                                       CrossFailureKind.DIRECT_EVIDENCE_UNAVAILABLE)
+            and phase.status == PhaseFitStatus.RESOLVED and source_domain is not None
+            and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
+            and source_reconciliation.lane_ids == (placement.lane_id,)
+            and placement.source_scan_geometry == captured.source_geometry)
+        if eligible:
+            extent = source_domain.source_extent
+            box = Box(0, 0, extent.width, extent.height)
+            if all(output.source_extent == extent and output.sampling_authority_box == box for output in outputs):
+                visits, size = raster_axis_coverage_bounds(placement)
+                if planning + visits + capture_work <= maximum and size <= available_temporary_bytes:
+                    planning += visits
+                    planning_peak = size
+                    raster_proof = plan_raster_axis_coverage(placement, phase, extent)
+                    if raster_proof is not None:
+                        outputs = tuple(raster_axis_output_footprint(placement, output, raster_proof)
+                                        for output in outputs)
+                        budgets = tuple(template_direct_use_budget_assessment(placement, output)
+                                        for output in outputs)
+                        raster_bytes = size
+        if raster_proof is None:
+            return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')
     groups = lane.cross_input.longitudinal_support_domain_groups_px
     try:
         own = resolved_cross_support_domains_px(fit)
@@ -311,22 +347,21 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     grid_work = 0 if not relations else native_grid_work_bound(roles)
     check_work = output_qualification_work_bound(roles, partial_role_count=partial)
     plan = _membership_plan(lane, maximum_work_units=max(0, maximum-capture_work-planning),
-        maximum_temporary_bytes=available_temporary_bytes)
+        maximum_temporary_bytes=max(0, available_temporary_bytes-raster_bytes))
     planning += plan.planning_work
-    planning_peak = plan.planning_peak_bytes
+    planning_peak = max(planning_peak, plan.planning_peak_bytes+raster_bytes)
     if not plan.admitted:
         return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, plan.detail)
     grid_bytes = 0 if not relations else native_grid_bytes_bound(roles)
     check_bytes = output_qualification_bytes_bound(roles)
-    retained = admission_proof_bytes_bound(roles) + plan.context_bytes + grid_bytes + check_bytes
-    peak = max(plan.peak_bytes, retained + max(grid_bytes, check_bytes))
+    retained = admission_proof_bytes_bound(roles) + plan.context_bytes + grid_bytes + check_bytes + raster_bytes
+    peak = max(plan.peak_bytes+raster_bytes, retained + max(grid_bytes, check_bytes))
     required = capture_work + planning + plan.work + admission_bound + grid_work + 2*len(relations) + check_work
     if required > maximum or peak > available_temporary_bytes:
         return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, 'complete current qualification exceeds its original work or memory reserve')
     coverage = membership_projection_coverage(lane.cross_registration_work.membership,
         lane.raw_cross_observations, (*lane.cross_input.top_bindings, *lane.cross_input.bottom_bindings))
     membership = lane.cross_registration_work.membership
-    cross = lane.cross_competition
     context = PhaseMemberCrossContext(lane.source_scan_geometry, captured.source_geometry,
         PhaseMemberCrossInput(lane.cross_input.template, lane.cross_input.fixed_height_px,
             lane.cross_input.canonical_fixed_height_px, groups, lane.cross_input.photo_support_role_observation_ids),
@@ -345,7 +380,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     native = assess_native_grid_association(geometry, lane.source_frame_width_authority) if relations else None
     evidence = CurrentOutputEvidence(geometry, lane.source_frame_width_authority, adjacency,
         context, admission, native, source_reconciliation, placement,
-        proposal.output_footprints, proposal.direct_use_budget_assessments)
+        outputs, budgets, raster_proof)
     work = CurrentOutputQualificationWork(maximum, capture_work, planning,
         plan.work, admission_bound, grid_work, 0 if native is None else native.lp_solve_count,
         check_work, retained, peak, available_temporary_bytes, True)

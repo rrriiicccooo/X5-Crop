@@ -451,6 +451,11 @@ def reconstruct_photo_geometry(
         primary_qualification = qualify_current_primary(lane, proposal, best, source_reconciliation,
             available_temporary_bytes=max(0, lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes
                 - current_output_parent_live_temporary_bytes(lane)))
+        proof = primary_qualification.evidence
+        raster_output = proof is not None and proof.raster_axis_coverage is not None
+        if raster_output:
+            proposal = replace(proposal, output_footprints=proof.outputs, direct_use_budget_assessments=proof.budgets,
+                acceptability_features=build_placement_acceptability_features(best, proof.outputs, proof.budgets))
         common_h_output = None
         common_h_authority = None
         photo_frame_cross = None
@@ -540,7 +545,8 @@ def reconstruct_photo_geometry(
         content_assessment = (
             None if target is None or len(target_outputs) != target.output_slot_count
             or lane.phase_competition.status != PhaseFitStatus.RESOLVED
-            or (common_h_output is None and lane.cross_competition.status != CrossFitStatus.RESOLVED)
+            or (common_h_output is None and lane.cross_competition.status != CrossFitStatus.RESOLVED
+                and not raster_output)
             or (common_h_authority is not None and common_h_authority.state != EvidenceState.SUPPORTED)
             else content_veto_assessment(
                 target, tuple(item.required_source_footprint for item in target_outputs),

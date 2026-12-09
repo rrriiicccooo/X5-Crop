@@ -456,10 +456,12 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "sequence_connection_work": None,
             "sequence_polarity_views": typed_read_model(polarity.proof),
             "sequence_polarity_work": typed_read_model(polarity.proof.work),
+            "native_separator_core_work": None,
         }
         record["photo_geometry"]["lanes"] = [production_lane]
         measurement_work = {
             "aggregate_edge_work": _empty_aggregate_edge_work(),
+            "native_separator_core_work": None,
             "projection_snapshot_work": None,
             "coverage_receipts": [item["coverage"] for item in queries],
             "exterior_work": None,
@@ -491,11 +493,13 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "base_cross_registration": typed_read_model(base),
             "cross_input": typed_read_model(cross_input),
             "phase_competition": typed_read_model(phase),
-            "search": {"coarse_strip_support": typed_read_model(coarse)},
+            "search": {"coarse_strip_support": typed_read_model(coarse),
+                       "sequence_profile": typed_read_model(polarity.sequence_profile)},
             "observations": {
                 "sequence_edges": [],
                 "cross_height_edges": [],
                 "broad_material_edges": [],
+                "raw_material_bands": [],
             },
         })
         return record
