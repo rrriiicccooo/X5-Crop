@@ -462,6 +462,8 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
         intervening_coordinates: tuple[tuple[int, float], ...] = (),
         intervening_reference_px: float = 110.0,
         extra_left_coordinates: tuple[tuple[int, float], ...] = (),
+        left_alias_traces: tuple[int, ...] = (),
+        alias_has_shared_group: bool = True,
         uncertain_edges: bool = False,
         measure_uniform_core: bool = False,
         native_color_variation: bool = False,
@@ -575,6 +577,13 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
                 )),
                 key=lambda item: (item.coordinate_interval_px.center, item.run_id),
             ))
+        alias = None
+        if left_alias_traces:
+            alias = replace(left_run, run_id="run:left-alias", trace_coordinates_px=left_alias_traces,
+                            transition_ids=tuple(ObservationId(f"transition:left:{trace}")
+                                                 for trace in left_alias_traces))
+            runs = tuple(sorted((*runs, alias),
+                key=lambda item: (item.coordinate_interval_px.center, item.run_id)))
 
         def edge(value: ProfileRun, polarity: int):
             interval = value.coordinate_interval_px
@@ -590,7 +599,7 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
                     identity for identity in value.transition_ids
                     if not str(identity).startswith("transition:left-extra:")
                 ),
-                trace_coordinates_px=traces,
+                trace_coordinates_px=value.trace_coordinates_px,
                 polarity=polarity,
                 support_fraction=1.0,
                 continuous_support_fraction=1.0,
@@ -601,6 +610,8 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
                 measurement_basis=(
                     BoundaryEdgeMeasurementBasis.DIRECT_TRACE
                 ),
+                raw_evidence_group_id=(ObservationId("raw-group:left")
+                    if alias is not None and value in (left_run, alias) and alias_has_shared_group else None),
             )
 
         profile = BasicAxisProfile(
@@ -614,9 +625,12 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
             rgb = field.source_rgb.copy()
             rgb[50, 109, 2] += 1
             field = replace(field, source_rgb=rgb)
+        edges = (edge(left_run, 1), edge(right_run, -1))
+        if alias is not None:
+            edges = (*edges, edge(alias, 1))
         bands = build_format_separator_bands(
             profile,
-            (edge(left_run, 1), edge(right_run, -1)),
+            edges,
             transition_by_id,
             field,
             BoundaryAxis.X,
@@ -697,6 +711,16 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
             self._separator_material_fixture(
                 intervening_coordinates=((0, 100.0), (50, 100.0), (100, 100.0)),
             ),
+            (),
+        )
+
+    def test_shared_raw_neighbour_uses_the_complete_registered_edge(self) -> None:
+        (band,) = self._separator_material_fixture(left_alias_traces=(0, 50))
+        self.assertEqual(band.left_edge_observation_id, ObservationId("edge:run:left"))
+        self.assertEqual(band.material_support_region_count, 3)
+        self.assertEqual(len(band.transition_ids), 6)
+        self.assertEqual(
+            self._separator_material_fixture(left_alias_traces=(0, 50), alias_has_shared_group=False),
             (),
         )
 

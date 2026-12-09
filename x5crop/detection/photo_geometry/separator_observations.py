@@ -357,44 +357,54 @@ def separator_native_candidate_pairs(
 ) -> dict[tuple[str, str], list[int]]:
     """Retain original native neighbours, including unfitted run barriers."""
     edges_by_run_id = {edge.run_id: edge for edge in edges}
-    edge_native_positions = {
-        edge.run_id: {
-            transitions[str(identity)].trace_coordinate_px:
-            transitions[str(identity)].canonical_coordinate_px
-            for identity in edge.transition_ids
-        }
-        for edge in edges
-    }
-    native_runs_by_trace: dict[int, dict[float, set[str]]] = {}
+    edge_raw_ids = {edge.run_id: frozenset(edge.transition_ids) for edge in edges}
+    alias_groups: dict[ObservationId, list[BoundaryEdgeObservation]] = {}
+    for edge in edges:
+        if edge.raw_evidence_group_id is not None:
+            alias_groups.setdefault(edge.raw_evidence_group_id, []).append(edge)
+    complete_aliases: dict[ObservationId, BoundaryEdgeObservation] = {}
+    for identity, group in alias_groups.items():
+        complete = max(group, key=lambda edge: len(edge_raw_ids[edge.run_id]))
+        if all(edge.polarity == complete.polarity
+               and edge_raw_ids[edge.run_id] < edge_raw_ids[complete.run_id]
+               for edge in group if edge is not complete):
+            complete_aliases[identity] = complete
+
+    native_runs_by_trace: dict[int, dict[float, set[tuple[str, ObservationId]]]] = {}
     for run in profile.runs:
         for identity in run.transition_ids:
             transition = transitions[str(identity)]
             native_runs_by_trace.setdefault(
                 transition.trace_coordinate_px, {},
-            ).setdefault(transition.canonical_coordinate_px, set()).add(run.run_id)
+            ).setdefault(transition.canonical_coordinate_px, set()).add((run.run_id, identity))
+
+    def fitted_neighbour(members: set[tuple[str, ObservationId]]) -> BoundaryEdgeObservation | None:
+        if len(members) == 1:
+            run_id, identity = next(iter(members))
+            return edges_by_run_id.get(run_id) if identity in edge_raw_ids.get(run_id, ()) else None
+        # A repeated raw occurrence is still one point on this trace. The
+        # registered fitted owner must contain that exact original point.
+        if len({identity for _, identity in members}) != 1:
+            return None
+        fitted = tuple(edges_by_run_id[run_id] for run_id, identity in members
+                       if identity in edge_raw_ids.get(run_id, ()))
+        if len(fitted) <= 1:
+            return fitted[0] if fitted else None
+        group_id = fitted[0].raw_evidence_group_id
+        if group_id is None or any(edge.raw_evidence_group_id != group_id for edge in fitted):
+            return None
+        complete = complete_aliases.get(group_id)
+        return complete if any(edge is complete for edge in fitted) else None
+
     candidate_pairs: dict[tuple[str, str], list[int]] = {}
     for trace in profile.trace_coordinates_px:
         native_runs = native_runs_by_trace.get(trace, {})
         coordinates = sorted(native_runs)
-        for left_coordinate, right_coordinate in zip(coordinates, coordinates[1:]):
-            left_ids = native_runs[left_coordinate]
-            right_ids = native_runs[right_coordinate]
-            if len(left_ids) != 1 or len(right_ids) != 1:
-                # Coincident, distinct families have no unique neighbour on
-                # this trace. Their registration owner must resolve identity.
-                continue
-            left = edges_by_run_id.get(next(iter(left_ids)))
-            right = edges_by_run_id.get(next(iter(right_ids)))
+        neighbours = tuple(fitted_neighbour(native_runs[coordinate]) for coordinate in coordinates)
+        for left, right in zip(neighbours, neighbours[1:]):
             if left is None or right is None:
-                # An unfitted registered transition still separates the two
-                # fitted edge families on this trace.
-                continue
-            if (
-                edge_native_positions[left.run_id].get(trace) != left_coordinate
-                or edge_native_positions[right.run_id].get(trace) != right_coordinate
-            ):
-                # A registered point rejected by the edge fit remains a
-                # barrier; it cannot stand in for the retained sampling point.
+                # An unrelated coincident or unfitted raw point remains a
+                # barrier even if no fitted edge can claim it.
                 continue
             if (left.polarity, right.polarity) in {(-1, 1), (1, -1)}:
                 candidate_pairs.setdefault((left.run_id, right.run_id), []).append(
