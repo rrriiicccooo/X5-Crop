@@ -897,6 +897,7 @@ def prepare_template_lane(
         maximum_value_visits=max(0, aggregate_source_values - cross_resolution.work.value_visit_bound),
         maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         persistent_input_bytes=aggregate_source_memory + cross_resolution.work.retained_byte_bound,
+        registered_measurements=sequence_measurement_sets,
     )
     aggregate_work = (cross_resolution.work, broad_resolution.work)
     resolved_sequence_edges = broad_resolution.edges

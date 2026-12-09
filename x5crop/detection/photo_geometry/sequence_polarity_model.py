@@ -411,6 +411,10 @@ class SequencePolarityProof:
             raise ValueError("aggregate tone evidence duplicated a native binding")
         for edge in native:
             parent = expected[edge.observation_id]
+            if edge.native_broad_support is not None:
+                if edge != parent.with_native_broad_support(edge.aggregate_support_id, edge.native_broad_support):
+                    raise ValueError("native broad support changed its original sharp geometry or protection")
+                continue
             added_role = added_roles.pop((edge.observation_id, edge.aggregate_support_id), None)
             if edge.added_regional_tone_role != added_role:
                 raise ValueError("native role authority does not match its aggregate tone evidence")

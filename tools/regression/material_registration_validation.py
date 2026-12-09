@@ -58,6 +58,14 @@ def _derived_physical_records(values, *, outer=False):
 def replay_registered_aggregate_edges(lane, *, read_proof):
     """Rebuild both complete stages from the pre-connection source ledger."""
     proof = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
+    phase_input = read_proof(lane["phase_input"], TemplatePhaseInput)
+    if proof.source is None or phase_input.sequence_measurement_sets != proof.source.measurements:
+        raise ValueError("aggregate resolution changed its original query inventory")
+    return _replay_aggregate_stages(proof, lane["observations"], lane["measurement_work"]["aggregate_edge_work"],
+                                    read_proof=read_proof)
+
+
+def _replay_aggregate_stages(proof, observations, raw_work, *, read_proof):
     source = proof.source
     if source is None or not source.measurements:
         raise ValueError("aggregate resolution lost its original registered source")
@@ -65,15 +73,11 @@ def replay_registered_aggregate_edges(lane, *, read_proof):
     lattice = baseline.query.trace_positions_px
     original = (proof.baseline_observations if proof.coherent_role_projection is None
                 else proof.coherent_role_projection)
-    phase_input = read_proof(lane["phase_input"], TemplatePhaseInput)
-    if phase_input.sequence_measurement_sets != source.measurements:
-        raise ValueError("aggregate resolution changed its original query inventory")
     transitions = {str(point.transition_id): point
                    for measurement in source.measurements
                    for point in (*measurement.transitions, *measurement.cross_height_transitions,
                                  *measurement.broad_material_transitions)}
-    works = tuple(read_proof(item, AggregateEdgeWork)
-                  for item in lane["measurement_work"]["aggregate_edge_work"])
+    works = tuple(read_proof(item, AggregateEdgeWork) for item in raw_work)
     validate_aggregate_edge_work_stages(works)
     remaining = max(0, source.maximum_value_visits - proof.work.value_visit_bound)
     persistent = proof.work.persistent_input_bytes + proof.work.retained_bytes
@@ -84,20 +88,39 @@ def replay_registered_aggregate_edges(lane, *, read_proof):
             ("cross_height_edges", "broad_material_edges"),
             ("cross_height_edge_resolutions", "broad_material_edge_resolutions"), works, strict=True):
         aggregates = tuple(read_proof(item, BoundaryEdgeObservation)
-                           for item in lane["observations"][key])
+                           for item in observations[key])
         result = resolve_aggregate_edge_support(resolved, aggregates, transitions,
             registered_trace_lattice=lattice, aggregate_basis=basis,
             bind_direct_edge=basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
             maximum_value_visits=remaining, maximum_temporary_bytes=source.maximum_temporary_bytes,
-            persistent_input_bytes=persistent)
+            persistent_input_bytes=persistent,
+            registered_measurements=source.measurements)
         recorded = tuple(read_proof(item, AggregateEdgeResolution)
-                         for item in lane["observations"][result_key])
+                         for item in observations[result_key])
         if result.work != recorded_work or result.resolutions != recorded:
             raise ValueError("aggregate resolution changed its complete physical matches or original work")
         resolved = result.edges
         remaining = max(0, remaining - result.work.value_visit_bound)
         persistent += result.work.retained_byte_bound
     return resolved
+
+
+def validate_native_broad_registration(lane, proof, *, read_proof):
+    registration = lane["native_broad_registration"]
+    works = lane["aggregate_edge_work"]
+    count = sum(read_proof(raw, AggregateEdgeWork).native_broad_bound_edge_count for raw in works)
+    if not count and registration is None:
+        return
+    if not count or proof is None or not isinstance(registration, dict) or set(registration) != {
+            "cross_height_edges", "broad_material_edges", "cross_height_edge_resolutions",
+            "broad_material_edge_resolutions", "supported_edges"}:
+        raise ValueError("ordinary report lost its complete native broad registration")
+    resolved = _replay_aggregate_stages(proof, registration, works, read_proof=read_proof)
+    expected = tuple(edge for edge in resolved if edge.native_broad_support is not None)
+    actual = tuple(read_proof(raw, BoundaryEdgeObservation) for raw in registration["supported_edges"])
+    if len(expected) != count or {item.observation_id: item for item in expected} != {
+            item.observation_id: item for item in actual} or len(actual) != count:
+        raise ValueError("ordinary report changed its native broad qualified boundaries")
 
 
 def validate_registered_material_evidence(lane):

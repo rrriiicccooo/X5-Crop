@@ -145,6 +145,8 @@ def _validate_registered_measurement_parents(lane, context, plan, source_extent)
 
 
 def _validate_query_coverage(query, receipt, source_extent, batch_floor):
+    from x5crop.detection.photo_geometry.registered_measurement import native_broad_baseline_pixel_queries
+
     spec = PHOTO_BOUNDARY_MEASUREMENT_SPEC
     counts = tuple(max(0, math.floor(interval.maximum) - math.ceil(interval.minimum) + 1)
                    for interval in query.search_intervals_px)
@@ -159,7 +161,12 @@ def _validate_query_coverage(query, receipt, source_extent, batch_floor):
     factor = (4 if query.purpose == QueryPurpose.COARSE_STRIP_SHORT else 1) if coarse else (
         2 * spec.local_measurement_work_radius_px(query.boundary_axis_scale_px_per_mm.maximum) + 2
         if baseline else 1)
-    pixels = receipt.completed_coordinate_count * factor + receipt.native_texture_pixel_query_count
+    length = source_extent.width if query.boundary_axis == BoundaryAxis.X else source_extent.height
+    native_broad_pixels = receipt.native_broad_pixel_query_count
+    if native_broad_pixels not in (0, native_broad_baseline_pixel_queries(query, length)):
+        raise ValueError('independent runner changed its native material trace work')
+    pixels = (receipt.completed_coordinate_count * factor + receipt.native_texture_pixel_query_count
+              + native_broad_pixels)
     # Coarse short reads gray + RGB, while its original block ledger belongs
     # to the gray aggregate pass (observe_coarse_strip_support preserves it).
     block_pixels = receipt.completed_coordinate_count if coarse else pixels
@@ -167,7 +174,6 @@ def _validate_query_coverage(query, receipt, source_extent, batch_floor):
               max(1, math.ceil(max(1, block_pixels) / spec.maximum_streaming_block_pixels)))
     if receipt.pixel_query_count != pixels or receipt.streaming_block_count != blocks:
         raise ValueError('independent runner changed its original query pixel or block work')
-    length = source_extent.width if query.boundary_axis == BoundaryAxis.X else source_extent.height
     if coarse:
         batch_floor = (len(counts) + 1) * length  # uint8 stack + median profile
         if query.purpose == QueryPurpose.COARSE_STRIP_SHORT:

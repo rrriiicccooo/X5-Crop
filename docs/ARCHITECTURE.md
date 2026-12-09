@@ -593,13 +593,19 @@ texture 上界时才为 `supported`；否则明确为 `tone_unresolved` 或 `mat
 
 ### 6.3 跨高度 aggregate 与宽缓 material boundary
 
-`SEQUENCE_BASELINE` 只生成一次全长灰度测量，`SEQUENCE_ANCHOR_WINDOW` 只切出已经登记的坐标与
-transition ownership。它固定分成三个高度区域，并保留两种互不冒充的测量来源：
+`SEQUENCE_BASELINE` 在全部已登记 trace 上生成全长测量，`SEQUENCE_ANCHOR_WINDOW` 只切出已经登记的
+坐标与 transition ownership。固定的三个高度区域使用两种测量来源。
 
 - `CROSS_HEIGHT_AGGREGATE` 在原有局部 signed gradient、tone 与 texture 上联合弱信号；
 - `BROAD_MATERIAL_TRACE` 在每条真实 trace 上同时使用 `0.25 mm` 与 `0.50 mm` 两个物理尺度的 signed tone、两侧
   texture 与 material uniformity。两个尺度必须保持相同 polarity，同一侧必须在两个尺度上都是更均匀的
-  background，完整 tone contrast 下界还必须高于该侧 texture 上界与 uint8 量化步长。
+  background，完整 tone contrast 下界还必须高于该侧 texture 上界与对应量化步长。
+
+宽缓响应优先使用同一批 trace 的原始 16 位 Rec.709 亮度，复用粗测的核和一个原生码值量化步长。
+首行读取前按完整 baseline 预检三通道读取和数值缓冲。设长轴源长度为 L、trace 数为 T，读取费用为
+`3LT`，单行原生亮度、数值与差分缓冲为 `16L + 8max(0,L−1)` 字节。资源不足时整批沿用既有
+8 位宽缓响应。Sharp、跨高度聚合和原峰来源继续用原灰度测量。Baseline receipt 登记原生读取费用，
+各窗口的宽缓峰标记所用亮度精度。普通与开发验证按原整数源长和完整 trace lattice 核对这份费用。
 
 Broad 不再将不同 trace 的 tone 求均值后冒充代表点坐标：不等对比度会移动聚合峰，甚至在真实直线
 边界上排除代表 trace 的真实位置。每份 `BroadMaterialTraceObservation` 的 canonical、localization、
@@ -742,9 +748,20 @@ cross-height metadata 另按 `1024A+16T(A+1)` 预留访问，A 为原 aggregate 
 | aggregate 与既有 edge/material 的关系 | typed resolution | 权限 |
 |---|---|---|
 | cross-height 唯一匹配一条空间支持不足的 direct edge | `bound_direct_edge` | 保留 direct native coordinate，以 `aggregate_union` 补足三区域支持，只计一份相关证据 |
-| broad 唯一匹配一条既有 edge | `matched_existing_edge` | 保留既有 edge 原 basis；单根宽缓边不增加坐标或 direct-role 权限 |
+| 原生宽缓路径与两区 sharp 边逐点唯一对应，且整组共同直线域成立 | `bound_direct_edge` | 通过 `aggregate_union` 把完整的空间支持传给同一条 sharp 边，保留一份证据和两套保护范围 |
+| broad 有一般匹配且对应证据未完整 | `matched_existing_edge` | 保留原生 sharp 坐标和资格，记录材料匹配 |
 | 没有匹配既有 edge | `standalone_edge` | 只进入 evidence、report 与 Debug；除完整 separator pair，或下述合格 outer-material pair 的内侧 boundary 外，不进入 phase 或 placement |
 | 两条已解析 aggregate edge 依次具备 END/START 角色，且其间 material 由三个高度区域共同支持 | `standalone/matched edge + aggregate separator band` | 作为一份 `separator_pair` 投影到 placement；实测 gap 可以约束该 adjacency 的 local advance |
+
+原生宽缓补足要求保留完整三区多数的已登记路径，sharp 至少有两个原生区域，且两条边的原生直线联合域
+相交。完整匹配账本在两端均须唯一。每一个保留的 sharp 原峰以原 `peak_source` 坐标核验，同一原 query
+和同一 trace 上覆盖该坐标的完整宽缓峰须唯一，且属于该路径。两侧证据须满足原梯度和次级门槛、同极性
+及同一外侧背景关系。缺少、竞争或未经原生精度测得的材料峰仍保留在原账本。`NativeBroadEdgeSupport`
+保存全部逐点对应和共同直线域，原 sharp 位置、拟合、原生物理域和定位保护继续由原 raw 拥有，最终完整
+位置与方向保护取两套原范围的 hull。独立 rank 和照片角色沿用同一 sharp 身份，追加连接测量的资格由既有
+跨高度 aggregate 机制拥有。照片序号、分隔和输出安全仍按各自完整证据决定。
+补足在完整聚合批次原值访问及内存账本内完成。普通报告保存成功项所用的完整聚合输入及两阶段结果，
+普通和开发报告重放同源匹配、联合域和资源预检。开发报告同时核对原宽缓测量及完整路径登记。
 | 匹配的既有 edge 已覆盖三个高度区域，或已由另一 aggregate 支持 | `redundant_existing_edge` | 保留既有 edge，不重复计票，也不能让未成 pair 的 aggregate edge 进入 placement |
 | aggregate pair 的任一 resolved edge 已属于一组 supported direct/较早 aggregate separator | 保留原 separator 为 canonical | 新 pair 只作诊断，不能用另一侧重新解释同一物理 edge 或改变既有 placement |
 | 同一 aggregate 匹配多个既有 edge | `multiple_compatible_existing_edges` | typed contradiction，不授予 aggregate 权限 |

@@ -97,6 +97,7 @@ class SequenceConnectionEvidence:
 
 def eligible_sequence_connection_parent(parent):
     return (parent.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
+            and parent.native_broad_support is None
             and bool(parent.qualified_anchor_roles) and parent.physical_line_region is not None
             and parent.position_protection_interval_px is not None)
 

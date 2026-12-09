@@ -1,7 +1,7 @@
 """Typed, candidate-independent photo-boundary observations."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 import math
 
@@ -79,6 +79,25 @@ class BoundaryEdgeMeasurementBasis(str, Enum):
 
 
 @dataclass(frozen=True)
+class NativeBroadEdgeSupport:
+    paired_transition_ids: tuple[tuple[ObservationId, ObservationId], ...]
+    shared_line_region: PhysicalLineRegion
+    full_position_interval_px: FiniteInterval
+    full_direction_interval_degrees: FiniteInterval
+
+    def __post_init__(self) -> None:
+        if (not self.paired_transition_ids
+                or any(len(pair) != 2 or any(not isinstance(value, ObservationId) for value in pair)
+                       for pair in self.paired_transition_ids)
+                or len({identity for pair in self.paired_transition_ids for identity in pair})
+                    != 2 * len(self.paired_transition_ids)
+                or not isinstance(self.shared_line_region, PhysicalLineRegion)
+                or not isinstance(self.full_position_interval_px, FiniteInterval)
+                or not isinstance(self.full_direction_interval_degrees, FiniteInterval)):
+            raise ValueError("native broad support changed its complete original correspondence")
+
+
+@dataclass(frozen=True)
 class BoundaryEdgeObservation:
     observation_id: ObservationId
     run_id: str
@@ -105,6 +124,17 @@ class BoundaryEdgeObservation:
     sequence_connection_constraint: SequenceConnectionConstraint | None = None
     raw_evidence_group_id: ObservationId | None = None
     added_regional_tone_role: BoundaryRole | None = None
+    native_broad_support: NativeBroadEdgeSupport | None = None
+
+    def with_native_broad_support(self, aggregate_id: ObservationId,
+                                  support: NativeBroadEdgeSupport) -> BoundaryEdgeObservation:
+        def protect(original, measured):
+            return FiniteInterval(min(original.minimum, measured.minimum), max(original.maximum, measured.maximum))
+
+        return replace(self, measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE,
+            aggregate_support_id=aggregate_id, native_broad_support=support,
+            full_position_interval_px=protect(self.full_position_interval_px, support.full_position_interval_px),
+            full_direction_interval_degrees=protect(self.full_direction_interval_degrees, support.full_direction_interval_degrees))
 
     @property
     def effective_full_position_interval_px(self):
@@ -121,6 +151,20 @@ class BoundaryEdgeObservation:
         if self.raw_evidence_group_id is not None and not isinstance(self.raw_evidence_group_id, ObservationId):
             raise TypeError("native raw correlation requires its typed source group")
         protection, constraint = self.position_protection_interval_px, self.sequence_connection_constraint
+        broad = self.native_broad_support
+        if broad is not None and (
+                not isinstance(broad, NativeBroadEdgeSupport)
+                or self.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
+                or self.physical_line_region is None or constraint is not None
+                or self.added_regional_tone_role is not None
+                or broad.shared_line_region.reference_trace_px != self.reference_trace_px
+                or protection is None or self.full_direction_interval_degrees is None
+                or any(not self.full_position_interval_px.contains(endpoint)
+                       for endpoint in (broad.full_position_interval_px.minimum, broad.full_position_interval_px.maximum))
+                or any(not self.full_direction_interval_degrees.contains(endpoint)
+                       for endpoint in (broad.full_direction_interval_degrees.minimum, broad.full_direction_interval_degrees.maximum))
+                or tuple(sharp for sharp, _material in broad.paired_transition_ids) != self.transition_ids):
+            raise ValueError("native broad support changed the original sharp edge")
         if protection is not None and (not isinstance(protection,FiniteInterval)
                 or protection.minimum < self.full_position_interval_px.minimum-1.e-9
                 or protection.maximum > self.full_position_interval_px.maximum+1.e-9

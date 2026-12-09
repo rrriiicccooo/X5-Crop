@@ -9,6 +9,7 @@ from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePola
 from x5crop.detection.photo_geometry.sequence_polarity_views import prepare_sequence_polarity_views
 from x5crop.detection.photo_geometry.sequence_connections import sequence_connection_persistent_input_bound
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
+from .material_registration_validation import validate_native_broad_registration
 
 
 def replay_sequence_polarity(proof):
@@ -61,6 +62,7 @@ def validate_sequence_polarity(record, *, read_proof):
         lane['lane_id']:lane for lane in record['development']['lanes']}
     for lane in record['photo_geometry']['lanes']:
         raw, raw_work = lane['sequence_polarity_views'],lane['sequence_polarity_work']
+        proof = None
         if raw is None:
             if raw_work is not None:
                 raise ValueError('native polarity lost its complete source proof')
@@ -83,6 +85,7 @@ def validate_sequence_polarity(record, *, read_proof):
             replayed = replay_sequence_polarity(proof)
             groups = {str(edge.observation_id):typed_read_model(edge.raw_evidence_group_id)
                       for edge in replayed.sequence_edges}
+        validate_native_broad_registration(lane, proof, read_proof=read_proof)
 
         def visit(value):
             if isinstance(value,dict):
@@ -108,9 +111,15 @@ def validate_sequence_polarity(record, *, read_proof):
                 raise ValueError('native polarity changed its original profiles or published a partial view')
             if replayed is not None:
                 observations = detail['observations']
+                registration = lane['native_broad_registration']
+                if registration is not None and any(registration[key] != observations[key] for key in (
+                        'cross_height_edges', 'broad_material_edges', 'cross_height_edge_resolutions',
+                        'broad_material_edge_resolutions')):
+                    raise ValueError('development changed the ordinary native broad registration')
                 proof.validate_native_observations(
                     tuple(read_proof(edge, BoundaryEdgeObservation) for edge in observations['sequence_edges']),
-                    tuple(read_proof(item, AggregateEdgeResolution) for item in observations['cross_height_edge_resolutions']),
+                    tuple(read_proof(item, AggregateEdgeResolution) for item in (
+                        *observations['cross_height_edge_resolutions'], *observations['broad_material_edge_resolutions'])),
                 )
 
 

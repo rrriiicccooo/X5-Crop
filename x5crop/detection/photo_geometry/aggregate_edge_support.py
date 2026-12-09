@@ -11,16 +11,23 @@ from ..robust_statistics import REGISTERED_UINT8_QUANTIZATION_STEP
 from .cross_height_transition_measurement import spatial_region_trace_ordinals
 from .interval_math import intersect
 from .aggregate_edge_work import AggregateEdgeWork, AggregateEdgeWorkFailure
+from .broad_material_transition_measurement import broad_material_trace_support_qualified
 from .robust_line_fit import (
     intersect_physical_line_regions, physical_line_region_intersection_work_bound,
 )
 from .measurement_model import (
+    BroadMaterialTraceObservation,
     CrossHeightTransitionRegionObservation,
+    MaterialBackgroundSide,
+    PhotoBoundaryMeasurementSet,
+    PhotoBoundaryTransition,
     SequenceTransitionObservation,
+    transition_background_preference_side,
 )
 from .model import (
     BoundaryEvidenceState,
     BoundaryRole,
+    MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
@@ -31,6 +38,7 @@ from .observation_types import (
     AggregateEdgeResolution,
     AggregateEdgeResolutionFailureKind,
     AggregateEdgeResolutionKind,
+    NativeBroadEdgeSupport,
     OuterMaterialBoundaryObservation,
     SeparatorBandMeasurementBasis,
     SeparatorBandObservation,
@@ -120,6 +128,40 @@ def _marginally_compatible(
         )
         is not None
     )
+
+
+def _native_broad_support(existing, aggregate, transitions, broad_by_trace, complete_peak_groups, shared,
+                          spatial_supports, lattice):
+    if (shared is None or existing.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            or spatial_supports[existing.observation_id] < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+            or existing.position_protection_interval_px is None
+            or len(existing.qualified_anchor_roles) != 1
+            or existing.qualified_anchor_roles != aggregate.qualified_anchor_roles
+            or not broad_material_trace_support_qualified(lattice, aggregate.trace_coordinates_px)):
+        return None
+    support_ids = frozenset(aggregate.transition_ids)
+    pairs = []
+    spec = PHOTO_BOUNDARY_MEASUREMENT_SPEC
+    for identity in existing.transition_ids:
+        sharp = transitions[str(identity)]
+        if (not isinstance(sharp, PhotoBoundaryTransition) or sharp.peak_source is None
+                or (sharp.query_id, sharp.peak_source.group_id) not in complete_peak_groups
+                or sharp.polarity != existing.polarity or sharp.gradient_z < spec.gradient_z_minimum
+                or max(sharp.tone_z, sharp.texture_z) < spec.tone_or_texture_z_minimum):
+            return None
+        coordinate = float(sharp.peak_source.source_coordinate_px)
+        matches = tuple(point for point in broad_by_trace.get((sharp.query_id, sharp.trace_coordinate_px), ())
+                        if point.physical_position_interval_px.contains(coordinate))
+        if len(matches) != 1:
+            return None
+        material = matches[0]
+        outside = -1 if material.background_side == MaterialBackgroundSide.LEFT else 1
+        if (material.transition_id not in support_ids or material.polarity != sharp.polarity
+                or transition_background_preference_side(sharp) != outside):
+            return None
+        pairs.append((identity, material.transition_id))
+    return NativeBroadEdgeSupport(tuple(pairs), shared, aggregate.full_position_interval_px,
+                                  aggregate.full_direction_interval_degrees)
 
 
 @dataclass(frozen=True)
@@ -228,6 +270,7 @@ def resolve_aggregate_edge_support(
     maximum_value_visits: int,
     maximum_temporary_bytes: int,
     persistent_input_bytes: int,
+    registered_measurements: tuple[PhotoBoundaryMeasurementSet, ...] = (),
 ) -> AggregateEdgeSupportResult:
     """Resolve each aggregate once without giving correlated pixels two votes."""
 
@@ -320,6 +363,7 @@ def resolve_aggregate_edge_support(
             tone_trace_regions = tuple(tuple(registered_trace_lattice[i] for i in ordinals)
                 for ordinals in spatial_region_trace_ordinals(registered_trace_lattice))
         regional_tone_roles = {}
+        native_aggregate_ids = set()
         for group, edges in enumerate((existing_edges, aggregate_edges)):
             identity.update(str(group).encode('ascii'))
             for edge in edges:
@@ -331,6 +375,11 @@ def resolve_aggregate_edge_support(
                     role = _regional_tone_role(evidence, edge.polarity)
                     if role is not None:
                         regional_tone_roles[edge.observation_id] = role
+                if group == 1 and aggregate_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE:
+                    material = tuple(transitions[str(value)] for value in edge.transition_ids)
+                    if all(isinstance(point, BroadMaterialTraceObservation) and point.native_broad_luma
+                           for point in material):
+                        native_aggregate_ids.add(edge.observation_id)
                 encoded = repr(key).encode('utf-8')
                 if len(encoded) > maximum_key_bytes:
                     raise RuntimeError('aggregate input identity exceeded its preflight representation')
@@ -341,7 +390,27 @@ def resolve_aggregate_edge_support(
         matches = {aggregate.observation_id: tuple(existing for existing in existing_edges
             if _marginally_compatible(existing, aggregate, query_ids, roles)) for aggregate in aggregate_edges
             if aggregate_support_counts[aggregate.observation_id] == SPATIAL_SUPPORT_REGION_COUNT}
+        broad_by_trace = {}
+        complete_peak_groups = set()
+        broad_storage = 0
+        if native_aggregate_ids and registered_measurements:
+            broad_raw_count = sum(len(window.broad_material_transitions) + len(window.peak_source_groups)
+                                  for window in registered_measurements)
+            broad_storage = 4096 + 128 * (broad_raw_count + e)
+            broad_planning = 128 * broad_raw_count
+            budget.counts['metadata_work_preflight_bound'] += broad_planning
+            budget.preflight(broad_planning, AggregateEdgeWorkFailure.METADATA_WORK)
+            budget.reserve(metadata_memory + broad_storage, AggregateEdgeWorkFailure.METADATA_STORAGE)
+            budget.charge('metadata_value_visit_bound', broad_planning, AggregateEdgeWorkFailure.METADATA_WORK)
+            for window in registered_measurements:
+                for point in window.broad_material_transitions:
+                    broad_by_trace.setdefault((point.query_id, point.trace_coordinate_px), []).append(point)
+                complete_peak_groups.update((window.query.query_id, group.primitive_id)
+                    for group in window.peak_source_groups if group.complete and group.selection_basis == 'gradient')
+        else:
+            native_aggregate_ids.clear()
         numerical = numerical_memory = maximum_clips = maximum_vertex_evaluations = 0
+        maximum_joint_vertices = 0
         for aggregate in aggregate_edges:
             for existing in matches.get(aggregate.observation_id, ()):
                 if existing.physical_line_region is None or aggregate.physical_line_region is None:
@@ -354,31 +423,44 @@ def resolve_aggregate_edge_support(
                 numerical_memory = max(numerical_memory, 128 * bound['scratch_vertex_bound'])
                 maximum_clips += bound['polygon_clip_count']
                 maximum_vertex_evaluations += bound['polygon_vertex_evaluation_count']
+                maximum_joint_vertices = max(maximum_joint_vertices, bound['scratch_vertex_bound'])
+        broad_pair_work = 0
+        if native_aggregate_ids:
+            largest_trace = max(map(len, broad_by_trace.values()), default=0)
+            broad_pair_work = 128 * (e * a + len(native_aggregate_ids) * (t + 1) * (largest_trace + 1))
+            broad_storage += len(native_aggregate_ids) * (2048 + 256 * t + 128 * maximum_joint_vertices)
         result_upper = _result_work_bound(e, a, matches, identity_characters, final_count=e + a)
         budget.counts['metadata_work_preflight_bound'] += result_upper
         budget.counts.update(metadata_complete=True, retained_byte_bound=4096,
-            numerical_work_preflight_bound=numerical + result_upper)
+            numerical_work_preflight_bound=numerical + result_upper + broad_pair_work)
         # Reserve the unchanged result materialization before any physical
         # check. Only the actually executed part is charged below.
-        budget.preflight(numerical + result_upper, AggregateEdgeWorkFailure.NUMERICAL_WORK)
+        budget.preflight(numerical + result_upper + broad_pair_work, AggregateEdgeWorkFailure.NUMERICAL_WORK)
         retained_upper = 4096 + 128 * n + 512 * a + 16 * e * a + 1024 * min(e, a)
-        budget.reserve(metadata_memory + numerical_memory + retained_upper,
+        budget.reserve(metadata_memory + numerical_memory + retained_upper + broad_storage,
                        AggregateEdgeWorkFailure.NUMERICAL_STORAGE)
-        budget.charge('numerical_value_visit_bound', numerical, AggregateEdgeWorkFailure.NUMERICAL_WORK)
+        budget.charge('numerical_value_visit_bound', numerical + broad_pair_work, AggregateEdgeWorkFailure.NUMERICAL_WORK)
         clips = dict(polygon_clip_count=0, polygon_vertex_evaluation_count=0)
+        native_joints = {}
         for aggregate in aggregate_edges:
             candidates = matches.get(aggregate.observation_id)
             if candidates is None:
                 continue
             accepted = []
+            first_joint = None
             for existing in candidates:
                 left, right = existing.physical_line_region, aggregate.physical_line_region
                 if left is not None and right is not None:
                     budget.counts['physical_pair_count'] += 1
-                    if intersect_physical_line_regions(left, right, work=clips) is None:
+                    common = intersect_physical_line_regions(left, right, work=clips)
+                    if common is None:
                         continue
+                    if not accepted:
+                        first_joint = common
                 accepted.append(existing)
             matches[aggregate.observation_id] = tuple(accepted)
+            if len(accepted) == 1 and aggregate.observation_id in native_aggregate_ids and first_joint is not None:
+                native_joints[aggregate.observation_id] = first_joint
         budget.counts.update(clips)
         if (clips['polygon_clip_count'] > maximum_clips
                 or clips['polygon_vertex_evaluation_count'] > maximum_vertex_evaluations):
@@ -398,6 +480,12 @@ def resolve_aggregate_edge_support(
         ObservationId,
         list[BoundaryEdgeObservation],
     ] = {}
+    complete_broad_matches = {}
+    if native_joints:
+        for values in matches.values():
+            for existing in values:
+                identity = existing.observation_id
+                complete_broad_matches[identity] = complete_broad_matches.get(identity, 0) + 1
     for aggregate in aggregate_edges:
         if (
             aggregate_support_counts[aggregate.observation_id]
@@ -415,6 +503,8 @@ def resolve_aggregate_edge_support(
     if len(existing_by_id) != len(existing_edges):
         raise ValueError("existing sequence edges must be unique")
     final_edges = dict(existing_by_id)
+    native_support_bytes = 0
+    native_support_count = 0
     if any(
         aggregate.observation_id in final_edges
         for aggregate in aggregate_edges
@@ -498,13 +588,22 @@ def resolve_aggregate_edge_support(
             )
             continue
         if not bind_direct_edge:
+            broad = (None if complete_broad_matches.get(existing.observation_id) != 1 else
+                _native_broad_support(existing, aggregate, transitions, broad_by_trace, complete_peak_groups,
+                                      native_joints.get(aggregate.observation_id), spatial_supports,
+                                      registered_trace_lattice))
+            kind = AggregateEdgeResolutionKind.MATCHED_EXISTING_EDGE
+            if broad is not None:
+                final_edges[existing.observation_id] = existing.with_native_broad_support(aggregate.observation_id, broad)
+                native_support_bytes += (2048 + 256 * len(broad.paired_transition_ids)
+                                         + 128 * len(broad.shared_line_region.vertices))
+                native_support_count += 1
+                kind = AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE
             resolutions.append(
                 AggregateEdgeResolution(
                     support_observation_id=aggregate.observation_id,
                     state=EvidenceState.SUPPORTED,
-                    kind=(
-                        AggregateEdgeResolutionKind.MATCHED_EXISTING_EDGE
-                    ),
+                    kind=kind,
                     compatible_existing_edge_ids=compatible_ids,
                     final_edge_observation_id=existing.observation_id,
                     failure_kind=None,
@@ -574,7 +673,9 @@ def resolve_aggregate_edge_support(
     )
     budget.counts['retained_byte_bound'] = (4096 + 128 * n + 512 * a
         + 16 * sum(len(values) for values in matches.values())
-        + 1024 * sum(r.kind == AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE for r in resolutions))
+        + 1024 * sum(r.kind == AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE for r in resolutions)
+        + native_support_bytes)
+    budget.counts['native_broad_bound_edge_count'] = native_support_count
     return AggregateEdgeSupportResult(final_edges, resolutions, budget.freeze())
 
 

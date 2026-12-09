@@ -30,8 +30,10 @@ from .model import (
 )
 from .registered_transition_measurement import (
     TraceMeasurement,
+    measure_native_broad_material_trace,
     measure_trace,
     measured_transition_peaks,
+    native_broad_material_scratch_bytes,
     trace_storage_bytes,
     scalar_trace_buffer_reservation,
     window_prefix_cache_bytes,
@@ -50,6 +52,12 @@ _BASELINE_WINDOWS = (
 )
 _BASELINE_PURPOSES = frozenset(purpose for purpose, _windows in _BASELINE_WINDOWS)
 _PEAK_SOURCE_WINDOWS = frozenset(purpose for _baseline, windows in _BASELINE_WINDOWS for purpose in windows)
+
+
+def native_broad_baseline_pixel_queries(query, source_axis_length):
+    if query.purpose != QueryPurpose.SEQUENCE_BASELINE:
+        return 0
+    return 3 * source_axis_length * len(query.trace_positions_px)
 
 
 def make_photo_boundary_measurement_field(
@@ -72,6 +80,7 @@ def _measure_query(
     peak_source_budget_bytes: int | None = None,
     peak_source_preflight_completed: bool = True,
     peak_source_planning_value_visit_bound: int = 0,
+    native_broad_pixel_queries: int = 0,
 ) -> PhotoBoundaryMeasurementSet:
     registered_coordinate_count = sum(
         max(
@@ -87,7 +96,7 @@ def _measure_query(
     broad_material_transitions = ()
     broad_material_association = None
     peak_temporary = max(retained_temporary_bytes, premeasurement_peak_bytes)
-    pixel_query_count = 0
+    pixel_query_count = native_broad_pixel_queries
     completed_coordinates = 0
     completed_traces = 0
     source_traces = []
@@ -252,6 +261,7 @@ def _measure_query(
             pixel_query_count=pixel_query_count,
             peak_temporary=peak_temporary,
             complete=False,
+            native_broad_pixel_queries=native_broad_pixel_queries,
         )
         _, receipt, sources, groups = peak_source_receipt((), receipt, source_traces, source_capture,
             preflight_skipped=source_preflight_skipped, planning_value_visit_bound=peak_source_planning_value_visit_bound)
@@ -273,6 +283,7 @@ def _measure_query(
         pixel_query_count=pixel_query_count,
         peak_temporary=peak_temporary,
         complete=True,
+        native_broad_pixel_queries=native_broad_pixel_queries,
     )
     transitions, receipt, sources, groups = peak_source_receipt(
         tuple(transitions), receipt, source_traces, source_capture, preflight_skipped=source_preflight_skipped,
@@ -360,6 +371,7 @@ def _premeasure_registered_windows(
     capture_peak_sources: bool = True,
     *,
     prefix_cache_budget_bytes: int | None = None,
+    native_broad: bool = False,
 ) -> tuple[dict[str, tuple[TraceMeasurement, ...]], int, int]:
     queries = (baseline, *windows)
     first = baseline
@@ -386,6 +398,8 @@ def _premeasure_registered_windows(
             # kernel plus cache cannot fit the source's remaining pool.
             need = scalar_trace_buffer_reservation(values.size, values.size,
                 prefix_cache_capacity_bytes=required)
+            if native_broad:
+                need += native_broad_material_scratch_bytes(values.size)
             if retained_bytes + need <= cache_budget:
                 capacity = required
         measured = measure_trace(
@@ -393,11 +407,16 @@ def _premeasure_registered_windows(
             baseline.search_intervals_px[trace_ordinal],
             scale,
             spec,
-            include_broad_material=broad,
+            include_broad_material=broad and not native_broad,
             prefix_cache_capacity_bytes=capacity,
             peak_source_context=((field.source_id, field.source_extent, first.boundary_axis, trace)
                 if capture_peak_sources else None),
         )
+        if native_broad:
+            rgb = (field.source_rgb[trace, :, :] if first.boundary_axis == BoundaryAxis.X
+                   else field.source_rgb[:, trace, :])
+            measured = measure_native_broad_material_trace(measured, rgb, scale, spec,
+                                                          prefix_cache_capacity_bytes=capacity)
         retained_bytes += trace_storage_bytes(measured)
         # All earlier traces remain live. The per-trace work allowance is
         # additional to retained storage, conservatively covering overlap
@@ -436,6 +455,7 @@ def _coverage_receipt(
     pixel_query_count: int,
     peak_temporary: int,
     complete: bool,
+    native_broad_pixel_queries: int = 0,
 ) -> PhotoBoundaryCoverageReceipt:
     return PhotoBoundaryCoverageReceipt(
         query_id=query.query_id,
@@ -459,6 +479,7 @@ def _coverage_receipt(
         ),
         peak_temporary_bytes=peak_temporary,
         complete=complete,
+        native_broad_pixel_query_count=native_broad_pixel_queries,
     )
 
 
@@ -570,10 +591,23 @@ def measure_registered_queries(
         baseline, windows = group
         capture_sources = capture_cross_sources
         source_preflight_completed = True
+        native_broad_pixels = 0
         if baseline.purpose == QueryPurpose.SEQUENCE_BASELINE:
             used_visits = existing_peak_source_value_visit_bound + sum(
                 m.coverage.peak_source_value_visit_bound + m.coverage.native_texture_value_visit_bound
                 for m in results.values())
+            length = field.source_extent.width if baseline.boundary_axis == BoundaryAxis.X else field.source_extent.height
+            # Reserve the native RGB samples for every registered trace before
+            # reading it. The broad response still uses the same two windows.
+            native_reads = native_broad_baseline_pixel_queries(baseline, length)
+            broad_buffers = sum(scalar_trace_buffer_reservation(length,
+                max(0, math.floor(i.maximum) - math.ceil(i.minimum) + 1))
+                for i in baseline.search_intervals_px)
+            native_scratch = native_broad_material_scratch_bytes(length)
+            if (registered_pixels + used_visits + native_reads <= pixel_limit
+                    and origin_retained + broad_buffers + native_scratch <= source_limit):
+                native_broad_pixels = native_reads
+                registered_pixels += native_reads
             # Length-only admission precedes the new domain/buffer scans. An
             # exhausted original pool cannot pay their fixed per-trace/domain
             # scan and per-window capture preflights.
@@ -588,16 +622,18 @@ def measure_registered_queries(
                                               for i in q.search_intervals_px) + 32 for q in windows)
                 # Complete per-trace construction bounds include broad and
                 # optional prefixes, over-reserving all construction scratch.
-                length = field.source_extent.width if baseline.boundary_axis == BoundaryAxis.X else field.source_extent.height
                 cache = window_prefix_cache_bytes(length)
                 buffers = sum(scalar_trace_buffer_reservation(length,
                     max(0, math.floor(i.maximum) - math.ceil(i.minimum) + 1),
                     prefix_cache_capacity_bytes=cache) for i in baseline.search_intervals_px)
+                if native_broad_pixels:
+                    buffers += native_scratch
                 capture_sources = (registered_pixels + used_visits + source_visits <= pixel_limit
                                    and origin_retained + buffers <= source_limit)
         premeasured, retained_bytes, peak_bytes = _premeasure_registered_windows(
             field, baseline, windows, spec, capture_sources,
             prefix_cache_budget_bytes=max(0, source_limit-origin_retained),
+            native_broad=bool(native_broad_pixels),
         )
         for member in sorted((baseline, *windows), key=lambda item: item.registration_index):
             retain(_measure_query(
@@ -609,6 +645,7 @@ def measure_registered_queries(
                 peak_source_planning_value_visit_bound=(32 * len(baseline.trace_positions_px)
                     if source_preflight_completed and member is baseline
                     and baseline.purpose == QueryPurpose.SEQUENCE_BASELINE else 0),
+                native_broad_pixel_queries=native_broad_pixels if member is baseline else 0,
             ))
         # Each lattice is fully consumed before another is premeasured.
         # Reports retain scalar/transition facts, never these pixel arrays.

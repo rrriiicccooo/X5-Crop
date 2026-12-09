@@ -44,6 +44,7 @@ class AggregateEdgeWork:
     peak_temporary_bytes: int
     input_fingerprint: str | None
     failure_kind: AggregateEdgeWorkFailure | None
+    native_broad_bound_edge_count: int = 0
 
     @property
     def value_visit_bound(self) -> int:
@@ -82,12 +83,16 @@ class AggregateEdgeWork:
             self.numerical_value_visit_bound, self.metadata_work_preflight_bound,
             self.numerical_work_preflight_bound, self.physical_pair_count,
             self.polygon_clip_count, self.polygon_vertex_evaluation_count,
-            self.retained_byte_bound, self.peak_temporary_bytes)
+            self.retained_byte_bound, self.peak_temporary_bytes, self.native_broad_bound_edge_count)
         if any(type(v) is not int or v < 0 for v in counts) or not self.registered_trace_count:
             raise ValueError("aggregate work requires complete nonnegative integer bounds")
         if (self.failure_kind is not None
                 and not isinstance(self.failure_kind, AggregateEdgeWorkFailure)):
             raise TypeError("aggregate work requires its typed resource failure")
+        if self.native_broad_bound_edge_count and (
+                self.bind_direct_edge or not self.qualification_complete
+                or self.native_broad_bound_edge_count > min(self.aggregate_edge_count, self.existing_edge_count)):
+            raise ValueError("native broad support changed its complete qualification count")
         if (self.value_visit_bound > self.maximum_value_visits
                 or self.metadata_value_visit_bound > self.metadata_work_preflight_bound
                 or self.numerical_value_visit_bound > self.numerical_work_preflight_bound

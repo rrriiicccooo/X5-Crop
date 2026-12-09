@@ -518,6 +518,7 @@ class BroadMaterialTraceObservation:
     peak_width_px: float
     prominence: float
     local_noise: float
+    native_broad_luma: bool = False
 
     def __post_init__(self) -> None:
         numeric = (
@@ -540,6 +541,7 @@ class BroadMaterialTraceObservation:
             or self.trace_ordinal < 0
             or self.polarity not in {-1, 1}
             or not isinstance(self.background_side, MaterialBackgroundSide)
+            or type(self.native_broad_luma) is not bool
             or len(self.window_scales_mm) < 2
             or tuple(sorted(set(self.window_scales_mm)))
             != self.window_scales_mm
@@ -634,6 +636,7 @@ class PhotoBoundaryCoverageReceipt:
     peak_source_capture_attempted: bool = False
     peak_source_preflight_completed: bool = False
     peak_source_planning_value_visit_bound: int = 0
+    native_broad_pixel_query_count: int = 0
 
     @property
     def native_texture_retained_bytes(self) -> int:
@@ -667,9 +670,13 @@ class PhotoBoundaryCoverageReceipt:
             self.peak_source_reference_count,
             self.peak_source_retained_bytes,
             self.peak_source_planning_value_visit_bound,
+            self.native_broad_pixel_query_count,
         )
         if not self.query_id or any(value < 0 for value in counts):
             raise ValueError("measurement coverage receipt is invalid")
+        if (type(self.native_broad_pixel_query_count) is not int
+                or self.native_broad_pixel_query_count > self.pixel_query_count):
+            raise ValueError("native broad measurement changed its pixel work")
         if (type(self.peak_source_bound_exceeded) is not bool
                 or type(self.peak_source_capture_attempted) is not bool
                 or type(self.peak_source_preflight_completed) is not bool

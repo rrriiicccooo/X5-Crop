@@ -101,5 +101,6 @@ def measure_broad_material_transitions(
                     ),
                     peak_width_px=peak.peak_width_px,
                     prominence=peak.prominence, local_noise=peak.local_noise,
+                    native_broad_luma=measurement.native_broad_luma,
                 ))
     return tuple(observations), peak_temporary_bytes

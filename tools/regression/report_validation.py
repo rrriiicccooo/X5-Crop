@@ -4746,6 +4746,7 @@ def _validate_broad_material_traces(raw: dict[str, Any], query: PhotoBoundaryMea
 
 def _validate_registered_normalization(record: dict[str, Any]) -> None:
     from x5crop.detection.photo_geometry.native_background_texture import validate_native_background_textures
+    from x5crop.detection.photo_geometry.registered_measurement import native_broad_baseline_pixel_queries
     from x5crop.domain import WorkspaceExtent
     development = record["development"]
     measurement = development["measurement"]
@@ -4799,6 +4800,9 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             scale = baseline.boundary_axis_scale_px_per_mm.maximum
             kernel = spec.local_window_px(scale) + spec.transition_gap_px(scale)
             axis_extent = record["measurement"]["source_extent"]["width" if baseline.boundary_axis == BoundaryAxis.X else "height"]
+            native_broad_pixels = raw["coverage"]["native_broad_pixel_query_count"]
+            if native_broad_pixels not in (0, native_broad_baseline_pixel_queries(baseline, axis_extent)):
+                raise ValueError("normalization baseline changed its complete native broad trace work")
             # Mandatory retained storage: eight float64 arrays and int32
             # coordinates for every baseline trace. Broad/scratch buffers
             # may add to this lower bound; views cannot remove it.
@@ -4808,7 +4812,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 for interval in baseline.search_intervals_px
             )
             for query in (baseline, *windows):
-                coverage = by_id[query.query_id]["coverage"]
+                original = by_id[query.query_id]
+                coverage = original["coverage"]
                 count = sum(max(0, math.floor(interval.maximum) - math.ceil(interval.minimum) + 1)
                             for interval in query.search_intervals_px)
                 factor = 2 * spec.local_measurement_work_radius_px(scale) + 2 if query is baseline else 1
@@ -4817,8 +4822,12 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                     or coverage["registered_trace_count"] != len(query.trace_positions_px)
                     or coverage["registered_coordinate_count"] != count
                     or not 0 <= coverage["completed_coordinate_count"] <= count
+                    or coverage["native_broad_pixel_query_count"] != (native_broad_pixels if query is baseline else 0)
                     or coverage["pixel_query_count"] != (coverage["completed_coordinate_count"] * factor
-                                                         + coverage["native_texture_pixel_query_count"])
+                                                         + coverage["native_texture_pixel_query_count"]
+                                                         + coverage["native_broad_pixel_query_count"])
+                    or any(point["native_broad_luma"] != bool(native_broad_pixels)
+                           for point in original["broad_material_transitions"])
                     or coverage["peak_temporary_bytes"] < retained_minimum
                     or coverage["complete"] and (
                         coverage["completed_coordinate_count"] != count

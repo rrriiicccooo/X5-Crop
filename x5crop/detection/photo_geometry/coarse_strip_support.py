@@ -22,7 +22,6 @@ from ...domain import (
     PositiveInterval,
 )
 from ...formats import OUTPUT_PROTECTION_SPEC
-from ...image.gray import _luma_u16, BaseGrayParameters
 from ..source_core import SourceLaneEvidence
 from .axis_layout import axis_interval, source_axes
 from .broad_material_transition_measurement import (
@@ -49,11 +48,13 @@ from .measurement_model import (
 )
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .registered_transition_measurement import (
+    NATIVE_BROAD_INTENSITY_QUANTUM as NATIVE_COARSE_INTENSITY_QUANTUM,
     TraceMeasurement,
+    measure_native_broad_material_trace,
     measure_trace,
     measured_transition_peaks,
+    native_broad_material_scratch_bytes,
     trace_storage_bytes,
-    broad_material_trace_measurement,
     scalar_trace_buffer_reservation,
     transition_peak_scratch_bytes,
     window_prefix_cache_bytes,
@@ -68,9 +69,6 @@ COARSE_STRIP_SUPPORT_REVISION = (
 )
 COARSE_AGGREGATE_TRACE_COUNT = 5
 COARSE_SHORT_TRACE_COUNT = 3 * 3
-# This floor is expressed in original uint16 Rec.709 code units; it is not
-# one percentile-normalized gray level and does not change sharp measurement.
-NATIVE_COARSE_INTENSITY_QUANTUM = 1.0
 
 
 class CoarseSupportAuthority(str, Enum):
@@ -466,30 +464,17 @@ def _measure_coarse_short_trace_lattice(
         rgb = (source_rgb[position, :, :] if query.boundary_axis == BoundaryAxis.X
                else source_rgb[:, position, :])
         required = window_prefix_cache_bytes(rgb.shape[0])
-        native_buffers = 24*rgb.shape[0]-8  # luma, scratch, float64 values/differences
+        native_buffers = native_broad_material_scratch_bytes(rgb.shape[0])
         need = (retained_bytes + trace_storage_bytes(trace) + native_buffers
                 + scalar_trace_buffer_reservation(rgb.shape[0], trace.coordinates.size,
                     prefix_cache_capacity_bytes=required))
         capacity = required if need <= cache_budget else 0
-        luma = np.empty(rgb.shape[0], dtype=np.float32)
-        scratch = np.empty_like(luma)
-        _luma_u16(rgb, luma, scratch, BaseGrayParameters())
-        numeric = luma.astype(np.float64)
-        differences = np.abs(np.diff(numeric))
-        broad = broad_material_trace_measurement(
-            numeric, differences, trace.coordinates,
+        trace = measure_native_broad_material_trace(
+            trace, rgb,
             query.boundary_axis_scale_px_per_mm.maximum,
             PHOTO_BOUNDARY_MEASUREMENT_SPEC,
-            intensity_quantum=NATIVE_COARSE_INTENSITY_QUANTUM,
             prefix_cache_capacity_bytes=capacity,
         )
-        trace = replace(
-            trace, broad_material=broad,
-            temporary_bytes=(trace.temporary_bytes + broad.temporary_bytes
-                             + luma.nbytes + scratch.nbytes
-                             + numeric.nbytes + differences.nbytes),
-        )
-        del luma, scratch, numeric, differences, broad
         retained_bytes += trace_storage_bytes(trace)
         # Earlier traces remain live for broad association and coarse support.
         # Use the same conservative storage + work allowance as baseline

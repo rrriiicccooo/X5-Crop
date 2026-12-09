@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from hashlib import sha256
 import math
 
@@ -10,6 +10,7 @@ import numpy as np
 
 from ...domain import FiniteInterval
 from ...domain import WorkspaceExtent
+from ...image.gray import BaseGrayParameters, _luma_u16
 from ..robust_statistics import (
     REGISTERED_UINT8_QUANTIZATION_STEP,
     positive_mad_z,
@@ -30,6 +31,7 @@ from .trace_support import PIXEL_CENTER_HALF_EXTENT_PX
 # peak.  It is an algorithm definition, not a film tolerance or approval
 # threshold.
 PEAK_LOCALIZATION_PROMINENCE_FRACTION = 0.5
+NATIVE_BROAD_INTENSITY_QUANTUM = 1.0
 
 
 def transition_peak_scratch_bytes(coordinate_count: int) -> int:
@@ -57,6 +59,7 @@ class TraceMeasurement:
     temporary_bytes: int
     broad_material: "BroadMaterialTraceMeasurement | None" = None
     peak_source: TransitionPeakTraceSource | None = None
+    native_broad_luma: bool = False
 
 
 @dataclass(frozen=True)
@@ -628,6 +631,33 @@ def broad_material_trace_measurement(
         intensity_quantum=intensity_quantum,
         _temporary_prefix_bytes=0 if prefixes is None else sum(p.temporary_bytes for p in prefixes),
     )
+
+
+def native_broad_material_scratch_bytes(source_length: int) -> int:
+    # Rec.709 result and scratch, plus float64 values and differences.
+    return 16 * source_length + 8 * max(0, source_length - 1)
+
+
+def measure_native_broad_material_trace(
+    measured: TraceMeasurement,
+    rgb: np.ndarray,
+    scale_px_per_mm: float,
+    spec: PhotoBoundaryMeasurementSpec,
+    *,
+    prefix_cache_capacity_bytes: int = 0,
+) -> TraceMeasurement:
+    """Add native material contrasts without changing the original sharp response."""
+    luma = np.empty(rgb.shape[0], dtype=np.float32)
+    _luma_u16(rgb, luma, np.empty_like(luma), BaseGrayParameters())
+    numeric = luma.astype(np.float64)
+    broad = broad_material_trace_measurement(
+        numeric, np.abs(np.diff(numeric)), measured.coordinates, scale_px_per_mm, spec,
+        intensity_quantum=NATIVE_BROAD_INTENSITY_QUANTUM,
+        prefix_cache_capacity_bytes=prefix_cache_capacity_bytes,
+    )
+    return replace(measured, broad_material=broad, native_broad_luma=True,
+                   temporary_bytes=(measured.temporary_bytes + broad.temporary_bytes
+                                    + native_broad_material_scratch_bytes(rgb.shape[0])))
 
 
 def trace_measurement_coordinate_bounds(source_length, interval, scale_px_per_mm, spec):

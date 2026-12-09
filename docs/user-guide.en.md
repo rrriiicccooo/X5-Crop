@@ -42,6 +42,9 @@ does not remove, merge, or reorder blank slots. V5 has no full/partial mode.
 Boundaries found by different measurement methods are checked for a common physical line. Overlapping protection
 margins alone do not merge distinct measured boundaries. An incomplete check requires review; retained observations
 still need photo attribution, complete competition checks, and adequate output margins.
+The program can use the original 16-bit brightness values to measure a low-contrast material edge. When every
+original boundary point matches that material edge and both measurements support the same physical line, the crop
+check uses the full uncertainty ranges of both measurements.
 When a narrow band obscures a boundary's direction, the program can use original image texture on either side of the
 band and check each crop interpretation separately.
 A consistent tone on one side across multiple measured regions can help establish boundary direction. That edge can

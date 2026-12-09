@@ -191,6 +191,15 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                             and lane.independent_phase_review.cross_runner_parent_context is not None) else None),
                 "coherent_cross_role_work": lane.prepared.measurement_work.coherent_cross_role_work,
                 "aggregate_edge_work": lane.prepared.measurement_work.aggregate_edge_work,
+                "native_broad_registration": ({
+                    "cross_height_edges": lane.prepared.cross_height_edges,
+                    "broad_material_edges": lane.prepared.broad_material_edges,
+                    "cross_height_edge_resolutions": lane.prepared.cross_height_edge_resolutions,
+                    "broad_material_edge_resolutions": lane.prepared.broad_material_edge_resolutions,
+                    "supported_edges": tuple(edge for edge in lane.prepared.sequence_edges
+                                             if edge.native_broad_support is not None),
+                } if any(work.native_broad_bound_edge_count for work in lane.prepared.measurement_work.aggregate_edge_work)
+                    else None),
                 "coarse_native_association_work": (
                     lane.prepared.measurement_work.coarse_native_association_work),
                 "native_continuity": lane.prepared.native_continuity,
