@@ -198,17 +198,25 @@ def native_photo_peak_paths_registered(associations, registered):
             (registered.top_bindings, registered.bottom_bindings), strict=True):
         if not association.complete:
             return False
-        canonical = tuple(observations[binding.observation_id] for binding in bindings
-            if not binding.conditional_family_ids and binding.role_authorized
-            and binding.measurement_scope_id is not None
-            and binding.independent_support_region_count == 3
-            and binding.source_spanning_continuous
-            and binding.physical_line_region is not None)
-        for index in association.eligible_path_indices:
-            wanted=frozenset(association.result.paths[index])
-            if not any(wanted.issubset(raw) or raw.issubset(wanted) for raw in canonical):
-                return False
+        if native_photo_peak_unrepresented_paths(association, observations, (
+                binding for binding in bindings if binding.measurement_scope_id is not None)):
+            return False
     return True
+
+
+def native_photo_peak_unrepresented_paths(association, observations, bindings):
+    """Find every eligible raw path without an independently complete line."""
+    canonical = tuple(observations[binding.observation_id] for binding in bindings
+        if not binding.conditional_family_ids and binding.role_authorized
+        and binding.independent_support_region_count == 3
+        and binding.source_spanning_continuous
+        and binding.physical_line_region is not None)
+    missing = []
+    for index in association.eligible_path_indices:
+        wanted = frozenset(association.result.paths[index])
+        if not any(raw <= wanted or wanted <= raw for raw in canonical):
+            missing.append(index)
+    return tuple(missing)
 
 
 def native_photo_peak_origins_complete(parent):

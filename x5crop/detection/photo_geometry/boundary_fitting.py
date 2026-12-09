@@ -279,12 +279,46 @@ def complete_boundary_family_proposal(
     Original fitting and qualification are reused. Physical feasibility and
     finite-precision optimization do not establish canonical family identity.
     """
+    return _complete_boundary_observation(family)
+
+
+def fit_registered_native_path(
+    measurement_set: PhotoBoundaryMeasurementSet,
+    *,
+    transition_ids: tuple[ObservationId, ...],
+    original: PhotoBoundaryObservation,
+    source_axis_long: BoundaryAxis,
+    boundary_axis_scale_px_per_mm: PositiveInterval,
+) -> tuple[PhotoBoundaryObservation | None, BoundaryFamilyFitReceipt]:
+    """Reuse the original run receipt and fit its complete measured path once."""
+    spec = PHOTO_BOUNDARY_MEASUREMENT_SPEC
+    receipt = BoundaryFamilyFitReceipt(original.fit_receipt, original.transition_ids, None)
+    if not set(original.transition_ids) < set(transition_ids):
+        raise ValueError("native path must strictly contain its original retained run")
+    prepared = _prepare_boundary_points(
+        measurement_set, transition_ids=transition_ids, role=original.role,
+        support_interval_px=None,
+        minimum_independent_support_regions=SPATIAL_SUPPORT_REGION_COUNT, spec=spec,
+    )
+    if prepared is None:
+        return None, receipt
+    points, queried_traces = prepared
+    inputs = _BoundaryFamilyInputs(measurement_set, points, queried_traces, original.role,
+                                   source_axis_long, boundary_axis_scale_px_per_mm, spec)
+    return _complete_boundary_observation(
+        BoundaryFamilyFit(None, receipt, inputs, None), exact_raw_intervals=True)
+
+
+def _complete_boundary_observation(
+    family: BoundaryFamilyFit, *, exact_raw_intervals: bool = False,
+) -> tuple[PhotoBoundaryObservation | None, BoundaryFamilyFitReceipt]:
     inputs = family.inputs
     if family.canonical_observation is not None or inputs is None:
         return None, family.receipt
     evaluation = fit_complete_transition_line(
         inputs.points, inputs.boundary_scale.maximum, inputs.spec,
         initial_fit=family.robust_line,
+        exact_raw_intervals=exact_raw_intervals,
     )
     receipt = BoundaryFamilyFitReceipt(
         family.receipt.robust_fit_receipt,
@@ -315,6 +349,7 @@ def complete_boundary_family_proposal(
         minimum_independent_support_regions=MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
         spec=inputs.spec,
         complete_union=True,
+        exact_native_path=exact_raw_intervals,
     )
     expected = {point.transition.transition_id for point in inputs.points}
     if conditional is None or set(conditional.transition_ids) != expected:
@@ -333,6 +368,7 @@ def _observe_boundary_fit(
     minimum_independent_support_regions: int,
     spec: PhotoBoundaryMeasurementSpec,
     complete_union: bool = False,
+    exact_native_path: bool = False,
 ) -> PhotoBoundaryObservation | None:
     """Materialize the same measurement uncertainty for either representative."""
     minimum_support = 2
@@ -347,7 +383,7 @@ def _observe_boundary_fit(
     # measured position interval.  The sole extra allowance is the named
     # small continuous-bend contract; it does not grow when unrelated image
     # lines contaminate the corridor.
-    inlier_threshold = (
+    inlier_threshold = 0.0 if exact_native_path else (
         spec.inlier_minimum_threshold_mm
         * boundary_axis_scale_px_per_mm.maximum
     )
@@ -370,7 +406,7 @@ def _observe_boundary_fit(
     )
     inlier_mask = interval_distance <= inlier_threshold
     if complete_union:
-        # Use exactly the numerical kernel's expanded-interval arithmetic;
+        # Use exactly the numerical kernel's closed-interval arithmetic;
         # subtracting a distance first can disagree at a closed endpoint.
         inlier_mask = np.asarray([
             FiniteInterval(
@@ -487,8 +523,11 @@ def _observe_boundary_fit(
     selected_ids = tuple(
         sorted((point.transition.transition_id for point in inliers), key=str)
     )
+    observation_kind = "format-role-bound-line"
+    if complete_union:
+        observation_kind = "native-photo-path-line" if exact_native_path else "constrained-family-line"
     observation_id = physical_observation_id(
-        "constrained-family-line" if complete_union else "format-role-bound-line",
+        observation_kind,
         role.value,
         *(str(identity) for identity in selected_ids),
     )

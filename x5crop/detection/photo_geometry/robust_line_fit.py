@@ -421,11 +421,13 @@ def fit_complete_transition_line(
     spec: PhotoBoundaryMeasurementSpec,
     *,
     initial_fit: TransitionLineFit | None = None,
+    exact_raw_intervals: bool = False,
 ) -> CompleteTransitionLineEvaluation:
     """Evaluate a complete raw family on its bounded physical line polygon.
 
     The equal-weight Huber delta and physical allowance are fixed by the
-    original measurement spec. A feasible complete initial fit can supply an
+    original measurement spec, with zero allowance for a previously measured
+    native path. A feasible complete initial fit can supply an
     interior optimum. Otherwise every polygon edge is scanned analytically;
     no optimizer, subset search, or iterative repair is added. If the best
     available candidate fails the full-domain first-order gap, it is withheld.
@@ -446,6 +448,7 @@ def fit_complete_transition_line(
     if (
         len(points) < 2
         or not isinstance(spec, PhotoBoundaryMeasurementSpec)
+        or type(exact_raw_intervals) is not bool
         or not math.isfinite(boundary_scale_px_per_mm)
         or boundary_scale_px_per_mm <= 0.0
         or any(
@@ -465,9 +468,10 @@ def fit_complete_transition_line(
     ordered = tuple(sorted(points, key=lambda point: point.trace))
     reference = float(np.median([point.trace for point in ordered]))
     maximum_slope = math.tan(math.radians(spec.maximum_measurable_line_angle_degrees))
-    allowance = spec.inlier_minimum_threshold_mm * boundary_scale_px_per_mm
+    allowance = 0.0 if exact_raw_intervals else spec.inlier_minimum_threshold_mm * boundary_scale_px_per_mm
     delta = spec.robust_loss_minimum_scale_mm * boundary_scale_px_per_mm
-    if not all(math.isfinite(value) and value > 0.0 for value in (maximum_slope, allowance, delta)):
+    if (not all(math.isfinite(value) and value > 0.0 for value in (maximum_slope, delta))
+            or not math.isfinite(allowance) or allowance < 0.0):
         return finish(failure=failure.INVALID_INPUT)
     try:
         intervals = tuple((point.trace, FiniteInterval(

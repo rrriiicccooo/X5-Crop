@@ -13,6 +13,7 @@ from .boundary_fitting import (
     complete_boundary_family_proposal,
     fit_boundary_family,
     fit_format_bound_boundary_observation,
+    fit_registered_native_path,
 )
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import (
@@ -27,6 +28,7 @@ from .line_observations import (
     CompleteTransitionLineEvaluation,
     ConstrainedLineFitReceipt,
     PhotoBoundaryObservation,
+    RobustLineFitReceipt,
 )
 from .robust_line_fit import physical_line_region
 from .physical_identity import physical_fact_id, physical_observation_id
@@ -55,6 +57,7 @@ from .template_photo_support import (
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
 from .native_photo_peak_association import (
     NativePhotoPeakAssociation, native_photo_peak_coverage_retention_indices,
+    native_photo_peak_unrepresented_paths,
     validate_native_photo_peak_association,
 )
 
@@ -370,6 +373,7 @@ def validate_membership_registration(
     refinement_observation_ids: frozenset[ObservationId],
     fit_attempt_count: int,
     *, anchor_competitions: tuple[CrossAnchorCompetition, ...] = (),
+    native_path_fits: tuple[NativePhotoPathFit, ...] = (),
 ) -> None:
     """Bind the frozen search universe, all interpretations and preflight counts."""
     added = tuple(family for family in families if family.membership_parent_ids)
@@ -382,7 +386,7 @@ def validate_membership_registration(
     outputs = {identity for family in added for identity in family.final_observation_ids}
     if frozen != set(atoms) - outputs - refinement_observation_ids:
         raise ValueError("membership search changed its frozen observations")
-    original_fit_count = sum(run_counts.values()) + len({
+    original_fit_count = sum(run_counts.values()) + len(native_path_fits) + len({
         (family.role, family.member_transition_ids) for family in original})
     membership_fit_count = len({(family.role, family.member_transition_ids) for family in added})
     refinement_fit_count = fit_attempt_count - original_fit_count - membership_fit_count
@@ -416,10 +420,12 @@ def validate_membership_registration(
     expected_budgets = []
     for role in (BoundaryRole.TOP, BoundaryRole.BOTTOM):
         old = {family.member_transition_ids: family for family in original if family.role == role}
+        path_count = sum(fit.role == role for fit in native_path_fits)
         expected_budgets.append(MembershipFitBudget(
             role, run_counts[role], len(old),
-            sum(family.refit_receipt.constrained_evaluation is not None for family in old.values()),
-            sum(union_role == role for union_role, _union in unions), receipt.native_fit_prefix))
+            path_count + sum(family.refit_receipt.constrained_evaluation is not None for family in old.values()),
+            sum(union_role == role for union_role, _union in unions), receipt.native_fit_prefix,
+            original_native_path_fit_count=path_count))
     if tuple(expected_budgets) != receipt.fit_budgets:
         raise ValueError("membership fit preflight changed original or proposed work")
     expected = groups if receipt.state == MembershipState.COMPLETE else {}
@@ -558,6 +564,80 @@ class CrossRegistrationWorkReceipt:
 
 
 @dataclass(frozen=True)
+class NativePhotoPathFit:
+    """One complete original path and its existing robust subset."""
+
+    role: BoundaryRole
+    path_index: int
+    original_run_id: str
+    transition_ids: tuple[ObservationId, ...]
+    original_observation_id: ObservationId
+    fitted_observation_id: ObservationId | None
+    refit_receipt: BoundaryFamilyFitReceipt
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.refit_receipt, BoundaryFamilyFitReceipt):
+            raise TypeError("native photo path requires its original numerical receipt")
+        evaluation = self.refit_receipt.constrained_evaluation
+        if (
+            self.role not in (BoundaryRole.TOP, BoundaryRole.BOTTOM)
+            or type(self.path_index) is not int or self.path_index < 0
+            or type(self.original_run_id) is not str or not self.original_run_id
+            or not isinstance(self.original_observation_id, ObservationId)
+            or self.fitted_observation_id is not None and (
+                not isinstance(self.fitted_observation_id, ObservationId)
+                or self.fitted_observation_id == self.original_observation_id)
+            or any(not isinstance(identity, ObservationId) for identity in self.transition_ids)
+            or tuple(sorted(set(self.transition_ids), key=str)) != self.transition_ids
+            or not self.refit_receipt.robust_retained_transition_ids
+            or not set(self.refit_receipt.robust_retained_transition_ids) < set(self.transition_ids)
+            or evaluation is None or evaluation.work.input_point_count != len(self.transition_ids)
+            or (evaluation.solution is None) != (self.fitted_observation_id is None)
+        ):
+            raise ValueError("native photo path fit lost its full raw set or its original run")
+
+
+def _validate_native_photo_path_fits(fits, observations, bindings, families):
+    if not isinstance(fits, tuple) or any(not isinstance(fit, NativePhotoPathFit) for fit in fits):
+        raise TypeError("native photo path fits require their typed receipt tuple")
+    if len({(fit.role, fit.path_index) for fit in fits}) != len(fits):
+        raise ValueError("native photo path was fitted twice")
+    constrained = {item.observation_id for item in observations
+                   if isinstance(item.fit_receipt, ConstrainedLineFitReceipt)}
+    if not constrained and not fits:
+        return
+    family_outputs = {identity for family in families if family.refit_receipt.constrained_evaluation is not None
+                      for identity in family.final_observation_ids if identity in constrained}
+    path_outputs = {fit.fitted_observation_id for fit in fits if fit.fitted_observation_id is not None}
+    if (family_outputs & path_outputs or constrained != family_outputs | path_outputs
+            or len(path_outputs) != sum(fit.fitted_observation_id is not None for fit in fits)):
+        raise ValueError("constrained Cross observation lost its unique fitting evidence")
+    if not fits:
+        return
+    by_id = {item.observation_id: item for item in observations}
+    binding_by_id = {item.observation_id: item for item in bindings}
+    for fit in fits:
+        original = by_id.get(fit.original_observation_id)
+        receipt = fit.refit_receipt
+        if (original is None or original.role != fit.role
+                or original.transition_ids != receipt.robust_retained_transition_ids
+                or original.fit_receipt != receipt.robust_fit_receipt):
+            raise ValueError("native photo path changed its original retained observation")
+        if fit.fitted_observation_id is None:
+            continue
+        fitted = by_id[fit.fitted_observation_id]
+        binding = binding_by_id[fit.fitted_observation_id]
+        evaluation = receipt.constrained_evaluation
+        expected = ConstrainedLineFitReceipt("physical_constraint_huber", evaluation.solution.cost,
+                                             evaluation.solution.optimality_gap, evaluation.work)
+        if (fitted.role != fit.role or fitted.transition_ids != fit.transition_ids
+                or fitted.fit_receipt != expected or fitted.physical_line_region is None
+                or fitted.independent_support_region_count != 3 or not fitted.source_spanning_continuous
+                or not binding.role_authorized or binding.conditional_family_ids):
+            raise ValueError("native photo path output lost its complete physical evidence")
+
+
+@dataclass(frozen=True)
 class RegisteredCrossEvidence:
     top_bindings: tuple[CrossRoleBinding, ...]
     bottom_bindings: tuple[CrossRoleBinding, ...]
@@ -575,10 +655,12 @@ class RegisteredCrossEvidence:
     native_position_projection_vertex_count: int = 0
     coherent_role_work: CoherentCrossRoleWork | None = None
     anchor_competitions: tuple[CrossAnchorCompetition, ...] = ()
+    native_path_fits: tuple[NativePhotoPathFit, ...] = ()
 
     @property
     def work_receipt(self) -> CrossRegistrationWorkReceipt:
-        evaluations = complete_family_evaluations(self.family_resolutions)
+        evaluations = (*complete_family_evaluations(self.family_resolutions),
+                       *(fit.refit_receipt.constrained_evaluation for fit in self.native_path_fits))
         return CrossRegistrationWorkReceipt(
             fit_attempt_count=self.fit_attempt_count,
             raw_observation_count=len(self.observations),
@@ -634,6 +716,8 @@ class RegisteredCrossEvidence:
              for item in (*self.top_bindings, *self.bottom_bindings)},
             anchor_competitions=self.anchor_competitions,
         )
+        _validate_native_photo_path_fits(self.native_path_fits, self.observations,
+            (*self.top_bindings, *self.bottom_bindings), self.family_resolutions)
         if self.fit_attempt_count < len(self.observations):
             raise ValueError("cross fit-attempt receipt is incomplete")
         binding_top_run_count = len(
@@ -675,7 +759,8 @@ class RegisteredCrossEvidence:
             or any(
                 len(complete_family_evaluations(tuple(
                     family for family in self.family_resolutions if family.role == role
-                ))) > 2 * count + (0 if native_fit_prefix is None
+                ))) + sum(fit.role == role for fit in self.native_path_fits)
+                    > 2 * count + (0 if native_fit_prefix is None
                                     else native_fit_prefix.constrained_fit_credit(role))
                 for role, count in (
                     (BoundaryRole.TOP, registered_top_run_count),
@@ -703,7 +788,7 @@ class RegisteredCrossEvidence:
             frozenset(binding.observation_id for binding in (*self.top_bindings, *self.bottom_bindings)
                       if binding.evidence == CrossEvidence.TEMPLATE_LOCAL_REFINEMENT),
             self.fit_attempt_count,
-            anchor_competitions=self.anchor_competitions,
+            anchor_competitions=self.anchor_competitions, native_path_fits=self.native_path_fits,
         )
 
 
@@ -816,6 +901,7 @@ def cross_registration_components_retained_byte_bound(
     family_resolutions: Iterable[CrossBoundaryFamilyResolution] = (),
     local_refinement_scopes: Iterable[LocalCrossRefinementScope] = (),
     anchor_competitions: Iterable[CrossAnchorCompetition] = (),
+    native_path_fits: Iterable[NativePhotoPathFit] = (),
 ) -> int:
     """Bound one retained Cross body without rebuilding or validating its DTO.
 
@@ -854,6 +940,9 @@ def cross_registration_components_retained_byte_bound(
                 size += _cross_family_numeric_retained_bytes(item.refit_receipt)
                 alternative_numeric.add(key)
     size += sum(_cross_anchor_competition_retained_bytes(item) for item in anchor_competitions)
+    size += sum(4096 + 4 * len(fit.original_run_id) + 64 * len(fit.transition_ids)
+                + _cross_family_numeric_retained_bytes(fit.refit_receipt)
+                for fit in native_path_fits)
     for scope in local_refinement_scopes:
         size += (4096 + 4 * len(scope.query_id) + 256 * len(scope.trace_selections)
                  + 64 * len(scope.covered_observation_ids)
@@ -887,12 +976,12 @@ def cross_registration_retained_byte_bound(
             observations=(item for item in registered.observations if item.observation_id in original),
             family_resolutions=(item for item in registered.family_resolutions
                                 if not item.membership_parent_ids),
-            anchor_competitions=registered.anchor_competitions)
+            anchor_competitions=registered.anchor_competitions, native_path_fits=registered.native_path_fits)
     return cross_registration_components_retained_byte_bound(
         top_bindings=registered.top_bindings, bottom_bindings=registered.bottom_bindings,
         observations=registered.observations, family_resolutions=registered.family_resolutions,
         local_refinement_scopes=registered.local_refinement_scopes,
-        anchor_competitions=registered.anchor_competitions)
+        anchor_competitions=registered.anchor_competitions, native_path_fits=registered.native_path_fits)
 
 
 def _interval_distance(
@@ -1526,13 +1615,14 @@ def register_cross_membership(
     for role, count in ((BoundaryRole.TOP, registered.registered_top_run_count),
                         (BoundaryRole.BOTTOM, registered.registered_bottom_run_count)):
         original = {family.member_transition_ids: family for family in registered.family_resolutions if family.role == role}
+        path_count = sum(fit.role == role for fit in registered.native_path_fits)
         budgets.append(MembershipFitBudget(
             role, count, len(original),
-            sum(family.refit_receipt.constrained_evaluation is not None for family in original.values()),
+            path_count + sum(family.refit_receipt.constrained_evaluation is not None for family in original.values()),
             sum(union_role == role for union_role, _union in new_unions),
-            native_fit_prefix,
+            native_fit_prefix, original_native_path_fit_count=path_count,
         ))
-    if registered.fit_attempt_count != sum(item.registered_run_count + item.original_family_fit_count for item in budgets):
+    if registered.fit_attempt_count != sum(item.original_fit_count for item in budgets):
         raise ValueError("membership preflight lost original fit attempts")
     admitted = all(item.admits_all for item in budgets)
     receipt = MembershipReceipt(MembershipState.COMPLETE if admitted else MembershipState.FIT_BOUND_EXCEEDED,
@@ -1603,6 +1693,67 @@ def cross_registration_runs(profile: BasicAxisProfile) -> tuple[ProfileRun,...]:
     return tuple(run for run in profile.runs
         if run.role_hint in {BoundaryRole.TOP,BoundaryRole.BOTTOM}
         and (run.pair_qualified or run.anchor_qualified_for(run.role_hint)))
+
+
+def _complete_missing_native_photo_paths(
+    registered, native_peak_associations, original_path_runs, *, measurements,
+    width_axis, height_axis, height_scale_px_per_mm, lane_reference_trace_px,
+):
+    if not original_path_runs:
+        return registered
+    observations = {item.observation_id: item for item in registered.observations}
+    raw_sets = {identity: frozenset(item.transition_ids) for identity, item in observations.items()}
+    candidates = []
+    for role, association, bindings, run_count, measurement in zip(
+            (BoundaryRole.TOP, BoundaryRole.BOTTOM), native_peak_associations,
+            (registered.top_bindings, registered.bottom_bindings),
+            (registered.registered_top_run_count, registered.registered_bottom_run_count),
+            measurements, strict=True):
+        missing = native_photo_peak_unrepresented_paths(association, raw_sets, bindings)
+        original_families = {family.member_transition_ids for family in registered.family_resolutions
+                             if family.role == role}
+        # Pay every optional fit within this Frame's existing space before
+        # starting either side. Membership can use only the remaining credit.
+        if len(original_families) + len(missing) > 2 * run_count:
+            return registered
+        original_bindings = {binding.observation_id: binding for binding in bindings}
+        for index in missing:
+            run = original_path_runs.get((role, index))
+            binding = None if run is None else original_bindings.get(run[1])
+            if (binding is None or binding.conditional_family_ids or not binding.role_authorized
+                    or binding.physical_line_region is None):
+                return registered
+            candidates.append((role, index, run, measurement, association.result.paths[index]))
+    fits = []
+    top, bottom = list(registered.top_bindings), list(registered.bottom_bindings)
+    calls = registered.native_position_projection_count
+    vertices = registered.native_position_projection_vertex_count
+    for role, index, (run_id, original_id), measurement, path in candidates:
+        raw = tuple(sorted(path, key=str))
+        observation, receipt = fit_registered_native_path(
+            measurement, transition_ids=raw, original=observations[original_id],
+            source_axis_long=width_axis, boundary_axis_scale_px_per_mm=height_scale_px_per_mm)
+        if receipt.constrained_evaluation is None:
+            continue
+        identity = None if observation is None else observation.observation_id
+        fits.append(NativePhotoPathFit(role, index, run_id, raw, original_id, identity, receipt))
+        if observation is None:
+            continue
+        if identity in observations:
+            raise ValueError("native photo path completion repeated an existing observation")
+        binding = CrossRoleBinding.from_measurement(_canonical_cross_run(observation, measurement),
+            observation, lane_reference_trace_px=lane_reference_trace_px, boundary_axis=height_axis)
+        observations[identity] = observation
+        (top if role == BoundaryRole.TOP else bottom).append(binding)
+        fit_calls, fit_vertices = _native_position_projection_work(observation)
+        calls += fit_calls
+        vertices += fit_vertices
+    if not fits:
+        return registered
+    return replace(registered, top_bindings=tuple(top), bottom_bindings=tuple(bottom),
+        observations=tuple(observations.values()), fit_attempt_count=registered.fit_attempt_count + len(fits),
+        native_position_projection_count=calls, native_position_projection_vertex_count=vertices,
+        native_path_fits=tuple(fits))
 
 
 def register_cross_evidence(
@@ -1682,6 +1833,11 @@ def register_cross_evidence(
         BoundaryRole.TOP: {},
         BoundaryRole.BOTTOM: {},
     }
+    path_indices = {
+        role: {frozenset(parent.result.paths[index]): index for index in parent.eligible_path_indices}
+        for role, parent in zip((BoundaryRole.TOP, BoundaryRole.BOTTOM), native_peak_associations)
+    }
+    original_path_runs = {}
     fit_attempt_count = 0
     for run in qualified:
         measurement = (
@@ -1705,6 +1861,11 @@ def register_cross_evidence(
             continue
         key = str(observation.observation_id)
         observations_by_role[run.role_hint].setdefault(key, observation)
+        if path_indices.get(run.role_hint) and isinstance(observation.fit_receipt, RobustLineFitReceipt):
+            raw = frozenset(run.transition_ids)
+            index = path_indices[run.role_hint].get(raw)
+            if index is not None and set(observation.transition_ids) < raw:
+                original_path_runs.setdefault((run.role_hint, index), (run.run_id, observation.observation_id))
     merged_observations: list[PhotoBoundaryObservation] = []
     family_resolutions: list[CrossBoundaryFamilyResolution] = []
     anchor_competitions = []
@@ -1790,6 +1951,11 @@ def register_cross_evidence(
         native_position_projection_vertex_count=native_position_projection_vertex_count,
         anchor_competitions=tuple(sorted(anchor_competitions, key=lambda item: item.competition_id)),
     )
+    if native_peak_associations:
+        registered = _complete_missing_native_photo_paths(
+            registered, native_peak_associations, original_path_runs, measurements=(top_measurement, bottom_measurement),
+            width_axis=width_axis, height_axis=height_axis, height_scale_px_per_mm=height_scale_px_per_mm,
+            lane_reference_trace_px=lane_reference_trace_px)
     if defer_membership:
         return registered
     return register_cross_membership(

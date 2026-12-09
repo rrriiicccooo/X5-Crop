@@ -515,12 +515,17 @@ class MembershipFitBudget:
     original_constrained_fit_count: int
     additional_union_count: int
     native_fit_prefix: NativeMembershipFitPrefix | None = None
+    original_native_path_fit_count: int = 0
+
+    @property
+    def original_fit_count(self) -> int:
+        return self.registered_run_count + self.original_family_fit_count + self.original_native_path_fit_count
 
     @property
     def admits_all(self) -> bool:
         prefix = self.native_fit_prefix
         return (
-            self.registered_run_count + self.original_family_fit_count + self.additional_union_count
+            self.original_fit_count + self.additional_union_count
             <= 3 * self.registered_run_count + (0 if prefix is None else prefix.fit_credit(self.role))
             and self.original_constrained_fit_count + self.additional_union_count
             <= 2 * self.registered_run_count + (0 if prefix is None else prefix.constrained_fit_credit(self.role))
@@ -530,7 +535,9 @@ class MembershipFitBudget:
         if self.role not in (BoundaryRole.TOP, BoundaryRole.BOTTOM) or any(
             type(value) is not int or value < 0 for value in (
                 self.registered_run_count, self.original_family_fit_count,
-                self.original_constrained_fit_count, self.additional_union_count)):
+                self.original_constrained_fit_count, self.additional_union_count,
+                self.original_native_path_fit_count)) or (
+                    self.original_native_path_fit_count > self.original_constrained_fit_count):
             raise ValueError("membership fit preflight is invalid")
         prefix = self.native_fit_prefix
         if prefix is not None:

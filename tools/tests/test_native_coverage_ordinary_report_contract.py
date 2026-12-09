@@ -179,8 +179,9 @@ class NativeCoverageOrdinaryReportContractTest(unittest.TestCase):
         self.assertEqual(len(roots), 2)
         self.assertIs(roots[0][0], outer)
         self.assertIs(roots[1][0], outer['nested_stage'])
-        with self.assertRaisesRegex(ValueError, 'stage or batch parent'):
-            list(owner._ordinary_roots({'orphan': {'use': 'canonical_coverage_retention'}}))
+        for marker in ({'use': 'canonical_coverage_retention'}, {'native_path_fits': [{}]}):
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, 'stage or batch parent'):
+                list(owner._ordinary_roots({'orphan': marker}))
 
     def test_actual_ordinary_current_report_entry_calls_the_new_validator(self):
         with TemporaryDirectory() as temporary:

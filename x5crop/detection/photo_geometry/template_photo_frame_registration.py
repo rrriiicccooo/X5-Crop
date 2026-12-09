@@ -6,7 +6,7 @@ from dataclasses import dataclass, fields, is_dataclass, replace
 
 from ...domain import ObservationId
 from ...run_local_identity import source_identity_scope
-from .model import BoundaryAxis
+from .model import BoundaryAxis, BoundaryRole
 from .profile_adapters import cross_profile_from_regions
 from .observation_types import BasicAxisProfile
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
@@ -127,6 +127,14 @@ class PhotoFrameCrossRegistration:
                for item in self.peak_associations):
             raise ValueError('Frame peak association changed its original raw view or reference')
         validate_native_photo_peak_coverage_retention(self.peak_associations, self.registered)
+        if self.registered.native_path_fits:
+            if len(self.peak_associations) != 2 or not all(item.complete for item in self.peak_associations):
+                raise ValueError('native path fits require the complete original Frame associations')
+            for fit in self.registered.native_path_fits:
+                association = self.peak_associations[0 if fit.role == BoundaryRole.TOP else 1]
+                if (fit.path_index not in association.eligible_path_indices
+                        or tuple(sorted(association.result.paths[fit.path_index], key=str)) != fit.transition_ids):
+                    raise ValueError('native path fit borrowed another Frame or role')
         if self.membership_admission is not None:
             if (not isinstance(self.membership_admission,PhotoFrameMembershipAdmission)
                     or self.membership_admission.scope_id!=self.scope.scope_id):

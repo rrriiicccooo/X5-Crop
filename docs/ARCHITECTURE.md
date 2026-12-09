@@ -3695,6 +3695,14 @@ measurement、membership 和照片支撑 body 不在此重复展开。原 global
 registration 保存；Runtime 父核对完整原查询、强峰身份、全部原 lattice 和路径支持，不重复完整搜索。
 开发报告继续从同一原始测量重放整个原生产阶段，不提供较易通过的关联路径。
 
+独立原生路径未被现有完整观察覆盖时，逐照片登记可在冻结 membership 前尝试一次完整拟合。路径
+须来自当前照片同角色的完整原峰记录，且原始已登记 run 的原峰集合须与路径相等。原稳健观察须保留，
+具备该角色和联合物理域，且确实仅包含路径的部分原峰。完整拟合复用原稳健收据并核对全部未经扩张的
+原始位置区间。成功观察须具备三段支持、跨原测线连续性及同角色资格。原观察、原家族和新增观察共同
+参加后续竞争、保护范围、共同窗口及预算判断。拟合失败留存数值收据，未覆盖路径继续阻断共同输出。
+普通和开发报告从原 `CROSS_BASELINE` 及上下 corridor 重建该路径、原登记与完整拟合。普通报告优先
+复用已有的三个完整测量父项。报告 schema 为 204。
+
 逐照片重拟合消费原 lane 剩余的每侧 registered runs、solver observations、4096 membership visits
 及 Cross pairs／fits 额度，不按照片重置；每份 membership receipt 保存其初始剩余额度与此前保留量。
 替代 anchor 的新增元数据由同一 source `128N` 余额支付，不把数值搜索次数等同于列表、排序和
@@ -3705,6 +3713,10 @@ registration 保存；Runtime 父核对完整原查询、强峰身份、全部�
 `1536+128(R+1)(P+R+1)L(P+R+1)` 次访问；其中新增固定 512 次覆盖拟合前缀的构造、两角色预算及
 完整顺序对账，原整批请求保存在
 `anchor_competition_metadata_plan_visit_bounds`。
+令 E 为该照片两角色合格原生路径数，T 为登记测线数，最多尝试 `F=min(R,E)` 份独立路径拟合。
+另预留 `F(8192+256P)` bytes 账本与 `256F(min(P,T)+2)² L(min(P,T)+2)` 次数值访问，
+纳入同一存储及 `128N` 余额。在任一角色的完整请求超出本地 `2R` 保守余量时，两侧整批均不启动。
+单次尝试占一次拟合及物理约束额度，消耗连同原家族一起进入后续 membership 和照片顺序前缀。
 每张照片的原始登记完成后，第二阶段只消费其真实冻结的全部 parent。各 scope 的 A 个原子、H 个独立
 anchor、P_s 个 raw、D 个原子 raw 引用固定；可选变量数分别为 alternatives 的 A 或 fixed-all 的 A−H。
 没有 anchor 时组数界为零，否则 `G_s=min(V+1,2^variables)`；同张照片全部 scope 共享剩余 V 次访问，

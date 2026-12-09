@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import gc
+from dataclasses import replace
 import unittest
 from unittest.mock import patch
 import weakref
 
 from tools.tests.photo_geometry_support import make_side_measurement_set
-from x5crop.domain import PositiveInterval
+from x5crop.domain import FiniteInterval, PositiveInterval
 from x5crop.detection.photo_geometry import boundary_fitting
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.robust_line_fit import fit_transition_line
+from x5crop.run_local_identity import source_identity_scope
 
 
 class FamilyFitRetentionContractTest(unittest.TestCase):
@@ -75,6 +77,53 @@ class FamilyFitRetentionContractTest(unittest.TestCase):
             receipt.robust_retained_transition_ids,
             family.receipt.robust_retained_transition_ids,
         )
+
+    def test_native_path_reuses_partial_run_and_fits_all_exact_intervals(self) -> None:
+        measurement = make_side_measurement_set(((100.0,),) * 7 + ((102.5,),) * 4)
+        measured = FiniteInterval(100.0, 105.0)
+        measurement = replace(measurement, transitions=(
+            *measurement.transitions[:7], *(replace(item, localization_interval_px=measured,
+                physical_position_interval_px=measured) for item in measurement.transitions[7:])))
+        raw = tuple(sorted((item.transition_id for item in measurement.transitions), key=str))
+        scale = PositiveInterval.exact(10.0)
+        with source_identity_scope():
+            original = boundary_fitting.fit_format_bound_boundary_observation(
+                measurement, transition_ids=raw, role=BoundaryRole.TOP,
+                source_axis_long=BoundaryAxis.Y, boundary_axis_scale_px_per_mm=scale)
+            self.assertLess(set(original.transition_ids), set(raw))
+            with patch.object(boundary_fitting, 'fit_transition_line',
+                              side_effect=AssertionError('repeated original robust fit')):
+                fitted, receipt = boundary_fitting.fit_registered_native_path(
+                    measurement, transition_ids=raw, original=original,
+                    source_axis_long=BoundaryAxis.Y, boundary_axis_scale_px_per_mm=scale)
+        self.assertNotEqual(fitted.observation_id, original.observation_id)
+        self.assertEqual(fitted.transition_ids, raw)
+        self.assertTrue(fitted.source_spanning_continuous)
+        self.assertEqual(fitted.independent_support_region_count, 3)
+        self.assertEqual(receipt.robust_retained_transition_ids, original.transition_ids)
+        self.assertEqual(receipt.robust_fit_receipt, original.fit_receipt)
+        solution = receipt.constrained_evaluation.solution
+        self.assertIsNotNone(solution)
+        for item in measurement.transitions:
+            self.assertTrue(item.physical_position_interval_px.contains(
+                solution.intercept + solution.slope * item.trace_coordinate_px, epsilon=1e-9))
+
+    def test_native_path_rejects_union_with_only_padded_feasibility(self) -> None:
+        measurement, family, _ = self._fit((100.0,) * 9 + (102.0,) * 2)
+        raw = tuple(item.transition_id for item in measurement.transitions)
+        scale = PositiveInterval.exact(10.0)
+        with source_identity_scope():
+            original = boundary_fitting.fit_format_bound_boundary_observation(
+                measurement, transition_ids=raw, role=BoundaryRole.TOP,
+                source_axis_long=BoundaryAxis.Y, boundary_axis_scale_px_per_mm=scale)
+            padded, _ = boundary_fitting.complete_boundary_family_proposal(family)
+            exact, receipt = boundary_fitting.fit_registered_native_path(
+                measurement, transition_ids=raw, original=original,
+                source_axis_long=BoundaryAxis.Y, boundary_axis_scale_px_per_mm=scale)
+        self.assertIsNotNone(padded)
+        self.assertIsNone(exact)
+        self.assertIsNone(receipt.constrained_evaluation.solution)
+        self.assertEqual(receipt.constrained_evaluation.failure_kind.value, 'physical_region_unavailable')
 
 
 if __name__ == "__main__":

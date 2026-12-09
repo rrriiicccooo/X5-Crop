@@ -20,15 +20,16 @@ from x5crop.detection.photo_geometry.template_photo_frame_registration import (
 from x5crop.detection.photo_geometry.template_registration import apply_coherent_cross_roles
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 from x5crop.report.summary import (
-    complete_native_coverage_measurements, contains_native_coverage_retention,
+    complete_native_coverage_measurements, contains_native_coverage_replay,
     existing_native_coverage_measurements,
 )
 from x5crop.run_local_identity import source_identity_scope
 
 
-def _retains_coverage(registration):
-    return any(family.use == CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION
-               for family in registration.registered.family_resolutions)
+def _needs_replay(registration):
+    return bool(registration.registered.native_path_fits) or any(
+        family.use == CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION
+        for family in registration.registered.family_resolutions)
 
 
 def _ordinary_roots(lane):
@@ -43,13 +44,13 @@ def _ordinary_roots(lane):
         seen.add(key)
         if isinstance(value, dict):
             if {'budget', 'frame_scopes', 'registrations', 'work'}.issubset(value):
-                if contains_native_coverage_retention(value):
+                if contains_native_coverage_replay(value):
                     kind = (PhotoFrameCrossCollection if 'interpretation_scope' in value
                             else PhotoFrameCrossRegistrationStage)
                     yield value, kind
                 in_root = True
-            if (not in_root
-                    and value.get('use') == CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION.value):
+            if not in_root and (value.get('native_path_fits')
+                    or value.get('use') == CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION.value):
                 raise ValueError('ordinary native coverage retention lost its complete stage or batch parent')
             pending.extend((child, in_root) for child in value.values())
         else:
@@ -125,7 +126,7 @@ def validate_ordinary_native_coverage_retention(record, *, read_proof, source_ex
     """
     source_id = record['measurement']['source_id']
     for lane in record['photo_geometry']['lanes']:
-        needed = contains_native_coverage_retention(lane)
+        needed = contains_native_coverage_replay(lane)
         if not needed:
             if lane.get('native_coverage_replay_measurements') is not None:
                 raise ValueError('ordinary native coverage replay retained unused measurement parents')
@@ -139,7 +140,7 @@ def validate_ordinary_native_coverage_retention(record, *, read_proof, source_ex
             registrations = (*root.registrations, *(assessment.registration
                 for assessment in getattr(root, 'assessments', ())))
             for registration in registrations:
-                if not _retains_coverage(registration):
+                if not _needs_replay(registration):
                     continue
                 count += 1
                 if registration.scope.domain.source_extent != source_extent:

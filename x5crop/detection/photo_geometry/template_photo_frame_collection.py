@@ -292,7 +292,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
                 or admission.available_metadata_visits!=budget.maximum_coherent_role_value_visits-base_metadata-extra_metadata
                 or base_bounds[index]!=base_bound
                 or work.anchor_competition_metadata_plan_visit_bounds[index]
-                    !=_registration_metadata_work_bound(runs,len(item.original_transition_ids),peak_paths)):
+                    !=_registration_metadata_work_bound(runs,len(item.original_transition_ids),peak_paths,
+                        len(item.scope.registered_trace_coordinates_px))):
             raise ValueError('Frame Cross registration reset its shared membership allowance')
         if item.retained_byte_bound>bounds[index] or item.retained_byte_bound>live_bounds[index]:
             raise ValueError('returned Frame body exceeds its original pre-fit reservation')
@@ -611,16 +612,18 @@ def _registration_cardinality_storage_bound(run_count,raw_count,native_peak_path
     if any(type(value) is not int or value<0
            for value in (run_count,raw_count,native_peak_path_count)):
         raise ValueError('native registration storage requires complete cardinalities')
+    fit_count = min(run_count, native_peak_path_count)
     extra=(4096+128*(run_count+1)*(raw_count+1)+64*run_count*native_peak_path_count
+           +fit_count*(8192+256*raw_count)
            if native_peak_path_count else 0)
     return (65536+64*raw_count+3*run_count*(8192+512*raw_count+128*run_count)
             +cross_anchor_competition_parent_storage_bound(run_count,raw_count)+extra)
 
 
-def _registration_metadata_work_bound(run_count, raw_count, native_peak_path_count=0):
+def _registration_metadata_work_bound(run_count, raw_count, native_peak_path_count=0, trace_count=0):
     """Prepay canonical registration/parent metadata; membership is separate."""
     if any(type(value) is not int or value<0
-           for value in (run_count,raw_count,native_peak_path_count)):
+           for value in (run_count,raw_count,native_peak_path_count,trace_count)):
         raise ValueError('anchor metadata requires complete original run and raw counts')
     input_sort=max(1,(run_count+raw_count+1).bit_length())
     # The additional fixed 512 visits cover construction, both role-budget
@@ -629,10 +632,15 @@ def _registration_metadata_work_bound(run_count, raw_count, native_peak_path_cou
     # At most R canonical members/groups inspect L complete native paths.
     # Each raw-set/whole-observation comparison reads O(P+R) bounded scalar
     # slots, including existing fit receipts and <=2P+4 joint vertices. This
-    # pays structural equality and repeated typed checks, not new geometry.
+    # pays structural equality and repeated typed checks.
     coverage=(128*(run_count+1)*(raw_count+run_count+1)*(native_peak_path_count+1)
               if native_peak_path_count else 0)
-    return 1536+128*(run_count+1)*(raw_count+run_count+1)*input_sort+coverage
+    # Each eligible path contributes at most one point per trace. Its exact
+    # clipped polygon has at most 2T+4 edges, each sorted/swept once.
+    path_size = min(raw_count, trace_count) + 2
+    fits = min(run_count, native_peak_path_count)
+    numerical = 256 * fits * path_size**2 * path_size.bit_length()
+    return 1536+128*(run_count+1)*(raw_count+run_count+1)*input_sort+coverage+numerical
 
 
 def _advance_native_fit_prefix(prefix,receipt):
@@ -645,7 +653,7 @@ def _advance_native_fit_prefix(prefix,receipt):
         raise ValueError('native fit credit requires the exact complete earlier receipt')
     runs=tuple(prior+budget.registered_run_count for prior,budget in zip(
         prefix.prior_registered_run_counts,receipt.fit_budgets,strict=True))
-    fits=tuple(prior+budget.registered_run_count+budget.original_family_fit_count+budget.additional_union_count
+    fits=tuple(prior+budget.original_fit_count+budget.additional_union_count
                for prior,budget in zip(prefix.prior_fit_attempt_counts,receipt.fit_budgets,strict=True))
     constrained=tuple(prior+budget.original_constrained_fit_count+budget.additional_union_count
                      for prior,budget in zip(prefix.prior_constrained_fit_attempt_counts,receipt.fit_budgets,strict=True))
@@ -1047,7 +1055,8 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
     started_peak=peak
     anchor_metadata_plan=tuple(_registration_metadata_work_bound(
         len(cross_registration_runs(item.profile)),len(item.top.transitions)+len(item.bottom.transitions),
-        sum(len(parent.eligible_path_indices) for parent in item.peak_associations))
+        sum(len(parent.eligible_path_indices) for parent in item.peak_associations),
+        len(item.scope.registered_trace_coordinates_px))
         for item in prepared)
     metadata_visits=sum(anchor_metadata_plan)
     if metadata_visits>budget.maximum_coherent_role_value_visits:

@@ -84,7 +84,8 @@ def photo_frame_membership_resource_bounds(registered, raw_count, trace_count, v
                           (BoundaryRole.BOTTOM,registered.registered_bottom_run_count)):
             original_families={family.member_transition_ids for family in registered.family_resolutions
                                if family.role==role and not family.membership_parent_ids}
-            local_spare=max(0,2*runs-len(original_families))
+            native_fits=sum(fit.role==role for fit in registered.native_path_fits)
+            local_spare=max(0,2*runs-len(original_families)-native_fits)
             extra_units+=min(native_fit_prefix.fit_credit(role),
                              max(0,role_group_caps[role]-local_spare))
         extra_units=min(groups,extra_units)
