@@ -760,8 +760,9 @@ cross-height metadata 另按 `1024A+16T(A+1)` 预留访问，A 为原 aggregate 
 保存全部逐点对应和共同直线域，原 sharp 位置、拟合、原生物理域和定位保护继续由原 raw 拥有，最终完整
 位置与方向保护取两套原范围的 hull。独立 rank 和照片角色沿用同一 sharp 身份，追加连接测量的资格由既有
 跨高度 aggregate 机制拥有。照片序号、分隔和输出安全仍按各自完整证据决定。
-补足在完整聚合批次原值访问及内存账本内完成。普通报告保存成功项所用的完整聚合输入及两阶段结果，
-普通和开发报告重放同源匹配、联合域和资源预检。开发报告同时核对原宽缓测量及完整路径登记。
+补足在完整聚合批次原值访问及内存账本内完成。凡登记了原生宽缓读取，普通报告都保存完整聚合输入及
+两阶段结果，包括没有获权项的批次。普通和开发报告重放同源匹配、联合域和资源预检。开发报告同时
+核对原宽缓测量及完整路径登记。
 | 匹配的既有 edge 已覆盖三个高度区域，或已由另一 aggregate 支持 | `redundant_existing_edge` | 保留既有 edge，不重复计票，也不能让未成 pair 的 aggregate edge 进入 placement |
 | aggregate pair 的任一 resolved edge 已属于一组 supported direct/较早 aggregate separator | 保留原 separator 为 canonical | 新 pair 只作诊断，不能用另一侧重新解释同一物理 edge 或改变既有 placement |
 | 同一 aggregate 匹配多个既有 edge | `multiple_compatible_existing_edges` | typed contradiction，不授予 aggregate 权限 |

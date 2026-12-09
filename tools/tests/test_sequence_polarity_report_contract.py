@@ -3,6 +3,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
+from tools.regression.material_registration_validation import validate_native_broad_registration
 from tools.regression.report_validation import _read_common_proof
 from tools.regression.sequence_polarity_validation import replay_sequence_polarity, validate_sequence_polarity
 from tools.tests.test_sequence_polarity_views_contract import measurement, baseline, prepare
@@ -10,7 +11,9 @@ from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePola
 from x5crop.detection.photo_geometry.template_gate import build_template_gate
 from x5crop.detection.photo_geometry.template_output import template_direct_use_budget_assessment
 from x5crop.detection.gate_checks import GateGap
-from x5crop.domain import EvidenceState
+from x5crop.domain import EvidenceState, WorkspaceExtent
+from x5crop.detection.photo_geometry.registered_measurement import native_broad_baseline_pixel_queries
+from x5crop.detection.photo_geometry.model import QueryPurpose
 from tools.tests import output_fixture_support
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
@@ -50,6 +53,7 @@ class SequencePolarityReportContract(unittest.TestCase):
     def test_ordinary_and_consumer_raw_correlation_are_bound_to_one_proof(self):
         lane = {'lane_id':'lane:0','sequence_polarity_views':self.raw,
                 'sequence_polarity_work':typed_read_model(self.result.proof.work),
+                'native_broad_registration':None,'aggregate_edge_work':[],
                 'observations':typed_read_model(self.result.sequence_edges)}
         record = {'measurement':{'source_id':'source:test','source_extent':{'width':2000,'height':2000}},
                   'photo_geometry':{'lanes':[lane]},'development':None}
@@ -62,6 +66,19 @@ class SequencePolarityReportContract(unittest.TestCase):
         changed['photo_geometry']['lanes'][0]['observations'][0]['raw_evidence_group_id'] = None
         with self.assertRaisesRegex(ValueError,'correlation changed'):
             validate_sequence_polarity(changed,read_proof=_read_common_proof)
+
+    def test_native_broad_reads_require_the_original_registration_even_without_successes(self):
+        source = self.result.proof.source
+        original = source.measurements[0]
+        query = replace(original.query, query_id='sequence-baseline', purpose=QueryPurpose.SEQUENCE_BASELINE)
+        extent = WorkspaceExtent(2000, 2000)
+        reads = native_broad_baseline_pixel_queries(query, extent.width)
+        baseline = replace(original, query=query, transitions=(), coverage=replace(original.coverage, query_id=query.query_id,
+            pixel_query_count=original.coverage.pixel_query_count + reads, native_broad_pixel_query_count=reads))
+        proof = replace(self.result.proof, source=replace(source, normalization_baseline=baseline))
+        lane = {'native_broad_registration':None, 'aggregate_edge_work':[]}
+        with self.assertRaisesRegex(ValueError, 'lost its complete native broad registration'):
+            validate_native_broad_registration(lane, proof, source_extent=extent, read_proof=_read_common_proof)
 
     def test_incomplete_native_evidence_blocks_gate_with_its_actual_failure_kind(self):
         placement = output_fixture_support._placement()

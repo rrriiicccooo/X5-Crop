@@ -105,13 +105,26 @@ def _replay_aggregate_stages(proof, observations, raw_work, *, read_proof):
     return resolved
 
 
-def validate_native_broad_registration(lane, proof, *, read_proof):
+def validate_native_broad_registration(lane, proof, *, source_extent, read_proof):
     registration = lane["native_broad_registration"]
     works = lane["aggregate_edge_work"]
     count = sum(read_proof(raw, AggregateEdgeWork).native_broad_bound_edge_count for raw in works)
-    if not count and registration is None:
+    source = None if proof is None else proof.source
+    baseline = None if source is None else source.normalization_baseline
+    reads = 0 if baseline is None else baseline.coverage.native_broad_pixel_query_count
+    if reads:
+        from x5crop.detection.photo_geometry.model import BoundaryAxis
+        from x5crop.detection.photo_geometry.registered_measurement import native_broad_baseline_pixel_queries
+
+        length = source_extent.width if baseline.query.boundary_axis == BoundaryAxis.X else source_extent.height
+        if reads != native_broad_baseline_pixel_queries(baseline.query, length):
+            raise ValueError("ordinary report changed its native material trace work")
+    if source is not None and any(point.native_broad_luma != bool(reads) for measurement in source.measurements
+                                  for point in measurement.broad_material_transitions):
+        raise ValueError("ordinary report changed the original broad measurement precision")
+    if not reads and not count and registration is None:
         return
-    if not count or proof is None or not isinstance(registration, dict) or set(registration) != {
+    if not reads or not isinstance(registration, dict) or set(registration) != {
             "cross_height_edges", "broad_material_edges", "cross_height_edge_resolutions",
             "broad_material_edge_resolutions", "supported_edges"}:
         raise ValueError("ordinary report lost its complete native broad registration")

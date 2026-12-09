@@ -85,7 +85,7 @@ def validate_sequence_polarity(record, *, read_proof):
             replayed = replay_sequence_polarity(proof)
             groups = {str(edge.observation_id):typed_read_model(edge.raw_evidence_group_id)
                       for edge in replayed.sequence_edges}
-        validate_native_broad_registration(lane, proof, read_proof=read_proof)
+        validate_native_broad_registration(lane, proof, source_extent=extent, read_proof=read_proof)
 
         def visit(value):
             if isinstance(value,dict):
