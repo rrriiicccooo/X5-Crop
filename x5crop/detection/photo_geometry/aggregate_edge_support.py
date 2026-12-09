@@ -425,7 +425,8 @@ def resolve_aggregate_edge_support(
                 maximum_vertex_evaluations += bound['polygon_vertex_evaluation_count']
                 maximum_joint_vertices = max(maximum_joint_vertices, bound['scratch_vertex_bound'])
         broad_pair_work = 0
-        if native_aggregate_ids:
+        # Matching raw peaks consumes an intersection from two physical lines.
+        if native_aggregate_ids and numerical:
             largest_trace = max(map(len, broad_by_trace.values()), default=0)
             broad_pair_work = 128 * (e * a + len(native_aggregate_ids) * (t + 1) * (largest_trace + 1))
             broad_storage += len(native_aggregate_ids) * (2048 + 256 * t + 128 * maximum_joint_vertices)

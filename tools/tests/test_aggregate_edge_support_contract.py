@@ -169,12 +169,12 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
             100.0, FiniteInterval(99.5, 100.5), material_interval, (0.25, 0.5), (25.0, 30.0), 4.0, 25.0, 1.0,
             10.0, 35.0, 1.0, 5.0, 1, MaterialBackgroundSide.LEFT, 1.0, 4.0, 0.0, native_broad_luma=True)
             for identity, trace in zip(broad.transition_ids, traces, strict=True))
-        def attempt(points=raw, extra=(), incomplete=False):
+        def attempt(points=raw, extra=(), incomplete=False, edge=direct):
             source = SimpleNamespace(query=SimpleNamespace(query_id='query:shared'),
                 broad_material_transitions=(*material, *extra), peak_source_groups=tuple(
                     SimpleNamespace(primitive_id=item.peak_source.group_id, selection_basis='gradient',
                                     complete=not incomplete or item.trace_coordinate_px != 30) for item in raw))
-            return self._attempt(((direct, points),), ((broad, material),),
+            return self._attempt(((edge, points),), ((broad, material),),
                                  aggregate_basis=BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE,
                                  bind_direct_edge=False, additional_raw=extra, registered_measurements=(source,))
 
@@ -195,6 +195,12 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
             self.assertEqual(result.work.native_broad_bound_edge_count, 0)
             self.assertEqual(result.edges, (direct,))
             self.assertEqual(result.resolutions[0].kind, AggregateEdgeResolutionKind.MATCHED_EXISTING_EDGE)
+        unoriented = replace(direct, physical_line_region=None)
+        without_pair = attempt(edge=unoriented)
+        self.assertTrue(without_pair.work.qualification_complete)
+        self.assertEqual(without_pair.work.physical_pair_count, 0)
+        self.assertEqual(without_pair.work.numerical_value_visit_bound, 0)
+        self.assertEqual(without_pair.edges, (unoriented,))
 
     def _joint_values(self, *, disjoint):
         direct = _edge('joint-short',100.,(0,10),BoundaryEdgeMeasurementBasis.DIRECT_TRACE)

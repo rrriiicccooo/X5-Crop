@@ -315,6 +315,7 @@ class IndependentCrossRunnerReviewContractTest(unittest.TestCase):
             'low_peak': (replace(original[0], peak_temporary_bytes=original[0].retained_bytes), *original[1:]),
             'zero': tuple(replace(item, registered_trace_count=0, registered_coordinate_count=0,
                 completed_trace_count=0, completed_coordinate_count=0, pixel_query_count=0,
+                native_broad_pixel_query_count=0,
                 native_texture_query_count=0, native_texture_completed_count=0,
                 native_texture_pixel_query_count=0, native_texture_bound_exceeded=False, complete=True)
                 for item in original),
