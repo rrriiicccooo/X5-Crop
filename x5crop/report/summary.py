@@ -8,6 +8,7 @@ from typing import Any
 from ..detection.photo_geometry.template_alignment_diagnostic import (
     template_alignment_diagnostic,
 )
+from ..detection.photo_geometry.template_pitch import separator_pitch_input
 from .read_models import _report_write_view, typed_read_model
 
 
@@ -209,6 +210,10 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 ),
                 "retained_adjacency_assessments": (
                     lane.prepared.phase_competition.retained_adjacency_assessments
+                ),
+                "separator_pitch_input": (
+                    separator_pitch_input(lane.prepared.sequence_edges, lane.prepared.separator_bands)
+                    if lane.prepared.template_spec.count == 3 else None
                 ),
                 "phase_competition_scopes": lane.prepared.phase_competition.competition_scopes,
                 "phase_projection_snapshots": lane.prepared.phase_projection_snapshots,

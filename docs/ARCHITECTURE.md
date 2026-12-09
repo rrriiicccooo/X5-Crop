@@ -1183,7 +1183,10 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
   原模型包络；不得借条件几何掩盖已知反证或冒充 full direct closure。
 - Rank 3 直接坐标系统由 `template_phase_fitting.py` 在同一个连续 placement 内联合拟合
   `(phase, W, source_pitch)`。同一次最小二乘分解同时取得秩和无约束解，后续有界求解复用该解；
-  straight rows 不满秩时仍按原顺序检查全部 matches，低秩保持原中位估计。
+  straight rows 不满秩时仍按原顺序检查全部 matches。实测正分隔使保留方程的 pitch 系数全为零，
+  且 W 系数不全相同时，固定已有 pitch 代表，在编译 W、phase 与 `pitch-W` 约束内联合拟合 phase 和 W。
+  `direct_width_at_fixed_pitch` 只记录数值代表。原 pitch 完整区间继续传播，Grid、直接约束秩和原生保护继续独立核验。
+  其余低秩方程沿用中位 phase。已有分解结果优先复用，两行时至多新增一次固定大小的最小二乘分解。
   每轮 matching 在数值拟合前核验相邻 END/START 的完整位置范围：两端必须有同一 reference 的
   原生 line evidence，且非显式 Overlap；只有最大可能 signed gap 仍小于原 `-1e-7 px` 数值边界，
   才判定该组合不符合当前 normal 顺序。两端都是 required 时拒绝本 seed；只有一端 required 时保留
@@ -1202,7 +1205,7 @@ Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭�
   Relation realization 只更新几何位置，不改变 measured-gap 系数；相邻 matching 的完整 role/anchor
   tuple 相同时，当前参数已是同一系统的解，直接结束该 seed 的 matching，不再次求解。
   已有满秩有界解时直接返回该解，不再计算随后被覆盖的中位 phase；
-  rank 不足的中位估计与原 phase 区间约束保持。无约束最小二乘若落在已编译的 phase、W、pitch 与
+  中位估计仍受原 phase 区间约束。无约束最小二乘若落在已编译的 phase、W、pitch 与
   `pitch-W` 全部区间内，记录 `direct_least_squares`；若只越过这些硬区间，求解器在同一可行集合内取得
   最近的 `bounded_direct_least_squares`，不能把 W/pitch 整体退回 catalog 中心后继续沿用不相容的
   phase。原始无约束解在边界吸附前后均已满足 phase/W/pitch box、只越过 coupled gap 时，跳过必然
@@ -1272,6 +1275,8 @@ gap；任何越过 authority ceiling、改变 ordinal/template/relation evidence
 `fixed_template_mismatch` 终止。
 实测 gap 的完整区间必须严格为正才能构造 measured separator relation；包含 0 的材料观察保留在
 原 ledger，由既有 continuity 合同报告未解决，不能当作 positive advance 或伪造 Contact。
+全部已登记关系均为实测 separator 且已有两个以上原 anchor 时，重拟合把完整原绑定另作一个 seed，
+沿用同一 phase authority 和实测 gap。它与普通 seed 分别拟合，不能因初值相同而合并各自的必选角色。
 
 投影后的 candidate 重新按 coordinate identity canonicalize，再与全部其它 eligible candidate 对称竞争。
 同一连续 placement 的互补直接证据仍可合并，非等价 projected/unchanged placement 仍保留 runner。
@@ -1335,7 +1340,7 @@ source pitch、base relation、direct separator refit、双候选 local completi
 
 | 直接约束状态 | 连续参数结果 | 离散选择结果 |
 |---|---|---|
-| rank < 3 | `template_interval_center` 只维持候选搜索；不能建立全局 authority | 后续由 `global_lattice_authority_unavailable` 阻断缺失角色推断 |
+| rank < 3 | `template_interval_center` 或 `direct_width_at_fixed_pitch` 仅提供搜索代表 | 继续独立核验 Grid 及缺失角色权限 |
 | rank = 3，最小二乘位于全部硬区间内 | `direct_least_squares` | 继续按既有物理支持比较 placement |
 | rank = 3，无约束解越界但联合可行集非空 | `bounded_direct_least_squares` | 继续保留所有合法 runner |
 | 受约束后两个离散 fit 均合法且不能等价合并 | 两者各保留自己的参数与证据 | `discrete_phase_ambiguous`，不得强选 |
@@ -1343,6 +1348,13 @@ source pitch、base relation、direct separator refit、双候选 local completi
   只能证明自己所在 adjacency。同角色 advance 的照片序号来自当前候选，只能在该 placement 内
   收紧相关 pitch；raw `RESOLVED`、相容区间形成多数交集或较高 coverage 都不能将它升级为
   整条 lane 的硬模板。没有独立材料 lattice 时保留原编译模板，不用某一候选的序号排除其它解释。
+- 三格的两处分隔带产生 phase 假设后，可将独立外侧材料对的内边与另一端实测边放入同一份短条段候选。
+  两处分隔带各须覆盖三区域，端点须是跨条片的原生测量，外侧材料对与内部分隔带无共用支撑。
+  全部三张的原生宽度域须有共同可行值，首边与原 phase 假设相交，同侧端点的实测 advance 落在编译 pitch 域内。
+  普通搜索已找到同一完整六边映射时直接复用。其余满足上述条件的映射可用两端和靠端分隔边各一次初始化，
+  继续全部普通竞争、原角色复核与安全 Gate。正向与反向均按物理顺序核对。同一 phase pass 至多扫描两个外侧角色，
+  新 seed 和其完整六边键使用原 `H×max(6,R)`、临时存储和拟合上限，不增加 pass 或重读 TIFF。
+  普通报告保留两处材料假设的原始 band／endpoint 账本并重放编译；开发报告还从原输入重放全部竞争。
 - Source pitch 的物理区间由原边 `effective_full_position_interval_px` 传播：材料 band 中心使用两侧
   完整区间；placement 的同角色 advance 使用两端完整 anchor 区间及自身完整 adjacency prefix。
   统计 fit 区间和 native canonical coordinate 继续用于匹配与代表，不能替代完整物理范围

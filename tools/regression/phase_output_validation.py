@@ -17,6 +17,11 @@ from x5crop.detection.photo_geometry.template_cross_model import TemplateCrossIn
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, TemplatePhaseInput
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
+from x5crop.detection.photo_geometry.template_pitch import (
+    SeparatorPitchInput,
+    compile_separator_pitch,
+    separator_pitch_input,
+)
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof, build_complete_phase_output
 from x5crop.detection.photo_geometry.template_registration import (
     RegisteredCrossEvidence,
@@ -222,6 +227,63 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
     return portfolio, {scope.scope_id: scope for scope in replay_scopes}
 
 
+def validate_separator_phase_source(lane, scopes, measurement_plan, *, read_proof):
+    """Verify both original bands and every producer that consumed their phase."""
+    template = measurement_plan.template_spec
+    if "separator_pitch_input" not in lane:
+        raise ValueError("ordinary report lost its source separator pitch input")
+    parent = lane["separator_pitch_input"]
+    marked = tuple(
+        scope for scope in scopes
+        if scope.input_context is not None and scope.input_context.separator_phase_support_ids
+    )
+    if template.count != 3:
+        if parent is not None or marked:
+            raise ValueError("separator phase support changed its original slot count")
+        return
+    original = read_proof(parent, SeparatorPitchInput)
+    if not scopes:
+        return
+    provisional = tuple(
+        scope for scope in scopes
+        if scope.template == template and scope.phase_authority_px is None
+        and not scope.adjacency_relations and scope.phase_anchor_authority_ceiling is None
+        and scope.input_context is not None
+        and not (scope.input_context.sequence_measurement_query_ids
+                 or scope.input_context.calibrated_nominal_grid_prior
+                 or scope.input_context.contact_observation_ids
+                 or scope.input_context.overlap_observation_ids)
+    )
+    if len(provisional) != 1:
+        raise ValueError("separator phase lost its original provisional pass")
+    initial = provisional[0]
+    if initial.bound_exceeded:
+        if marked:
+            raise ValueError("bounded-out provisional pass cannot supply separator phase support")
+        return
+    expected = compile_separator_pitch(
+        template, initial.template, original.endpoint_observations, original.separator_bands,
+        holder_span_px=initial.holder_span_px,
+        max_lattice_hypotheses=measurement_plan.phase_bounds.max_hypotheses,
+    )
+    if expected.phase_hypothesis_px is None:
+        if marked:
+            raise ValueError("separator phase support has no original material hypothesis")
+        return
+    applicable = {
+        scope.scope_id for scope in scopes
+        if scope.template == expected.template
+        and scope.phase_authority_px == expected.phase_hypothesis_px
+        and not scope.adjacency_relations and scope.phase_anchor_authority_ceiling is None
+        and scope.input_context is not None and scope.input_context.sequence_measurement_query_ids
+    }
+    if (
+        not applicable or applicable != {scope.scope_id for scope in marked}
+        or any(scope.input_context.separator_phase_support_ids != expected.direct_separator_ids for scope in marked)
+    ):
+        raise ValueError("separator phase support changed its original material hypothesis or producing pass")
+
+
 def validate_complete_phase_output(lane, production, measurement, *, layout, read_proof,
                                    complete_phase_validation_requested, source_output_count):
     if type(complete_phase_validation_requested) is not bool or not complete_phase_validation_requested:
@@ -235,6 +297,12 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     # All producer scopes must replay, including unprojected history and the
     # third or lower-ranked member, whether or not output validation is needed.
     inputs = read_proof(lane["phase_input"], TemplatePhaseInput)
+    expected_pitch_input = (
+        separator_pitch_input(inputs.observations, inputs.separator_bands)
+        if inputs.template.count == 3 else None
+    )
+    if production["separator_pitch_input"] != typed_read_model(expected_pitch_input):
+        raise ValueError("separator phase source changed its complete measured material bands or endpoints")
     source_rows = [item for item in measurement["source_lanes"] if item["domain"]["lane_id"] == lane["lane_id"]]
     if len(source_rows) != 1:
         raise ValueError("complete phase output lost its registered source lane")
@@ -279,6 +347,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 separator_bands=inputs.separator_bands, outer_material_boundaries=inputs.outer_material_boundaries,
                 scale_px_per_mm=context.scale_px_per_mm, holder_span_px=scope.holder_span_px,
                 source_domain=scope.source_domain, phase_authority_px=scope.phase_authority_px,
+                separator_phase_support_ids=context.separator_phase_support_ids,
                 adjacency_relations=scope.adjacency_relations, contact_edge_observations=contact,
                 overlap_edge_pair_observations=overlap,
                 sequence_measurement_sets=tuple(by_query[identity] for identity in context.sequence_measurement_query_ids),

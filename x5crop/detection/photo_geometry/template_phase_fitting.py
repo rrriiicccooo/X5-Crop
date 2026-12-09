@@ -695,6 +695,30 @@ def _linear_fit(
         )
         phase, width, pitch, fit_basis = solution
         return float(phase), width, pitch, fit_basis
+    if (
+        len(fit_matches) >= 2
+        and any(
+            isinstance(relation, SeparatorRelation) and relation.is_measured
+            for relation in relations
+        )
+        and not np.any(matrix[:, 2])
+        and np.any(matrix[:, 1] != matrix[0, 1])
+    ):
+        # A measured gap replaces the nominal pitch in the direct equations.
+        # These rows can determine phase and width with pitch held fixed.
+        if unconstrained is None:
+            unconstrained = np.linalg.lstsq(matrix, values, rcond=None)[0]
+        unconstrained[2] = pitch
+        phase, width, pitch, _ = _bounded_lattice_least_squares(
+            matrix,
+            values,
+            width_authority=width_authority,
+            pitch_authority=FiniteInterval.exact(pitch),
+            gap_authority=gap_authority,
+            phase_authority=phase_authority,
+            unconstrained=unconstrained,
+        )
+        return phase, width, pitch, LatticeParameterFitBasis.DIRECT_WIDTH_AT_FIXED_PITCH
     offsets = tuple(
         coefficients(role)[1] * width
         + coefficients(role)[2] * pitch

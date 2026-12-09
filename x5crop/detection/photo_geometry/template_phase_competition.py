@@ -8,7 +8,12 @@ from typing import Callable, Sequence
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from .measurement_model import PhotoBoundaryMeasurementSet
-from .model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
+from .model import (
+    BoundaryEvidenceState,
+    BoundaryRole,
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC,
+    SPATIAL_SUPPORT_REGION_COUNT,
+)
 from .observation_types import (
     BoundaryEdgeObservation,
     OuterMaterialBoundaryObservation,
@@ -242,6 +247,7 @@ def fit_template_phase(
     holder_span_px: FiniteInterval | None = None,
     source_domain: PhaseSourceDomain | None = None,
     phase_authority_px: FiniteInterval | None = None,
+    separator_phase_support_ids: tuple[ObservationId, ...] = (),
     adjacency_relations: Sequence[AdjacencyRelation] = (),
     contact_edge_observations: Sequence[ContactEdgeObservation] = (),
     overlap_edge_pair_observations: Sequence[
@@ -259,6 +265,23 @@ def fit_template_phase(
 
     if max_observations <= 0:
         raise ValueError("phase observation bound must be positive")
+    if separator_phase_support_ids and (
+        not isinstance(separator_phase_support_ids, tuple)
+        or len(separator_phase_support_ids) != 2
+        or not all(isinstance(identity, ObservationId) for identity in separator_phase_support_ids)
+        or len(set(separator_phase_support_ids)) != 2
+        or template.count != 3
+        or phase_authority_px is None
+        or adjacency_relations
+        or phase_anchor_authority_ceiling is not None
+        or not sequence_measurement_sets
+        or not set(separator_phase_support_ids).issubset(
+            band.observation_id for band in separator_bands
+            if band.evidence_state == BoundaryEvidenceState.SUPPORT
+            and band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT
+        )
+    ):
+        raise ValueError("separator phase support requires two registered whole-height material bands")
     if source_domain is not None:
         if not isinstance(source_domain, PhaseSourceDomain):
             raise TypeError("phase source domain must be typed")
@@ -382,7 +405,8 @@ def fit_template_phase(
                 tuple(item.query.query_id for item in sequence_measurement_sets),
                 calibrated_nominal_grid_prior, max_observations,
                 tuple(item.observation_id for item in contact_edges),
-                tuple(item.observation_id for item in overlap_pairs)),
+                tuple(item.observation_id for item in overlap_pairs),
+                separator_phase_support_ids),
         )
         if projection_snapshot_capture is not None:
             projection_snapshot_capture.commit_scope(scope)
@@ -772,11 +796,55 @@ def fit_template_phase(
         seed is None for seed in seed_values.values()
     ):
         generate_seeds(retain_conflicting_seed)
+
+    if (
+        not seed_registration_overflow
+        and phase_anchor_authority_ceiling
+        and len(phase_anchor_authority_ceiling) > 1
+        and relations
+        and all(isinstance(item, SeparatorRelation) and item.is_measured for item in relations)
+    ):
+        role_index, observation_id = phase_anchor_authority_ceiling[0]
+        first = next((item for item in direct if item.observation_id == observation_id), None)
+        if first is not None:
+            role = roles[role_index]
+            advance = role.slot_index * pitch0 + prefixes[role.slot_index]
+            if role.role == BoundaryRole.END:
+                advance += width0
+            # Retain the prior binding map as one independent refit recipe.
+            # Merging it into a numerical seed can erase that seed's own map.
+            retained_seeds[_candidate_model._PhaseSeed(
+                first.coordinate_px - template.direction * advance,
+                pitch0, phase_anchor_authority_ceiling, relations,
+            )] = None
+
+    span_seeds = {}
+    span_peak_bytes = 0
+    if (
+        not seed_registration_overflow
+        and separator_phase_support_ids
+        and outer_material_boundaries
+        and calibrated_nominal_grid_prior is not None
+        and calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED
+    ):
+        assert phase_authority_px is not None
+        span_seeds = _observations._separator_span_phase_seeds(
+            phase_separator_bands, separator_phase_support_ids,
+            outer_material_boundaries, direct, template, phase_authority_px, pitch_authority,
+        )
+        span_peak_bytes = 1024 + 128 * len(direct) + 512 * len(span_seeds)
+        if span_seeds:
+            span_peak_bytes += len(retained_seeds) * (128 + 16 * len(roles))
+    if len(retained_seeds) > maximum_hypotheses or (
+        span_seeds and len(retained_seeds) + len(span_seeds.keys() - retained_seeds.keys()) > maximum_hypotheses
+    ):
+        seed_registration_overflow = True
     seeds = tuple(retained_seeds)
-    seed_peak_bytes = ((len(seed_values) + len(seeds)) * len(roles) * 32
+    seed_peak_bytes = ((len(seed_values) + len(seeds) + len(span_seeds)) * len(roles) * 32
                        + 16 * len(seed_values) + 64
                        + (512 + 128 * (len(direct) + len(terminal_role_evidence))
-                          if terminal_role_evidence else 0))
+                          if terminal_role_evidence else 0)
+                       + span_peak_bytes)
     seed_values.clear()
     retained_seeds.clear()
     terminal_role_evidence.clear()
@@ -806,16 +874,19 @@ def fit_template_phase(
             direct_ids,
             PhaseFailureKind.HYPOTHESIS_BOUND_EXCEEDED,
         ))
-    # The admission scan is at most R coordinates per existing fitted seed:
-    # O(H * R), without new hypotheses, queries, lookups or fit passes.
+    # The admission scan is at most R coordinates per fitted seed.
     matching_index = _fitting._PhaseMatchingIndex(direct, roles, separator_pairs)
     linear_preparation = _fitting._PhaseLinearFitPreparation(
         matching_index, additional_temporary_bytes=fact_metadata_bytes)
-    try:
-        local_candidates = tuple(
+
+    def fit_seeds(
+        seed_batch: tuple[_candidate_model._PhaseSeed, ...],
+        spans: dict[_candidate_model._PhaseSeed, tuple[ObservationId, ...]] | None = None,
+    ) -> tuple[_candidate_model._BoundFit, ...]:
+        return tuple(
             value
-            for value in (
-                _fitting._fit_seed(
+            for seed, value in (
+                (seed, _fitting._fit_seed(
                     seed,
                     direct,
                     separator_pairs,
@@ -828,9 +899,9 @@ def fit_template_phase(
                     effective_phase_anchor_authority_ceiling,
                     matching_index=matching_index,
                     linear_fit_preparation=linear_preparation,
-                )
+                ))
                 for seed in sorted(
-                    seeds,
+                    seed_batch,
                     key=lambda item: (
                         item.phase_px,
                         item.pitch_px,
@@ -843,6 +914,10 @@ def fit_template_phase(
                 )
             )
             if value is not None
+            and (spans is None or all(
+                binding is None or binding.observation_id == identity
+                for binding, identity in zip(value.fit.role_bindings, spans[seed], strict=True)
+            ))
             and _candidate_respects_holder_or_terminal_source(
                 value.fit,
                 holder_span_px=holder_span_px,
@@ -859,6 +934,24 @@ def fit_template_phase(
                 )
             )
         )
+    try:
+        local_candidates = fit_seeds(seeds)
+        if span_seeds:
+            # Only fill missing mappings. Each added seed must keep the observed
+            # identities of its own span, including any optional bindings.
+            complete_spans = {
+                tuple(binding.observation_id if binding is not None else None
+                      for binding in candidate.fit.role_bindings)
+                for candidate in local_candidates if candidate.residual_compatible
+            }
+            fitted_seeds = set(seeds)
+            additional_seeds = tuple(
+                seed for seed, span in span_seeds.items()
+                if seed not in fitted_seeds and span not in complete_spans
+            )
+            local_candidates += fit_seeds(additional_seeds, span_seeds)
+            seeds += additional_seeds
+            span_seeds.clear()
     finally:
         linear_preparation.clear()
     lattice_fit_work = (linear_preparation.lookup_count, linear_preparation.evaluation_count,

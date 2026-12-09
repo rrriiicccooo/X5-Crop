@@ -421,6 +421,7 @@ class LatticeParameterFitBasis(str, Enum):
     """Most constrained solve used by one continuous placement lineage."""
 
     TEMPLATE_INTERVAL_CENTER = "template_interval_center"
+    DIRECT_WIDTH_AT_FIXED_PITCH = "direct_width_at_fixed_pitch"
     CALIBRATED_NOMINAL_GRID = "calibrated_nominal_grid"
     DIRECT_LEAST_SQUARES = "direct_least_squares"
     BOUNDED_DIRECT_LEAST_SQUARES = "bounded_direct_least_squares"
@@ -437,9 +438,10 @@ def most_constrained_lattice_parameter_fit_basis(
         raise TypeError("lattice parameter fit bases must be typed")
     priority = {
         LatticeParameterFitBasis.TEMPLATE_INTERVAL_CENTER: 0,
-        LatticeParameterFitBasis.CALIBRATED_NOMINAL_GRID: 1,
-        LatticeParameterFitBasis.DIRECT_LEAST_SQUARES: 2,
-        LatticeParameterFitBasis.BOUNDED_DIRECT_LEAST_SQUARES: 3,
+        LatticeParameterFitBasis.DIRECT_WIDTH_AT_FIXED_PITCH: 1,
+        LatticeParameterFitBasis.CALIBRATED_NOMINAL_GRID: 2,
+        LatticeParameterFitBasis.DIRECT_LEAST_SQUARES: 3,
+        LatticeParameterFitBasis.BOUNDED_DIRECT_LEAST_SQUARES: 4,
     }
     return max(bases, key=priority.__getitem__)
 

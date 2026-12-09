@@ -14,6 +14,7 @@ from tools.tests.template_test_support import (
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
 from x5crop.detection.photo_geometry.template_model import (
+    LatticeParameterFitBasis,
     SeparatorRelationKind,
     SeparatorRelation,
     SequenceBindingUse,
@@ -43,6 +44,43 @@ from tools.tests.phase_test_support import _phase_candidate_group
 
 
 class TemplatePhaseSeparatorRefinementContractTest(unittest.TestCase):
+    def test_measured_gap_fits_width_without_collapsing_unobserved_pitch(self) -> None:
+        pitch = PositiveInterval(115.0, 125.0)
+        spec = template(3)
+        spec = replace(
+            spec,
+            frame_width_px=PositiveInterval(95.0, 110.0),
+            pitch_px=pitch,
+            phase_lattice_authority=spec.phase_lattice_authority.with_period(pitch),
+            nominal_gap_px=FiniteInterval(10.0, 30.0),
+        )
+        observations = tuple(
+            edge(f"measured-width:{index}", coordinate)
+            for index, coordinate in enumerate((10.0, 116.0, 146.0, 252.0))
+        )
+        band = separator("measured-width:band", observations[1], observations[2], FiniteInterval.exact(30.0))
+        relation = SeparatorRelation(
+            relation_ordinal=1,
+            kind=SeparatorRelationKind.WIDE,
+            delta_interval_px=FiniteInterval(0.0, 25.0),
+            canonical_delta_px=16.0,
+            separator_band_observation_id=band.observation_id,
+            end_edge_observation_id=observations[1].observation_id,
+            next_start_edge_observation_id=observations[2].observation_id,
+            signed_gap_interval_px=band.gap_interval_px,
+            canonical_signed_gap_px=30.0,
+        )
+        result = fit_template_phase(observations, spec, separator_bands=(band,), adjacency_relations=(relation,))
+        assert result.best is not None
+        fit = result.best
+        self.assertEqual(fit.lattice_parameter_fit_basis, LatticeParameterFitBasis.DIRECT_WIDTH_AT_FIXED_PITCH)
+        self.assertAlmostEqual(fit.pitch_fit.canonical_frame_width_px, 106.0)
+        self.assertEqual(fit.pitch_fit.pitch_interval_px, pitch)
+        self.assertEqual(direct_role_constraint_rank(fit), 2)
+        self.assertIsNone(fit.calibrated_nominal_grid_fit_state)
+        self.assertTrue(fit.model_full_role_intervals_px[4].contains(261.0))
+        self.assertTrue(fit.model_full_role_intervals_px[4].contains(271.0))
+
     def test_direct_separator_identity_transmits_prefix_once(
         self,
     ) -> None:

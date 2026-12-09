@@ -46,6 +46,8 @@ When a narrow band obscures a boundary's direction, the program can use original
 band and check each crop interpretation separately.
 A consistent tone on one side across multiple measured regions can help establish boundary direction. That edge can
 be checked together with an independently measured same-side edge on the photo at the opposite end of the strip.
+When both gaps and both ends of a three-frame strip have independent image evidence, the program can check the
+position and crop width of all three photos together.
 Association checks use confirmed physical conflicts to complete more checks within the existing budget. All feasible
 interpretations remain represented, and incomplete checks still require review.
 

@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Sequence
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
+from .interval_math import intersect, scale, subtract
 from .model import (
     BoundaryRole,
     MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
@@ -17,6 +18,7 @@ from .model import (
 from .observation_types import (
     BoundaryEdgeMeasurementBasis,
     BoundaryEdgeObservation,
+    OuterMaterialBoundaryObservation,
     SeparatorBandObservation,
 )
 from .trace_support import source_spanning_continuous_trace_support
@@ -703,6 +705,113 @@ def _separator_phase_seeds(
                     )
                 )
     return tuple(seeds)
+
+
+def _separator_span_phase_seeds(
+    separator_bands: Sequence[SeparatorBandObservation],
+    separator_phase_support_ids: tuple[ObservationId, ObservationId],
+    outer_material_boundaries: Sequence[OuterMaterialBoundaryObservation],
+    direct: tuple[_candidate_model._AnchorFact, ...],
+    template: TemplateSpec,
+    phase_authority: FiniteInterval,
+    pitch_authority: FiniteInterval,
+) -> dict[_candidate_model._PhaseSeed, tuple[ObservationId, ...]]:
+    """Propose an independent terminal and its same-side advance on a measured span."""
+    by_id = {item.observation_id: item for item in direct}
+    supports = set(separator_phase_support_ids)
+    bands = tuple(band for band in separator_bands if band.observation_id in supports)
+    if (
+        len(bands) != 2
+        or len({item.role for item in outer_material_boundaries}) != len(outer_material_boundaries)
+        or any(band.gap_interval_px.minimum <= 0 for band in bands)
+    ):
+        return {}
+    direction = template.direction
+    band_pairs = []
+    for band in bands:
+        left = by_id.get(band.left_edge_observation_id)
+        right = by_id.get(band.right_edge_observation_id)
+        if (
+            left is None or right is None
+            or not left.source_spanning_direct_line or not right.source_spanning_direct_line
+        ):
+            return {}
+        band_pairs.append((left, right) if direction > 0 else (right, left))
+    band_pairs.sort(key=lambda pair: direction * pair[0].coordinate_px)
+    first_end, second_start, second_end, last_start = (*band_pairs[0], *band_pairs[1])
+    middle = (first_end, second_start, second_end, last_start)
+    if any(
+        direction * (right.coordinate_px - left.coordinate_px) <= 0
+        for left, right in zip(middle, middle[1:])
+    ):
+        return {}
+    middle_groups = {item.binding_support_id for item in middle}
+
+    def native_width(
+        start: _candidate_model._AnchorFact,
+        end: _candidate_model._AnchorFact,
+    ) -> FiniteInterval:
+        return scale(subtract(end.full_interval_px, start.full_interval_px), direction)
+
+    width_authority = FiniteInterval(
+        template.frame_width_px.minimum, template.frame_width_px.maximum,
+    )
+    width = intersect(native_width(second_start, second_end), width_authority)
+    if width is None:
+        return {}
+    seeds = {}
+    for material in outer_material_boundaries:
+        if (
+            material.state != EvidenceState.SUPPORTED
+            or material.independent_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+            or material.material_interval_px.minimum <= 0
+        ):
+            continue
+        terminal = by_id.get(material.boundary_edge_observation_id)
+        exterior = by_id.get(material.exterior_edge_observation_id)
+        if terminal is None or exterior is None or not terminal.source_spanning_direct_line:
+            continue
+        terminal_groups = {terminal.binding_support_id, exterior.binding_support_id}
+        if terminal_groups & middle_groups:
+            continue
+        at_start = material.role == BoundaryRole.START
+        opposite_role = BoundaryRole.END if at_start else BoundaryRole.START
+        occupied_groups = terminal_groups | middle_groups
+        for opposite in direct:
+            if (
+                opposite_role not in opposite.qualified_anchor_roles
+                or not opposite.source_spanning_direct_line
+                or not opposite.intrinsic_coordinate_basis
+                or opposite.binding_support_id in occupied_groups
+            ):
+                continue
+            start, end = (terminal, opposite) if at_start else (opposite, terminal)
+            if intersect(start.full_interval_px, phase_authority) is None:
+                continue
+            first_width = intersect(native_width(start, first_end), width)
+            if first_width is None or intersect(native_width(last_start, end), first_width) is None:
+                continue
+            same_side = first_end if at_start else last_start
+            advance = (
+                end.coordinate_px - first_end.coordinate_px if at_start
+                else last_start.coordinate_px - start.coordinate_px
+            )
+            pitch = direction * advance / 2
+            if not pitch_authority.contains(pitch):
+                continue
+            phase = (
+                first_end.coordinate_px - direction * width_authority.center if at_start
+                else start.coordinate_px
+            )
+            seed = _candidate_model._PhaseSeed(
+                phase, pitch, (
+                    (0, start.observation_id),
+                    (1 if at_start else 4, same_side.observation_id),
+                    (5, end.observation_id),
+                ),
+            )
+            seeds[seed] = tuple(item.observation_id for item in (start, *middle, end))
+    return seeds
 
 
 def _separator_pair_facts(

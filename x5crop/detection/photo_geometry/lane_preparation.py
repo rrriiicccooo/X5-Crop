@@ -1110,6 +1110,7 @@ def prepare_template_lane(
             holder_span_px=width_authority,
             source_domain=phase_source_domain,
             phase_authority_px=base_phase_hypothesis,
+            separator_phase_support_ids=pitch_calibration.direct_separator_ids,
             sequence_measurement_sets=sequence_measurement_sets,
             calibrated_nominal_grid_prior=(
                 measurement_plan.calibrated_nominal_grid_prior

@@ -2417,6 +2417,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.template_projection_snapshots import (
         PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork,
     )
+    from x5crop.detection.photo_geometry.template_pitch import SeparatorPitchInput
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2443,7 +2444,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SourceGeometryReconciliation, CurrentOutputQualification,
                      CurrentOutputQualificationWork, InitialCrossSourceInput,
                      CoherentCrossRoleSupport, CoherentCrossRoleWork,
-                     PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork):
+                     PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -3567,6 +3568,8 @@ def _validate_geometry(
         if not isinstance(raw_scopes, list):
             raise ValueError("source lane lost its complete phase member ledger")
         scopes = tuple(_read_common_proof(item, PhaseCompetitionScope) for item in raw_scopes)
+        from .phase_output_validation import validate_separator_phase_source
+        validate_separator_phase_source(lane, scopes, measurement_plans[lane_id], read_proof=_read_common_proof)
         if "current_competition_scope_id" not in lane:
             raise ValueError("source lane lost its current phase producer identity")
         current_scope_id=lane["current_competition_scope_id"]

@@ -93,6 +93,42 @@ class TemplatePitchCalibration:
 
 
 @dataclass(frozen=True)
+class SeparatorPitchInput:
+    """Original material bands with the complete ledger of referenced edges."""
+
+    separator_bands: tuple[SeparatorBandObservation, ...]
+    endpoint_observations: tuple[BoundaryEdgeObservation, ...]
+
+    def __post_init__(self) -> None:
+        band_ids = {band.observation_id for band in self.separator_bands}
+        observations = {edge.observation_id for edge in self.endpoint_observations}
+        referenced = {
+            identity for band in self.separator_bands
+            for identity in (band.left_edge_observation_id, band.right_edge_observation_id)
+        }
+        if (
+            len(band_ids) != len(self.separator_bands)
+            or len(observations) != len(self.endpoint_observations)
+            or observations != referenced
+        ):
+            raise ValueError("separator pitch input lost its original band endpoints")
+
+
+def separator_pitch_input(
+    observations: Sequence[BoundaryEdgeObservation],
+    separator_bands: tuple[SeparatorBandObservation, ...],
+) -> SeparatorPitchInput:
+    endpoint_ids = {
+        identity for band in separator_bands
+        for identity in (band.left_edge_observation_id, band.right_edge_observation_id)
+    }
+    return SeparatorPitchInput(
+        separator_bands,
+        tuple(edge for edge in observations if edge.observation_id in endpoint_ids),
+    )
+
+
+@dataclass(frozen=True)
 class _SeparatorLatticeFit:
     pitch_px: FiniteInterval
     phase_px: FiniteInterval
@@ -522,9 +558,26 @@ def calibrate_template_source_pitch(
     Their full intervals remain consumed by refine_placement_pitch_interval.
     """
 
+    return compile_separator_pitch(
+        template, phase.template, observations, separator_bands,
+        holder_span_px=holder_span_px,
+        max_lattice_hypotheses=max_lattice_hypotheses,
+    )
+
+
+def compile_separator_pitch(
+    template: TemplateSpec,
+    search_template: TemplateSpec,
+    observations: Sequence[BoundaryEdgeObservation],
+    separator_bands: Sequence[SeparatorBandObservation],
+    *,
+    holder_span_px: FiniteInterval | None,
+    max_lattice_hypotheses: int,
+) -> TemplatePitchCalibration:
+    """Replay independent separator calibration without a candidate fit."""
     if (
-        phase.template.count != template.count
-        or phase.template.direction != template.direction
+        search_template.count != template.count
+        or search_template.direction != template.direction
     ):
         raise ValueError("pitch calibration template identity disagrees")
     if max_lattice_hypotheses <= 0:
@@ -532,7 +585,7 @@ def calibrate_template_source_pitch(
     by_id = {item.observation_id: item for item in observations}
     separator_lattice, lattice_hypothesis_count, bound_exceeded = (
         _separator_lattice_pitch_interval(
-            phase.template,
+            search_template,
             template,
             separator_bands,
             by_id,

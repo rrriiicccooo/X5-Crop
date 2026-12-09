@@ -45,6 +45,7 @@ class PhaseCompetitionInputContext:
     max_observations: int
     contact_observation_ids: tuple[ObservationId, ...] = ()
     overlap_observation_ids: tuple[ObservationId, ...] = ()
+    separator_phase_support_ids: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if (type(self.max_observations) is not int or self.max_observations <= 0
@@ -56,7 +57,12 @@ class PhaseCompetitionInputContext:
                        for identity in self.sequence_measurement_query_ids)
                 or len(set(self.sequence_measurement_query_ids)) != len(self.sequence_measurement_query_ids)):
             raise ValueError("phase producer input context is invalid")
-        for identities in (self.contact_observation_ids, self.overlap_observation_ids):
+        if (not isinstance(self.separator_phase_support_ids, tuple)
+                or len(self.separator_phase_support_ids) not in {0, 2}):
+            raise ValueError("separator phase hypothesis requires two material identities")
+        for identities in (
+            self.contact_observation_ids, self.overlap_observation_ids, self.separator_phase_support_ids,
+        ):
             if (not isinstance(identities, tuple) or any(not isinstance(identity, ObservationId) for identity in identities)
                     or len(set(identities)) != len(identities)):
                 raise ValueError("phase producer topology input identities are invalid")
@@ -397,6 +403,12 @@ class PhaseCompetitionScope:
             self.phase_anchor_authority_ceiling,
             self.template,
         )
+        if (
+            self.input_context is not None and self.input_context.separator_phase_support_ids
+            and (self.template.count != 3 or self.phase_authority_px is None or relations
+                 or ceiling is not None or not self.input_context.sequence_measurement_query_ids)
+        ):
+            raise ValueError("separator phase support belongs to the original phase hypothesis")
         _strict_bool(self.projection_evaluated, "projection evaluated")
         _strict_bool(self.bound_exceeded, "phase competition bound status")
         if not isinstance(self.receipt, TemplateSearchReceipt):

@@ -306,6 +306,16 @@ def fit_template_phase_candidate_with_adjacency_relations(
     holder_span_px = phase_input.holder_span_px
     phase_authority_px = phase_input.phase_authority_px
     max_observations = phase_input.max_observations
+    pitch_ids = phase_input.global_lattice_evidence.pitch_observation_ids
+    separator_phase_support_ids = (
+        pitch_ids
+        if template.count == 3 and phase_authority_px is not None
+        and phase_input.sequence_measurement_sets
+        and len(pitch_ids) == 2 and set(pitch_ids).issubset(
+            band.observation_id for band in separator_bands
+        )
+        else ()
+    )
 
     normal = _competition.fit_template_phase(
         observations,
@@ -318,6 +328,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
         holder_span_px=holder_span_px,
         source_domain=phase_input.source_domain,
         phase_authority_px=phase_authority_px,
+        separator_phase_support_ids=separator_phase_support_ids,
         contact_edge_observations=phase_input.contact_edge_observations,
         overlap_edge_pair_observations=(
             phase_input.overlap_edge_pair_observations
