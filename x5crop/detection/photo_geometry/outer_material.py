@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 import math
+from statistics import median
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
@@ -69,7 +70,9 @@ def validate_material_band_sources(material_bands, sequence_edges, cross_height_
             if tuple(sorted({transition_by_id[str(identity)].trace_coordinate_px
                              for identity in run.transition_ids})) != run.trace_coordinates_px:
                 raise ValueError("raw material run changed its registered trace coordinates")
-    from .separator_observations import separator_native_candidate_pairs
+    from .separator_observations import (
+        classify_separator_material_samples, separator_interior_core_bounds, separator_native_candidate_pairs,
+    )
     native_pairs = {basis: separator_native_candidate_pairs(profile, tuple(sources[basis].values()), transition_by_id)
                     for basis, profile in profiles.items()}
     for band in material_bands:
@@ -117,6 +120,19 @@ def validate_material_band_sources(material_bands, sequence_edges, cross_height_
                                 for trace in retained_traces)
         if any(region.sample_count > region_counts[region.region_index] for region in band.material_regions):
             raise ValueError("raw material samples exceed their registered paired traces")
+        core = band.native_uniform_core
+        if core is not None:
+            profile = profiles[band.measurement_basis]
+            traces = tuple(sorted(retained_traces))
+            for trace in traces:
+                start, stop = separator_interior_core_bounds(left_by_trace[trace], right_by_trace[trace])
+                if not 0 <= start <= stop - 2 <= profile.coordinate_count - 2:
+                    raise ValueError("native material core leaves its complete original interior")
+            contrast_samples, regions = classify_separator_material_samples(profile,
+                tuple((trace, float(core.registered_gray), 0.0) for trace in traces),
+                left_by_trace, right_by_trace, polarity)
+            if regions != band.material_regions or median(contrast_samples) != band.material_contrast:
+                raise ValueError("native material core changed its original contrast or paired trace coverage")
     resolutions = {item.support_observation_id: item for item in edge_resolutions}
     edges = {edge.observation_id: edge for edge in sequence_edges}
     for outer in outer_boundaries:

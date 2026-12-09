@@ -441,6 +441,20 @@ class SeparatorMaterialRegionObservation:
 
 
 @dataclass(frozen=True)
+class NativeUniformSeparatorCore:
+    """One full-depth interior value shared by all adjacent direct traces."""
+
+    rgb: tuple[int, int, int]
+    registered_gray: int
+
+    def __post_init__(self) -> None:
+        if (type(self.rgb) is not tuple or len(self.rgb) != 3
+                or any(type(value) is not int or not 0 <= value <= 65535 for value in self.rgb)
+                or type(self.registered_gray) is not int or not 0 <= self.registered_gray <= 255):
+            raise ValueError("native separator core requires one exact RGB value and its registered gray")
+
+
+@dataclass(frozen=True)
 class SeparatorBandObservation:
     """Directly visible positive-width separator material.
 
@@ -466,6 +480,7 @@ class SeparatorBandObservation:
     core_texture_interval: FiniteInterval
     material_regions: tuple[SeparatorMaterialRegionObservation, ...]
     evidence_state: BoundaryEvidenceState = BoundaryEvidenceState.SUPPORT
+    native_uniform_core: NativeUniformSeparatorCore | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -531,6 +546,14 @@ class SeparatorBandObservation:
             )
         ):
             raise ValueError("separator band observation is invalid")
+        if self.native_uniform_core is not None and (
+                not isinstance(self.native_uniform_core, NativeUniformSeparatorCore)
+                or self.measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE
+                or self.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                or self.core_texture_interval != FiniteInterval.exact(0.0)
+                or self.core_texture != 0.0
+                or 2 * sum(region.sample_count for region in self.material_regions) != len(self.transition_ids)):
+            raise ValueError("native separator core lost its complete direct material support")
 
 
 @dataclass(frozen=True)

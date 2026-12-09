@@ -114,6 +114,7 @@ from .observations import validate_broad_material_edge_provenance
 from .sequence_connection_model import SequenceConnectionWork
 from .sequence_connections import SequenceConnectionEvidence
 from .sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
+from .separator_observations import NativeSeparatorCoreWork
 from .coherent_cross_roles import CoherentCrossRoleWork
 from .template_projection_snapshots import PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork
 from .aggregate_edge_work import (
@@ -125,15 +126,16 @@ from .aggregate_edge_work import (
 def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                           source_width_chain_retained_bytes=0, sequence_polarity=None,
                           coherent_cross_role=None, projection_snapshot_work=None,
-                          aggregate_edge_work=()):
+                          aggregate_edge_work=(), native_separator_core_work=None):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
     polarity_persistent = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes
                           else sequence_polarity.persistent_input_bytes + sequence_polarity.retained_bytes)
     aggregate_persistent = max((work.persistent_input_bytes + work.retained_byte_bound
                                for work in aggregate_edge_work if work.peak_temporary_bytes), default=0)
-    return (max(original,0 if sequence is None else sequence.persistent_input_bytes,
-                polarity_persistent,aggregate_persistent)
+    core_retained = 0 if native_separator_core_work is None else native_separator_core_work.retained_byte_bound
+    return (max(max(original, polarity_persistent, aggregate_persistent) + core_retained,
+                0 if sequence is None else sequence.persistent_input_bytes)
             +(0 if sequence is None else sequence.retained_bytes)
             +(0 if association is None else association.peak_temporary_bytes)
             +(0 if continuity is None else continuity.peak_temporary_bytes)
@@ -145,10 +147,10 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
 def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                               source_width_chain_retained_bytes=0, sequence_polarity=None,
                               coherent_cross_role=None, projection_snapshot_work=None,
-                              aggregate_edge_work=()):
+                              aggregate_edge_work=(), native_separator_core_work=None):
     late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
                                source_width_chain_retained_bytes,sequence_polarity,coherent_cross_role,
-                               projection_snapshot_work,aggregate_edge_work)
+                               projection_snapshot_work,aggregate_edge_work,native_separator_core_work)
     polarity_peak = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes else
                      sequence_polarity.persistent_input_bytes + sequence_polarity.peak_temporary_bytes)
     coherent_peak = (0 if coherent_cross_role is None or not coherent_cross_role.peak_temporary_byte_bound
@@ -160,8 +162,11 @@ def combined_measurement_peak(coverage, exterior, sequence=None, association=Non
                         projection_snapshot_work.plan.original_phase_memory_bound)
                      + projection_snapshot_work.peak_retained_byte_bound)
     aggregate_peak = max((work.source_peak_temporary_bytes for work in aggregate_edge_work), default=0)
+    core_peak = 0 if native_separator_core_work is None else late_measurement_peak(
+        coverage, exterior, sequence_polarity=sequence_polarity, aggregate_edge_work=aggregate_edge_work,
+        native_separator_core_work=native_separator_core_work) + native_separator_core_work.scratch_byte_bound
     return max(late,0 if sequence is None else sequence.persistent_input_bytes+sequence.peak_temporary_bytes,
-               polarity_peak,coherent_peak,snapshot_peak,aggregate_peak)
+               polarity_peak,coherent_peak,snapshot_peak,aggregate_peak,core_peak)
 
 
 @dataclass(frozen=True)
@@ -184,17 +189,19 @@ class TemplateMeasurementWorkReceipt:
     photo_frame_cross_role_value_visit_bound: int = 0
     projection_snapshot_work: ProjectionSnapshotWork | None = None
     aggregate_edge_work: tuple[AggregateEdgeWork, ...] = ()
+    native_separator_core_work: NativeSeparatorCoreWork | None = None
 
     @property
     def late_stage_peak_temporary_bytes(self):
         return late_measurement_peak(self.coverage_receipts,self.exterior_work,self.sequence_connection_work,
             self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes,
             self.sequence_polarity_work,self.coherent_cross_role_work,self.projection_snapshot_work,
-            self.aggregate_edge_work)
+            self.aggregate_edge_work,self.native_separator_core_work)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
         return (aggregate_edge_value_visit_bound(self.aggregate_edge_work)
+                + (0 if self.native_separator_core_work is None else self.native_separator_core_work.value_visit_bound)
                 + sum(item.peak_source_value_visit_bound + item.native_texture_value_visit_bound
                     for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
@@ -211,6 +218,7 @@ class TemplateMeasurementWorkReceipt:
     @property
     def peak_source_retained_bytes(self) -> int:
         return (aggregate_edge_retained_byte_bound(self.aggregate_edge_work)
+                + (0 if self.native_separator_core_work is None else self.native_separator_core_work.retained_byte_bound)
                 + sum(item.retained_bytes for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
                    self.coarse_native_association_work.retained_bytes)
@@ -225,6 +233,9 @@ class TemplateMeasurementWorkReceipt:
             raise TypeError('aggregate work requires its original ordered source tuple')
         if self.aggregate_edge_work:
             validate_aggregate_edge_work_stages(self.aggregate_edge_work)
+        if self.native_separator_core_work is not None and not isinstance(
+                self.native_separator_core_work, NativeSeparatorCoreWork):
+            raise TypeError("native separator measurement requires its original work reservation")
         if self.projection_snapshot_work is not None and not isinstance(self.projection_snapshot_work, ProjectionSnapshotWork):
             raise TypeError('projection snapshots require their original source work receipt')
         if self.coherent_cross_role_work is not None and not isinstance(self.coherent_cross_role_work,CoherentCrossRoleWork):
@@ -273,7 +284,7 @@ class TemplateMeasurementWorkReceipt:
         if self.peak_temporary_bytes != combined_measurement_peak(self.coverage_receipts,self.exterior_work,
                 self.sequence_connection_work,association,self.native_continuity_work,
                 self.source_width_chain_retained_bytes,self.sequence_polarity_work,self.coherent_cross_role_work,
-                self.projection_snapshot_work,self.aggregate_edge_work):
+                self.projection_snapshot_work,self.aggregate_edge_work,self.native_separator_core_work):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -1384,7 +1395,8 @@ def photo_frame_early_live_temporary_bytes(measurement, phase_peak, registration
         source_width_chain_retained_bytes=measurement.source_width_chain_retained_bytes,
         sequence_polarity=measurement.sequence_polarity_work,
         coherent_cross_role=measurement.coherent_cross_role_work,
-        projection_snapshot_work=measurement.projection_snapshot_work)
+        projection_snapshot_work=measurement.projection_snapshot_work,
+        native_separator_core_work=measurement.native_separator_core_work)
     return measured + phase_peak + cross_registration_retained_byte_bound(
         registration, before_membership=True)
 

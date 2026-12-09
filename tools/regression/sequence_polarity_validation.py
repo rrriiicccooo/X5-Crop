@@ -3,8 +3,12 @@
 from x5crop.domain import WorkspaceExtent
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
-from x5crop.detection.photo_geometry.model import QueryPurpose
-from x5crop.detection.photo_geometry.observation_types import AggregateEdgeResolution, BoundaryEdgeObservation
+from x5crop.detection.photo_geometry.model import BoundaryAxis, QueryPurpose
+from x5crop.detection.photo_geometry.observation_types import (
+    AggregateEdgeResolution, BoundaryEdgeObservation, SeparatorBandMeasurementBasis, SeparatorBandObservation,
+)
+from x5crop.detection.photo_geometry.outer_material import validate_material_band_sources
+from x5crop.detection.photo_geometry.separator_observations import NativeSeparatorCoreWork, native_separator_core_reservation
 from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 from x5crop.detection.photo_geometry.sequence_polarity_views import prepare_sequence_polarity_views
 from x5crop.detection.photo_geometry.sequence_connections import sequence_connection_persistent_input_bound
@@ -86,6 +90,31 @@ def validate_sequence_polarity(record, *, read_proof):
             groups = {str(edge.observation_id):typed_read_model(edge.raw_evidence_group_id)
                       for edge in replayed.sequence_edges}
         validate_native_broad_registration(lane, proof, source_extent=extent, read_proof=read_proof)
+        core_records = lane['native_separator_core_bands']
+        core_work = lane['native_separator_core_work']
+        if core_work is not None:
+            work = read_proof(core_work, NativeSeparatorCoreWork)
+            if replayed is None or source.normalization_baseline is None:
+                raise ValueError('native separator core reservation lost its original direct queries')
+            axis = source.normalization_baseline.query.boundary_axis
+            expected = native_separator_core_reservation(replayed.sequence_profile,
+                axis_length=extent.width if axis == BoundaryAxis.X else extent.height,
+                maximum_value_visits=source.maximum_value_visits-proof.work.value_visit_bound,
+                available_temporary_bytes=source.maximum_temporary_bytes)
+            if work != expected:
+                raise ValueError('native separator core changed its original reservation dimensions')
+        if core_records:
+            if core_work is None:
+                raise ValueError('native separator core bands have no original reservation')
+            bands = tuple(read_proof(item, SeparatorBandObservation) for item in core_records)
+            if any(band.native_uniform_core is None for band in bands):
+                raise ValueError('native separator core inventory contains an unrelated band')
+            transitions = {str(point.transition_id): point
+                           for measured in source.measurements for point in measured.transitions}
+            basis = SeparatorBandMeasurementBasis.DIRECT_TRACE
+            validate_material_band_sources(bands, replayed.sequence_edges, (), (), (), (),
+                transition_by_id=transitions, profiles={basis: replayed.sequence_profile},
+                registered_region_transition_ids={basis: tuple(region.transition_ids for region in replayed.side_regions)})
 
         def visit(value):
             if isinstance(value,dict):
@@ -101,6 +130,9 @@ def validate_sequence_polarity(record, *, read_proof):
         visit(lane)
         if lane['lane_id'] in development:
             detail = development[lane['lane_id']]
+            if core_records != [band for band in detail['observations']['raw_material_bands']
+                                if band['native_uniform_core'] is not None]:
+                raise ValueError('development native separator cores changed the original ordinary evidence')
             if (detail['sequence_polarity_views'] != raw
                     or detail['measurement_work']['sequence_polarity_work'] != raw_work):
                 raise ValueError('development native polarity changed production facts')

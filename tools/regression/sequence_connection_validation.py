@@ -95,6 +95,12 @@ def validate_development_sequence_connections(lane, production, measurements, *,
     persistent = (max(sequence_persistent, polarity_persistent)
                   + polarity_retained
                   + aggregate_edge_retained_byte_bound(aggregate_edge_work))
+    from x5crop.detection.photo_geometry.separator_observations import NativeSeparatorCoreWork
+    core = production.get('native_separator_core_work')
+    if core is not None:
+        core = read_proof(core, NativeSeparatorCoreWork)
+        visits += core.value_visit_bound
+        persistent += core.retained_byte_bound
     if polarity is not None:
         visits += polarity.value_visit_bound
     budget = evidence.budget

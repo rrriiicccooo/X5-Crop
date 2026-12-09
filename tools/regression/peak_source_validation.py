@@ -127,6 +127,10 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     base_visits = sum(item.coverage.value_visit_bound for item in measurements)
     base_visits += source_width_chain_visits
     base_visits += aggregate_edge_value_visit_bound(aggregate_edge_work)
+    from x5crop.detection.photo_geometry.separator_observations import NativeSeparatorCoreWork
+    core = (None if work.get('native_separator_core_work') is None else
+            read_proof(work['native_separator_core_work'], NativeSeparatorCoreWork))
+    base_visits += 0 if core is None else core.value_visit_bound
     base_visits += 0 if snapshots is None else snapshots.charged_value_visit_bound
     from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
     from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
@@ -146,7 +150,7 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
         None, sequence_work,
         source_width_chain_retained_bytes=source_width_chain_bytes, sequence_polarity=polarity,
         coherent_cross_role=coherent, projection_snapshot_work=snapshots,
-        aggregate_edge_work=aggregate_edge_work)
+        aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core)
     proofs, association_work = associate_coarse_native_lines(coarse, measurements, base,
         maximum_value_visits=max(0, bounds.max_pixel_queries - work["pixel_query_count"]
                                 + (0 if work["native_continuity_work"] is None else

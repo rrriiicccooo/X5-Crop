@@ -462,12 +462,20 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
         intervening_coordinates: tuple[tuple[int, float], ...] = (),
         intervening_reference_px: float = 110.0,
         extra_left_coordinates: tuple[tuple[int, float], ...] = (),
+        uncertain_edges: bool = False,
+        measure_uniform_core: bool = False,
+        native_color_variation: bool = False,
     ):
         traces = (0, 50, 100)
         pixels = np.full((101, 240), 20, dtype=np.uint8)
         pixels[:, 100:120] = 220
         for trace in non_uniform_traces:
             pixels[trace, 100:120:2] = 20
+        outside_tone = 20.0
+        if uncertain_edges:
+            pixels[:, 100:107:2] = 20
+            pixels[:, 113:120:2] = 20
+            outside_tone = 130.0
 
         def transition(side: str, trace_ordinal: int, trace: int):
             left = side == "left"
@@ -480,14 +488,13 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
                 localization_interval_px=FiniteInterval.exact(
                     100.0 if left else 119.0
                 ),
-                physical_position_interval_px=FiniteInterval.exact(
-                    100.0 if left else 119.0
-                ),
+                physical_position_interval_px=(FiniteInterval(100.0, 106.0) if left else FiniteInterval(113.0, 119.0))
+                    if uncertain_edges else FiniteInterval.exact(100.0 if left else 119.0),
                 gradient_z=10.0,
                 tone_z=10.0,
                 texture_z=10.0,
-                left_tone_mean=20.0 if left else 220.0,
-                right_tone_mean=220.0 if left else 20.0,
+                left_tone_mean=outside_tone if left else 220.0,
+                right_tone_mean=220.0 if left else outside_tone,
                 left_texture_mean=0.0,
                 right_texture_mean=0.0,
                 polarity=1 if left else -1,
@@ -602,14 +609,20 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
             traces,
             runs,
         )
+        field = make_native_test_field(pixels, "horizontal")
+        if native_color_variation:
+            rgb = field.source_rgb.copy()
+            rgb[50, 109, 2] += 1
+            field = replace(field, source_rgb=rgb)
         bands = build_format_separator_bands(
             profile,
             (edge(left_run, 1), edge(right_run, -1)),
             transition_by_id,
-            make_native_test_field(pixels, "horizontal"),
+            field,
             BoundaryAxis.X,
             PositiveInterval(90.0, 110.0),
             measurement_basis=SeparatorBandMeasurementBasis.DIRECT_TRACE,
+            measure_uniform_core=measure_uniform_core,
         )
         return bands
 
@@ -730,6 +743,22 @@ class BoundaryMeasurementContractTest(unittest.TestCase):
             band.evidence_state,
             BoundaryEvidenceState.CONTRADICTION,
         )
+
+    def test_separator_excludes_edge_uncertainty_with_uniform_native_core(self) -> None:
+        (original,) = self._separator_material_fixture(uncertain_edges=True)
+        (qualified,) = self._separator_material_fixture(uncertain_edges=True, measure_uniform_core=True)
+        self.assertEqual(original.evidence_state, BoundaryEvidenceState.CONTRADICTION)
+        self.assertEqual(qualified.evidence_state, BoundaryEvidenceState.SUPPORT)
+        self.assertEqual(qualified.material_support_region_count, 3)
+        self.assertEqual(qualified.transition_ids, original.transition_ids)
+        self.assertEqual(qualified.gap_interval_px, original.gap_interval_px)
+        self.assertEqual(qualified.native_uniform_core.rgb, (56540, 56540, 56540))
+
+    def test_separator_rejects_uniform_gray_when_one_native_kernel_varies(self) -> None:
+        (band,) = self._separator_material_fixture(uncertain_edges=True,
+            measure_uniform_core=True, native_color_variation=True)
+        self.assertEqual(band.evidence_state, BoundaryEvidenceState.CONTRADICTION)
+        self.assertIsNone(band.native_uniform_core)
 
     def test_repeated_material_support_cannot_be_typed_as_contradiction(
         self,

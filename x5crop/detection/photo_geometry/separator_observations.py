@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
 
 import numpy as np
@@ -23,6 +24,7 @@ from .measurement_model import (
 from .observation_types import (
     BasicAxisProfile,
     BoundaryEdgeObservation,
+    NativeUniformSeparatorCore,
     ProfileRun,
     SeparatorBandObservation,
     SeparatorBandMeasurementBasis,
@@ -34,6 +36,38 @@ from .separator_material import (
     classify_separator_material_region,
     repeated_separator_material_supported,
 )
+
+
+@dataclass(frozen=True)
+class NativeSeparatorCoreWork:
+    """Reservation for all original direct neighbors, including failed reads."""
+
+    value_visit_bound: int
+    retained_byte_bound: int
+    scratch_byte_bound: int
+
+    def __post_init__(self) -> None:
+        if any(type(value) is not int or value <= 0 for value in (
+                self.value_visit_bound, self.retained_byte_bound, self.scratch_byte_bound)):
+            raise ValueError("invalid native separator core reservation")
+
+
+def native_separator_core_reservation(profile, *, axis_length, maximum_value_visits, available_temporary_bytes):
+    traces, runs = len(profile.trace_coordinates_px), len(profile.runs)
+    if traces < SPATIAL_SUPPORT_REGION_COUNT or runs < 2:
+        return None
+    # Strict interiors of native neighbors are disjoint on each trace.
+    # Two RGB reductions and one registered gray read take at most seven
+    # visits per center. Each original run occurs at most twice on a trace.
+    work = NativeSeparatorCoreWork(
+        8 * axis_length * traces + 256 * runs * traces,
+        256 * runs * traces,
+        16384 + 1024 * traces,
+    )
+    if (work.value_visit_bound > maximum_value_visits
+            or work.retained_byte_bound + work.scratch_byte_bound > available_temporary_bytes):
+        return None
+    return work
 
 
 def _separator_core_material(
@@ -82,6 +116,59 @@ def _separator_core_material(
     return None if not samples else tuple(samples)
 
 
+def separator_interior_core_bounds(left, right) -> tuple[int, int]:
+    """Return the pixel centers strictly between every admitted edge position."""
+    return (math.floor(left.physical_position_interval_px.maximum) + 1,
+            math.ceil(right.physical_position_interval_px.minimum))
+
+
+def _native_uniform_separator_core(left_by_trace, right_by_trace, traces, *, field, boundary_axis):
+    """Measure every certainly interior pixel on all original adjacent traces."""
+    length = field.source_extent.width if boundary_axis == BoundaryAxis.X else field.source_extent.height
+    trace_length = field.source_extent.height if boundary_axis == BoundaryAxis.X else field.source_extent.width
+    core = None
+    for trace in traces:
+        start, stop = separator_interior_core_bounds(left_by_trace[trace], right_by_trace[trace])
+        if not (0 <= trace < trace_length and 0 <= start <= stop - 2 and stop <= length):
+            return None
+        if boundary_axis == BoundaryAxis.X:
+            values = field.source_rgb[trace, start:stop]
+            gray = field.source_gray[trace, start]
+        else:
+            values = field.source_rgb[start:stop, trace]
+            gray = field.source_gray[start, trace]
+        low, high = values.min(axis=0), values.max(axis=0)
+        if not np.array_equal(low, high):
+            return None
+        measured = NativeUniformSeparatorCore(tuple(map(int, low)), int(gray))
+        if core is not None and measured != core:
+            return None
+        core = measured
+    return core
+
+
+def classify_separator_material_samples(profile, material, left_by_trace, right_by_trace, polarity):
+    contrast_samples = []
+    samples_by_region = {}
+    for trace, core_tone, core_texture in material:
+        left = left_by_trace[trace].left_tone_mean
+        right = right_by_trace[trace].right_tone_mean
+        contrast = (min(left, right) - core_tone if polarity == SeparatorMaterialPolarity.DARK
+                    else core_tone - max(left, right))
+        contrast_samples.append(contrast)
+        region = spatial_support_region_index(profile.trace_coordinates_px, trace)
+        samples_by_region.setdefault(region, []).append((contrast, core_texture))
+    regions = []
+    for index, values in sorted(samples_by_region.items()):
+        contrasts, textures = zip(*values, strict=True)
+        contrast = FiniteInterval(min(contrasts), max(contrasts))
+        texture = FiniteInterval(min(textures), max(textures))
+        regions.append(SeparatorMaterialRegionObservation(
+            index, len(values), contrast, texture, classify_separator_material_region(contrast, texture),
+        ))
+    return tuple(contrast_samples), tuple(regions)
+
+
 def _separator_band_from_edges(
     left: BoundaryEdgeObservation,
     right: BoundaryEdgeObservation,
@@ -94,6 +181,7 @@ def _separator_band_from_edges(
     frame_width_px: PositiveInterval,
     measurement_basis: SeparatorBandMeasurementBasis,
     adjacent_trace_coordinates_px: tuple[int, ...],
+    measure_uniform_core: bool,
 ) -> SeparatorBandObservation | None:
     """Build one directly observed band from two physical edge families."""
 
@@ -164,58 +252,25 @@ def _separator_band_from_edges(
         transitions[str(identity)].trace_coordinate_px: transitions[str(identity)]
         for identity in right_run.transition_ids
     }
-    material_contrast_samples = tuple(
-        (
-            min(
-                left_by_trace[trace].left_tone_mean,
-                right_by_trace[trace].right_tone_mean,
-            )
-            - core_tone
-            if polarity == SeparatorMaterialPolarity.DARK
-            else core_tone
-            - max(
-                left_by_trace[trace].left_tone_mean,
-                right_by_trace[trace].right_tone_mean,
-            )
-        )
-        for trace, core_tone, _core_texture in material
+    material_contrast_samples, material_regions = classify_separator_material_samples(
+        profile, material, left_by_trace, right_by_trace, polarity,
     )
-    samples_by_region: dict[int, list[tuple[float, float]]] = {}
-    for (trace, _core_tone, core_texture), contrast in zip(
-        material,
-        material_contrast_samples,
-        strict=True,
-    ):
-        region_index = spatial_support_region_index(
-            profile.trace_coordinates_px,
-            trace,
+    native_uniform_core = None
+    if (measure_uniform_core and len(material_regions) == SPATIAL_SUPPORT_REGION_COUNT
+            and not repeated_separator_material_supported(material_regions)):
+        native_left, native_right = (
+            {transitions[str(identity)].trace_coordinate_px: transitions[str(identity)]
+             for identity in edge.transition_ids}
+            for edge in (left, right)
         )
-        samples_by_region.setdefault(region_index, []).append(
-            (contrast, core_texture)
-        )
-    material_regions_list: list[SeparatorMaterialRegionObservation] = []
-    for region_index, values in sorted(samples_by_region.items()):
-        contrast_interval = FiniteInterval(
-            min(item[0] for item in values),
-            max(item[0] for item in values),
-        )
-        core_texture_interval = FiniteInterval(
-            min(item[1] for item in values),
-            max(item[1] for item in values),
-        )
-        material_regions_list.append(
-            SeparatorMaterialRegionObservation(
-                region_index=region_index,
-                sample_count=len(values),
-                material_contrast_interval=contrast_interval,
-                core_texture_interval=core_texture_interval,
-                state=classify_separator_material_region(
-                    contrast_interval,
-                    core_texture_interval,
-                ),
-            ),
-        )
-    material_regions = tuple(material_regions_list)
+        measured = _native_uniform_separator_core(native_left, native_right, shared_traces,
+            field=field, boundary_axis=boundary_axis)
+        if measured is not None:
+            interior = tuple((trace, float(measured.registered_gray), 0.0) for trace in shared_traces)
+            contrasts, regions = classify_separator_material_samples(profile, interior, native_left, native_right, polarity)
+            if all(region.state == SeparatorMaterialRegionState.SUPPORTED for region in regions):
+                native_uniform_core = measured
+                material, material_contrast_samples, material_regions = interior, contrasts, regions
     material_support_region_count = sum(
         item.state == SeparatorMaterialRegionState.SUPPORTED
         for item in material_regions
@@ -291,6 +346,7 @@ def _separator_band_from_edges(
             if source_wide_conflict
             else BoundaryEvidenceState.SUPPORT
         ),
+        native_uniform_core=native_uniform_core,
     )
 
 
@@ -356,6 +412,7 @@ def build_format_separator_bands(
     frame_width_px: PositiveInterval,
     *,
     measurement_basis: SeparatorBandMeasurementBasis,
+    measure_uniform_core: bool = False,
 ) -> tuple[SeparatorBandObservation, ...]:
     """Verify adjacent dark-valley or light-peak edges as material.
 
@@ -374,6 +431,8 @@ def build_format_separator_bands(
         return ()
     if not isinstance(frame_width_px, PositiveInterval):
         raise TypeError("separator frame-width authority must be positive")
+    if measure_uniform_core and measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE:
+        raise ValueError("native separator cores require the original direct measurement")
     runs_by_id = {run.run_id: run for run in profile.runs}
     edges_by_run_id = {edge.run_id: edge for edge in ordered}
     candidate_pairs = separator_native_candidate_pairs(profile, ordered, transitions)
@@ -402,6 +461,7 @@ def build_format_separator_bands(
             adjacent_trace_coordinates_px=tuple(
                 candidate_pairs[(left_run_id, right_run_id)]
             ),
+            measure_uniform_core=measure_uniform_core,
         )
         if candidate is not None:
             values[str(candidate.observation_id)] = candidate

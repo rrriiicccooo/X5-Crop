@@ -153,9 +153,10 @@ from x5crop.detection.photo_geometry.measurement_model import (
 from x5crop.detection.photo_geometry.observation_types import (
     AggregateEdgeResolution, BoundaryEdgeObservation, SeparatorBandObservation,
 )
+from x5crop.detection.photo_geometry.separator_observations import NativeSeparatorCoreWork
 from x5crop.detection.photo_geometry.aggregate_edge_work import (
     AggregateEdgeWork, AggregateEdgeWorkFailure,
-    aggregate_edge_value_visit_bound,
+    aggregate_edge_retained_byte_bound, aggregate_edge_value_visit_bound,
     validate_aggregate_edge_work_stages,
 )
 from x5crop.detection.photo_geometry.template_adjacency_topology import (
@@ -2425,7 +2426,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      TemplateCrossInput, CoarseStripSupport, PhotoBoundaryMeasurementSet, CrossRegistrationWorkReceipt,
                      IndependentPhaseReview, IndependentPhaseReviewPortfolio, MatchedHolder, TemplatePhaseInput,
                      TemplateSpec, PhotoBoundaryCoverageReceipt,
-                     SeparatorBandObservation, BoundaryEdgeObservation, AggregateEdgeResolution,
+                     SeparatorBandObservation, NativeSeparatorCoreWork, BoundaryEdgeObservation, AggregateEdgeResolution,
                      AggregateEdgeWork, AggregateEdgeWorkFailure,
                      BroadMaterialTraceObservation, BroadAssociationResult,
                      AdjacencyContinuityObservation, AdjacencyObservationCoverage, OverlapEdgePairObservation,
@@ -4864,6 +4865,10 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         polarity_work = (None if work['sequence_polarity_work'] is None else
                          _read_common_proof(work['sequence_polarity_work'],SequencePolarityWork))
         polarity_visits = 0 if polarity_work is None else polarity_work.value_visit_bound
+        from x5crop.detection.photo_geometry.separator_observations import native_separator_core_reservation
+        raw_core_work = work["native_separator_core_work"]
+        core_work = None if raw_core_work is None else _read_common_proof(raw_core_work, NativeSeparatorCoreWork)
+        core_visits = 0 if core_work is None else core_work.value_visit_bound
         coherent_work = (None if work.get('coherent_cross_role_work') is None else
                          _read_common_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
         coherent_visits = 0 if coherent_work is None else coherent_work.value_visit_bound
@@ -4885,10 +4890,27 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
                 None,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work,
-                snapshot_work,aggregate_edge_work=aggregate_edge_work)
+                snapshot_work,aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
+        profile = _read_common_proof(lane["search"]["sequence_profile"], BasicAxisProfile)
+        axis = next(query.boundary_axis for query in queries if query.purpose == QueryPurpose.SEQUENCE_BASELINE)
+        extent = record["measurement"]["source_extent"]
+        core_axis_length = extent["width"] if axis == BoundaryAxis.X else extent["height"]
+        core_source_visits = (sum(item.coverage.pixel_query_count + item.coverage.value_visit_bound
+                                  for item in decoded_measurements)
+            + polarity_visits + aggregate_edge_value_visit_bound(aggregate_edge_work))
+        core_source_bytes = max(max(item.coverage.peak_temporary_bytes for item in decoded_measurements),
+            (0 if polarity_work is None else polarity_work.persistent_input_bytes + polarity_work.retained_bytes)
+            + aggregate_edge_retained_byte_bound(aggregate_edge_work))
+        if core_work != native_separator_core_reservation(profile, axis_length=core_axis_length,
+                maximum_value_visits=max(0, bounds.max_pixel_queries-core_source_visits),
+                available_temporary_bytes=max(0, bounds.max_peak_temporary_bytes-core_source_bytes)):
+            raise ValueError("native separator core work changed its complete original reservation")
+        if core_work is None and any(item.get("native_uniform_core") is not None
+                                     for item in lane["observations"]["raw_material_bands"]):
+            raise ValueError("native separator core evidence has no original work reservation")
         base = _read_common_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
         if coherent_work is None or base.coherent_role_work is None:
             raise ValueError("current development lane lost its global coherent Cross work")
@@ -4933,6 +4955,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 )
                 + sequence_visits
                 + polarity_visits
+                + core_visits
                 + chain_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work)
                 + snapshot_visits
@@ -4949,6 +4972,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 coherent_cross_role=None,
                 projection_snapshot_work=snapshot_work,
                 aggregate_edge_work=aggregate_edge_work,
+                native_separator_core_work=core_work,
             )
             expected_persistent_bytes = (
                 pre_late_peak
@@ -4984,7 +5008,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["pixel_query_count"] + sum(item["peak_source_value_visit_bound"]
                 + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
-                + polarity_visits + coherent_visits + frame_coherent_visits
+                + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
@@ -4998,12 +5022,14 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         if "work" in lane and lane["work"]["peak_source_value_visit_bound"] != (
                 sum(item["peak_source_value_visit_bound"] + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
-                + polarity_visits + coherent_visits + frame_coherent_visits
+                + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
             production = next(item for item in record["photo_geometry"]["lanes"] if item["lane_id"] == lane_id)
+            if production.get("native_separator_core_work") != raw_core_work:
+                raise ValueError("development native separator core work changed production facts")
             from .sequence_polarity_validation import validate_development_sequence_polarity
             validate_development_sequence_polarity(lane,production,tuple(decoded_measurements),bounds=bounds,
                 exterior=exterior[lane_id],read_proof=_read_common_proof)

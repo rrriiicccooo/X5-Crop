@@ -342,6 +342,8 @@ Photo ordinals and the true first and last boundaries still require independent 
 Separator material is checked for adjacency using the actual coordinates on each scan line. A line with an intervening
 boundary does not support the outer pair. Local and source-wide separator relationships are checked separately; relations
 with insufficient evidence remain subject to review.
+When transition pixels affect the separator measurement, the program can check the interior bounded by both edges
+using the original 16-bit pixels.
 Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
 so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
 actual overlaps are assessed using independent overlap evidence.

@@ -64,6 +64,10 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     prior_values = sum(c.value_visit_bound for c in coverage)
     prior_values += source_width_chain_visits
     prior_values += aggregate_edge_value_visit_bound(aggregate_edge_work)
+    from x5crop.detection.photo_geometry.separator_observations import NativeSeparatorCoreWork
+    core = (None if work.get('native_separator_core_work') is None else
+            read_proof(work['native_separator_core_work'], NativeSeparatorCoreWork))
+    prior_values += 0 if core is None else core.value_visit_bound
     prior_values += 0 if snapshots is None else snapshots.charged_value_visit_bound
     prior_values += 0 if polarity is None else polarity.value_visit_bound
     from x5crop.detection.photo_geometry.coherent_cross_roles import CoherentCrossRoleWork
@@ -81,7 +85,7 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
         coverage, None, sequence, association,
         source_width_chain_retained_bytes=source_width_chain_bytes,sequence_polarity=polarity,
         coherent_cross_role=coherent, projection_snapshot_work=snapshots,
-        aggregate_edge_work=aggregate_edge_work))
+        aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core))
     if 'photo_frame_registration_stage' in lane:
         from .photo_frame_report_validation import read_photo_frame_registration_stage
         stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)
