@@ -160,6 +160,7 @@ class FormatPlacement:
     frames: tuple[TemplateFrame, ...]
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
     native_support_connections: tuple[NativeSupportConnectionConstraint, ...] = ()
+    native_support_protections: tuple[NativeSupportConnectionConstraint, ...] = ()
 
     def __post_init__(self) -> None:
         template = self.sequence_fit.template
@@ -220,12 +221,13 @@ class FormatPlacement:
             raise ValueError(
                 "format placement support and aperture authority disagree"
             )
-        connections = self.native_support_connections
-        if (type(connections) is not tuple or len(connections) > 2
-                or any(not isinstance(item, NativeSupportConnectionConstraint) for item in connections)
-                or len({item.observation_id for item in connections}) != len(connections)):
-            raise ValueError('enclosing coordinates require distinct frozen native parent constraints')
-        if connections:
+        for connections in (self.native_support_connections, self.native_support_protections):
+            if (type(connections) is not tuple or len(connections) > 2
+                    or any(not isinstance(item, NativeSupportConnectionConstraint) for item in connections)
+                    or len({item.observation_id for item in connections}) != len(connections)):
+                raise ValueError('enclosing coordinates require distinct frozen native parent constraints')
+            if not connections:
+                continue
             bindings = {binding.observation_id: binding for binding in self.cross_fit.direct_bindings}
             expected_ids = tuple(binding.observation_id for binding in self.cross_fit.direct_bindings
                                  if any(item.observation_id == binding.observation_id for item in connections))
@@ -237,6 +239,8 @@ class FormatPlacement:
                 raise ValueError('enclosing coordinates borrowed another scope or physical parent')
             for item in connections:
                 item.physical_line_region
+        if any(not item.interior_intervals_px for item in self.native_support_protections):
+            raise ValueError('retained interior protection requires a completed original native segment')
         for frame in self.frames:
             for boundary in (frame.top, frame.bottom, frame.start, frame.end):
                 if boundary.line.source_axis_long != self.width_axis:
@@ -244,6 +248,10 @@ class FormatPlacement:
 
     def support_connection_for(self, observation_id):
         return next((item for item in self.native_support_connections
+                     if item.observation_id == observation_id), None)
+
+    def support_protection_for(self, observation_id):
+        return next((item for item in self.native_support_protections
                      if item.observation_id == observation_id), None)
 
 

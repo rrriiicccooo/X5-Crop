@@ -13,7 +13,7 @@ from ...domain import FiniteInterval, WorkspaceExtent
 from .line_observations import PhotoBoundaryObservation
 from .model import (BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
                     independent_spatial_support_count)
-from .native_trace_continuity import _region
+from .native_trace_continuity import _merge, _region
 from .trace_support import source_spanning_continuous_trace_support
 
 
@@ -43,6 +43,15 @@ def registered_neighbour_intervals(query_traces, parent_traces, scope_interior_p
         clipped = ((max(a, start), min(b, stop)) for a, b in intervals)
         return tuple((a, b) for a, b in clipped if b - a >= 2)
     return tuple(intervals)
+
+
+def registered_interior_intervals(parent_traces, scope_interior_px):
+    """The inward neighbour of each original terminal, with both ends observed."""
+    if scope_interior_px is None or len(parent_traces) < 3:
+        return ()
+    edges = ((parent_traces[0], parent_traces[1]), (parent_traces[-2], parent_traces[-1]))
+    return tuple((start, stop+1) for start, stop in edges if stop > start+1
+                 and scope_interior_px.contains(start) and scope_interior_px.contains(stop))
 
 
 def physical_trace_interval_envelope(traces, intervals):
@@ -98,6 +107,8 @@ class NativeSupportConnectionConstraint:
     trace_position_intervals_px: tuple[FiniteInterval, ...]
     dense_peak_source_coordinates_px: tuple[int, ...]
     scope_interior_px: FiniteInterval | None = None
+    interior_intervals_px: tuple[tuple[int, int], ...] = ()
+    exterior_included: bool = True
 
     def __post_init__(self):
         parent = self.original_observation
@@ -112,8 +123,15 @@ class NativeSupportConnectionConstraint:
                 or not isinstance(self.boundary_axis, BoundaryAxis)
                 or any(type(v) is not int for v in (self.source_extent.width, self.source_extent.height))):
             raise ValueError('support connection lost its original physical parent or source')
-        expected = registered_neighbour_intervals(self.query_trace_coordinates_px,
+        exterior = registered_neighbour_intervals(self.query_trace_coordinates_px,
                                                   parent.trace_coordinates_px, self.scope_interior_px)
+        interior = registered_interior_intervals(parent.trace_coordinates_px, self.scope_interior_px)
+        if (type(self.exterior_included) is not bool or type(self.interior_intervals_px) is not tuple
+                or tuple((a, b) for a, b in interior if (a, b) in self.interior_intervals_px)
+                    != self.interior_intervals_px
+                or not self.exterior_included and not self.interior_intervals_px):
+            raise ValueError('support connection lost its independently measured interior legs')
+        expected = _merge((*(exterior if self.exterior_included else ()), *self.interior_intervals_px))
         registered = self.parent_registered_trace_coordinates_px
         if (type(registered) is not tuple or not registered
                 or any(type(t) is not int or t < 0 for t in registered)

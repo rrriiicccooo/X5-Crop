@@ -44,6 +44,44 @@ def _retain_support_parents(placements, unavailable_parents):
     return tuple(retained)
 
 
+def _refine_support_parents(placements, frame_ordinals, *, extend_existing):
+    """Use a complete anchored refinement only with every original consumer."""
+    proposed, unavailable = [], set()
+    for placement, ordinal in zip(placements, frame_ordinals, strict=True):
+        previous = {c.observation_id: c for c in placement.native_support_connections}
+        candidates = tuple(c for c in placement.native_support_protections
+                           if c.exterior_included == extend_existing
+                           and (c.observation_id in previous) == extend_existing)
+        if candidates:
+            frame = placement.frames[ordinal-1]
+            start, end = frame.start.full_position_interval_px, frame.end.full_position_interval_px
+            span = FiniteInterval(min(start.minimum, end.minimum), max(start.maximum, end.maximum))
+            unavailable.update(c.observation_id for c in candidates if not c.whole_span_is_covered(span))
+        proposed.append(candidates)
+
+    def with_refinements(placement, candidates):
+        if not candidates:
+            return placement
+        by_id = {c.observation_id: c for c in (*placement.native_support_connections, *candidates)}
+        return replace(placement, native_support_connections=tuple(by_id[b.observation_id]
+            for b in placement.cross_fit.direct_bindings if b.observation_id in by_id))
+
+    conflicts = set()
+    for placement, proposed_connections in zip(placements, proposed, strict=True):
+        candidates = tuple(c for c in proposed_connections if c.observation_id not in unavailable)
+        if not candidates or support_connections_share_feasible_direction(with_refinements(placement, candidates)):
+            continue
+        if len(candidates) == 1:
+            conflicts.add(candidates[0].observation_id)
+            continue
+        individual = {c.observation_id for c in candidates
+                      if not support_connections_share_feasible_direction(with_refinements(placement, (c,)))}
+        conflicts.update(individual or (c.observation_id for c in candidates))
+    conflicts.update(unavailable)
+    return tuple(with_refinements(p, tuple(c for c in candidates if c.observation_id not in conflicts))
+                 for p, candidates in zip(placements, proposed, strict=True))
+
+
 def retain_compatible_frame_support(placements, frame_ordinals):
     """Use a measured continuation only where every consumer can use it."""
     partial_parents = set()
@@ -77,7 +115,11 @@ def retain_compatible_frame_support(placements, frame_ordinals):
         conflicting_parents.update(independent_conflicts or (
             connection.observation_id for connection in connections
         ))
-    return _retain_support_parents(placements, conflicting_parents)
+    original = _retain_support_parents(placements, conflicting_parents)
+    if not any(p.native_support_protections for p in original):
+        return original
+    refined = _refine_support_parents(original, frame_ordinals, extend_existing=True)
+    return _refine_support_parents(refined, frame_ordinals, extend_existing=False)
 
 
 @dataclass(frozen=True)
@@ -314,6 +356,10 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     native_support_connections=(() if support_connection_evidence is None else
                         support_connection_evidence.constraints_for_fit(fit)),
                     placement_id=placement_identity))
+                if support_connection_evidence is not None:
+                    protections = support_connection_evidence.protections_for_fit(fit)
+                    if protections:
+                        placements[-1] = replace(placements[-1], native_support_protections=protections)
                 if fit.boundary_use==OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR:
                     placements[-1]=replace(placements[-1],
                         enclosing_support_aperture_authority=common_member_center_authority(fit))

@@ -591,7 +591,8 @@ def _frame_boundary_residuals(
     # One shared trace ledger is essential: an interior reference frame can
     # cover a trace that neither of the two extreme reference frames covers.
     support_intervals = {role: tuple(_support_trace_intervals(binding, connection=connections[role],
-                                                           protection_span=sequence_span))
+                protection=placement.support_protection_for(binding.observation_id) if enclosing else None,
+                protection_span=sequence_span))
                          for role, binding in bindings.items()}
     admitted = {role: {i for i, (trace, _) in enumerate(support_intervals[role])
                        if sequence_span.contains(float(trace))}
@@ -700,15 +701,16 @@ def _frame_boundary_residuals(
     raise ValueError("aperture protection exceeded its registered endpoint bound")
 
 
-def _support_trace_intervals(binding: CrossRoleBinding, *, connection=None, protection_span=None):
-    if connection is None:
+def _support_trace_intervals(binding: CrossRoleBinding, *, connection=None, protection=None, protection_span=None):
+    measured = protection if protection is not None else connection
+    if measured is None:
         yield from zip(binding.effective_trace_coordinates_px if binding.effective_trace_position_intervals_px else (),
                        binding.effective_trace_position_intervals_px, strict=True)
     else:
-        if connection.whole_span_is_covered(protection_span):
-            yield from connection.protection_trace_intervals_px
+        if measured.whole_span_is_covered(protection_span):
+            yield from measured.protection_trace_intervals_px
         else:
-            yield from zip(connection.trace_coordinates_px, connection.trace_position_intervals_px, strict=True)
+            yield from zip(measured.trace_coordinates_px, measured.trace_position_intervals_px, strict=True)
     associated = binding.coarse_native_constraint
     if associated is not None:
         yield from zip(associated.trace_coordinates_px, associated.trace_position_intervals_px, strict=True)
@@ -749,7 +751,8 @@ def _support_cross_outward_departure_px(
         raise ValueError("enclosing support state lost its shared slope")
     raw_departure = 0.0
     for trace, interval in _support_trace_intervals(binding,
-            connection=placement.support_connection_for(binding.observation_id), protection_span=support):
+            connection=placement.support_connection_for(binding.observation_id),
+            protection=placement.support_protection_for(binding.observation_id), protection_span=support):
         trace_px = float(trace)
         if not support.contains(trace_px):
             continue

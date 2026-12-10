@@ -839,10 +839,12 @@ class CoarseNativeAssociationContractTest(unittest.TestCase):
         placement = SimpleNamespace(
             cross_fit=SimpleNamespace(direct_bindings=(coarse_binding,)),
             support_connection_for=lambda _identity: None,
+            support_protection_for=lambda _identity: None,
         )
         associated_placement = SimpleNamespace(
             cross_fit=SimpleNamespace(direct_bindings=(associated_binding,)),
             support_connection_for=lambda _identity: None,
+            support_protection_for=lambda _identity: None,
         )
         frame = SimpleNamespace(
             top=SimpleNamespace(reference_trace_px=20.0),

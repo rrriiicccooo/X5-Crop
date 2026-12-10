@@ -19,7 +19,8 @@ def validate_native_support_connections(record, *, read_proof):
         evidence = attempt.support_connection_evidence
         common = attempt.common_output
         if evidence is None:
-            if common is not None and any(p.native_support_connections for p in common.placements):
+            if common is not None and any(p.native_support_connections or p.native_support_protections
+                                          for p in common.placements):
                 raise ValueError('enclosing output borrowed unrecorded source connection evidence')
             continue
         if evidence.source_id != source_id or evidence.source_extent != extent:
@@ -37,7 +38,8 @@ def validate_native_support_connections(record, *, read_proof):
             for fit, index in zip(assessment.member_fits, indices, strict=True):
                 placement = common.placements[index]
                 constraints = evidence.constraints_for_fit(fit)
-                proposed.append(replace(placement, native_support_connections=constraints))
+                proposed.append(replace(placement, native_support_connections=constraints,
+                                        native_support_protections=evidence.protections_for_fit(fit)))
                 actual.append(placement)
                 ordinals.append(ordinal)
         if tuple(actual) != retain_compatible_frame_support(tuple(proposed), tuple(ordinals)):

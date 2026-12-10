@@ -216,16 +216,22 @@ def _native_protection_work(placement: FormatPlacement, frame, states: Sequence)
             max(frame.start.full_position_interval_px.maximum, frame.end.full_position_interval_px.maximum))
     connections = tuple(placement.support_connection_for(binding.observation_id) if enclosing else None
                         for binding in (top, bottom))
+    protections = tuple(placement.support_protection_for(binding.observation_id) if enclosing else None
+                        for binding in (top, bottom))
     profiles = tuple(_cross_profile(binding, connection, protection_span=span)
                      for binding, connection in zip((top, bottom), connections, strict=True))
+    profiles = tuple((max(p[0], _cross_profile(binding, protection, protection_span=span)[0]), *p[1:])
+                     if protection is not None else p
+                     for p, binding, protection in zip(profiles, (top, bottom), protections, strict=True))
     t, a = sum(p[0] for p in profiles), sum(p[1] for p in profiles)
     n, h = t + a, t + a + 1
     span_scan = 0
     if enclosing:
         from .template_output import _support_trace_intervals
         h = 1 + sum(not span.contains(float(trace))
-            for binding, connection in zip((top, bottom), connections, strict=True)
-            for trace, _ in _support_trace_intervals(binding, connection=connection, protection_span=span))
+            for binding, connection, protection in zip((top, bottom), connections, protections, strict=True)
+            for trace, _ in _support_trace_intervals(binding, connection=connection,
+                                                      protection=protection, protection_span=span))
         span_scan = 4 * n
     total = _DTO + 4 * S + S + 2 * S + 2 * S + 2 * n + n * h + h * (4 * S + (8 * S if cross.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR else 0) + 6 * S) + n * S + 2 * S
     total += span_scan

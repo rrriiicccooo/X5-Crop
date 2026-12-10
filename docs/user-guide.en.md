@@ -290,6 +290,10 @@ A completely measured set of enclosing supports can also bound a photo together.
 and the shared crop window must pass each frame's margin checks.
 The program measures continuing enclosing supports within the independently confirmed interior of that photo.
 It uses the additional measurements for cropping when they fit every retained interpretation.
+When a measurement window cuts off a peak group, the program checks the full observable source trace for the original
+peak and all physically compatible alternatives.
+The program also checks the full segment between two verified boundary samples. All verified measurements contribute
+to photo protection when it checks the fixed crop window.
 Partial longitudinal edges must also stay inside the guaranteed top/bottom aperture over their complete original sampling
 span. Passing a narrower statistical box does not replace the full uncertainty check.
 Near a true TIFF edge, crop protection is checked against the pixels visible in the source. Off-image regions do not
