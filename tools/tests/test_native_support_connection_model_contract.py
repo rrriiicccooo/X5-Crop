@@ -18,7 +18,7 @@ QUERY, PARENT = (0, 10, 20, 30, 40), (10, 20, 30)
 RAW, EXTENT = (FiniteInterval(14.5, 15.5),) * 3, WorkspaceExtent(100, 100)
 
 
-def connection():
+def connection(interior=None):
     parent = PhotoBoundaryObservation(
         ObservationId('parent'), BoundaryRole.BOTTOM,
         SourceCoordinateLine(0., 1., 15., FiniteInterval(10., 30.), BoundaryAxis.X),
@@ -29,11 +29,12 @@ def connection():
         trace_position_intervals_px=RAW,
         physical_line_region=physical_line_region(tuple(zip(PARENT, RAW)), .05, 20.),
     )
-    neighbour = registered_neighbour_intervals(QUERY, PARENT)
+    neighbour = registered_neighbour_intervals(QUERY, PARENT, interior)
     dense = tuple(t for low, high in neighbour for t in range(low, high))
     traces = tuple(sorted(set((*PARENT, *dense))))
     return NativeSupportConnectionConstraint('connection:parent', parent, 'scope', 'source', EXTENT,
-        BoundaryAxis.Y, 'query', QUERY, PARENT, neighbour, traces, (RAW[0],) * len(traces), (15,) * len(dense))
+        BoundaryAxis.Y, 'query', QUERY, PARENT, neighbour, traces, (RAW[0],) * len(traces),
+        (15,) * len(dense), interior)
 
 
 def binding(c, **changes):
@@ -52,7 +53,8 @@ def scope(c, **changes):
         boundary_axis=changes.pop('axis', c.boundary_axis),
         trace_positions_px=changes.pop('query_traces', QUERY))
     return SimpleNamespace(scope_id=changes.pop('scope_id', c.measurement_scope_id),
-        domain=SimpleNamespace(source_extent=changes.pop('source_extent', EXTENT)),
+        domain=SimpleNamespace(source_extent=changes.pop('source_extent', EXTENT),
+                               common_interior_px=changes.pop('common_interior_px', c.scope_interior_px)),
         original_top_query=query, original_bottom_query=query,
         registered_trace_coordinates_px=changes.pop('registered', PARENT))
 
@@ -72,6 +74,20 @@ class NativeSupportConnectionModelContractTest(unittest.TestCase):
         for query, parent in (((0, 10, 10, 20), (10, 20)), ((0, 20), (10, 20))):
             with self.assertRaises(ValueError):
                 registered_neighbour_intervals(query, parent)
+
+    def test_neighbours_cover_only_new_rows_inside_the_same_photo(self):
+        interior = FiniteInterval(3.75, 34.2)
+        c = connection(interior)
+        self.assertEqual(c.trace_intervals_px, ((4, 11), (30, 35)))
+        self.assertEqual(c.trace_coordinates_px, tuple(range(4, 11)) + (20,) + tuple(range(30, 35)))
+        self.assertEqual(c.dense_peak_source_coordinates_px, (15,) * 12)
+        self.assertTrue(c.matches_scope(scope(c)))
+        self.assertFalse(c.matches_scope(scope(c, common_interior_px=FiniteInterval(3.8, 34.2))))
+        self.assertEqual(registered_neighbour_intervals(QUERY, PARENT, FiniteInterval(10., 30.)), ())
+        with self.assertRaises(ValueError):
+            replace(c, scope_interior_px=None)
+        with self.assertRaises(ValueError):
+            registered_neighbour_intervals(QUERY, PARENT, FiniteInterval(10.5, 34.2))
 
     def test_exact_envelope_keeps_linear_extrema_and_degenerate_domains(self):
         ledger = tuple(zip((0, 1, 2, 3), (FiniteInterval(.3, .9), FiniteInterval(1.1, 1.6),

@@ -70,6 +70,7 @@ class NativeSupportConnectionRequest:
     trace_intervals_px: tuple[tuple[int, int], ...]
     polarity: int
     preliminary_failure: NativeSupportConnectionFailure | None = None
+    scope_interior_px: FiniteInterval | None = None
 
     def __post_init__(self):
         if (not isinstance(self.original_observation, PhotoBoundaryObservation)
@@ -78,6 +79,7 @@ class NativeSupportConnectionRequest:
                 or tuple(sorted(set(self.parent_registered_trace_coordinates_px)))
                     != self.parent_registered_trace_coordinates_px
                 or type(self.trace_intervals_px) is not tuple
+                or self.scope_interior_px is not None and not isinstance(self.scope_interior_px, FiniteInterval)
                 or type(self.polarity) is not int or self.polarity not in (-1, 0, 1)
                 or self.preliminary_failure is not None
                     and not isinstance(self.preliminary_failure, NativeSupportConnectionFailure)):
@@ -171,6 +173,7 @@ class NativeSupportConnectionEvidence:
                     or constraint.parent_registered_trace_coordinates_px != request.parent_registered_trace_coordinates_px
                     or constraint.source_id != self.source_id or constraint.source_extent != self.source_extent
                     or constraint.query_id != request.query_id
+                    or constraint.scope_interior_px != request.scope_interior_px
                     or constraint.trace_intervals_px != request.trace_intervals_px):
                 raise ValueError('support constraint borrowed another measured parent')
 
@@ -232,11 +235,15 @@ def _original_requests(collection, measurements):
                          else registration.scope.original_bottom_query)
                 if query != original.query or parent.physical_line_region != binding.physical_line_region:
                     raise ValueError('support planning borrowed another original query or parent')
-                intervals = registered_neighbour_intervals(query.trace_positions_px, parent.trace_coordinates_px)
+                interior = registration.scope.domain.common_interior_px
+                intervals = registered_neighbour_intervals(
+                    query.trace_positions_px, parent.trace_coordinates_px, interior,
+                )
                 requested[parent.observation_id] = NativeSupportConnectionRequest(parent,
                     registration.scope.scope_id, registration.scope.registered_trace_coordinates_px,
                     query.query_id, intervals, 0,
-                    None if intervals else NativeSupportConnectionFailure.REGISTERED_NEIGHBOUR_UNAVAILABLE)
+                    None if intervals else NativeSupportConnectionFailure.REGISTERED_NEIGHBOUR_UNAVAILABLE,
+                    interior)
     return tuple(requested[key] for key in sorted(requested, key=str))
 
 
@@ -559,7 +566,8 @@ def _finish_constraints(prepared, measurements, source_id, source_extent):
                         query.trace_positions_px, request.parent_registered_trace_coordinates_px,
                         request.trace_intervals_px, tuple(sorted(positions)),
                         tuple(positions[t] for t in sorted(positions)),
-                        tuple(p.source_coordinate_px for _, p in selected))
+                        tuple(p.source_coordinate_px for _, p in selected),
+                        request.scope_interior_px)
                     # These two caches have one source owner, before any
                     # member can borrow the proof. Never cold-compile per fit.
                     try:
@@ -586,7 +594,8 @@ def _consumer_reservation(collection, assessments):
     visits = 0
     for assessment in collection.assessments:
         for index in assessment.enclosing_member_indices:
-            connections = tuple(by_id[b.observation_id] for b in assessment.member_fits[index].direct_bindings
+            fit = assessment.member_fits[index]
+            connections = tuple(by_id[b.observation_id] for b in fit.direct_bindings
                                 if b.observation_id in by_id)
             if connections:
                 critical = sum(len(c.protection_trace_intervals_px) for c in connections)
@@ -594,6 +603,16 @@ def _consumer_reservation(collection, assessments):
                 rows = sum(len(c.trace_coordinates_px) + len(c.query_trace_coordinates_px)
                            for c in connections)
                 visits += 1024 * (256 * (critical + 16) + 128 * vertices) + 8192 * (rows + 1)
+                pair = fit.enclosing_support_pair
+                measured = (len(pair.top_trace_coordinates_px), len(pair.bottom_trace_coordinates_px))
+                carried_vertices = sum(len(domain.physical_line_region.vertices)
+                    for binding in fit.direct_bindings for domain in (
+                        binding.coarse_native_constraint or binding.native_continuity_constraint,
+                    ) if domain is not None)
+                # Check both proposed restrictions together and each one on its
+                # own, including the unmodified opposite side on each attempt.
+                visits += 3 * (4096 + 512 * (vertices + carried_vertices)
+                    + 128 * sum((2 * traces + 5) ** 2 for traces in measured))
     return visits
 
 

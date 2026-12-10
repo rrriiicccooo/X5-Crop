@@ -594,6 +594,27 @@ def _support_cross_vertices(
     slope product has vertices only at those breakpoints. Projecting just two
     positions and retaining an arbitrary LP solution would lose slope fibers.
     """
+    polygons = _support_cross_polygons(placement)
+    if polygons is None:
+        raise ValueError("selected placement has no joint feasible state")
+    return _shared_slope_polygon_vertices(*polygons)
+
+
+def support_connections_share_feasible_direction(placement: FormatPlacement) -> bool:
+    """Check the same support domains without enumerating projected vertices."""
+    polygons = _support_cross_polygons(placement)
+    if polygons is None:
+        return False
+    minimum, maximum = _shared_support_slopes(polygons)
+    return minimum <= maximum
+
+
+def _shared_support_slopes(polygons):
+    return (max(min(m for _, m in polygon) for polygon in polygons),
+            min(max(m for _, m in polygon) for polygon in polygons))
+
+
+def _support_cross_polygons(placement):
     support = placement.cross_fit.enclosing_support_pair
     if support is None:
         raise ValueError("enclosing output requires its direct support pair")
@@ -661,7 +682,7 @@ def _support_cross_vertices(
                                 (0.0, 1.0, bounds[2][1]), (0.0, -1.0, -bounds[2][0])):
                 vertices = _clip_line_region(vertices, a, b, limit)
             if not vertices:
-                raise ValueError("selected placement has no joint feasible state")
+                return None
             polygons.append(vertices)
             continue
         vertices = tuple(dict.fromkeys((
@@ -673,9 +694,9 @@ def _support_cross_vertices(
             vertices = _clip_line_region(vertices, 1.0, distance, interval.maximum + residual)
             vertices = _clip_line_region(vertices, -1.0, -distance, residual - interval.minimum)
         if not vertices:
-            raise ValueError("selected placement has no joint feasible state")
+            return None
         polygons.append(vertices)
-    return _shared_slope_polygon_vertices(polygons[0], polygons[1])
+    return tuple(polygons)
 
 
 def _shared_slope_polygon_vertices(
@@ -690,8 +711,7 @@ def _shared_slope_polygon_vertices(
     every side vertex remain; no near-collinear or near-equal points merge.
     """
     polygons = (top_polygon, bottom_polygon)
-    minimum_slope = max(min(m for _, m in polygon) for polygon in polygons)
-    maximum_slope = min(max(m for _, m in polygon) for polygon in polygons)
+    minimum_slope, maximum_slope = _shared_support_slopes(polygons)
     if minimum_slope > maximum_slope:
         raise ValueError("selected placement has no joint feasible state")
     slopes = sorted({

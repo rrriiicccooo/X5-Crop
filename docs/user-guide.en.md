@@ -288,6 +288,8 @@ When top and bottom directions differ, each edge's complete native measurements 
 across the entire photo. Full uncertainty, competing boundaries, and the fixed crop window must still pass every check.
 A completely measured set of enclosing supports can also bound a photo together. Every interpretation is retained,
 and the shared crop window must pass each frame's margin checks.
+The program measures continuing enclosing supports within the independently confirmed interior of that photo.
+It uses the additional measurements for cropping when they fit every retained interpretation.
 Partial longitudinal edges must also stay inside the guaranteed top/bottom aperture over their complete original sampling
 span. Passing a narrower statistical box does not replace the full uncertainty check.
 Near a true TIFF edge, crop protection is checked against the pixels visible in the source. Off-image regions do not

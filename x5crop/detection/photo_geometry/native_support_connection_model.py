@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import cached_property
+import math
 
 from ...domain import FiniteInterval, WorkspaceExtent
 from .line_observations import PhotoBoundaryObservation
@@ -16,8 +17,8 @@ from .native_trace_continuity import _region
 from .trace_support import source_spanning_continuous_trace_support
 
 
-def registered_neighbour_intervals(query_traces, parent_traces):
-    """One existing lattice neighbour beyond each actual retained endpoint."""
+def registered_neighbour_intervals(query_traces, parent_traces, scope_interior_px=None):
+    """One existing neighbour per endpoint, inside the independent Frame domain."""
     if (type(query_traces) is not tuple or type(parent_traces) is not tuple
             or not parent_traces
             or any(type(t) is not int or t < 0 for t in (*query_traces, *parent_traces))
@@ -32,6 +33,15 @@ def registered_neighbour_intervals(query_traces, parent_traces):
         intervals.append((query_traces[low - 1], first + 1))
     if high + 1 < len(query_traces):
         intervals.append((last, query_traces[high + 1] + 1))
+    if scope_interior_px is not None:
+        if (not isinstance(scope_interior_px, FiniteInterval)
+                or not scope_interior_px.contains(first)
+                or not scope_interior_px.contains(last)):
+            raise ValueError('support neighbours leave the original Frame interior')
+        start = math.ceil(scope_interior_px.minimum)
+        stop = math.floor(scope_interior_px.maximum) + 1
+        clipped = ((max(a, start), min(b, stop)) for a, b in intervals)
+        return tuple((a, b) for a, b in clipped if b - a >= 2)
     return tuple(intervals)
 
 
@@ -87,6 +97,7 @@ class NativeSupportConnectionConstraint:
     trace_coordinates_px: tuple[int, ...]
     trace_position_intervals_px: tuple[FiniteInterval, ...]
     dense_peak_source_coordinates_px: tuple[int, ...]
+    scope_interior_px: FiniteInterval | None = None
 
     def __post_init__(self):
         parent = self.original_observation
@@ -102,7 +113,7 @@ class NativeSupportConnectionConstraint:
                 or any(type(v) is not int for v in (self.source_extent.width, self.source_extent.height))):
             raise ValueError('support connection lost its original physical parent or source')
         expected = registered_neighbour_intervals(self.query_trace_coordinates_px,
-                                                  parent.trace_coordinates_px)
+                                                  parent.trace_coordinates_px, self.scope_interior_px)
         registered = self.parent_registered_trace_coordinates_px
         if (type(registered) is not tuple or not registered
                 or any(type(t) is not int or t < 0 for t in registered)
@@ -196,6 +207,7 @@ class NativeSupportConnectionConstraint:
         query = (scope.original_top_query if self.role == BoundaryRole.TOP else scope.original_bottom_query)
         return (scope.scope_id == self.measurement_scope_id
             and scope.domain.source_extent == self.source_extent
+            and (self.scope_interior_px is None or self.scope_interior_px == scope.domain.common_interior_px)
             and query.query_id == self.query_id and query.boundary_axis == self.boundary_axis
             and query.trace_positions_px == self.query_trace_coordinates_px
             and scope.registered_trace_coordinates_px == self.parent_registered_trace_coordinates_px

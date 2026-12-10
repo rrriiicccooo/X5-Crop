@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from ...domain import EvidenceState
+from ...domain import EvidenceState, FiniteInterval
 from ...run_local_identity import run_local_id
 from ..gate_checks import DetectionFailureFact, GateGap, failure_fact
 from .template_aspect_ratio import reconcile_direct_aperture_height
@@ -15,7 +15,7 @@ from .template_common_output import (
 from .output_model import OutputBoundaryUse
 from .template_cross_model import CrossFit
 from .template_direct_role_authority import DirectRoleAuthorityBasis
-from .template_feasible_geometry import project_format_placement
+from .template_feasible_geometry import project_format_placement, support_connections_share_feasible_direction
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import common_h_output_footprint,output_footprint_from_template_placement
 from .native_support_connections import NativeSupportConnectionEvidence
@@ -30,6 +30,54 @@ from .template_placement import compose_format_placement
 from .template_photo_frame_output_size import (
     native_photo_frame_output_size_assessment, native_photo_frame_output_size_bounds,
 )
+
+
+def _retain_support_parents(placements, unavailable_parents):
+    if not unavailable_parents:
+        return tuple(placements)
+    retained = []
+    for placement in placements:
+        original = placement.native_support_connections
+        connections = tuple(c for c in original if c.observation_id not in unavailable_parents)
+        retained.append(replace(placement, native_support_connections=connections)
+                        if len(connections) != len(original) else placement)
+    return tuple(retained)
+
+
+def retain_compatible_frame_support(placements, frame_ordinals):
+    """Use a measured continuation only where every consumer can use it."""
+    partial_parents = set()
+    for placement, ordinal in zip(placements, frame_ordinals, strict=True):
+        if not placement.native_support_connections:
+            continue
+        frame = placement.frames[ordinal - 1]
+        start = frame.start.full_position_interval_px
+        end = frame.end.full_position_interval_px
+        span = FiniteInterval(min(start.minimum, end.minimum), max(start.maximum, end.maximum))
+        partial_parents.update(connection.observation_id for connection in placement.native_support_connections
+                               if not connection.whole_span_is_covered(span))
+    placements = _retain_support_parents(placements, partial_parents)
+
+    conflicting_parents = set()
+    for placement in placements:
+        connections = placement.native_support_connections
+        if not connections or support_connections_share_feasible_direction(placement):
+            continue
+        if len(connections) == 1:
+            conflicting_parents.add(connections[0].observation_id)
+            continue
+        independent_conflicts = {
+            connection.observation_id for connection in connections
+            if not support_connections_share_feasible_direction(
+                replace(placement, native_support_connections=(connection,))
+            )
+        }
+        # A conflict found only in combination leaves both original parents
+        # in use, across the complete collection.
+        conflicting_parents.update(independent_conflicts or (
+            connection.observation_id for connection in connections
+        ))
+    return _retain_support_parents(placements, conflicting_parents)
 
 
 @dataclass(frozen=True)
@@ -288,29 +336,13 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         return PhotoFrameOutputAttempt(plan,height_started,None,None,
             failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error)),composition_count,partial_count,
             output_size_measurement_started=size_possible, support_connection_evidence=support_connection_evidence)
-    # The source reservation covers exact whole-ledger envelopes. If any
-    # shared consumer needs only a partial span, retain the measured proof
-    # as evidence and retain that parent's original constraint throughout the
-    # collection. No subset of a parent's member combinations is upgraded.
-    from ...domain import FiniteInterval
-    partial_parent_ids = {connection.observation_id
-            for placement, ordinal in zip(placements, member_ordinals, strict=True)
-            for connection in placement.native_support_connections
-            if not connection.whole_span_is_covered(FiniteInterval(
-            min(placement.frames[ordinal-1].start.full_position_interval_px.minimum,
-                placement.frames[ordinal-1].end.full_position_interval_px.minimum),
-            max(placement.frames[ordinal-1].start.full_position_interval_px.maximum,
-                placement.frames[ordinal-1].end.full_position_interval_px.maximum)))}
-    if partial_parent_ids:
-        placements = [replace(placement, native_support_connections=tuple(
-            c for c in placement.native_support_connections if c.observation_id not in partial_parent_ids))
-            for placement in placements]
     if not 1<=len(placements)<=MAX_CROSS_PAIRS:
         raise ValueError('Frame common output exceeds the existing complete-member bound')
     outputs=[];native=[];projections=[]
     projection_count=output_count=common_count=0
     if failure is None:
         try:
+            placements = retain_compatible_frame_support(placements, member_ordinals)
             for placement,ordinal in zip(placements,member_ordinals,strict=True):
                 projection_count+=1
                 if numeric_work is not None:
