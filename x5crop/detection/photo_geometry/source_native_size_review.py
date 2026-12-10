@@ -202,6 +202,9 @@ def source_native_size_prior_value_visits(lane):
         support = attempt.support_connection_evidence
         if support is not None:
             prior += support.work.allocated_value_visit_bound + support.work.pixel_query_count
+        exterior = None if attempt.common_output is None else attempt.common_output.exterior_cross_stage
+        if exterior is not None:
+            prior += exterior.value_visit_bound
         plan = attempt.plan
         prior += plan.native_height_measurement_visit_bound if attempt.height_measurement_started else 0
         prior += plan.native_output_size_measurement_visit_bound if attempt.output_size_measurement_started else 0

@@ -42,7 +42,7 @@ def _budget(value, placement, native, common) -> None:
 
 
 def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceExtent, typed, projections,
-            *, physical_indices=None) -> None:
+            *, physical_indices=None, replayed_members=None) -> None:
     # Local import keeps report_validation free to call this helper.
     from .report_validation import validate_output_footprint_authority, _validate_polygon
     from x5crop.detection.photo_geometry.template_output import _footprint, joint_placement_envelope
@@ -63,12 +63,16 @@ def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceE
         validate_output_footprint_authority(member, expected_source_extent=extent)
         physical = typed.placements[indices[index]]
         projection = projections[indices[index]]
-        expected_envelope = joint_placement_envelope(physical, projection, ordinal)
+        if replayed_members is None:
+            expected_envelope = joint_placement_envelope(physical, projection, ordinal)
+            expected_mandatory = _footprint(physical, physical.frames[ordinal - 1], projection,
+                                            apply_residual=True, source_extent=extent)
+        else:
+            expected_envelope = replayed_members[index].envelope
+            expected_mandatory = replayed_members[index].mandatory_source_footprint
         # Projection IDs come from a process-local allocator. Cached runtime
         # projections can have different counters from offline replay.
         expected_envelope = replace(expected_envelope, projection_id=envelope["projection_id"])
-        expected_mandatory = _footprint(physical, physical.frames[ordinal - 1], projection,
-                                        apply_residual=True, source_extent=extent)
         if (member["envelope"] != typed_read_model(expected_envelope)
                 or member["mandatory_source_footprint"] != typed_read_model(expected_mandatory)):
             raise ValueError("common H member does not reproduce its complete physical protection")
@@ -228,7 +232,54 @@ def _validate_photo_frame_common_output(value, extent, phase) -> None:
     if typed.failure is not None:
         return
     projections = tuple(project_format_placement(placement) for placement in typed.placements)
+    exterior_members = _replay_frame_exterior_stage(typed, extent, projections)
     for ordinal, (indices, output) in enumerate(zip(
             typed.frame_member_indices, value["output_footprints"], strict=True), 1):
         _output(output, [value["placements"][index] for index in indices], ordinal, extent,
-                typed, projections, physical_indices=indices)
+                typed, projections, physical_indices=indices,
+                replayed_members=None if exterior_members is None else exterior_members[ordinal-1])
+
+
+def _replay_frame_exterior_stage(typed, extent, projections):
+    stage = typed.exterior_cross_stage
+    if stage is None:
+        return None
+    from x5crop.detection.photo_geometry.native_exterior_cross_support import (
+        ExteriorCrossReplay, apply_exterior_bottom_support,
+    )
+    from x5crop.detection.photo_geometry.template_output import (
+        _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope,
+    )
+
+    replay = ExteriorCrossReplay(stage)
+
+    observed, applied, members = [], [], []
+    retained = 4096
+    visits = 0
+    for ordinal,(indices, saved) in enumerate(zip(typed.frame_member_indices,typed.output_footprints,strict=True),1):
+        group = tuple(typed.placements[index] for index in indices)
+        projected = tuple(projections[index] for index in indices)
+        native = tuple(_output_footprint_from_geometry(
+            placement, projection, frame=placement.frames[ordinal-1],
+            envelope=joint_placement_envelope(placement,projection,ordinal), source_extent=extent,
+            authority=member.sampling_authority_box, authority_profile_id=member.authority_profile_id,
+        ) for placement,projection,member in zip(group,projected,saved.members,strict=True))
+        original = common_h_output_footprint(group,native,projections=projected,
+                                            native_photo_output_size_proof=typed.native_photo_output_size_proof)
+        result,attempts,used = apply_exterior_bottom_support(
+            extent, typed.photo_frame_cross, group, projected, original, ordinal,
+            size_proof=typed.native_photo_output_size_proof,
+            maximum_visits=max(0,stage.maximum_value_visits-visits),
+            maximum_bytes=max(0,stage.maximum_temporary_bytes-stage.prior_live_bytes-retained),
+            observe=replay.observe,
+        )
+        observed.extend(attempts)
+        retained += sum(item.retained_byte_bound for item in attempts)
+        visits += sum(item.plan.value_visit_bound for item in attempts)
+        if used:
+            applied.append(ordinal)
+        members.append(result.members)
+    replay.finish()
+    if tuple(observed)!=stage.reads or tuple(applied)!=stage.applied_frame_ordinals:
+        raise ValueError("exterior support changed its complete original work and output use")
+    return tuple(members)

@@ -191,6 +191,9 @@ boundaries and full protection requirements. Missing members, insufficient evide
 still require review.
 
 Short-axis search completeness, independent boundary evidence, and output eligibility are checked separately.
+When a lower edge is inferred, a continuous measured transition from the outside of an adjacent photo can
+bound the protection needed on that side. Automatic output still protects the measured upper edges and
+requires one fixed crop window to cover every remaining interpretation.
 When both ends of a photo have independent evidence, the program can check whether its border material connects to
 the TIFF edge and whether image texture continues across a proposed boundary. The report keeps the original
 measurements and counterevidence. Every remaining interpretation still passes its own protection and crop-margin checks.

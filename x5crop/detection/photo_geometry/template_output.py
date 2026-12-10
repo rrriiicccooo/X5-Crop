@@ -983,6 +983,7 @@ def output_footprint_from_template_placement(
     lane: SourceLaneEvidence,
     lane_ordinal: int,
     layout: str,
+    exterior_bottom_support=None,
 ) -> OutputFootprint:
     """Position one shared-size window around complete physical protection."""
 
@@ -995,7 +996,7 @@ def output_footprint_from_template_placement(
     source_extent = _source_canvas_extent(lane, layout)
     return _output_footprint_from_geometry(placement, projection, frame=frame, envelope=envelope,
         source_extent=source_extent, authority=_source_lane_authority(lane, layout),
-        authority_profile_id=lane.domain.authority_profile_id)
+        authority_profile_id=lane.domain.authority_profile_id, exterior_bottom_support=exterior_bottom_support)
 
 
 def _output_footprint_from_geometry(
@@ -1007,12 +1008,24 @@ def _output_footprint_from_geometry(
     source_extent: WorkspaceExtent,
     authority: Box,
     authority_profile_id: str,
+    exterior_bottom_support=None,
 ) -> OutputFootprint:
     """Same output kernel for real source input and exact report replay."""
     lane_ordinal = frame.lane_ordinal
     parameter_footprint = envelope.feasible_source_footprint
     protected = _frame_boundary_residuals(placement, frame, projection.states_for_frame(lane_ordinal),
                                           source_extent=source_extent)
+    if exterior_bottom_support is not None:
+        trace_span = exterior_bottom_support.plan.protected_trace_interval_px
+        line = frame.bottom.line
+        slope = abs(line.normal_x / line.normal_y if placement.width_axis == BoundaryAxis.X
+                    else line.normal_y / line.normal_x)
+        trace_radius = max(abs(trace-frame.bottom.reference_trace_px)
+                           for trace in (trace_span.minimum, trace_span.maximum))
+        limit = exterior_bottom_support.outer_limit_px + PIXEL_CENTER_EXTENT_PX + slope*trace_radius
+        for state, expansions in zip(projection.states_for_frame(lane_ordinal), protected, strict=True):
+            expansions[BoundaryRole.BOTTOM] = min(expansions[BoundaryRole.BOTTOM],
+                                                   limit - state.bottom_at_lane_reference_px)
     local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
     scope = placement.photo_frame_measurement_scope

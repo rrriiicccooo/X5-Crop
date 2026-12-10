@@ -138,6 +138,8 @@ class PhotoFrameOutputPlan:
     native_output_size_measurement_retained_byte_bound: int = 0
     support_connection_retained_byte_bound: int = 0
     support_connection_peak_temporary_byte_bound: int = 0
+    exterior_cross_retained_byte_bound: int = 0
+    exterior_cross_peak_temporary_byte_bound: int = 0
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in vars(self).values())
@@ -165,7 +167,7 @@ class PhotoFrameOutputPlan:
 
     @property
     def peak_temporary_byte_bound(self):
-        return max(self.support_connection_peak_temporary_byte_bound,
+        return max(self.support_connection_peak_temporary_byte_bound, self.exterior_cross_peak_temporary_byte_bound,
             self.prior_peak_temporary_bytes+self.retained_byte_bound+self.member_storage_bound
                 +self.support_connection_retained_byte_bound)
 
@@ -206,6 +208,11 @@ class PhotoFrameOutputAttempt:
                     0 if support is None else support.source_peak_temporary_byte_bound)):
             raise ValueError('Frame output attempt dropped its source-owned connection lifetime')
         common=self.common_output
+        exterior = None if common is None else common.exterior_cross_stage
+        if (self.plan.exterior_cross_retained_byte_bound != (0 if exterior is None else exterior.retained_byte_bound)
+                or self.plan.exterior_cross_peak_temporary_byte_bound !=
+                    (0 if exterior is None else exterior.source_peak_byte_bound)):
+            raise ValueError('Frame output attempt dropped its exterior measurement lifetime')
         if common is not None and (common.photo_frame_cross is None
                 or len(common.placements)!=self.plan.member_count
                 or common.output_slot_count!=self.plan.frame_count
@@ -253,10 +260,13 @@ class PhotoFrameOutputAttempt:
 def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         width_authority_px,height_authority_px,outer_placement,source_output_count,
         conditional_context=None,numeric_work=None,remaining_temporary_bytes=None,
-        support_connection_evidence=None):
+        support_connection_evidence=None, exterior_source_id=None, exterior_observe=None, exterior_value_visit_bound=0,
+        exterior_prior_retained_bytes=0):
     """One fixed source size; complete separate uncertainty sets for every slot."""
     if not batch.complete:
         raise ValueError('Frame common output requires the entire independent Cross batch')
+    if (exterior_source_id is None)!=(exterior_observe is None):
+        raise ValueError('exterior support must keep its source and observer')
     if support_connection_evidence is not None:
         from .template_photo_frame_collection import PhotoFrameInterpretationScope
         if (not isinstance(support_connection_evidence, NativeSupportConnectionEvidence)
@@ -386,6 +396,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         raise ValueError('Frame common output exceeds the existing complete-member bound')
     outputs=[];native=[];projections=[]
     projection_count=output_count=common_count=0
+    exterior_stage = None
     if failure is None:
         try:
             placements = retain_compatible_frame_support(placements, member_ordinals)
@@ -404,16 +415,47 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     numeric_work.output_count += 1
                 native.append(output_footprint_from_template_placement(placement,projection,lane=lane,
                     lane_ordinal=ordinal,layout=layout))
-            for indices in frame_indices:
+            exterior_reads = []
+            exterior_applied = []
+            exterior_spent = 0
+            exterior_retained = 4096
+            exterior_live_bytes = exterior_prior_retained_bytes + plan.retained_byte_bound + plan.member_storage_bound
+            for ordinal, indices in enumerate(frame_indices, 1):
                 common_count+=1
                 if numeric_work is not None:
                     numeric_work.charge(common_photo_output_work_bound(tuple(placements[index] for index in indices),
                         tuple(native[index] for index in indices)), 'materialization')
                     numeric_work.common_output_count += 1
                     numeric_work.budget_count += len(indices)
-                outputs.append(common_h_output_footprint(tuple(placements[index] for index in indices),
+                group = tuple(placements[index] for index in indices)
+                output = common_h_output_footprint(group,
                     tuple(native[index] for index in indices),projections=tuple(projections[index] for index in indices),
-                    native_photo_output_size_proof=size_proof))
+                    native_photo_output_size_proof=size_proof)
+                if exterior_observe is not None:
+                    from .native_exterior_cross_support import (
+                        ExteriorCrossStage, apply_exterior_bottom_support,
+                    )
+                    exterior_extent = batch.frame_scopes[0].domain.source_extent
+                    output, observations, applied = apply_exterior_bottom_support(
+                        exterior_extent, batch, group,tuple(projections[index] for index in indices), output, ordinal,
+                        size_proof=size_proof,
+                        maximum_visits=max(0, exterior_value_visit_bound - exterior_spent),
+                        maximum_bytes=max(0, maximum_bytes - exterior_live_bytes - exterior_retained),
+                        observe=lambda frame, anchor, request: exterior_observe(
+                            group[0].width_axis, frame, anchor, request),
+                    )
+                    exterior_reads.extend(observations)
+                    exterior_spent += sum(item.plan.value_visit_bound for item in observations)
+                    exterior_retained += sum(item.retained_byte_bound for item in observations)
+                    if applied:
+                        exterior_applied.append(ordinal)
+                outputs.append(output)
+            if exterior_reads:
+                exterior_stage = ExteriorCrossStage(exterior_source_id, exterior_extent,
+                    exterior_value_visit_bound, maximum_bytes, exterior_live_bytes,
+                    tuple(exterior_reads), tuple(exterior_applied))
+                plan = replace(plan, exterior_cross_retained_byte_bound=exterior_stage.retained_byte_bound,
+                               exterior_cross_peak_temporary_byte_bound=exterior_stage.source_peak_byte_bound)
         except ValueError as error:
             failure=failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error))
             outputs=[]
@@ -432,7 +474,8 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             plan.support_connection_peak_temporary_byte_bound),
         frame_member_indices=tuple(frame_indices),photo_frame_cross=batch,
         native_photo_height_calibration=calibration,outer_placement=outer_placement,
-        enclosing_member_indices=tuple(enclosing_indices),native_photo_output_size_proof=size_proof)
+        enclosing_member_indices=tuple(enclosing_indices),native_photo_output_size_proof=size_proof,
+        exterior_cross_stage=exterior_stage)
     authority_failure=failure
     state=EvidenceState.UNAVAILABLE if failure is not None else EvidenceState.SUPPORTED
     if authority_failure is None and outer_placement is None:

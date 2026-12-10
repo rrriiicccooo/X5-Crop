@@ -3601,6 +3601,9 @@ def _validate_geometry(
         if "common_h_output" not in lane:
             raise ValueError("source lane lost its common H output assessment")
         common = lane["common_h_output"]
+        if common is not None and common.get("exterior_cross_stage") is not None and (
+                common["exterior_cross_stage"]["source_id"] != record["measurement"]["source_id"]):
+            raise ValueError("common output borrowed exterior evidence from another TIFF")
         validate_common_h_output(common, expected_source_extent=expected_source_extent)
         _common_authority_record(lane)
         _validate_complete_height_source(lane, holder=matched_holder)

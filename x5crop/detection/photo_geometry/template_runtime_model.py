@@ -1501,6 +1501,7 @@ def photo_frame_post_gate_retained_byte_bound(batch, attempt):
         return 0
     return batch.live_retained_byte_bound + (0 if attempt is None else
         attempt.plan.support_connection_retained_byte_bound
+            + attempt.plan.exterior_cross_retained_byte_bound
             + (attempt.plan.retained_byte_bound if attempt.plan.admitted else 0))
 
 

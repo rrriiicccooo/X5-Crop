@@ -35,6 +35,7 @@ from .template_direct_role_aperture_domain import (
 from .template_family_membership import MembershipProjectionCoverage
 from .template_phase_model import PhaseFitResult, PhaseFitStatus
 from .template_placement import FormatPlacement
+from .native_exterior_cross_support import ExteriorCrossStage
 from .template_registration import CrossRegistrationWorkReceipt, local_cross_refinements_closed
 from .template_registration import membership_projection_coverage
 from .source_geometry import SourceScanGeometry
@@ -221,6 +222,7 @@ class CommonHOutput:
     outer_placement: FormatPlacement | None = None
     enclosing_member_indices: tuple[int,...] = ()
     native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeCommonOutputSizeProof | None = None
+    exterior_cross_stage: ExteriorCrossStage | None = None
     budget_supported: bool = field(init=False)
     native_output_retained_byte_bound: int = field(init=False)
 
@@ -237,6 +239,15 @@ class CommonHOutput:
                     | set(self.enclosing_member_indices)) != set(range(len(ids)))):
             raise ValueError("common H output lost its complete group mapping")
         first = self.placements[0]
+        exterior = self.exterior_cross_stage
+        if exterior is not None and (
+                not isinstance(exterior, ExteriorCrossStage) or self.photo_frame_cross is None or self.failure is not None
+                or exterior.maximum_temporary_bytes > self.photo_frame_cross.budget.maximum_temporary_bytes
+                or exterior.source_extent != self.photo_frame_cross.frame_scopes[0].domain.source_extent
+                or any(not 1 <= item.frame_ordinal <= first.output_slot_count
+                       or not 1 <= item.anchor_ordinal <= first.output_slot_count
+                       or abs(item.frame_ordinal-item.anchor_ordinal) != 1 for item in exterior.reads)):
+            raise ValueError("common H output borrowed an exterior proof from another source or scope")
         frame_mode=self.photo_frame_cross is not None
         if frame_mode:
             batch=self.photo_frame_cross
@@ -316,6 +327,7 @@ class CommonHOutput:
                 self.work.native_output_size_measurement_retained_byte_bound)
             if (self.work.retained_byte_bound != retained
                     or self.work.peak_temporary_byte_bound != max(self.work.support_connection_peak_temporary_byte_bound,
+                        0 if exterior is None else exterior.source_peak_byte_bound,
                         batch.work.peak_temporary_byte_bound+retained+member_storage
                             +self.work.support_connection_retained_byte_bound)
                     or self.work.peak_temporary_byte_bound > batch.budget.maximum_temporary_bytes):

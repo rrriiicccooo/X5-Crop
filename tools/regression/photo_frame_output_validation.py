@@ -369,14 +369,34 @@ def validate_photo_frame_output_replay(
             if support is not None:
                 validate_native_support_connection_replay(support, prepared, replayed,
                     additional_retained_temporary_bytes=additional_retained_temporary_bytes)
+            exterior = None if saved_attempt.common_output is None else saved_attempt.common_output.exterior_cross_stage
+            exterior_args = {}
+            if exterior is not None:
+                from x5crop.detection.photo_geometry.native_exterior_cross_support import ExteriorCrossReplay
+                from x5crop.detection.photo_geometry.native_support_connections import native_support_connection_budget
+
+                budget = native_support_connection_budget(prepared,replayed,
+                    additional_retained_temporary_bytes=additional_retained_temporary_bytes)
+                remaining = max(0, budget.maximum_value_visits -
+                                (0 if support is None else support.work.allocated_value_visit_bound))
+                prior = budget.prior_retained_byte_bound + (0 if support is None else support.work.retained_bytes)
+                capture = ExteriorCrossReplay(exterior)
+                exterior_args = {
+                    "exterior_source_id": exterior.source_id,
+                    "exterior_observe": lambda _width,frame,anchor,plan: capture.observe(frame,anchor,plan),
+                    "exterior_value_visit_bound": remaining,
+                    "exterior_prior_retained_bytes": prior,
+                }
             actual_attempt = build_photo_frame_common_output(
                 replayed, phase=prepared.phase_competition, source_geometry=source_geometry,
                 lane=prepared.lane, layout=layout,
                 width_authority_px=prepared.width_authority_px,
                 height_authority_px=prepared.height_authority_px,
                 outer_placement=outer_placement, source_output_count=source_output_count,
-                support_connection_evidence=support,
+                support_connection_evidence=support, **exterior_args,
             )
+            if exterior is not None:
+                capture.finish()
             _same(saved_attempt, actual_attempt, "attempt")
     except (AttributeError, IndexError, KeyError, TypeError, OverflowError, StopIteration) as error:
         raise ValueError("photo-frame output replay has malformed typed provenance") from error

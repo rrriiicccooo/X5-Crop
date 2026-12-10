@@ -2553,6 +2553,22 @@ normal 相位使用原物理单元尺度，任一完整列的连续证据可反�
 共享原 Frame source 工作池。普通报告复核原基线、双走廊、连接掩码、纹理单元和原成员账本。开发报告以
 原注册阶段重建整个 Frame，再重放追加证明。
 
+`native_exterior_cross_support.py` 可为已闭合相位的逐照片共同窗口补充独立外侧界限。仅当一格的完整
+Cross 集合均有直接 TOP、推断 BOTTOM，且原共同窗口预算不足时，核验相邻格的已获权直接 BOTTOM。
+候选相邻格的全部解释须共同支持该边。向外保留该边的完整原生范围，至少两个原采样区域的外侧测量
+须实测连到同一个连续材料过渡。过渡覆盖本格原完整保护区的长轴范围，保留全部单元的原 RGB 几何、
+逐列同向信号、完整物理直线域和直到真实 TIFF 外缘的材料范围。外缘色调由原保护范围之外的测量取得，
+仅用于复核已连续的过渡。分区色调一致后，逐原像素记录超出邻近外缘材质原 RGB 范围及一个测量
+量化级的点。八邻域连通的偏离保留原保护结果，孤立点保留在原材料测量账本。竞争、断点或预算不足时
+同样保留原结果。
+
+完整外侧界限包含全部实测过渡区间及外侧测量核。用各合法测量中最外一侧约束每个保留解释的推断
+BOTTOM。保留每份实测 TOP、原 H、原长轴联立极值、照片范围和全部竞争，固定窗仍逐成员核验余量。
+第一次输出完成后，追加工作使用原 source pool 的剩余访问额度与实际存活量，保留已开始的全部测量。
+每次测量预留矩形面积 128 倍值访问与完整直线域复核的二次项。追加临时内存按原像素掩码、分区量测、
+单列单元精测和仍存活的证据分别预留。普通报告从原固定窗口重放测量申请、连接和逐列约束；开发报告
+还复核实际追加前的预算和已登记照片。
+
 ### 8.2 `ENCLOSING_SUPPORT_PAIR`
 
 可以使用一对直接外侧支撑作为完整输出 top/bottom。Pair 的 observation basis
@@ -4503,6 +4519,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |
 | `photo_geometry/native_support_connections.py`、`native_support_connection_model.py` | 原 scoped 支撑的最近网格邻域测量、完整峰竞争传播与共享输出坐标证明；不授予 AP、照片或终端身份 |
 | `photo_geometry/native_photo_material_membership.py` | 已独立定位照片的原生边框材料、外缘连接、跨原峰二维纹理、成员反证和资源回放 |
+| `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |

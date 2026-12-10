@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -563,6 +563,7 @@ def _direct_sequence_solutions(
 
 def _aperture_cross_vertices(
     placement: FormatPlacement,
+    bottom_limit_px: float | None = None,
 ) -> tuple[tuple[tuple[float, float], ...], int]:
     cross = placement.cross_fit
     if cross.boundary_use != OutputBoundaryUse.APERTURE_PAIR:
@@ -575,8 +576,11 @@ def _aperture_cross_vertices(
         == CrossHeightProjectionBasis.RETAINED_REVIEW_CANONICAL_HEIGHT
         else cross.fixed_height_px
     )
+    bottom_interval = cross.bottom_full_interval_px
+    if bottom_limit_px is not None:
+        bottom_interval = FiniteInterval(bottom_interval.minimum, min(bottom_interval.maximum,bottom_limit_px))
     vertices, evaluations = _interval_pair_vertices(
-        cross.top_full_interval_px, cross.bottom_full_interval_px,
+        cross.top_full_interval_px, bottom_interval,
         height_interval, 1,
     )
     if not vertices:
@@ -850,3 +854,21 @@ def project_format_placement(
         global_lattice_constraint_ids=constraint_ids,
         projected_frame_ordinals=(() if scope is None else projected_ordinals),
     )
+
+
+def refine_inferred_bottom_projection(placement, projection, exterior_support):
+    """Intersect only the inferred Cross side and reuse all original W states."""
+    scope = placement.photo_frame_measurement_scope
+    cross = placement.cross_fit
+    if (scope is None or cross.direct_pair or tuple(item.role for item in cross.direct_bindings)!=(BoundaryRole.TOP,)
+            or projection.placement_id!=placement.placement_id
+            or projection.projected_frame_ordinals!=(scope.domain.frame_ordinal,)):
+        raise ValueError("exterior support requires the original scoped inferred bottom")
+    ordinal = scope.domain.frame_ordinal
+    shift = placement.frames[ordinal-1].top.canonical_position_px-cross.top_canonical_px
+    vertices, _ = _aperture_cross_vertices(placement, exterior_support.outer_limit_px-shift)
+    originals = projection.states_for_frame(ordinal)
+    width_states = dict.fromkeys((item.sequence_start_px,item.sequence_end_px) for item in originals)
+    states = tuple(JointFrameState(start,end,top+shift,bottom+shift,None)
+                   for start,end in width_states for top,bottom in vertices)
+    return replace(projection,frame_states=(states,))
