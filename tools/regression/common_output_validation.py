@@ -245,7 +245,7 @@ def _replay_frame_exterior_stage(typed, extent, projections):
     if stage is None:
         return None
     from x5crop.detection.photo_geometry.native_exterior_cross_support import (
-        ExteriorCrossReplay, apply_exterior_bottom_support,
+        ExteriorCrossReplay, apply_registered_exterior_support,
     )
     from x5crop.detection.photo_geometry.template_output import (
         _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope,
@@ -266,7 +266,7 @@ def _replay_frame_exterior_stage(typed, extent, projections):
         ) for placement,projection,member in zip(group,projected,saved.members,strict=True))
         original = common_h_output_footprint(group,native,projections=projected,
                                             native_photo_output_size_proof=typed.native_photo_output_size_proof)
-        result,attempts,used = apply_exterior_bottom_support(
+        result,attempts,used = apply_registered_exterior_support(
             extent, typed.photo_frame_cross, group, projected, original, ordinal,
             size_proof=typed.native_photo_output_size_proof,
             maximum_visits=max(0,stage.maximum_value_visits-visits),

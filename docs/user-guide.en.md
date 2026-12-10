@@ -192,6 +192,7 @@ boundaries and full protection requirements. Missing members, insufficient evide
 still require review.
 
 Short-axis search completeness, independent boundary evidence, and output eligibility are checked separately.
+When both film margins extend from the photo to verified material beyond it, they can bound the visible protection area.
 When a lower edge is inferred, a continuous measured transition from the outside of an adjacent photo can
 bound the protection needed on that side. Automatic output still protects the measured upper edges and
 requires one fixed crop window to cover every remaining interpretation.

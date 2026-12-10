@@ -433,10 +433,10 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     native_photo_output_size_proof=size_proof)
                 if exterior_observe is not None:
                     from .native_exterior_cross_support import (
-                        ExteriorCrossStage, apply_exterior_bottom_support,
+                        ExteriorCrossStage, apply_registered_exterior_support,
                     )
                     exterior_extent = batch.frame_scopes[0].domain.source_extent
-                    output, observations, applied = apply_exterior_bottom_support(
+                    output, observations, applied = apply_registered_exterior_support(
                         exterior_extent, batch, group,tuple(projections[index] for index in indices), output, ordinal,
                         size_proof=size_proof,
                         maximum_visits=max(0, exterior_value_visit_bound - exterior_spent),

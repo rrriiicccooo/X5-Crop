@@ -1009,6 +1009,7 @@ def _output_footprint_from_geometry(
     authority: Box,
     authority_profile_id: str,
     exterior_bottom_support=None,
+    carrier_exterior_support=None,
 ) -> OutputFootprint:
     """Same output kernel for real source input and exact report replay."""
     lane_ordinal = frame.lane_ordinal
@@ -1028,6 +1029,8 @@ def _output_footprint_from_geometry(
                                                    limit - state.bottom_at_lane_reference_px)
     local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
+    if carrier_exterior_support is not None:
+        mandatory = _carrier_protected_footprint(placement, frame, mandatory, carrier_exterior_support)
     scope = placement.photo_frame_measurement_scope
     if scope is not None and source_extent != scope.domain.source_extent:
         raise ValueError("scoped output source extent disagrees with Frame measurement scope")
@@ -1100,6 +1103,34 @@ def _output_footprint_from_geometry(
         source_extent=source_extent,
         authority_profile_id=authority_profile_id,
     )
+
+
+def _carrier_protected_footprint(placement, frame, original, evidence):
+    """Bound visible protection while retaining the original fitted geometry."""
+    by_axis = tuple(zip(*original, strict=True))
+    width_index = 0 if placement.width_axis == BoundaryAxis.X else 1
+    traces, normals = by_axis[width_index], by_axis[1-width_index]
+    limits = evidence.protected_normal_interval_px
+    trace_span = evidence.plan.protected_trace_interval_px
+    if not all(trace_span.contains(position) for position in traces):
+        raise ValueError("carrier protection left its complete original photo range")
+    if not all(limits.contains(point[1-width_index]) for point in frame.canonical_source_polygon):
+        raise ValueError("carrier protection conflicts with the original photo placement")
+    cross = placement.cross_fit
+    if cross.boundary_use == OutputBoundaryUse.APERTURE_PAIR:
+        for binding in cross.direct_bindings:
+            positions = _aperture_binding_positions(binding, lane_reference_trace_px=cross.lane_reference_trace_px,
+                support=trace_span, line_projection_basis=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION)
+            if not positions or not all(limits.contains(value) for value in positions):
+                raise ValueError("carrier protection conflicts with a directly measured aperture")
+    native_minimum = max(min(normals), limits.minimum)
+    native_maximum = min(max(normals), limits.maximum)
+    if native_minimum >= native_maximum:
+        raise ValueError("carrier protection must retain a complete visible photo")
+    return convex_hull(tuple(
+        (trace, normal) if width_index == 0 else (normal, trace)
+        for trace in (min(traces), max(traces)) for normal in (native_minimum, native_maximum)
+    ))
 
 
 def _assert_selected_output(
