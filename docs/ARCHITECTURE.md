@@ -4777,6 +4777,10 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   之后，只使用剩余位置，分别比较本人完整窗口和预算，不进入原生 placement 排名。该统计不授予 Runtime 权限。
   保留开发分析产物使用 `tools/verify diagnostic --gold-analysis --output-root <path>`，可用重复的
   `--sample-id` 进行专项诊断；该入口只薄调用同一 analysis owner，不复制验证或改变默认 `report` gate。
+  `--workers` 可用 1–4 个独立子进程运行验证任务，默认 1。每项仍以独立临时目录运行正式 CLI，
+  完整回放同一份报告，按冻结 cohort 顺序聚合；进程失败按原任务记为分析错误。同一来源的所有 count
+  变体保留各自结果并按原合同汇总，发布 Gate 使用同一整集校验。类型解码器复用声明，仍校验原报告的
+  全字段、类型、派生值及物理回放。黄金调试耗时与生产 24-source 性能分别验证。
   同时指定 `--keep-reports` 时，`development_reports/` 保存正式 CLI 的原始报告；通过校验的文件为
   `<sample-id>.jsonl`，校验失败时保存 `<sample-id>.invalid.jsonl` 后原样记录失败。该选项必须配合
   `--output-root`，只增加诊断产物，不改变 detector 或校验路径；无效报告不获得测量或 reference 权限。

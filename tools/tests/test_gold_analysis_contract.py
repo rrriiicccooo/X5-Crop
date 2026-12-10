@@ -1421,6 +1421,21 @@ class GoldAnalysisContractTest(unittest.TestCase):
         self.assertIsInstance(receipt_root, Path)
         self.assertFalse(receipt_root.exists())
 
+    def test_requested_workers_preserve_the_release_gate(self) -> None:
+        summary = {
+            "analysis_error_count": 0,
+            "release_detection_gate_ready": False,
+            "unsafe_approved_auto_count": 0,
+        }
+        with (
+            patch("tools.regression.gold_analysis.run_gold_analysis", return_value=summary) as run,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            result = gold_analysis_main(["--output-root", "/unused", "--workers", "3", "--gate", "release"])
+        self.assertEqual(result, 1)
+        run.assert_called_once_with(Path("/unused").resolve(), sample_ids=None, workers=3)
+
     def test_report_mode_keeps_an_unready_development_result_observable(
         self,
     ) -> None:

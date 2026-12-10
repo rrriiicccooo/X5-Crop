@@ -2391,6 +2391,106 @@ def _common_proof_field_types(model: type) -> dict[str, Any]:
 _PROOF_READ_CACHE: ContextVar[dict | None] = ContextVar("report_proof_read_cache", default=None)
 
 
+@lru_cache(maxsize=None)
+def _common_proof_reader(kind):
+    """Resolve the decoder once per declared type, including repeated raw traces."""
+    origin = get_origin(kind)
+    arguments = get_args(kind)
+    if origin in (Union, UnionType):
+        readers = tuple(_common_proof_reader(option) for option in arguments)
+
+        def read_union(raw):
+            failures = []
+            for read in readers:
+                try:
+                    return read(raw)
+                except (ValueError, TypeError) as error:
+                    failures.append(str(error))
+            raise ValueError("common-output proof union has no matching current type: " + "; ".join(failures))
+
+        return read_union
+    if origin is tuple:
+        if len(arguments) == 2 and arguments[1] is Ellipsis:
+            item_reader = _common_proof_reader(arguments[0])
+
+            def read_repeated_tuple(raw):
+                if not isinstance(raw, list):
+                    raise ValueError("common-output proof tuple must be a JSON array")
+                return tuple(map(item_reader, raw))
+
+            return read_repeated_tuple
+        item_readers = tuple(_common_proof_reader(option) for option in arguments)
+
+        def read_fixed_tuple(raw):
+            if not isinstance(raw, list):
+                raise ValueError("common-output proof tuple must be a JSON array")
+            if len(raw) != len(item_readers):
+                raise ValueError("common-output proof tuple length changed")
+            return tuple(read(item) for item, read in zip(raw, item_readers, strict=True))
+
+        return read_fixed_tuple
+    if kind is type(None):
+        def read_none(raw):
+            if raw is not None:
+                raise ValueError("common-output proof requires null")
+            return None
+
+        return read_none
+    if isinstance(kind, type) and issubclass(kind, Enum):
+        def read_enum(raw):
+            if not isinstance(raw, str):
+                raise ValueError("common-output proof enum must be a string")
+            return kind(raw)
+
+        return read_enum
+    if is_dataclass(kind):
+        types = _common_proof_field_types(kind)
+        declared = tuple((field.name, types[field.name], field.init)
+                         for field in fields(kind) if not field.name.startswith("_"))
+        names = frozenset(name for name, _, _ in declared)
+
+        def read_model(raw):
+            if not isinstance(raw, dict) or raw.keys() != names:
+                raise ValueError(f"common-output {kind.__name__} fields changed")
+            values = {}
+            for name, field_type, initialize in declared:
+                try:
+                    decoded = _common_proof_reader(field_type)(raw[name])
+                except ValueError as error:
+                    raise ValueError(f"{kind.__name__}.{name}: {error}") from error
+                if initialize:
+                    values[name] = decoded
+            return kind(**values)
+
+        return read_model
+    if kind is float:
+        def read_number(raw):
+            if type(raw) not in (int, float) or not math.isfinite(raw):
+                raise ValueError("common-output proof requires a finite number")
+            return float(raw)
+
+        return read_number
+    if kind in (int, bool):
+        def read_scalar(raw):
+            if type(raw) is not kind:
+                raise ValueError("common-output proof scalar type changed")
+            return raw
+
+        return read_scalar
+    if isinstance(kind, type) and issubclass(kind, str):
+        def read_identity(raw):
+            if not isinstance(raw, str):
+                raise ValueError("common-output proof identity must be a string")
+            return kind(raw)
+
+        return read_identity
+
+    def unsupported(_raw):
+        raise ValueError("unsupported common-output proof field type")
+
+    return unsupported
+
+
 def _read_common_proof(value: Any, model: type) -> Any:
     """Rehydrate only explicitly allowed current evidence roots for pure owners."""
     from x5crop.detection.photo_geometry.coarse_native_association_model import (
@@ -2457,62 +2557,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
         if raw is value:
             return decoded
 
-    def read(raw: Any, kind: Any) -> Any:
-        origin = get_origin(kind)
-        arguments = get_args(kind)
-        if origin in (Union, UnionType):
-            failures = []
-            for option in arguments:
-                try:
-                    return read(raw, option)
-                except (ValueError, TypeError) as error:
-                    failures.append(str(error))
-            raise ValueError("common-output proof union has no matching current type: " + "; ".join(failures))
-        if origin is tuple:
-            if not isinstance(raw, list):
-                raise ValueError("common-output proof tuple must be a JSON array")
-            if len(arguments) == 2 and arguments[1] is Ellipsis:
-                return tuple(read(item, arguments[0]) for item in raw)
-            if len(raw) != len(arguments):
-                raise ValueError("common-output proof tuple length changed")
-            return tuple(read(item, item_type) for item, item_type in zip(raw, arguments, strict=True))
-        if kind is type(None):
-            if raw is not None:
-                raise ValueError("common-output proof requires null")
-            return None
-        if isinstance(kind, type) and issubclass(kind, Enum):
-            if not isinstance(raw, str):
-                raise ValueError("common-output proof enum must be a string")
-            return kind(raw)
-        if is_dataclass(kind):
-            declared = tuple(field for field in fields(kind) if not field.name.startswith("_"))
-            if not isinstance(raw, dict) or set(raw) != {field.name for field in declared}:
-                raise ValueError(f"common-output {kind.__name__} fields changed")
-            types = _common_proof_field_types(kind)
-            values = {}
-            for field in declared:
-                try:
-                    values[field.name] = read(raw[field.name], types[field.name])
-                except ValueError as error:
-                    raise ValueError(f"{kind.__name__}.{field.name}: {error}") from error
-            result = kind(**{field.name: values[field.name] for field in declared if field.init})
-            return result
-        if kind is float:
-            if type(raw) not in (int, float) or not math.isfinite(raw):
-                raise ValueError("common-output proof requires a finite number")
-            return float(raw)
-        if kind in (int, bool):
-            if type(raw) is not kind:
-                raise ValueError("common-output proof scalar type changed")
-            return raw
-        if isinstance(kind, type) and issubclass(kind, str):
-            if not isinstance(raw, str):
-                raise ValueError("common-output proof identity must be a string")
-            return kind(raw)
-        raise ValueError("unsupported common-output proof field type")
-
     try:
-        result = read(value, model)
+        result = _common_proof_reader(model)(value)
         # One comparison of the complete root checks every normalization and
         # derived field, without repeatedly serializing each nested subtree.
         if typed_read_model(result) != value:

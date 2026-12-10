@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
 import math
 from pathlib import Path
+from shutil import copyfileobj
 import statistics
 import subprocess
 import sys
@@ -1462,13 +1464,9 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
             raise ValueError(
                 f"production development run failed: {completed.stdout[-4000:]}"
             )
-        reports = tuple(
-            json.loads(line)
-            for line in (output / "x5_crop_report.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
-            if line.strip()
-        )
+        report_path = output / "x5_crop_report.jsonl"
+        with report_path.open(encoding="utf-8") as stream:
+            reports = tuple(json.loads(line) for line in stream if not line.isspace())
         if len(reports) != 1:
             raise ValueError("gold analysis requires one terminal report")
         report = reports[0]
@@ -1476,8 +1474,11 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
             validate_current_report_record(report)
         except Exception:
             if report_directory is not None:
-                with (report_directory / f"{record['sample_id']}.invalid.jsonl").open('xb') as retained:
-                    retained.write((output / 'x5_crop_report.jsonl').read_bytes())
+                with (
+                    report_path.open("rb") as stream,
+                    (report_directory / f"{record['sample_id']}.invalid.jsonl").open("xb") as retained,
+                ):
+                    copyfileobj(stream, retained)
             raise
         after = source.stat()
         identity = report["runtime_identity"]["source"]
@@ -1493,8 +1494,11 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
         if report_directory is not None:
             # Preserve the exact validated production report, never a second
             # detector result or an alternate analysis-only measurement path.
-            with (report_directory / f"{record['sample_id']}.jsonl").open("xb") as retained:
-                retained.write((output / "x5_crop_report.jsonl").read_bytes())
+            with (
+                report_path.open("rb") as stream,
+                (report_directory / f"{record['sample_id']}.jsonl").open("xb") as retained,
+            ):
+                copyfileobj(stream, retained)
 
         release_detection_gate_failure = None
         try:
@@ -3485,33 +3489,10 @@ def validate_gold_analysis_artifacts(output_root: Path) -> dict[str, Any]:
     return summary
 
 
-def run_gold_analysis(
-    output_root: Path,
-    *,
-    sample_ids: Sequence[str] | None = None,
-    keep_reports: bool = False,
-) -> dict[str, Any]:
-    if output_root.exists() and any(output_root.iterdir()):
-        raise ValueError(f"gold analysis output root must be empty: {output_root}")
-    output_root.mkdir(parents=True, exist_ok=True)
-    identity = _analysis_identity()
-    complete_gold = validate_gold_source_identities()
-    requested = None if sample_ids is None else set(sample_ids)
-    if requested is not None:
-        known = {str(record["sample_id"]) for record in complete_gold}
-        unknown = requested - known
-        if unknown:
-            raise ValueError(
-                "unknown gold task: " + ", ".join(sorted(unknown))
-            )
-    gold = tuple(
-        record
-        for record in complete_gold
-        if requested is None or record["sample_id"] in requested
-    )
-    report_directory = output_root / "development_reports" if keep_reports else None
-    if report_directory is not None:
-        report_directory.mkdir()
+def _collect_gold_records(gold, report_directory, executor=None):
+    options = {} if report_directory is None else {"report_directory": report_directory}
+    futures = () if executor is None else tuple(
+        executor.submit(run_gold_analysis_task, record, **options) for record in gold)
     records: list[dict[str, Any]] = []
     for index, record in enumerate(gold, start=1):
         print(
@@ -3519,8 +3500,7 @@ def run_gold_analysis(
             flush=True,
         )
         try:
-            result = (run_gold_analysis_task(record) if report_directory is None else
-                      run_gold_analysis_task(record, report_directory=report_directory))
+            result = (futures[index - 1].result() if futures else run_gold_analysis_task(record, **options))
         except Exception as error:
             print(f"  {type(error).__name__}: {error}", file=sys.stderr, flush=True)
             try:
@@ -3622,6 +3602,38 @@ def run_gold_analysis(
             f"{result['optimization_stage']['stage']}",
             flush=True,
         )
+    return records
+
+
+def run_gold_analysis(
+    output_root: Path,
+    *,
+    sample_ids: Sequence[str] | None = None,
+    keep_reports: bool = False,
+    workers: int = 1,
+) -> dict[str, Any]:
+    if type(workers) is not int or not 1 <= workers <= 4:
+        raise ValueError("gold analysis supports one to four worker processes")
+    if output_root.exists() and any(output_root.iterdir()):
+        raise ValueError(f"gold analysis output root must be empty: {output_root}")
+    output_root.mkdir(parents=True, exist_ok=True)
+    identity = _analysis_identity()
+    complete_gold = validate_gold_source_identities()
+    requested = None if sample_ids is None else set(sample_ids)
+    if requested is not None:
+        known = {str(record["sample_id"]) for record in complete_gold}
+        unknown = requested - known
+        if unknown:
+            raise ValueError("unknown gold task: " + ", ".join(sorted(unknown)))
+    gold = tuple(record for record in complete_gold if requested is None or record["sample_id"] in requested)
+    report_directory = output_root / "development_reports" if keep_reports else None
+    if report_directory is not None:
+        report_directory.mkdir()
+    if workers == 1 or len(gold) <= 1:
+        records = _collect_gold_records(gold, report_directory)
+    else:
+        with ProcessPoolExecutor(max_workers=min(workers, len(gold))) as executor:
+            records = _collect_gold_records(gold, report_directory, executor)
     records_path = output_root / "gold_analysis_records.jsonl"
     records_path.write_text(
         "".join(
@@ -3653,6 +3665,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--keep-reports", action="store_true",
         help="retain exact validated production reports under output-root/development_reports")
+    parser.add_argument("--workers", type=int, choices=(1, 2, 3, 4), default=1,
+        help="run independent source analyses in separate processes; keep cohort report order")
     parser.add_argument(
         "--gate",
         choices=("report", "release"),
@@ -3678,6 +3692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_root,
             sample_ids=args.sample_ids,
             **({"keep_reports": True} if args.keep_reports else {}),
+            **({"workers": args.workers} if args.workers != 1 else {}),
         )
 
     try:
