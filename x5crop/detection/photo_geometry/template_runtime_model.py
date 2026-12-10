@@ -730,6 +730,7 @@ class RegisteredTemplateLane:
                 "outer material boundaries must stay inside the placement edge ledger"
             )
         from .outer_material import validate_material_band_sources
+        core_work = self.measurement_work.native_separator_core_work
         validate_material_band_sources(self.raw_material_bands, self.sequence_edges,
             self.cross_height_edges, self.broad_material_edges,
             (*self.cross_height_edge_resolutions, *self.broad_material_edge_resolutions),
@@ -741,7 +742,8 @@ class RegisteredTemplateLane:
                 for basis, regions in (
                     (SeparatorBandMeasurementBasis.DIRECT_TRACE, self.side_regions),
                     (SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE, self.cross_height_regions),
-                    (SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE, self.broad_material_regions))})
+                    (SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE, self.broad_material_regions))},
+            source_axis_length=None if core_work is None or core_work.broad is None else core_work.axis_length)
         if any(
             binding.role.value != expected
             for bindings, expected in (

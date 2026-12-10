@@ -3,17 +3,25 @@ from copy import deepcopy
 from dataclasses import replace
 import unittest
 
+import numpy as np
+
 from tools.tests.template_test_support import (
     phase_edge, phase_separator, phase_template, unavailable_nominal_grid_prior,
 )
 from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.photo_geometry_support import make_side_measurement_set
 from tools.regression.material_registration_validation import _derived_physical_records, validate_registered_material_evidence
-from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.measurement_model import (
+    BroadMaterialTraceObservation, MaterialBackgroundSide, PhotoBoundaryMeasurementField,
+)
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole
 from x5crop.detection.photo_geometry.observation_types import (
     BasicAxisProfile, ProfileRun, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity,
 )
 from x5crop.detection.photo_geometry.outer_material import observe_outer_material_boundaries, validate_material_band_sources
+from x5crop.detection.photo_geometry.separator_observations import (
+    build_format_separator_bands, native_separator_core_reservation,
+)
 from x5crop.detection.photo_geometry.template_phase_model import TemplatePhaseInput
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
@@ -100,7 +108,85 @@ def _fixture():
     return edges, band, outer, lane
 
 
+def _build_native_broad_band(core_rgb, axis, *, admitted=True):
+    measured = _measurement()
+    traces = measured.query.trace_positions_px
+    points = []
+    for point in measured.transitions:
+        left = point.polarity == -1
+        points.append(BroadMaterialTraceObservation(
+            transition_id=point.transition_id,
+            query_id=measured.query.query_id,
+            spatial_region_index=traces.index(point.trace_coordinate_px),
+            trace_ordinal=point.trace_ordinal,
+            trace_coordinate_px=point.trace_coordinate_px,
+            canonical_coordinate_px=point.canonical_coordinate_px,
+            localization_interval_px=point.localization_interval_px,
+            physical_position_interval_px=point.physical_position_interval_px,
+            window_scales_mm=(0.25, 0.5),
+            scale_tone_contrasts=(2500.0, 2500.0),
+            material_contrast_z=20.0,
+            material_contrast_lower_bound=2500.0,
+            background_uniformity_upper_bound=5.0,
+            left_tone_mean=5000.0 if left else 2500.0,
+            right_tone_mean=2500.0 if left else 5000.0,
+            left_texture_mean=10.0 if left else 5.0,
+            right_texture_mean=5.0 if left else 10.0,
+            polarity=point.polarity,
+            background_side=MaterialBackgroundSide.RIGHT if left else MaterialBackgroundSide.LEFT,
+            peak_width_px=2.0,
+            prominence=12.0,
+            local_noise=5.0,
+            native_broad_luma=True,
+        ))
+    edges = tuple(replace(phase_edge(name, position), polarity=polarity,
+                          measurement_basis=BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE,
+                          transition_ids=tuple(point.transition_id for point in points
+                                               if point.canonical_coordinate_px == position))
+                  for name, position, polarity in (("broad:left", 10., -1), ("broad:right", 20., 1)))
+    direct_profile = _profiles(edges)[SeparatorBandMeasurementBasis.DIRECT_TRACE]
+    basis = SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE
+    transitions = {str(point.transition_id): point for point in points}
+    # The legacy normalized plane would report the core as much darker than
+    # both native flanks, regardless of the actual original RGB luminance.
+    gray = np.full((30, 200), 230, dtype=np.uint8)
+    rgb = np.full((30, 200, 3), core_rgb, dtype=np.uint16)
+    rgb[:, (10, 20)] = 65535
+    field = (PhotoBoundaryMeasurementField(gray, "horizontal", source_rgb=rgb) if axis == BoundaryAxis.X
+             else PhotoBoundaryMeasurementField(gray.T, "vertical", source_rgb=rgb.transpose(1, 0, 2)))
+    bands = build_format_separator_bands(direct_profile, edges, transitions, field, axis,
+        PositiveInterval.exact(100.0), measurement_basis=basis, measure_native_broad_core=admitted)
+    replay = {"transition_by_id": transitions, "profiles": {basis: direct_profile},
+              "registered_region_transition_ids": {basis: tuple(run.transition_ids for run in direct_profile.runs)},
+              "source_axis_length": 200}
+    return edges, bands, replay
+
+
 class NativeMaterialRegistrationContractTest(unittest.TestCase):
+    def test_native_broad_separator_compares_absolute_rgb_on_both_axes(self):
+        for axis in (BoundaryAxis.X, BoundaryAxis.Y):
+            for rgb, expected in ((1000, BoundaryEvidenceState.SUPPORT), (6000, BoundaryEvidenceState.CONTRADICTION)):
+                with self.subTest(axis=axis, rgb=rgb):
+                    edges, (band,), replay = _build_native_broad_band(rgb, axis)
+                    self.assertEqual(band.evidence_state, expected)
+                    self.assertAlmostEqual(band.material_contrast, (5000.0 - rgb) / 257.0)
+                    self.assertEqual(len(band.native_broad_core_samples), 3)
+                    self.assertEqual(band.core_texture, 0.0)
+                    validate_material_band_sources((band,), (), (), edges, (), (), **replay)
+                    changed_sample = replace(band.native_broad_core_samples[0], luma_mean=float(rgb + 257))
+                    changed = replace(band, native_broad_core_samples=(changed_sample, *band.native_broad_core_samples[1:]))
+                    with self.assertRaisesRegex(ValueError, "same-scale material statistics"):
+                        validate_material_band_sources((changed,), (), (), edges, (), (), **replay)
+
+    def test_native_broad_core_needs_its_separate_source_reservation(self):
+        _, bands, replay = _build_native_broad_band(1000, BoundaryAxis.X, admitted=False)
+        self.assertEqual(bands, ())
+        profile = replay['profiles'][SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE]
+        work = native_separator_core_reservation(profile, axis_length=200, native_broad_profile=profile,
+            maximum_value_visits=20_000, available_temporary_bytes=100_000)
+        self.assertIsNotNone(work.direct)
+        self.assertIsNone(work.broad)
+
     def test_complete_original_material_replays_without_claiming_a_photo_ordinal(self):
         edges, band, outer, lane = _fixture()
         validate_material_band_sources((band,), edges, (), (), (), outer, **_source_kwargs(edges))

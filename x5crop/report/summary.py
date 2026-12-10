@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import fields
 from typing import Any
 
+from ..detection.photo_geometry.observation_types import SeparatorBandMeasurementBasis
 from ..detection.photo_geometry.template_alignment_diagnostic import (
     template_alignment_diagnostic,
 )
@@ -209,6 +210,11 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     "broad_material_edge_resolutions": lane.prepared.broad_material_edge_resolutions,
                     "supported_edges": tuple(edge for edge in lane.prepared.sequence_edges
                                              if edge.native_broad_supports),
+                    "material_profile": lane.prepared.broad_material_profile,
+                    "raw_bands": tuple(band for band in lane.prepared.raw_material_bands
+                                       if band.measurement_basis == SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE),
+                    "coverage_peak_temporary_bytes": max(receipt.peak_temporary_bytes
+                        for receipt in lane.prepared.measurement_work.coverage_receipts),
                 } if any(receipt.native_broad_pixel_query_count
                          for receipt in lane.prepared.measurement_work.coverage_receipts)
                     else None),

@@ -4904,13 +4904,19 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         core_source_bytes = max(max(item.coverage.peak_temporary_bytes for item in decoded_measurements),
             (0 if polarity_work is None else polarity_work.persistent_input_bytes + polarity_work.retained_bytes)
             + aggregate_edge_retained_byte_bound(aggregate_edge_work))
+        native_broad_profile = (_read_common_proof(lane["search"]["broad_material_profile"], BasicAxisProfile)
+            if any(item.coverage.native_broad_pixel_query_count for item in decoded_measurements) else None)
         if core_work != native_separator_core_reservation(profile, axis_length=core_axis_length,
                 maximum_value_visits=max(0, bounds.max_pixel_queries-core_source_visits),
-                available_temporary_bytes=max(0, bounds.max_peak_temporary_bytes-core_source_bytes)):
+                available_temporary_bytes=max(0, bounds.max_peak_temporary_bytes-core_source_bytes),
+                native_broad_profile=native_broad_profile):
             raise ValueError("native separator core work changed its complete original reservation")
-        if core_work is None and any(item.get("native_uniform_core") is not None
+        if (core_work is None or core_work.direct is None) and any(item.get("native_uniform_core") is not None
                                      for item in lane["observations"]["raw_material_bands"]):
             raise ValueError("native separator core evidence has no original work reservation")
+        if (core_work is None or core_work.broad is None) and any(item.get("native_broad_core_samples")
+                                     for item in lane["observations"]["raw_material_bands"]):
+            raise ValueError("native broad core evidence has no original work reservation")
         base = _read_common_proof(lane["base_cross_registration"], RegisteredCrossEvidence)
         if coherent_work is None or base.coherent_role_work is None:
             raise ValueError("current development lane lost its global coherent Cross work")

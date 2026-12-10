@@ -41,7 +41,8 @@ def validate_material_band_sources(material_bands, sequence_edges, cross_height_
                                    transition_by_id: Mapping[str, SequenceTransitionObservation],
                                    profiles: Mapping[SeparatorBandMeasurementBasis, BasicAxisProfile],
                                    registered_region_transition_ids: Mapping[
-                                       SeparatorBandMeasurementBasis, tuple[tuple[ObservationId, ...], ...]]):
+                                       SeparatorBandMeasurementBasis, tuple[tuple[ObservationId, ...], ...]],
+                                   source_axis_length: int | None = None):
     """Bind raw material to its own edges; this grants no terminal or ordinal."""
     sources = {
         SeparatorBandMeasurementBasis.DIRECT_TRACE: {
@@ -120,6 +121,10 @@ def validate_material_band_sources(material_bands, sequence_edges, cross_height_
                                 for trace in retained_traces)
         if any(region.sample_count > region_counts[region.region_index] for region in band.material_regions):
             raise ValueError("raw material samples exceed their registered paired traces")
+        if band.measurement_basis == SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE:
+            _validate_native_broad_core(
+                band, profiles[band.measurement_basis], left_by_trace, right_by_trace, retained_traces,
+                source_axis_length)
         core = band.native_uniform_core
         if core is not None:
             profile = profiles[band.measurement_basis]
@@ -144,6 +149,41 @@ def validate_material_band_sources(material_bands, sequence_edges, cross_height_
                     resolved.left_edge.observation_id, resolved.right_edge.observation_id} != {
                     outer.boundary_edge_observation_id, outer.exterior_edge_observation_id}:
                 raise ValueError("outer material boundary lost its registered raw material pair")
+
+
+def _validate_native_broad_core(band, profile, left_by_trace, right_by_trace, retained_traces, source_axis_length):
+    from .separator_observations import (
+        NATIVE_LUMA_CODES_PER_REGISTERED_CODE, classify_separator_material_samples,
+        separator_interior_core_bounds, separator_native_broad_precision,
+    )
+
+    native = separator_native_broad_precision(left_by_trace, right_by_trace)
+    samples = band.native_broad_core_samples
+    if native is None or native != bool(samples):
+        raise ValueError("raw broad material mixed intensity scales or lost its native interior")
+    if not native:
+        return
+    if source_axis_length is None:
+        raise ValueError("native broad separator lost its original source extent or work admission")
+    required = []
+    for trace in sorted(retained_traces):
+        left, right = left_by_trace[trace], right_by_trace[trace]
+        start, stop = separator_interior_core_bounds(left, right)
+        if 0 <= start <= stop - 2 and stop <= source_axis_length:
+            required.append((trace, left.transition_id, right.transition_id))
+    if tuple(required) != tuple((sample.trace_coordinate_px, sample.left_transition_id, sample.right_transition_id)
+                                for sample in samples):
+        raise ValueError("native broad separator changed its certainly interior raw pairs")
+    quantum = NATIVE_LUMA_CODES_PER_REGISTERED_CODE
+    contrast, regions = classify_separator_material_samples(profile,
+        tuple((sample.trace_coordinate_px, sample.luma_mean, sample.luma_texture) for sample in samples),
+        left_by_trace, right_by_trace, band.material_polarity, quantum=quantum)
+    texture = tuple(sample.luma_texture / quantum for sample in samples)
+    if (regions != band.material_regions or median(contrast) != band.material_contrast
+            or FiniteInterval(min(contrast), max(contrast)) != band.material_contrast_interval
+            or median(texture) != band.core_texture
+            or FiniteInterval(min(texture), max(texture)) != band.core_texture_interval):
+        raise ValueError("native broad separator changed its same-scale material statistics")
 
 
 def _resolve_material_band(

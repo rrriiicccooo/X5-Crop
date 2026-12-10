@@ -89,7 +89,8 @@ def validate_sequence_polarity(record, *, read_proof):
             replayed = replay_sequence_polarity(proof)
             groups = {str(edge.observation_id):typed_read_model(edge.raw_evidence_group_id)
                       for edge in replayed.sequence_edges}
-        validate_native_broad_registration(lane, proof, source_extent=extent, read_proof=read_proof)
+        validate_native_broad_registration(lane, proof, source_extent=extent, read_proof=read_proof,
+                                           direct_profile=None if replayed is None else replayed.sequence_profile)
         separator_bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane['separator_bands'])
         registered_bands = {str(item.observation_id): item for item in separator_bands}
         if len(registered_bands) != len(separator_bands):
@@ -99,20 +100,21 @@ def validate_sequence_polarity(record, *, read_proof):
                 if any(identity not in registered_bands for identity in continuity['separator_band_observation_ids']):
                     raise ValueError('ordinary adjacency lost its registered separator material')
         bands = tuple(band for band in separator_bands if band.native_uniform_core is not None)
-        core_work = lane['native_separator_core_work']
+        raw_core_work = lane['native_separator_core_work']
+        core_work = None if raw_core_work is None else read_proof(raw_core_work, NativeSeparatorCoreWork)
         if core_work is not None:
-            work = read_proof(core_work, NativeSeparatorCoreWork)
             if replayed is None or source.normalization_baseline is None:
                 raise ValueError('native separator core reservation lost its original direct queries')
-            axis = source.normalization_baseline.query.boundary_axis
-            expected = native_separator_core_reservation(replayed.sequence_profile,
-                axis_length=extent.width if axis == BoundaryAxis.X else extent.height,
-                maximum_value_visits=source.maximum_value_visits-proof.work.value_visit_bound,
-                available_temporary_bytes=source.maximum_temporary_bytes)
-            if work != expected:
-                raise ValueError('native separator core changed its original reservation dimensions')
+            if not source.normalization_baseline.coverage.native_broad_pixel_query_count:
+                axis = source.normalization_baseline.query.boundary_axis
+                expected = native_separator_core_reservation(replayed.sequence_profile,
+                    axis_length=extent.width if axis == BoundaryAxis.X else extent.height,
+                    maximum_value_visits=source.maximum_value_visits-proof.work.value_visit_bound,
+                    available_temporary_bytes=source.maximum_temporary_bytes)
+                if core_work != expected:
+                    raise ValueError('native separator core changed its original reservation dimensions')
         if bands:
-            if core_work is None:
+            if core_work is None or core_work.direct is None:
                 raise ValueError('native separator core bands have no original reservation')
             transitions = {str(point.transition_id): point
                            for measured in source.measurements for point in measured.transitions}
@@ -152,6 +154,13 @@ def validate_sequence_polarity(record, *, read_proof):
                         'cross_height_edges', 'broad_material_edges', 'cross_height_edge_resolutions',
                         'broad_material_edge_resolutions')):
                     raise ValueError('development changed the ordinary native broad registration')
+                if registration is not None and (
+                        registration['material_profile'] != detail['search']['broad_material_profile']
+                        or registration['raw_bands'] != [band for band in observations['raw_material_bands']
+                            if band['measurement_basis'] == SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE.value]
+                        or registration['coverage_peak_temporary_bytes'] != max(
+                            item['peak_temporary_bytes'] for item in detail['measurement_work']['coverage_receipts'])):
+                    raise ValueError('development changed the ordinary native broad core sources')
                 proof.validate_native_observations(
                     tuple(read_proof(edge, BoundaryEdgeObservation) for edge in observations['sequence_edges']),
                     tuple(read_proof(item, AggregateEdgeResolution) for item in (

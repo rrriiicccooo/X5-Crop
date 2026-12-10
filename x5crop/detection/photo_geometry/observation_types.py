@@ -468,6 +468,25 @@ class NativeUniformSeparatorCore:
 
 
 @dataclass(frozen=True)
+class NativeBroadSeparatorCoreSample:
+    """Absolute native luma of the certainly interior pixels on one trace."""
+
+    trace_coordinate_px: int
+    left_transition_id: ObservationId
+    right_transition_id: ObservationId
+    luma_mean: float
+    luma_texture: float
+
+    def __post_init__(self) -> None:
+        if (type(self.trace_coordinate_px) is not int or self.trace_coordinate_px < 0
+                or not isinstance(self.left_transition_id, ObservationId)
+                or not isinstance(self.right_transition_id, ObservationId)
+                or self.left_transition_id == self.right_transition_id
+                or any(not 0.0 <= number <= 65535.0 for number in (self.luma_mean, self.luma_texture))):
+            raise ValueError("native broad separator core lost its original pair or intensity range")
+
+
+@dataclass(frozen=True)
 class SeparatorBandObservation:
     """Directly visible positive-width separator material.
 
@@ -494,6 +513,7 @@ class SeparatorBandObservation:
     material_regions: tuple[SeparatorMaterialRegionObservation, ...]
     evidence_state: BoundaryEvidenceState = BoundaryEvidenceState.SUPPORT
     native_uniform_core: NativeUniformSeparatorCore | None = None
+    native_broad_core_samples: tuple[NativeBroadSeparatorCoreSample, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -567,6 +587,15 @@ class SeparatorBandObservation:
                 or self.core_texture != 0.0
                 or 2 * sum(region.sample_count for region in self.material_regions) != len(self.transition_ids)):
             raise ValueError("native separator core lost its complete direct material support")
+        if type(self.native_broad_core_samples) is not tuple or (self.native_broad_core_samples and (
+                self.measurement_basis != SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE
+                or any(not isinstance(item, NativeBroadSeparatorCoreSample) for item in self.native_broad_core_samples)
+                or tuple(sorted({item.trace_coordinate_px for item in self.native_broad_core_samples}))
+                   != tuple(item.trace_coordinate_px for item in self.native_broad_core_samples)
+                or len(self.native_broad_core_samples) != sum(region.sample_count for region in self.material_regions)
+                or not {identity for item in self.native_broad_core_samples
+                        for identity in (item.left_transition_id, item.right_transition_id)}.issubset(self.transition_ids))):
+            raise ValueError("native broad separator samples changed their measurement basis or paired traces")
 
 
 @dataclass(frozen=True)

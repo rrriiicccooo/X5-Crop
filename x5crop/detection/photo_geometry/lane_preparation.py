@@ -885,17 +885,20 @@ def prepare_template_lane(
         axis_length=(field.source_extent.width if width_axis == BoundaryAxis.X else field.source_extent.height),
         maximum_value_visits=max(0, aggregate_source_values - aggregate_values),
         available_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
-            - max(max(item.peak_temporary_bytes for item in coverage), aggregate_source_memory + aggregate_retained)))
+            - max(max(item.peak_temporary_bytes for item in coverage), aggregate_source_memory + aggregate_retained)),
+        native_broad_profile=(broad_material_profile if sequence_baseline.coverage.native_broad_pixel_query_count
+                              else None))
     direct_separator_bands = build_format_separator_bands(direct_sequence_profile, direct_sequence_edges,
         transition_by_id, field, width_axis, measurement_plan.template_spec.frame_width_px,
         measurement_basis=SeparatorBandMeasurementBasis.DIRECT_TRACE,
-        measure_uniform_core=separator_core_work is not None)
+        measure_uniform_core=separator_core_work is not None and separator_core_work.direct is not None)
     cross_height_separator_bands = build_format_separator_bands(cross_height_profile, cross_height_edges,
         transition_by_id, field, width_axis, measurement_plan.template_spec.frame_width_px,
         measurement_basis=SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE)
     broad_material_separator_bands = build_format_separator_bands(broad_material_profile, broad_material_edges,
         transition_by_id, field, width_axis, measurement_plan.template_spec.frame_width_px,
-        measurement_basis=SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)
+        measurement_basis=SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE,
+        measure_native_broad_core=separator_core_work is not None and separator_core_work.broad is not None)
     resolved_sequence_edges = broad_resolution.edges
     cross_height_edge_resolutions = cross_resolution.resolutions
     broad_material_edge_resolutions = broad_resolution.resolutions

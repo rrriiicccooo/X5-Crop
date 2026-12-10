@@ -10,7 +10,8 @@ from x5crop.detection.photo_geometry.aggregate_edge_support import (
     resolve_aggregate_separator_support,
 )
 from x5crop.detection.photo_geometry.aggregate_edge_work import (
-    AggregateEdgeWork, validate_aggregate_edge_work_stages,
+    AggregateEdgeWork, aggregate_edge_retained_byte_bound, aggregate_edge_value_visit_bound,
+    validate_aggregate_edge_work_stages,
 )
 from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 from x5crop.detection.photo_geometry.sequence_connections import (
@@ -23,6 +24,9 @@ from x5crop.detection.photo_geometry.observation_types import (
 )
 from x5crop.detection.photo_geometry.outer_material import (
     observe_outer_material_boundaries, validate_material_band_sources,
+)
+from x5crop.detection.photo_geometry.separator_observations import (
+    NativeSeparatorCoreWork, native_separator_core_reservation,
 )
 from x5crop.detection.photo_geometry.template_direct_role_authority import intrinsic_direct_role_authority_bases
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -105,10 +109,11 @@ def _replay_aggregate_stages(proof, observations, raw_work, *, read_proof):
     return resolved
 
 
-def validate_native_broad_registration(lane, proof, *, source_extent, read_proof):
+def validate_native_broad_registration(lane, proof, *, source_extent, read_proof, direct_profile=None):
     registration = lane["native_broad_registration"]
     works = lane["aggregate_edge_work"]
-    count = sum(read_proof(raw, AggregateEdgeWork).native_broad_bound_edge_count for raw in works)
+    aggregate_work = tuple(read_proof(raw, AggregateEdgeWork) for raw in works)
+    count = sum(item.native_broad_bound_edge_count for item in aggregate_work)
     source = None if proof is None else proof.source
     baseline = None if source is None else source.normalization_baseline
     reads = 0 if baseline is None else baseline.coverage.native_broad_pixel_query_count
@@ -126,7 +131,8 @@ def validate_native_broad_registration(lane, proof, *, source_extent, read_proof
         return
     if not reads or not isinstance(registration, dict) or set(registration) != {
             "cross_height_edges", "broad_material_edges", "cross_height_edge_resolutions",
-            "broad_material_edge_resolutions", "supported_edges"}:
+            "broad_material_edge_resolutions", "supported_edges", "material_profile", "raw_bands",
+            "coverage_peak_temporary_bytes"}:
         raise ValueError("ordinary report lost its complete native broad registration")
     resolved = _replay_aggregate_stages(proof, registration, works, read_proof=read_proof)
     expected = tuple(edge for edge in resolved if edge.native_broad_supports)
@@ -134,6 +140,49 @@ def validate_native_broad_registration(lane, proof, *, source_extent, read_proof
     if len(expected) != count or {item.observation_id: item for item in expected} != {
             item.observation_id: item for item in actual} or len(actual) != count:
         raise ValueError("ordinary report changed its native broad qualified boundaries")
+    if direct_profile is None:
+        raise ValueError("ordinary native broad core lost its original direct stage")
+    _validate_native_broad_material(lane, registration, proof, baseline, direct_profile, length,
+                                    aggregate_work, resolved, read_proof=read_proof)
+
+
+def _validate_native_broad_material(lane, registration, proof, baseline, direct_profile, axis_length,
+                                    aggregate_work, resolved, *, read_proof):
+    source = proof.source
+    profile = read_proof(registration["material_profile"], BasicAxisProfile)
+    coverage_peak = registration["coverage_peak_temporary_bytes"]
+    known_peak = max(m.coverage.peak_temporary_bytes for m in (baseline, *source.measurements))
+    if type(coverage_peak) is not int or not known_peak <= coverage_peak <= source.maximum_temporary_bytes:
+        raise ValueError("ordinary native broad material lost its preceding measurement storage")
+    work = lane["native_separator_core_work"]
+    work = None if work is None else read_proof(work, NativeSeparatorCoreWork)
+    expected = native_separator_core_reservation(direct_profile, axis_length=axis_length,
+        maximum_value_visits=max(0, source.maximum_value_visits - proof.work.value_visit_bound
+                                 - aggregate_edge_value_visit_bound(aggregate_work)),
+        available_temporary_bytes=max(0, source.maximum_temporary_bytes - max(coverage_peak,
+            proof.work.persistent_input_bytes + proof.work.retained_bytes
+            + aggregate_edge_retained_byte_bound(aggregate_work))),
+        native_broad_profile=profile)
+    if work != expected:
+        raise ValueError("ordinary broad separator core changed its complete source reservation")
+
+    broad_basis = SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE
+    raw_bands = tuple(read_proof(item, SeparatorBandObservation) for item in registration["raw_bands"])
+    broad_edges = tuple(read_proof(item, BoundaryEdgeObservation) for item in registration["broad_material_edges"])
+    broad_resolutions = tuple(read_proof(item, AggregateEdgeResolution)
+                              for item in registration["broad_material_edge_resolutions"])
+    transitions = {str(point.transition_id): point for m in source.measurements for point in m.broad_material_transitions}
+    region_parents = tuple(path for m in source.measurements if m.broad_material_association is not None
+                           for path in m.broad_material_association.paths)
+    validate_material_band_sources(raw_bands, (), (), broad_edges, (), (), transition_by_id=transitions,
+        profiles={broad_basis: profile}, registered_region_transition_ids={broad_basis: region_parents},
+        source_axis_length=None if work is None or work.broad is None else axis_length)
+    bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane["separator_bands"])
+    projected = resolve_aggregate_separator_support(raw_bands, broad_resolutions, resolved,
+        tuple(band for band in bands if band.measurement_basis != broad_basis), aggregate_basis=broad_basis)
+    if _derived_physical_records(projected) != _derived_physical_records(
+            band for band in bands if band.measurement_basis == broad_basis):
+        raise ValueError("ordinary separator changed its same-scale broad material projection")
 
 
 def validate_registered_material_evidence(lane):
@@ -160,6 +209,8 @@ def validate_registered_material_evidence(lane):
                    for measurement in phase_input.sequence_measurement_sets
                    for point in (*measurement.transitions, *measurement.cross_height_transitions,
                                  *measurement.broad_material_transitions)}
+    work = lane["measurement_work"].get("native_separator_core_work")
+    core_work = None if work is None else _read_common_proof(work, NativeSeparatorCoreWork)
     validate_material_band_sources(bands, edges, cross, broad, resolutions, outer,
         transition_by_id=transitions,
         profiles={basis: _read_common_proof(lane["search"][key], BasicAxisProfile)
@@ -172,7 +223,8 @@ def validate_registered_material_evidence(lane):
             for basis, key in (
                 (SeparatorBandMeasurementBasis.DIRECT_TRACE, "side_transition_regions"),
                 (SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE, "cross_height_transition_regions"),
-                (SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE, "broad_material_transition_regions"))})
+                (SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE, "broad_material_transition_regions"))},
+        source_axis_length=None if core_work is None or core_work.broad is None else core_work.axis_length)
 
     # Replay retains the entire pre-filter pool, including standalone facts
     # that do not yet have material/phase permission. A failed stage supplies
