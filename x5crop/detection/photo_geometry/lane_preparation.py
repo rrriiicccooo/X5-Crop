@@ -1190,6 +1190,21 @@ def prepare_template_lane(
         separator_bands,
         sequence_measurement_sets,
     )
+    from .native_contact_material import observe_native_contact_interiors
+    contact_proofs, contact_material_stage = observe_native_contact_interiors(
+        field, contact_edge_observations, topology_sequence_edges, separator_bands, sequence_measurement_sets, template,
+        sequence_baseline,
+        maximum_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
+            - work.pixel_query_count - work.peak_source_value_visit_bound),
+        maximum_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes-work.peak_temporary_bytes),
+        prior_peak_bytes=work.peak_temporary_bytes)
+    if contact_material_stage is not None:
+        work = replace(work,contact_material_stage=contact_material_stage,
+            peak_temporary_bytes=contact_material_stage.source_peak_bytes)
+    if contact_proofs:
+        contact_refutations = {item.shared_edge_id:item for item in contact_proofs}
+        contact_edge_observations = tuple(replace(item, interior_refutation=contact_refutations.get(item.physical_edge_id))
+                                          for item in contact_edge_observations)
     overlap_edge_pair_observations = observe_overlap_edge_pairs(
         topology_sequence_edges,
         separator_bands,
@@ -1236,7 +1251,7 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, work.coherent_cross_role_work,
-            snapshot_work,work.aggregate_edge_work,work.native_separator_core_work))
+            snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
     if pitch_lattice_bound_exceeded:
         phase_candidate = replace(
             phase_candidate,
@@ -1296,7 +1311,7 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,work.projection_snapshot_work,
-            work.aggregate_edge_work,work.native_separator_core_work))
+            work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1380,7 +1395,7 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work,
-            work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work))
+            work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1437,7 +1452,7 @@ def prepare_template_lane(
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                        work.sequence_connection_work,association_work,work.native_continuity_work,
                        width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
-                       work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work))
+                       work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1450,7 +1465,7 @@ def prepare_template_lane(
             peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
                 width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
-                work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work))
+                work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)

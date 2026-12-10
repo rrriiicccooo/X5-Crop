@@ -1092,6 +1092,16 @@ def fit_template_phase(
     if not source_clipped_retention.record_scan_count:
         source_clipped_retention = None
 
+    physically_refuted_contacts = {item.observation_id for item in contact_edges if item.interior_refutation is not None}
+    if physically_refuted_contacts:
+        def uses_refuted_contact(bound_candidate):
+            return bound_candidate is not None and any(isinstance(relation, ContactRelation)
+                and relation.contact_observation_id in physically_refuted_contacts
+                for relation in bound_candidate.fit.adjacency_relations)
+
+        canonical_projection_records = tuple(record for record in canonical_projection_records
+            if not uses_refuted_contact(record[0]) and not uses_refuted_contact(record[1]))
+
     def respects_phase_anchor_authority_ceiling(
         candidate: _candidate_model._BoundFit,
     ) -> bool:

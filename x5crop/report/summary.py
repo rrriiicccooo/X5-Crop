@@ -252,6 +252,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "contact_edge_observations": (
                     lane.prepared.phase_input.contact_edge_observations
                 ),
+                "contact_material_stage": lane.prepared.measurement_work.contact_material_stage,
                 "overlap_edge_pair_observations": (
                     lane.prepared.phase_input.overlap_edge_pair_observations
                 ),

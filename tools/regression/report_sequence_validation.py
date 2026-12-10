@@ -230,6 +230,7 @@ def _validate_contact_edge_observations(value: object) -> dict[str, str]:
         "shared_edge_observation_id",
         "authority_bases",
         "qualified_anchor_roles",
+        "interior_refutation",
     }
     for observation in value:
         if not isinstance(observation, dict) or set(observation) != fields:

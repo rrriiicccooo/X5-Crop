@@ -1823,6 +1823,14 @@ START/END 角色，且不属于任何正 separator band。同一位置若还有�
 `adjacency_topology_ambiguous`。被选中的 Contact 仍须通过逐 adjacency coverage、direct-role、source
 containment 与完整输出预算；完整测量 receipt 不能代替该 adjacency 的走廊覆盖。
 
+`photo_geometry/native_contact_material.py` 为已登记共享边独立核验照片内部纹理。共享边须位于两条原生
+直接角色边内侧。两侧须有连续暗色分隔材料，首末格可以使用与真实 TIFF 外缘连通的暗色片基。两侧边距
+必须容许一格，并排除容纳两格；纹理测量覆盖完整原峰及斜率边界。至少两个原采样区域都有同号结构跨过
+整段原过渡，其中至少一个区域还须有逐格二维纹理，响应门槛取自原图外缘。只有通过全部检查的共享边
+才停止参与正式相位选择。原边、共享边登记与完整竞争投影保留供复核；其余竞争仍通过原连续性与输出
+安全检查。已开始的材料与纹理读取共用原资源上限。普通报告重放原查询、暗色连通、纹理窗口与费用；
+开发报告进一步核对原相位输入与追加测量前的共享预算。
+
 `photo_geometry/template_overlap.py` 是 candidate-independent 反序边对的唯一 owner。它同样不读取像素：
 只在既有 edge ledger 中连接空间相邻、角色相反、各自具有 source-wide 或 aggregate-union 坐标权限、
 不属于正 separator material 且 physical identity 互不重叠的 END/START。提议不携带 ordinal；phase solver
@@ -4501,6 +4509,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/aggregate_edge_support.py`、`aggregate_edge_work.py`、`outer_material.py` | aggregate edge 的完整联合域解析与分阶段工作、相关证据去重、完整三区域 separator pair 投影，以及最外侧窄材料带对首张 START / 末张 END 的内侧边界假设；窄带不否定外侧 edge 的独立权限 |
 | `photo_geometry/template_separator_support.py` | 共享 physical edge 的 separator band connected component、唯一相关 evidence group、source-wide pair 原子角色权限与 typed component failure；不读取像素或选择 placement |
 | `photo_geometry/template_contact.py` | candidate-independent `ContactEdgeObservation`：从既有 authoritative edge ledger 证明唯一共享 physical edge，不读取像素或选择 ordinal |
+| `photo_geometry/native_contact_material.py` | 从独立原生片基保护和跨原峰纹理核验共享边；记录原始测量、材料连通和工作费用 |
 | `photo_geometry/template_overlap.py` | candidate-independent `OverlapEdgePairObservation`：从既有 authoritative edge ledger 登记唯一反序 END/START pair，不读取像素或选择 ordinal |
 | `photo_geometry/source_geometry.py`、`joint_axis_geometry.py` | source W/H extent、scan-scale authority 与不增加 direct provenance 的相关 interval 收紧 |
 | `photo_geometry/template_frame_width.py` | canonical `SourceFrameWidthAuthority` 的可靠完整 Frame、实测连接完整 Frame 与 direct-lattice 测量；与 placement 消费分离的 W 区间、相关投影/reconciliation、单边 opposite 推导及其 topology assessment；缺失整 Frame 仍归 Grid，scope 不改变资格/runner，不重复增加 rank 或重编译 template |

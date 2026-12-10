@@ -2419,6 +2419,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
         PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork,
     )
     from x5crop.detection.photo_geometry.template_pitch import SeparatorPitchInput
+    from x5crop.detection.photo_geometry.native_contact_material import NativeContactMaterialStage
+    from x5crop.detection.photo_geometry.template_contact import ContactEdgeObservation
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
@@ -2445,7 +2447,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SourceGeometryReconciliation, CurrentOutputQualification,
                      CurrentOutputQualificationWork, InitialCrossSourceInput,
                      CoherentCrossRoleSupport, CoherentCrossRoleWork,
-                     PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput):
+                     PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput,
+                     NativeContactMaterialStage, ContactEdgeObservation):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -3963,6 +3966,11 @@ def _validate_geometry(
             raise ValueError(
                 "contact relation leaves the registered contact observations"
             )
+        if phase_status == PhaseFitStatus.RESOLVED.value and any(
+            item["interior_refutation"] is not None and item["observation_id"] in contact_relations
+            for item in lane["contact_edge_observations"]
+        ):
+            raise ValueError("resolved placement used a physically refuted shared edge")
         for relation in alignment["adjacency_relations"]:
             if relation["kind"] != "contact":
                 continue
@@ -4869,6 +4877,10 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         raw_core_work = work["native_separator_core_work"]
         core_work = None if raw_core_work is None else _read_common_proof(raw_core_work, NativeSeparatorCoreWork)
         core_visits = 0 if core_work is None else core_work.value_visit_bound
+        from x5crop.detection.photo_geometry.native_contact_material import NativeContactMaterialStage
+        raw_contact_work = work['contact_material_stage']
+        contact_work = None if raw_contact_work is None else _read_common_proof(raw_contact_work,NativeContactMaterialStage)
+        contact_visits = 0 if contact_work is None else contact_work.value_visit_bound
         coherent_work = (None if work.get('coherent_cross_role_work') is None else
                          _read_common_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
         coherent_visits = 0 if coherent_work is None else coherent_work.value_visit_bound
@@ -4890,10 +4902,23 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             or work["pixel_query_count"] != sum(item["pixel_query_count"] for item in receipts) + continuity_pixels + sequence_pixels
             or work["peak_temporary_bytes"] != combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
                 None,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work,
-                snapshot_work,aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core_work)
+                snapshot_work,aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core_work,
+                contact_material_stage=contact_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
+        if contact_work is not None:
+            baseline, = (m for m in decoded_measurements if m.query.purpose==QueryPurpose.SEQUENCE_BASELINE)
+            sides = tuple(m for m in decoded_measurements if m.query.purpose==QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
+            peak_before_contact = combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
+                None,sequence_work,sequence_polarity=polarity_work,aggregate_edge_work=aggregate_edge_work,
+                native_separator_core_work=core_work)
+            spent_before_contact = (sum(m.coverage.pixel_query_count+m.coverage.value_visit_bound for m in decoded_measurements)
+                +sequence_pixels+sequence_visits+polarity_visits+core_visits+aggregate_edge_value_visit_bound(aggregate_edge_work))
+            if (contact_work.normal_baseline!=baseline or contact_work.measurements!=sides
+                    or contact_work.prior_peak_bytes!=peak_before_contact
+                    or contact_work.maximum_visits!=max(0,bounds.max_pixel_queries-spent_before_contact)):
+                raise ValueError('contact material changed its original source queries or complete starting allowance')
         profile = _read_common_proof(lane["search"]["sequence_profile"], BasicAxisProfile)
         axis = next(query.boundary_axis for query in queries if query.purpose == QueryPurpose.SEQUENCE_BASELINE)
         extent = record["measurement"]["source_extent"]
@@ -4965,6 +4990,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + chain_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work)
                 + snapshot_visits
+                + contact_visits
             )
             pre_late_peak = late_measurement_peak(
                 tuple(
@@ -4979,6 +5005,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 projection_snapshot_work=snapshot_work,
                 aggregate_edge_work=aggregate_edge_work,
                 native_separator_core_work=core_work,
+                contact_material_stage=contact_work,
             )
             expected_persistent_bytes = (
                 pre_late_peak
@@ -5015,7 +5042,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
                 + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
-                + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits > bounds.max_pixel_queries
+                + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits + contact_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -5029,13 +5056,17 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 sum(item["peak_source_value_visit_bound"] + item["native_texture_value_visit_bound"] for item in receipts)
                 + association_visits + continuity_visits + sequence_visits + chain_visits
                 + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
-                + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits):
+                + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits + contact_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
             production = next(item for item in record["photo_geometry"]["lanes"] if item["lane_id"] == lane_id)
             if production.get("native_separator_core_work") != raw_core_work:
                 raise ValueError("development native separator core work changed production facts")
+            if production.get('contact_material_stage') != raw_contact_work:
+                raise ValueError('development contact material changed production facts')
+            from .contact_material_validation import validate_original_contact_material_inputs
+            validate_original_contact_material_inputs(contact_work, lane, production, read_proof=_read_common_proof)
             from .sequence_polarity_validation import validate_development_sequence_polarity
             validate_development_sequence_polarity(lane,production,tuple(decoded_measurements),bounds=bounds,
                 exterior=exterior[lane_id],read_proof=_read_common_proof)
@@ -5547,6 +5578,8 @@ def _validate_current_report_record(record: dict[str, Any]) -> None:
         raise ValueError("report changed native coarse intensity units or scope")
     source_extent = validate_report_source_extent(record)
     measurement_plans = _validate_production_exterior_measurements(record, source_extent)
+    from .contact_material_validation import validate_contact_material
+    validate_contact_material(record, source_extent, measurement_plans, read_proof=_read_common_proof)
     from .peak_source_validation import validate_ordinary_peak_associations
     validate_ordinary_peak_associations(record, read_proof=_read_common_proof, source_extent=source_extent)
     from .native_continuity_validation import validate_native_continuity

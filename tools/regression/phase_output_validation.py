@@ -193,7 +193,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
         peak_temporary_bytes=combined_measurement_peak(measured.coverage_receipts, measured.exterior_work,
             measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work,
             aggregate_edge_work=measured.aggregate_edge_work,
-            native_separator_core_work=measured.native_separator_core_work))
+            native_separator_core_work=measured.native_separator_core_work,
+            contact_material_stage=measured.contact_material_stage))
     original_inputs = replace(inputs, global_lattice_evidence=replace(inputs.global_lattice_evidence,
                                                                     frame_width_observation_ids=()))
     bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, inputs.template.count)
@@ -474,6 +475,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             )
             core = measurement_work.native_separator_core_work
             pre_source_visits += 0 if core is None else core.value_visit_bound
+            contact = measurement_work.contact_material_stage
+            pre_source_visits += 0 if contact is None else contact.value_visit_bound
             pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
                                  measurement_work.projection_snapshot_work.charged_value_visit_bound)
             pre_late_peak = late_measurement_peak(
@@ -488,6 +491,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 projection_snapshot_work=measurement_work.projection_snapshot_work,
                 aggregate_edge_work=measurement_work.aggregate_edge_work,
                 native_separator_core_work=core,
+                contact_material_stage=contact,
             )
             stripped_base = replace(
                 base,
