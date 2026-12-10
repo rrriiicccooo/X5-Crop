@@ -946,17 +946,22 @@ def associate_physical_trace_peaks(
                             quota_needed = True
                             continue
                         if duplicates:
-                            # A wider physical alternative can retain a larger
-                            # child pool. Leave it to the existing tail branch,
-                            # which reuses this frame rather than suspending it.
-                            # Charge the actual width reads; a rank mapping
-                            # preserves every other choice without another list.
-                            charge('dominance_member_check_count', len(duplicates))
-                            # On equal widths keep the latest existing choice.
-                            last_choice = max(range(len(duplicates) - 1, -1, -1), key=lambda rank: (
-                                ordered[duplicates[rank]].transition.physical_position_interval_px.maximum
-                                - ordered[duplicates[rank]].transition.physical_position_interval_px.minimum
-                            ))
+                            # When raw peaks outnumber twice the registered
+                            # traces, the propagated slope range better bounds
+                            # the competing choices left in this frame. Small
+                            # components retain the original width schedule.
+                            choice_ranks = range(len(duplicates) - 1, -1, -1)
+                            if q > 2 * t:
+                                charge('dominance_member_check_count', 2 * len(duplicates))
+                                last_choice = max(choice_ranks, key=lambda rank: (
+                                    ranges[duplicates[rank]][1] - ranges[duplicates[rank]][0]
+                                ))
+                            else:
+                                charge('dominance_member_check_count', len(duplicates))
+                                last_choice = max(choice_ranks, key=lambda rank: (
+                                    ordered[duplicates[rank]].transition.physical_position_interval_px.maximum
+                                    - ordered[duplicates[rank]].transition.physical_position_interval_px.minimum
+                                ))
 
                             def duplicate_choice(position):
                                 rank = (last_choice if position == len(duplicates) - 1 else position

@@ -4,7 +4,12 @@ import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 
+import numpy as np
+
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, WorkspaceExtent
+from x5crop.detection.photo_geometry.coherent_exterior_flanks import (
+    measure_pairs, planned_pairs, verify_opposite_proposals,
+)
 from x5crop.detection.photo_geometry.coherent_sequence_roles import (
     project_coherent_sequence_roles,
 )
@@ -12,6 +17,7 @@ from x5crop.detection.photo_geometry.measurement_model import (
     NATIVE_COHERENT_TEXTURE_REVISION,
     NativeBackgroundTexture,
     NativeBackgroundTextureQuery,
+    PhotoBoundaryMeasurementField,
 )
 from x5crop.detection.photo_geometry.model import BoundaryRole, BoundaryAxis
 from x5crop.detection.photo_geometry.observation_types import (
@@ -199,6 +205,30 @@ def _balanced_peak_measurement(edge, *, blocked_traces=(), distinct_source=False
 
 
 class CoherentSequenceRolesContractTest(unittest.TestCase):
+    def test_opposite_role_uses_texture_outside_the_complete_transition(self):
+        edge = _edge("edge:wide-transition")
+        raw = _raw_for_edge(edge, directions=(-1,) * len(TRACE_LATTICE))
+        for point in raw.values():
+            point.query_id = point.native_background_texture.query.query_id
+            point.physical_position_interval_px = FiniteInterval(180.5, 220.5)
+        proposed = project_coherent_sequence_roles((edge,), raw, TRACE_LATTICE)
+        self.assertEqual(proposed[0].qualified_anchor_roles, (BoundaryRole.START, BoundaryRole.END))
+
+        pixels = np.full((1000, 1000, 3), 32768, dtype=np.uint16)
+        pixels[:, :180] = (np.arange(180, dtype=np.uint16) * 100)[None, :, None]
+        field = PhotoBoundaryMeasurementField(np.zeros((1000, 1000), dtype=np.uint8), "horizontal", source_rgb=pixels)
+        pairs = measure_pairs(planned_pairs(raw, (edge,), proposed), field)
+        self.assertEqual(len(pairs), len(TRACE_LATTICE))
+        self.assertTrue(all(pair.intervals == ((165, 178), (224, 237)) for pair in pairs))
+        self.assertTrue(all(pair.preference == 1 for pair in pairs))
+        self.assertEqual(verify_opposite_proposals((edge,), proposed, raw, TRACE_LATTICE, pairs), (edge,))
+
+        equal_texture = tuple(replace(pair, left=pair.right) for pair in pairs)
+        self.assertEqual(verify_opposite_proposals((edge,), proposed, raw, TRACE_LATTICE, equal_texture), proposed)
+        shifted = (replace(pairs[0], intervals=((166, 179), (224, 237))), *pairs[1:])
+        with self.assertRaisesRegex(ValueError, "original source footprint"):
+            verify_opposite_proposals((edge,), proposed, raw, TRACE_LATTICE, shifted)
+
     def test_shared_derivative_sample_uses_only_exterior_kernels(self):
         edge = _edge("edge:ridge")
         measurement, _ = _balanced_peak_measurement(edge, blocked_traces=TRACE_LATTICE[:2])

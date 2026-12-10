@@ -15,6 +15,7 @@ from .line_observations import PhysicalLineRegion, SideTransitionRegion, Transit
 from .observation_types import AggregateEdgeResolution, BasicAxisProfile, BoundaryEdgeObservation, BoundaryEdgeMeasurementBasis
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import BoundaryRole, QueryPurpose
+from .coherent_exterior_flanks import OutsideTexturePair, verify_opposite_proposals
 
 
 class SequencePolarityState(str, Enum):
@@ -283,6 +284,7 @@ class SequencePolarityProof:
     baseline_observations: tuple[BoundaryEdgeObservation, ...] = ()
     source: SequencePolaritySource | None = None
     coherent_role_projection: tuple[BoundaryEdgeObservation, ...] | None = None
+    exterior_pairs: tuple[OutsideTexturePair, ...] = ()
 
     def __post_init__(self) -> None:
         if (not isinstance(self.work, SequencePolarityWork)
@@ -306,7 +308,10 @@ class SequencePolarityProof:
                 or any(not isinstance(edge, BoundaryEdgeObservation)
                        for edge in self.coherent_role_projection))):
             raise TypeError("coherent native roles require their complete typed observations")
-        if not self.registered_query_ids and self.coherent_role_projection is not None:
+        if (not isinstance(self.exterior_pairs, tuple)
+                or any(not isinstance(pair, OutsideTexturePair) for pair in self.exterior_pairs)):
+            raise TypeError("opposite-role texture requires its complete typed measurements")
+        if not self.registered_query_ids and (self.coherent_role_projection is not None or self.exterior_pairs):
             raise ValueError("coherent native roles cannot exist without registered source queries")
         if (self.source is None and self.registered_query_ids
                 or self.source is not None and (not isinstance(self.source, SequencePolaritySource)
@@ -370,6 +375,7 @@ class SequencePolarityProof:
                     raise ValueError("coherent native roles changed the registered trace lattice")
                 raw = {point.transition_id: point for item in measurements for point in item.transitions}
                 expected = project_coherent_sequence_roles(originals, raw, lattice, measurements=measurements)
+                expected = verify_opposite_proposals(originals, expected, raw, lattice, self.exterior_pairs)
                 if self.coherent_role_projection != expected:
                     raise ValueError("coherent native role projection changed its original pixel facts")
                 units, _retained, _scratch = coherent_role_projection_bounds(originals,
@@ -379,7 +385,7 @@ class SequencePolarityProof:
                 if self.work.coherent_role_value_visit_bound < required:
                     raise ValueError("coherent native role projection lost its construction or verification work")
         elif (self.additional_region_ids or self.raw_identity_groups or self.edge_assessments
-              or self.coherent_role_projection is not None):
+              or self.coherent_role_projection is not None or self.exterior_pairs):
             raise ValueError("incomplete native polarity proof cannot publish a successful prefix")
 
     @property

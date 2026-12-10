@@ -231,6 +231,8 @@ measurement points, results, and safety checks.
 The program also compares smoothed texture within the same local windows to reduce the influence of grain noise
 on boundary direction. Additional direction cues require agreement across independent regions of a complete edge;
 photo ownership, full protection, and output margins must still pass their own checks.
+When a long-axis edge receives an opposing direction, the program checks the original texture outside the transition
+on both sides. A confirmed direction still goes through photo assignment, content protection, and fixed-window checks.
 If a few samples are missing, the existing continuous extent must still be established. Missing rows count as unknown,
 and support proportions continue to use all registered samples.
 Longitudinal and short-axis edges use the same complete-sampling checks. New direction evidence for a top or bottom

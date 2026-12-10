@@ -26,6 +26,9 @@ from .sequence_raw_groups import (
 )
 from .trace_support import source_spanning_continuous_trace_support
 from .coherent_sequence_roles import coherent_role_projection_bounds, project_coherent_sequence_roles
+from .coherent_exterior_flanks import (
+    measure_pairs, planned_pairs, planning_work, verify_opposite_proposals, work_bounds,
+)
 from .transition_tracking import _coordinate_window, _track_transition_regions
 
 
@@ -138,7 +141,7 @@ def prepare_sequence_polarity_views(
     measurement_sets, original_regions, baseline_profile, baseline_edges, *,
     reference_trace_px: float, boundary_axis_scale_px_per_mm: PositiveInterval,
     maximum_value_visits: int, maximum_temporary_bytes: int, persistent_input_bytes: int,
-    normalization_baseline=None,
+    normalization_baseline=None, field=None, exterior_texture_replay=None,
 ) -> SequencePolarityAugmentation:
     """Add complete strong raw families while preserving every baseline edge.
 
@@ -163,6 +166,7 @@ def prepare_sequence_polarity_views(
     edge_assessments = []
     raw_groups = ()
     coherent_roles = None
+    exterior_pairs = ()
     metadata_bound = numerical_bound = retained = fit_attempts = 0
     metadata_reserved = numerical_requested = numerical_reserved = numerical_completed = False
     state, failure = SequencePolarityState.COMPLETE, None
@@ -315,12 +319,30 @@ def prepare_sequence_polarity_views(
             coherent_roles = project_coherent_sequence_roles(
                 all_edges, raw_by_id, lattice, measurements=measurement_sets,
             )
+            pair_retained = 0
+            if all_edges:
+                # Count the complete edge passes, including the typed proof's replay.
+                budget.charge(8 * (64 + 16 * len(all_edges)))
+            pair_planning, pair_plan_bytes = planning_work(all_edges, coherent_roles)
+            if pair_planning:
+                budget.charge(pair_planning)
+                budget.reserve(retained + role_retained + pair_plan_bytes)
+                requested_pairs = planned_pairs(raw_by_id, all_edges, coherent_roles)
+                pair_work, pair_retained, pair_scratch = work_bounds(requested_pairs)
+                budget.charge(2 * pair_work)
+                budget.reserve(retained + role_retained + pair_plan_bytes + pair_retained + pair_scratch)
+                exterior_pairs = (measure_pairs(requested_pairs, field) if field is not None
+                                  else exterior_texture_replay)
+                if exterior_pairs is None:
+                    raise ValueError("opposite-role texture has no original source or replay evidence")
+                coherent_roles = verify_opposite_proposals(all_edges, coherent_roles, raw_by_id, lattice, exterior_pairs)
             all_edges = coherent_roles
-            retained += role_retained
+            retained += role_retained + pair_retained
     except SequencePolarityBudgetExceeded as error:
         state, failure = SequencePolarityState.BOUND_EXCEEDED, str(error)
         new_regions, new_runs, new_edges, edge_assessments, raw_groups = [], [], [], [], ()
         coherent_roles = None
+        exterior_pairs = ()
 
     if state != SequencePolarityState.COMPLETE:
         all_edges = baseline_edges
@@ -342,7 +364,7 @@ def prepare_sequence_polarity_views(
         raw_groups,work,tuple(edge_assessments),baseline_edges if measurement_sets else (),
         SequencePolaritySource(measurement_sets,original_regions,baseline_profile,reference_trace_px,
             boundary_axis_scale_px_per_mm,maximum_value_visits,maximum_temporary_bytes,normalization_baseline),
-        coherent_roles)
+        coherent_roles, exterior_pairs)
     profile = (baseline_profile if not new_runs else BasicAxisProfile(baseline_profile.axis_name,
         baseline_profile.coordinate_count,tuple(sorted(set(baseline_profile.trace_coordinates_px)
             | {trace for run in new_runs for trace in run.trace_coordinates_px})),

@@ -839,7 +839,7 @@ def prepare_template_lane(
         persistent_input_bytes=sequence_connection_persistent_input_bound(measurement_sets,
             len(direct_sequence_edges) + len(cross_height_edges) + len(broad_material_edges),
             measurement_plan.exterior_region_query.work_box.height),
-        normalization_baseline=sequence_baseline)
+        normalization_baseline=sequence_baseline, field=field)
     side_regions = polarity_views.side_regions
     direct_sequence_profile = polarity_views.sequence_profile
     direct_sequence_edges = polarity_views.sequence_edges

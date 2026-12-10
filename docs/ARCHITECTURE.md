@@ -696,8 +696,10 @@ upper 是共同斜率的必要上下界。三区域与既有 bound 取闭交集�
 无同 trace 竞争时也使用本次裁剪的实际失败位置，不再用首 raw 代替；原 polygon 裁剪顺序保持。
 索引映射不新增集合或缓存；小证书仍须经原向外保守算术核验，未获得时返回原完整池。
 完整冲突 OR 分支、全部极大集合与原工作／存储上限保持；逐照片短轴关联共用同一数值规则。
-同一 trace 的多份候选按原顺序递归，最宽物理区间留到可复用尾分支，等宽保持原末选优先。
-全部候选的区间宽度访问逐项计费，索引映射不新建列表；尾分支仍包含原零峰情况，完整路径资格保持。
+同一 trace 的多份候选按原顺序递归，最宽区间留到可复用尾分支，等宽保持原末选优先。
+分量原峰多于完整登记 trace 数的两倍时，使用本分支已经传播的可行斜率区间，其宽度同时受已要求的原峰限制。
+其余分量沿用原物理位置区间。逐项计入区间访问，斜率区间另计一次原峰索引访问。尾分支仍包含原零峰情况，
+每条路径继续通过原完整物理域和空间覆盖核验。
 
 每份 query 的 P 是全部实际 broad 峰数，T 是完整 registered trace 数，不按局部边界裁小预算输入。
 点对检查、半平面顶点距离计算及 raw 成员检查合计最多 `5P²`，每次操作前预留额度；三区域 quota 检查
@@ -993,6 +995,19 @@ rank，不建立同照片配对、终端或序号权限。最终角色全集另�
 parents 独立重放；构造或重放资源不足时撤销本阶段新增前缀，原有观察与已发生费用保持。
 全局与逐区域投票分母始终是完整原 query lattice，不因缺测缩小；仍缺 source-spanning／连续范围、
 只在已测子集过半或不足两个完整区域多数时，不新增角色。它不补造缺测行或扩大物理边界范围。
+
+原生边已经有一个方向而局部连贯测量提出相反角色时，`coherent_exterior_flanks.py` 对该边的全部原峰
+分别读取两侧确定在过渡范围外的原 RGB。两侧各取同样大小的原纹理核，按原峰完整物理区间、原 gap 和
+横向半径内的最大可测斜率定位。源域不足会留下缺测。只有两侧原始及连贯纹理共同支持原角色，且完整
+原测线按同一总体及空间多数规则闭合时，才撤销由局部过渡产生的相反角色。原峰、局部测量和其余独立
+角色依据继续保留。
+
+每个原峰只记一份两侧测量。单侧高度 `window+1`，切向宽度 `2radius+1`。一对费用为两次原 paired 核
+及侧翼归约，按每个可观察的半窗分别计量，另按每个原峰预留 `512` 次规划访问和 `384` bytes 保留量。
+完整边列表为 E 条、相反角色的原峰引用共 R 项时，额外预留 `8(64+16E)` 次边扫描，R 大于零时另预留
+`3[128+48R×max(1,bit_length(R))]` 次原峰整理访问和 `4096+128R+64E` bytes 临时表。
+构造及回读都计入原 Sequence 连贯角色费用。所有计划在像素读取前整批准入，当前侧翼 scratch 和完整
+前缀共同记峰值。普通与开发报告从原峰、查询、两侧区间、量值、完整登记空间支持和工作量重放该反证。
 
 同一 Sequence 原查询中的两个相邻原峰共享一个梯度采样像素时，可以改读两份原窗口的外侧纹理。
 两个正反峰必须来自同一完整归一化信号和测量域，属于两份不同的原峰组，原梯度强度相同且达到门槛。
@@ -4427,7 +4442,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/exterior_region_measurement.py` | 生产未请求计划及纯独立诊断 API；固定外侧带的全列区域／弱信号事实、身份与实际工作账本，不授予片夹或输出权限 |
 | `photo_geometry/native_background_texture.py` | 原 transition 的原生二维纹理核、完整源域、整批工作预检及角色纹理依据；不授予边界身份或连续性 |
 | `photo_geometry/native_texture_profile.py`、`native_texture_batch.py` | 原生两轴差分的同序数值核、原窗口并集内的有界复用及可重放工作；不改变原窗口或新增测量权限 |
-| `photo_geometry/native_coherent_texture.py`、`coherent_boundary_roles.py`、`coherent_sequence_roles.py`、`coherent_cross_roles.py` | 原窗口内精确有效均值场的两轴纹理、完整 Sequence／Cross 角色投影及独立费用；不授予照片、终端或序号身份 |
+| `photo_geometry/native_coherent_texture.py`、`coherent_boundary_roles.py`、`coherent_sequence_roles.py`、`coherent_exterior_flanks.py`、`coherent_cross_roles.py` | 原窗口内精确有效均值场的两轴纹理、完整 Sequence／Cross 角色投影、长轴过渡范围外的反证及来源费用 |
 | `photo_geometry/photo_frame_polarity_tracking.py` | 已获权照片域内的同极性原点追踪、强度／连续性／完整物理域准入及全部追踪资源上界；不新增像素或照片身份 |
 | `photo_geometry/template_photo_support.py` | 本解释完整独立原生照片范围、全部照片的原 lattice／纹理支撑及整批 metadata 上界；不读取像素、替换模板边或选择解释 |
 | `photo_geometry/template_photo_frame_support.py`、`template_photo_frame_measurement.py` | 原生边及独立 W 确定的逐照片域、原 query 全峰视图与严格 measurement scope |

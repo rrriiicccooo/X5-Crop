@@ -53,7 +53,7 @@ def replay_sequence_polarity(proof):
             maximum_value_visits=source.maximum_value_visits,
             maximum_temporary_bytes=source.maximum_temporary_bytes,
             persistent_input_bytes=proof.work.persistent_input_bytes,
-            normalization_baseline=source.normalization_baseline)
+            normalization_baseline=source.normalization_baseline, exterior_texture_replay=proof.exterior_pairs)
     if replayed.proof != proof:
         raise ValueError('native polarity changed its complete raw, failed alternatives, physical proof or work')
     return replayed
