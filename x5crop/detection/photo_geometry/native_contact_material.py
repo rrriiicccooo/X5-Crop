@@ -76,18 +76,72 @@ class NativeContactTextureObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeContactDenseTexturePlan:
+    line_id: ObservationId
+    query_id: str
+    trace_interval: tuple[int, int]
+    normal_interval: tuple[int, int]
+    trace_step: int
+    normal_step: int
+    physical_vertex_count: int
+
+    @property
+    def trace_sampling_step(self):
+        return max(1, self.trace_step // CONTENT.internal_subcells_per_axis)
+
+    @property
+    def window_count_bound(self):
+        return 2 * len(range(*self.trace_interval, self.trace_sampling_step))
+
+    @property
+    def sites(self):
+        return ((self.trace_interval[1] - self.trace_interval[0] + 4)
+                * (self.normal_interval[1] - self.normal_interval[0] + 4))
+
+    @property
+    def value_visits(self):
+        trace_span = self.trace_interval[1] - self.trace_interval[0]
+        normal_span = self.normal_interval[1] - self.normal_interval[0]
+        # A single full response and at most two alignments per trace cell.
+        return (8192 + 96 * self.sites + 32 * trace_span * self.physical_vertex_count + self.window_count_bound * (
+            256 * self.physical_vertex_count + 128 * 4 * self.trace_step * normal_span))
+
+    @property
+    def temporary_bytes(self):
+        trace_span = self.trace_interval[1] - self.trace_interval[0]
+        normal_span = self.normal_interval[1] - self.normal_interval[0]
+        return (8192 + 72 * self.sites + 256 * self.trace_step * normal_span
+                + (32 * trace_span + 64 * self.window_count_bound) * self.physical_vertex_count)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeContactDenseTextureObservation:
+    region: int
+    window: NativePhotoMaterialTextureWindow
+    polarity: int
+    response_threshold: float
+    connected_feature_hex: str
+    cell_signals: tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NativeContactInteriorProof:
     source_id: str
     shared_edge_id: ObservationId
     lower_photo_boundary: NativeContactMaterialBoundary
     upper_photo_boundary: NativeContactMaterialBoundary
     observations: tuple[NativeContactTextureObservation, ...]
+    dense_observations: tuple[NativeContactDenseTextureObservation, ...] = ()
 
     def __post_init__(self):
+        evidence = self.observations or self.dense_observations
         if (not self.source_id or not isinstance(self.shared_edge_id, ObservationId)
+                or bool(self.observations) == bool(self.dense_observations)
                 or len({item.raw_id for item in self.observations}) != len(self.observations)
-                or len({item.region for item in self.observations}) < 2
-                or not any(item.cell_signals for item in self.observations)):
+                or len({item.region for item in evidence}) < 2
+                or not any(item.cell_signals for item in evidence)
+                or any(item.window.raw_id != self.shared_edge_id or not item.cell_signals
+                       for item in self.dense_observations)):
             raise ValueError('contact refutation requires independent original image crossings')
 
 
@@ -118,6 +172,21 @@ class NativeContactTextureRead:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeContactDenseTextureRead:
+    plan: NativeContactDenseTexturePlan
+    observations: tuple[NativeContactDenseTextureObservation, ...]
+
+    @property
+    def value_visits(self):
+        return self.plan.value_visits
+
+    @property
+    def retained_bytes(self):
+        return 4096 + sum(1024 + 128 * len(item.cell_signals) + len(item.connected_feature_hex)
+                          for item in self.observations)
+
+
+@dataclass(frozen=True, slots=True)
 class NativeContactMaterialStage:
     source_id: str
     source_extent: WorkspaceExtent
@@ -136,15 +205,16 @@ class NativeContactMaterialStage:
     competing_contact_ids: tuple[ObservationId, ...]
     prior_snapshot_value_visits: int
     prior_snapshot_peak_bytes: int
+    dense_texture_reads: tuple[NativeContactDenseTextureRead, ...] = ()
 
     @property
     def value_visit_bound(self):
-        return sum(item.value_visits for item in (*self.boundary_reads, *self.texture_reads))
+        return sum(item.value_visits for item in (*self.boundary_reads, *self.texture_reads, *self.dense_texture_reads))
 
     @property
     def retained_bytes(self):
         return 4096 + 512 * len(self.texture_reads) + sum(
-            item.retained_bytes for item in (*self.boundary_reads, *self.texture_reads)
+            item.retained_bytes for item in (*self.boundary_reads, *self.texture_reads, *self.dense_texture_reads)
         )
 
     @property
@@ -167,7 +237,10 @@ class NativeContactMaterialStage:
                 or not 0 <= self.retained_bytes <= self.peak_bytes <= self.maximum_bytes
                 or not 0 < self.value_visit_bound <= self.maximum_visits
                 or len({item.edge_ids for item in self.boundary_reads}) != len(self.boundary_reads)
-                or len({item.shared_edge_id for item in self.texture_reads}) != len(self.texture_reads)):
+                or len({item.shared_edge_id for item in self.texture_reads}) != len(self.texture_reads)
+                or len({item.plan.line_id for item in self.dense_texture_reads}) != len(self.dense_texture_reads)
+                or not {item.plan.line_id for item in self.dense_texture_reads} <= {
+                    item.shared_edge_id for item in self.texture_reads if not item.observations}):
             raise ValueError('contact material lost its original source allocation')
 
 
@@ -364,6 +437,19 @@ def _texture_exterior_key(window):
     return window.normal_start-2, window.normal_stop+2, window.trace_stop-window.trace_start
 
 
+def _exterior_response_threshold(pixels, first, last, stride):
+    flanks = tuple(np.abs(_lateral_response(pixels[first:last, side], stride))
+                   for side in (slice(0, 2 * stride), slice(-2 * stride, None)))
+    return max(1.0, *(float(np.quantile(flank, .99)) + 1 / 257 for flank in flanks))
+
+
+def _crossing_component(response, stride, sign, cutoff):
+    components, _ = label(sign * response >= cutoff)
+    centre = components[:, stride-2:2*stride-2]
+    shared = (set(components[0]) & set(components[-1]) & set(centre.ravel())) - {0}
+    return None if not shared else components == min(shared)
+
+
 def _observe_texture(pixels, plan):
     observed = []
     exterior_cutoffs = {}
@@ -380,22 +466,16 @@ def _observe_texture(pixels, plan):
             key = _texture_exterior_key(candidate)
             cutoff = exterior_cutoffs.get(key)
             if cutoff is None:
-                flanks = tuple(
-                    np.abs(_lateral_response(pixels[a:b, side], stride))
-                    for side in (slice(0, 2 * stride), slice(-2 * stride, None))
-                )
-                cutoff = max(1., *(float(np.quantile(f, .99)) + 1. / 257. for f in flanks))
+                cutoff = _exterior_response_threshold(pixels, a, b, stride)
                 exterior_cutoffs[key] = cutoff
-            for sign in (-1,1):
-                components, _ = label(sign*r >= cutoff)
-                centre = components[:,stride-2:2*stride-2]
-                common = (set(components[0]) & set(components[-1]) & set(centre.ravel()))-{0}
-                if common:
+            for sign in (-1, 1):
+                feature = _crossing_component(r, stride, sign, cutoff)
+                if feature is not None:
                     crossings = _texture_crossings(pixels,(candidate,))
                     signals = () if not crossings else crossings[0].cell_signals
                     if selected is None or signals:
                         selected = NativeContactTextureObservation(candidate.raw_id,query_id,region,candidate,
-                            sign,cutoff,_pack(components==min(common)),signals)
+                            sign,cutoff,_pack(feature),signals)
                     break
             if selected is not None and selected.cell_signals:
                 break
@@ -405,9 +485,98 @@ def _observe_texture(pixels, plan):
     return tuple(observed) if len(regions)>=2 and any(item.cell_signals for item in observed) else ()
 
 
+def _dense_texture_plan(length, trace_length, edge, trace_interval, photo, query):
+    stride, depth = (max(CONTENT.internal_subcells_per_axis, math.floor(axis.minimum * CONTENT.cell_extent_mm))
+                     for axis in (query.trace_axis_scale_px_per_mm, query.boundary_axis_scale_px_per_mm))
+    start = max(2, trace_interval[0], min(edge.trace_coordinates_px))
+    stop = min(trace_length - 2, trace_interval[1], max(edge.trace_coordinates_px) + 1)
+    if stop - start < 3 * stride:
+        return None
+    low, high = _limits(edge, (start - .5, stop - .5))
+    first = math.floor(low.min()) - 2 * depth - 2
+    last = math.ceil(high.max()) + 2 * depth + 2
+    if not (2 <= first < last <= length - 2 and photo.minimum < first - 2.5 and last + 2.5 < photo.maximum):
+        return None
+    return NativeContactDenseTexturePlan(edge.observation_id, query.query_id, (start, stop), (first, last),
+                                        stride, depth, len(edge.physical_line_region.vertices))
+
+
+def _dense_texture_windows(plan, edge, lattice):
+    stride, depth = plan.trace_step, plan.normal_step
+    first_trace, last_trace = plan.trace_interval
+    centers = np.arange(first_trace, last_trace, plan.trace_sampling_step)
+    starts = centers - stride // 2
+    endpoints = np.stack((starts - stride - .5, starts + 2 * stride - .5), axis=1)
+    lower, upper = _limits(edge, endpoints.reshape(-1))
+    lowers = lower.reshape(-1, 2).min(axis=1)
+    uppers = upper.reshape(-1, 2).max(axis=1)
+    for start, low, high in zip(starts.tolist(), lowers, uppers, strict=True):
+        left = start - stride
+        stop = start + stride
+        right = stop + stride
+        if not first_trace <= left < right <= last_trace:
+            continue
+        region = spatial_support_region_index(lattice, left)
+        if spatial_support_region_index(lattice, right - 1) != region:
+            continue
+        for offset in (0, (depth + 1) // 2):
+            first = offset + depth * math.floor((low - depth - .5 - offset) / depth)
+            last = offset + depth * math.ceil((high + depth + .5 - offset) / depth)
+            if plan.normal_interval[0] <= first < last <= plan.normal_interval[1]:
+                yield region, NativePhotoMaterialTextureWindow(plan.line_id, start, stop, first, last, depth)
+
+
+def _dense_crossing_columns(response, plan, edge, cutoff):
+    start, stop = plan.trace_interval
+    first, last = plan.normal_interval
+    lower, upper = _limits(edge, np.arange(start, stop))
+    normal = np.arange(first, last)[:, None]
+    before = normal + plan.normal_step + .5 < lower
+    after = normal - plan.normal_step - .5 > upper
+    for sign in (-1, 1):
+        components, count = label(sign * response >= cutoff)
+        before_ids = np.zeros(count + 1, dtype=bool)
+        after_ids = np.zeros_like(before_ids)
+        before_ids[components[before]] = True
+        after_ids[components[after]] = True
+        crosses_line = before_ids & after_ids
+        crosses_line[0] = False
+        yield sign, np.any(crosses_line[components], axis=0)
+
+
+def _observe_dense_texture(pixels, plan, edge, lattice):
+    start, stop = plan.trace_interval
+    first, last = plan.normal_interval
+    stride = plan.trace_step
+    response = _lateral_response(pixels[first-2:last+2, start-2:stop+2], stride)
+    cutoff = _exterior_response_threshold(pixels, first - 2, last + 2, stride)
+    viable = tuple(_dense_crossing_columns(response, plan, edge, cutoff))
+    observed = {}
+    for region, window in _dense_texture_windows(plan, edge, lattice):
+        if region in observed:
+            continue
+        left, right = window.trace_start - start, window.trace_stop - start
+        top, bottom = window.normal_start - first, window.normal_stop - first
+        local = response[top:bottom, left-stride+2:right+stride-2]
+        for sign, columns in viable:
+            if not np.any(columns[left:right]):
+                continue
+            feature = _crossing_component(local, stride, sign, cutoff)
+            if feature is None:
+                continue
+            crossings = _texture_crossings(pixels, (window,))
+            if crossings:
+                observed[region] = NativeContactDenseTextureObservation(
+                    region, window, sign, cutoff, _pack(feature), crossings[0].cell_signals)
+                break
+        if len(observed) >= 2:
+            return tuple(observed.values())
+    return ()
+
+
 def _contact_stage(source_id, source_extent, width_range, direction, contacts, edges, bands, measurements, normal_baseline, *,
                    competing_contact_ids, maximum_visits, maximum_bytes, prior_peak_bytes,
-                   prior_snapshot_value_visits, prior_snapshot_peak_bytes, read_boundary, read_texture):
+                   prior_snapshot_value_visits, prior_snapshot_peak_bytes, read_boundary, read_texture, read_dense_texture):
     from .template_direct_role_authority import intrinsic_direct_role_authority_bases
 
     if not set(competing_contact_ids) <= {item.observation_id for item in contacts}:
@@ -417,7 +586,10 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
     baseline = next((m.query for m in measurements if m.query.purpose==QueryPurpose.SEQUENCE_ANCHOR_WINDOW),None)
     if baseline is None:
         return (),None
-    length = source_extent.height if baseline.boundary_axis==BoundaryAxis.Y else source_extent.width
+    if baseline.boundary_axis == BoundaryAxis.Y:
+        length, trace_length = source_extent.height, source_extent.width
+    else:
+        length, trace_length = source_extent.width, source_extent.height
     trace_span = (baseline.trace_positions_px[0], baseline.trace_positions_px[-1]+1)
     if trace_span[1]-trace_span[0]<3*CONTENT.internal_subcells_per_axis:
         return (),None
@@ -455,6 +627,8 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
 
     boundary_cache = {}
     boundary_reads,texture_reads = [],[]
+    dense_pending = []
+    dense_reads = []
     spent,retained,peak = 0,4096,0
     scale = baseline.boundary_axis_scale_px_per_mm.maximum
     proof = []
@@ -533,11 +707,27 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
         retained += read.retained_bytes+512
         if texture:
             proof.append(NativeContactInteriorProof(source_id,contact.physical_edge_id,*witnesses,texture))
+        else:
+            dense_pending.append((edge, tuple(witnesses), FiniteInterval(low, high)))
+    for edge, witnesses, interior in dense_pending:
+        plan = _dense_texture_plan(length, trace_length, edge, trace_span, interior, baseline)
+        if (plan is None or spent + plan.value_visits > maximum_visits
+                or retained + plan.temporary_bytes > maximum_bytes):
+            continue
+        dense = read_dense_texture(plan, edge, baseline.trace_positions_px)
+        read = NativeContactDenseTextureRead(plan, dense)
+        dense_reads.append(read)
+        spent += read.value_visits
+        peak = max(peak, retained + plan.temporary_bytes)
+        retained += read.retained_bytes
+        if dense:
+            proof.append(NativeContactInteriorProof(source_id, edge.observation_id, *witnesses, (), dense))
     if not (boundary_reads or texture_reads):
         return (),None
     stage = NativeContactMaterialStage(source_id,source_extent,width_range,direction,measurements,edges,bands,
         maximum_visits,maximum_bytes,prior_peak_bytes,tuple(boundary_reads),tuple(texture_reads),max(peak,retained),
-        normal_baseline, competing_contact_ids, prior_snapshot_value_visits, prior_snapshot_peak_bytes)
+        normal_baseline, competing_contact_ids, prior_snapshot_value_visits, prior_snapshot_peak_bytes,
+        tuple(dense_reads))
     return tuple(proof),stage
 
 
@@ -563,7 +753,8 @@ def observe_native_contact_interiors(field, contacts, edges, bands, measurements
         prior_peak_bytes=prior_peak_bytes, competing_contact_ids=competing_contact_ids,
         prior_snapshot_value_visits=prior_snapshot_value_visits, prior_snapshot_peak_bytes=prior_snapshot_peak_bytes,
         read_boundary=read_boundary,
-        read_texture=lambda _identity,plan: _observe_texture(pixels,plan))
+        read_texture=lambda _identity,plan: _observe_texture(pixels,plan),
+        read_dense_texture=lambda plan, edge, lattice: _observe_dense_texture(pixels, plan, edge, lattice))
 
 
 def _validate_boundary_read(saved,first,last,trace_span,length,raw,scale,lattice,band_id):
@@ -617,16 +808,37 @@ def _validate_texture_read(observations,plan):
         raise ValueError('contact refutation lacks independent native texture regions')
     for item in observations:
         window=item.window
-        if ((item.query_id,item.region,window) not in entries or window.raw_id!=item.raw_id
-                or item.polarity not in (-1,1) or not 1<=item.response_threshold<=255):
+        if (item.query_id,item.region,window) not in entries or window.raw_id!=item.raw_id:
             raise ValueError('contact texture changed its original full raw window')
-        stride=window.trace_stop-window.trace_start
-        feature=_unpack(item.connected_feature_hex,(window.normal_stop-window.normal_start,3*stride-4))
-        if (label(feature)[1]!=1 or not (np.any(feature[0]) and np.any(feature[-1])
-                                        and np.any(feature[:,stride-2:2*stride-2]))):
-            raise ValueError('contact texture lost its measured same-sign crossing')
-        if item.cell_signals:
-            NativePhotoMaterialTextureCrossing(window,item.cell_signals)
+        _validate_texture_crossing(item)
+
+
+def _validate_texture_crossing(item):
+    if item.polarity not in (-1, 1) or not 1 <= item.response_threshold <= 255:
+        raise ValueError('contact texture changed its measured polarity or cutoff')
+    window = item.window
+    stride = window.trace_stop - window.trace_start
+    feature = _unpack(item.connected_feature_hex, (window.normal_stop - window.normal_start, 3 * stride - 4))
+    if (label(feature)[1] != 1 or not (np.any(feature[0]) and np.any(feature[-1])
+                                       and np.any(feature[:, stride-2:2*stride-2]))):
+        raise ValueError('contact texture lost its measured same-sign crossing')
+    if item.cell_signals:
+        NativePhotoMaterialTextureCrossing(window, item.cell_signals)
+
+
+def _validate_dense_texture_read(observations, plan, edge, lattice):
+    if not observations:
+        return
+    if (len(observations) != 2 or len({item.region for item in observations}) != 2
+            or len({item.response_threshold for item in observations}) != 1):
+        raise ValueError('dense contact texture lost its independent regions or common source cutoff')
+    expected = {(item.region, item.window) for item in observations}
+    if len(expected.intersection(_dense_texture_windows(plan, edge, lattice))) != len(expected):
+        raise ValueError('dense contact texture left its complete registered line')
+    for item in observations:
+        if not item.cell_signals:
+            raise ValueError('dense contact texture lacks a full native content column')
+        _validate_texture_crossing(item)
 
 
 def replay_native_contact_material(stage, source_id, source_extent, contacts):
@@ -652,6 +864,7 @@ def replay_native_contact_material(stage, source_id, source_extent, contacts):
     length = source_extent.height if baseline.boundary_axis==BoundaryAxis.Y else source_extent.width
     boundaries = iter(stage.boundary_reads)
     textures = iter(stage.texture_reads)
+    dense_textures = iter(stage.dense_texture_reads)
 
     def read_boundary(pair,band_id,first,last,trace_span,raw,scale,lattice):
         read = next(boundaries,None)
@@ -667,13 +880,22 @@ def replay_native_contact_material(stage, source_id, source_extent, contacts):
         _validate_texture_read(read.observations,plan)
         return read.observations
 
+    def read_dense_texture(plan, edge, lattice):
+        read = next(dense_textures, None)
+        if read is None or read.plan != plan:
+            raise ValueError('contact material omitted or reordered the dense line measurement')
+        _validate_dense_texture_read(read.observations, plan, edge, lattice)
+        return read.observations
+
     proofs, replayed = _contact_stage(source_id,source_extent,stage.width_range,stage.direction,original,
         stage.edges,stage.bands,stage.measurements,stage.normal_baseline,
         competing_contact_ids=stage.competing_contact_ids,
         maximum_visits=stage.maximum_visits,maximum_bytes=stage.maximum_bytes,
         prior_peak_bytes=stage.prior_peak_bytes, prior_snapshot_value_visits=stage.prior_snapshot_value_visits,
-        prior_snapshot_peak_bytes=stage.prior_snapshot_peak_bytes, read_boundary=read_boundary,read_texture=read_texture)
+        prior_snapshot_peak_bytes=stage.prior_snapshot_peak_bytes, read_boundary=read_boundary,read_texture=read_texture,
+        read_dense_texture=read_dense_texture)
     actual = {item.shared_edge_id:item for item in proofs}
     if (replayed!=stage or next(boundaries,None) is not None or next(textures,None) is not None
+            or next(dense_textures, None) is not None
             or any(item.interior_refutation!=actual.get(item.physical_edge_id) for item in contacts)):
         raise ValueError('contact material changed its original proof, source work or complete contact universe')

@@ -184,7 +184,8 @@ When photo ownership is established and several complete top/bottom interpretati
 them all. Automatic approval requires every interpretation to pass content containment and source-wide safety checks.
 Touching or overlapping photos use the same checks and remain in review when evidence is insufficient.
 If independently measured borders and film material enclose one photo, the program can check whether texture
-continues across a proposed shared edge. The original observation and counterevidence remain available in the report.
+continues across a proposed shared edge. The check can sample between the original traces when its work budget allows.
+The original observation and counterevidence remain available in the report.
 When every interpretation has direct top and bottom measurements, the height range covering the complete set may
 establish one source-wide photo height before fixed boxes are generated. Each interpretation retains its native
 boundaries and full protection requirements. Missing members, insufficient evidence, or an over-budget common window

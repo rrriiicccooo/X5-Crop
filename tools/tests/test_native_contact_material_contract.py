@@ -1,19 +1,26 @@
 """Exercise original native windows and the independent contact witnesses."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
-from x5crop.domain import ObservationId
+from x5crop.domain import FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.native_contact_material import (
+    NativeContactDenseTextureObservation,
+    NativeContactDenseTexturePlan,
     NativeContactTextureObservation,
+    _dense_texture_windows,
+    _observe_dense_texture,
+    _validate_dense_texture_read,
     _validate_texture_read,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import (
     NativePhotoMaterialTextureWindow,
     _pack,
 )
+from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 
 
 class NativeContactMaterialTest(unittest.TestCase):
@@ -47,6 +54,44 @@ class NativeContactMaterialTest(unittest.TestCase):
         broken = replace(self.second, connected_feature_hex=_pack(self.feature))
         with self.assertRaisesRegex(ValueError, "measured same-sign crossing"):
             _validate_texture_read((self.first, broken), self.plan)
+
+
+class DenseContactMaterialTest(unittest.TestCase):
+    def setUp(self):
+        self.traces = tuple(range(30, 231, 20))
+        identity = ObservationId("registered-line")
+        physical = physical_line_region(((30, FiniteInterval(99, 101)), (230, FiniteInterval(99, 101))),
+                                        .05, 130)
+        self.edge = SimpleNamespace(physical_line_region=physical)
+        self.plan = NativeContactDenseTexturePlan(identity, "original-query", (30, 231), (75, 125),
+                                                 8, 6, len(physical.vertices))
+
+    def test_dense_observations_replay_in_original_regions(self):
+        expected = {}
+        for region, window in _dense_texture_windows(self.plan, self.edge, self.traces):
+            expected.setdefault(region, window)
+        observations = []
+        for region in (0, 2):
+            window = expected[region]
+            height = window.normal_stop - window.normal_start
+            feature = np.zeros((height, 3 * self.plan.trace_step - 4), dtype=bool)
+            feature[:, self.plan.trace_step] = True
+            observations.append(NativeContactDenseTextureObservation(region, window, 1, 2.0,
+                _pack(feature), ((7.0, .3),) * (height // window.normal_step)))
+        first, second = observations
+        _validate_dense_texture_read((first, second), self.plan, self.edge, self.traces)
+        wrong = replace(second.window, normal_start=second.window.normal_start + 1,
+                        normal_stop=second.window.normal_stop + 1)
+        with self.assertRaisesRegex(ValueError, "complete registered line"):
+            _validate_dense_texture_read((first, replace(second, window=wrong)),
+                                         self.plan, self.edge, self.traces)
+
+    def test_actual_separator_breaks_dense_texture_even_with_photo_content(self):
+        pixels = np.full((170, 260, 3), 2000, dtype=np.uint16)
+        random = np.random.default_rng(42)
+        pixels[:, 23:238] = random.integers(15000, 63000, (170, 215, 3), dtype=np.uint16)
+        pixels[94:107] = 2000
+        self.assertEqual(_observe_dense_texture(pixels, self.plan, self.edge, self.traces), ())
 
 
 if __name__ == "__main__":
