@@ -2524,6 +2524,25 @@ Cross 来源和 basis 保持，不修改全局 owner 或 enclosing-support 路�
 `INDEPENDENT_NATIVE_FRAME_HEIGHT`。格式 H、同照片循环校准和有利 trace 子集均不能代替此证明；
 该项不增加 rank、终端或照片序号权限。
 
+逐照片 Cross 仅当 phase 已闭合、照片 START／END 独立取得坐标资格、原完整成员搜索只剩
+`member_authority_unavailable` 时，追加原生边框反证。对一侧原 query，用全部已获权、无条件、三区域和
+贯通的同照片 TOP 或 BOTTOM 线，以原 raw 极性区分相向的两组。所有内外 joint 顶点及原峰完整区间
+共同界定可测域。暗条必须四连通地穿过三个区域的严格双原峰核心，外部亮材料必须以另一组件连到
+真实 TIFF 外缘。量测使用原生 Rec.709 亮度，核心与照片侧、外侧的对比超过局部波动和一个量化级。
+
+照片侧的反证使用同一二维内容测量合同，在原竞争组的 raw 位置测量连续栅格。栅格限于共同内部和
+已接通的材料跨度，其每个完整单元都在所有内侧物理域之前，连续覆盖原峰完整区间及两侧各一个内容
+采样深度。原可测角度和半像素加入保守包络。每个单元须有两独立方向的纹理，三种 trace 对齐与两种
+normal 相位使用原物理单元尺度，任一完整列的连续证据可反驳该 raw 充当本照片边界。材料、原峰、完整
+纹理列或范围缺证时维持原结论。
+
+`native_photo_material_membership.py` 记录原照片、角色、家族、完整原成员和 raw 并集。反证只结清同一
+未锚定原组的投影要求，全部原组及 solver 代表仍登记。若任何被反驳代表出现在保留 Cross fit 中，整张照片
+沿用原缺口。输出使用原 fit、原自动准入和完整保护规则。材料读的像素预留为矩形面积的 96 倍值访问、
+64 倍临时字节，纹理列分别按各窗同倍率计费，另计顶点、原始成员与测线元数据。所有已启动读取及保留量
+共享原 Frame source 工作池。普通报告复核原基线、双走廊、连接掩码、纹理单元和原成员账本。开发报告以
+原注册阶段重建整个 Frame，再重放追加证明。
+
 ### 8.2 `ENCLOSING_SUPPORT_PAIR`
 
 可以使用一对直接外侧支撑作为完整输出 top/bottom。Pair 的 observation basis
@@ -4473,6 +4492,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/coarse_native_association.py`、`coarse_native_association_model.py` | 候选无关的 coarse／native 原峰对应、完整延续集合的共同必要约束及一次性联合物理域 |
 | `photo_geometry/native_trace_bridge_measurement.py`、`native_trace_continuity.py` | 原查询密集尾段、完整原峰桥接及同一已获权 Cross 边的独立连续资格；不授予照片序号或终端权限 |
 | `photo_geometry/native_support_connections.py`、`native_support_connection_model.py` | 原 scoped 支撑的最近网格邻域测量、完整峰竞争传播与共享输出坐标证明；不授予 AP、照片或终端身份 |
+| `photo_geometry/native_photo_material_membership.py` | 已独立定位照片的原生边框材料、外缘连接、跨原峰二维纹理、成员反证和资源回放 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |

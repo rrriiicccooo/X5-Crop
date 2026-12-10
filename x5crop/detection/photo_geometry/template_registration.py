@@ -94,6 +94,8 @@ def membership_projection_coverage(
     receipt: MembershipReceipt | None,
     observations: tuple[PhotoBoundaryObservation, ...],
     solver_bindings: tuple[CrossRoleBinding, ...],
+    *,
+    physically_refuted=(),
 ) -> tuple[MembershipProjectionCoverage, ...] | None:
     """Account for every searched interpretation without fitting or choosing it.
 
@@ -102,11 +104,18 @@ def membership_projection_coverage(
     """
     if receipt is None or receipt.state != MembershipState.COMPLETE or any(
         scope.state != MembershipState.COMPLETE
-        or scope.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES
-            and not scope.has_only_anchored_maximal_groups
         for scope in receipt.scopes
     ):
         return None
+    if not physically_refuted and any(scope.anchor_policy == MembershipAnchorPolicy.ALTERNATIVES
+            and not scope.has_only_anchored_maximal_groups for scope in receipt.scopes):
+        return None
+    from .native_photo_material_membership import NativePhotoMaterialGroupRefutation
+    if any(not isinstance(proof,NativePhotoMaterialGroupRefutation) for proof in physically_refuted):
+        raise TypeError('unanchored alternatives require explicit original material counterevidence')
+    refs = {proof.coverage_key for proof in physically_refuted}
+    if len(refs)!=len(physically_refuted):
+        raise ValueError('membership projection repeated material counterevidence')
     by_id = {item.observation_id: item for item in observations}
     represented = {}
     for binding in solver_bindings:
@@ -116,15 +125,21 @@ def membership_projection_coverage(
             represented.setdefault((binding.role, union), []).append(binding.observation_id)
     coverage = []
     for scope in receipt.scopes:
+        anchors = set(scope.anchor_observation_ids)
         for members in scope.maximal_member_groups:
             if any(identity not in by_id for identity in members):
                 return None
             union = tuple(sorted({raw for identity in members for raw in by_id[identity].transition_ids}, key=str))
+            if scope.anchor_policy==MembershipAnchorPolicy.ALTERNATIVES and not anchors.intersection(members):
+                key=scope.parent_family_id,scope.role,members,union
+                if key not in refs:
+                    return None
+                refs.remove(key)
             identities = tuple(sorted(represented.get((scope.role, union), ()), key=str))
             if not identities:
                 return None
             coverage.append(MembershipProjectionCoverage(scope.parent_family_id, scope.role, members, union, identities))
-    return tuple(coverage)
+    return tuple(coverage) if not refs else None
 
 
 def project_cross_solver_bindings(

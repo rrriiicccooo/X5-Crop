@@ -33,6 +33,7 @@ from .template_photo_frame_registration import (
     PhotoFrameCrossRegistration, prepare_photo_frame_cross_measurements, register_prepared_photo_frame_cross,
 )
 from .template_photo_frame_support import native_photo_frame_domains
+from .native_photo_material_membership import NativePhotoMaterialStageEvidence
 from .template_registration import (
     apply_coherent_cross_roles, cross_registration_runs, project_cross_solver_bindings,
     cross_membership_storage_bound, cross_anchor_competition_parent_storage_bound,
@@ -129,11 +130,14 @@ class PhotoFrameCrossWork:
     native_peak_association_retained_byte_bound: int = 0
     anchor_competition_metadata_visit_bound: int = 0
     anchor_competition_metadata_plan_visit_bounds: tuple[int,...] = ()
+    material_value_visit_bound: int = 0
+    material_retained_byte_bound: int = 0
 
     @property
     def source_value_visit_bound(self):
         """One source pool pays role pixels and the additional anchor ledger."""
-        return self.coherent_role_value_visit_bound + self.anchor_competition_metadata_visit_bound
+        return (self.coherent_role_value_visit_bound + self.anchor_competition_metadata_visit_bound
+                + self.material_value_visit_bound)
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in (
@@ -146,6 +150,7 @@ class PhotoFrameCrossWork:
                 self.coherent_role_planning_value_visit_bound,
                 self.native_peak_association_retained_byte_bound,
                 self.anchor_competition_metadata_visit_bound,
+                self.material_value_visit_bound,self.material_retained_byte_bound,
                 *self.anchor_competition_metadata_plan_visit_bounds,
                 *self.registration_retained_byte_bounds))
                 or len(self.anchor_competition_metadata_plan_visit_bounds) not in (
@@ -317,7 +322,8 @@ def _validate_registration_ledger(budget, scopes, registrations, work, lattice_d
         raise ValueError('Frame Cross batch counted the same original raw peak in different photos')
     if work.retained_byte_bound != (sum(live_bounds) + work.solver_retained_byte_bound
                                     + work.domain_proof_retained_byte_bound
-                                    + work.native_peak_association_retained_byte_bound):
+                                    + work.native_peak_association_retained_byte_bound
+                                    + work.material_retained_byte_bound):
         raise ValueError('Frame Cross work lost its live registration or solver storage')
     proof_peak = (budget.prior_peak_temporary_bytes + work.domain_proof_retained_byte_bound
                   + work.native_peak_association_retained_byte_bound)
@@ -456,6 +462,7 @@ class PhotoFrameCrossCollection:
     registration_checkpoint: PhotoFrameRegistrationCheckpoint | None = None
     lattice_domain_input: QualifiedLatticePhotoFrameInput | None = None
     unregistered_peak_associations: tuple[tuple[NativePhotoPeakAssociation, ...], ...] = ()
+    material_membership: NativePhotoMaterialStageEvidence | None = None
 
     @property
     def peak_associations(self):
@@ -464,6 +471,7 @@ class PhotoFrameCrossCollection:
     @property
     def live_retained_byte_bound(self):
         return (self.work.domain_proof_retained_byte_bound+self.work.native_peak_association_retained_byte_bound
+                +self.work.material_retained_byte_bound
                 +sum(item.retained_byte_bound for item in self.registrations)
                 +sum(65536+128*len(scope.registered_trace_coordinates_px)
                      for scope in self.frame_scopes[len(self.registrations):])
@@ -505,6 +513,24 @@ class PhotoFrameCrossCollection:
         if not isinstance(self.interpretation_scope, PhotoFrameInterpretationScope):
             raise TypeError('Frame Cross collection requires its original interpretation scope')
         budget=self.budget
+        material=self.material_membership
+        if material is None:
+            if (self.work.material_value_visit_bound or self.work.material_retained_byte_bound
+                    or any(a.material_refutations for a in self.assessments)):
+                raise ValueError('Frame Cross borrowed unrecorded material membership evidence')
+        else:
+            if (not isinstance(material,NativePhotoMaterialStageEvidence)
+                    or self.interpretation_scope!=PhotoFrameInterpretationScope.RESOLVED_PHASE
+                    or self.work.material_value_visit_bound!=material.value_visits
+                    or self.work.material_retained_byte_bound!=material.retained_bytes
+                    or not {attempt.plan.scope_id for attempt in material.attempts}.issubset(
+                                scope.scope_id for scope in self.frame_scopes)):
+                raise ValueError('Frame Cross material proof changed its source pool or original photo scopes')
+            for a in self.assessments:
+                refs=tuple(proof for attempt in material.attempts if attempt.plan.scope_id==a.registration.scope.scope_id
+                           for proof in attempt.refutations)
+                if a.material_refutations and a.material_refutations!=refs:
+                    raise ValueError('Frame Cross borrowed material proof from another competition')
         stage = self.early_registration_stage
         registration_budget = budget if stage is None else stage.budget
         _validate_registration_ledger(registration_budget, self.frame_scopes, self.registrations,

@@ -9,7 +9,7 @@ from x5crop.detection.photo_geometry.axis_layout import axis_interval
 from x5crop.detection.photo_geometry.corridors import source_lane_box
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
-from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority, common_h_fit_members
@@ -148,6 +148,11 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     query_fields = {field.name for field in fields(PhotoBoundaryMeasurementSet)}
     queries = tuple(read_proof({key: row[key] for key in query_fields}, PhotoBoundaryMeasurementSet)
                     for row in measurement["queries"] if row["query"]["lane_id"] == lane["lane_id"])
+    if batch is not None and (material := batch.material_membership) is not None:
+        original_sides = tuple(item for item in queries if item.query.purpose in
+                               (QueryPurpose.CROSS_BASELINE, QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR))
+        if material.source_id != measurement["field"]["source_id"] or material.measurements != original_sides:
+            raise ValueError("native Frame material proof changed its original source queries")
     width_axis, height_axis = ((BoundaryAxis.X, BoundaryAxis.Y) if layout == "horizontal"
                                else (BoundaryAxis.Y, BoundaryAxis.X))
     box = source_lane_box(source_lane, layout)

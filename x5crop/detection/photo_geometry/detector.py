@@ -513,6 +513,8 @@ def reconstruct_photo_geometry(
                 prior_peak_temporary_bytes=(template_pre_frame_live_temporary_bytes(lane)
                     + primary_qualification.work.retained_byte_bound),
                 registration_stage=lane.photo_frame_registration_stage)
+            from .native_photo_material_membership import apply_photo_material_membership
+            photo_frame_cross=apply_photo_material_membership(photo_frame_cross,lane.measurement_sets,field)
             if photo_frame_cross is not None and photo_frame_cross.complete:
                 from .native_support_connections import prepare_native_support_connections
                 support_connections = prepare_native_support_connections(field, lane, photo_frame_cross,

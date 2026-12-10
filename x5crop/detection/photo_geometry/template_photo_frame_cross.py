@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState
 from .model import BoundaryRole
+from .native_photo_material_membership import NativePhotoMaterialGroupRefutation
 from .output_model import OutputBoundaryUse
 from .template_cross import fit_template_cross
 from .template_cross_output_membership import complete_scoped_enclosing_output_members
@@ -85,7 +86,7 @@ def photo_frame_native_direction_proof_bounds(registrations, coarse_bindings):
     return visits, retained, scratch
 
 
-def photo_frame_fit_members(cross,registration,inputs):
+def photo_frame_fit_members(cross,registration,inputs,*,material_refutations=()):
     """Cover every independent AP group and original enclosing fit or grant nothing."""
     if (not isinstance(cross,CrossFitCompetition) or not isinstance(registration,PhotoFrameCrossRegistration)
             or inputs.photo_frame_measurement_scope!=registration.scope
@@ -107,7 +108,8 @@ def photo_frame_fit_members(cross,registration,inputs):
         return None
     cross.receipt.validate_bounds()
     coverage=membership_projection_coverage(registration.registered.membership_receipt,
-        registration.registered.observations,(*inputs.top_bindings,*inputs.bottom_bindings))
+        registration.registered.observations,(*inputs.top_bindings,*inputs.bottom_bindings),
+        physically_refuted=material_refutations)
     if coverage is None:
         return None
     members=[];mapping=[];member_buckets={}
@@ -167,6 +169,13 @@ def photo_frame_fit_members(cross,registration,inputs):
     if (not 1<=len(members)<=MAX_CROSS_PAIRS
             or not support_only and (cross.best is None or member_index(cross.best,append=False) is None)):
         return None
+    if material_refutations:
+        refuted_keys={proof.coverage_key for proof in material_refutations}
+        refuted_bindings={identity for item in coverage if (item.parent_family_id,item.role,
+            item.member_observation_ids,item.member_transition_ids) in refuted_keys
+            for identity in item.solver_observation_ids}
+        if any(binding.observation_id in refuted_bindings for fit in members for binding in fit.direct_bindings):
+            return None
     return tuple(members),(mapping[0],mapping[1]),coverage,tuple(support_indices)
 
 
@@ -179,9 +188,11 @@ class PhotoFrameCrossAssessment:
     group_member_indices: tuple[tuple[int,...],tuple[int,...]]
     membership_coverage: tuple[MembershipProjectionCoverage,...] | None
     enclosing_member_indices: tuple[int,...] = ()
+    material_refutations: tuple[NativePhotoMaterialGroupRefutation,...] = ()
 
     def __post_init__(self):
-        expected=photo_frame_fit_members(self.competition,self.registration,self.cross_input)
+        expected=photo_frame_fit_members(self.competition,self.registration,self.cross_input,
+                                         material_refutations=self.material_refutations)
         actual=(self.member_fits,self.group_member_indices,self.membership_coverage,self.enclosing_member_indices)
         if actual!=((None,((),()),None,()) if expected is None else expected):
             raise ValueError('Frame Cross assessment changed its complete retained interpretation set')

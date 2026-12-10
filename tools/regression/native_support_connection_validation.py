@@ -2,6 +2,7 @@
 from dataclasses import replace
 
 from x5crop.domain import WorkspaceExtent
+from x5crop.detection.photo_geometry.native_photo_material_membership import validate_photo_material_stage
 from x5crop.detection.photo_geometry.native_support_connections import replay_native_support_connection_evidence
 from x5crop.detection.photo_geometry.template_photo_frame_output import retain_compatible_frame_support
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
@@ -14,6 +15,12 @@ def validate_native_support_connections(record, *, read_proof):
     for lane in record['photo_geometry']['lanes']:
         batch, attempt = read_photo_frame_output_records(lane,
             source_output_count=record['photo_geometry']['output_slot_count'], read_proof=read_proof)
+        if batch is not None and batch.material_membership is not None:
+            material_measurements = batch.material_membership.measurements
+            if any(item.query.lane_id != lane['lane_id'] for item in material_measurements):
+                raise ValueError('material membership borrowed another original lane')
+            validate_peak_source_measurements(material_measurements, source_id=source_id, source_extent=extent)
+            validate_photo_material_stage(batch, source_id)
         if attempt is None:
             continue
         evidence = attempt.support_connection_evidence

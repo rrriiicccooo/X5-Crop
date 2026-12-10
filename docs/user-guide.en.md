@@ -189,6 +189,9 @@ boundaries and full protection requirements. Missing members, insufficient evide
 still require review.
 
 Short-axis search completeness, independent boundary evidence, and output eligibility are checked separately.
+When both ends of a photo have independent evidence, the program can check whether its border material connects to
+the TIFF edge and whether image texture continues across a proposed boundary. The report keeps the original
+measurements and counterevidence. Every remaining interpretation still passes its own protection and crop-margin checks.
 When the photo extent and supporting boundary have independent evidence, the program may also measure original
 pixels near the boundary's endpoints to check continuity and reduce positional uncertainty. New measurements of
 the same edge apply to every relevant boundary combination, with all added measurement uncertainty protected.

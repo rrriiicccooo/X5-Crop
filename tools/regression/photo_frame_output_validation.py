@@ -36,6 +36,7 @@ from x5crop.detection.photo_geometry.template_photo_frame_output import (
 )
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement
 from x5crop.detection.photo_geometry.native_support_connection_model import NativeSupportConnectionConstraint
+from x5crop.detection.photo_geometry.native_photo_material_membership import replay_photo_material_stage
 from x5crop.detection.photo_geometry.native_support_connections import (
     native_support_connections_applicable, validate_native_support_connection_replay,
 )
@@ -352,6 +353,7 @@ def validate_photo_frame_output_replay(
                 prior_peak_temporary_bytes=prior_peak,
                 registration_stage=registration_stage,
             )
+            replayed = replay_photo_material_stage(replayed, prepared.measurement_sets, saved_collection.material_membership)
             _same(saved_collection, replayed, "collection")
             if collection_only:
                 return replayed

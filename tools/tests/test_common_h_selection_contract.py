@@ -41,6 +41,7 @@ from x5crop.detection.photo_geometry.line_observations import (
     SourceCoordinateLine,
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.native_photo_material_membership import NativePhotoMaterialGroupRefutation
 from x5crop.detection.photo_geometry.template_common_output import (
     assess_common_h_output_authority,
     common_h_fit_members,
@@ -50,6 +51,7 @@ from x5crop.detection.photo_geometry.template_cross import fit_template_cross
 from x5crop.detection.photo_geometry.template_cross_model import CrossFitStatus
 from x5crop.detection.photo_geometry.template_cross_support import SupportFitStatus
 from x5crop.detection.photo_geometry.template_family_membership import (
+    MembershipAnchorPolicy,
     MembershipState,
     enumerate_membership_scope,
 )
@@ -137,6 +139,24 @@ class CommonHSelectionContractTest(unittest.TestCase):
         self.assertEqual(len(coverage), 1)
         self.assertEqual(coverage[0].member_observation_ids, scope.maximal_member_groups[0])
         self.assertEqual(coverage[0].solver_observation_ids, (union.observation_id,))
+
+    def test_material_counterevidence_accounts_only_for_the_exact_original_unanchored_group(self):
+        scope = enumerate_membership_scope(**_problem({"A": (0, 10), "B": (0, 20)}, {"A"},
+            {("B", 0): (10, 11), ("B", 20): (10, 11)}), anchor_policy=MembershipAnchorPolicy.ALTERNATIVES)
+        self.assertEqual(scope.maximal_member_groups, ((ObservationId("A"),), (ObservationId("B"),)))
+        receipt = replace(registration().membership, scopes=(scope,))
+        atoms = (_observation("A", ("A:0", "A:10")), _observation("B", ("B:0", "B:20")))
+        bindings = tuple(replace(binding(BoundaryRole.TOP, str(atom.observation_id), 100),
+                                 observation_id=atom.observation_id) for atom in atoms)
+        raw = atoms[1].transition_ids
+        proof = NativePhotoMaterialGroupRefutation(scope.parent_family_id, scope.role,
+            (atoms[1].observation_id,), raw, raw[0])
+        self.assertIsNone(membership_projection_coverage(receipt, atoms, bindings))
+        coverage = membership_projection_coverage(receipt, atoms, bindings, physically_refuted=(proof,))
+        self.assertEqual(tuple(group.solver_observation_ids for group in coverage), ((ObservationId("A"),), (ObservationId("B"),)))
+        self.assertIsNone(membership_projection_coverage(receipt, atoms, bindings[:1], physically_refuted=(proof,)))
+        self.assertIsNone(membership_projection_coverage(receipt, atoms, bindings,
+            physically_refuted=(replace(proof, parent_family_id="other"),)))
 
     def test_common_output_requires_its_own_content_check_and_obeys_veto(self):
         case = _case()
