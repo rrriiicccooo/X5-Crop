@@ -5,9 +5,9 @@ from .template_phase_fitting import phase_lattice_fit_cache_bytes
 from .template_projection_snapshots import ProjectionSnapshotPlan, _SNAPSHOT_HEADER_BYTES
 
 
-def competing_contact_prior_peak(earlier_measurement_peak, snapshot_plan, captured_snapshot_peak):
+def competing_contact_prior_peak(live_measurement_bytes, snapshot_plan, captured_snapshot_peak):
     snapshot_bytes = max(captured_snapshot_peak, _SNAPSHOT_HEADER_BYTES if snapshot_plan.admitted else 0)
-    return earlier_measurement_peak + snapshot_plan.original_phase_memory_bound + snapshot_bytes
+    return live_measurement_bytes + snapshot_plan.original_phase_memory_bound + snapshot_bytes
 
 
 def projection_snapshot_plan(inputs, work, pixel_bounds):

@@ -1235,7 +1235,8 @@ def prepare_template_lane(
         from .projection_snapshot_context import competing_contact_prior_peak
 
         captured = snapshot_capture.work
-        prior_peak = competing_contact_prior_peak(work.peak_temporary_bytes, snapshot_plan, captured.peak_retained_byte_bound)
+        prior_peak = competing_contact_prior_peak(snapshot_plan.prior_source_peak_bytes, snapshot_plan,
+                                                  captured.peak_retained_byte_bound)
         proofs, stage = observe_native_contact_interiors(
             field, contact_edge_observations, topology_sequence_edges, separator_bands,
             sequence_measurement_sets, template, sequence_baseline, competing_contact_ids=identities,
@@ -1245,7 +1246,8 @@ def prepare_template_lane(
             prior_snapshot_peak_bytes=captured.peak_retained_byte_bound,
         )
         if stage is not None:
-            work = replace(work, contact_material_stage=stage, peak_temporary_bytes=stage.source_peak_bytes)
+            work = replace(work, contact_material_stage=stage,
+                           peak_temporary_bytes=max(work.peak_temporary_bytes, stage.source_peak_bytes))
             snapshot_capture.reserve_source_measurement(projection_snapshot_plan(phase_input, work, measurement_plan.pixel_bounds))
         if proofs:
             refutations = {item.shared_edge_id: item for item in proofs}
