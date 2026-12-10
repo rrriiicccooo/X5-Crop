@@ -964,6 +964,23 @@ def _combine_interior_candidates(prepared, original):
     return tuple(combined)
 
 
+def _interior_support_requests(requests, measured):
+    selected = []
+    for request in requests:
+        parent_traces = request.original_observation.trace_coordinates_px
+        if request.preliminary_failure is not None or len(parent_traces) < 3:
+            continue
+        first = (parent_traces[0], parent_traces[1]+1)
+        last = (parent_traces[-2], parent_traces[-1]+1)
+        for low, high in registered_interior_intervals(parent_traces, request.scope_interior_px):
+            # Extra interior legs use only already paid rows in the original
+            # paired corridors. New pixel reads retain the two end obligations.
+            if ((low, high) in (first, last)
+                    or any(start <= low and high <= stop for start, stop in measured)):
+                selected.append(replace(request, trace_intervals_px=((low, high),)))
+    return tuple(selected)
+
+
 def _run_interior_support(evidence, collection, measure):
     if not evidence.physical_proof_completed or evidence.work.bound_exceeded or evidence.batch is None:
         return evidence
@@ -991,15 +1008,14 @@ def _run_interior_support(evidence, collection, measure):
     old_ranges = original.plans[0].trace_intervals_px
     if any(plan.trace_intervals_px != old_ranges for plan in original.plans):
         raise ValueError('interior evidence requires the same row coverage in both original corridors')
-    planner_visits = 8192 + 256 * len(evidence.requests) * (len(old_ranges) + 4)
-    planner_bytes = 8192 + 1024 * len(evidence.requests) + 128 * len(old_ranges)
+    parent_sample_count = sum(len(r.original_observation.trace_coordinates_px) for r in evidence.requests)
+    planner_visits = 8192 + 256 * parent_sample_count * (len(old_ranges) + 4)
+    planner_bytes = 8192 + 1024 * parent_sample_count + 128 * len(old_ranges)
     if not fits(planner_visits, retained+planner_bytes):
         return evidence
     planned = planner_visits
     peak = max(peak, retained+planner_bytes)
-    requests = tuple(replace(request, trace_intervals_px=(interval,)) for request in evidence.requests
-                     if request.preliminary_failure is None for interval in registered_interior_intervals(
-                         request.original_observation.trace_coordinates_px, request.scope_interior_px))
+    requests = _interior_support_requests(evidence.requests, old_ranges)
     if not requests:
         return settled()
     needed = _merge(i for r in requests for i in r.trace_intervals_px)

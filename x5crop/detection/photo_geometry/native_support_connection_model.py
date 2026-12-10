@@ -46,11 +46,10 @@ def registered_neighbour_intervals(query_traces, parent_traces, scope_interior_p
 
 
 def registered_interior_intervals(parent_traces, scope_interior_px):
-    """The inward neighbour of each original terminal, with both ends observed."""
+    """Adjacent samples of the same original parent within the measured photo."""
     if scope_interior_px is None or len(parent_traces) < 3:
         return ()
-    edges = ((parent_traces[0], parent_traces[1]), (parent_traces[-2], parent_traces[-1]))
-    return tuple((start, stop+1) for start, stop in edges if stop > start+1
+    return tuple((start, stop+1) for start, stop in zip(parent_traces, parent_traces[1:]) if stop > start+1
                  and scope_interior_px.contains(start) and scope_interior_px.contains(stop))
 
 

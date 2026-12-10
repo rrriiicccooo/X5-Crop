@@ -12,7 +12,7 @@ from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasu
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_support_connections import (
     NativeSupportConnectionAssessment, NativeSupportConnectionBudget, NativeSupportConnectionFailure,
-    _run_complete_support_connections, replay_native_support_connection_evidence,
+    _interior_support_requests, _run_complete_support_connections, replay_native_support_connection_evidence,
 )
 from x5crop.detection.photo_geometry.native_trace_bridge_measurement import measure_native_trace_bridges
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
@@ -140,6 +140,13 @@ class NativeSupportConnectionsContractTest(unittest.TestCase):
                 replay_native_support_connection_evidence(e, given[2])
                 with self.assertRaises(ValueError):
                     replay_native_support_connection_evidence(replace(e, interior_assessments=()), given[2])
+
+    def test_middle_leg_requires_the_complete_existing_paired_measurement(self):
+        parent = self.evidence.requests
+        complete = _interior_support_requests(parent, ((160, 241),))
+        incomplete = _interior_support_requests(parent, ((160, 200), (201, 241)))
+        self.assertEqual(tuple(r.trace_intervals_px[0] for r in complete), ((0, 81), (160, 241), (640, 721)))
+        self.assertEqual(tuple(r.trace_intervals_px[0] for r in incomplete), ((0, 81), (640, 721)))
 
     def test_no_pixels_are_read_when_source_planning_cannot_fit(self):
         def forbidden(*args):
