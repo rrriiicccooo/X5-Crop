@@ -24,6 +24,7 @@ from .template_model import (
 from .template_nominal_grid_authority import (
     NominalGridInfeasibleError,
     NominalGridRoleConstraint,
+    NominalGridSeparatorCenterConstraint,
     solve_calibrated_nominal_grid_envelope,
 )
 from .template_nominal_grid_model import CalibratedNominalGridPrior
@@ -87,6 +88,7 @@ def _fit_calibrated_nominal_grid_candidate(
     relations: tuple[AdjacencyRelation, ...],
     phase_authority: FiniteInterval | None,
     retained_direct_constraint_rank: int,
+    separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None,
     work: CandidateProjectionWork | None = None,
 ) -> _candidate_model._BoundFit | None:
     """Refit one existing discrete mapping against the calibrated Grid."""
@@ -130,6 +132,17 @@ def _fit_calibrated_nominal_grid_candidate(
         )
         for item in phase_facts
     )
+    centers = []
+    if separator_center_sources:
+        phase_ids = {constraint.role_index: constraint.observation_id for constraint in constraints}
+        for ordinal in range(1, template.count):
+            end_id, start_id = phase_ids.get(2 * ordinal - 1), phase_ids.get(2 * ordinal)
+            if end_id is None or start_id is None:
+                continue
+            measured = separator_center_sources.get((end_id, start_id))
+            if measured is not None:
+                band_id, interval = measured
+                centers.append(NominalGridSeparatorCenterConstraint(ordinal, band_id, end_id, start_id, interval))
     try:
         if work is not None:
             work.nominal_grid_solve_count += 1
@@ -143,6 +156,7 @@ def _fit_calibrated_nominal_grid_candidate(
             relations=relations,
             phase_authority_px=phase_authority,
             retained_direct_constraint_rank=retained_direct_constraint_rank,
+            separator_centers=tuple(centers) if separator_center_sources and len(centers) == len(separator_center_sources) else (),
         )
     except NominalGridInfeasibleError:
         return None
@@ -380,6 +394,7 @@ def project_candidate_to_authorized_direct_roles(
     ) = None,
     *,
     work: CandidateProjectionWork | None = None,
+    separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
 ) -> tuple[_candidate_model._BoundFit | None, PhaseCandidateAuthorityProjection]:
     """Project one mapping with its complete identity ledger and fixed seed scope."""
 
@@ -562,6 +577,7 @@ def project_candidate_to_authorized_direct_roles(
             relations=relations,
             phase_authority=phase_authority,
             retained_direct_constraint_rank=retained_rank,
+            separator_center_sources=separator_center_sources,
             work=work,
         )
         if nominal is None:

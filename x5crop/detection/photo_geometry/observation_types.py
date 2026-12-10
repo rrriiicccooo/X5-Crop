@@ -487,6 +487,28 @@ class NativeBroadSeparatorCoreSample:
 
 
 @dataclass(frozen=True)
+class NativeSeparatorGapBound:
+    source_id: str
+    band_id: ObservationId
+    left_id: ObservationId
+    right_id: ObservationId
+    reference_trace_px: float
+    at_reference_px: FiniteInterval
+    across_lane_px: FiniteInterval
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.source_id,str) or not self.source_id
+                or not all(isinstance(identity,ObservationId) for identity in (self.band_id,self.left_id,self.right_id))
+                or self.left_id == self.right_id or not math.isfinite(self.reference_trace_px)
+                or not isinstance(self.at_reference_px,FiniteInterval)
+                or not isinstance(self.across_lane_px,FiniteInterval)
+                or self.across_lane_px.minimum <= 0.
+                or not self.across_lane_px.contains(self.at_reference_px.minimum,epsilon=1.e-9)
+                or not self.across_lane_px.contains(self.at_reference_px.maximum,epsilon=1.e-9)):
+            raise ValueError("native separator bound lost its exact signed material domain")
+
+
+@dataclass(frozen=True)
 class SeparatorBandObservation:
     """Directly visible positive-width separator material.
 
@@ -514,6 +536,7 @@ class SeparatorBandObservation:
     evidence_state: BoundaryEvidenceState = BoundaryEvidenceState.SUPPORT
     native_uniform_core: NativeUniformSeparatorCore | None = None
     native_broad_core_samples: tuple[NativeBroadSeparatorCoreSample, ...] = ()
+    native_gap_bound: NativeSeparatorGapBound | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -596,6 +619,16 @@ class SeparatorBandObservation:
                 or not {identity for item in self.native_broad_core_samples
                         for identity in (item.left_transition_id, item.right_transition_id)}.issubset(self.transition_ids))):
             raise ValueError("native broad separator samples changed their measurement basis or paired traces")
+        bound = self.native_gap_bound
+        if bound is not None and (
+                not isinstance(bound,NativeSeparatorGapBound)
+                or bound.band_id != self.observation_id
+                or (bound.left_id,bound.right_id) != (self.left_edge_observation_id,self.right_edge_observation_id)
+                or self.evidence_state != BoundaryEvidenceState.SUPPORT
+                or self.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                or not bound.at_reference_px.contains(self.gap_interval_px.minimum,epsilon=1.e-9)
+                or not bound.at_reference_px.contains(self.gap_interval_px.maximum,epsilon=1.e-9)):
+            raise ValueError("native separator bound changed its original registered band")
 
 
 @dataclass(frozen=True)

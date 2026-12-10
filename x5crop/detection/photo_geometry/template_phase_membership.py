@@ -46,6 +46,7 @@ class PhaseCompetitionInputContext:
     contact_observation_ids: tuple[ObservationId, ...] = ()
     overlap_observation_ids: tuple[ObservationId, ...] = ()
     separator_phase_support_ids: tuple[ObservationId, ...] = ()
+    separator_center_source_ids: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if (type(self.max_observations) is not int or self.max_observations <= 0
@@ -62,6 +63,7 @@ class PhaseCompetitionInputContext:
             raise ValueError("separator phase hypothesis requires two material identities")
         for identities in (
             self.contact_observation_ids, self.overlap_observation_ids, self.separator_phase_support_ids,
+            self.separator_center_source_ids,
         ):
             if (not isinstance(identities, tuple) or any(not isinstance(identity, ObservationId) for identity in identities)
                     or len(set(identities)) != len(identities)):
@@ -409,6 +411,13 @@ class PhaseCompetitionScope:
                  or ceiling is not None or not self.input_context.sequence_measurement_query_ids)
         ):
             raise ValueError("separator phase support belongs to the original phase hypothesis")
+        if self.input_context is not None and self.input_context.separator_center_source_ids and (
+            not 3 <= len(self.input_context.separator_center_source_ids) < self.template.count
+            or not self.input_context.sequence_measurement_query_ids
+            or self.input_context.calibrated_nominal_grid_prior is None
+            or self.input_context.separator_phase_support_ids
+        ):
+            raise ValueError("registered separator centers belong to a measured Grid scope")
         _strict_bool(self.projection_evaluated, "projection evaluated")
         _strict_bool(self.bound_exceeded, "phase competition bound status")
         if not isinstance(self.receipt, TemplateSearchReceipt):

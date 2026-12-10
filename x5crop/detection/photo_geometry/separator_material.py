@@ -83,6 +83,18 @@ def separator_full_gap_interval(
                           max(high, registered_gap_px.maximum))
 
 
+def registered_separator_signed_gap(
+    end_position_px: FiniteInterval,
+    start_position_px: FiniteInterval,
+    direction: int,
+    band: SeparatorBandObservation,
+) -> FiniteInterval:
+    """Consume a whole-lane pair proof only after the original roles match."""
+    independent = separator_full_gap_interval(end_position_px,start_position_px,direction,band.gap_interval_px)
+    bound = band.native_gap_bound
+    return independent if bound is None else bound.at_reference_px
+
+
 def normal_separator_material_bands(
     bands: tuple[SeparatorBandObservation, ...],
     *,

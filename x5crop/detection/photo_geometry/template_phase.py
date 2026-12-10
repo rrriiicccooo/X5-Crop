@@ -329,6 +329,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
         source_domain=phase_input.source_domain,
         phase_authority_px=phase_authority_px,
         separator_phase_support_ids=separator_phase_support_ids,
+        separator_center_source_ids=phase_input.separator_center_source_ids,
         contact_edge_observations=phase_input.contact_edge_observations,
         overlap_edge_pair_observations=(
             phase_input.overlap_edge_pair_observations
@@ -482,6 +483,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
         source_domain=phase_input.source_domain,
         phase_authority_px=phase_authority_px,
         adjacency_relations=analysis.relations,
+        separator_center_source_ids=phase_input.separator_center_source_ids,
         contact_edge_observations=phase_input.contact_edge_observations,
         overlap_edge_pair_observations=(
             phase_input.overlap_edge_pair_observations

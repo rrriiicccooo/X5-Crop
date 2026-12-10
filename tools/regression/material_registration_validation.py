@@ -53,8 +53,12 @@ def _derived_physical_records(values, *, outer=False):
             if record.pop("evidence_group_id") != record["observation_id"]:
                 raise ValueError("outer material changed its correlated identity")
             record.pop("observation_id")
-        elif item.measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE:
-            record.pop("observation_id")
+        else:
+            # The original material projection precedes the native rail reads.
+            # The latter have a separate source and attachment replay.
+            record.pop("native_gap_bound")
+            if item.measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE:
+                record.pop("observation_id")
         records.append(json.dumps(record, sort_keys=True, separators=(",", ":")))
     return Counter(records)
 

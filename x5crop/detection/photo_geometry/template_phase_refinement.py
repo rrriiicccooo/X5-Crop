@@ -483,6 +483,8 @@ def _project_late_local_candidate(
             phase_input.scale_px_per_mm.maximum
         )
     )
+    from .template_pitch import registered_separator_center_sources
+
     projected, projection = _projection.project_candidate_to_authorized_direct_roles(
         _candidate_model._BoundFit(fit, True),
         authority,
@@ -502,6 +504,10 @@ def _project_late_local_candidate(
             and binding.use == SequenceBindingUse.PHASE_ANCHOR
         ),
         work=projection_work,
+        separator_center_sources=registered_separator_center_sources(
+            phase_input.observations, phase_input.separator_bands,
+            phase_input.separator_center_source_ids, template.direction,
+        ),
     )
     if projected is not None and (relation_refit or missing_nominal_state) and (
             projected.fit.template != fit.template

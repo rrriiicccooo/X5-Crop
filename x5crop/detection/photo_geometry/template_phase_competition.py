@@ -52,6 +52,7 @@ from .template_native_retention import select_native_phase_retention
 from .template_source_domain import PhaseSourceDomain, source_clipped_terminal_roles
 from .template_source_clipped import select_source_clipped_phase_retention
 from .template_nominal_grid_model import CalibratedNominalGridPrior
+from .template_pitch import registered_separator_center_sources
 from . import (
     template_phase_candidate_model as _candidate_model,
     template_phase_fitting as _fitting,
@@ -248,6 +249,7 @@ def fit_template_phase(
     source_domain: PhaseSourceDomain | None = None,
     phase_authority_px: FiniteInterval | None = None,
     separator_phase_support_ids: tuple[ObservationId, ...] = (),
+    separator_center_source_ids: tuple[ObservationId, ...] = (),
     adjacency_relations: Sequence[AdjacencyRelation] = (),
     contact_edge_observations: Sequence[ContactEdgeObservation] = (),
     overlap_edge_pair_observations: Sequence[
@@ -291,6 +293,16 @@ def fit_template_phase(
             tuple(sequence_measurement_sets),
         )
     registered_observations = tuple(observations)
+    if separator_center_source_ids and (
+        not 3 <= len(separator_center_source_ids) < template.count
+        or separator_phase_support_ids or not sequence_measurement_sets
+        or calibrated_nominal_grid_prior is None
+        or calibrated_nominal_grid_prior.state != EvidenceState.SUPPORTED
+    ):
+        raise ValueError("registered separator centers require a measured Grid scope")
+    separator_center_sources = registered_separator_center_sources(
+        registered_observations, separator_bands, separator_center_source_ids, template.direction,
+    )
     contact_edges = tuple(contact_edge_observations)
     if any(not isinstance(item, ContactEdgeObservation) for item in contact_edges):
         raise TypeError("phase contact observations must be typed")
@@ -407,7 +419,7 @@ def fit_template_phase(
                 calibrated_nominal_grid_prior, max_observations,
                 tuple(item.observation_id for item in contact_edges),
                 tuple(item.observation_id for item in overlap_pairs),
-                separator_phase_support_ids),
+                separator_phase_support_ids, separator_center_source_ids),
         )
         if projection_snapshot_capture is not None:
             projection_snapshot_capture.commit_scope(scope)
@@ -978,6 +990,7 @@ def fit_template_phase(
     )
     from .template_residual import derive_candidate_separator_relations
 
+    relation_bands = tuple(separator_bands) if separator_center_source_ids else phase_separator_bands
     overlap_validation_peak_bytes = 0
 
     def project_record(
@@ -992,8 +1005,9 @@ def fit_template_phase(
         candidate_relations = derive_candidate_separator_relations(
             candidate.fit,
             candidate_authorities[index],
-            tuple(phase_separator_bands),
+            relation_bands,
             pitch_authority,
+            separator_center_source_ids=separator_center_source_ids,
         )
         projected, projection = _projection.project_candidate_to_authorized_direct_roles(
             candidate,
@@ -1008,6 +1022,7 @@ def fit_template_phase(
             fit_residual_limit_px,
             calibrated_nominal_grid_prior,
             effective_phase_anchor_authority_ceiling,
+            separator_center_sources=separator_center_sources,
         )
         if (
             projected is not None

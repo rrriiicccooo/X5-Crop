@@ -17,7 +17,9 @@ from x5crop.detection.photo_geometry.template_model import (
     SeparatorRelation,
 )
 from x5crop.detection.photo_geometry.template_nominal_grid_authority import (
+    NominalGridInfeasibleError,
     NominalGridRoleConstraint,
+    NominalGridSeparatorCenterConstraint,
     assess_calibrated_nominal_grid_authority,
     compile_calibrated_nominal_grid_prior,
     nominal_grid_evidence_id,
@@ -132,6 +134,53 @@ class TemplateNominalGridContractTest(unittest.TestCase):
             envelope.role_positions_px,
             (40.0, 140.0, 165.0, 265.0, 285.0, 385.0),
         )
+
+    def test_three_original_centers_share_their_own_local_displacements(self) -> None:
+        template = phase_template(4)
+        positions = (40.0, 140.0, 165.0, 265.0, 275.0, 375.0, 402.0, 502.0)
+        ids = tuple(ObservationId(f"native-role:{index}") for index in range(len(positions)))
+        constraints = tuple(
+            NominalGridRoleConstraint(index, identity, coordinate, FiniteInterval(coordinate - 5, coordinate + 5))
+            for index, (identity, coordinate) in enumerate(zip(ids, positions, strict=True))
+        )
+        relations = tuple(
+            SeparatorRelation(
+                relation_ordinal=ordinal,
+                kind=SeparatorRelationKind.WIDE if delta > 0 else SeparatorRelationKind.NARROW,
+                delta_interval_px=FiniteInterval.exact(delta),
+                canonical_delta_px=delta,
+                separator_band_observation_id=ObservationId(f"separator:{ordinal}"),
+                end_edge_observation_id=ids[2 * ordinal - 1],
+                next_start_edge_observation_id=ids[2 * ordinal],
+                signed_gap_interval_px=FiniteInterval.exact(20.0 + delta),
+                canonical_signed_gap_px=20.0 + delta,
+            )
+            for ordinal, delta in enumerate((5.0, -10.0, 7.0), 1)
+        )
+        centers = tuple(
+            NominalGridSeparatorCenterConstraint(
+                relation.relation_ordinal,
+                relation.separator_band_observation_id,
+                relation.end_edge_observation_id,
+                relation.next_start_edge_observation_id,
+                FiniteInterval.exact(center),
+            )
+            for relation, center in zip(relations, (152.5, 270.0, 388.5), strict=True)
+        )
+        inputs = dict(prior=calibrated_nominal_grid_prior(template), template=template, integer_slot_offset=0,
+                      role_constraints=constraints, relations=relations, retained_direct_constraint_rank=3)
+        envelope, _ = solve_calibrated_nominal_grid_envelope(**inputs, phase_authority_px=None, separator_centers=centers)
+        self.assertEqual(envelope.absolute_phase_interval_px, FiniteInterval.exact(40.0))
+        self.assertEqual(envelope.role_positions_px, positions)
+
+        constant_spacing_phase = FiniteInterval.exact(42.5)
+        with self.assertRaises(NominalGridInfeasibleError):
+            solve_calibrated_nominal_grid_envelope(
+                **inputs, phase_authority_px=constant_spacing_phase, separator_centers=centers,
+            )
+        swapped = replace(centers[0], end_id=centers[1].end_id)
+        with self.assertRaisesRegex(ValueError, "borrowed another pair"):
+            solve_calibrated_nominal_grid_envelope(**inputs, phase_authority_px=None, separator_centers=(swapped, *centers[1:]))
 
     def test_direct_separator_gap_conflict_has_no_joint_grid_state(self) -> None:
         template = phase_template(2)

@@ -60,6 +60,25 @@ class NominalGridRoleConstraint:
 
 
 @dataclass(frozen=True)
+class NominalGridSeparatorCenterConstraint:
+    """One material center with both original endpoints bound to this Grid."""
+
+    ordinal: int
+    band_id: ObservationId
+    end_id: ObservationId
+    next_start_id: ObservationId
+    interval_px: FiniteInterval
+
+    def __post_init__(self) -> None:
+        if (type(self.ordinal) is not int or self.ordinal < 1
+                or not all(isinstance(value, ObservationId)
+                           for value in (self.band_id, self.end_id, self.next_start_id))
+                or self.end_id == self.next_start_id
+                or not isinstance(self.interval_px, FiniteInterval)):
+            raise ValueError("nominal Grid separator center lost its measured identity")
+
+
+@dataclass(frozen=True)
 class CalibratedNominalGridEnvelope:
     canonical_cycle_phase_px: float
     canonical_absolute_phase_px: float
@@ -284,6 +303,7 @@ def solve_calibrated_nominal_grid_envelope(
     relations: tuple[AdjacencyRelation, ...],
     phase_authority_px: FiniteInterval | None,
     retained_direct_constraint_rank: int,
+    separator_centers: tuple[NominalGridSeparatorCenterConstraint, ...] = (),
 ) -> tuple[CalibratedNominalGridEnvelope, CalibratedNominalGridFitState]:
     """Fit one existing discrete mapping and project its complete envelope."""
 
@@ -429,6 +449,22 @@ def solve_calibrated_nominal_grid_envelope(
             role_expressions[constraint.role_index],
             constraint.full_interval_px,
         )
+    if (tuple(sorted({item.ordinal for item in separator_centers}))
+            != tuple(item.ordinal for item in separator_centers)
+            or len({item.band_id for item in separator_centers}) != len(separator_centers)
+            or any(item.ordinal >= template.count for item in separator_centers)):
+        raise ValueError("nominal Grid separator centers changed the original material order")
+    for center in separator_centers:
+        end_index, start_index = 2 * center.ordinal - 1, 2 * center.ordinal
+        end = constraints_by_index.get(end_index)
+        start = constraints_by_index.get(start_index)
+        if end is None or start is None or (end.observation_id, start.observation_id) != (center.end_id, center.next_start_id):
+            raise ValueError("nominal Grid separator center borrowed another pair")
+        measured_center = _LinearExpression(
+            (role_expressions[end_index].coefficients + role_expressions[start_index].coefficients) * .5,
+            origin,
+        )
+        _append_interval_constraints(rows, limits, measured_center, center.interval_px)
     if phase_authority_px is not None:
         _append_interval_constraints(
             rows,
@@ -646,6 +682,14 @@ def solve_calibrated_nominal_grid_envelope(
                 scale_interval(relative, direction),
             )
         )
+    for center in separator_centers:
+        left_slot = center.ordinal - 1
+        local = local_intervals[left_slot] if left_slot < relation_count else FiniteInterval.exact(0.0)
+        relative_center = add_interval(
+            add_interval(scale_interval(pitch_interval, left_slot + .5), prefix_intervals[left_slot]),
+            scale_interval(add_interval(width_interval, local), .5),
+        )
+        phase_intervals.append(subtract_interval(center.interval_px, scale_interval(relative_center, direction)))
     absolute_interval = phase_intervals[0]
     for interval in phase_intervals[1:]:
         absolute_interval = intersect_interval(absolute_interval, interval)

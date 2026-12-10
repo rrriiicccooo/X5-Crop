@@ -3,13 +3,14 @@
 from dataclasses import fields, replace
 from types import SimpleNamespace
 
+from x5crop.domain import EvidenceState
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.source_core import SourceLaneEvidence
 from x5crop.detection.photo_geometry.axis_layout import axis_interval
 from x5crop.detection.photo_geometry.model import BoundaryAxis, QueryPurpose
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
-from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile
+from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile, SeparatorBandObservation
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
@@ -20,7 +21,7 @@ from x5crop.detection.photo_geometry.template_phase_competition import fit_templ
 from x5crop.detection.photo_geometry.template_pitch import (
     SeparatorPitchInput,
     compile_separator_pitch,
-    separator_pitch_input,
+    reported_separator_pitch_input,
 )
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof, build_complete_phase_output
 from x5crop.detection.photo_geometry.template_registration import (
@@ -194,7 +195,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work,
             aggregate_edge_work=measured.aggregate_edge_work,
             native_separator_core_work=measured.native_separator_core_work,
-            contact_material_stage=measured.contact_material_stage))
+            contact_material_stage=measured.contact_material_stage,
+            native_separator_rail_stage=measured.native_separator_rail_stage))
     original_inputs = replace(inputs, global_lattice_evidence=replace(inputs.global_lattice_evidence,
                                                                     frame_width_observation_ids=()))
     bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, inputs.template.count)
@@ -213,7 +215,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             peak_temporary_bytes=combined_measurement_peak(measured.coverage_receipts, measured.exterior_work,
                 measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work,
                 aggregate_edge_work=measured.aggregate_edge_work,
-                native_separator_core_work=measured.native_separator_core_work))
+                native_separator_core_work=measured.native_separator_core_work,
+                native_separator_rail_stage=measured.native_separator_rail_stage))
         initial_plan = projection_snapshot_plan(original_inputs, before_contact, bounds)
         original_inputs = replace(original_inputs, contact_edge_observations=tuple(
             replace(item, interior_refutation=None) for item in recorded_contacts))
@@ -236,6 +239,7 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
         if scope.input_context is not None
         and scope.input_context.sequence_measurement_query_ids == query_ids
         and scope.phase_authority_px == original_inputs.phase_authority_px
+        and scope.input_context.separator_center_source_ids == original_inputs.separator_center_source_ids
         and scope.input_context.contact_observation_ids == tuple(
             item.observation_id for item in original_inputs.contact_edge_observations)
         and scope.input_context.overlap_observation_ids == tuple(
@@ -266,8 +270,38 @@ def validate_separator_phase_source(lane, scopes, measurement_plan, *, read_proo
         if scope.input_context is not None and scope.input_context.separator_phase_support_ids
     )
     if template.count != 3:
-        if parent is not None or marked:
+        if marked:
             raise ValueError("separator phase support changed its original slot count")
+        native_bands = tuple(
+            read_proof(item, SeparatorBandObservation) for item in lane["native_separator_rail_bands"]
+            if item["native_gap_bound"] is not None
+        )
+        joint_scopes = tuple(scope for scope in scopes if scope.input_context is not None
+                             and scope.input_context.calibrated_nominal_grid_prior is not None
+                             and scope.input_context.sequence_measurement_query_ids)
+        if template.count < 4 or not native_bands:
+            if parent is not None or any(scope.input_context.separator_center_source_ids for scope in joint_scopes):
+                raise ValueError("separator center scopes require an original native opening")
+            return
+        original = read_proof(parent, SeparatorPitchInput)
+        if ({band.observation_id: band for band in original.separator_bands if band.native_gap_bound is not None}
+                != {band.observation_id: band for band in native_bands}):
+            raise ValueError("separator center source lost its replayed native opening")
+        prior = measurement_plan.calibrated_nominal_grid_prior
+        for scope in joint_scopes:
+            expected = compile_separator_pitch(
+                template, template, original.endpoint_observations, original.separator_bands,
+                holder_span_px=scope.holder_span_px,
+                max_lattice_hypotheses=measurement_plan.phase_bounds.max_hypotheses,
+                allow_joint_grid=prior.state == EvidenceState.SUPPORTED,
+            )
+            scoped_prior = scope.input_context.calibrated_nominal_grid_prior
+            if replace(scoped_prior, prior_id=prior.prior_id) != prior:
+                raise ValueError("separator center scope borrowed its nominal Grid prior")
+            if scope.input_context.separator_center_source_ids != expected.separator_center_source_ids:
+                raise ValueError("separator center scope changed its complete original material support")
+            if expected.separator_center_source_ids and scope.phase_authority_px is not None:
+                raise ValueError("separator center scope still imposed scalar absolute phase")
         return
     original = read_proof(parent, SeparatorPitchInput)
     if not scopes:
@@ -325,10 +359,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     # All producer scopes must replay, including unprojected history and the
     # third or lower-ranked member, whether or not output validation is needed.
     inputs = read_proof(lane["phase_input"], TemplatePhaseInput)
-    expected_pitch_input = (
-        separator_pitch_input(inputs.observations, inputs.separator_bands)
-        if inputs.template.count == 3 else None
-    )
+    expected_pitch_input = reported_separator_pitch_input(inputs.template, inputs.observations, inputs.separator_bands)
     if production["separator_pitch_input"] != typed_read_model(expected_pitch_input):
         raise ValueError("separator phase source changed its complete measured material bands or endpoints")
     source_rows = [item for item in measurement["source_lanes"] if item["domain"]["lane_id"] == lane["lane_id"]]
@@ -376,6 +407,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 scale_px_per_mm=context.scale_px_per_mm, holder_span_px=scope.holder_span_px,
                 source_domain=scope.source_domain, phase_authority_px=scope.phase_authority_px,
                 separator_phase_support_ids=context.separator_phase_support_ids,
+                separator_center_source_ids=context.separator_center_source_ids,
                 adjacency_relations=scope.adjacency_relations, contact_edge_observations=contact,
                 overlap_edge_pair_observations=overlap,
                 sequence_measurement_sets=tuple(by_query[identity] for identity in context.sequence_measurement_query_ids),
@@ -501,6 +533,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             )
             core = measurement_work.native_separator_core_work
             pre_source_visits += 0 if core is None else core.value_visit_bound
+            rails = measurement_work.native_separator_rail_stage
+            pre_source_visits += 0 if rails is None else rails.value_visit_bound
             contact = measurement_work.contact_material_stage
             pre_source_visits += 0 if contact is None else contact.value_visit_bound
             pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
@@ -518,6 +552,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 aggregate_edge_work=measurement_work.aggregate_edge_work,
                 native_separator_core_work=core,
                 contact_material_stage=contact,
+                native_separator_rail_stage=rails,
             )
             stripped_base = replace(
                 base,

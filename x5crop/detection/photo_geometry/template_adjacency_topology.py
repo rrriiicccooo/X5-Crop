@@ -30,7 +30,7 @@ from .template_model import (
     SequenceFit,
 )
 from .template_overlap import OverlapEdgePairObservation
-from .separator_material import normal_separator_material_bands, separator_full_gap_interval
+from .separator_material import normal_separator_material_bands, registered_separator_signed_gap
 from .template_separator_support import SeparatorSupportResolution, resolve_separator_support
 from .template_direct_role_authority import (
     DirectRoleBindingAuthority,
@@ -903,13 +903,13 @@ def observe_adjacency_continuity(
             # that uncertainty or change the same measured relation's fact.
             end_full = end.effective_full_position_interval_px
             start_full = next_start.effective_full_position_interval_px
-            full_gap = separator_full_gap_interval(
+            full_gap = registered_separator_signed_gap(
                 FiniteInterval(min(end_full.minimum, end_binding.full_position_interval_px.minimum),
                                max(end_full.maximum, end_binding.full_position_interval_px.maximum)),
                 FiniteInterval(min(start_full.minimum, start_binding.full_position_interval_px.minimum),
                                max(start_full.maximum, start_binding.full_position_interval_px.maximum)),
                 fit.template.direction,
-                band.gap_interval_px,
+                band,
             )
             if full_gap.minimum <= _NUMERIC_EPSILON_PX:
                 values.append(observation(

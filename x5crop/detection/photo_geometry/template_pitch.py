@@ -32,6 +32,7 @@ class TemplatePitchCalibration:
     lattice_hypothesis_count: int
     bound_exceeded: bool
     pitch_hypothesis_withheld: bool = False
+    separator_center_source_ids: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.template, TemplateSpec):
@@ -90,6 +91,15 @@ class TemplatePitchCalibration:
             )
         ):
             raise ValueError("withheld pitch hypothesis cannot carry authority")
+        if self.separator_center_source_ids and (
+            not isinstance(self.separator_center_source_ids, tuple)
+            or not 3 <= len(self.separator_center_source_ids) < self.template.count
+            or len(set(self.separator_center_source_ids)) != len(self.separator_center_source_ids)
+            or any(not isinstance(identity, ObservationId) for identity in self.separator_center_source_ids)
+            or self.phase_authority_px is not None or self.phase_hypothesis_px is not None
+            or self.pitch_observation_ids or self.bound_exceeded
+        ):
+            raise ValueError("registered separator centers cannot also prescribe independent phase or pitch")
 
 
 @dataclass(frozen=True)
@@ -126,6 +136,18 @@ def separator_pitch_input(
         separator_bands,
         tuple(edge for edge in observations if edge.observation_id in endpoint_ids),
     )
+
+
+def reported_separator_pitch_input(
+    template: TemplateSpec,
+    observations: Sequence[BoundaryEdgeObservation],
+    separator_bands: tuple[SeparatorBandObservation, ...],
+) -> SeparatorPitchInput | None:
+    if template.count == 3 or (
+        template.count > 3 and any(band.native_gap_bound is not None for band in separator_bands)
+    ):
+        return separator_pitch_input(observations, separator_bands)
+    return None
 
 
 @dataclass(frozen=True)
@@ -247,6 +269,30 @@ def _separator_center_interval(
         (left_full.minimum + right_full.minimum) / 2.0,
         (left_full.maximum + right_full.maximum) / 2.0,
     )
+
+
+def registered_separator_center_sources(
+    observations: Sequence[BoundaryEdgeObservation],
+    bands: Sequence[SeparatorBandObservation],
+    source_ids: tuple[ObservationId, ...],
+    direction: int,
+) -> dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]]:
+    if not source_ids:
+        return {}
+    by_id = {edge.observation_id: edge for edge in observations}
+    selected = tuple(band for band in bands if band.observation_id in source_ids)
+    if (len(selected) != len(source_ids)
+            or any(band.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT for band in selected)
+            or not any(band.native_gap_bound is not None for band in selected)):
+        raise ValueError("separator center sources lost their complete material observations")
+    centers = {}
+    for band in selected:
+        pair = (band.left_edge_observation_id, band.right_edge_observation_id)
+        forward_pair = pair if direction > 0 else pair[::-1]
+        centers[forward_pair] = (band.observation_id, _separator_center_interval(band, by_id))
+    if len(centers) != len(selected):
+        raise ValueError("separator center sources share one registered pair")
+    return centers
 
 
 def _axis_interval(interval: FiniteInterval, direction: int) -> FiniteInterval:
@@ -549,6 +595,7 @@ def calibrate_template_source_pitch(
     *,
     holder_span_px: FiniteInterval | None = None,
     max_lattice_hypotheses: int = 16384,
+    allow_joint_grid: bool = False,
 ) -> TemplatePitchCalibration:
     """Calibrate the search template from an independent separator lattice.
 
@@ -562,6 +609,7 @@ def calibrate_template_source_pitch(
         template, phase.template, observations, separator_bands,
         holder_span_px=holder_span_px,
         max_lattice_hypotheses=max_lattice_hypotheses,
+        allow_joint_grid=allow_joint_grid,
     )
 
 
@@ -573,6 +621,7 @@ def compile_separator_pitch(
     *,
     holder_span_px: FiniteInterval | None,
     max_lattice_hypotheses: int,
+    allow_joint_grid: bool = False,
 ) -> TemplatePitchCalibration:
     """Replay independent separator calibration without a candidate fit."""
     if (
@@ -603,6 +652,16 @@ def compile_separator_pitch(
             lattice_hypothesis_count=lattice_hypothesis_count,
             bound_exceeded=True,
         )
+    if (allow_joint_grid and separator_lattice is not None
+            and 3 <= len(separator_lattice.direct_separator_ids) < template.count):
+        source_ids = separator_lattice.direct_separator_ids
+        if any(band.observation_id in source_ids and band.native_gap_bound is not None for band in separator_bands):
+            # A measured local opening does not constrain all advances to P.
+            # Retain the original centers for same-mapping Grid projection.
+            return TemplatePitchCalibration(
+                template, None, None, (), (), lattice_hypothesis_count, False,
+                separator_center_source_ids=source_ids,
+            )
     band_pitch = (
         None if separator_lattice is None else separator_lattice.pitch_px
     )

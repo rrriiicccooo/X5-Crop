@@ -12,6 +12,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from tools.regression import report_validation
 from tools.tests.test_physical_line_region_contract import _points
 from tools.tests.test_template_adjacency_topology_contract import _contact_fit
@@ -20,11 +22,14 @@ from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, Positive
 from x5crop.detection.photo_geometry import template_adjacency_topology as topology_owner
 from x5crop.detection.photo_geometry import template_residual as residual_owner
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
+from x5crop.detection.photo_geometry.native_separator_rails import (
+    observe_separator_rails, plan_separator_rails, replay_separator_rails,
+)
 from x5crop.detection.photo_geometry.observation_types import (
-    BasicAxisProfile, BoundaryEdgeMeasurementBasis, ProfileRun, SeparatorMaterialRegionState,
+    BasicAxisProfile, BoundaryEdgeMeasurementBasis, NativeSeparatorGapBound, ProfileRun, SeparatorMaterialRegionState,
 )
 from x5crop.detection.photo_geometry.observations import build_sequence_edge_observations
-from x5crop.detection.photo_geometry.separator_material import separator_full_gap_interval
+from x5crop.detection.photo_geometry.separator_material import registered_separator_signed_gap, separator_full_gap_interval
 from x5crop.detection.photo_geometry.template_adjacency_coverage import assess_adjacency_observation_coverage
 from x5crop.detection.photo_geometry.template_adjacency_topology import (
     AdjacencyContinuityFailureKind, AdjacencyContinuityKind, AdjacencyContinuityObservation,
@@ -217,6 +222,44 @@ class FullSeparatorGapContractTest(unittest.TestCase):
         self.assertEqual(relations[0].end_edge_observation_id,case.edges[1].observation_id)
         self.assertEqual(relations[0].next_start_edge_observation_id,case.edges[2].observation_id)
 
+    def test_native_raster_proves_a_gap_only_with_connected_original_rails(self):
+        case = _case(end_physical=(99.0, 125.0), start_physical=(114.0, 140.0))
+        end, start = case.edges[1:3]
+        raw = {point.transition_id: point for point in case.raw}
+        raster = np.full((24, 301, 3), 42000, dtype=np.uint16)
+        raster[:, 110:128] = 1000
+        request = dict(trace_interval=(0, 24), coordinate_length=301)
+        self.assertIsNone(plan_separator_rails(case.band, end, start, raw, case.measurement.query, **request))
+        measurement = phase_sequence_measurement(
+            'full-gap-native', FiniteInterval(0.0, 300.0), trace_positions_px=tuple(range(0, 23, 2)),
+        )
+        plan = plan_separator_rails(case.band, end, start, raw, measurement.query, **request)
+        self.assertIsNotNone(plan)
+        proof = observe_separator_rails(raster, plan)
+        self.assertIsNotNone(proof)
+        self.assertGreater(proof.gap_across_lane_px.minimum, 0.0)
+        self.assertTrue(proof.gap_at_reference_px.contains(18.0))
+        self.assertEqual(replay_separator_rails(proof, plan), proof)
+
+        raster[7:16] = 1000
+        self.assertIsNone(observe_separator_rails(raster, plan))
+
+    def test_native_same_trace_bound_reaches_both_consumers_without_moving_either_role(self):
+        case = _case(end_physical=(108.0,130.0),start_physical=(124.0,138.0))
+        (original,) = _observe(case)
+        self.assertEqual(original.failure_kind,AdjacencyContinuityFailureKind.SIGNED_GAP_CROSSES_ZERO)
+        bound = NativeSeparatorGapBound("registered-source",case.band.observation_id,case.band.left_edge_observation_id,
+            case.band.right_edge_observation_id,10.,FiniteInterval(8.,22.),FiniteInterval(6.,28.))
+        band = replace(case.band,native_gap_bound=bound)
+        before = case.fit.role_bindings
+        (measured,) = _observe(case,bands=(band,))
+        (candidate,) = derive_candidate_separator_relations(case.fit,case.direct,(band,),FiniteInterval.exact(120.0))
+        self.assertEqual(measured.signed_gap_interval_px,bound.at_reference_px)
+        self.assertEqual(candidate.signed_gap_interval_px,bound.at_reference_px)
+        self.assertEqual(case.fit.role_bindings,before)
+        with self.assertRaises(ValueError):
+            replace(band,native_gap_bound=replace(bound,band_id=ObservationId("another-band")))
+
     def test_cross_zero_and_zero_endpoint_keep_failed_band_and_original_representative(self):
         for end_bounds,start_bounds,minimum in (((108.0,130.0),(124.0,138.0),-6.0),
                                                 ((108.0,124.0),(124.0,138.0),0.0)):
@@ -319,7 +362,7 @@ class FullSeparatorGapContractTest(unittest.TestCase):
         fit,edges = _contact_fit()
         measurement = phase_sequence_measurement('contact-preserved',FiniteInterval(0.0,500.0))
         coverage = assess_adjacency_observation_coverage(fit,(measurement,),directly_observed_ordinals=())
-        with patch.object(topology_owner,'separator_full_gap_interval',side_effect=AssertionError('contact consumed separator gap')):
+        with patch.object(topology_owner,'registered_separator_signed_gap',side_effect=AssertionError('contact consumed separator gap')):
             (fact,) = observe_adjacency_continuity(fit,edges,(),coverage)
         self.assertEqual(fact.kind,AdjacencyContinuityKind.CONTACT)
         self.assertIsNone(fact.canonical_signed_gap_px)
@@ -338,8 +381,8 @@ class FullSeparatorGapContractTest(unittest.TestCase):
         with ExitStack() as stack:
             spies = [stack.enter_context(patch(name,side_effect=AssertionError('gap owner requested new measurement or solve')))
                      for name in blocked]
-            with (patch.object(topology_owner,'separator_full_gap_interval',wraps=separator_full_gap_interval) as continuity_gap,
-                  patch.object(residual_owner,'separator_full_gap_interval',wraps=separator_full_gap_interval) as candidate_gap):
+            with (patch.object(topology_owner,'registered_separator_signed_gap',wraps=registered_separator_signed_gap) as continuity_gap,
+                  patch.object(residual_owner,'registered_separator_signed_gap',wraps=registered_separator_signed_gap) as candidate_gap):
                 (fact,) = _observe(case)
                 derive_candidate_separator_relations(case.fit,case.direct,(case.band,),FiniteInterval.exact(120.0))
                 derive_adjacency_relations(case.fit,(fact,))

@@ -210,6 +210,7 @@ class TemplatePhaseInput:
     )
     max_observations: int = 512
     source_domain: PhaseSourceDomain | None = None
+    separator_center_source_ids: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.template, TemplateSpec):
@@ -360,6 +361,15 @@ class TemplatePhaseInput:
             raise ValueError("overlap pair leaves the registered observation ledger")
         if len(set(band_ids)) != len(band_ids):
             raise ValueError("phase input separator identities are not unique")
+        if self.separator_center_source_ids and (
+            not isinstance(self.separator_center_source_ids, tuple)
+            or not 3 <= len(self.separator_center_source_ids) < self.template.count
+            or len(set(self.separator_center_source_ids)) != len(self.separator_center_source_ids)
+            or any(not isinstance(identity, ObservationId) for identity in self.separator_center_source_ids)
+            or not set(self.separator_center_source_ids).issubset(band_ids)
+            or not self.sequence_measurement_sets
+        ):
+            raise ValueError("phase input lost the registered separator centers")
         if not evidence_ids.issubset(registered_ids):
             raise ValueError(
                 "global lattice evidence is absent from the phase ledger"

@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import fields
 from typing import Any
 
+from ..detection.photo_geometry.native_separator_rails import native_separator_rail_bands
 from ..detection.photo_geometry.observation_types import SeparatorBandMeasurementBasis
 from ..detection.photo_geometry.template_alignment_diagnostic import (
     template_alignment_diagnostic,
 )
 from ..detection.photo_geometry.template_cross_model import CrossBoundaryFamilyUse
-from ..detection.photo_geometry.template_pitch import separator_pitch_input
+from ..detection.photo_geometry.template_pitch import reported_separator_pitch_input
 from ..detection.photo_geometry.template_registration import NativePhotoPathFit
 from .read_models import _report_write_view, _report_write_view_with_marker_presence, typed_read_model
 
@@ -240,9 +241,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "retained_adjacency_assessments": (
                     lane.prepared.phase_competition.retained_adjacency_assessments
                 ),
-                "separator_pitch_input": (
-                    separator_pitch_input(lane.prepared.sequence_edges, lane.prepared.separator_bands)
-                    if lane.prepared.template_spec.count == 3 else None
+                "separator_pitch_input": reported_separator_pitch_input(
+                    lane.prepared.template_spec, lane.prepared.sequence_edges, lane.prepared.separator_bands,
                 ),
                 "phase_competition_scopes": lane.prepared.phase_competition.competition_scopes,
                 "phase_projection_snapshots": lane.prepared.phase_projection_snapshots,
@@ -253,6 +253,10 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     lane.prepared.phase_input.contact_edge_observations
                 ),
                 "contact_material_stage": lane.prepared.measurement_work.contact_material_stage,
+                "native_separator_rail_stage": lane.prepared.measurement_work.native_separator_rail_stage,
+                "native_separator_rail_bands": native_separator_rail_bands(
+                    lane.prepared.separator_bands,lane.prepared.measurement_work.native_separator_rail_stage,
+                ),
                 "overlap_edge_pair_observations": (
                     lane.prepared.phase_input.overlap_edge_pair_observations
                 ),

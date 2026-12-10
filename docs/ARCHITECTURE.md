@@ -620,6 +620,12 @@ texture 上界时才为 `supported`；否则明确为 `tone_unresolved` 或 `mat
 报告保存原峰对、逐线原生均值与纹理、原 profile 及工作预留；普通报告回读完整相邻性、统计和正式
 分隔投影，开发报告从本次完整的测量与聚合账本复核预留及外侧材料路径。
 
+已获三区域材料支持、两侧完整原生区间仍可能接触的边对，可在原 TIFF 的有界走廊补测。同极性像素
+响应须分别贯通到每份原峰区间，在全部三个原区域各覆盖多数测线。每侧连通域须唯一，且与其原生直线
+域共有可行状态。两侧共同参考测线和完整条片范围的最坏间距均严格为正，才保存该边对的实测间距。
+两条边和全部原始保护区间继续参与裁切几何。测量沿用原生 Rec.709、原测线与同一条片，结果只供该
+材料对消费。没有足够测线、原峰连接断开、材料身份竞争或预算不足时，沿用原有间距与判断。
+
 ### 6.3 跨高度 aggregate 与宽缓 material boundary
 
 `SEQUENCE_BASELINE` 在全部已登记 trace 上生成全长测量，`SEQUENCE_ANCHOR_WINDOW` 只切出已经登记的
@@ -1787,6 +1793,12 @@ review。
 
 黄金物理诊断表明 source pitch 通常稳定，而实际 separator 宽度可在同一 source 内变化；因此 pitch 是
 共同 lattice authority，separator 宽度只拥有其已直接证明的局部 advance，不能反向改写全局 W 或 pitch。
+
+具备校准 Grid 时，同一独立材料周期组的至少三个中心若包含上述原生间距证明，应保留其全部原边对。
+第 `i` 处分隔中心满足 `C_i=A+(i−0.5)P+W/2+sum(d_j, j<i)+d_i/2`。固定映射须保留同序号的两侧
+独立 phase anchor，才把全部中心及各处独立实测间距送入同一次 Grid 求解。原材料组可约束这类局部
+间距，即使实测宽于名义间距。候选的角色、序号和竞争资格仍按原规则核验，初始搜索使用编译的物理范围。
+报告回链原材料组、各生产范围和完整拟合成员。
 
 Contact 与 overlap 始终属于 challenge。Challenge 是运行前的评测角色，不是终态：标准 detector 与
 Gate 能唯一证明安全时可以 `approved_auto`，证据不足时 `needs_review` 同样合格。Contact 与 Overlap
@@ -3725,6 +3737,11 @@ state、interval、成员和引用关系必须一致。编号预留只防止碰�
 
 ## 12. 工作量、性能与 TIFF
 
+分隔带原生边对补测在 Sequence 连接后预检源余额。每份原边对的原像素面积为 `N`，测线单元数为
+`T`，按 `160N+128(T+1)²` 次值访问和 `72N+65536` bytes 加原父项元数据预留。成功与失败读数均
+计入源池，保存的连通域、顶点与原父项共同占用晚期内存。普通报告重放连通域与同测线间距，开发报告
+另以全部原峰、条片范围及已发生费用重建原准入顺序。全部工作使用现有上限。
+
 两次 aggregate edge 解析按 cross-height、broad 的原顺序各保存一份 `AggregateEdgeWork`。
 原生 polarity 完成后的实际 source 余额和仍活输入构成首阶段上限；下一阶段扣除已执行费用、加上
 前阶段保留量。规划、来源元数据、完整物理域检查及结果物化均先预检，计入原 value／临时存储池。
@@ -4543,6 +4560,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_separator_support.py` | 共享 physical edge 的 separator band connected component、唯一相关 evidence group、source-wide pair 原子角色权限与 typed component failure；不读取像素或选择 placement |
 | `photo_geometry/template_contact.py` | candidate-independent `ContactEdgeObservation`：从既有 authoritative edge ledger 证明唯一共享 physical edge，不读取像素或选择 ordinal |
 | `photo_geometry/native_contact_material.py` | 从独立原生片基保护和跨原峰纹理核验共享边；记录原始测量、材料连通和工作费用 |
+| `photo_geometry/native_separator_rails.py` | 原分隔带双方的像素连通、同测线间距与源预算 |
 | `photo_geometry/template_overlap.py` | candidate-independent `OverlapEdgePairObservation`：从既有 authoritative edge ledger 登记唯一反序 END/START pair，不读取像素或选择 ordinal |
 | `photo_geometry/source_geometry.py`、`joint_axis_geometry.py` | source W/H extent、scan-scale authority 与不增加 direct provenance 的相关 interval 收紧 |
 | `photo_geometry/template_frame_width.py` | canonical `SourceFrameWidthAuthority` 的可靠完整 Frame、实测连接完整 Frame 与 direct-lattice 测量；与 placement 消费分离的 W 区间、相关投影/reconciliation、单边 opposite 推导及其 topology assessment；缺失整 Frame 仍归 Grid，scope 不改变资格/runner，不重复增加 rank 或重编译 template |

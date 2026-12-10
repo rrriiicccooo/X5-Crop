@@ -29,7 +29,8 @@ from .template_model import (
     measured_separator_relation_kind,
 )
 from .observation_types import SeparatorBandObservation
-from .separator_material import normal_separator_material_bands, separator_full_gap_interval
+from .model import BoundaryEvidenceState
+from .separator_material import registered_separator_signed_gap
 
 
 class ResidualPattern(str, Enum):
@@ -175,6 +176,8 @@ def derive_candidate_separator_relations(
     authority: DirectRoleBindingAuthority,
     separator_bands: tuple[SeparatorBandObservation, ...],
     pitch_authority_px: FiniteInterval,
+    *,
+    separator_center_source_ids: tuple[ObservationId, ...] = (),
 ) -> tuple[AdjacencyRelation, ...]:
     """Attach unique authorized separator gaps before a Grid refit.
 
@@ -198,14 +201,13 @@ def derive_candidate_separator_relations(
         tuple[ObservationId, ObservationId],
         list[SeparatorBandObservation],
     ] = {}
-    for band in normal_separator_material_bands(
-        separator_bands,
-        maximum_material_gap_px=fit.template.gap_prior_px.maximum,
-    ):
+    for band in separator_bands:
         # Material support does not establish a strictly positive advance
         # when the measured interval still includes contact. Keep that raw
         # band in the ledger; it cannot construct a measured relation.
-        if band.gap_interval_px.minimum <= 0.0:
+        if (band.evidence_state != BoundaryEvidenceState.SUPPORT
+                or band.gap_interval_px.minimum <= 0.0
+                or not separator_center_source_ids and band.gap_interval_px.minimum > fit.template.gap_prior_px.maximum):
             continue
         bands_by_pair.setdefault(
             (
@@ -239,11 +241,16 @@ def derive_candidate_separator_relations(
         if len(matches) != 1:
             continue
         band = matches[0]
-        full_gap = separator_full_gap_interval(
+        # Source centers can constrain the local advance of an already
+        # authorized pair, including a gap wider than the nominal one.
+        if (band.gap_interval_px.minimum > fit.template.gap_prior_px.maximum
+                and band.observation_id not in separator_center_source_ids):
+            continue
+        full_gap = registered_separator_signed_gap(
             end.full_position_interval_px,
             start.full_position_interval_px,
             fit.template.direction,
-            band.gap_interval_px,
+            band,
         )
         if full_gap.minimum <= 0.0:
             continue

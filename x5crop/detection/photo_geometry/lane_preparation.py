@@ -71,6 +71,7 @@ from .template_runtime_model import (
     current_output_parent_live_temporary_bytes,
 )
 from .template_current_output import capture_initial_cross_source
+from .native_separator_rails import attach_native_separator_bounds, prepare_registered_separator_rails
 from .sequence_connections import (prepare_sequence_connections, apply_sequence_connections,
                                    sequence_connection_persistent_input_bound)
 from .sequence_polarity_views import prepare_sequence_polarity_views
@@ -1021,6 +1022,21 @@ def prepare_template_lane(
         aggregate_edge_work=aggregate_work,
         native_separator_core_work=separator_core_work,
     )
+    box = lane.domain.work_box
+    trace_interval = ((box.top,box.bottom) if width_axis == BoundaryAxis.X else (box.left,box.right))
+    native_rails = prepare_registered_separator_rails(
+        field,separator_bands,placement_sequence_edges,transition_by_id,sequence_baseline.query,
+        trace_interval=trace_interval,maximum_value_visits=max(0,measurement_plan.pixel_bounds.max_pixel_queries
+            - work.pixel_query_count - work.peak_source_value_visit_bound),
+        maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
+        persistent_input_bytes=work.late_stage_peak_temporary_bytes,
+    )
+    if native_rails is not None:
+        separator_bands = attach_native_separator_bounds(separator_bands,native_rails)
+        work = replace(work,native_separator_rail_stage=native_rails,
+            peak_temporary_bytes=combined_measurement_peak(coverage,None,sequence_work,
+                sequence_polarity=polarity_work,aggregate_edge_work=aggregate_work,
+                native_separator_core_work=separator_core_work,native_separator_rail_stage=native_rails))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes,
@@ -1093,6 +1109,7 @@ def prepare_template_lane(
             separator_bands,
             holder_span_px=width_authority,
             max_lattice_hypotheses=measurement_plan.phase_bounds.max_hypotheses,
+            allow_joint_grid=measurement_plan.calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED,
         )
     )
     registered_pitch_authority_ids = pitch_calibration.pitch_observation_ids
@@ -1207,6 +1224,7 @@ def prepare_template_lane(
         holder_span_px=width_authority,
         source_domain=phase_source_domain,
         phase_authority_px=phase_search_authority,
+        separator_center_source_ids=pitch_calibration.separator_center_source_ids,
         calibrated_nominal_grid_prior=(
             measurement_plan.calibrated_nominal_grid_prior
         ),
@@ -1271,7 +1289,8 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, work.coherent_cross_role_work,
-            snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
+            snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
+            work.native_separator_rail_stage))
     if pitch_lattice_bound_exceeded:
         phase_candidate = replace(
             phase_candidate,
@@ -1331,7 +1350,8 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,work.projection_snapshot_work,
-            work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
+            work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
+            work.native_separator_rail_stage))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1415,7 +1435,8 @@ def prepare_template_lane(
         peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts, work.exterior_work,
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work,
-            work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
+            work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
+            work.native_separator_rail_stage))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1472,7 +1493,8 @@ def prepare_template_lane(
                    peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                        work.sequence_connection_work,association_work,work.native_continuity_work,
                        width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
-                       work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
+                       work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
+                       work.native_separator_rail_stage))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1485,7 +1507,8 @@ def prepare_template_lane(
             peak_temporary_bytes=combined_measurement_peak(work.coverage_receipts,work.exterior_work,
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
                 width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
-                work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage))
+                work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
+                work.native_separator_rail_stage))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)

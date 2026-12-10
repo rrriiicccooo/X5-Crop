@@ -68,8 +68,9 @@ the corresponding safety checks.
 When all four long edges of two adjacent slots are independently qualified and their intervening separator is directly
 measured, they can also establish a correlated common width while retaining the full observed variation. Shared material
 does not add independent evidence or resolve photo order or placement competition.
-Separator gaps retain the full measurement uncertainty of both boundaries. If that full range cannot distinguish a
-positive gap from contact, manual review remains required.
+Separator checks retain the full measurement uncertainty of both boundaries. For separator material already identified
+in the scan, the program can recheck both edges along the same scan lines. Manual review is required when the gap
+remains uncertain.
 Common-height checks across individual photos retain each boundary's complete native uncertainty and correlated ranges.
 Physical conflicts, missing evidence, or insufficient output margins still require manual review.
 Measured strong boundary points within each photo also undergo a complete association check, retaining the original
@@ -79,6 +80,7 @@ Crop proposals distinguish outer ends from internal photo boundaries. Support qu
 mask an independently measured boundary at an internal position.
 Whole-strip spacing is calibrated from independently measured separators. Boundary pairs assigned within one
 interpretation constrain that interpretation's spacing.
+With enough independently measured separators, the program fits their positions and the individual gaps together.
 Position anchors, common width, and pitch vary together while retaining the complete measurement ranges of direct
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not
 exclude another interpretation. When position or contact relations remain ambiguous, each interpretation keeps its own
