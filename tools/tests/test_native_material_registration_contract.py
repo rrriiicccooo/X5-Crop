@@ -169,7 +169,9 @@ class NativeMaterialRegistrationContractTest(unittest.TestCase):
                 with self.subTest(axis=axis, rgb=rgb):
                     edges, (band,), replay = _build_native_broad_band(rgb, axis)
                     self.assertEqual(band.evidence_state, expected)
-                    self.assertAlmostEqual(band.material_contrast, (5000.0 - rgb) / 257.0)
+                    # The native Rec.709 kernel rounds each channel operation to float32.
+                    rounding = 2.0 * float(np.spacing(np.float32(rgb))) / 257.0
+                    self.assertAlmostEqual(band.material_contrast, (5000.0 - rgb) / 257.0, delta=rounding)
                     self.assertEqual(len(band.native_broad_core_samples), 3)
                     self.assertEqual(band.core_texture, 0.0)
                     validate_material_band_sources((band,), (), (), edges, (), (), **replay)

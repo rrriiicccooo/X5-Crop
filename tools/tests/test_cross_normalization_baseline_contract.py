@@ -494,7 +494,9 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "cross_input": typed_read_model(cross_input),
             "phase_competition": typed_read_model(phase),
             "search": {"coarse_strip_support": typed_read_model(coarse),
-                       "sequence_profile": typed_read_model(polarity.sequence_profile)},
+                       "sequence_profile": typed_read_model(polarity.sequence_profile),
+                       "broad_material_profile": typed_read_model(BasicAxisProfile(
+                           "sequence", field.source_extent.width, (), ()))},
             "observations": {
                 "sequence_edges": [],
                 "cross_height_edges": [],
