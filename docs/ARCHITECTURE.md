@@ -4412,12 +4412,12 @@ Affine sampler 独占每格 contiguous 输出缓冲，writer 完成一格后才�
 存活；vertical 工作区统计与 deskew 使用灰度转置 view，registered interval 使用连续 slice view。Transition-line
 cache 只在单个 source 内复用并在 source 结束时清空。这些优化不得改变 observation、placement、
 winner/runner、provenance、footprint 或输出像素。
-每个 affine 分块只读取已生成坐标的四角，利用逐轴单调性界定整块。源 RGB 的空间 stride 能证明
-通道平坦 view 无需复制，且全部角点位于 authority 的 `[0,width-1) × [0,height-1)` 时，三个通道
-共享双线性权重与索引；严格上界保证四个 tap 均在已授权源域内。包括转置、负 stride 与只读映射
-在内的合法连续空间布局只借用原数据，不构造完整浮点 RGB、旋转图或 mask。其它布局、边界块和
-无法精确表示整数行起点的大坐标继续使用原 SciPy owner：全部角点位于像素中心闭域时为
-`constant`，其余为 `grid-constant`，保留部分越界 tap。比较不加 epsilon，不重算坐标。
+源 RGB 的空间 stride 能证明通道平坦 view 无需复制时，在每个 affine 分块已生成坐标的首末行上
+以单调二分查找共同的连续列区间。区间内每一行均满足 authority 的 `[0,width-1) × [0,height-1)`，
+三个通道共享双线性权重与索引；严格上界保证四个 tap 均在已授权源域内。转置、负 stride 与只读映射
+等合法连续空间布局只借用原数据。左右剩余列、其它布局和大坐标沿用原块的 SciPy 模式，全部原块角点
+位于像素中心闭域时使用 `constant`，其余使用 `grid-constant`，保留部分越界 tap。各列分区复用同一
+分块缓冲，从原坐标取值并使用精确不等式，无需另建坐标、浮点 RGB、旋转图或 mask。
 共享 kernel 保留 SciPy `order=1` 的逐次浮点顺序：第二权重由 `1-(1-frac)` 生成，每个 tap 先乘
 行权重再乘列权重，按 `00,01,10,11` 顺序累加，再截断为 uint16；不能预乘权重或改为四舍五入。
 坐标和数值始终使用 float64，黑色 `cval=0` 与恒等直接 slice 保持。共享 kernel 每块最多 64 行，

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import math
+from bisect import bisect_left
+
 import numpy as np
 
 from ..domain import Box
@@ -99,6 +102,35 @@ def _sample_interior_rgb(
             term *= column_weight
             value += term
         output[..., channel] = value
+
+
+def _interior_rgb_columns(
+    coordinates: np.ndarray,
+    shape: tuple[int, int],
+) -> tuple[int, int]:
+    """Find the columns with four authorized taps in every row of this block."""
+    width = coordinates.shape[2]
+    start, stop = 0, width
+    for plane, size in zip(coordinates, shape, strict=True):
+        limit = size - 1
+        # The actual first and last rows bound each column by monotonicity.
+        for row in (plane[0], plane[-1]):
+            first, last = row[start], row[stop - 1]
+            if not math.isfinite(first) or not math.isfinite(last):
+                return 0, 0
+            if 0.0 <= min(first, last) and max(first, last) < limit:
+                continue
+            if first <= last:
+                start = bisect_left(row, 0.0, start, stop)
+                stop = bisect_left(row, limit, start, stop)
+            else:
+                reverse = row[::-1]
+                left = bisect_left(reverse, 0.0, width - stop, width - start)
+                right = bisect_left(reverse, limit, left, width - start)
+                start, stop = width - right, width - left
+            if start == stop:
+                return 0, 0
+    return start, stop
 
 
 def sample_affine_roi(
@@ -220,47 +252,49 @@ def sample_affine_roi(
         chunk_coordinates[1] += inverse[0][2]
         chunk_coordinates[1] -= sampling_authority_box.left
         chunk_value = value[:row_count]
-        if flat_rgb is not None and all(
-            0.0 <= plane[row, column] < size - 1
-            for plane, size in zip(chunk_coordinates, authority.shape[:2], strict=True)
-            for row in (0, -1) for column in (0, -1)
-        ):
-            # Strict upper bounds prove every floor+1 tap is inside authority;
-            # even zero-weight neighbours at its last row/column stay in SciPy.
+        chunk_output = output[output_row:row_end]
+        start, stop = 0, 0
+        if flat_rgb is not None:
+            start, stop = _interior_rgb_columns(chunk_coordinates, authority.shape[:2])
+        if start > 0 or stop < box.width:
+            # Freeze the original block mode before the shared kernel reuses
+            # coordinate storage. Partial taps require grid-constant mode.
+            interior = all(
+                0.0 <= plane[row, column] <= size - 1
+                for plane, size in zip(chunk_coordinates, authority.shape[:2], strict=True)
+                for row in (0, -1) for column in (0, -1)
+            )
+            for left, right in ((0, start), (stop, box.width)):
+                if left == right:
+                    continue
+                columns = slice(left, right)
+                border_width = right - left
+                border_value = chunk_value.reshape(-1)[:row_count * border_width]
+                border_value = border_value.reshape(row_count, border_width)
+                for channel in range(arr.shape[2]):
+                    map_coordinates(
+                        authority[..., channel],
+                        chunk_coordinates[:, :, columns],
+                        order=1,
+                        mode="constant" if interior else "grid-constant",
+                        cval=float(background_value),
+                        prefilter=False,
+                        output=border_value,
+                    )
+                    # Order-1 weights retain the uint16 range. Assignment
+                    # preserves truncation without a second value buffer.
+                    chunk_output[:, columns, channel] = border_value
+        if start < stop:
+            columns = slice(start, stop)
             _sample_interior_rgb(
                 planes,
                 row_step,
                 column_step,
                 origin,
-                chunk_coordinates,
-                weights[:, :row_count],
-                indices[:, :row_count],
-                chunk_value,
-                output[output_row:row_end],
+                chunk_coordinates[:, :, columns],
+                weights[:, :row_count, columns],
+                indices[:, :row_count, columns],
+                chunk_value[:, columns],
+                chunk_output[:, columns],
             )
-            continue
-        # Each affine coordinate is monotone in each raster axis, including
-        # rounding. Actual corners bound the entire block without a new scan.
-        # Constant and grid-constant are identical inside the pixel-centre
-        # domain; even one ULP outside requires the original partial taps.
-        interior = all(
-            0.0 <= plane[row, column] <= size - 1
-            for plane, size in zip(chunk_coordinates, authority.shape[:2], strict=True)
-            for row in (0, -1) for column in (0, -1)
-        )
-        for channel in range(arr.shape[2]):
-            map_coordinates(
-                authority[..., channel],
-                chunk_coordinates,
-                order=1,
-                mode="constant" if interior else "grid-constant",
-                cval=float(background_value),
-                prefilter=False,
-                output=chunk_value,
-            )
-            # Order-1 interpolation is a convex combination of uint16 source
-            # values and the zero background, so it already lies in the uint16
-            # range.  NumPy assignment preserves the former truncation rule
-            # without allocating a second uint16 chunk.
-            output[output_row:row_end, :, channel] = chunk_value
     return output

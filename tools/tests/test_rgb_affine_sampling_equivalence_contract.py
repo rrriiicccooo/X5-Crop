@@ -408,6 +408,37 @@ class RgbAffineSamplingEquivalenceContractTest(unittest.TestCase):
                 self.assertEqual(kernel.call_count, 0)
                 self.assertIn(mode, {call.kwargs["mode"] for call in scipy_sampling.call_args_list})
 
+    def test_clipped_columns_keep_both_sampling_paths_pixel_exact(self):
+        from scipy.ndimage import map_coordinates
+
+        source = np.random.default_rng(602).integers(0, 65536, (137, 149, 3), dtype=np.uint16)
+        authority = Box(4, 0, 144, 137)
+        extent = WorkspaceExtent(149, 137)
+        transforms_to_check = (
+            AffineCoordinateTransform.expanded_rotation(149, 137, 0.62),
+            AffineCoordinateTransform(
+                ((-1.0, 0.0, 147.75), (0.0, 1.0, -0.25), (0.0, 0.0, 1.0)),
+                extent,
+                extent,
+            ),
+        )
+        for transform in transforms_to_check:
+            box = Box(0, 5, transform.output_extent.width, transform.output_extent.height - 6)
+            with self.subTest(transform=transform.matrix):
+                expected = _legacy_scipy_roi(source, transform, box, sampling_authority_box=authority)
+                with (
+                    patch.object(transforms, "_sample_interior_rgb", wraps=transforms._sample_interior_rgb) as kernel,
+                    patch("scipy.ndimage.map_coordinates", wraps=map_coordinates) as scipy_sampling,
+                ):
+                    actual = transforms.sample_affine_roi(source, transform, box, sampling_authority_box=authority)
+                np.testing.assert_array_equal(actual, expected)
+                inside = sum(call.args[4][0].size for call in kernel.call_args_list)
+                scipy_pixels = sum(call.args[1][0].size for call in scipy_sampling.call_args_list)
+                self.assertGreater(inside, 0)
+                self.assertGreater(scipy_pixels, 0)
+                self.assertEqual(inside * 3 + scipy_pixels, box.width * box.height * 3)
+                self.assertEqual({call.kwargs["mode"] for call in scipy_sampling.call_args_list}, {"grid-constant"})
+
     def test_kernel_scratch_never_exceeds_previous_chunk_bound(self):
         source = np.arange(560 * 31 * 3, dtype=np.uint16).reshape(560, 31, 3)
         transform = _translation(31, 560, 0.25, 0.5)
