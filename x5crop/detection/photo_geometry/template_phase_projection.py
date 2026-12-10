@@ -88,7 +88,7 @@ def _fit_calibrated_nominal_grid_candidate(
     relations: tuple[AdjacencyRelation, ...],
     phase_authority: FiniteInterval | None,
     retained_direct_constraint_rank: int,
-    separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None,
+    separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
     work: CandidateProjectionWork | None = None,
 ) -> _candidate_model._BoundFit | None:
     """Refit one existing discrete mapping against the calibrated Grid."""
