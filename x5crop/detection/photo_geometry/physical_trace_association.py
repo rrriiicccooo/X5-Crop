@@ -573,7 +573,8 @@ def associate_physical_trace_peaks(
             charge('dominance_member_check_count')
             components.setdefault(root(index), []).append(index)
 
-        for component in components.values():
+        for component_id in components:
+            component = components[component_id]
             q = len(component)
             if q < sum(quotas):
                 # Distinct trace support cannot exceed the raw cardinality.
@@ -585,22 +586,13 @@ def associate_physical_trace_peaks(
             # Components are disjoint under the original local-link rule.
             # No later component can query any of these old numeric pairs.
             physical_cache = {}
-            limbs = (q + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
-            mask_references = _mask_numeric_slots(q)
             component_start = len(completed)
-            ranks.update((index, rank) for rank, index in enumerate(component))
-            if limbs == 1:
-                # Keep the same one-limb map values, with each shift charged
-                # once during preparation instead of on every lookup.
-                for index in component:
-                    charge('dominance_member_check_count')
-                    ranks[index] = 1 << ranks[index]
 
             def words(operations=1):
                 charge('dominance_member_check_count', operations * limbs)
 
             def bit(index):
-                if limbs == 1:
+                if cache_bits:
                     return ranks[index]
                 words()
                 return 1 << ranks[index]
@@ -799,7 +791,8 @@ def associate_physical_trace_peaks(
                         reference_peak()
                         required_set = required
                         dominance_forced = None
-                        for rank in range(component_start, len(completed)):
+                        completed_stop = component_start if late_dominance else len(completed)
+                        for rank in range(component_start, completed_stop):
                             old = completed[rank][1]
                             difference = 0
                             # Original mask plus both transient positive
@@ -841,7 +834,7 @@ def associate_physical_trace_peaks(
                             quota_needed = True
                             continue
                         filter_quota = False
-                        dominance_still_valid = True
+                        dominance_still_valid = not late_dominance
                         while True:
                             # Compile trace hulls during the existing grouping
                             # pass. A tightened quota is filtered in the next
@@ -927,8 +920,11 @@ def associate_physical_trace_peaks(
                                 break
                             counters['extension_attempt_count'] += 1
                             filter_quota = True
-                        duplicates = next((tuple(indices) for indices in by_trace.values()
-                                           if len(indices) > 1), None)
+                        duplicates = next((
+                            tuple(indices) for indices in (
+                                reversed(by_trace.values()) if late_dominance else by_trace.values()
+                            ) if len(indices) > 1
+                        ), None)
                         forced = []
                         if duplicates:
                             for indices in by_trace.values():
@@ -1116,24 +1112,39 @@ def associate_physical_trace_peaks(
             ) else viability(component)
             if not viable:
                 continue
-            if len(viable) == q:
-                # 1 << Q needs one extra limb at an exact limb boundary.
-                charge('dominance_member_check_count',
-                       2 * ((q + sys.int_info.bits_per_digit) // sys.int_info.bits_per_digit))
-                initial_mask = (1 << q) - 1
-            else:
-                initial_mask = 0
-                for index in viable:
-                    words()
-                    initial_mask |= bit(index)
+            # Search ranks only represent raw points that passed the original
+            # DAG viability proof. Reuse the existing component owner so the
+            # original and compacted index lists do not survive together.
+            viable_count = len(viable)
+            if viable_count != q:
+                charge('dominance_member_check_count')
+                components[component_id] = component = viable
+                q = viable_count
+            viable = None
+            limbs = (q + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
+            mask_references = _mask_numeric_slots(q)
+            ranks.update((index, rank) for rank, index in enumerate(component))
+            # A stored raw bit occupies at most one existing numeric slot.
+            cache_bits = mask_references == 1
+            # For multi-limb masks that fit one slot, run maximality at path
+            # completion and schedule duplicate traces from the other end.
+            late_dominance = cache_bits and limbs > 1
+            if cache_bits:
+                for index in component:
+                    charge('dominance_member_check_count', limbs)
+                    ranks[index] = 1 << ranks[index]
+
+            charge('dominance_member_check_count',
+                   2 * ((q + sys.int_info.bits_per_digit) // sys.int_info.bits_per_digit))
+            initial_mask = (1 << q) - 1
             # The root has the same unconstrained necessary interval for each
             # viable raw. Share that tuple in its existing branch-owned range
             # map, so tail exclusions use the same ordered membership as all
             # children instead of repeatedly decoding their numeric mask.
-            reference_peak(len(viable) + 2)
-            charge('dominance_member_check_count', len(viable))
+            reference_peak(q + 2)
+            charge('dominance_member_check_count', q)
             visit(initial_mask, frozenset(), base_bounds, 1,
-                  dict.fromkeys(viable, base_bounds[:2]))
+                  dict.fromkeys(component, base_bounds[:2]))
         # Numeric pair bounds are no longer consumed once search is complete.
         physical_cache = {}
         # Every qualified path has at most one raw per registered trace.
@@ -1150,9 +1161,10 @@ def associate_physical_trace_peaks(
         paths = []
         for component, mask in completed:
             selected = []
-            if len(component) <= sys.int_info.bits_per_digit:
+            if _mask_numeric_slots(len(component)) == 1:
+                output_limbs = (len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
                 for index in component:
-                    charge('dominance_member_check_count')
+                    charge('dominance_member_check_count', output_limbs)
                     if mask & ranks[index]:
                         selected.append(ordered[index].transition.transition_id)
             else:

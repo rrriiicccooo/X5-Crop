@@ -367,7 +367,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                                 completed.append(len(component))
                                 for rank, index in enumerate(component):
                                     self.assertEqual(table[index], 1 << rank
-                                        if len(component) <= sys.int_info.bits_per_digit else rank)
+                                        if physical_trace_association._mask_numeric_slots(len(component)) == 1 else rank)
                 return observe
 
             previous = sys.gettrace()
