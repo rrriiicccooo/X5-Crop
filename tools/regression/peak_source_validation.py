@@ -135,6 +135,10 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
     rails = (None if work.get("native_separator_rail_stage") is None else
              read_proof(work["native_separator_rail_stage"],NativeSeparatorRailStage))
     base_visits += 0 if rails is None else rails.value_visit_bound
+    from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
+    terminal = (None if work.get("native_source_terminal_work") is None else
+                read_proof(work["native_source_terminal_work"], NativeSourceTerminalWork))
+    base_visits += 0 if terminal is None else terminal.value_visit_bound
     from x5crop.detection.photo_geometry.native_contact_material import NativeContactMaterialStage
     contact = (None if work.get('contact_material_stage') is None else
                read_proof(work['contact_material_stage'], NativeContactMaterialStage))
@@ -159,7 +163,7 @@ def validate_development_peak_associations(lane, production_lane, measurements, 
         source_width_chain_retained_bytes=source_width_chain_bytes, sequence_polarity=polarity,
         coherent_cross_role=coherent, projection_snapshot_work=snapshots,
         aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core,contact_material_stage=contact,
-        native_separator_rail_stage=rails)
+        native_separator_rail_stage=rails, native_source_terminal_work=terminal)
     proofs, association_work = associate_coarse_native_lines(coarse, measurements, base,
         maximum_value_visits=max(0, bounds.max_pixel_queries - work["pixel_query_count"]
                                 + (0 if work["native_continuity_work"] is None else

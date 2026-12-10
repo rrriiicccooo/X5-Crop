@@ -196,7 +196,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             aggregate_edge_work=measured.aggregate_edge_work,
             native_separator_core_work=measured.native_separator_core_work,
             contact_material_stage=measured.contact_material_stage,
-            native_separator_rail_stage=measured.native_separator_rail_stage))
+            native_separator_rail_stage=measured.native_separator_rail_stage,
+            native_source_terminal_work=measured.native_source_terminal_work))
     original_inputs = replace(inputs, global_lattice_evidence=replace(inputs.global_lattice_evidence,
                                                                     frame_width_observation_ids=()))
     bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, inputs.template.count)
@@ -216,7 +217,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
                 measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work,
                 aggregate_edge_work=measured.aggregate_edge_work,
                 native_separator_core_work=measured.native_separator_core_work,
-                native_separator_rail_stage=measured.native_separator_rail_stage))
+                native_separator_rail_stage=measured.native_separator_rail_stage,
+                native_source_terminal_work=measured.native_source_terminal_work))
         initial_plan = projection_snapshot_plan(original_inputs, before_contact, bounds)
         original_inputs = replace(original_inputs, contact_edge_observations=tuple(
             replace(item, interior_refutation=None) for item in recorded_contacts))
@@ -535,6 +537,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             pre_source_visits += 0 if core is None else core.value_visit_bound
             rails = measurement_work.native_separator_rail_stage
             pre_source_visits += 0 if rails is None else rails.value_visit_bound
+            terminal = measurement_work.native_source_terminal_work
+            pre_source_visits += 0 if terminal is None else terminal.value_visit_bound
             contact = measurement_work.contact_material_stage
             pre_source_visits += 0 if contact is None else contact.value_visit_bound
             pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
@@ -553,6 +557,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 native_separator_core_work=core,
                 contact_material_stage=contact,
                 native_separator_rail_stage=rails,
+                native_source_terminal_work=terminal,
             )
             stripped_base = replace(
                 base,

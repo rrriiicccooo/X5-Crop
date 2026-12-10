@@ -49,7 +49,9 @@ from .template_phase_model import (
     _TerminalPhaseDiagnostic,
 )
 from .template_native_retention import select_native_phase_retention
-from .template_source_domain import PhaseSourceDomain, source_clipped_terminal_roles
+from .template_source_domain import (
+    PhaseSourceDomain, PaddedTerminalAdmission, prove_projected_padded_terminal, source_clipped_terminal_roles,
+)
 from .template_source_clipped import select_source_clipped_phase_retention
 from .template_nominal_grid_model import CalibratedNominalGridPrior
 from .template_pitch import registered_separator_center_sources
@@ -217,7 +219,7 @@ def _candidate_respects_holder_or_terminal_source(
     holder_slack_px: float,
     source_domain: PhaseSourceDomain | None,
 ) -> bool:
-    """Admit extra true source-terminal fits only for independent Review."""
+    """Retain true source-terminal fits for independent evidence checks."""
 
     if _candidate_respects_holder(
         fit, holder_span_px=holder_span_px, holder_slack_px=holder_slack_px,
@@ -379,6 +381,7 @@ def fit_template_phase(
     direct_ids = tuple(item.observation_id for item in direct)
     candidates = ()
     projection_records = ()
+    padded_terminal_admissions: dict[int, PaddedTerminalAdmission] = {}
     effective_phase_anchor_authority_ceiling = phase_anchor_authority_ceiling
 
     def finish(result: PhaseFitResult) -> PhaseFitResult:
@@ -403,6 +406,7 @@ def fit_template_phase(
             phase_anchor_ceiling_satisfied=_candidate_respects_phase_anchor_ceiling(
                 original.fit if projected is None else projected.fit,
                 effective_phase_anchor_authority_ceiling),
+            padded_terminal_admission=padded_terminal_admissions.get(index),
         ) for index, (original, projected, projection) in enumerate(records))
         limits = _observations._holder_limits(holder_span_px)
         scope = build_phase_competition_scope(
@@ -1089,15 +1093,34 @@ def fit_template_phase(
         if candidate_authorities
         else ()
     )
-    # Admission through the true-source domain does not grant a new ordinal
-    # interpretation a place in canonical competition or the native pool.
-    # Filter on the original input fit, before authority projection can move it.
-    canonical_projection_records = tuple(
-        record for record in projection_records
+    # Keep the original holder check. A single independently measured padded
+    # terminal can enter competition after projection brings it inside range.
+    def fits_canonical_domain(index, record):
+        original, projected, projection = record
         if _candidate_respects_holder(
-            record[0].fit, holder_span_px=holder_span_px,
+            original.fit, holder_span_px=holder_span_px,
             holder_slack_px=width0 * 0.04,
+        ):
+            return True
+        if not (
+            source_domain is not None and bool(source_domain.terminal_padding)
+            and original.residual_compatible and projected is not None
+            and projected.residual_compatible
+            and _candidate_respects_holder(projected.fit, holder_span_px=holder_span_px,
+                                           holder_slack_px=width0 * 0.04)
+        ):
+            return False
+        proof = prove_projected_padded_terminal(
+            original.fit, projected.fit, projection.input_direct_role_authority,
+            source_domain, registered_observations, tuple(separator_bands),
         )
+        if proof is None:
+            return False
+        padded_terminal_admissions[index] = proof
+        return True
+
+    canonical_projection_records = tuple(
+        record for index, record in enumerate(projection_records) if fits_canonical_domain(index, record)
     )
     if observe_competing_contacts is not None:
         competing_ids = tuple(sorted({

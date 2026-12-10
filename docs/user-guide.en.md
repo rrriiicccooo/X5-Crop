@@ -147,6 +147,9 @@ including when the complete photos share separator material. The full uncertaint
 and every photo must still pass its crop-protection checks.
 Reports retain separate proofs for actual native-to-template boundary associations and original/current range admission.
 Classification as clipping at a true source edge does not automatically grant range admission.
+When native image texture reaches padding connected to the true TIFF edge and independently measured frame widths
+place the physical end beyond the TIFF, X5 Crop can qualify the visible portion under the usual crop checks.
+The report retains the original range check and the positioning records used for output.
 Reports list the native pairs and measured adjacencies used in joint validation, roles lacking qualification,
 and the original observation, when present, for each model coordinate outside the admitted range.
 Independently qualified joint geometry retains the full original measurement ranges; narrower positions from a

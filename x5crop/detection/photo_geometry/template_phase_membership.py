@@ -29,7 +29,7 @@ from .template_phase_model import (
     PhaseCandidateAuthorityProjection,
     _validate_native_projection_fit_mapping,
 )
-from .template_source_domain import PhaseSourceDomain
+from .template_source_domain import PhaseSourceDomain, PaddedTerminalAdmission, source_clipped_terminal_roles
 
 
 _LOGICAL_MEMBER_ROLE_BYTES = 128
@@ -234,8 +234,17 @@ class PhaseCompetitionMember:
     source_terminal_role_indices: tuple[int, ...]
     phase_anchor_ceiling_satisfied: bool
     source_domain_admitted: bool | None = None
+    padded_terminal_admission: PaddedTerminalAdmission | None = None
 
     def __post_init__(self) -> None:
+        proof = self.padded_terminal_admission
+        if proof is not None and (
+            not isinstance(proof, PaddedTerminalAdmission) or self.holder_admitted
+            or self.source_domain_admitted is not True
+            or not self.input_residual_compatible or self.projected_residual_compatible is not True
+            or self.source_terminal_role_indices != (proof.terminal_role_index,)
+        ):
+            raise ValueError("terminal admission requires its original unapproved source-terminal projection")
         if self.source_domain_admitted is not None:
             _strict_bool(self.source_domain_admitted, "source domain admission")
         _strict_int(self.record_ordinal, "phase competition record ordinal")
@@ -299,6 +308,32 @@ class PhaseCompetitionMember:
                 raise ValueError(
                     "projection eligibility and output residual state disagree"
                 )
+
+
+def padded_terminal_projection_ordinals(scopes, current_scope_id, selected_fit):
+    """Link the selected native roles to their original padded projection."""
+    if selected_fit is None:
+        return ()
+    scope = next((item for item in scopes if item.scope_id == current_scope_id), None)
+    if scope is None or scope.source_domain is None or not scope.source_domain.terminal_padding:
+        return ()
+    terminals = source_clipped_terminal_roles(selected_fit, scope.source_domain)
+    if not terminals or len(terminals) != 1:
+        return ()
+
+    def bindings(fit):
+        return tuple(None if binding is None else (binding.observation_id, binding.evidence_group_id)
+                     for binding in fit.role_bindings)
+
+    selected_bindings = bindings(selected_fit)
+    parents = tuple(member for member in scope.members if member.projected_fit is not None
+                    and member.projected_residual_compatible and member.phase_anchor_ceiling_satisfied
+                    and member.projected_fit.template == selected_fit.template
+                    and bindings(member.projected_fit) == selected_bindings)
+    if any(member.holder_admitted for member in parents):
+        return ()
+    return tuple(member.record_ordinal for member in parents
+                 if member.padded_terminal_admission is not None and member.source_terminal_role_indices == terminals)
 
 
 def _scope_identity_repr(

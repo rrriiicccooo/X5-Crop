@@ -8,6 +8,8 @@ from ...domain import Box, FiniteInterval, WorkspaceExtent
 from .axis_layout import axis_interval
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import AuthoritySide, BoundaryAxis
+from .native_terminal_padding_model import NativeSourceTerminalPadding
+from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation
 from .output_model import sampling_authority_bounds, source_boundary_sides
 from .template_model import SequenceFit
 
@@ -20,6 +22,7 @@ class PhaseSourceDomain:
     sampling_authority_box: Box
     source_extent: WorkspaceExtent
     width_axis: BoundaryAxis
+    terminal_padding: tuple[NativeSourceTerminalPadding, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -35,6 +38,11 @@ class PhaseSourceDomain:
             for value in (self.source_extent.width, self.source_extent.height)
         ):
             raise ValueError("phase source domain requires canonical integer dimensions")
+        if (not isinstance(self.terminal_padding, tuple)
+                or any(not isinstance(item, NativeSourceTerminalPadding) for item in self.terminal_padding)
+                or self.terminal_padding and self.sampling_authority_box != Box(
+                    0, 0, self.source_extent.width, self.source_extent.height)):
+            raise ValueError("terminal padding needs the complete true TIFF domain")
         source_boundary_sides(self.sampling_authority_box, self.source_extent)
 
     def validate_registration(
@@ -113,3 +121,89 @@ def source_clipped_terminal_roles(
     ):
         return None
     return tuple(clipped)
+
+
+@dataclass(frozen=True, slots=True)
+class PaddedTerminalAdmission:
+    terminal_role_index: int
+    native_edges: tuple[BoundaryEdgeObservation, ...]
+    separator_bands: tuple[SeparatorBandObservation, ...]
+    physical_end_px: FiniteInterval
+
+
+def prove_projected_padded_terminal(
+    original, projected, direct_authority, domain, observations, separator_bands,
+) -> PaddedTerminalAdmission | None:
+    """Verify the same clipped role with independent native frame widths."""
+    if not domain.terminal_padding:
+        return None
+    roles = source_clipped_terminal_roles(original, domain)
+    if not roles or len(roles) != 1 or source_clipped_terminal_roles(projected, domain) != roles:
+        return None
+    terminal, = roles
+    if original.role_bindings[terminal] is not None or projected.role_bindings[terminal] is not None:
+        return None
+    from .template_frame_width import (
+        _complete_frame_width_observations, connected_frame_width_chains, independent_frame_width_pairs,
+    )
+    from .template_photo_support import full_native_sequence_projection
+
+    # The same independently observed boundaries must survive the projection.
+    facts = {fact.role_index: fact for fact in direct_authority.facts
+             if fact.has_topology_independent_coordinate_authority}
+    if len(facts) != len(original.role_bindings) - 1 or any(
+        original.role_bindings[i] is None or projected.role_bindings[i] is None
+        or original.role_bindings[i].observation_id != fact.observation_id
+        or projected.role_bindings[i].observation_id != fact.observation_id
+        for i, fact in facts.items()
+    ):
+        return None
+    edges_by_id = {edge.observation_id: edge for edge in observations}
+    if any(fact.observation_id not in edges_by_id for fact in facts.values()):
+        return None
+    native_edges = tuple(edges_by_id[facts[index].observation_id] for index in sorted(facts))
+    if len({edge.observation_id for edge in native_edges}) != len(native_edges):
+        return None
+    pairs, incomplete = _complete_frame_width_observations(
+        projected, direct_authority, native_edges, None,
+    )
+    if incomplete or len(pairs) < 2:
+        return None
+    chains = ()
+    if not independent_frame_width_pairs(tuple(pair for _, pair in pairs)):
+        chains = connected_frame_width_chains(projected, pairs, native_edges, separator_bands)
+        if not chains:
+            return None
+    chain_bands = {relation.separator_band_observation_id for relation in projected.adjacency_relations
+                   if relation.relation_ordinal in chains}
+    native_bands = tuple(band for band in separator_bands if band.observation_id in chain_bands)
+    pair_ordinals = tuple(ordinal for ordinal, _ in pairs)
+    adjacent = 2 if terminal == 0 else len(projected.role_bindings) // 2 - 1
+    if adjacent not in pair_ordinals:
+        return None
+    opposite = 1 if terminal == 0 else terminal - 1
+    edge_id = facts[opposite].observation_id
+    edge = edges_by_id[edge_id]
+    if edge.physical_line_region is None:
+        return None
+    # Use the most conservative observed width of all complete frames without
+    # assigning a coordinate to the white pad or the unavailable photo end.
+    edge_domain = full_native_sequence_projection(
+        edge.effective_full_position_interval_px, edge.full_direction_interval_degrees,
+        edge.reference_trace_px, edge.physical_line_region, domain.source_extent, domain.width_axis,
+    )
+    width_minimum = min(pair.width_px.minimum for _, pair in pairs)
+    width_maximum = max(pair.width_px.maximum for _, pair in pairs)
+    normal_extent = domain.source_extent.width if domain.width_axis == BoundaryAxis.X else domain.source_extent.height
+    increasing_side = projected.model_role_positions_px[terminal] > normal_extent - .5
+    if not any(padding.increasing_side == increasing_side for padding in domain.terminal_padding):
+        return None
+    if increasing_side:
+        end = FiniteInterval(edge_domain.minimum + width_minimum, edge_domain.maximum + width_maximum)
+        if end.minimum <= normal_extent - .5:
+            return None
+    else:
+        end = FiniteInterval(edge_domain.minimum - width_maximum, edge_domain.maximum - width_minimum)
+        if end.maximum >= -.5:
+            return None
+    return PaddedTerminalAdmission(terminal, native_edges, native_bands, end)

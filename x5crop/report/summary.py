@@ -11,6 +11,7 @@ from ..detection.photo_geometry.template_alignment_diagnostic import (
     template_alignment_diagnostic,
 )
 from ..detection.photo_geometry.template_cross_model import CrossBoundaryFamilyUse
+from ..detection.photo_geometry.template_phase_membership import padded_terminal_projection_ordinals
 from ..detection.photo_geometry.template_pitch import reported_separator_pitch_input
 from ..detection.photo_geometry.template_registration import NativePhotoPathFit
 from .read_models import _report_write_view, _report_write_view_with_marker_presence, typed_read_model
@@ -248,12 +249,20 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "phase_projection_snapshots": lane.prepared.phase_projection_snapshots,
                 "projection_snapshot_work": lane.prepared.measurement_work.projection_snapshot_work,
                 "current_competition_scope_id": lane.prepared.phase_competition.current_competition_scope_id,
+                "padded_terminal_projection_ordinals": padded_terminal_projection_ordinals(
+                    lane.prepared.phase_competition.competition_scopes,
+                    lane.prepared.phase_competition.current_competition_scope_id,
+                    lane.primary_output_qualification.evidence.phase.best
+                    if lane.primary_output_qualification is not None
+                    and lane.primary_output_qualification.evidence is not None else None,
+                ),
                 "complete_phase_output": lane.complete_phase_output,
                 "contact_edge_observations": (
                     lane.prepared.phase_input.contact_edge_observations
                 ),
                 "contact_material_stage": lane.prepared.measurement_work.contact_material_stage,
                 "native_separator_rail_stage": lane.prepared.measurement_work.native_separator_rail_stage,
+                "native_source_terminal_work": lane.prepared.measurement_work.native_source_terminal_work,
                 "native_separator_rail_bands": native_separator_rail_bands(
                     lane.prepared.separator_bands,lane.prepared.measurement_work.native_separator_rail_stage,
                 ),

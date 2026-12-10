@@ -1217,13 +1217,22 @@ absolute phase、保留直接 START/END 的 native coordinate，或给某个 adj
 Grid 始终可以生成一个待检验的默认 placement，但它不能仅凭自己取得 `approved_auto` 权限。
 
 `PhaseSourceDomain` 由已登记 measurement field 的实际整数 TIFF extent、lane sampling authority box
-与长轴方向构成。原 holder 范围筛选失败时，既有 seed 拟合只可借此保留真实源边截断的解释：全部内部
-角色须在 lane 连续域内，越界只允许发生在首 START 或末 END，且对应 lane 侧必须是真实 TIFF 外缘；
-每格须有正向跨度与正的可见交集。反向、内部 lane 越界或整格不可见均拒绝。不移动原坐标、不夹紧 fit，
-不增加 seed、query 或拟合 pass，也不因此取得 source clipping、角色或输出权限。
-这类额外准入只供独立源截断 Review 池使用；canonical competition、失败诊断位置与原生端点保留池
-仍按投影前 input fit 核验原 holder 范围，不让额外 ordinal 解释替换原 winner/runner。全部实际 authority
-核验与 projection 仍计入同一工作量 receipt。
+与长轴方向构成。原 holder 范围筛选失败时，源域几何可保留真实源边截断的解释。全部内部角色须在
+lane 连续域内，越界仅允许发生在首 START 或末 END，且对应真实 TIFF 外缘。每格须有正向跨度与正的
+可见交集。独立源截断 Review 池使用该几何分类，canonical competition 继续核验投影前的原 holder 范围。
+
+全幅单 lane 可以在真实 TIFF 末端测量扫描填充垫。完整末行与两侧原生 RGB 为同一常量，原列连续后缀
+与真实源外缘连通，至少两个独立横向区域有同号的二维纹理支撑一直抵达填充垫前沿。横向测量区间由原
+enclosing tracks 的完整观测方向和原粗测范围确定。两侧探测、实际追加读取、签名纹理和填充前沿均保留
+工作与证明。设横向源宽为 T，读取深度 D 为 16 个已注册内容测量单元，预留 `16T` 探测访问与每侧
+`256DT` 测量访问，实测 scratch 上界为 `128DT + 65536` 字节，另计同时保留的来源与记录。
+
+若原 fit 仅有一个未绑定的真实源末端越界、其余原生角色在同次投影保持一致，且同源至少两格完整原生
+宽度和该格另一端能证明完整照片末端在 TIFF 域之外，已有的原图填充垫可支持该候选进入正式位置竞争。
+投影前后须通过残差检查，投影后的 holder 范围须通过常规核验。原 holder 结果、完整竞争、原生尺寸与
+边界、实际源域、内容保护和逐格预算继续完整保留。普通报告回放物证与原投影，并标记正式资格所用的
+原成员序号；开发报告复核原查询、原边、分隔与资源预留。填充垫前沿只证明可见影像的终止，实际采样
+仍使用真实 TIFF 域。
 
 - 连续小误差保存在一个 placement 的区间中。
 - 不同 ordinal mapping 或相隔明显的 phase 是离散 placements，保留 winner/runner，绝不平均。
