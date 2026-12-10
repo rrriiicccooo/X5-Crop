@@ -983,7 +983,6 @@ def output_footprint_from_template_placement(
     lane: SourceLaneEvidence,
     lane_ordinal: int,
     layout: str,
-    exterior_bottom_support=None,
 ) -> OutputFootprint:
     """Position one shared-size window around complete physical protection."""
 
@@ -996,7 +995,7 @@ def output_footprint_from_template_placement(
     source_extent = _source_canvas_extent(lane, layout)
     return _output_footprint_from_geometry(placement, projection, frame=frame, envelope=envelope,
         source_extent=source_extent, authority=_source_lane_authority(lane, layout),
-        authority_profile_id=lane.domain.authority_profile_id, exterior_bottom_support=exterior_bottom_support)
+        authority_profile_id=lane.domain.authority_profile_id)
 
 
 def _output_footprint_from_geometry(

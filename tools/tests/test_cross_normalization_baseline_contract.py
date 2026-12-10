@@ -65,6 +65,7 @@ from x5crop.detection.photo_geometry.template_registration import (
     cross_registration_retained_byte_bound,
 )
 from x5crop.detection.photo_geometry.template_runtime_model import (
+    TemplateMeasurementWorkReceipt,
     combined_measurement_peak,
     late_measurement_peak,
 )
@@ -88,16 +89,16 @@ def _empty_aggregate_edge_work():
         polygon_vertex_evaluation_count=0, retained_byte_bound=0,
         peak_temporary_bytes=0, input_fingerprint=None, failure_kind=None,
     )
-    return [
-        typed_read_model(AggregateEdgeWork(
+    return (
+        AggregateEdgeWork(
             aggregate_basis=BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
             bind_direct_edge=True, **common,
-        )),
-        typed_read_model(AggregateEdgeWork(
+        ),
+        AggregateEdgeWork(
             aggregate_basis=BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE,
             bind_direct_edge=False, **common,
-        )),
-    ]
+        ),
+    )
 
 
 class CrossNormalizationBaselineContractTest(unittest.TestCase):
@@ -442,10 +443,11 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             },
             "photo_geometry": {"lanes": []},
         }
+        aggregate_work = _empty_aggregate_edge_work()
         production_lane = {
             "lane_id": "lane:0",
             "exterior_region_measurement": typed_read_model(exterior),
-            "aggregate_edge_work": _empty_aggregate_edge_work(),
+            "aggregate_edge_work": typed_read_model(aggregate_work),
             "coarse_native_associations": [],
             "coarse_native_association_work": typed_read_model(association_work),
             "native_continuity": None,
@@ -457,26 +459,14 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "sequence_polarity_views": typed_read_model(polarity.proof),
             "sequence_polarity_work": typed_read_model(polarity.proof.work),
             "native_separator_core_work": None,
+            "contact_material_stage": None,
         }
         record["photo_geometry"]["lanes"] = [production_lane]
-        measurement_work = {
-            "aggregate_edge_work": _empty_aggregate_edge_work(),
-            "native_separator_core_work": None,
-            "projection_snapshot_work": None,
-            "coverage_receipts": [item["coverage"] for item in queries],
-            "exterior_work": None,
-            "coarse_native_association_work": typed_read_model(association_work),
-            "native_continuity_work": None,
-            "sequence_connection_work": None,
-            "sequence_polarity_work": typed_read_model(polarity.proof.work),
-            "coherent_cross_role_work": typed_read_model(coherent),
-            "photo_frame_cross_role_value_visit_bound": 0,
-            "source_width_chain_retained_bytes": 0,
-            "source_width_chain_value_visit_bound": 0,
-            "measurement_query_count": len(measured),
-            "completed_query_count": sum(item["coverage"]["complete"] for item in queries),
-            "pixel_query_count": sum(item["coverage"]["pixel_query_count"] for item in queries),
-            "peak_temporary_bytes": combined_measurement_peak(
+        measurement_work = TemplateMeasurementWorkReceipt(
+            measurement_query_count=len(coverage),
+            completed_query_count=sum(item.complete for item in coverage),
+            pixel_query_count=sum(item.pixel_query_count for item in coverage),
+            peak_temporary_bytes=combined_measurement_peak(
                 coverage,
                 None,
                 None,
@@ -485,11 +475,17 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                 0,
                 polarity.proof.work,
                 coherent,
+                aggregate_edge_work=aggregate_work,
             ),
-        }
+            coverage_receipts=coverage,
+            coarse_native_association_work=association_work,
+            sequence_polarity_work=polarity.proof.work,
+            coherent_cross_role_work=coherent,
+            aggregate_edge_work=aggregate_work,
+        )
         lane = record["development"]["lanes"][0]
         lane.update({
-            "measurement_work": measurement_work,
+            "measurement_work": typed_read_model(measurement_work),
             "base_cross_registration": typed_read_model(base),
             "cross_input": typed_read_model(cross_input),
             "phase_competition": typed_read_model(phase),
