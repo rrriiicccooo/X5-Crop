@@ -1023,7 +1023,9 @@ def prepare_template_lane(
         native_separator_core_work=separator_core_work,
     )
     box = lane.domain.work_box
-    trace_interval = ((box.top,box.bottom) if width_axis == BoundaryAxis.X else (box.left,box.right))
+    # The lane's working X axis always follows the strip. Its transverse
+    # coordinates become source Y for horizontal input and source X for vertical.
+    trace_interval = (box.top, box.bottom)
     native_rails = prepare_registered_separator_rails(
         field,separator_bands,placement_sequence_edges,transition_by_id,sequence_baseline.query,
         trace_interval=trace_interval,maximum_value_visits=max(0,measurement_plan.pixel_bounds.max_pixel_queries

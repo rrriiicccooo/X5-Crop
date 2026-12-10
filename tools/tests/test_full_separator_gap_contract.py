@@ -21,7 +21,7 @@ from tools.tests.template_test_support import phase_separator, phase_sequence_me
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry import template_adjacency_topology as topology_owner
 from x5crop.detection.photo_geometry import template_residual as residual_owner
-from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
 from x5crop.detection.photo_geometry.native_separator_rails import (
     observe_separator_rails, plan_separator_rails, replay_separator_rails,
 )
@@ -240,6 +240,13 @@ class FullSeparatorGapContractTest(unittest.TestCase):
         self.assertGreater(proof.gap_across_lane_px.minimum, 0.0)
         self.assertTrue(proof.gap_at_reference_px.contains(18.0))
         self.assertEqual(replay_separator_rails(proof, plan), proof)
+
+        vertical_query = replace(measurement.query, boundary_axis=BoundaryAxis.Y)
+        vertical_plan = plan_separator_rails(case.band, end, start, raw, vertical_query, **request)
+        self.assertIsNotNone(vertical_plan)
+        vertical_proof = observe_separator_rails(raster.transpose(1, 0, 2), vertical_plan)
+        self.assertIsNotNone(vertical_proof)
+        self.assertEqual(vertical_proof.gap_across_lane_px, proof.gap_across_lane_px)
 
         raster[7:16] = 1000
         self.assertIsNone(observe_separator_rails(raster, plan))

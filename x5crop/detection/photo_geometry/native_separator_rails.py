@@ -337,6 +337,9 @@ def _compile_separator_rail_stage(
         return None
     by_id = {edge.observation_id:edge for edge in edges}
     coordinate_length = (source_extent.width if query.boundary_axis == BoundaryAxis.X else source_extent.height)
+    trace_length = source_extent.height if query.boundary_axis == BoundaryAxis.X else source_extent.width
+    if not 0 <= trace_interval[0] < trace_interval[1] <= trace_length:
+        raise ValueError("native separator trace interval exceeds the canonical TIFF")
     remaining = maximum_value_visits-planning
     live = persistent_input_bytes + planning_bytes + 4096
     reads = []

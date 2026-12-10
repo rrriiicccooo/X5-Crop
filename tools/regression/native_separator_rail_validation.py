@@ -15,6 +15,7 @@ def validate_native_separator_rail_report(record, source_extent, measurement_pla
     layout = record["measurement"]["layout"]
     axis = BoundaryAxis.X if layout == "horizontal" else BoundaryAxis.Y
     normal_length = source_extent.width if axis == BoundaryAxis.X else source_extent.height
+    trace_length = source_extent.height if axis == BoundaryAxis.X else source_extent.width
     for lane in record["photo_geometry"]["lanes"]:
         raw_bands = lane["native_separator_rail_bands"]
         if not isinstance(raw_bands, list):
@@ -28,7 +29,7 @@ def validate_native_separator_rail_report(record, source_extent, measurement_pla
         stage = read_proof(raw_stage, NativeSeparatorRailStage)
         measurement = measurement_plans[lane["lane_id"]]
         box = measurement.exterior_region_query.work_box
-        trace_interval = (box.top, box.bottom) if axis == BoundaryAxis.X else (box.left, box.right)
+        trace_interval = (box.top, box.bottom)
         if (stage.source_id != record["measurement"]["source_id"]
                 or stage.maximum_value_visits > measurement.pixel_bounds.max_pixel_queries
                 or stage.maximum_temporary_bytes != measurement.pixel_bounds.max_peak_temporary_bytes
@@ -37,7 +38,7 @@ def validate_native_separator_rail_report(record, source_extent, measurement_pla
         for read, band in zip(stage.reads, bands, strict=True):
             plan = read.plan
             if (plan.boundary_axis != axis or plan.lane_trace_interval != trace_interval
-                    or plan.coordinate_interval[-1] > normal_length
+                    or plan.coordinate_interval[-1] > normal_length or plan.trace_interval[-1] > trace_length
                     or (plan.left.observation_id,plan.right.observation_id)
                        != (band.left_edge_observation_id,band.right_edge_observation_id)):
                 raise ValueError("native separator proof borrowed another lane or original pair")
@@ -54,7 +55,7 @@ def validate_development_separator_rails(
     inputs = read_proof(raw_phase_input, TemplatePhaseInput)
     original = tuple(replace(band, native_gap_bound=None) for band in inputs.separator_bands)
     baseline, = (item.query for item in measurements if item.query.purpose == QueryPurpose.SEQUENCE_BASELINE)
-    trace_interval = (box.top, box.bottom) if baseline.boundary_axis == BoundaryAxis.X else (box.left, box.right)
+    trace_interval = (box.top, box.bottom)
     transitions = {
         point.transition_id: point
         for item in measurements
