@@ -28,6 +28,7 @@ from x5crop.detection.photo_geometry.measurement_model import (
     PhotoBoundaryTransition,
 )
 from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 from x5crop.detection.photo_geometry.transition_peak_source import TransitionPeakReference
 from x5crop.domain import FiniteInterval, ObservationId
 from tools.tests.template_test_support import phase_separator
@@ -169,12 +170,13 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
             100.0, FiniteInterval(99.5, 100.5), material_interval, (0.25, 0.5), (25.0, 30.0), 4.0, 25.0, 1.0,
             10.0, 35.0, 1.0, 5.0, 1, MaterialBackgroundSide.LEFT, 1.0, 4.0, 0.0, native_broad_luma=True)
             for identity, trace in zip(broad.transition_ids, traces, strict=True))
-        def attempt(points=raw, extra=(), incomplete=False, edge=direct):
+        def attempt(points=raw, extra=(), incomplete=False, edge=direct, candidates=((broad, material),)):
+            broad_raw = {item.transition_id: item for _parent, path in candidates for item in path}
             source = SimpleNamespace(query=SimpleNamespace(query_id='query:shared'),
-                broad_material_transitions=(*material, *extra), peak_source_groups=tuple(
+                broad_material_transitions=(*broad_raw.values(), *extra), peak_source_groups=tuple(
                     SimpleNamespace(primitive_id=item.peak_source.group_id, selection_basis='gradient',
                                     complete=not incomplete or item.trace_coordinate_px != 30) for item in raw))
-            return self._attempt(((edge, points),), ((broad, material),),
+            return self._attempt(((edge, points),), candidates,
                                  aggregate_basis=BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE,
                                  bind_direct_edge=False, additional_raw=extra, registered_measurements=(source,))
 
@@ -187,7 +189,8 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
         self.assertEqual(qualified.position_protection_interval_px, direct.position_protection_interval_px)
         self.assertEqual(qualified.full_position_interval_px, material_interval)
         self.assertEqual(qualified.full_direction_interval_degrees, broad.full_direction_interval_degrees)
-        self.assertEqual(len(qualified.native_broad_support.paired_transition_ids), len(raw))
+        support, = qualified.native_broad_supports
+        self.assertEqual(len(support.paired_transition_ids), len(raw))
 
         missing = (*raw[:-1], replace(raw[-1], peak_source=None))
         duplicate = replace(material[2], transition_id=ObservationId('unassigned-competing-material-peak'))
@@ -201,6 +204,42 @@ class AggregateEdgeSupportContractTest(unittest.TestCase):
         self.assertEqual(without_pair.work.physical_pair_count, 0)
         self.assertEqual(without_pair.work.numerical_value_visit_bound, 0)
         self.assertEqual(without_pair.edges, (unoriented,))
+
+        def material_peak(point, name, position):
+            interval = FiniteInterval(position - 0.01, position + 0.01)
+            return replace(point, transition_id=ObservationId(name), canonical_coordinate_px=position,
+                           localization_interval_px=interval, physical_position_interval_px=interval)
+
+        def candidate(name, path, protection):
+            region = physical_line_region(tuple((float(item.trace_coordinate_px),
+                item.physical_position_interval_px) for item in path), 0.002, 40.0)
+            return (replace(broad, observation_id=ObservationId(name),
+                transition_ids=tuple(item.transition_id for item in path),
+                physical_line_region=region, full_position_interval_px=protection), path)
+
+        first = (material[0], material_peak(material[1], 'early-trace-peak', 99.95), *material[2:])
+        second = (material[0], material_peak(material[1], 'late-trace-peak', 100.05), *material[2:])
+        left = candidate('broad-left', first, FiniteInterval(98.0, 101.5))
+        right = candidate('broad-right', second, FiniteInterval(98.5, 102.0))
+        resolved = attempt(candidates=(right, left))
+        qualified, = resolved.edges
+        self.assertEqual(resolved.work.native_broad_bound_edge_count, 1)
+        self.assertEqual(qualified.aggregate_support_id, left[0].observation_id)
+        self.assertEqual(qualified.physical_line_region, joint)
+        self.assertEqual(qualified.full_position_interval_px, FiniteInterval(98.0, 102.0))
+        left_support, right_support = qualified.native_broad_supports
+        self.assertEqual(right_support.support_observation_id, right[0].observation_id)
+        self.assertEqual(left_support.paired_transition_ids, right_support.paired_transition_ids)
+        self.assertLess(left_support.shared_line_region.project(10.0).maximum,
+                        right_support.shared_line_region.project(10.0).minimum)
+        self.assertEqual(tuple(item.kind for item in resolved.resolutions),
+            (AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE, AggregateEdgeResolutionKind.MATCHED_EXISTING_EDGE))
+
+        distinct = (material_peak(second[0], 'other-trace-peak', 100.05), *second[1:])
+        unmatched = candidate('broad-distinct', distinct, FiniteInterval(98.5, 102.0))
+        for result in (attempt(candidates=(left, unmatched)), attempt(candidates=(left, right), extra=(duplicate,))):
+            self.assertEqual(result.work.native_broad_bound_edge_count, 0)
+            self.assertEqual(result.edges, (direct,))
 
     def _joint_values(self, *, disjoint):
         direct = _edge('joint-short',100.,(0,10),BoundaryEdgeMeasurementBasis.DIRECT_TRACE)

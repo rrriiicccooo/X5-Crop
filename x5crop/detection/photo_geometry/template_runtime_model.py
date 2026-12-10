@@ -667,7 +667,7 @@ class RegisteredTemplateLane:
                     )
         material_aggregates = {edge.observation_id: edge for edge in self.broad_material_edges}
         if aggregate_work[1].native_broad_bound_edge_count != sum(
-                edge.native_broad_support is not None for edge in self.sequence_edges):
+                bool(edge.native_broad_supports) for edge in self.sequence_edges):
             raise ValueError("native broad qualification changed its complete count")
         for edge in self.sequence_edges:
             if (
@@ -685,15 +685,23 @@ class RegisteredTemplateLane:
                     raise ValueError(
                         "bound aggregate support leaves its direct edge"
                     )
-                material = material_aggregates.get(edge.aggregate_support_id)
-                support = edge.native_broad_support
-                if ((material is None) != (support is None)
-                        or material is not None and (
-                            support.full_position_interval_px != material.full_position_interval_px
+                supports = edge.native_broad_supports
+                if (edge.aggregate_support_id in material_aggregates) != bool(supports):
+                    raise ValueError("bound material support lost its original parent type")
+                for support in supports:
+                    parent_id = support.support_observation_id
+                    material = material_aggregates.get(parent_id)
+                    parent_resolution = resolution_by_id.get(parent_id)
+                    if (material is None or parent_resolution is None
+                            or parent_resolution.final_edge_observation_id != edge.observation_id
+                            or parent_resolution.kind != (AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE
+                                if parent_id == edge.aggregate_support_id
+                                else AggregateEdgeResolutionKind.MATCHED_EXISTING_EDGE)
+                            or support.full_position_interval_px != material.full_position_interval_px
                             or support.full_direction_interval_degrees != material.full_direction_interval_degrees
                             or not {identity for _sharp, identity in support.paired_transition_ids}
-                                   .issubset(material.transition_ids))):
-                    raise ValueError("bound material support changed its own positions or parents")
+                                   .issubset(material.transition_ids)):
+                        raise ValueError("bound material support changed its own positions or parents")
         if (any(profile.axis_name != "sequence" for profile in (
                 self.sequence_profile, self.cross_height_profile, self.broad_material_profile))
                 or self.cross_profile.axis_name != "cross"):

@@ -160,8 +160,33 @@ def _native_broad_support(existing, aggregate, transitions, broad_by_trace, comp
                 or transition_background_preference_side(sharp) != outside):
             return None
         pairs.append((identity, material.transition_id))
-    return NativeBroadEdgeSupport(tuple(pairs), shared, aggregate.full_position_interval_px,
-                                  aggregate.full_direction_interval_degrees)
+    return NativeBroadEdgeSupport(
+        aggregate.observation_id, tuple(pairs), shared,
+        aggregate.full_position_interval_px, aggregate.full_direction_interval_degrees,
+    )
+
+
+def _native_broad_support_group(existing, candidates, transitions, broad_by_trace, complete_peak_groups,
+                                joints, spatial_supports, lattice):
+    # Allow ambiguity at one original trace. Every complete alternative must
+    # establish the same sharp-peak correspondence on its own joint domain.
+    first = candidates[0]
+    common_raw = set(first.transition_ids)
+    supports = []
+    for aggregate in candidates:
+        if aggregate.trace_coordinates_px != first.trace_coordinates_px:
+            return ()
+        common_raw.intersection_update(aggregate.transition_ids)
+        if len(common_raw) < len(first.transition_ids) - 1:
+            return ()
+        support = _native_broad_support(
+            existing, aggregate, transitions, broad_by_trace, complete_peak_groups,
+            joints[aggregate.observation_id], spatial_supports, lattice,
+        )
+        if support is None or supports and support.paired_transition_ids != supports[0].paired_transition_ids:
+            return ()
+        supports.append(support)
+    return tuple(sorted(supports, key=lambda support: str(support.support_observation_id)))
 
 
 @dataclass(frozen=True)
@@ -428,7 +453,9 @@ def resolve_aggregate_edge_support(
         # Matching raw peaks consumes an intersection from two physical lines.
         if native_aggregate_ids and numerical:
             largest_trace = max(map(len, broad_by_trace.values()), default=0)
-            broad_pair_work = 128 * (e * a + len(native_aggregate_ids) * (t + 1) * (largest_trace + 1))
+            broad_pair_work = 128 * (
+                e * a + len(native_aggregate_ids) * (t + 1) * (largest_trace + 1)
+                + len(native_aggregate_ids) * (t + max(1, a.bit_length()) * (identity_characters + 1)))
             broad_storage += len(native_aggregate_ids) * (2048 + 256 * t + 128 * maximum_joint_vertices)
         result_upper = _result_work_bound(e, a, matches, identity_characters, final_count=e + a)
         budget.counts['metadata_work_preflight_bound'] += result_upper
@@ -511,6 +538,25 @@ def resolve_aggregate_edge_support(
         for aggregate in aggregate_edges
     ):
         raise ValueError("aggregate and existing edges must have unique identities")
+    if native_joints:
+        for identity, candidates in supports_by_existing.items():
+            if (len(candidates) != complete_broad_matches.get(identity)
+                    or any(aggregate.observation_id not in native_joints for aggregate in candidates)):
+                continue
+            existing = existing_by_id[identity]
+            if spatial_supports[identity] == SPATIAL_SUPPORT_REGION_COUNT:
+                continue
+            supports = _native_broad_support_group(
+                existing, candidates, transitions, broad_by_trace, complete_peak_groups,
+                native_joints, spatial_supports, registered_trace_lattice,
+            )
+            if not supports:
+                continue
+            final_edges[identity] = existing.with_native_broad_supports(supports)
+            native_support_count += 1
+            native_support_bytes += sum(
+                2048 + 256 * len(support.paired_transition_ids) + 128 * len(support.shared_line_region.vertices)
+                for support in supports)
     resolutions: list[AggregateEdgeResolution] = []
     for aggregate in aggregate_edges:
         if (
@@ -589,16 +635,8 @@ def resolve_aggregate_edge_support(
             )
             continue
         if not bind_direct_edge:
-            broad = (None if complete_broad_matches.get(existing.observation_id) != 1 else
-                _native_broad_support(existing, aggregate, transitions, broad_by_trace, complete_peak_groups,
-                                      native_joints.get(aggregate.observation_id), spatial_supports,
-                                      registered_trace_lattice))
             kind = AggregateEdgeResolutionKind.MATCHED_EXISTING_EDGE
-            if broad is not None:
-                final_edges[existing.observation_id] = existing.with_native_broad_support(aggregate.observation_id, broad)
-                native_support_bytes += (2048 + 256 * len(broad.paired_transition_ids)
-                                         + 128 * len(broad.shared_line_region.vertices))
-                native_support_count += 1
+            if final_edges[existing.observation_id].aggregate_support_id == aggregate.observation_id:
                 kind = AggregateEdgeResolutionKind.BOUND_DIRECT_EDGE
             resolutions.append(
                 AggregateEdgeResolution(

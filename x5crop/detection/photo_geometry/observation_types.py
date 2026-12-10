@@ -80,13 +80,15 @@ class BoundaryEdgeMeasurementBasis(str, Enum):
 
 @dataclass(frozen=True)
 class NativeBroadEdgeSupport:
+    support_observation_id: ObservationId
     paired_transition_ids: tuple[tuple[ObservationId, ObservationId], ...]
     shared_line_region: PhysicalLineRegion
     full_position_interval_px: FiniteInterval
     full_direction_interval_degrees: FiniteInterval
 
     def __post_init__(self) -> None:
-        if (not self.paired_transition_ids
+        if (not isinstance(self.support_observation_id, ObservationId)
+                or not self.paired_transition_ids
                 or any(len(pair) != 2 or any(not isinstance(value, ObservationId) for value in pair)
                        for pair in self.paired_transition_ids)
                 or len({identity for pair in self.paired_transition_ids for identity in pair})
@@ -124,17 +126,22 @@ class BoundaryEdgeObservation:
     sequence_connection_constraint: SequenceConnectionConstraint | None = None
     raw_evidence_group_id: ObservationId | None = None
     added_regional_tone_role: BoundaryRole | None = None
-    native_broad_support: NativeBroadEdgeSupport | None = None
+    native_broad_supports: tuple[NativeBroadEdgeSupport, ...] = ()
 
-    def with_native_broad_support(self, aggregate_id: ObservationId,
-                                  support: NativeBroadEdgeSupport) -> BoundaryEdgeObservation:
-        def protect(original, measured):
-            return FiniteInterval(min(original.minimum, measured.minimum), max(original.maximum, measured.maximum))
+    def with_native_broad_supports(self, supports: tuple[NativeBroadEdgeSupport, ...]) -> BoundaryEdgeObservation:
+        def protect(original, *measured):
+            intervals = (original, *measured)
+            return FiniteInterval(
+                min(interval.minimum for interval in intervals),
+                max(interval.maximum for interval in intervals),
+            )
 
         return replace(self, measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE,
-            aggregate_support_id=aggregate_id, native_broad_support=support,
-            full_position_interval_px=protect(self.full_position_interval_px, support.full_position_interval_px),
-            full_direction_interval_degrees=protect(self.full_direction_interval_degrees, support.full_direction_interval_degrees))
+            aggregate_support_id=supports[0].support_observation_id, native_broad_supports=supports,
+            full_position_interval_px=protect(self.full_position_interval_px,
+                *(support.full_position_interval_px for support in supports)),
+            full_direction_interval_degrees=protect(self.full_direction_interval_degrees,
+                *(support.full_direction_interval_degrees for support in supports)))
 
     @property
     def effective_full_position_interval_px(self):
@@ -151,19 +158,25 @@ class BoundaryEdgeObservation:
         if self.raw_evidence_group_id is not None and not isinstance(self.raw_evidence_group_id, ObservationId):
             raise TypeError("native raw correlation requires its typed source group")
         protection, constraint = self.position_protection_interval_px, self.sequence_connection_constraint
-        broad = self.native_broad_support
-        if broad is not None and (
-                not isinstance(broad, NativeBroadEdgeSupport)
-                or self.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
+        supports = self.native_broad_supports
+        if type(supports) is not tuple or any(not isinstance(support, NativeBroadEdgeSupport) for support in supports):
+            raise TypeError("native broad support requires its ordered typed paths")
+        support_ids = tuple(support.support_observation_id for support in supports)
+        if supports and (
+                self.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
                 or self.physical_line_region is None or constraint is not None
                 or self.added_regional_tone_role is not None
-                or broad.shared_line_region.reference_trace_px != self.reference_trace_px
+                or support_ids != tuple(sorted(set(support_ids), key=str))
+                or self.aggregate_support_id != support_ids[0]
                 or protection is None or self.full_direction_interval_degrees is None
-                or any(not self.full_position_interval_px.contains(endpoint)
-                       for endpoint in (broad.full_position_interval_px.minimum, broad.full_position_interval_px.maximum))
-                or any(not self.full_direction_interval_degrees.contains(endpoint)
-                       for endpoint in (broad.full_direction_interval_degrees.minimum, broad.full_direction_interval_degrees.maximum))
-                or tuple(sharp for sharp, _material in broad.paired_transition_ids) != self.transition_ids):
+                or tuple(sharp for sharp, _material in supports[0].paired_transition_ids) != self.transition_ids
+                or any(support.shared_line_region.reference_trace_px != self.reference_trace_px
+                       or support.paired_transition_ids != supports[0].paired_transition_ids
+                       or not self.full_position_interval_px.contains(support.full_position_interval_px.minimum)
+                       or not self.full_position_interval_px.contains(support.full_position_interval_px.maximum)
+                       or not self.full_direction_interval_degrees.contains(support.full_direction_interval_degrees.minimum)
+                       or not self.full_direction_interval_degrees.contains(support.full_direction_interval_degrees.maximum)
+                       for support in supports)):
             raise ValueError("native broad support changed the original sharp edge")
         if protection is not None and (not isinstance(protection,FiniteInterval)
                 or protection.minimum < self.full_position_interval_px.minimum-1.e-9

@@ -208,7 +208,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     "cross_height_edge_resolutions": lane.prepared.cross_height_edge_resolutions,
                     "broad_material_edge_resolutions": lane.prepared.broad_material_edge_resolutions,
                     "supported_edges": tuple(edge for edge in lane.prepared.sequence_edges
-                                             if edge.native_broad_support is not None),
+                                             if edge.native_broad_supports),
                 } if any(receipt.native_broad_pixel_query_count
                          for receipt in lane.prepared.measurement_work.coverage_receipts)
                     else None),

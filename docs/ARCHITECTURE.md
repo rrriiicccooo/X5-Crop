@@ -765,21 +765,27 @@ cross-height metadata 另按 `1024A+16T(A+1)` 预留访问，A 为原 aggregate 
 | aggregate 与既有 edge/material 的关系 | typed resolution | 权限 |
 |---|---|---|
 | cross-height 唯一匹配一条空间支持不足的 direct edge | `bound_direct_edge` | 保留 direct native coordinate，以 `aggregate_union` 补足三区域支持，只计一份相关证据 |
-| 原生宽缓路径与两区 sharp 边逐点唯一对应，且整组共同直线域成立 | `bound_direct_edge` | 通过 `aggregate_union` 把完整的空间支持传给同一条 sharp 边，保留一份证据和两套保护范围 |
+| 每条相容原生宽缓路径都与同一条两区 sharp 边逐点唯一对应，各自共同直线域成立 | `bound_direct_edge` | 通过 `aggregate_union` 把完整空间支持传给同一条 sharp 边，计一份证据并保护全部范围 |
 | broad 有一般匹配且对应证据未完整 | `matched_existing_edge` | 保留原生 sharp 坐标和资格，记录材料匹配 |
 | 没有匹配既有 edge | `standalone_edge` | 只进入 evidence、report 与 Debug；除完整 separator pair，或下述合格 outer-material pair 的内侧 boundary 外，不进入 phase 或 placement |
 | 两条已解析 aggregate edge 依次具备 END/START 角色，且其间 material 由三个高度区域共同支持 | `standalone/matched edge + aggregate separator band` | 作为一份 `separator_pair` 投影到 placement；实测 gap 可以约束该 adjacency 的 local advance |
 
-原生宽缓补足要求保留完整三区多数的已登记路径，sharp 至少有两个原生区域，且两条边的原生直线联合域
-相交。完整匹配账本在两端均须唯一。每一个保留的 sharp 原峰以原 `peak_source` 坐标核验，同一原 query
-和同一 trace 上覆盖该坐标的完整宽缓峰须唯一，且属于该路径。两侧证据须满足原梯度和次级门槛、同极性
-及同一外侧背景关系。缺少、竞争或未经原生精度测得的材料峰仍保留在原账本。`NativeBroadEdgeSupport`
-保存全部逐点对应和共同直线域，原 sharp 位置、拟合、原生物理域和定位保护继续由原 raw 拥有，最终完整
-位置与方向保护取两套原范围的 hull。独立 rank 和照片角色沿用同一 sharp 身份，追加连接测量的资格由既有
-跨高度 aggregate 机制拥有。照片序号、分隔和输出安全仍按各自完整证据决定。
-补足在完整聚合批次原值访问及内存账本内完成。凡登记了原生宽缓读取，普通报告都保存完整聚合输入及
-两阶段结果，包括没有获权项的批次。普通和开发报告重放同源匹配、联合域和资源预检。开发报告同时
-核对原宽缓测量及完整路径登记。
+原生宽缓补足要求 sharp 至少有两个原生区域。每条相容的宽缓路径须独立通过完整三区多数、原生精度及
+与该 sharp 边的直线联合域检查，且只匹配这条 sharp 边。每个 sharp 原峰以原 `peak_source` 坐标核验，
+同一原 query 和同一 trace 上覆盖该坐标的宽缓峰须唯一，且属于该路径。两侧证据须满足原梯度和次级门槛、
+同极性及同一外侧背景关系。多条相容路径可在一条原测线上保留不同峰，条件是其余原峰、完整测线覆盖及
+与全部 sharp 原峰的逐点对应一致。任何一条相容路径缺证或存在其它分歧时，整组保留原匹配状态。
+
+`NativeBroadEdgeSupport` 逐路径保存原 aggregate ID、全部逐点对应和各自共同直线域。原 sharp 位置、
+拟合、原生物理域和定位保护由原 raw 拥有，最终完整位置与方向保护取 sharp 与全部宽缓范围的 hull。
+路径按原 ID 排序，首项提供单一聚合引用，其它路径保留自身匹配和完整保护，空间资格、独立 rank 与角色
+沿用同一 sharp 身份。追加连接测量的资格由既有跨高度 aggregate 机制拥有。照片序号、分隔和输出安全
+仍按各自完整证据决定。
+
+同一批次在原聚合总池内预留完整路径比较、排序和保留量。若原生宽缓路径数为 B，新增比较与排序的工作量
+按 `128B[T + max(1,bit_length(A))(I+1)]` 预留，T 为原 lattice 大小，I 为本批最长边界 ID 字符数。
+凡登记了原生宽缓读取，普通报告都保存完整聚合输入和两阶段结果，包括没有获权项的批次。普通与开发报告
+重放全部逐点匹配、各自联合域、完整保护及资源预检。开发报告同时核对原宽缓测量与路径登记。
 | 匹配的既有 edge 已覆盖三个高度区域，或已由另一 aggregate 支持 | `redundant_existing_edge` | 保留既有 edge，不重复计票，也不能让未成 pair 的 aggregate edge 进入 placement |
 | aggregate pair 的任一 resolved edge 已属于一组 supported direct/较早 aggregate separator | 保留原 separator 为 canonical | 新 pair 只作诊断，不能用另一侧重新解释同一物理 edge 或改变既有 placement |
 | 同一 aggregate 匹配多个既有 edge | `multiple_compatible_existing_edges` | typed contradiction，不授予 aggregate 权限 |

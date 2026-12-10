@@ -129,7 +129,7 @@ def validate_native_broad_registration(lane, proof, *, source_extent, read_proof
             "broad_material_edge_resolutions", "supported_edges"}:
         raise ValueError("ordinary report lost its complete native broad registration")
     resolved = _replay_aggregate_stages(proof, registration, works, read_proof=read_proof)
-    expected = tuple(edge for edge in resolved if edge.native_broad_support is not None)
+    expected = tuple(edge for edge in resolved if edge.native_broad_supports)
     actual = tuple(read_proof(raw, BoundaryEdgeObservation) for raw in registration["supported_edges"])
     if len(expected) != count or {item.observation_id: item for item in expected} != {
             item.observation_id: item for item in actual} or len(actual) != count:
