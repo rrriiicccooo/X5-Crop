@@ -205,7 +205,32 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
         return None, {}
     if portfolio is None or portfolio.plan != plan:
         raise ValueError('projection snapshot plan changed its exact original source allowance')
-    collector = ProjectionSnapshotCapture(plan)
+    contact = initial.contact_material_stage
+    initial_plan = plan
+    recorded_contacts = original_inputs.contact_edge_observations
+    if contact is not None:
+        before_contact = replace(initial, contact_material_stage=None,
+            peak_temporary_bytes=combined_measurement_peak(measured.coverage_receipts, measured.exterior_work,
+                measured.sequence_connection_work, sequence_polarity=measured.sequence_polarity_work,
+                aggregate_edge_work=measured.aggregate_edge_work,
+                native_separator_core_work=measured.native_separator_core_work))
+        initial_plan = projection_snapshot_plan(original_inputs, before_contact, bounds)
+        original_inputs = replace(original_inputs, contact_edge_observations=tuple(
+            replace(item, interior_refutation=None) for item in recorded_contacts))
+    collector = ProjectionSnapshotCapture(initial_plan)
+    contact_replayed = False
+
+    def replay_contact_admission(identities):
+        nonlocal contact_replayed
+        if not contact_replayed:
+            before = collector.work
+            if (identities != contact.competing_contact_ids
+                    or before.charged_value_visit_bound != contact.prior_snapshot_value_visits
+                    or before.peak_retained_byte_bound != contact.prior_snapshot_peak_bytes):
+                raise ValueError('contact proof changed its canonical competitors or capture timing')
+            collector.reserve_source_measurement(plan)
+            contact_replayed = True
+        return recorded_contacts
     query_ids = tuple(item.query.query_id for item in original_inputs.sequence_measurement_sets)
     original_scopes = tuple(scope for scope in phase.competition_scopes
         if scope.input_context is not None
@@ -219,12 +244,13 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
     if original_scopes:
         with source_identity_scope():
             replay = fit_template_phase_candidate_with_adjacency_relations(
-                original_inputs, projection_snapshot_capture=collector)
+                original_inputs, projection_snapshot_capture=collector,
+                observe_competing_contacts=None if contact is None else replay_contact_admission)
         replay_scopes = replay.result.competition_scopes
         if set(scope.scope_id for scope in replay_scopes) != set(scope.scope_id for scope in original_scopes):
             raise ValueError('projection snapshots changed their actual producing scope set')
     expected = collector.finish()
-    if expected != portfolio:
+    if expected != portfolio or contact is not None and not contact_replayed:
         raise ValueError('projection snapshots or paid work cannot replay from registered source inputs')
     return portfolio, {scope.scope_id: scope for scope in replay_scopes}
 

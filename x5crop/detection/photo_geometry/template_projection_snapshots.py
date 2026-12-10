@@ -318,6 +318,19 @@ class ProjectionSnapshotCapture:
             bound_exceeded=self._bound,
         )
 
+    def reserve_source_measurement(self, plan: ProjectionSnapshotPlan) -> None:
+        """Keep numeric work already captured before sharing its remaining source pool."""
+        self._ensure_open()
+        old = self.plan
+        if (not isinstance(plan, ProjectionSnapshotPlan) or plan.admitted != old.admitted
+                or plan.maximum_snapshot_count != old.maximum_snapshot_count
+                or plan.planning_value_visits != old.planning_value_visits
+                or plan.original_phase_memory_bound != old.original_phase_memory_bound
+                or not self._charged <= plan.maximum_value_visits <= old.maximum_value_visits
+                or not self._peak <= plan.maximum_retained_bytes <= old.maximum_retained_bytes):
+            raise ValueError("source measurement displaced previously captured phase work")
+        self.plan = plan
+
     def _ensure_open(self) -> None:
         if self._finished:
             raise RuntimeError("projection snapshot capture is already finished")

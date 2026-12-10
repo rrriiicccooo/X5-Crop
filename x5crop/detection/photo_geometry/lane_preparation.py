@@ -1190,21 +1190,6 @@ def prepare_template_lane(
         separator_bands,
         sequence_measurement_sets,
     )
-    from .native_contact_material import observe_native_contact_interiors
-    contact_proofs, contact_material_stage = observe_native_contact_interiors(
-        field, contact_edge_observations, topology_sequence_edges, separator_bands, sequence_measurement_sets, template,
-        sequence_baseline,
-        maximum_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
-            - work.pixel_query_count - work.peak_source_value_visit_bound),
-        maximum_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes-work.peak_temporary_bytes),
-        prior_peak_bytes=work.peak_temporary_bytes)
-    if contact_material_stage is not None:
-        work = replace(work,contact_material_stage=contact_material_stage,
-            peak_temporary_bytes=contact_material_stage.source_peak_bytes)
-    if contact_proofs:
-        contact_refutations = {item.shared_edge_id:item for item in contact_proofs}
-        contact_edge_observations = tuple(replace(item, interior_refutation=contact_refutations.get(item.physical_edge_id))
-                                          for item in contact_edge_observations)
     overlap_edge_pair_observations = observe_overlap_edge_pairs(
         topology_sequence_edges,
         separator_bands,
@@ -1239,11 +1224,44 @@ def prepare_template_lane(
     # the aggregate receipt limit. Do not restart competition after it.
     snapshot_plan = projection_snapshot_plan(phase_input, work, measurement_plan.pixel_bounds)
     snapshot_capture = None if snapshot_plan is None else ProjectionSnapshotCapture(snapshot_plan)
+    contact_scope_observed = False
+
+    def observe_competing_contacts(identities):
+        nonlocal phase_input, work, contact_scope_observed
+        if contact_scope_observed or not identities or snapshot_capture is None:
+            return phase_input.contact_edge_observations
+        contact_scope_observed = True
+        from .native_contact_material import observe_native_contact_interiors
+        from .projection_snapshot_context import competing_contact_prior_peak
+
+        captured = snapshot_capture.work
+        prior_peak = competing_contact_prior_peak(work.peak_temporary_bytes, snapshot_plan, captured.peak_retained_byte_bound)
+        proofs, stage = observe_native_contact_interiors(
+            field, contact_edge_observations, topology_sequence_edges, separator_bands,
+            sequence_measurement_sets, template, sequence_baseline, competing_contact_ids=identities,
+            maximum_visits=max(0, snapshot_plan.maximum_value_visits - captured.charged_value_visit_bound),
+            maximum_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes - prior_peak),
+            prior_peak_bytes=prior_peak, prior_snapshot_value_visits=captured.charged_value_visit_bound,
+            prior_snapshot_peak_bytes=captured.peak_retained_byte_bound,
+        )
+        if stage is not None:
+            work = replace(work, contact_material_stage=stage, peak_temporary_bytes=stage.source_peak_bytes)
+            snapshot_capture.reserve_source_measurement(projection_snapshot_plan(phase_input, work, measurement_plan.pixel_bounds))
+        if proofs:
+            refutations = {item.shared_edge_id: item for item in proofs}
+            phase_input = replace(phase_input, contact_edge_observations=tuple(
+                replace(item, interior_refutation=refutations.get(item.physical_edge_id))
+                for item in contact_edge_observations
+            ))
+        return phase_input.contact_edge_observations
+
     phase_candidate = (
         TemplatePhaseCandidateCompetition(base_phase, ())
         if base_phase.status == PhaseFitStatus.BOUND_EXCEEDED
-        else fit_template_phase_candidate_with_adjacency_relations(phase_input,
-            projection_snapshot_capture=snapshot_capture)
+        else fit_template_phase_candidate_with_adjacency_relations(
+            phase_input, projection_snapshot_capture=snapshot_capture,
+            observe_competing_contacts=observe_competing_contacts,
+        )
     )
     phase_projection_snapshots = None if snapshot_capture is None else snapshot_capture.finish()
     snapshot_work = None if phase_projection_snapshots is None else phase_projection_snapshots.work

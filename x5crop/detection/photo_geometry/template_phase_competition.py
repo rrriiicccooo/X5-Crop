@@ -260,6 +260,7 @@ def fit_template_phase(
     ) = None,
     max_observations: int = 512,
     projection_snapshot_capture=None,
+    observe_competing_contacts=None,
 ) -> PhaseFitResult:
     """Fit `{phase, W, pitch}` without building a chain product."""
 
@@ -1083,6 +1084,16 @@ def fit_template_phase(
             holder_slack_px=width0 * 0.04,
         )
     )
+    if observe_competing_contacts is not None:
+        competing_ids = tuple(sorted({
+            relation.contact_observation_id
+            for original, projected, _ in canonical_projection_records
+            for candidate in (original, projected)
+            if candidate is not None
+            for relation in candidate.fit.adjacency_relations
+            if isinstance(relation, ContactRelation)
+        }))
+        contact_edges = observe_competing_contacts(competing_ids)
     native_retention = select_native_phase_retention(
         canonical_projection_records, template=template,
     )

@@ -133,6 +133,9 @@ class NativeContactMaterialStage:
     texture_reads: tuple[NativeContactTextureRead, ...]
     peak_bytes: int
     normal_baseline: PhotoBoundaryMeasurementSet
+    competing_contact_ids: tuple[ObservationId, ...]
+    prior_snapshot_value_visits: int
+    prior_snapshot_peak_bytes: int
 
     @property
     def value_visit_bound(self):
@@ -149,7 +152,8 @@ class NativeContactMaterialStage:
         return self.prior_peak_bytes + self.peak_bytes
 
     def __post_init__(self):
-        allowance = (self.maximum_visits, self.maximum_bytes, self.prior_peak_bytes, self.peak_bytes)
+        allowance = (self.maximum_visits, self.maximum_bytes, self.prior_peak_bytes, self.peak_bytes,
+                     self.prior_snapshot_value_visits, self.prior_snapshot_peak_bytes)
         if (not isinstance(self.source_id, str) or not self.source_id
                 or not isinstance(self.source_extent, WorkspaceExtent) or not isinstance(self.width_range, PositiveInterval)
                 or type(self.direction) is not int or self.direction not in (-1, 1)
@@ -157,6 +161,8 @@ class NativeContactMaterialStage:
                 or self.normal_baseline.query.purpose != QueryPurpose.SEQUENCE_BASELINE
                 or not self.measurements
                 or any(item.query.purpose != QueryPurpose.SEQUENCE_ANCHOR_WINDOW for item in self.measurements)
+                or not self.competing_contact_ids
+                or tuple(sorted(set(self.competing_contact_ids))) != self.competing_contact_ids
                 or not (self.boundary_reads or self.texture_reads)
                 or not 0 <= self.retained_bytes <= self.peak_bytes <= self.maximum_bytes
                 or not 0 < self.value_visit_bound <= self.maximum_visits
@@ -354,6 +360,10 @@ def _texture_work_area(window):
     return 8 * stride * (window.normal_stop-window.normal_start+4)
 
 
+def _texture_exterior_key(window):
+    return window.normal_start-2, window.normal_stop+2, window.trace_stop-window.trace_start
+
+
 def _observe_texture(pixels, plan):
     observed = []
     exterior_cutoffs = {}
@@ -367,7 +377,7 @@ def _observe_texture(pixels, plan):
             )
             # The threshold uses the true border of the source raster. The
             # one-code floor also applies to saturated carrier pixels.
-            key = (a, b, stride)
+            key = _texture_exterior_key(candidate)
             cutoff = exterior_cutoffs.get(key)
             if cutoff is None:
                 flanks = tuple(
@@ -396,10 +406,13 @@ def _observe_texture(pixels, plan):
 
 
 def _contact_stage(source_id, source_extent, width_range, direction, contacts, edges, bands, measurements, normal_baseline, *,
-                   maximum_visits, maximum_bytes, prior_peak_bytes, read_boundary, read_texture):
+                   competing_contact_ids, maximum_visits, maximum_bytes, prior_peak_bytes,
+                   prior_snapshot_value_visits, prior_snapshot_peak_bytes, read_boundary, read_texture):
     from .template_direct_role_authority import intrinsic_direct_role_authority_bases
 
-    if not contacts or not bands:
+    if not set(competing_contact_ids) <= {item.observation_id for item in contacts}:
+        raise ValueError('contact material borrowed an unregistered phase competitor')
+    if not competing_contact_ids or not bands:
         return (),None
     baseline = next((m.query for m in measurements if m.query.purpose==QueryPurpose.SEQUENCE_ANCHOR_WINDOW),None)
     if baseline is None:
@@ -446,6 +459,8 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
     scale = baseline.boundary_axis_scale_px_per_mm.maximum
     proof = []
     for contact in contacts:
+        if contact.observation_id not in competing_contact_ids:
+            continue
         edge = native.get(contact.physical_edge_id)
         if edge is None:
             continue
@@ -497,10 +512,16 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
         if len(witnesses)!=2:
             continue
         texture_plan = _texture_plan(length,edge,raw,trace_span,FiniteInterval(low,high))
-        areas = tuple(_texture_work_area(window) for _,cases in texture_plan for _,window in cases)
+        windows = tuple(window for _, cases in texture_plan for _, window in cases)
+        areas = tuple(_texture_work_area(window) for window in windows)
         if not areas:
             continue
-        reserve = 8192+128*sum(areas)
+        # The central response and two-direction check can run for every
+        # window. An identical pair of original TIFF flanks is read once
+        # per edge and contributes one work reservation.
+        unique_flanks = set(map(_texture_exterior_key, windows))
+        flank_sites = sum(4 * stride * (b-a) for a, b, stride in unique_flanks)
+        reserve = 8192 + 128 * (sum(areas)//2 + flank_sites)
         temporary = 8192+32*max(areas)+sum(1024+area//4 for area in areas)
         if spent+reserve>maximum_visits or retained+temporary>maximum_bytes:
             continue
@@ -515,12 +536,14 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
     if not (boundary_reads or texture_reads):
         return (),None
     stage = NativeContactMaterialStage(source_id,source_extent,width_range,direction,measurements,edges,bands,
-        maximum_visits,maximum_bytes,prior_peak_bytes,tuple(boundary_reads),tuple(texture_reads),max(peak,retained),normal_baseline)
+        maximum_visits,maximum_bytes,prior_peak_bytes,tuple(boundary_reads),tuple(texture_reads),max(peak,retained),
+        normal_baseline, competing_contact_ids, prior_snapshot_value_visits, prior_snapshot_peak_bytes)
     return tuple(proof),stage
 
 
-def observe_native_contact_interiors(field,contacts,edges,bands,measurements,template,normal_baseline,*,maximum_visits,maximum_bytes,
-                                     prior_peak_bytes=0):
+def observe_native_contact_interiors(field, contacts, edges, bands, measurements, template, normal_baseline, *,
+                                     competing_contact_ids, maximum_visits, maximum_bytes, prior_peak_bytes,
+                                     prior_snapshot_value_visits, prior_snapshot_peak_bytes):
     """Read the original film frames around registered shared edges once."""
     query = next((m.query for m in measurements if m.query.purpose==QueryPurpose.SEQUENCE_ANCHOR_WINDOW),None)
     if query is None:
@@ -537,7 +560,9 @@ def observe_native_contact_interiors(field,contacts,edges,bands,measurements,tem
 
     return _contact_stage(field.source_id,field.source_extent,template.frame_width_px,template.direction,
         contacts,edges,bands,measurements,normal_baseline,maximum_visits=maximum_visits,maximum_bytes=maximum_bytes,
-        prior_peak_bytes=prior_peak_bytes,read_boundary=read_boundary,
+        prior_peak_bytes=prior_peak_bytes, competing_contact_ids=competing_contact_ids,
+        prior_snapshot_value_visits=prior_snapshot_value_visits, prior_snapshot_peak_bytes=prior_snapshot_peak_bytes,
+        read_boundary=read_boundary,
         read_texture=lambda _identity,plan: _observe_texture(pixels,plan))
 
 
@@ -644,8 +669,10 @@ def replay_native_contact_material(stage, source_id, source_extent, contacts):
 
     proofs, replayed = _contact_stage(source_id,source_extent,stage.width_range,stage.direction,original,
         stage.edges,stage.bands,stage.measurements,stage.normal_baseline,
+        competing_contact_ids=stage.competing_contact_ids,
         maximum_visits=stage.maximum_visits,maximum_bytes=stage.maximum_bytes,
-        prior_peak_bytes=stage.prior_peak_bytes,read_boundary=read_boundary,read_texture=read_texture)
+        prior_peak_bytes=stage.prior_peak_bytes, prior_snapshot_value_visits=stage.prior_snapshot_value_visits,
+        prior_snapshot_peak_bytes=stage.prior_snapshot_peak_bytes, read_boundary=read_boundary,read_texture=read_texture)
     actual = {item.shared_edge_id:item for item in proofs}
     if (replayed!=stage or next(boundaries,None) is not None or next(textures,None) is not None
             or any(item.interior_refutation!=actual.get(item.physical_edge_id) for item in contacts)):

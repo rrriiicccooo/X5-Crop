@@ -291,7 +291,7 @@ def retain_pre_local_phase_proposal(
 
 def fit_template_phase_candidate_with_adjacency_relations(
     phase_input: TemplatePhaseInput,
-    *, projection_snapshot_capture=None,
+    *, projection_snapshot_capture=None, observe_competing_contacts=None,
 ) -> TemplatePhaseCandidateCompetition:
     """Resolve discrete/local competition before placement-bound source W."""
 
@@ -339,7 +339,10 @@ def fit_template_phase_candidate_with_adjacency_relations(
         ),
         max_observations=max_observations,
         projection_snapshot_capture=projection_snapshot_capture,
+        observe_competing_contacts=observe_competing_contacts,
     )
+    if observe_competing_contacts is not None:
+        phase_input = replace(phase_input, contact_edge_observations=observe_competing_contacts(()))
     if normal.status != PhaseFitStatus.RESOLVED or normal.best is None:
         # Discrete identity ambiguity does not erase a positioned candidate's
         # own local pixels. Complete only the two already retained fits, then

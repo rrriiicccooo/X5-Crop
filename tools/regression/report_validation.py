@@ -4908,6 +4908,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
         if contact_work is not None:
+            from x5crop.detection.photo_geometry.projection_snapshot_context import competing_contact_prior_peak
             baseline, = (m for m in decoded_measurements if m.query.purpose==QueryPurpose.SEQUENCE_BASELINE)
             sides = tuple(m for m in decoded_measurements if m.query.purpose==QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
             peak_before_contact = combined_measurement_peak(tuple(m.coverage for m in decoded_measurements),
@@ -4916,8 +4917,11 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             spent_before_contact = (sum(m.coverage.pixel_query_count+m.coverage.value_visit_bound for m in decoded_measurements)
                 +sequence_pixels+sequence_visits+polarity_visits+core_visits+aggregate_edge_value_visit_bound(aggregate_edge_work))
             if (contact_work.normal_baseline!=baseline or contact_work.measurements!=sides
-                    or contact_work.prior_peak_bytes!=peak_before_contact
-                    or contact_work.maximum_visits!=max(0,bounds.max_pixel_queries-spent_before_contact)):
+                    or snapshot_work is None
+                    or contact_work.prior_peak_bytes!=competing_contact_prior_peak(
+                        peak_before_contact, snapshot_work.plan, contact_work.prior_snapshot_peak_bytes)
+                    or contact_work.maximum_visits!=max(0,bounds.max_pixel_queries-spent_before_contact
+                                                       -contact_work.prior_snapshot_value_visits)):
                 raise ValueError('contact material changed its original source queries or complete starting allowance')
         profile = _read_common_proof(lane["search"]["sequence_profile"], BasicAxisProfile)
         axis = next(query.boundary_axis for query in queries if query.purpose == QueryPurpose.SEQUENCE_BASELINE)
