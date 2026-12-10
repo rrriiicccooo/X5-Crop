@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 
 from tools.tests.test_native_trace_continuity_contract import _case
+from x5crop.domain import FiniteInterval
 from x5crop.detection.photo_geometry.boundary_fitting import fit_format_bound_boundary_observation
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementField
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
@@ -38,12 +39,15 @@ def case(*, broken=False):
     binding = replace(original.bottom_bindings[0], observation_id=parent.observation_id,
         trace_coordinates_px=parent.trace_coordinates_px, trace_position_intervals_px=parent.trace_position_intervals_px,
         physical_line_region=parent.physical_line_region, source_spanning_continuous=True, measurement_scope_id='scope')
-    fit = NS(direct_bindings=(binding,), boundary_use=OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR)
+    support_pair = NS(top_trace_coordinates_px=(), bottom_trace_coordinates_px=parent.trace_coordinates_px)
+    fit = NS(direct_bindings=(binding,), boundary_use=OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR,
+             enclosing_support_pair=support_pair)
     # The wrapper supplies only a frozen source-parent request universe. It
     # cannot create a production Cross collection, placement or output permit.
     scope = NS(scope_id='scope', original_top_query=measurements[1].query,
         original_bottom_query=bottom.query, registered_trace_coordinates_px=bottom.query.trace_positions_px,
-        domain=NS(source_extent=field.source_extent))
+        domain=NS(source_extent=field.source_extent,
+                  common_interior_px=FiniteInterval(0.0, float(field.source_extent.width - 1))))
     registration = NS(scope=scope, registered=NS(observations=(parent,)))
     pixels = field.source_extent.width * field.source_extent.height
     collection = NS(complete=True, interpretation_scope=PhotoFrameInterpretationScope.RESOLVED_PHASE,
