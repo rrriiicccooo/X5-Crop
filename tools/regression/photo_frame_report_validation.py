@@ -12,6 +12,7 @@ from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasu
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
+from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority, common_h_fit_members
 from x5crop.detection.photo_geometry.template_cross_model import (
@@ -161,7 +162,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         if len(content) > 1:
             raise ValueError('native Frame measurement has competing original occupied cells')
         scoped_occupancy = content[0] if content else None
-        if batch.scoped_texture is not None or batch.scoped_exterior is not None:
+        if (batch.scoped_texture is not None or batch.scoped_exterior is not None
+                or batch.scoped_stock_front is not None):
             if scoped_occupancy is None or read_proof(
                     production['native_scoped_occupancy'], ContentOccupancyObservationSet) != scoped_occupancy:
                 raise ValueError('scoped Frame measurement changed its original occupied cells')
@@ -217,6 +219,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         photo_frame_registration_stage=stage,
         scoped_texture_source_id=scoped_source_id,
         scoped_texture_occupancy=scoped_occupancy,
+        sequence_polarity_views=read_proof(production["sequence_polarity_views"], SequencePolarityProof)
+            if batch is not None and production["sequence_polarity_views"] is not None else None,
     )
     validate_photo_frame_membership_initial_state(stage, prepared.cross_registration_work.membership)
     if stage is not None or batch is not None:

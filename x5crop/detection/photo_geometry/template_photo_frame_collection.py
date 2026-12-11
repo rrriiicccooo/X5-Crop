@@ -36,6 +36,7 @@ from .template_photo_frame_support import native_photo_frame_domains
 from .native_photo_material_membership import NativePhotoMaterialStageEvidence
 from .native_photo_exterior_stage import ScopedPhotoExteriorStage
 from .native_scoped_texture_stage import ScopedPhotoTextureStage
+from .native_stock_front_stage import ScopedStockFrontStage
 from .template_registration import (
     apply_coherent_cross_roles, cross_registration_runs, project_cross_solver_bindings,
     cross_membership_storage_bound, cross_anchor_competition_parent_storage_bound,
@@ -467,6 +468,7 @@ class PhotoFrameCrossCollection:
     material_membership: NativePhotoMaterialStageEvidence | None = None
     scoped_texture: ScopedPhotoTextureStage | None = None
     scoped_exterior: ScopedPhotoExteriorStage | None = None
+    scoped_stock_front: ScopedStockFrontStage | None = None
 
     @property
     def peak_associations(self):
@@ -520,10 +522,12 @@ class PhotoFrameCrossCollection:
         material=self.material_membership
         texture = self.scoped_texture
         exterior = self.scoped_exterior
-        stages = tuple(item for item in (material, texture, exterior) if item is not None)
+        stock_front = self.scoped_stock_front
+        stages = tuple(item for item in (material, texture, exterior, stock_front) if item is not None)
         if (material is not None and not isinstance(material, NativePhotoMaterialStageEvidence)
                 or texture is not None and not isinstance(texture, ScopedPhotoTextureStage)
                 or exterior is not None and not isinstance(exterior, ScopedPhotoExteriorStage)
+                or stock_front is not None and not isinstance(stock_front, ScopedStockFrontStage)
                 or stages and self.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE
                 or self.work.material_value_visit_bound != sum(item.value_visits for item in stages)
                 or self.work.material_retained_byte_bound != sum(item.retained_bytes for item in stages)):
@@ -545,8 +549,14 @@ class PhotoFrameCrossCollection:
             scope_id: tuple(item for item in exterior.edge_refutations if item.scope_id == scope_id)
             for scope_id in {item.scope_id for item in exterior.edge_refutations}
         }
-        if not (set(legacy_attempts) | set(texture_attempts) | exterior_scopes) <= original_scopes or not (
-                set(exterior_refutations) <= exterior_scopes):
+        stock_scopes = set() if stock_front is None else {attempt.scope_id for attempt in stock_front.attempts}
+        stock_refutations = {} if stock_front is None else {
+            scope_id: tuple(item for item in stock_front.edge_refutations if item.scope_id == scope_id)
+            for scope_id in {item.scope_id for item in stock_front.edge_refutations}
+        }
+        if (not (set(legacy_attempts) | set(texture_attempts) | exterior_scopes | stock_scopes) <= original_scopes
+                or not set(exterior_refutations) <= exterior_scopes
+                or not set(stock_refutations) <= stock_scopes):
             raise ValueError("Frame Cross material proof changed its original photo scopes")
         for assessment in self.assessments:
             scope_id = assessment.registration.scope.scope_id
@@ -555,7 +565,7 @@ class PhotoFrameCrossCollection:
             if attempt is not None:
                 groups = tuple(dict.fromkeys((*groups, *attempt.group_refutations)))
             edges = (*(attempt.edge_refutations if attempt is not None else ()),
-                     *exterior_refutations.get(scope_id, ()))
+                     *exterior_refutations.get(scope_id, ()), *stock_refutations.get(scope_id, ()))
             measured = (() if scope_id not in exterior_refutations else tuple(read.plan.observation_id
                 for read in exterior.reads if read.plan.scope_id == scope_id and read.front is not None))
             if (assessment.material_refutations and assessment.material_refutations != groups

@@ -527,6 +527,23 @@ def reconstruct_photo_geometry(
             from .native_photo_exterior_stage import apply_scoped_photo_exterior
             photo_frame_cross = apply_scoped_photo_exterior(photo_frame_cross, lane.measurement_sets, field, content)
             if photo_frame_cross is not None and photo_frame_cross.complete:
+                frame_output_inputs = dict(phase=lane.phase_competition, source_geometry=cross_recovery_source or geometry,
+                    lane=lane.lane, layout=layout, width_authority_px=lane.width_authority_px,
+                    height_authority_px=lane.height_authority_px, outer_placement=best,
+                    source_output_count=resolved.output_slot_count)
+                from .native_stock_front_stage import (
+                    SourceStockFrontMeasurement, build_scoped_stock_front, stock_front_applicable, stock_front_width_limits,
+                )
+                bands, polarity = lane.phase_input.separator_bands, lane.sequence_polarity_views
+                if stock_front_applicable(photo_frame_cross, polarity, bands, content):
+                    from ...run_local_identity import source_identity_scope
+
+                    with source_identity_scope():
+                        preview = build_photo_frame_common_output(photo_frame_cross, **frame_output_inputs)
+                    width_limited = stock_front_width_limits(preview.common_output, photo_frame_cross)
+                    del preview
+                    photo_frame_cross = build_scoped_stock_front(photo_frame_cross, lane.measurement_sets,
+                        polarity, bands, field.source_id, content, width_limited, SourceStockFrontMeasurement(field))
                 from .native_support_connections import native_support_connection_budget, prepare_native_support_connections
                 support_connections = prepare_native_support_connections(field, lane, photo_frame_cross,
                     additional_retained_temporary_bytes=primary_qualification.work.retained_byte_bound)
@@ -541,11 +558,7 @@ def reconstruct_photo_geometry(
                     pixels = field.source_rgb if width_axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
                     return observe_exterior_cross(pixels, request, prior=prior)
 
-                photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
-                    phase=lane.phase_competition,source_geometry=cross_recovery_source or geometry,
-                    lane=lane.lane,layout=layout,
-                    width_authority_px=lane.width_authority_px,height_authority_px=lane.height_authority_px,
-                    outer_placement=best,source_output_count=resolved.output_slot_count,
+                photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross, **frame_output_inputs,
                     support_connection_evidence=support_connections, exterior_source_id=field.source_id,
                     exterior_observe=observe_frame_exterior,
                     exterior_value_visit_bound=max(0, exterior_remaining),

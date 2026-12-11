@@ -37,6 +37,7 @@ from x5crop.detection.photo_geometry.template_photo_frame_output import (
 from x5crop.detection.photo_geometry.template_placement import FormatPlacement
 from x5crop.detection.photo_geometry.native_support_connection_model import NativeSupportConnectionConstraint
 from x5crop.detection.photo_geometry.native_photo_material_membership import replay_photo_material_stage
+from x5crop.detection.photo_geometry.native_stock_front_stage import stock_front_applicable, stock_front_width_limits
 from x5crop.detection.photo_geometry.native_support_connections import (
     native_support_connections_applicable, validate_native_support_connection_replay,
 )
@@ -44,6 +45,7 @@ from x5crop.detection.photo_geometry.template_registration import cross_membersh
 from x5crop.run_local_identity import source_identity_scope
 
 from .scoped_photo_exterior_validation import replay_scoped_photo_exterior
+from .scoped_photo_stock_validation import replay_scoped_stock_front
 from .scoped_photo_texture_validation import replay_scoped_photo_texture
 
 
@@ -73,6 +75,7 @@ class _PreparedReplayInput(Protocol):
     photo_frame_registration_stage: PhotoFrameCrossRegistrationStage | None
     scoped_texture_source_id: str
     scoped_texture_occupancy: Any
+    sequence_polarity_views: Any
 
 
 def _walk(value: Any, seen: set[int] | None = None) -> Iterator[Any]:
@@ -371,6 +374,22 @@ def validate_photo_frame_output_replay(
                 replayed = replay_scoped_photo_exterior(replayed, saved_collection.scoped_exterior,
                     prepared.measurement_sets, prepared.scoped_texture_source_id,
                     prepared.phase_input.source_domain.source_extent, prepared.scoped_texture_occupancy)
+            frame_output_inputs = dict(phase=prepared.phase_competition, source_geometry=source_geometry,
+                lane=prepared.lane, layout=layout, width_authority_px=prepared.width_authority_px,
+                height_authority_px=prepared.height_authority_px, outer_placement=outer_placement,
+                source_output_count=source_output_count)
+            if verify_scoped_exterior or saved_collection.scoped_stock_front is not None:
+                polarity = getattr(prepared, 'sequence_polarity_views', None)
+                bands = prepared.phase_input.separator_bands
+                occupancy = prepared.scoped_texture_occupancy
+                width_limited = ()
+                if stock_front_applicable(replayed, polarity, bands, occupancy):
+                    with source_identity_scope():
+                        preview = build_photo_frame_common_output(replayed, **frame_output_inputs)
+                    width_limited = stock_front_width_limits(preview.common_output, replayed)
+                replayed = replay_scoped_stock_front(replayed, saved_collection.scoped_stock_front,
+                    prepared.measurement_sets, polarity, bands, prepared.scoped_texture_source_id,
+                    prepared.phase_input.source_domain.source_extent, occupancy, width_limited)
             _same(saved_collection, replayed, "collection")
             if collection_only:
                 return replayed
@@ -405,14 +424,8 @@ def validate_photo_frame_output_replay(
                     "exterior_value_visit_bound": remaining,
                     "exterior_prior_retained_bytes": prior,
                 }
-            actual_attempt = build_photo_frame_common_output(
-                replayed, phase=prepared.phase_competition, source_geometry=source_geometry,
-                lane=prepared.lane, layout=layout,
-                width_authority_px=prepared.width_authority_px,
-                height_authority_px=prepared.height_authority_px,
-                outer_placement=outer_placement, source_output_count=source_output_count,
-                support_connection_evidence=support, **exterior_args,
-            )
+            actual_attempt = build_photo_frame_common_output(replayed, **frame_output_inputs,
+                support_connection_evidence=support, **exterior_args)
             if exterior is not None:
                 capture.finish()
             _same(saved_attempt, actual_attempt, "attempt")

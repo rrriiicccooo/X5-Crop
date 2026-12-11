@@ -98,9 +98,6 @@ def scoped_carrier_extent_plan(dimensions, target, assessment, stage, *, neighbo
     if (neighbor is None) != (prior is None):
         raise ValueError('a carrier continuation requires its paid neighboring body')
     anchor = assessment if neighbor is None else neighbor
-    measured = anchor.independently_measured_enclosing_edges
-    if not measured or stage is None:
-        return None
     scope = anchor.registration.scope
     target_domain, anchor_domain = assessment.registration.scope.domain, scope.domain
     if neighbor is not None and (
@@ -114,14 +111,22 @@ def scoped_carrier_extent_plan(dimensions, target, assessment, stage, *, neighbo
     first, past = _target_trace_interval(target)
     if not 0 <= first < past <= transverse:
         return None
-    originals = tuple(read for read in stage.reads if read.front is not None
-                      and read.plan.scope_id == scope.scope_id and read.plan.observation_id in measured)
-    if tuple(read.plan.observation_id for read in originals) != measured:
-        return None
-    if neighbor is None and any(not first <= read.plan.read_box.left < read.plan.read_box.right <= past for read in originals):
-        return None
-    sides = tuple(ScopedCarrierSide(read.plan, read.front.channel_direction, read.front.exterior_rgb_bound,
-                                    read.front.classified_front_mask_sha256) for read in originals)
+    if prior is not None and prior.plan.previous_body_column is not None:
+        # Its original calibrated fronts have already been replayed through
+        # the previous source column. The new column must match that body.
+        sides = prior.plan.sides
+    else:
+        measured = anchor.independently_measured_enclosing_edges
+        if not measured or stage is None:
+            return None
+        originals = tuple(read for read in stage.reads if read.front is not None
+                          and read.plan.scope_id == scope.scope_id and read.plan.observation_id in measured)
+        if tuple(read.plan.observation_id for read in originals) != measured:
+            return None
+        if neighbor is None and any(not first <= read.plan.read_box.left < read.plan.read_box.right <= past for read in originals):
+            return None
+        sides = tuple(ScopedCarrierSide(read.plan, read.front.channel_direction, read.front.exterior_rgb_bound,
+                                        read.front.classified_front_mask_sha256) for read in originals)
     joint = None
     if prior is not None:
         previous_first, previous_past = prior.plan.source_trace_interval

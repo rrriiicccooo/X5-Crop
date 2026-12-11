@@ -471,7 +471,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 ),
                 **({"native_scoped_occupancy": next(item for item in core.content_occupancy if item.lane_id == lane.lane_id)}
                    if lane.photo_frame_cross is not None and (
-                       lane.photo_frame_cross.scoped_texture is not None or lane.photo_frame_cross.scoped_exterior is not None)
+                       lane.photo_frame_cross.scoped_texture is not None or lane.photo_frame_cross.scoped_exterior is not None
+                       or lane.photo_frame_cross.scoped_stock_front is not None)
                    else {}),
                 "photo_frame_registration_stage": (
                     lane.prepared.photo_frame_registration_stage

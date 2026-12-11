@@ -574,7 +574,7 @@ def apply_registered_exterior_support(
         if from_following:
             anchor = ordinal + 1
             prior = next((read.observation for read in reversed(earlier_reads) if isinstance(read, ScopedCarrierExtentRead)
-                          and read.frame_ordinal == read.anchor_ordinal == anchor
+                          and read.frame_ordinal == anchor and read.anchor_ordinal in (anchor, anchor + 1)
                           and read.observation.protected_normal_interval_px is not None), None)
             if prior is None:
                 return output, (), False
@@ -752,12 +752,10 @@ def collect_registered_exterior_support(
 
     for ordinal in range(1, len(outputs) + 1):
         update(ordinal)
-    following = {read.frame_ordinal - 1 for read in reads if isinstance(read, ScopedCarrierExtentRead)
-                 and read.frame_ordinal == read.anchor_ordinal and read.frame_ordinal > 1
-                 and read.observation.protected_normal_interval_px is not None}
-    for ordinal in sorted(following):
-        if not outputs[ordinal - 1].budget_supported:
-            update(ordinal, from_following=True)
+    if any(isinstance(item, ScopedCarrierExtentRead) and item.frame_ordinal == item.anchor_ordinal for item in reads):
+        for ordinal in range(len(outputs) - 1, 0, -1):
+            if not outputs[ordinal - 1].budget_supported:
+                update(ordinal, from_following=True)
     stage = (ExteriorCrossStage(source_id, source_extent, maximum_visits, maximum_bytes, prior_live_bytes,
                                 tuple(reads), tuple(sorted(applied)), tuple(reused)) if reads or reused else None)
     return outputs, stage

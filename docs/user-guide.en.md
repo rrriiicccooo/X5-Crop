@@ -208,6 +208,9 @@ Touching or overlapping photos use the same checks and remain in review when evi
 If independently measured borders and film material enclose one photo, the program can check whether texture
 continues across a proposed shared edge. The check can sample between the original traces when its work budget allows.
 The original observation and counterevidence remain available in the report.
+If the common window is too narrow, the program can use measured film stock, the full outer edge, and connected
+image content to check whether a suspected edge lies inside the photo. The report keeps the measurements. Every
+remaining interpretation still has to fit the same protected crop window and pass the source-wide safety checks.
 When every interpretation has direct top and bottom measurements, the height range covering the complete set may
 establish one source-wide photo height before fixed boxes are generated. Each interpretation retains its native
 boundaries and full protection requirements. Missing members, insufficient evidence, or an over-budget common window

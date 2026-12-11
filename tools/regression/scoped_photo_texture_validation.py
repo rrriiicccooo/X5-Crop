@@ -2,9 +2,6 @@
 
 from dataclasses import replace
 
-import numpy as np
-from scipy.spatial import ConvexHull, QhullError
-
 from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.detection.photo_geometry.native_carrier_extent import (
     CarrierExteriorPlan, validate_carrier_extent,
@@ -23,6 +20,9 @@ from x5crop.detection.photo_geometry.template_photo_frame_collection import Phot
 from x5crop.detection.photo_geometry.template_photo_frame_cross import photo_frame_fit_members
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 from .scoped_photo_exterior_validation import replay_scoped_photo_exterior, separate_scoped_photo_exterior
+from .scoped_photo_stock_validation import (
+    replay_scoped_stock_front, separate_scoped_stock_front, validate_scoped_film_reference,
+)
 
 
 class _ReportedTextureMeasurement:
@@ -43,24 +43,7 @@ class _ReportedTextureMeasurement:
         donor = attempt.donor
         if donor is None:
             return None
-        reference = donor.reference
-        if ((donor.source_id, donor.source_extent, donor.query_id, donor.band_id)
-                != (self.stage.source_id, self.source_extent, query_id, band_id)
-                or reference.radius_px != 0 or len(reference.cores) != len(windows)):
-            raise ValueError("short-edge texture borrowed a different original film band")
-        for core, window in zip(reference.cores, windows, strict=True):
-            if ((core.left_id, core.right_id, core.trace, *core.coordinate_range) != window
-                    or len(core.transverse_median_rgb) != window[-1] - window[-2]
-                    or any(len(row) != 3 or any(type(code) is not int or not 0 <= code <= 65535 for code in row)
-                           for row in core.transverse_median_rgb)):
-                raise ValueError("short-edge film reference changed the full original pixels or peaks")
-        colors = np.asarray([row for core in reference.cores for row in core.transverse_median_rgb], dtype=float)
-        try:
-            planes = tuple(tuple(map(float, row)) for row in ConvexHull(colors).equations)
-        except (ValueError, QhullError) as error:
-            raise ValueError("short-edge stock has no measured color hull") from error
-        if planes != reference.planes:
-            raise ValueError("short-edge stock changed its measured hull")
+        validate_scoped_film_reference(donor, self.stage.source_id, self.source_extent, query_id, band_id, windows)
         return donor
 
     def carrier(self, scope, plan):
@@ -143,7 +126,7 @@ def separate_original_membership(collection):
 
 def validate_ordinary_scoped_photo_membership(lane, collection, attempt, source_id, extent, *, read_proof):
     stages = () if collection is None else tuple(stage for stage in (
-        collection.scoped_texture, collection.scoped_exterior) if stage is not None)
+        collection.scoped_texture, collection.scoped_exterior, collection.scoped_stock_front) if stage is not None)
     occupancy = lane.get("native_scoped_occupancy")
     if bool(stages) != (occupancy is not None):
         raise ValueError('scoped Frame measurement changed its original source occupancy owner')
@@ -157,22 +140,30 @@ def validate_ordinary_scoped_photo_membership(lane, collection, attempt, source_
         if any(registered.get(item.query.query_id) != item for stage in stages
                for item in stage.original_short_measurements):
             raise ValueError('scoped Frame measurement changed the original enclosing-support queries')
-    before_exterior = separate_scoped_photo_exterior(collection)
+    before_stock = separate_scoped_stock_front(collection)
+    before_exterior = separate_scoped_photo_exterior(before_stock)
     base = separate_original_membership(before_exterior)
     actual = base
-    if (texture := collection.scoped_texture) is not None:
+    texture, stock = collection.scoped_texture, collection.scoped_stock_front
+    if texture is not None or stock is not None:
         polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
         if polarity.source is None or polarity.source.normalization_baseline is None:
             raise ValueError('short-edge texture lost the original source sequence registration')
+        bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane["separator_bands"])
+    if texture is not None:
         source = polarity.source
         measurements = (source.normalization_baseline, *source.measurements, *texture.original_short_measurements)
-        bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane["separator_bands"])
         actual = replay_scoped_photo_texture(base, texture, measurements, bands, source_id, extent, occupancy)
         if actual != before_exterior:
             raise ValueError('short-edge texture changed the original Frame membership')
     if (exterior := collection.scoped_exterior) is not None:
         actual = replay_scoped_photo_exterior(actual, exterior, exterior.original_short_measurements,
                                                source_id, extent, occupancy)
+    if actual != before_stock:
+        raise ValueError('scoped Frame exterior changed its original membership')
+    if stock is not None:
+        actual = replay_scoped_stock_front(actual, stock, stock.original_short_measurements, polarity,
+            bands, source_id, extent, occupancy, stock.width_limited_ordinals)
     if actual != collection or lane["peak_temporary_bytes"] < collection.work.peak_temporary_byte_bound:
         raise ValueError('scoped Frame measurement changed the original members or memory')
     return base
@@ -210,7 +201,7 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
             if expected is None or read.plan != expected:
                 raise ValueError('scoped carrier protection changed its original photo fronts or width')
             validate_scoped_carrier_extent(read.observation, expected, prior=prior)
-            if neighbor is None and read.observation.protected_normal_interval_px is not None:
+            if read.observation.protected_normal_interval_px is not None:
                 verified_scoped_carriers[read.frame_ordinal] = read.observation
     if not stage.reused_carrier_frame_ordinals:
         return
