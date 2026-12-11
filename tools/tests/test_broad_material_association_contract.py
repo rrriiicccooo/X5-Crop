@@ -218,6 +218,9 @@ def _live_broad_index_storage(frame, module_name: str, *,
                 slots += count_ranges(values.get("pool"))
                 slots += count_bounds(values.get("bounds"))
                 slots += count_container(values.get("old"))
+                packed = values.get("packed")
+                if isinstance(packed, bytearray):
+                    slots += (len(packed) + 7) // 8
             elif cursor.f_code.co_name == "add_required":
                 for name in ("required", "changed", "changed_set", "additions",
                              "lower_owners", "upper_owners"):
@@ -290,25 +293,29 @@ def _broad_storage_snapshot(frame, event, argument, module_name):
 
 
 class BroadMaterialAssociationContractTest(unittest.TestCase):
-    def test_numeric_memo_keeps_its_paid_prefix_only_within_the_active_component(self):
-        points, traces, bounds = broad_material_tail_fixture()
+    def test_numeric_memo_uses_remaining_slots_only_within_the_active_component(self):
+        traces = tuple(range(12))
+        positions = (100.0, 100.2, 100.4, 100.6, 100.8, 101.0, 110.0)
+        paths = tuple(tuple(_broad_point(traces, ordinal, position,
+            identity=f'memo:{index}:{ordinal:02d}') for ordinal in traces)
+            for index, position in enumerate(positions))
+        points = tuple(point for path in paths for point in path)
+        bounds = dict(connection_px=1.0, maximum_slope=0.0, maximum_missing_lattice_steps=1)
         p = len(points)
         module_name = associate_broad_material.__module__
-        misses_at_capacity = []
+        peak_cache_count = 0
         components = set()
-
-        def returned(before):
-            def inspect_return(frame, event, _argument):
-                if event == 'return':
-                    cache = frame.f_locals['physical_cache']
-                    self.assertEqual(tuple(cache), before)
-                    misses_at_capacity.append(1)
-                return inspect_return
-            return inspect_return
+        packed_mask_seen = False
 
         def observe(frame, event, _argument):
-            if (event == 'call' and _association_frame_matches(frame, module_name)
-                    and frame.f_code.co_name in ('visit', 'pair_bounds')):
+            nonlocal peak_cache_count, packed_mask_seen
+            if not _association_frame_matches(frame, module_name):
+                return None
+            if frame.f_code.co_name == 'propagate':
+                if event == 'return' and isinstance(frame.f_locals.get('packed'), bytearray):
+                    packed_mask_seen = True
+                return observe
+            if event == 'call' and frame.f_code.co_name in ('visit', 'pair_bounds'):
                 parent = frame
                 while parent.f_code.co_name not in _ASSOCIATION_ROOTS:
                     parent = parent.f_back
@@ -320,13 +327,12 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
                     return None
                 values = frame.f_locals
                 cache = values['physical_cache']
-                self.assertLessEqual(len(cache), p)
+                peak_cache_count = max(peak_cache_count, len(cache))
+                parents = parent.f_locals
+                self.assertLessEqual(parents['completed_references'] + parents['frame_references']
+                    + 3*len(cache), 2*p*len(traces) + 2*len(traces))
                 self.assertTrue(all(a in component and b in component for a, b in
                     (divmod(key, p) for key in cache)))
-                key = min(values['first'], values['second'])*p + max(values['first'], values['second'])
-                if len(cache) == p and key not in cache:
-                    frame.f_trace_lines = False
-                    return returned(tuple(cache))
             return None
 
         previous = sys.gettrace()
@@ -336,7 +342,10 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
         finally:
             sys.settrace(previous)
         self.assertEqual(result.state, BroadAssociationState.COMPLETE)
-        self.assertTrue(misses_at_capacity)
+        self.assertEqual(result.paths, tuple(tuple(point.transition.transition_id for point in path)
+            for path in paths))
+        self.assertGreater(peak_cache_count, p)
+        self.assertTrue(packed_mask_seen)
         self.assertGreaterEqual(len(components), 2)
         self.assertLessEqual(result.work.charged_work, 5*p*p)
 

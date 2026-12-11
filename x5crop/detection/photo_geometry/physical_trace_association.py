@@ -295,14 +295,18 @@ def associate_physical_trace_peaks(
     guard = LINE_REGION_ARITHMETIC_EPSILON_PX + 16 * (p + 2) * math.ulp(magnitude)
     slope_guard = 16 * (p + 2) * math.ulp(maximum_slope)
     base_bounds = (-maximum_slope - slope_guard, maximum_slope + slope_guard, (), ())
-    # Keep the first P physical pairs within the active component. Conflict
-    # descendants reuse these early constraints; a later miss must not evict
-    # them and force their unchanged bounds to be calculated again.
+    # Competing branches can reuse more pairs while their live state leaves
+    # room in the same numeric pool. The extra cache yields to search scratch.
     physical_cache: dict[int, tuple[float, float]] = {}
+    point_reference_limit = 2 * p * t + 2 * t
 
     def reference_peak(extra=0):
         value = completed_references + frame_references + 3 * len(physical_cache) + extra
-        if value > 2 * p * t + 2 * t:
+        if value > point_reference_limit and len(physical_cache) > p:
+            charge('dominance_member_check_count', len(physical_cache))
+            value -= 3 * len(physical_cache)
+            physical_cache.clear()
+        if value > point_reference_limit:
             raise _BoundExceeded("point_reference_bound")
         counters['peak_point_reference_count'] = max(counters['peak_point_reference_count'], value)
 
@@ -336,9 +340,11 @@ def associate_physical_trace_peaks(
         nl, nh = math.nextafter(bl - ah, -math.inf), math.nextafter(bh - al, math.inf)
         bounds = (math.nextafter(nl / (dhi if nl >= 0 else dlo), -math.inf),
                   math.nextafter(nh / (dlo if nh >= 0 else dhi), math.inf))
-        if len(physical_cache) < p:
-            reference_peak(3)
+        if ((limbs > 1 or len(physical_cache) < p)
+                and completed_references + frame_references + 3 * (len(physical_cache) + 1)
+                <= point_reference_limit):
             physical_cache[key] = bounds
+            reference_peak()
         return bounds
 
     def add_required(required, bounds, additions, ranges):
@@ -707,6 +713,7 @@ def associate_physical_trace_peaks(
                 required_set = required
                 result = {}
                 result_mask = mask
+                rebuild_mask = False
                 selected_order = orders[selected] if selected is not None else None
                 for index in pool:
                     charge('dominance_member_check_count')
@@ -729,14 +736,25 @@ def associate_physical_trace_peaks(
                             if lo > hi:
                                 break
                         if lo > hi:
-                            # Parent mask/base, input and tightened masks can
-                            # survive beside the bit and XOR result. The frame
-                            # reserves two masks; preflight the other four.
-                            reference_peak(4 * mask_references)
-                            words()
-                            result_mask ^= bit(index)
+                            if cache_bits:
+                                reference_peak(4 * mask_references)
+                                words()
+                                result_mask ^= bit(index)
+                            else:
+                                rebuild_mask = True
                             continue
                         result[index] = (lo, hi)
+                if rebuild_mask:
+                    # Pack the same surviving keys once, after all pair work.
+                    # Reserve the live masks, packed bytes and conversion.
+                    reference_peak(4 * mask_references)
+                    words(2)
+                    charge('dominance_member_check_count', len(result))
+                    packed = bytearray((q + 7) // 8)
+                    for index in result:
+                        rank = ranks[index]
+                        packed[rank // 8] |= 1 << (rank % 8)
+                    result_mask = int.from_bytes(packed, 'little')
                 return result_mask, result
 
             def visit(mask, required, bounds, depth, ranges):
@@ -1131,9 +1149,9 @@ def associate_physical_trace_peaks(
             ranks.update((index, rank) for rank, index in enumerate(component))
             # A stored raw bit occupies at most one existing numeric slot.
             cache_bits = mask_references == 1
-            # For multi-limb masks that fit one slot, run maximality at path
-            # completion and schedule duplicate traces from the other end.
-            late_dominance = cache_bits and limbs > 1
+            # Run maximality at path completion for multi-limb masks and
+            # schedule duplicate traces from the other end.
+            late_dominance = limbs > 1
             if cache_bits:
                 for index in component:
                     charge('dominance_member_check_count', limbs)
