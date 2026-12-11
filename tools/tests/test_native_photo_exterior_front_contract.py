@@ -13,6 +13,9 @@ from x5crop.detection.photo_geometry.native_photo_exterior_front import (
     observe_photo_exterior, replay_photo_exterior_read,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
+from x5crop.detection.photo_geometry.native_scoped_carrier_extent import (
+    ScopedCarrierExtentPlan, ScopedCarrierSide, observe_scoped_carrier_extent, validate_scoped_carrier_extent,
+)
 
 
 class NativePhotoExteriorFrontTest(unittest.TestCase):
@@ -62,6 +65,35 @@ class NativePhotoExteriorFrontTest(unittest.TestCase):
         self.assertTrue(read.rgb_profiles)
         self.assertIsNone(read.classified_exterior_mask_hex)
         self.assertEqual(replay_photo_exterior_read(read, self.plan), (read, None))
+
+    def test_carrier_protection_reuses_the_original_fronts_across_the_full_span(self):
+        self.pixels[60:] = self.pixels[0, 0]
+        cells = tuple(replace(cell, oriented_box=replace(cell.oriented_box, top=45, bottom=55))
+                      for cell in self.plan.occupied_cells)
+        top = replace(self.plan, read_box=Box(5, 0, 75, 63), occupied_cells=cells)
+        bottom = replace(top, role=BoundaryRole.BOTTOM, query_id='bottom-query', observation_id=ObservationId('bottom'))
+        sides = []
+        for pixels, plan in ((self.pixels, top), (self.pixels[::-1], bottom)):
+            read, _ = observe_photo_exterior(pixels, plan)
+            front = read.front
+            self.assertIsNotNone(front)
+            sides.append(ScopedCarrierSide(plan, front.channel_direction, front.exterior_rgb_bound,
+                                           front.classified_front_mask_sha256))
+        expanded = ScopedCarrierExtentPlan(FiniteInterval(-.5, 83.5), 90, (0, 84), tuple(sides))
+        protection = observe_scoped_carrier_extent(self.pixels, expanded)
+        self.assertEqual(protection.protected_normal_interval_px, FiniteInterval(25.5, 63.5))
+        validate_scoped_carrier_extent(protection, expanded)
+
+        self.pixels[:, :5] = self.pixels[0, 0]
+        incomplete = observe_scoped_carrier_extent(self.pixels, expanded)
+        self.assertIsNone(incomplete.protected_normal_interval_px)
+        validate_scoped_carrier_extent(incomplete, expanded)
+
+        mask = _unpack(protection.classified_masks_hex[0], (top.front_read_rows, 84))
+        mask[10, 16] = False
+        changed = replace(protection, classified_masks_hex=(_pack(mask), protection.classified_masks_hex[1]))
+        with self.assertRaisesRegex(ValueError, 'same-source original front pixels'):
+            validate_scoped_carrier_extent(changed, expanded)
 
 
 if __name__ == '__main__':

@@ -222,12 +222,16 @@ def _contour_material(component, domain, identity, labels, plan, side):
         positions = np.flatnonzero(contour[:, cell - cells.start])
         first = int(positions[0] + rows.start + radius)
         last = int(positions[-1] + rows.start + radius)
-        points.append((trace_first + cell * stride + (stride - 1) / 2, FiniteInterval(first - .5, last + .5)))
+        if cell in plan.core_trace_cells:
+            points.append((trace_first + cell * stride + (stride - 1) / 2, FiniteInterval(first - .5, last + .5)))
         inward = set(labels[first:last+radius+1, cell*stride:(cell+1)*stride].ravel()) - {0}
         possible = inward if possible is None else possible.intersection(inward)
+    maximum_slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    # The original sample cells establish the physical core. The full measured
+    # continuation must still attach to that same material, including where the
+    # carrier bends outside the original sampled span.
     if not possible or len(possible) != 1 or physical_line_region(
-            tuple(points), math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)),
-            plan.protected_trace_interval_px.center) is None:
+            tuple(points), maximum_slope, plan.protected_trace_interval_px.center) is None:
         return None
     material_id, = possible
     return material_id, external

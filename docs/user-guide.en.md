@@ -324,6 +324,8 @@ It uses the additional measurements for cropping when they fit every retained in
 When a photo has several possible enclosing borders, the program can trace each side to the TIFF exterior and the
 photo body. If both sides confirm the same enclosure, it enters the shared window check. Insufficient margin or
 content protection still requires review.
+The program can follow a verified enclosure across the full photo width to measure the carrier edge. It also protects
+uncertainty along the long edges and continues to allow for changes in direction beyond the original measurements.
 When a measurement window cuts off a peak group, the program checks the full observable source trace for the original
 peak and all physically compatible alternatives.
 The program reuses recorded source measurements to check the full segment between two verified boundary samples.

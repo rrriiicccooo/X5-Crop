@@ -13,6 +13,10 @@ from x5crop.detection.photo_geometry.native_scoped_photo_texture import (
     plan_scoped_photo_texture, validate_recorded_scoped_photo_texture,
 )
 from x5crop.detection.photo_geometry.native_scoped_texture_stage import build_scoped_photo_texture
+from x5crop.detection.photo_geometry.native_scoped_carrier_extent import (
+    ScopedCarrierExtentRead, scoped_carrier_extent_plan, validate_scoped_carrier_extent,
+)
+from x5crop.domain import FiniteInterval
 from x5crop.detection.photo_geometry.observation_types import SeparatorBandObservation
 from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossFailureKind
@@ -185,6 +189,20 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
     for read in stage.reads:
         if isinstance(read.plan, CarrierExteriorPlan) and read.observation is not None:
             validate_carrier_extent(read.observation, read.plan)
+        elif isinstance(read, ScopedCarrierExtentRead):
+            if not 1 <= read.frame_ordinal <= len(collection.assessments) or read.anchor_ordinal != read.frame_ordinal:
+                raise ValueError('scoped carrier protection left its original Frame position')
+            assessment = collection.assessments[read.frame_ordinal - 1]
+            axis = int(assessment.registration.scope.domain.width_axis.value == 'y')
+            dimensions = ((source_extent.height, source_extent.width) if axis == 0
+                          else (source_extent.width, source_extent.height))
+            footprint = attempt.common_output.output_footprints[read.frame_ordinal - 1]
+            traces = tuple(point[axis] for point in footprint.mandatory_source_footprint)
+            expected = scoped_carrier_extent_plan(dimensions, FiniteInterval(min(traces), max(traces)),
+                                                   assessment, collection.scoped_exterior)
+            if expected is None or read.plan != expected:
+                raise ValueError('scoped carrier protection changed its original photo fronts or width')
+            validate_scoped_carrier_extent(read.observation, expected)
     if not stage.reused_carrier_frame_ordinals:
         return
     texture = collection.scoped_texture

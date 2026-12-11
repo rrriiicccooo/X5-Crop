@@ -8,6 +8,7 @@ import math
 
 
 PHOTO_BOUNDARY_MEASUREMENT_REVISION = "x5crop_photo_boundary_measurement_v2"
+NATIVE_CODE = 257
 
 
 class BoundaryAxis(str, Enum):

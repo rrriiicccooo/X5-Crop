@@ -50,6 +50,18 @@ class NativeCarrierExtentTest(unittest.TestCase):
         self.pixels[22:26] = (42000, 43000, 41000)
         self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
 
+    def test_original_core_and_connected_bent_continuation_protect_the_full_carrier(self):
+        for first, height in ((90, 31), (100, 27), (110, 23)):
+            self.pixels[height:35, first:first+10] = (3000, 4500, 6000)
+        proof = observe_carrier_extent(self.pixels, self.plan)
+        self.assertIsNotNone(proof)
+        validate_carrier_extent(proof, self.plan)
+
+        self.pixels[15:145, 99:100] = (62000, 63000, 61000)
+        self.pixels[15:145, 109:110] = (62000, 63000, 61000)
+        self.pixels[15:145, 90:99] = (62000, 63000, 61000)
+        self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
+
 
 if __name__ == "__main__":
     unittest.main()

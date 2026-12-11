@@ -11,16 +11,18 @@ from .native_carrier_extent import (
     CarrierExteriorPlan, CarrierExteriorRead, carrier_exterior_plan, observe_carrier_extent, validate_carrier_extent,
 )
 from .model import (
+    NATIVE_CODE,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
     BoundaryAxis,
     BoundaryRole,
     spatial_support_region_index,
 )
 from .native_photo_material_membership import _pack, _unpack
+from .native_scoped_carrier_extent import (
+    ScopedCarrierExtentPlan, ScopedCarrierExtentRead, observe_scoped_carrier_extent,
+    scoped_carrier_extent_plan, validate_scoped_carrier_extent,
+)
 from .robust_line_fit import physical_line_region
-
-
-NATIVE_CODE = 257
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +114,7 @@ class ExteriorCrossStage:
     maximum_value_visits: int
     maximum_temporary_bytes: int
     prior_live_bytes: int
-    reads: tuple[ExteriorCrossRead | CarrierExteriorRead, ...]
+    reads: tuple[ExteriorCrossRead | CarrierExteriorRead | ScopedCarrierExtentRead, ...]
     applied_frame_ordinals: tuple[int, ...]
     reused_carrier_frame_ordinals: tuple[int, ...] = ()
 
@@ -143,7 +145,10 @@ class ExteriorCrossStage:
                 or not set(self.reused_carrier_frame_ordinals).issubset(self.applied_frame_ordinals)
                 or any(item.frame_ordinal in self.reused_carrier_frame_ordinals for item in self.reads)
                 or any(ordinal not in self.reused_carrier_frame_ordinals
-                       and not any(item.frame_ordinal==ordinal and item.observation is not None for item in self.reads)
+                       and not any(item.frame_ordinal==ordinal and item.observation is not None
+                                   and (not isinstance(item, ScopedCarrierExtentRead)
+                                        or item.observation.protected_normal_interval_px is not None)
+                                   for item in self.reads)
                        for ordinal in self.applied_frame_ordinals)):
             raise ValueError("exterior measurements lost their original source and work")
 
@@ -251,6 +256,8 @@ def _isolated_incompatible_pixels(mask):
 def observe_exterior_cross(pixels, plan):
     if isinstance(plan, CarrierExteriorPlan):
         return observe_carrier_extent(pixels, plan)
+    if isinstance(plan, ScopedCarrierExtentPlan):
+        return observe_scoped_carrier_extent(pixels, plan)
     start, stop = plan.source_trace_interval
     first, last = plan.source_normal_interval
     stride, window = plan.cell_size, plan.flank_size
@@ -377,6 +384,8 @@ class ExteriorCrossReplay:
         if current.observation is not None:
             if isinstance(request, CarrierExteriorPlan):
                 validate_carrier_extent(current.observation, request)
+            elif isinstance(request, ScopedCarrierExtentPlan):
+                validate_scoped_carrier_extent(current.observation, request)
             else:
                 validate_exterior_cross_observation(current.observation, request)
         return current.observation
@@ -423,7 +432,9 @@ def apply_registered_exterior_support(
 ):
     from .output_model import OutputBoundaryUse
     from .template_feasible_geometry import refine_inferred_bottom_projection
-    from .template_output import _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope
+    from .template_output import (
+        _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope, reprotect_with_carrier,
+    )
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
     if batch.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE or output.budget_supported:
@@ -436,7 +447,8 @@ def apply_registered_exterior_support(
     dimensions = ((source_extent.height,source_extent.width) if width_index==0
                   else (source_extent.width,source_extent.height))
     if any(placement.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for placement in placements):
-        scope = batch.assessments[ordinal - 1].registration.scope
+        assessment = batch.assessments[ordinal - 1]
+        scope = assessment.registration.scope
         if (target_span.width > output.fixed_size.output_width_px or any(
                 placement.photo_frame_measurement_scope != scope for placement in placements)):
             return output, (), False
@@ -450,21 +462,20 @@ def apply_registered_exterior_support(
                 dimensions, target_span, FiniteInterval(min(normal_coordinates), max(normal_coordinates)),
                 scope, adjoining=adjoining,
             )
+            if carrier_plan is None:
+                carrier_plan = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior)
             if (carrier_plan is None or carrier_plan.temporary_byte_bound > maximum_bytes
                     or carrier_plan.value_visit_bound > maximum_visits):
                 return output, (), False
             carrier = observe(ordinal, ordinal, carrier_plan)
-            reads = (CarrierExteriorRead(ordinal, ordinal, carrier_plan, carrier),)
-            if carrier is None:
+            report_read = ScopedCarrierExtentRead if isinstance(carrier_plan, ScopedCarrierExtentPlan) else CarrierExteriorRead
+            reads = (report_read(ordinal, ordinal, carrier_plan, carrier),)
+            if carrier is None or carrier.protected_normal_interval_px is None:
                 return output, reads, False
         def rebuild(limits):
             try:
-                drafts = tuple(_output_footprint_from_geometry(
-                    item, projection, frame=item.frames[ordinal - 1],
-                    envelope=original.envelope, source_extent=source_extent,
-                    authority=original.sampling_authority_box, authority_profile_id=original.authority_profile_id,
-                    carrier_exterior_support=carrier, carrier_normal_limits=limits,
-                ) for item, projection, original in zip(placements, projections, output.members, strict=True))
+                drafts = tuple(reprotect_with_carrier(item, projection, original, carrier, limits=limits)
+                               for item, projection, original in zip(placements, projections, output.members, strict=True))
                 return common_h_output_footprint(placements, drafts, projections=projections,
                                                  native_photo_output_size_proof=size_proof)
             except ValueError:

@@ -2653,6 +2653,17 @@ BOTTOM。保留每份实测 TOP、原 H、原长轴联立极值、照片范围�
 复用其原保护界。全部原解释仍参与固定窗核验。测量共用原 source pool，逐项保存计划、连接、
 工作预留和应用范围。
 
+载片的原采样区域确定局部物理方向。测线之间及测线外的原连续响应须全部连接到同一片材及实际外部锚点。
+采样区域之外的弯折仍按完整原像素包络受保护。若同一照片已在上下两侧证明外框、原内容与 TIFF 外部的对应关系，
+`native_scoped_carrier_extent.py` 可从原前沿读数延伸到该格完整长轴保护区。追加只读取原前沿附近的外侧范围，
+保留原已验证区域的分类摘要和新增完整分类掩码。每列须同时具备连接到真实 TIFF 外缘的外部和连接到原照片主体的
+片材。保护计入完整相关片材和可能继续越过测量边界的成分，保留原测量核。任一侧失去连续范围时，该读数保留，
+保护仍沿用原结果。普通和开发报告均从原前沿、照片顺序和完整窗口范围重放这份证据。
+
+续测得到的外侧界限只重建原固定窗口、源边饱和与四侧余量。`template_output.py` 复用此前计算的完整状态包络与
+测量余量，并按新窗口复核包含关系。密集桥接的原有二进制峰格式保持一致。完整表格校验一次覆盖有限数值、区间、
+极性、保留位、按原测线排列和局部定位宽度。获权消费者继续按原测线解码各自读取的峰。
+
 ### 8.2 `ENCLOSING_SUPPORT_PAIR`
 
 可以使用一对直接外侧支撑作为完整输出 top/bottom。Pair 的 observation basis
@@ -3056,6 +3067,10 @@ Y = max(k, max_t(b_t+n_t*X))
 外扩后新进入保护范围的 raw endpoint 保留其完整位置区间，并对全部状态重新求保护；每次继续都必须
 新增一个已登记 endpoint，最多执行 `N_endpoint+1` 轮。该过程不增加 pixel query、candidate、
 几何求解器或数值收敛迭代。Enclosing support 仍使用下述同状态 support 合同。
+
+逐照片 aperture 的实测长边若有该格独立原生方向与完整联合域，原测线范围使用其自身物理位置和方向。
+超出原测线时，从最近的原测线端点投影完整原位置家族，再加入未测距离对应的方向保护量。聚合测量只用实际
+登记的中心测线。推导的相对长边继续保留原完整方向余量，原两轴闭合和全部 raw 保护仍逐状态评估。
 
 准入闭合后，aperture 保留每个状态的 START/END 总保护量，只做一次 Cross 重投影：取该状态实际
 长轴端点与原 frame span 的并集范围，重新投影完整物理/统计线族，并保留旧共享账本中的全部 raw
@@ -3807,7 +3822,7 @@ evidence group 均不重复。经原图分隔与终端独立确认的完整照�
 逐序号纹理保护均成立时生成。正式身份归属于共同裁切，原长轴解释继续保留。选中前使用实际共同多边形执行
 内容核验，选中后继续通过整源 Candidate／Decision Gate 和原 TIFF 写出流程。
 
-完整历史验证自报告 schema 195 起提供。schema 228 保存原图分区、共用工作账本、原生外缘接头、局部短边
+完整历史验证自报告 schema 195 起提供。schema 229 保存原图分区、共用工作账本、原生外缘接头、局部短边
 反证、长引片测线和原始 RGB 中位数、首尾独立宽度边对与正式共同选择。
 直接分区来源保存原料测量、真实末端、原场景登记、已付费的局部读区、分隔掩码和独立边对关联。
 报告校验复算采集时的掩码摘要，并重放读区、掩码连通性和分区。
@@ -4648,6 +4663,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_photo_material_membership.py` | 已独立定位照片的原生边框材料、外缘连接、跨原峰二维纹理、成员反证和资源回放 |
 | `photo_geometry/native_scoped_photo_texture.py`、`native_scoped_texture_stage.py` | 保守同照片内部的原生纹理反证、原边与原组关联以及共享的载片读取工作 |
 | `photo_geometry/native_photo_exterior_front.py`、`native_photo_exterior_stage.py` | 同照片完整短轴测线、原内容与 TIFF 外缘连通证据，以及唯一原外框的完整反证账本 |
+| `photo_geometry/native_scoped_carrier_extent.py` | 复用原上下外框证据并量测全宽外侧保护，保持原尺寸、成员和资格 |
 | `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

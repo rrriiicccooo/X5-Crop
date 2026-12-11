@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
@@ -21,6 +22,7 @@ from .template_feasible_geometry import (
 from .model import (
     BoundaryAxis,
     BoundaryRole,
+    PositionSource,
 )
 from .output_model import (
     BoundaryProtectionFact,
@@ -529,6 +531,31 @@ def _frame_boundary_residuals(
         )
         for boundary in (frame.start, frame.end)
     }
+    scope = getattr(placement, 'photo_frame_measurement_scope', None)
+    scoped_native_spans = {} if scope is None or not orientation_slope else {
+        native.observation.observation_id: FiniteInterval(traces[0] - .5, traces[-1] + .5)
+        for native in (scope.domain.start, scope.domain.end) if native is not None and native.coordinate_authorized
+        if (traces := native.fact.trace_coordinates_px)
+    }
+    scoped_extrapolations = {}
+    for boundary in (frame.start, frame.end):
+        if boundary.position_source != PositionSource.OBSERVED_TRANSITION:
+            continue
+        evidence = boundary.line_evidence
+        measured = None if evidence is None else scoped_native_spans.get(evidence.observation_id)
+        if measured is None or evidence.effective_physical_line_region is None:
+            continue
+        # Protect every native direction within the original measurement span.
+        # Beyond either end, start the extra angular allowance at its actual
+        # native position. The inferred opposite keeps its complete allowance.
+        outward_extents = []
+        for edge, uncovered in ((measured.minimum, measured.minimum - cross_span.minimum),
+                                (measured.maximum, cross_span.maximum - measured.maximum)):
+            if uncovered > 0.0:
+                extent, _ = _sequence_line_extent(boundary, FiniteInterval.exact(edge), reachable_positions[boundary.role])
+                pad = orientation_slope * uncovered
+                outward_extents.append(FiniteInterval(extent.minimum - pad, extent.maximum + pad))
+        scoped_extrapolations[boundary.role] = tuple(outward_extents)
     cross_positions = {} if enclosing else {
         role: aperture_extent(role, sequence_span)
         for role in bindings
@@ -555,7 +582,10 @@ def _frame_boundary_residuals(
                 # the direct parent's state once, instead of combining an
                 # independent full-W shift with an already shifted state.
                 departure = max(departure,raw_departure)
-            if orientation_slope > 0.0:
+            if boundary.role in scoped_extrapolations:
+                for observed in scoped_extrapolations[boundary.role]:
+                    departure = max(departure, _sequence_outward_departure(boundary.role, observed, position, direction))
+            elif orientation_slope > 0.0:
                 departure = max(departure, orientation_slope * cross_span.width / 2.0)
             signed_departures[boundary.role] = departure
             base[boundary.role] += max(0.0, departure)
@@ -1021,8 +1051,6 @@ def _output_footprint_from_geometry(
     authority: Box,
     authority_profile_id: str,
     exterior_bottom_support=None,
-    carrier_exterior_support=None,
-    carrier_normal_limits=None,
     native_compartment_limits=None,
 ) -> OutputFootprint:
     """Same output kernel for real source input and exact report replay."""
@@ -1043,9 +1071,6 @@ def _output_footprint_from_geometry(
                                                    limit - state.bottom_at_lane_reference_px)
     local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
-    if carrier_exterior_support is not None:
-        mandatory = _carrier_protected_footprint(placement, frame, mandatory, carrier_exterior_support,
-                                                limits=carrier_normal_limits)
     native_protection = None
     if native_compartment_limits is not None:
         from .native_compartment_output import bound_native_compartment_output
@@ -1060,24 +1085,8 @@ def _output_footprint_from_geometry(
     if scope is not None and source_extent != scope.domain.source_extent:
         raise ValueError("scoped output source extent disagrees with Frame measurement scope")
     fixed_size = placement.source_scan_geometry.fixed_output_size
-    polygon = frame.canonical_source_polygon
-    preferred_center = ((min(x for x, _ in polygon) + max(x for x, _ in polygon)) / 2.0,
-                        (min(y for _, y in polygon) + max(y for _, y in polygon)) / 2.0)
-    requested = fixed_output_rectangle(fixed_size, placement.width_axis, mandatory,
-                                       source_extent, preferred_center=preferred_center)
-    authority_bounds = sampling_authority_bounds(authority, source_extent)
-    saturation = _saturation_facts(
-        requested,
-        mandatory,
-        authority,
-        source_extent,
-    )
-    source_boundary_only = all(fact.source_boundary for fact in saturation)
-    required = (
-        clip_convex_polygon_to_bounds(requested, authority_bounds)
-        if saturation and source_boundary_only
-        else requested
-    )
+    requested, required, saturation = _fixed_source_window(
+        placement, frame, mandatory, source_extent, authority)
     boundaries = _canonical_boundaries(frame)
     protections = tuple(
         BoundaryProtectionFact(
@@ -1129,6 +1138,36 @@ def _output_footprint_from_geometry(
         authority_profile_id=authority_profile_id,
         native_compartment_protection=native_protection,
     )
+
+
+def _fixed_source_window(placement, frame, mandatory, source_extent, authority):
+    polygon = frame.canonical_source_polygon
+    preferred_center = ((min(x for x, _ in polygon) + max(x for x, _ in polygon)) / 2.0,
+                        (min(y for _, y in polygon) + max(y for _, y in polygon)) / 2.0)
+    requested = fixed_output_rectangle(placement.source_scan_geometry.fixed_output_size,
+        placement.width_axis, mandatory, source_extent, preferred_center=preferred_center)
+    saturation = _saturation_facts(requested, mandatory, authority, source_extent)
+    required = (clip_convex_polygon_to_bounds(requested, sampling_authority_bounds(authority, source_extent))
+                if saturation and all(fact.source_boundary for fact in saturation) else requested)
+    return requested, required, saturation
+
+
+def reprotect_with_carrier(placement, projection, original, carrier, *, limits=None):
+    """Reuse original state protection when only the measured exterior bound changes."""
+    _assert_selected_output(placement, original)
+    if original.native_compartment_protection is not None:
+        raise ValueError('carrier reprotection requires the original unbounded Frame footprint')
+    frame = _frame(placement, original.envelope.lane_ordinal)
+    mandatory = _carrier_protected_footprint(placement, frame, original.mandatory_source_footprint,
+                                              carrier, limits=limits)
+    requested, required, saturation = _fixed_source_window(
+        placement, frame, mandatory, original.source_extent, original.sampling_authority_box)
+    boundaries = _canonical_boundaries(frame)
+    protections = tuple(replace(fact, required_expansion_px=_expansion_px(boundaries[fact.role], mandatory))
+                        for fact in original.boundary_protections)
+    return replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
+        required_source_footprint=required, boundary_protections=protections, saturation_facts=saturation,
+        enclosing_support_aperture_risk=_enclosing_support_aperture_risk(placement, frame, projection, requested=requested))
 
 
 def _carrier_protected_footprint(placement, frame, original, evidence, *, limits=None):

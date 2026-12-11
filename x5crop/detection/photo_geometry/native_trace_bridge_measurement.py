@@ -30,6 +30,10 @@ from .transition_peak_source import TransitionPeakTraceSource
 _PEAK_RECORD = struct.Struct("<q6db7x")
 _PEAK_HEX_SIZE = 2 * _PEAK_RECORD.size
 _LOCALIZATION_WIDTH = struct.Struct('<d')
+_PEAK_COLUMNS = np.dtype([
+    ("source", "<i8"), ("canonical", "<f8"), ("low", "<f8"), ("high", "<f8"),
+    ("scores", "<f8", 3), ("polarity", "i1"), ("reserved", "u1", 7),
+])
 
 
 def _integer(value, name, *, minimum=0):
@@ -256,15 +260,7 @@ class NativeTraceBridgeStrip:
                 or self.localization_widths_hex.strip('0123456789abcdef')
                 or self.localization_widths_hex and len(self.localization_widths_hex) != 16*self.peak_row_offsets[-1]):
             raise ValueError('bridge localization widths changed their complete peak table')
-        for first, last in zip(self.peak_row_offsets, self.peak_row_offsets[1:]):
-            if last - first > columns:
-                raise ValueError("bridge row has more candidates than source coordinates")
-            previous = self.coordinate_start_px - 1
-            for ordinal in range(first, last):
-                peak = _unpack_peak(self.peak_records_hex, ordinal,self.localization_widths_hex)
-                if not previous < peak.source_coordinate_px < self.coordinate_stop_px:
-                    raise ValueError("bridge peak rows changed their source order or corridor")
-                previous = peak.source_coordinate_px
+        self._validate_packed_peaks(columns)
         if type(self.original_trace_sources) is not tuple:
             raise ValueError("bridge trace sources must be frozen")
         previous = self.trace_start_px - 1
@@ -273,6 +269,37 @@ class NativeTraceBridgeStrip:
                     or not previous < source.trace_coordinate_px < self.trace_stop_px):
                 raise ValueError("bridge sources changed their original trace order")
             previous = source.trace_coordinate_px
+
+    def _validate_packed_peaks(self, columns):
+        # Check the entire captured table once. Consumers still decode only the
+        # requested rows into individual peak objects.
+        peaks = np.frombuffer(bytes.fromhex(self.peak_records_hex), dtype=_PEAK_COLUMNS)
+        if np.any(peaks['reserved']):
+            raise ValueError('packed bridge peak has nonzero reserved bytes')
+        source = peaks['source']
+        if np.any((source < self.coordinate_start_px) | (source >= self.coordinate_stop_px)):
+            raise ValueError('bridge peak rows changed their source order or corridor')
+        out_of_order = source[1:] <= source[:-1]
+        for first, last in zip(self.peak_row_offsets, self.peak_row_offsets[1:]):
+            if last - first > columns:
+                raise ValueError('bridge row has more candidates than source coordinates')
+            if 0 < first < len(source):
+                out_of_order[first-1] = False
+        if np.any(out_of_order):
+            raise ValueError('bridge peak rows changed their source order or corridor')
+        canonical, low, high = (peaks[field] for field in ('canonical', 'low', 'high'))
+        if (not all(np.isfinite(values).all() for values in (canonical, low, high))
+                or np.any((canonical < low) | (canonical > high))
+                or np.any((peaks['polarity'] < -1) | (peaks['polarity'] > 1))):
+            raise ValueError('bridge peak lost its original physical interval or polarity')
+        scores = peaks['scores']
+        if not np.isfinite(scores).all() or np.any(scores < 0):
+            raise ValueError('bridge peak contains invalid measurement scores')
+        if self.localization_widths_hex:
+            widths = np.frombuffer(bytes.fromhex(self.localization_widths_hex), dtype='<f8')
+            if (not np.isfinite(widths).all() or np.any(widths < 0)
+                    or np.any((canonical - widths/2 < low) | (canonical + widths/2 > high))):
+                raise ValueError('bridge localization left its complete physical group')
 
 
 def _unpack_peak(encoded, ordinal, localization_widths_hex=''):
@@ -731,9 +758,11 @@ def _strip(measured, block_start, start, stop, index, plan, sources, response_ca
             _append_peak_records(view,plan,peak_records,localization_widths)
         row_offsets.append(len(peak_records) // _PEAK_RECORD.size)
     masks = tuple(np.packbits(mask,bitorder='little').tobytes().hex() for mask in (positive,negative,credible))
+    encoded_peaks, encoded_widths = peak_records.hex(), localization_widths.hex()
+    del peak_records, localization_widths
     return NativeTraceBridgeStrip(index, start, stop, left, right,
-        *masks, peak_records.hex(), tuple(row_offsets),
-        tuple(sources[t] for t in _original_in_strip(plan, start, stop)),localization_widths.hex(),
+        *masks, encoded_peaks, tuple(row_offsets),
+        tuple(sources[t] for t in _original_in_strip(plan, start, stop)), encoded_widths,
         '' if tail is None else np.packbits(tail,bitorder='little').tobytes().hex())
 
 

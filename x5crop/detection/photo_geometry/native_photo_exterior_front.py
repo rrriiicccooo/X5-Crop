@@ -9,10 +9,9 @@ from scipy.ndimage import find_objects, label
 
 from ...domain import Box, FiniteInterval, ObservationId
 from .model import (
-    BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
+    BoundaryAxis, BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
     SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index,
 )
-from .native_exterior_cross_support import NATIVE_CODE
 from .native_photo_material_membership import _pack, _unpack
 
 
@@ -50,6 +49,10 @@ class PhotoExteriorPlan:
         return sum(math.floor(ray.position.minimum) - self.gap + self.window for ray in self.rays)
 
     @property
+    def front_read_rows(self):
+        return math.ceil(max(ray.position.maximum for ray in self.rays)) + self.gap + self.window
+
+    @property
     def value_visit_bound(self):
         return (256 * self.read_box.width * self.read_box.height + 96 * len(self.occupied_cells)
                 + 32 * (2 * self.radius + 1) * self.profile_row_count)
@@ -78,6 +81,7 @@ class PhotoExteriorFront:
     fronts: tuple[FiniteInterval, ...]
     original_scene_cells: tuple[PhotoExteriorCell, ...]
     exterior_mask_sha256: str
+    classified_front_mask_sha256: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,14 +211,25 @@ def _exterior_geometry(outside, plan):
     return tuple(fronts), cells, original_exterior
 
 
+def exterior_color_mask(pixels, direction, outer):
+    rgb = np.asarray(pixels, dtype=np.int32)
+    bound = np.asarray(outer, dtype=np.int32)
+    return ((rgb >= bound - NATIVE_CODE).all(axis=2) if direction > 0
+            else (rgb <= bound + NATIVE_CODE).all(axis=2))
+
+
+def exterior_mask_digest(mask):
+    return sha256(np.packbits(mask, bitorder='little').tobytes()).hexdigest()
+
+
 def _complete_exterior(plan, limits, outside):
     direction, outer, inner = limits
     geometry = _exterior_geometry(outside, plan)
     if geometry is None:
         return None, None
     fronts, cells, original_exterior = geometry
-    connected = sha256(np.packbits(original_exterior, bitorder='little').tobytes()).hexdigest()
-    front = PhotoExteriorFront(direction, tuple(map(int, outer)), tuple(map(int, inner)), fronts, cells, connected)
+    front = PhotoExteriorFront(direction, tuple(map(int, outer)), tuple(map(int, inner)), fronts, cells,
+        exterior_mask_digest(original_exterior), exterior_mask_digest(outside[:plan.front_read_rows]))
     return front, exterior_without_subresolution_marks(original_exterior, plan)
 
 
@@ -226,8 +241,7 @@ def observe_photo_exterior(pixels, plan):
     if limits is None:
         return PhotoExteriorRead(plan, profiles, None, None), None
     direction, outer, _ = limits
-    outside = ((rgb >= outer - NATIVE_CODE).all(axis=2) if direction > 0
-               else (rgb <= outer + NATIVE_CODE).all(axis=2))
+    outside = exterior_color_mask(rgb, direction, outer)
     front, exterior = _complete_exterior(plan, limits, outside)
     return PhotoExteriorRead(plan, profiles, _pack(outside), front), exterior
 
