@@ -1,4 +1,4 @@
-"""Measure both exposed carrier margins around a registered photo domain."""
+"""Measure exposed carrier margins around a registered photo domain."""
 
 from dataclasses import dataclass
 import math
@@ -7,7 +7,7 @@ import numpy as np
 from scipy.ndimage import find_objects, label
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
-from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_photo_material_membership import _pack, _unpack
 from .robust_line_fit import physical_line_region
 from .template_direct_role_authority import DirectRoleAuthorityBasis
@@ -35,19 +35,28 @@ class CarrierExteriorPlan:
     external_trace_cells: tuple[tuple[ObservationId, int], ...]
     top: CarrierSidePlan
     bottom: CarrierSidePlan
+    measured_sides: tuple[BoundaryRole, ...] = (BoundaryRole.TOP, BoundaryRole.BOTTOM)
+
+    def __post_init__(self):
+        if self.measured_sides not in ((BoundaryRole.TOP,), (BoundaryRole.BOTTOM,),
+                                       (BoundaryRole.TOP, BoundaryRole.BOTTOM)):
+            raise ValueError('carrier plan requires an ordered measured side')
+
+    @property
+    def side_plans(self):
+        return tuple(self.top if role == BoundaryRole.TOP else self.bottom for role in self.measured_sides)
 
     @property
     def value_visit_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
         cells = width // self.cell_size
-        return (160 * width * (self.top.row_count + self.bottom.row_count)
-                + self.top.contour_work_limit(cells) + self.bottom.contour_work_limit(cells))
+        return sum(160 * width * side.row_count + side.contour_work_limit(cells) for side in self.side_plans)
 
     @property
     def temporary_byte_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
-        return (88 * width * max(self.top.row_count, self.bottom.row_count)
-                + 2 * width * (self.top.row_count + self.bottom.row_count) + 65536)
+        rows = tuple(side.row_count for side in self.side_plans)
+        return 88 * width * max(rows) + 2 * width * sum(rows) + 65536
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,18 +76,24 @@ class CarrierSideObservation:
 @dataclass(frozen=True, slots=True)
 class CarrierExteriorObservation:
     plan: CarrierExteriorPlan
-    top: CarrierSideObservation
-    bottom: CarrierSideObservation
+    top: CarrierSideObservation | None
+    bottom: CarrierSideObservation | None
+
+    def __post_init__(self):
+        roles = tuple(role for role, read in ((BoundaryRole.TOP, self.top), (BoundaryRole.BOTTOM, self.bottom))
+                      if read is not None)
+        if roles != self.plan.measured_sides:
+            raise ValueError('carrier proof changed the original measured sides')
 
     @property
     def protected_normal_interval_px(self):
-        top = self.top.first_material_row_px - self.plan.top.kernel_width - .5
-        bottom = self.bottom.first_material_row_px - self.plan.bottom.kernel_width - .5
+        top = -.5 if self.top is None else self.top.first_material_row_px - self.plan.top.kernel_width - .5
+        bottom = -.5 if self.bottom is None else self.bottom.first_material_row_px - self.plan.bottom.kernel_width - .5
         return FiniteInterval(top, self.plan.source_normal_length - 1 - bottom)
 
     @property
     def retained_byte_bound(self):
-        return 4096 + self.top.retained_byte_bound + self.bottom.retained_byte_bound
+        return 4096 + sum(read.retained_byte_bound for read in (self.top, self.bottom) if read is not None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,11 +313,16 @@ def _measure_side(source, plan, side):
 
 def observe_carrier_extent(pixels, plan):
     start, stop = plan.source_trace_interval
-    top = _measure_side(pixels[:plan.top.row_count, start:stop], plan, plan.top)
-    if top is None:
-        return None
-    bottom = _measure_side(pixels[-plan.bottom.row_count:, start:stop][::-1], plan, plan.bottom)
-    if bottom is None or not set(top.exterior_anchor_cells).intersection(bottom.exterior_anchor_cells):
+    top = bottom = None
+    if BoundaryRole.TOP in plan.measured_sides:
+        top = _measure_side(pixels[:plan.top.row_count, start:stop], plan, plan.top)
+        if top is None:
+            return None
+    if BoundaryRole.BOTTOM in plan.measured_sides:
+        bottom = _measure_side(pixels[-plan.bottom.row_count:, start:stop][::-1], plan, plan.bottom)
+        if bottom is None:
+            return None
+    if top is not None and bottom is not None and not set(top.exterior_anchor_cells).intersection(bottom.exterior_anchor_cells):
         return None
     return CarrierExteriorObservation(plan, top, bottom)
 
@@ -313,6 +333,8 @@ def validate_carrier_extent(observation, plan):
     width = plan.source_trace_interval[1] - plan.source_trace_interval[0]
     cells = width // plan.cell_size
     for side, saved in ((plan.top, observation.top), (plan.bottom, observation.bottom)):
+        if saved is None:
+            continue
         transition = _unpack(saved.transition_mask_hex, (side.row_count - 2 * side.kernel_width + 1, cells))
         raw = _unpack(saved.non_exterior_mask_hex, (side.row_count, width))
         lo, hi = np.asarray(saved.reference_minimum), np.asarray(saved.reference_maximum)
@@ -320,6 +342,7 @@ def validate_carrier_extent(observation, plan):
                 or np.any(raw[:side.reference_row_count])
                 or _match_carrier(transition, raw, plan, side) != (saved.exterior_anchor_cells, saved.first_material_row_px)):
             raise ValueError('carrier extent lost its connected native material or exterior')
-    if (not set(observation.top.exterior_anchor_cells).intersection(observation.bottom.exterior_anchor_cells)
+    if (observation.top is not None and observation.bottom is not None
+            and not set(observation.top.exterior_anchor_cells).intersection(observation.bottom.exterior_anchor_cells)
             or observation.protected_normal_interval_px.width <= 0):
         raise ValueError('the two carrier margins lack a common exterior beyond the photo')

@@ -1170,6 +1170,21 @@ def reprotect_with_carrier(placement, projection, original, carrier, *, limits=N
         enclosing_support_aperture_risk=_enclosing_support_aperture_risk(placement, frame, projection, requested=requested))
 
 
+def carrier_required_normal_interval(placement, frame, trace_span):
+    """Find the complete original aperture a carrier measurement must retain."""
+    width_index = 0 if placement.width_axis == BoundaryAxis.X else 1
+    positions = [point[1 - width_index] for point in frame.canonical_source_polygon]
+    cross = placement.cross_fit
+    if cross.boundary_use == OutputBoundaryUse.APERTURE_PAIR:
+        for binding in cross.direct_bindings:
+            observed = _aperture_binding_positions(binding, lane_reference_trace_px=cross.lane_reference_trace_px,
+                support=trace_span, line_projection_basis=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION)
+            if not observed:
+                raise ValueError('carrier protection lacks a directly measured aperture')
+            positions.extend(observed)
+    return FiniteInterval(min(positions), max(positions))
+
+
 def _carrier_protected_footprint(placement, frame, original, evidence, *, limits=None):
     """Bound visible protection while retaining the original fitted geometry."""
     by_axis = tuple(zip(*original, strict=True))
@@ -1184,15 +1199,9 @@ def _carrier_protected_footprint(placement, frame, original, evidence, *, limits
     trace_span = evidence.plan.protected_trace_interval_px
     if not all(trace_span.contains(position) for position in traces):
         raise ValueError("carrier protection left its complete original photo range")
-    if not all(limits.contains(point[1-width_index]) for point in frame.canonical_source_polygon):
-        raise ValueError("carrier protection conflicts with the original photo placement")
-    cross = placement.cross_fit
-    if cross.boundary_use == OutputBoundaryUse.APERTURE_PAIR:
-        for binding in cross.direct_bindings:
-            positions = _aperture_binding_positions(binding, lane_reference_trace_px=cross.lane_reference_trace_px,
-                support=trace_span, line_projection_basis=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION)
-            if not positions or not all(limits.contains(value) for value in positions):
-                raise ValueError("carrier protection conflicts with a directly measured aperture")
+    required = carrier_required_normal_interval(placement, frame, trace_span)
+    if not limits.contains(required.minimum) or not limits.contains(required.maximum):
+        raise ValueError("carrier protection conflicts with the original photo placement or directly measured aperture")
     native_minimum = max(min(normals), limits.minimum)
     native_maximum = min(max(normals), limits.maximum)
     if native_minimum >= native_maximum:

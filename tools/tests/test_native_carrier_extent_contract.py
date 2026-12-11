@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 
 from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.native_carrier_extent import (
     CarrierExteriorPlan, CarrierSidePlan, observe_carrier_extent, validate_carrier_extent,
 )
@@ -37,6 +38,20 @@ class NativeCarrierExtentTest(unittest.TestCase):
     def test_a_ribbon_must_connect_to_the_measured_exterior_of_the_photo(self):
         self.pixels[125:145, 99:] = (62000, 63000, 61000)
         self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
+
+    def test_one_verified_margin_preserves_the_opposite_source_limit(self):
+        original = observe_carrier_extent(self.pixels, self.plan)
+        single = replace(self.plan, measured_sides=(BoundaryRole.BOTTOM,))
+        self.pixels[:30] = self.pixels[35, 0]
+        observation = observe_carrier_extent(self.pixels, single)
+        self.assertEqual(observation.protected_normal_interval_px,
+                         FiniteInterval(-.5, original.protected_normal_interval_px.maximum))
+        self.assertEqual(observation.bottom, original.bottom)
+        self.assertIsNone(observation.top)
+        self.assertLess(single.value_visit_bound, self.plan.value_visit_bound)
+        validate_carrier_extent(observation, single)
+        with self.assertRaisesRegex(ValueError, 'original measured sides'):
+            replace(observation, top=original.top)
 
     def test_distinct_full_edge_responses_in_one_carrier_share_one_protection_limit(self):
         self.pixels[22:35] = (42000, 43000, 41000)

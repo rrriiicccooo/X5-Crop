@@ -328,6 +328,8 @@ The program can follow a verified enclosure across the full photo width to measu
 uncertainty along the long edges and continues to allow for changes in direction beyond the original measurements.
 When a neighboring photo has measured top and bottom carrier edges, the program can check that the same material
 continues across the target photo and use its measured extent to check the crop.
+If the remaining budget permits measuring only one carrier edge, the program can use that edge's independent evidence
+to check the crop and retain the original protection on the opposite side.
 When a measurement window cuts off a peak group, the program checks the full observable source trace for the original
 peak and all physically compatible alternatives.
 The program reuses recorded source measurements to check the full segment between two verified boundary samples.

@@ -1,6 +1,6 @@
 """Observe a continuous exterior transition in the original short-axis pixels."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -427,6 +427,34 @@ def _reused_carrier(batch, scope, target):
     return None
 
 
+def _admitted_carrier_plan(plan, placements, ordinal, normal_span, height, maximum_visits, maximum_bytes):
+    if plan is None:
+        return None
+    if plan.value_visit_bound <= maximum_visits and plan.temporary_byte_bound <= maximum_bytes:
+        return plan
+    if not isinstance(plan, CarrierExteriorPlan):
+        return None
+    from .template_output import carrier_required_normal_interval
+
+    vacant = tuple(replace(plan, measured_sides=(role,)) for role in plan.measured_sides)
+    options = tuple(single for single in vacant if single.value_visit_bound <= maximum_visits
+                    and single.temporary_byte_bound <= maximum_bytes)
+    if not options:
+        return None
+    try:
+        required = tuple(carrier_required_normal_interval(p, p.frames[ordinal - 1], plan.protected_trace_interval_px)
+                         for p in placements)
+    except ValueError:
+        return None
+    possible = {BoundaryRole.TOP: min(span.minimum for span in required) - normal_span.minimum,
+                BoundaryRole.BOTTOM: normal_span.maximum - max(span.maximum for span in required)}
+    # Use the largest possible recovery consistent with the complete aperture
+    # ledger. This is a reading priority only. The original pixels must still
+    # prove the selected limit independently before rebuilding any window.
+    best = max(options, key=lambda single: possible[single.measured_sides[0]])
+    return best if possible[best.measured_sides[0]] >= normal_span.width - height else None
+
+
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
     earlier_reads=(),
@@ -459,14 +487,13 @@ def apply_registered_exterior_support(
             adjoining = (() if not 1 < ordinal < len(batch.assessments) else
                          (batch.assessments[ordinal - 2].registration.scope,
                           batch.assessments[ordinal].registration.scope))
-            carrier_plan = carrier_exterior_plan(
-                dimensions, target_span, FiniteInterval(min(normal_coordinates), max(normal_coordinates)),
-                scope, adjoining=adjoining,
-            )
+            normal_span = FiniteInterval(min(normal_coordinates), max(normal_coordinates))
+            carrier_plan = carrier_exterior_plan(dimensions, target_span, normal_span, scope, adjoining=adjoining)
             if carrier_plan is None:
                 carrier_plan = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior)
-            if (carrier_plan is not None and carrier_plan.temporary_byte_bound <= maximum_bytes
-                    and carrier_plan.value_visit_bound <= maximum_visits):
+            carrier_plan = _admitted_carrier_plan(carrier_plan, placements, ordinal, normal_span,
+                output.fixed_size.output_height_px, maximum_visits, maximum_bytes)
+            if carrier_plan is not None:
                 carrier = observe(ordinal, ordinal, carrier_plan)
                 report_read = (ScopedCarrierExtentRead if isinstance(carrier_plan, ScopedCarrierExtentPlan)
                                else CarrierExteriorRead)
@@ -496,6 +523,8 @@ def apply_registered_exterior_support(
 
         rebuilt = rebuild(None)
         if rebuilt is None:
+            if isinstance(carrier.plan, CarrierExteriorPlan) and len(carrier.plan.measured_sides) == 1:
+                return output, reads, False
             bounds = carrier.protected_normal_interval_px
             single = tuple(result for limits in (
                 FiniteInterval(bounds.minimum, carrier.plan.source_normal_length - .5),
