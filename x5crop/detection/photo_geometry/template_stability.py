@@ -124,6 +124,15 @@ def leave_one_anchor_out_phase_stability(
                 )
             )
         )
+        bands_by_id = {band.observation_id: band for band in reduced_bands}
+        center_ids = tuple(
+            identity for identity in phase_input.separator_center_source_ids
+            if identity in bands_by_id
+        )
+        if len(center_ids) < 3 or not any(
+            bands_by_id[identity].native_gap_bound is not None for identity in center_ids
+        ):
+            center_ids = ()
         reduced_ids = {item.observation_id for item in reduced}
         reduced_contact_edges = tuple(
             item
@@ -148,6 +157,7 @@ def leave_one_anchor_out_phase_stability(
                 phase_input,
                 observations=reduced,
                 separator_bands=reduced_bands,
+                separator_center_source_ids=center_ids,
                 outer_material_boundaries=(
                     reduced_outer_material_boundaries
                 ),
@@ -168,10 +178,7 @@ def leave_one_anchor_out_phase_stability(
                             phase_input.global_lattice_evidence
                             .pitch_observation_ids
                         )
-                        if identity
-                        in reduced_ids.union(
-                            band.observation_id for band in reduced_bands
-                        )
+                        if identity in reduced_ids or identity in bands_by_id
                     ),
                 ),
             )

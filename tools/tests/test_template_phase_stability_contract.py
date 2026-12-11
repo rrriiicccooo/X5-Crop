@@ -11,6 +11,7 @@ from tools.tests.template_test_support import (
     phase_template as template,
     unavailable_nominal_grid_prior,
 )
+from x5crop.detection.photo_geometry.observation_types import NativeSeparatorGapBound
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
 from x5crop.detection.photo_geometry.template_phase_model import (
     GlobalLatticeAuthorityEvidence,
@@ -187,6 +188,51 @@ class TemplatePhaseStabilityContractTest(unittest.TestCase):
                 AnchorDependencyEffect.UNRESOLVED_WITHOUT_ANCHOR,
             ),
         )
+
+    def test_stability_rechecks_the_remaining_registered_centers(self) -> None:
+        compiled = template(5)
+        observations = tuple(
+            replace(edge(f"center:{frame}:{side}", 40.0 + 120.0 * frame + offset), polarity=polarity)
+            for frame in range(compiled.count)
+            for side, offset, polarity in (("start", 0.0, 1), ("end", 100.0, -1))
+        )
+        measured, *ordinary = (
+            separator(f"center-band:{index}", left, right, FiniteInterval(19.0, 21.0))
+            for index, (left, right) in enumerate(zip(observations[1:-1:2], observations[2::2], strict=True))
+        )
+        measured = replace(measured, native_gap_bound=NativeSeparatorGapBound(
+            "center-stability-source", measured.observation_id, measured.left_edge_observation_id,
+            measured.right_edge_observation_id, 10.0, FiniteInterval(19.0, 21.0), FiniteInterval(18.0, 22.0),
+        ))
+        bands = (measured, *ordinary)
+        baseline = fit_template_phase(observations, compiled, separator_bands=bands)
+        self.assertEqual(baseline.status, PhaseFitStatus.RESOLVED)
+        band_ids = tuple(band.observation_id for band in bands)
+        for center_count in (3, 4):
+            centers = band_ids[:center_count]
+            inputs = TemplatePhaseInput(
+                observations=observations, separator_bands=bands, template=compiled,
+                scale_px_per_mm=None, holder_span_px=None, phase_authority_px=None,
+                calibrated_nominal_grid_prior=unavailable_nominal_grid_prior(compiled),
+                sequence_measurement_sets=(
+                    phase_sequence_measurement("center-stability", FiniteInterval(0.0, 800.0)),
+                ),
+                separator_center_source_ids=centers,
+            )
+            with self.subTest(center_count=center_count), patch(
+                "x5crop.detection.photo_geometry.template_stability.fit_template_phase_with_adjacency_relations",
+                return_value=baseline,
+            ) as refit:
+                leave_one_anchor_out_phase_stability(baseline, inputs)
+                by_removed_bands = {
+                    frozenset(band_ids).difference(band.observation_id for band in call.args[0].separator_bands):
+                    call.args[0].separator_center_source_ids
+                    for call in refit.call_args_list
+                }
+                self.assertEqual(by_removed_bands[frozenset()], centers)
+                self.assertEqual(by_removed_bands[frozenset((measured.observation_id,))], ())
+                expected = (centers[0], *centers[2:]) if center_count == 4 else ()
+                self.assertEqual(by_removed_bands[frozenset((ordinary[0].observation_id,))], expected)
 
     def test_leave_one_anchor_out_reports_lost_unknown_closure(self) -> None:
         coordinates = (

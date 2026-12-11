@@ -1462,6 +1462,8 @@ source pitch、base relation、direct separator refit、双候选 local completi
   原失败与工作量只传播一次。fit pass、hypothesis、role 与查询上限不增加。长片条中的两点还可能跨过一个或多个已测 local advance，
   只能缩小 pitch 搜索。至少三个独立 material 位置形成周期闭环后，separator lattice 才能自行收紧
   absolute phase；不同解释仍保留为离散 placement。
+- 开发报告的逐锚稳定性检查每次从原账本移除一个独立证据组。重新拟合只保留同次仍存在的分隔中心，
+  至少三个中心且仍含原生间距实测时才可继续使用该组中心。
 - 未标 ordinal 的 separator lattice 只枚举 `直接 band 对 × 有限 ordinal distance`，并在循环前
   检查编译上界；超界直接产生 `producer_bound_exceeded`，不截断候选。
 - 同一 template、integer offset 与 local topology 下，若两个 fit 只分别携带互补的 START/END
