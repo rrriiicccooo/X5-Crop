@@ -13,6 +13,7 @@ from x5crop.detection.photo_geometry.native_aperture_raster import (
     _material_bands, _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
 )
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentStage
+from x5crop.detection.photo_geometry.native_curved_aperture import validate_curved_aperture_attempt
 from x5crop.detection.photo_geometry.native_exterior_cross_support import NATIVE_CODE
 from x5crop.detection.photo_geometry.native_guarded_exterior import (
     GuardedMeasuredTerminalFront, guarded_exterior_edge_plans, guarded_exterior_read, reserve_guarded_exterior_read,
@@ -265,6 +266,9 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
         raise ValueError('guarded source ordinals changed the complete original role peak coordinates')
     reserve_guarded_ordinal_membership(work, expected_cells, positions)
     _validate_guarded_faces(evidence, inputs, donors[-1], resolutions, work)
+    if isinstance(fronts[0], GuardedMeasuredTerminalFront):
+        validate_curved_aperture_attempt(evidence.leading_aperture, query, evidence.terminal_reads[0],
+            evidence.divider_reads[0], content, transverse, work=_GuardedReadReplay(work))
     if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
         raise ValueError('guarded source ordinals lost or repeated an original source stage')
 

@@ -3861,12 +3861,21 @@ cross-height 别名实测分隔的一侧。两条原峰族保留各自坐标和�
 片基接面只在同一照片数、方向和实际序号进入直接角色资格，可作为已核验邻接的一侧。相邻角色仍依照原
 部分高度边对检查。原角色仍有分区歧义时不得恢复。规划、掩码解码、局部连通和双尺度取样在同一原图余额内逐阶段预付。
 
+低坐标端的外缘经原图复核后，`native_curved_aperture.py` 从已登记的原测线读取不透光引片及其首个明暗过渡。
+测量范围由该端原图接点、第一道已确认分隔和三个横向区的原占据观察共同确定。两个尺度的有符号过渡必须
+各自连到全套原测线。原引片的连续不透光测量需连到同一片基连通域，另一侧需连到同一画面的三个原场景格。
+只在片基和画面两侧均有连接的源列登记过渡区间，保留端翼与其他缺测列的不确定范围。
+引片接面及跨度独立于候选直线。已连接的原场景格可用于反证同一序号的历史边角色，须比较全部实际原始和
+后续几何。该测量的权限限于原图接面、场景归属及其反证。宽高、裁切保护和 Gate 继续读取各自的独立证明。
+原测线、局部接面及场景读数共用分区剩余额度。报告保存实际测量范围、掩码、每列区间和付费阶段，
+普通与开发验证均重放原来源连接、三个场景格及完整的费用顺序。
+
 `CommonPhaseOutput` 仅在单 lane 的实际原图分区、完整历史集合、独立共同 W/H、全部 aperture 成员预算及
 逐序号纹理保护均成立时生成。正式身份归属于共同裁切，原长轴解释继续保留。选中前使用实际共同多边形执行
 内容核验，选中后继续通过整源 Candidate／Decision Gate 和原 TIFF 写出流程。
 
-完整历史验证自报告 schema 195 起提供。schema 234 保存原图分区、共用工作账本、原生外缘接头、局部短边
-反证、长引片测线和原始 RGB 中位数、首尾独立宽度边对与正式共同选择。
+完整历史验证自报告 schema 195 起提供。schema 235 保存原图分区、共用工作账本、原生外缘接头、局部短边
+反证、长引片测线和原始 RGB 中位数、引片曲面接点、首尾独立宽度边对与正式共同选择。
 直接分区来源保存原料测量、真实末端、原场景登记、已付费的局部读区、分隔掩码和独立边对关联。
 报告校验复算采集时的掩码摘要，并重放读区、掩码连通性和分区。
 弯曲分隔路径保存原锚点归属、片基颜色过滤与原连通掩码、完整场景格、未归属项和单侧原峰连接。
@@ -4773,6 +4782,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_aperture_compartments.py`、`native_compartment_work.py` | 原 TIFF 分隔、终端与照片分区的独立关联；完整来源工作和继续存活的测量记账 |
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
+| `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
 | `photo_geometry/template_phase_native_output.py`、`template_cross_numeric_reuse.py` | 历史成员自己的原生域与完整输入核对、同源完整数值复用、独立逐照片输出资格；不借用当前解释权限或选择历史解释 |
 | `photo_geometry/template_member_numeric_work.py`、`template_cross_numeric_work.py`、`template_photo_frame_output_work.py` | 条件原生输出的实际比较、构造／验证／窗口循环与临时内存预留，沿用原历史工作池 |
 | `photo_geometry/template_member_refutation.py` | 归约本成员的明确原生物理反证；保留完整记录，解除具名条件解释的共同窗口义务；不将缺证当排除或选择 winner |

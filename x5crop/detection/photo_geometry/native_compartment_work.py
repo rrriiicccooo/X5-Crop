@@ -24,6 +24,9 @@ class NativeCompartmentStage(StrEnum):
     MATERIAL_FACE_CORE = "material_face_core"
     MATERIAL_FACE_SAMPLE = "material_face_sample"
     SOURCE_MEMBERSHIP = "source_membership"
+    APERTURE_FRONT_TRACES = "aperture_front_traces"
+    APERTURE_FRONT_NEIGHBORHOOD = "aperture_front_neighborhood"
+    APERTURE_FRONT_SCENE = "aperture_front_scene"
 
 
 @dataclass(frozen=True, slots=True)

@@ -23,6 +23,7 @@ class NativeOrdinalRoleEvidence:
     certified_material_edge_ids: tuple[ObservationId, ...] = ()
     terminal_content: NativeTerminalContent | None = None
     allow_scene_role_refutation: bool = True
+    verified_terminal_scenes: tuple[tuple[int, Box, ObservationId], ...] = ()
 
     @cached_property
     def positions_by_transition(self):
@@ -44,16 +45,15 @@ class NativeOrdinalRoleEvidence:
             frontiers.append((starting, ending))
         return tuple(frontiers)
 
-    def _scene_role_conflict(self, role_index, edge, shapes, indexes, source_increasing):
+    def _scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing):
         regions = raw_role_projection_regions(edge, shapes)
         if not regions:
             return None
-        for index in indexes:
-            box = self.original_witnesses[index][0]
+        for box, parent in witnesses:
             interval = project_role_at_cell(regions, box)
             if (interval.maximum < box.top-.5 if source_increasing else interval.minimum > box.bottom-.5):
                 return NativeSceneRoleRefutation(role_index, edge.observation_id,
-                    self.original_scene_parents[index], box, interval)
+                    parent, box, interval)
         return None
 
     def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
@@ -82,13 +82,19 @@ class NativeOrdinalRoleEvidence:
             position = index // 2
             part = self.compartments[position if self.direction > 0 else -position-1]
             if part.source_normal_extent_px.contains(edge.canonical_position_px):
-                if not self.allow_scene_role_refutation:
+                if not self.allow_scene_role_refutation and not self.verified_terminal_scenes:
                     continue
                 source_increasing = bool(index % 2) == (self.direction > 0)
-                indexes = self.extreme_scene_witnesses[part.ordinal-1][int(source_increasing)]
-                needed = tuple(witness for witness in indexes
-                    if (edge.canonical_position_px < self.original_witnesses[witness][0].top-.5
-                        if source_increasing else edge.canonical_position_px > self.original_witnesses[witness][0].bottom-.5))
+                if self.allow_scene_role_refutation:
+                    indexes = self.extreme_scene_witnesses[part.ordinal-1][int(source_increasing)]
+                    witnesses = tuple((self.original_witnesses[witness][0], self.original_scene_parents[witness])
+                                      for witness in indexes)
+                else:
+                    witnesses = tuple((box, parent) for ordinal, box, parent in self.verified_terminal_scenes
+                                      if ordinal == part.ordinal)
+                needed = tuple((box, parent) for box, parent in witnesses
+                    if (edge.canonical_position_px < box.top-.5
+                        if source_increasing else edge.canonical_position_px > box.bottom-.5))
                 if needed:
                     scene_cost = 16 * len(needed) * (2 + len(shapes))
                     if scene_cost > work_limit - spent:

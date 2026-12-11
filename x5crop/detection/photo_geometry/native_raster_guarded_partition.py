@@ -13,6 +13,7 @@ from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as
 from .native_aperture_raster import RasterDividerPlan, _material_bands, _read_stock, _scene_cells
 from .native_aperture_terminals import NativeTerminalSceneWitness, TerminalReadPlan, _scene_witnesses
 from .native_compartment_work import NativeCompartmentStage
+from .native_curved_aperture import CurvedApertureAttempt, observe_curved_aperture
 from .native_film_material import NativeFilmMaterialReference
 from .native_guarded_exterior import GuardedMeasuredTerminalFront, GuardedSourceExterior, observe_guarded_exterior_read
 from .native_guarded_material_faces import GuardedMaterialFaceRead, observe_guarded_material_faces
@@ -95,6 +96,7 @@ class GuardedRasterOrdinalEvidence:
     direction: int
     original_direct_positions: tuple[tuple[ObservationId, int, FiniteInterval], ...]
     face_read: GuardedMaterialFaceRead | None = None
+    leading_aperture: CurvedApertureAttempt | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
@@ -105,6 +107,8 @@ class GuardedRasterOrdinalEvidence:
                 or not self.stock_band_attempts or len(set(self.stock_band_attempts)) != len(self.stock_band_attempts)
                 or any(len(item.intersected_ordinals) > 1 for item in self.partition.unassigned)
                 or tuple(end.front.plan.increasing_side for end in self.terminal_reads) != (False, True)
+                or self.leading_aperture is not None and not isinstance(self.terminal_reads[0].front,
+                                                                       GuardedMeasuredTerminalFront)
                 or any(end.exterior.source_id != self.source_id for end in self.terminal_reads)
                 or sorted((*labels, *unassigned)) != list(range(len(self.original_content_cells)))
                 or tuple(part.ordinal for part in parts) != tuple(range(1, len(parts) + 1))):
@@ -117,11 +121,14 @@ class GuardedRasterOrdinalEvidence:
     @cached_property
     def ordinal_roles(self):
         cells = self.original_content_cells
+        aperture = None if self.leading_aperture is None else self.leading_aperture.read
         return NativeOrdinalRoleEvidence(self.direction, self.partition.compartments,
             tuple((box, region) for box, region, _ in cells),
             tuple(parent for _, _, parent in cells), self.original_direct_positions,
             allow_scene_role_refutation=all(isinstance(end.front, GuardedRasterTerminalFront)
-                                            for end in self.terminal_reads))
+                                            for end in self.terminal_reads),
+            verified_terminal_scenes=(() if aperture is None else tuple(
+                (1, item.box, item.content_observation_id) for item in aperture.scene_witnesses)))
 
 
     @cached_property
@@ -458,5 +465,7 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     face_read = observe_guarded_material_faces(pixels, query, tuple(certificates), donor, reference, edges, raw,
         resolutions, direction=direction, budget=budget, allow_cross_material=any(
             isinstance(front, GuardedMeasuredTerminalFront) for front in fronts))
+    aperture = (observe_curved_aperture(pixels, query, terminals[0], certificates[0], content, work=budget)
+                if isinstance(terminals[0].front, GuardedMeasuredTerminalFront) else None)
     return GuardedRasterOrdinalEvidence(source_id, query.lane_id, query.boundary_axis, pixels.shape[:2], terminals,
-        tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read)
+        tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read, aperture)

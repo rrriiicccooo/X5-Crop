@@ -171,6 +171,9 @@ qualification gaps. Raw observations with incomplete associations continue to re
 Original complete-photo boundaries independently accepted by every interpretation can establish common dimensions;
 each interpretation retains its own dimension ranges and protection requirements. Reports distinguish a positioning
 stage's common window from the complete historical set. Passing some stages still requires manual review.
+Where the film leader meets the image along a curve, X5 Crop can use the measured transition and the connected image
+in the first source compartment to check positioning interpretations. Unmeasured areas remain uncertain and the crop
+still has to pass protection checks for the whole photo.
 Reports identify the positioning set used by the current decision, distinguishing current gaps from historical results.
 This identity alone does not grant automatic-output eligibility.
 For overlapping photos, top/bottom support is partitioned at the native boundaries and checked against the proven overlap range.
