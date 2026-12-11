@@ -23,6 +23,8 @@ from x5crop.detection.photo_geometry.template_model import (
     TemplateSpec,
 )
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
+from x5crop.detection.photo_geometry.template_phase_observations import _facts, _separator_terminal_phase_seeds
+from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 from x5crop.detection.photo_geometry.template_pitch import (
     calibrate_template_source_pitch,
     close_separator_phase_hypothesis,
@@ -30,6 +32,7 @@ from x5crop.detection.photo_geometry.template_pitch import (
     refine_placement_pitch_interval,
     TemplatePitchCalibration,
     _independent_separator_centers,
+    compile_separator_pitch,
 )
 from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
@@ -122,6 +125,65 @@ def separator(
 
 
 class TemplatePitchContractTest(unittest.TestCase):
+    def test_two_measured_gaps_keep_one_independent_terminal_and_allow_an_unknown_opposite(self):
+        positions = (5, 105, 125, 225, 245, 345)
+        traced = (0, 10, 20)
+        edges = []
+        direction_band = FiniteInterval(-0.5, 0.5)
+        for i, position in enumerate(positions):
+            original = edge(f"native:{i}", position)
+            region = physical_line_region(tuple((trace, original.full_position_interval_px) for trace in traced),
+                                          0.01, original.reference_trace_px)
+            edges.append(replace(original, canonical_direction_degrees=0.0,
+                                 fit_direction_interval_degrees=direction_band,
+                                 full_direction_interval_degrees=direction_band,
+                                 physical_line_region=region,
+                                 qualified_anchor_roles=((BoundaryRole.START, BoundaryRole.END)[i % 2],)))
+        bands = (separator("first-gap", edges[1], edges[2]), separator("second-gap", edges[3], edges[4]))
+        facts = _facts(edges, registered_trace_positions_px=traced)
+        self.assertTrue(all(fact.source_spanning_direct_line for fact in facts))
+        args = (template(), FiniteInterval(0, 12), FiniteInterval(118, 126))
+        band_ids = tuple(band.observation_id for band in bands)
+        seeds = _separator_terminal_phase_seeds(bands, band_ids, facts[:-1], *args)
+        self.assertEqual(len(seeds), 1)
+        start = tuple((i, item.observation_id) for i, item in enumerate(edges[:-1]))
+        self.assertEqual(seeds[0].required_bindings, start)
+        correlated_terminal = replace(facts[0], evidence_group_id=facts[1].evidence_group_id)
+        self.assertEqual(_separator_terminal_phase_seeds(bands, band_ids, (correlated_terminal, *facts[1:-1]), *args), ())
+        end = (*start[1:], (5, edges[-1].observation_id))
+        complete = (*start, end[-1])
+        paired = _separator_terminal_phase_seeds(bands, band_ids, facts, *args)
+        self.assertEqual({item.required_bindings for item in paired}, {start, end, complete})
+
+    def test_two_observations_at_one_ordinal_cannot_create_an_independent_pitch_lattice(self):
+        observations = tuple(edge(f"seam:{i}", value)
+                             for i, value in enumerate((100, 120, 101, 121, 220, 240)))
+        bands = tuple(separator(f"band:{i}", observations[2*i], observations[2*i+1]) for i in range(3))
+        compiled = template()
+        control = compile_separator_pitch(compiled, compiled, observations, bands[1:],
+                                          holder_span_px=FiniteInterval(0, 340), max_lattice_hypotheses=100)
+        self.assertIsNotNone(control.phase_hypothesis_px)
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                configured = replace(compiled, direction=direction)
+                calibration = compile_separator_pitch(configured, configured, observations, bands,
+                                                      holder_span_px=FiniteInterval(0, 340), max_lattice_hypotheses=100)
+                self.assertIsNone(calibration.phase_authority_px)
+                self.assertEqual(calibration.pitch_observation_ids, ())
+                self.assertGreaterEqual(calibration.lattice_hypothesis_count, 2)
+
+    def test_three_distinct_separator_ordinals_can_calibrate_absolute_phase(self):
+        observations = tuple(edge(f"seam:{i}", value)
+                             for i, value in enumerate((100, 120, 220, 240, 340, 360)))
+        bands = tuple(separator(f"band:{i}", observations[2*i], observations[2*i+1]) for i in range(3))
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                compiled = replace(template(), count=4, direction=direction)
+                calibration = compile_separator_pitch(compiled, compiled, observations, bands,
+                                                      holder_span_px=FiniteInterval(0, 460), max_lattice_hypotheses=100)
+                self.assertIsNotNone(calibration.phase_authority_px)
+                self.assertEqual(calibration.direct_separator_ids, tuple(band.observation_id for band in bands))
+
     def test_correlated_material_positions_cannot_supply_independent_lattice_votes(self):
         observations = tuple(edge(f'edge:{index}',position)
                              for index,position in enumerate((100.0,120.0,220.0,240.0,340.0,360.0)))

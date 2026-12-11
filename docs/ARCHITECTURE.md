@@ -1457,6 +1457,13 @@ source pitch、base relation、direct separator refit、双候选 local completi
   继续全部普通竞争、原角色复核与安全 Gate。正向与反向均按物理顺序核对。同一 phase pass 至多扫描两个外侧角色，
   新 seed 和其完整六边键使用原 `H×max(6,R)`、临时存储和拟合上限，不增加 pass 或重读 TIFF。
   普通报告保留两处材料假设的原始 band／endpoint 账本并重放编译；开发报告还从原输入重放全部竞争。
+- 两处分隔带的四条边各有原跨条片直线域，且原完整区间各自证明正间距时，可与一条同样独立获权的
+  原生首边或末边提出五边初始化。中间格和已有外端的完整原生宽度域须有共同值，另一端仍由原测量
+  和资格流程判断。首末端各自只有一个独立实测边，而且三个完整原生宽度域具有共同值时，还提交一份
+  同时要求全部六条边的联合种子。每条原 edge 至多测试两个外端角色，六边联合至多一份。新增种子进入
+  既有 span 拟合批次，原普通种子与单端解释继续参与竞争。拟合后由原边和分隔材料核验各处实际间距，未定的末端继续接受
+  独立保护和预算检查。Span 额外存活量按 `1024+128D+640S` bytes 计入原 phase 峰值，S 为实际 span
+  种子数，所有拟合和场景复核共用原上限。
 - Source pitch 的物理区间由原边 `effective_full_position_interval_px` 传播：材料 band 中心使用两侧
   完整区间；placement 的同角色 advance 使用两端完整 anchor 区间及自身完整 adjacency prefix。
   统计 fit 区间和 native canonical coordinate 继续用于匹配与代表，不能替代完整物理范围
@@ -1478,7 +1485,9 @@ source pitch、base relation、direct separator refit、双候选 local completi
 - 开发报告的逐锚稳定性检查每次从原账本移除一个独立证据组。重新拟合只保留同次仍存在的分隔中心，
   至少三个中心且仍含原生间距实测时才可继续使用该组中心。
 - 未标 ordinal 的 separator lattice 只枚举 `直接 band 对 × 有限 ordinal distance`，并在循环前
-  检查编译上界；超界直接产生 `producer_bound_exceeded`，不截断候选。
+  检查编译上界；超界直接产生 `producer_bound_exceeded`。合并数值相容的间距和相位状态时保留全部原
+  band 到间隔序号的对应。只有每个序号和每个独立原 band 都唯一对应时，数值组才可授予材料 lattice
+  权限。同一片间位置的多次测量继续参加原边界竞争，独立位置只计各自已证明的序号。
 - 同一 template、integer offset 与 local topology 下，若两个 fit 只分别携带互补的 START/END
   observation，所有 phase、pitch 与 role interval 都相交，且同一 role 没有绑定不同物理 support，
   它们是一个连续 placement 的联合证据，不是 runner。合并只取联合可行区间与 observation 并集；

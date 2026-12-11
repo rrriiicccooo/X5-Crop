@@ -39,13 +39,13 @@ class TemplatePitchCalibration:
             raise TypeError("pitch calibration requires a template")
         if self.lattice_hypothesis_count < 0:
             raise ValueError("lattice hypothesis count cannot be negative")
-        if len(set(self.direct_separator_ids)) != len(
-            self.direct_separator_ids
-        ):
-            raise ValueError("separator calibration identities must be unique")
+        if (len(set(self.direct_separator_ids)) != len(self.direct_separator_ids)
+                or len(self.direct_separator_ids) >= self.template.count):
+            raise ValueError("separator calibration identities must fit distinct inter-frame ordinals")
         if (
             len(set(self.pitch_observation_ids))
             != len(self.pitch_observation_ids)
+            or len(self.pitch_observation_ids) >= self.template.count
             or any(
                 not isinstance(identity, ObservationId)
                 for identity in self.pitch_observation_ids
@@ -434,16 +434,17 @@ def _separator_lattice_pitch_interval(
         search_pitch
     )
     hypotheses: list[
-        tuple[FiniteInterval, FiniteInterval, tuple[ObservationId, ...]]
+        tuple[FiniteInterval, FiniteInterval, tuple[tuple[int, ObservationId], ...]]
     ] = []
     for left_index, (left_id, left_center_px) in enumerate(centers[:-1]):
         source_left_center = _axis_interval(left_center_px, direction)
         for right_id, right_center_px in centers[left_index + 1 :]:
             source_right_center = _axis_interval(right_center_px, direction)
-            left_center, right_center = sorted(
-                (source_left_center, source_right_center),
-                key=lambda interval: interval.center,
-            )
+            left_center, right_center = source_left_center, source_right_center
+            first_id, last_id = left_id, right_id
+            if direction < 0:
+                left_center, right_center = right_center, left_center
+                first_id, last_id = last_id, first_id
             advance = _advance_interval(left_center, right_center, 1)
             for ordinal_advance in range(1, target_template.count - 1):
                 measured = FiniteInterval(
@@ -493,15 +494,15 @@ def _separator_lattice_pitch_interval(
                         (
                             pitch,
                             phase,
-                            tuple(sorted((left_id, right_id), key=str)),
+                            ((left_ordinal, first_id), (left_ordinal + ordinal_advance, last_id)),
                         )
                     )
     if not hypotheses:
         return None, 0, False
     groups: list[
-        tuple[FiniteInterval, FiniteInterval, tuple[ObservationId, ...]]
+        tuple[FiniteInterval, FiniteInterval, set[tuple[int, ObservationId]]]
     ] = []
-    for pitch, phase, support_ids in hypotheses:
+    for pitch, phase, assignments in hypotheses:
         compatible = tuple(
             index
             for index, (group_pitch, group_phase, _ids) in enumerate(groups)
@@ -511,24 +512,27 @@ def _separator_lattice_pitch_interval(
         if len(compatible) > 1:
             return None, len(hypotheses), False
         if not compatible:
-            groups.append((pitch, phase, support_ids))
+            groups.append((pitch, phase, set(assignments)))
             continue
         index = compatible[0]
-        group_pitch, group_phase, group_ids = groups[index]
+        group_pitch, group_phase, group_assignments = groups[index]
         common_pitch = _intersect(group_pitch, pitch)
         common_phase = _intersect(group_phase, phase)
         if common_pitch is None or common_phase is None:
             raise AssertionError("compatible lattice group lost its intersection")
-        groups[index] = (
-            common_pitch,
-            common_phase,
-            tuple(sorted(set(group_ids).union(support_ids), key=str)),
-        )
+        group_assignments.update(assignments)
+        groups[index] = (common_pitch, common_phase, group_assignments)
     if len(groups) != 1:
         return None, len(hypotheses), False
-    pitch, phase, support_ids = groups[0]
+    pitch, phase, assignments = groups[0]
+    ordinals = {ordinal for ordinal, _ in assignments}
+    support_ids = {identity for _, identity in assignments}
+    if len(ordinals) != len(assignments) or len(support_ids) != len(assignments):
+        # Numerical compatibility cannot make one material opening into
+        # two locations, or give an observation two different assignments.
+        return None, len(hypotheses), False
     return (
-        _SeparatorLatticeFit(pitch, phase, support_ids),
+        _SeparatorLatticeFit(pitch, phase, tuple(sorted(support_ids, key=str))),
         len(hypotheses),
         False,
     )

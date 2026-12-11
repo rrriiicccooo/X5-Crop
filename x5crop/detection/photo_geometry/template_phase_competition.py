@@ -928,21 +928,27 @@ def fit_template_phase(
                 pitch0, phase_anchor_authority_ceiling, relations,
             )] = None
 
-    span_seeds = {}
+    span_seeds: dict[_candidate_model._PhaseSeed, tuple[ObservationId | None, ...]] = {}
     span_peak_bytes = 0
     if (
         not seed_registration_overflow
         and separator_phase_support_ids
-        and outer_material_boundaries
         and calibrated_nominal_grid_prior is not None
         and calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED
     ):
         assert phase_authority_px is not None
-        span_seeds = _observations._separator_span_phase_seeds(
-            phase_separator_bands, separator_phase_support_ids,
-            outer_material_boundaries, direct, template, phase_authority_px, pitch_authority,
-        )
-        span_peak_bytes = 1024 + 128 * len(direct) + 512 * len(span_seeds)
+        for seed in _observations._separator_terminal_phase_seeds(
+            phase_separator_bands, separator_phase_support_ids, direct, template,
+            phase_authority_px, pitch_authority,
+        ):
+            bound_roles = dict(seed.required_bindings)
+            span_seeds[seed] = tuple(bound_roles.get(role.role_index) for role in roles)
+        if outer_material_boundaries:
+            span_seeds.update(_observations._separator_span_phase_seeds(
+                phase_separator_bands, separator_phase_support_ids,
+                outer_material_boundaries, direct, template, phase_authority_px, pitch_authority,
+            ))
+        span_peak_bytes = 1024 + 128 * len(direct) + 640 * len(span_seeds)
         if span_seeds:
             span_peak_bytes += len(retained_seeds) * (128 + 16 * len(roles))
             for seed in tuple(span_seeds):
@@ -996,7 +1002,7 @@ def fit_template_phase(
 
     def fit_seeds(
         seed_batch: tuple[_candidate_model._PhaseSeed, ...],
-        spans: dict[_candidate_model._PhaseSeed, tuple[ObservationId, ...]] | None = None,
+        spans: dict[_candidate_model._PhaseSeed, tuple[ObservationId | None, ...]] | None = None,
     ) -> tuple[_candidate_model._BoundFit, ...]:
         return tuple(
             value
@@ -1030,7 +1036,7 @@ def fit_template_phase(
             )
             if value is not None
             and (spans is None or all(
-                binding is None or binding.observation_id == identity
+                identity is None or binding is None or binding.observation_id == identity
                 for binding, identity in zip(value.fit.role_bindings, spans[seed], strict=True)
             ))
             and _candidate_respects_holder_or_terminal_source(
@@ -1062,7 +1068,7 @@ def fit_template_phase(
             fitted_seeds = set(seeds)
             additional_seeds = tuple(
                 seed for seed, span in span_seeds.items()
-                if seed not in fitted_seeds and span not in complete_spans
+                if seed not in fitted_seeds and (None in span or span not in complete_spans)
             )
             local_candidates += fit_seeds(additional_seeds, span_seeds)
             seeds += additional_seeds

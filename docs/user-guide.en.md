@@ -80,6 +80,9 @@ Crop proposals distinguish outer ends from internal photo boundaries. Support qu
 mask an independently measured boundary at an internal position.
 Whole-strip spacing is calibrated from independently measured separators. Boundary pairs assigned within one
 interpretation constrain that interpretation's spacing.
+For a three-photo strip, two independently measured separators and one measured end can establish the
+photo positions together. The opposite end and crop window still need individual protection and margin checks.
+Repeated measurements of one separator count as a single gap location.
 With enough independently measured separators, the program fits their positions and the individual gaps together.
 Position anchors, common width, and pitch vary together while retaining the complete measurement ranges of direct
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not

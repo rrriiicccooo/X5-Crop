@@ -707,6 +707,116 @@ def _separator_phase_seeds(
     return tuple(seeds)
 
 
+def _native_span_width(
+    start: _candidate_model._AnchorFact, end: _candidate_model._AnchorFact, direction: int,
+) -> FiniteInterval:
+    return scale(subtract(end.full_interval_px, start.full_interval_px), direction)
+
+
+def _two_separator_span(
+    separator_bands: Sequence[SeparatorBandObservation],
+    separator_phase_support_ids: tuple[ObservationId, ObservationId],
+    by_id: Mapping[ObservationId, _candidate_model._AnchorFact],
+    direction: int,
+    width_authority: FiniteInterval,
+) -> tuple[tuple[_candidate_model._AnchorFact, ...], FiniteInterval] | None:
+    supports = set(separator_phase_support_ids)
+    bands = tuple(band for band in separator_bands if band.observation_id in supports)
+    if len(bands) != 2 or any(band.gap_interval_px.minimum <= 0 for band in bands):
+        return None
+    band_pairs = []
+    for band in bands:
+        left = by_id.get(band.left_edge_observation_id)
+        right = by_id.get(band.right_edge_observation_id)
+        if (
+            left is None or right is None
+            or not left.source_spanning_direct_line or not right.source_spanning_direct_line
+        ):
+            return None
+        band_pairs.append((left, right) if direction > 0 else (right, left))
+    band_pairs.sort(key=lambda pair: direction * pair[0].coordinate_px)
+    first_end, second_start, second_end, last_start = (*band_pairs[0], *band_pairs[1])
+    middle = (first_end, second_start, second_end, last_start)
+    if any(
+        direction * (right.coordinate_px - left.coordinate_px) <= 0
+        for left, right in zip(middle, middle[1:])
+    ):
+        return None
+    width = intersect(_native_span_width(second_start, second_end, direction), width_authority)
+    return None if width is None else (middle, width)
+
+
+def _separator_terminal_phase_seeds(
+    separator_bands: Sequence[SeparatorBandObservation],
+    separator_phase_support_ids: tuple[ObservationId, ObservationId],
+    direct: tuple[_candidate_model._AnchorFact, ...],
+    template: TemplateSpec,
+    phase_authority: FiniteInterval,
+    pitch_authority: FiniteInterval,
+) -> tuple[_candidate_model._PhaseSeed, ...]:
+    """Keep both registered gaps with one independent long-axis terminal."""
+    width_authority = FiniteInterval(
+        template.frame_width_px.minimum, template.frame_width_px.maximum,
+    )
+    direction = template.direction
+    span = _two_separator_span(separator_bands, separator_phase_support_ids,
+        {item.observation_id: item for item in direct}, direction, width_authority)
+    if span is None:
+        return ()
+    middle, width = span
+    end_first, start_second, end_second, start_last = middle
+    if (any(edge.line_evidence is None or edge.line_evidence.physical_line_region is None for edge in middle)
+            or _native_span_width(end_first, start_second, direction).minimum <= 0
+            or _native_span_width(end_second, start_last, direction).minimum <= 0):
+        return ()
+    first_groups = {item.evidence_group_id for item in middle[:2]}
+    last_groups = {item.evidence_group_id for item in middle[2:]}
+    if first_groups & last_groups:
+        return ()
+    material_groups = first_groups | last_groups
+    bindings = tuple((i, edge.observation_id) for i, edge in enumerate(middle, 1))
+    seeds = []
+    starts = []
+    ends = []
+    for terminal in direct:
+        if (not terminal.source_spanning_direct_line or not terminal.intrinsic_coordinate_basis
+                or terminal.line_evidence is None or terminal.line_evidence.physical_line_region is None
+                or terminal.evidence_group_id in material_groups):
+            continue
+        if (BoundaryRole.START in terminal.qualified_anchor_roles
+                and intersect(terminal.full_interval_px, phase_authority) is not None):
+            common = intersect(_native_span_width(terminal, end_first, direction), width)
+            if common is not None:
+                starts.append((terminal, common))
+                seeds.append(_candidate_model._PhaseSeed(
+                    terminal.coordinate_px, pitch_authority.center,
+                    ((0, terminal.observation_id), *bindings),
+                ))
+        if BoundaryRole.END in terminal.qualified_anchor_roles:
+            joint_width = intersect(_native_span_width(start_last, terminal, direction), width)
+            if (joint_width is not None and intersect(
+                subtract(end_first.full_interval_px, scale(joint_width, direction)), phase_authority,
+            ) is not None):
+                ends.append((terminal, joint_width))
+                seeds.append(_candidate_model._PhaseSeed(
+                    end_first.coordinate_px - direction * width_authority.center, pitch_authority.center,
+                    (*bindings, (5, terminal.observation_id)),
+                ))
+    if len(starts) == len(ends) == 1:
+        (start, first_width), = starts
+        (end, last_width), = ends
+        common = intersect(first_width, last_width)
+        if (
+            common is not None and start.evidence_group_id != end.evidence_group_id
+            and intersect(subtract(end_first.full_interval_px, scale(common, direction)), phase_authority) is not None
+        ):
+            seeds.append(_candidate_model._PhaseSeed(
+                start.coordinate_px, pitch_authority.center,
+                ((0, start.observation_id), *bindings, (5, end.observation_id)),
+            ))
+    return tuple(seeds)
+
+
 def _separator_span_phase_seeds(
     separator_bands: Sequence[SeparatorBandObservation],
     separator_phase_support_ids: tuple[ObservationId, ObservationId],
@@ -717,48 +827,20 @@ def _separator_span_phase_seeds(
     pitch_authority: FiniteInterval,
 ) -> dict[_candidate_model._PhaseSeed, tuple[ObservationId, ...]]:
     """Propose an independent terminal and its same-side advance on a measured span."""
+    if len({item.role for item in outer_material_boundaries}) != len(outer_material_boundaries):
+        return {}
     by_id = {item.observation_id: item for item in direct}
-    supports = set(separator_phase_support_ids)
-    bands = tuple(band for band in separator_bands if band.observation_id in supports)
-    if (
-        len(bands) != 2
-        or len({item.role for item in outer_material_boundaries}) != len(outer_material_boundaries)
-        or any(band.gap_interval_px.minimum <= 0 for band in bands)
-    ):
-        return {}
-    direction = template.direction
-    band_pairs = []
-    for band in bands:
-        left = by_id.get(band.left_edge_observation_id)
-        right = by_id.get(band.right_edge_observation_id)
-        if (
-            left is None or right is None
-            or not left.source_spanning_direct_line or not right.source_spanning_direct_line
-        ):
-            return {}
-        band_pairs.append((left, right) if direction > 0 else (right, left))
-    band_pairs.sort(key=lambda pair: direction * pair[0].coordinate_px)
-    first_end, second_start, second_end, last_start = (*band_pairs[0], *band_pairs[1])
-    middle = (first_end, second_start, second_end, last_start)
-    if any(
-        direction * (right.coordinate_px - left.coordinate_px) <= 0
-        for left, right in zip(middle, middle[1:])
-    ):
-        return {}
-    middle_groups = {item.binding_support_id for item in middle}
-
-    def native_width(
-        start: _candidate_model._AnchorFact,
-        end: _candidate_model._AnchorFact,
-    ) -> FiniteInterval:
-        return scale(subtract(end.full_interval_px, start.full_interval_px), direction)
-
     width_authority = FiniteInterval(
         template.frame_width_px.minimum, template.frame_width_px.maximum,
     )
-    width = intersect(native_width(second_start, second_end), width_authority)
-    if width is None:
+    direction = template.direction
+    span = _two_separator_span(
+        separator_bands, separator_phase_support_ids, by_id, direction, width_authority)
+    if span is None:
         return {}
+    middle, width = span
+    first_end, _, _, last_start = middle
+    middle_groups = {item.binding_support_id for item in middle}
     seeds = {}
     for material in outer_material_boundaries:
         if (
@@ -788,8 +870,8 @@ def _separator_span_phase_seeds(
             start, end = (terminal, opposite) if at_start else (opposite, terminal)
             if intersect(start.full_interval_px, phase_authority) is None:
                 continue
-            first_width = intersect(native_width(start, first_end), width)
-            if first_width is None or intersect(native_width(last_start, end), first_width) is None:
+            first_width = intersect(_native_span_width(start, first_end, direction), width)
+            if first_width is None or intersect(_native_span_width(last_start, end, direction), first_width) is None:
                 continue
             same_side = first_end if at_start else last_start
             advance = (
