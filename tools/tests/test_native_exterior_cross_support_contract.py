@@ -47,6 +47,22 @@ class NativeExteriorCrossSupportTest(unittest.TestCase):
         self.pixels[109, 22] = (12000, 15000, 14000)
         self.assertIsNone(observe_exterior_cross(self.pixels, self.plan))
 
+    def test_complete_rail_accounts_for_every_outward_pixel_and_every_bridge_column(self):
+        plan = replace(self.plan, complete_rail=True)
+        self.pixels[108:110, 21:23] = (12000, 15000, 14000)
+        observation = observe_exterior_cross(self.pixels, plan)
+        self.assertIsNotNone(observation)
+        self.assertGreaterEqual(observation.outer_limit_px, 109.5)
+        self.assertEqual(len(observation.dense_signed_witnesses), 110)
+        validate_exterior_cross_observation(observation, plan)
+
+        shortened = replace(observation, outward_prefix_rows=observation.outward_prefix_rows - 1)
+        with self.assertRaisesRegex(ValueError, "native feature outside its protection"):
+            validate_exterior_cross_observation(shortened, plan)
+
+        self.pixels[:75, 66] = self.pixels[75, 66]
+        self.assertIsNone(observe_exterior_cross(self.pixels, plan))
+
 
 if __name__ == "__main__":
     unittest.main()

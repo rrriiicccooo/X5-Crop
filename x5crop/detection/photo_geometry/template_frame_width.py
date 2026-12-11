@@ -734,33 +734,12 @@ def _direct_lattice_width_projection(
         for constraint in constraints
     ):
         return None
-    matrix = np.asarray(
-        [constraint.coefficients for constraint in constraints],
-        dtype=np.float64,
-    )
-    if int(np.linalg.matrix_rank(matrix)) != 3:
-        raise ValueError("retained direct lattice no longer has rank three")
-    centers: list[float] = []
-    intervals: list[FiniteInterval] = []
-    for constraint in constraints:
-        interval = constraint.value_interval_px
-        if interval is None:
-            raise ValueError("direct lattice constraint lacks a coordinate interval")
-        centers.append(interval.center)
-        intervals.append(interval)
-    center_values = np.asarray(centers, dtype=np.float64)
-    direct_solution = np.linalg.lstsq(matrix, center_values, rcond=None)[0]
-    estimator = np.linalg.pinv(matrix)[1]
-    residuals = np.abs(matrix @ direct_solution - center_values)
+    from .template_lattice_authority import direct_lattice_estimator
+
+    estimator, intervals = direct_lattice_estimator(constraints)
     minimum = 0.0
     maximum = 0.0
-    for coefficient, interval, residual in zip(
-        estimator,
-        intervals,
-        residuals,
-        strict=True,
-    ):
-        radius = 0.0 if residual <= 1.0e-7 else float(residual)
+    for coefficient, (interval, radius) in zip(estimator[1], intervals, strict=True):
         values = (
             coefficient * (interval.minimum - radius),
             coefficient * (interval.maximum + radius),

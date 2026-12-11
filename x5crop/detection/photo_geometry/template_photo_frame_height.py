@@ -682,7 +682,7 @@ def _scoped_direct_pair_physical_authority(
     )
 
 
-def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_calibration):
+def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_calibration,measured_contacts=()):
     """Qualify only this Frame's original partial roles with independent facts."""
     if (not isinstance(scope,PhotoFrameMeasurementScope)
             or not scope.domain.matches_sequence(sequence)):
@@ -734,6 +734,14 @@ def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_cal
         state=EvidenceState.UNAVAILABLE
         failure=DirectRoleApertureDomainFailureKind.TWO_SIDED_CROSS_DOMAIN_UNAVAILABLE
         native=scope.domain.start if fact.role_index%2==0 else scope.domain.end
+        contact=native.partial_contact
+        if contact is None and measured_contacts:
+            peer = fact.role_index + 1 if fact.role_index % 2 else fact.role_index - 1
+            other = sequence.role_bindings[peer] if 0 <= peer < len(sequence.role_bindings) else None
+            same_pair = tuple(proof for proof in measured_contacts if other is not None
+                and (proof.observation_id,proof.other_observation_id)==(binding.observation_id,other.observation_id))
+            if len(same_pair) == 1:
+                contact, = same_pair
         if independent:
             if (native is None or native.observation.observation_id!=binding.observation_id
                     or native.fact!=fact):
@@ -778,10 +786,10 @@ def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_cal
                     contained=domain.contains(traces.minimum,epsilon=1e-9) and domain.contains(traces.maximum,epsilon=1e-9)
                     state=EvidenceState.SUPPORTED if contained else EvidenceState.CONTRADICTED
                     failure=None if contained else DirectRoleApertureDomainFailureKind.SUPPORT_OUTSIDE_APERTURE_DOMAIN
-        elif independent_anchor and getattr(native,'partial_contact',None) is not None:
+        elif independent_anchor and contact is not None:
             # Pair contact covers the original partial edge's traces. The
             # observed short side still independently restricts that support.
-            observed=native.partial_contact.trace_extent_px
+            observed=contact.trace_extent_px
             native_positions=frame_partial_native_edge_projection(binding,native,traces)
             projected=frame_binding_projection(anchor,cross.lane_reference_trace_px,native_positions)
             lower=max(observed.minimum,projected.maximum) if anchor.role==BoundaryRole.TOP else observed.minimum

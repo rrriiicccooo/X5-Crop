@@ -31,6 +31,7 @@ from .native_scoped_carrier_extent import (
     ScopedCarrierExtent, ScopedCarrierExtentPlan, ScopedCarrierExtentRead, observe_scoped_carrier_extent,
     scoped_carrier_extent_plan, validate_scoped_carrier_extent,
 )
+from .output_model import OutputBoundaryUse
 from .robust_line_fit import physical_line_region
 
 
@@ -51,6 +52,7 @@ class ExteriorCrossPlan:
     flank_size: int
     exterior_reference_start_px: int
     anchors: tuple[ExteriorCrossAnchor, ...]
+    complete_rail: bool = False
 
     @property
     def sites(self):
@@ -89,12 +91,14 @@ class ExteriorCrossObservation:
     native_reference_maximum: tuple[tuple[float, float, float], ...]
     outward_incompatible_mask_hex: str
     dense_signed_witnesses: tuple[tuple[int, tuple[float, float, float]], ...]
+    outward_prefix_rows: int = 0
 
     @property
     def outer_limit_px(self):
         # Include the complete original response and the original outward
         # flank. The component's representative coordinate is never a limit.
-        return max(stop for _, stop in self.observed_interval_by_cell) + 2 * self.plan.flank_size + .5
+        last = max(stop for _, stop in self.observed_interval_by_cell)
+        return last + max(2 * self.plan.flank_size, self.plan.flank_size + self.outward_prefix_rows) + .5
 
     @property
     def retained_byte_bound(self):
@@ -171,7 +175,7 @@ def _expanded_aperture_interval(binding, trace, interval, stride):
                           max(interval.maximum, *(part.maximum for part in projected)))
 
 
-def exterior_cross_plan(dimensions, protected_span, prior_protected_outer_px, binding, scope):
+def exterior_cross_plan(dimensions, protected_span, prior_protected_outer_px, binding, scope, *, complete_rail=False):
     direct_lattice = scope.registered_trace_coordinates_px
     normal_scale = scope.original_bottom_query.boundary_axis_scale_px_per_mm.maximum
     trace_scale = scope.original_bottom_query.trace_axis_scale_px_per_mm.maximum
@@ -193,13 +197,16 @@ def exterior_cross_plan(dimensions, protected_span, prior_protected_outer_px, bi
     start = max(0, math.floor(low / stride) * stride)
     stop = min(width // stride * stride, math.ceil(high / stride) * stride)
     first = max(0, math.floor(min(item.aperture_interval_px.maximum for item in anchors)) - window)
+    if complete_rail:
+        first = min(first, max(0, math.floor(min(
+            part.minimum for part in scope.original_bottom_query.search_intervals_px)) - window))
     last = length
     reference = math.ceil(prior_protected_outer_px + .5)
     if not (start <= protected_span.minimum < protected_span.maximum < stop
             and all(start <= item.trace_px < stop for item in anchors)
             and first + 3*window <= reference <= last - window):
         return None
-    return ExteriorCrossPlan(protected_span, (start, stop), (first, last), stride, window, reference, anchors)
+    return ExteriorCrossPlan(protected_span, (start, stop), (first, last), stride, window, reference, anchors, complete_rail)
 
 
 def _signed_flank_contrast(rows, window):
@@ -212,6 +219,34 @@ def _protected_cells(plan):
     stride = plan.cell_size
     return (math.floor((plan.protected_trace_interval_px.minimum - start) / stride),
             math.floor((plan.protected_trace_interval_px.maximum - start) / stride))
+
+
+def _witness_cells(plan, anchors):
+    first, last = _protected_cells(plan)
+    if plan.complete_rail:
+        start = plan.source_trace_interval[0]
+        anchored = tuple((anchor.trace_px - start) // plan.cell_size for anchor in anchors)
+        first, last = min(first, *anchored), max(last, *anchored)
+    return first, last
+
+
+def _touches_read_boundary(plan, hits, anchors):
+    if not plan.complete_rail:
+        return bool(np.any(hits[[0, -1]]))
+    first, last = _protected_cells(plan)
+    start = plan.source_trace_interval[0]
+    anchored = tuple((item.trace_px - start) // plan.cell_size for item in anchors)
+    first = max((column for column in anchored if column < first), default=first)
+    last = min((column for column in anchored if column > last), default=last)
+    # A branch on the donor's inward side cannot limit the target. The
+    # complete continuation from the nearest donor to the target must be
+    # measured, and every outward column remains bounded up to the TIFF edge.
+    return bool(np.any(hits[0, first:last+1]) or np.any(hits[-1]))
+
+
+def _last_incompatible_prefix(mask):
+    rows = np.flatnonzero(np.any(mask, axis=1))
+    return int(rows[-1]) + 1 if rows.size else 0
 
 
 def _anchor_column(grid, plan, anchor):
@@ -292,7 +327,8 @@ def observe_exterior_cross(pixels, plan, *, prior=None):
         return None
     identity, = candidates
     hits = components == identity
-    if np.any(hits[[0, -1]]):
+    anchors = _confirmed_anchors(plan, hits)
+    if _touches_read_boundary(plan, hits, anchors):
         return None
     cells = np.flatnonzero(hits.any(axis=0))
     first_cell, last_cell = int(cells[0]), int(cells[-1])
@@ -305,11 +341,6 @@ def observe_exterior_cross(pixels, plan, *, prior=None):
         return None
     near = last_transition + window + 1 - first
     target = slice(first_protected, last_protected + 1)
-    exterior = tile_rows[reference:, target]
-    outside = tile_rows[near:, target]
-    extrema = (exterior.min(axis=0), exterior.max(axis=0), outside.min(axis=0), outside.max(axis=0))
-    if not _outward_levels_match(*extrema):
-        return None
     raw_reference = tiles[reference:, target]
     native_minimum = raw_reference.min(axis=(0, 2)).astype(np.int32)
     native_maximum = raw_reference.max(axis=(0, 2)).astype(np.int32)
@@ -317,14 +348,20 @@ def observe_exterior_cross(pixels, plan, *, prior=None):
     outward = tiles[near:, target]
     incompatible = np.any((outward < low[None, :, None, :]) | (outward > high[None, :, None, :]), axis=3)
     incompatible = incompatible.reshape(len(outward), -1)
-    if not _isolated_incompatible_pixels(incompatible):
+    prefix = _last_incompatible_prefix(incompatible) if plan.complete_rail else 0
+    exterior = tile_rows[reference:, target]
+    outside = tile_rows[near + prefix:, target]
+    extrema = (exterior.min(axis=0), exterior.max(axis=0), outside.min(axis=0), outside.max(axis=0))
+    if (near + prefix > reference or not _outward_levels_match(*extrema)
+            or not plan.complete_rail and not _isolated_incompatible_pixels(incompatible)):
         return None
     # Keep the complete connected interval plus one actual signed reading
-    # from every original source column within the protected cells.
-    target_intervals = intervals[first_protected - first_cell:last_protected - first_cell + 1]
+    # from every original source column between the donors and the target.
+    first_witness, last_witness = _witness_cells(plan, anchors)
+    target_intervals = intervals[first_witness - first_cell:last_witness - first_cell + 1]
     witnesses = []
     columns = np.arange(stride)
-    for cell, (a, b) in enumerate(target_intervals, first_protected):
+    for cell, (a, b) in enumerate(target_intervals, first_witness):
         raw = tiles[a - window - first:b + window - first, cell]
         response = _signed_flank_contrast(raw, window)
         matched = np.all(response >= NATIVE_CODE / 2, axis=2) & np.any(response >= NATIVE_CODE, axis=2)
@@ -333,10 +370,10 @@ def observe_exterior_cross(pixels, plan, *, prior=None):
         rows = matched.argmax(axis=0)
         witnesses.extend((a + int(row), tuple(float(value) for value in rgb))
                          for row, rgb in zip(rows, response[rows, columns], strict=True))
-    return ExteriorCrossObservation(plan, first_cell, intervals, _confirmed_anchors(plan, hits), _pack(hits),
+    return ExteriorCrossObservation(plan, first_cell, intervals, anchors, _pack(hits),
         *(tuple(tuple(float(value) for value in rgb) for rgb in levels)
           for levels in (*extrema, native_minimum, native_maximum)),
-        _pack(incompatible), tuple(witnesses))
+        _pack(incompatible), tuple(witnesses), prefix)
 
 
 def validate_exterior_cross_observation(observation, plan):
@@ -357,7 +394,7 @@ def validate_exterior_cross_observation(observation, plan):
     target_start, target_stop = _protected_cells(plan)
     if (first_cell != observation.first_cell or intervals != observation.observed_interval_by_cell
             or not first_cell <= target_start <= target_stop <= last_cell
-            or np.any(hits[[0, -1]]) or observation.outer_limit_px >= plan.exterior_reference_start_px
+            or _touches_read_boundary(plan, hits, anchors) or observation.outer_limit_px >= plan.exterior_reference_start_px
             or anchors != observation.participating_anchors or len({anchor.region for anchor in anchors}) < 2
             or not _keeps_physical_line(plan, first_cell, intervals)):
         raise ValueError("exterior transition changed its full region or independent exterior anchors")
@@ -374,9 +411,12 @@ def validate_exterior_cross_observation(observation, plan):
         raise ValueError("exterior transition lost the measured material up to the TIFF edge")
     near = max(stop for _, stop in intervals) + radius + 1
     mask = _unpack(observation.outward_incompatible_mask_hex, (last - near, target_size * stride))
-    if np.any(mask[plan.exterior_reference_start_px - near:]) or not _isolated_incompatible_pixels(mask):
+    if (np.any(mask[plan.exterior_reference_start_px - near:])
+            or observation.outward_prefix_rows != (_last_incompatible_prefix(mask) if plan.complete_rail else 0)
+            or not plan.complete_rail and not _isolated_incompatible_pixels(mask)):
         raise ValueError("exterior transition left a connected native feature outside its protection")
-    target_intervals = intervals[target_start - first_cell:target_stop - first_cell + 1]
+    first_witness, last_witness = _witness_cells(plan, anchors)
+    target_intervals = intervals[first_witness - first_cell:last_witness - first_cell + 1]
     witnesses = observation.dense_signed_witnesses
     if len(witnesses) != len(target_intervals) * stride:
         raise ValueError("exterior transition omitted an original source column")
@@ -414,7 +454,7 @@ class ExteriorCrossReplay:
             raise ValueError("exterior support reported an unstarted measurement")
 
 
-def _independent_bottom(assessment):
+def _independent_bottom(assessment, *, require_spanning=True):
     from .template_cross_model import CrossFitStatus
 
     if assessment.competition.status != CrossFitStatus.RESOLVED:
@@ -424,12 +464,18 @@ def _independent_bottom(assessment):
         if not fit.direct_pair:
             return None
         bottom, = (binding for binding in fit.direct_bindings if binding.role == BoundaryRole.BOTTOM)
-        if (not bottom.role_authorized or not bottom.source_spanning_continuous
+        if (not bottom.role_authorized or require_spanning and not bottom.source_spanning_continuous
                 or bottom.independent_support_region_count < 3 or bottom.effective_physical_line_region is None
                 or bottom.conditional_family_ids or anchor is not None and bottom != anchor):
             return None
         anchor = bottom
     return anchor
+
+
+def _target_side_inferred(assessment):
+    return bool(assessment.member_fits) and all(fit.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+        and tuple(binding.role for binding in fit.direct_bindings) == (BoundaryRole.TOP,)
+        for fit in assessment.member_fits)
 
 
 def _reused_carrier(batch, scope, target):
@@ -505,7 +551,6 @@ def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
     earlier_reads=(), from_following=False,
 ):
-    from .output_model import OutputBoundaryUse
     from .template_feasible_geometry import refine_inferred_bottom_projection
     from .template_output import (
         _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope, reprotect_with_carrier,
@@ -678,15 +723,23 @@ def apply_registered_exterior_support(
            for placement in placements):
         return output, (), False
     reads, spent, retained = [], 0, 0
-    for index in (ordinal-2, ordinal):
+    for offset in (-1, 1, -2, 2):
+        index = ordinal - 1 + offset
         if not 0 <= index < len(batch.assessments):
             continue
+        complete_rail = abs(offset) == 2
+        if complete_rail:
+            if reads and not reads[0].plan.complete_rail:
+                break
+            neighbor = batch.assessments[(ordinal - 1 + index) // 2]
+            if not _target_side_inferred(neighbor):
+                continue
         assessment = batch.assessments[index]
-        anchor = _independent_bottom(assessment)
+        anchor = _independent_bottom(assessment, require_spanning=not complete_rail)
         if anchor is None:
             continue
         plan = exterior_cross_plan(dimensions, target_span, max(normal_coordinates), anchor,
-                                   assessment.registration.scope)
+                                   assessment.registration.scope, complete_rail=complete_rail)
         if (plan is None or retained+plan.temporary_byte_bound > maximum_bytes
                 or spent + plan.value_visit_bound > maximum_visits):
             continue

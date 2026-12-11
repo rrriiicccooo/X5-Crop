@@ -38,8 +38,7 @@ def validate_native_support_connections(record, *, read_proof):
             raise ValueError('support connection report changed its original source identity')
         validate_peak_source_measurements(evidence.measurements, source_id=source_id, source_extent=extent)
         replay_native_support_connection_evidence(evidence, batch)
-        if (lane['peak_temporary_bytes'] < evidence.source_peak_temporary_byte_bound
-                or attempt.plan.support_connection_retained_byte_bound != evidence.work.retained_bytes):
+        if lane['peak_temporary_bytes'] < attempt.plan.support_connection_peak_temporary_byte_bound:
             raise ValueError('support connection report dropped its started work or retained lifetime')
         if common is None:
             continue

@@ -100,12 +100,16 @@ def read_photo_frame_output_records(lane, *, source_output_count, read_proof):
         raise ValueError("native Frame output work lost its complete original collection")
     authority = (None if lane["common_h_authority"] is None
                  else read_proof(lane["common_h_authority"], CommonHOutputAuthority))
+    from x5crop.detection.photo_geometry.native_frame_contact_stage import NativeFrameContactStage
+
     attempt = PhotoFrameOutputAttempt(**{
         **work,
         "plan": read_proof(work["plan"], PhotoFrameOutputPlan),
         "failure": None if work["failure"] is None else read_proof(work["failure"], DetectionFailureFact),
         "support_connection_evidence": (None if work["support_connection_evidence"] is None else
             read_proof(work["support_connection_evidence"], NativeSupportConnectionEvidence)),
+        "partial_contact_stage": (None if work["partial_contact_stage"] is None else
+            read_proof(work["partial_contact_stage"], NativeFrameContactStage)),
         "common_output": common,
         "authority": authority,
     })

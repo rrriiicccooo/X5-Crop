@@ -898,7 +898,8 @@ def _registration_domains(phase, source_width_authority, sequence_edges, *, sour
         return None, (), visits, retained, True
     body, domains = prepare_lattice_photo_frame_domains(phase.best, phase.direct_role_binding_authority,
         lattice, sequence_edges, source_extent=source_extent, width_axis=width_axis,
-        separator_rails=separator_rails, **scope_arguments)
+        separator_rails=separator_rails, allow_direct_boundary_envelope=phase.status == PhaseFitStatus.RESOLVED,
+        **scope_arguments)
     if body is not None and (body.planning_visit_bound, body.retained_byte_bound) != bounds:
         raise ValueError('Frame lattice proof changed its admitted original-input bounds')
     return body, domains, visits, retained, False

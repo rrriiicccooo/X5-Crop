@@ -16,7 +16,9 @@ from types import MappingProxyType
 from ...domain import EvidenceState, FiniteInterval, WorkspaceExtent
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC
 from .template_direct_role_authority import DirectRoleBindingAuthority
-from .template_lattice_authority import global_lattice_authority_matches_fit
+from .template_lattice_authority import (
+    direct_lattice_reference_role_intervals, global_lattice_authority_matches_fit,
+)
 from .template_model import (
     LatticeParameterFitBasis,
     OverlapRelation,
@@ -28,6 +30,7 @@ from .template_phase_model import (
     GlobalLatticeAuthority,
     GlobalLatticeAuthorityBasis,
     PhaseFitStatus,
+    GlobalLatticeConstraintKind,
 )
 from .template_photo_frame_support import PhotoFrameNativeInput, registered_frame_side_inputs
 from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX
@@ -39,6 +42,7 @@ class PhotoFrameSpatialDomainBasis(str, Enum):
     DIRECT_LATTICE = 'direct_lattice'
     ORDERED_NATIVE_BOUNDARIES = 'ordered_native_boundaries'
     CALIBRATED_NOMINAL_GRID = 'calibrated_nominal_grid'
+    DIRECT_LATTICE_ENVELOPE = 'direct_lattice_envelope'
 
 
 def ordered_native_role_intervals(fit, native_inputs):
@@ -239,6 +243,11 @@ def lattice_photo_frame_input_bounds(
     work += 32 * vertices
     work += 8 * roles * roles * max(1, native)
     retained = 16384 + 2048 * roles + 1024 * native
+    if not nominal_requested:
+        # Reserve the fixed rank-three estimator, each role's projection of
+        # the entire constraint set, and both passes over measured gap prefixes.
+        work += 1024 + 256 * constraint_count * (roles + 1) + 64 * roles * roles
+        retained += 2048 + 64 * (roles + constraint_count)
     if nominal_requested:
         # The new scope retains only immutable parent references. Charge the
         # actual Grid/evidence/anchor/role/fact metadata touched by validation
@@ -284,12 +293,15 @@ class QualifiedLatticePhotoFrameInput:
     def __post_init__(self):
         fit, lattice, direct = self.fit, self.lattice_authority, self.direct_role_authority
         nominal_basis = self.basis == PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID
+        direct_envelope = self.basis == PhotoFrameSpatialDomainBasis.DIRECT_LATTICE_ENVELOPE
         nominal_requested = (
-            self.nominal_grid_evidence is not None or self.phase_status is not None
+            self.nominal_grid_evidence is not None or self.phase_status is not None and not direct_envelope
         )
         if (
             not isinstance(direct, DirectRoleBindingAuthority)
             or not isinstance(self.basis, PhotoFrameSpatialDomainBasis)
+            or direct_envelope and (self.phase_status != PhaseFitStatus.RESOLVED
+                                    or direct.state == EvidenceState.CONTRADICTED)
             or nominal_basis and not nominal_requested
             or not nominal_basis and nominal_requested
         ):
@@ -342,6 +354,11 @@ class QualifiedLatticePhotoFrameInput:
                     raise ValueError('photo lattice scope borrowed an unrelated separator contact')
         if not self.native_inputs or len({item.observation.reference_trace_px for item in self.native_inputs}) != 1:
             raise ValueError('photo lattice scope requires one original coordinate reference')
+        if direct_envelope:
+            authorized = {item.role_index for item in self.native_inputs if item.coordinate_authorized}
+            if any(constraint.role_index not in authorized for constraint in lattice.constraints
+                   if constraint.kind == GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE):
+                raise ValueError('direct lattice envelope requires every independent original anchor')
         if (self.basis == PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
                 and self.ordered_role_intervals_px is None):
             raise ValueError('ordered photo scope lacks independent bounds for every role')
@@ -352,9 +369,19 @@ class QualifiedLatticePhotoFrameInput:
 
     @property
     def role_intervals_px(self):
-        return (self.ordered_role_intervals_px
-                if self.basis == PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
-                else self.fit.model_full_role_intervals_px)
+        if self.basis == PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES:
+            return self.ordered_role_intervals_px
+        if self.basis == PhotoFrameSpatialDomainBasis.DIRECT_LATTICE_ENVELOPE:
+            return self.direct_role_intervals_px
+        return self.fit.model_full_role_intervals_px
+
+    @cached_property
+    def direct_role_intervals_px(self):
+        measured = direct_lattice_reference_role_intervals(self.fit, self.lattice_authority)
+        # The measured direct scope retains the full original Grid family.
+        # An unqualified native side is also retained as protection below.
+        return tuple(FiniteInterval(min(current.minimum, observed.minimum), max(current.maximum, observed.maximum))
+                     for current, observed in zip(self.fit.model_full_role_intervals_px, measured, strict=True))
 
     @cached_property
     def native_by_role(self):
@@ -373,7 +400,7 @@ class QualifiedLatticePhotoFrameInput:
             self.lattice_authority,
             edges,
             nominal_grid_evidence=self.nominal_grid_evidence,
-            phase_status=self.phase_status,
+            phase_status=self.phase_status if self.basis == PhotoFrameSpatialDomainBasis.CALIBRATED_NOMINAL_GRID else None,
         )
 
     @property
@@ -519,6 +546,7 @@ def prepare_lattice_photo_frame_domains(
     nominal_grid_evidence=None,
     phase_status=None,
     separator_rails=None,
+    allow_direct_boundary_envelope=False,
 ):
     """Preserve an executed proof body even when its full interior is empty."""
     nominal_requested = (
@@ -578,18 +606,26 @@ def prepare_lattice_photo_frame_domains(
                    or not -0.5 <= item.observation.reference_trace_px <= length - 0.5
                    for item in native)):
         return None, ()
+    direct_envelope = False
     if ordered and ordered_native_role_intervals(fit, tuple(native)) is None:
-        return None, ()
+        if not allow_direct_boundary_envelope or nominal_requested or direct.state == EvidenceState.CONTRADICTED:
+            return None, ()
+        authorized = {item.role_index for item in native if item.coordinate_authorized}
+        if any(item.role_index not in authorized for item in lattice.constraints
+               if item.kind == GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE):
+            return None, ()
+        direct_envelope = True
+        basis = PhotoFrameSpatialDomainBasis.DIRECT_LATTICE_ENVELOPE
+    elif ordered and not nominal_requested:
+        basis = PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
     evidence = QualifiedLatticePhotoFrameInput(
         fit,
         lattice,
         direct,
         tuple(native),
-        PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
-        if ordered and not nominal_requested
-        else basis,
+        basis,
         nominal_grid_evidence=nominal_grid_evidence,
-        phase_status=phase_status,
+        phase_status=PhaseFitStatus.RESOLVED if direct_envelope else phase_status,
     )
     domains = tuple(LatticePhotoFrameDomain(source_extent, width_axis, evidence, ordinal)
                     for ordinal in range(1, fit.template.count + 1))

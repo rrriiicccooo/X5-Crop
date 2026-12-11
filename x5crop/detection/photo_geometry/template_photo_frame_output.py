@@ -19,6 +19,7 @@ from .template_feasible_geometry import project_format_placement, support_connec
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import common_h_output_footprint,output_footprint_from_template_placement
 from .native_support_connections import NativeSupportConnectionEvidence, remaining_exterior_value_visits
+from .native_frame_contact_stage import NativeFrameContactStage
 from .template_photo_frame_height import (
     frame_partial_role_aperture_authority,native_photo_frame_height_calibration,
     native_photo_frame_height_measurement_bounds,
@@ -187,6 +188,7 @@ class PhotoFrameOutputAttempt:
     partial_role_evaluation_count: int = 0
     output_size_measurement_started: bool = False
     support_connection_evidence: NativeSupportConnectionEvidence | None = None
+    partial_contact_stage: NativeFrameContactStage | None = None
 
     def __post_init__(self):
         if (not isinstance(self.plan,PhotoFrameOutputPlan) or type(self.height_measurement_started) is not bool
@@ -202,10 +204,14 @@ class PhotoFrameOutputAttempt:
                                                or self.common_output is not None)):
             raise ValueError('Frame output attempt exposed an unadmitted or incomplete prefix')
         support = self.support_connection_evidence
+        partial = self.partial_contact_stage
         if (support is not None and not isinstance(support, NativeSupportConnectionEvidence)
-                or self.plan.support_connection_retained_byte_bound != (0 if support is None else support.work.retained_bytes)
-                or self.plan.support_connection_peak_temporary_byte_bound != (
-                    0 if support is None else support.source_peak_temporary_byte_bound)):
+                or partial is not None and not isinstance(partial, NativeFrameContactStage)
+                or self.plan.support_connection_retained_byte_bound != ((0 if support is None else support.work.retained_bytes)
+                    + (0 if partial is None else partial.retained_bytes))
+                or self.plan.support_connection_peak_temporary_byte_bound != max(
+                    0 if support is None else support.source_peak_temporary_byte_bound,
+                    0 if partial is None else partial.source_peak_bytes)):
             raise ValueError('Frame output attempt dropped its source-owned connection lifetime')
         common=self.common_output
         exterior = None if common is None else common.exterior_cross_stage
@@ -261,7 +267,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         width_authority_px,height_authority_px,outer_placement,source_output_count,
         conditional_context=None,numeric_work=None,remaining_temporary_bytes=None,
         support_connection_evidence=None, exterior_source_id=None, exterior_observe=None, exterior_value_visit_bound=0,
-        exterior_prior_retained_bytes=0):
+        exterior_prior_retained_bytes=0, partial_contact_stage=None):
     """One fixed source size; complete separate uncertainty sets for every slot."""
     if not batch.complete:
         raise ValueError('Frame common output requires the entire independent Cross batch')
@@ -274,6 +280,16 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                 or batch.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE
                 or support_connection_evidence.source_extent != batch.frame_scopes[0].domain.source_extent):
             raise ValueError('Frame connection evidence borrowed a historical interpretation or source')
+    if partial_contact_stage is not None and (
+            not isinstance(partial_contact_stage, NativeFrameContactStage) or conditional_context is not None
+            or partial_contact_stage.source_extent != batch.frame_scopes[0].domain.source_extent
+            or exterior_source_id is not None and (partial_contact_stage.source_id != exterior_source_id
+                or partial_contact_stage.budget.maximum_value_visits != exterior_value_visit_bound
+                or partial_contact_stage.budget.prior_retained_byte_bound != exterior_prior_retained_bytes)):
+        raise ValueError('Frame partial contact evidence borrowed another source or output reserve')
+    partial_contacts = () if partial_contact_stage is None else partial_contact_stage.proof_contacts
+    contact_retained = 0 if partial_contact_stage is None else partial_contact_stage.retained_bytes
+    contact_peak = 0 if partial_contact_stage is None else partial_contact_stage.source_peak_bytes
     if conditional_context is None:
         interpretation_scope = photo_frame_interpretation_scope(phase)
         if numeric_work is not None or remaining_temporary_bytes is not None:
@@ -307,12 +323,13 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     plan=PhotoFrameOutputPlan(len(frozen),phase.template.count,source_output_count,
         max((len(binding.effective_trace_coordinates_px) for fit in frozen for binding in fit.direct_bindings),default=0),
         batch.work.peak_temporary_byte_bound,maximum_bytes,*height_bounds,*partial_bounds,*size_bounds,
-        0 if support_connection_evidence is None else support_connection_evidence.work.retained_bytes,
-        0 if support_connection_evidence is None else support_connection_evidence.source_peak_temporary_byte_bound)
+        contact_retained + (0 if support_connection_evidence is None else support_connection_evidence.work.retained_bytes),
+        max(contact_peak, 0 if support_connection_evidence is None else
+            support_connection_evidence.source_peak_temporary_byte_bound))
     if not plan.admitted:
         return PhotoFrameOutputAttempt(plan,False,None,None,failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
             detail='complete native photo output exceeds the existing source memory allowance'),
-            support_connection_evidence=support_connection_evidence)
+            support_connection_evidence=support_connection_evidence, partial_contact_stage=partial_contact_stage)
     if numeric_work is not None:
         from .template_photo_frame_output_work import (
             photo_frame_compose_work_bound,photo_frame_projection_work_bound,native_photo_output_work_bound,
@@ -332,7 +349,8 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     except ValueError as error:
         return PhotoFrameOutputAttempt(plan,height_started,None,None,
             failure_fact(GateGap.CROSS_AUTHORITY_UNAVAILABLE,detail=str(error)),
-            output_size_measurement_started=size_possible, support_connection_evidence=support_connection_evidence)
+            output_size_measurement_started=size_possible, support_connection_evidence=support_connection_evidence,
+            partial_contact_stage=partial_contact_stage)
     geometry=source_geometry if calibration is None else calibration.source_geometry
     placements=[];frame_indices=[];group_indices=[[],[]];enclosing_indices=[];member_ordinals=[]
     aspects=[];domains=[];membership=[]
@@ -378,7 +396,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                 first=2*(scope.domain.frame_ordinal-1)
                 partial_count+=sum(first<=fact.role_index<first+2
                     and DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR in fact.bases for fact in direct.facts)
-                authority=frame_partial_role_aperture_authority(phase.best,direct,scope,fit,calibration)
+                authority=frame_partial_role_aperture_authority(phase.best,direct,scope,fit,calibration,partial_contacts)
                 domains.append(authority)
                 aspects.append(reconcile_direct_aperture_height(assessment.competition.aperture_aspect_ratio_authority,
                     fit.height_compatibility_px) if fit.direct_pair and fit.boundary_use==OutputBoundaryUse.APERTURE_PAIR
@@ -391,7 +409,8 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     except ValueError as error:
         return PhotoFrameOutputAttempt(plan,height_started,None,None,
             failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE,detail=str(error)),composition_count,partial_count,
-            output_size_measurement_started=size_possible, support_connection_evidence=support_connection_evidence)
+            output_size_measurement_started=size_possible, support_connection_evidence=support_connection_evidence,
+            partial_contact_stage=partial_contact_stage)
     if not 1<=len(placements)<=MAX_CROSS_PAIRS:
         raise ValueError('Frame common output exceeds the existing complete-member bound')
     outputs=[];native=[];projections=[]
@@ -429,7 +448,9 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             if exterior_observe is not None:
                 from .native_exterior_cross_support import collect_registered_exterior_support
 
-                exterior_live_bytes = exterior_prior_retained_bytes + plan.retained_byte_bound + plan.member_storage_bound
+                exterior_live_bytes = exterior_prior_retained_bytes + contact_retained + plan.retained_byte_bound + plan.member_storage_bound
+                if partial_contact_stage is not None:
+                    exterior_value_visit_bound -= partial_contact_stage.value_visit_bound
                 exterior_value_visit_bound = remaining_exterior_value_visits(
                     exterior_value_visit_bound, support_connection_evidence, batch, projections, frame_indices)
                 outputs, exterior_stage = collect_registered_exterior_support(
@@ -484,4 +505,4 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         tuple(scope.scope_id for scope in batch.frame_scopes),uses if enclosing else ())
     return PhotoFrameOutputAttempt(plan,height_started,common,authority,authority_failure,
         composition_count,partial_count,output_size_measurement_started=size_possible,
-        support_connection_evidence=support_connection_evidence)
+        support_connection_evidence=support_connection_evidence,partial_contact_stage=partial_contact_stage)

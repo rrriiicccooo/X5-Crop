@@ -123,9 +123,18 @@ def _direct_role_value_interval(
 ) -> FiniteInterval:
     """Remove measured fixed-gap prefixes from one native role interval."""
 
+    offset = _direct_role_fixed_gap_interval(fit, role.slot_index)
+    position = binding.full_position_interval_px
+    return FiniteInterval(
+        position.minimum - offset.maximum,
+        position.maximum - offset.minimum,
+    )
+
+
+def _direct_role_fixed_gap_interval(fit, slot_index):
     fixed_minimum = 0.0
     fixed_maximum = 0.0
-    for relation in fit.adjacency_relations[: role.slot_index]:
+    for relation in fit.adjacency_relations[:slot_index]:
         signed_gap = None
         if isinstance(relation, OverlapRelation):
             signed_gap = relation.signed_gap_interval_px
@@ -138,15 +147,8 @@ def _direct_role_value_interval(
             continue
         fixed_minimum += signed_gap.minimum
         fixed_maximum += signed_gap.maximum
-    if fit.template.direction > 0:
-        offset = FiniteInterval(fixed_minimum, fixed_maximum)
-    else:
-        offset = FiniteInterval(-fixed_maximum, -fixed_minimum)
-    position = binding.full_position_interval_px
-    return FiniteInterval(
-        position.minimum - offset.maximum,
-        position.maximum - offset.minimum,
-    )
+    return (FiniteInterval(fixed_minimum, fixed_maximum) if fit.template.direction > 0
+            else FiniteInterval(-fixed_maximum, -fixed_minimum))
 
 
 def direct_role_constraint_rank(
@@ -215,6 +217,48 @@ def global_lattice_authority_matches_fit(
         == GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE
     )
     return actual == expected
+
+
+def direct_lattice_estimator(constraints):
+    """Close one rank-three estimator and preserve every raw interval and residual."""
+    import numpy as np
+
+    rows = np.asarray([constraint.coefficients for constraint in constraints], dtype=np.float64)
+    if len(rows) < 3 or int(np.linalg.matrix_rank(rows)) != 3:
+        raise ValueError("retained direct lattice no longer has rank three")
+    intervals = tuple(constraint.value_interval_px for constraint in constraints)
+    if any(interval is None for interval in intervals):
+        raise ValueError("direct lattice constraint lacks a coordinate interval")
+    centers = np.asarray([interval.center for interval in intervals], dtype=np.float64)
+    solution = np.linalg.lstsq(rows, centers, rcond=None)[0]
+    residuals = np.abs(rows @ solution - centers)
+    return np.linalg.pinv(rows), tuple(
+        (interval, 0.0 if residual <= 1.0e-7 else float(residual))
+        for interval, residual in zip(intervals, residuals, strict=True))
+
+
+def direct_lattice_reference_role_intervals(fit, authority):
+    """Project the complete rank-three native coordinate system at its reference trace."""
+    import numpy as np
+
+    if not global_lattice_authority_matches_fit(authority, fit):
+        raise ValueError('direct lattice role projection requires its own retained fit')
+    constraints = tuple(item for item in authority.constraints
+                        if item.kind == GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE)
+    estimator, intervals = direct_lattice_estimator(constraints)
+    direction = fit.template.direction
+    result = []
+    for role in fit.template.roles:
+        width, pitch, _ = adjacency_prefix_coefficients(fit.adjacency_relations, role.slot_index)
+        coefficients = np.asarray((1.0, direction * (width + int(role.role == BoundaryRole.END)), direction * pitch))
+        offset = _direct_role_fixed_gap_interval(fit, role.slot_index)
+        minimum, maximum = offset.minimum, offset.maximum
+        for weight, (interval, radius) in zip(coefficients @ estimator, intervals, strict=True):
+            values = weight * (interval.minimum - radius), weight * (interval.maximum + radius)
+            minimum += min(values)
+            maximum += max(values)
+        result.append(FiniteInterval(float(minimum), float(maximum)))
+    return tuple(result)
 
 
 def assess_global_lattice_authority(

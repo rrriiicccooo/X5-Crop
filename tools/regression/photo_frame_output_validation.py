@@ -406,16 +406,23 @@ def validate_photo_frame_output_replay(
                 validate_native_support_connection_replay(support, prepared, replayed,
                     additional_retained_temporary_bytes=additional_retained_temporary_bytes)
             exterior = None if saved_attempt.common_output is None else saved_attempt.common_output.exterior_cross_stage
+            contact = saved_attempt.partial_contact_stage
             exterior_args = {}
+            from x5crop.detection.photo_geometry.native_frame_contact_stage import replay_native_frame_contacts
+            from x5crop.detection.photo_geometry.native_support_connections import (
+                NativeSupportConnectionBudget, native_support_connection_budget,
+            )
+
+            budget = native_support_connection_budget(prepared,replayed,
+                additional_retained_temporary_bytes=additional_retained_temporary_bytes)
+            remaining = max(0, budget.maximum_value_visits -
+                            (0 if support is None else support.work.source_visit_bound))
+            prior = budget.prior_retained_byte_bound + (0 if support is None else support.work.retained_bytes)
+            replay_native_frame_contacts(contact, prepared, replayed, prepared.scoped_texture_source_id,
+                                        NativeSupportConnectionBudget(remaining, budget.maximum_temporary_bytes, prior))
             if exterior is not None:
                 from x5crop.detection.photo_geometry.native_exterior_cross_support import ExteriorCrossReplay
-                from x5crop.detection.photo_geometry.native_support_connections import native_support_connection_budget
 
-                budget = native_support_connection_budget(prepared,replayed,
-                    additional_retained_temporary_bytes=additional_retained_temporary_bytes)
-                remaining = max(0, budget.maximum_value_visits -
-                                (0 if support is None else support.work.source_visit_bound))
-                prior = budget.prior_retained_byte_bound + (0 if support is None else support.work.retained_bytes)
                 capture = ExteriorCrossReplay(exterior)
                 exterior_args = {
                     "exterior_source_id": exterior.source_id,
@@ -425,7 +432,7 @@ def validate_photo_frame_output_replay(
                     "exterior_prior_retained_bytes": prior,
                 }
             actual_attempt = build_photo_frame_common_output(replayed, **frame_output_inputs,
-                support_connection_evidence=support, **exterior_args)
+                support_connection_evidence=support, partial_contact_stage=contact, **exterior_args)
             if exterior is not None:
                 capture.finish()
             _same(saved_attempt, actual_attempt, "attempt")

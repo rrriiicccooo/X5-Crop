@@ -2533,6 +2533,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.template_pitch import SeparatorPitchInput
     from x5crop.detection.photo_geometry.native_contact_material import NativeContactMaterialStage
     from x5crop.detection.photo_geometry.native_separator_rails import NativeSeparatorRailStage
+    from x5crop.detection.photo_geometry.native_frame_contact_stage import NativeFrameContactStage
     from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
     from x5crop.detection.photo_geometry.template_contact import ContactEdgeObservation
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
@@ -2563,7 +2564,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      CurrentOutputQualificationWork, InitialCrossSourceInput,
                      CoherentCrossRoleSupport, CoherentCrossRoleWork,
                      PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput, GuardedRasterOrdinalEvidence,
-                     NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork):
+                     NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork,
+                     NativeFrameContactStage):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)

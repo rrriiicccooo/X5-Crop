@@ -553,6 +553,12 @@ def reconstruct_photo_geometry(
                     0 if support_connections is None else support_connections.work.source_visit_bound)
                 exterior_retained = exterior_budget.prior_retained_byte_bound + (
                     0 if support_connections is None else support_connections.work.retained_bytes)
+                from .native_frame_contact_stage import measure_native_frame_contacts
+                from .native_support_connections import NativeSupportConnectionBudget
+
+                contact_stage = measure_native_frame_contacts(field, lane, photo_frame_cross,
+                    NativeSupportConnectionBudget(max(0, exterior_remaining),
+                        exterior_budget.maximum_temporary_bytes, exterior_retained))
                 from .native_exterior_cross_support import observe_exterior_cross
                 def observe_frame_exterior(width_axis, _ordinal, _anchor, request, *, prior=None):
                     pixels = field.source_rgb if width_axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
@@ -562,7 +568,7 @@ def reconstruct_photo_geometry(
                     support_connection_evidence=support_connections, exterior_source_id=field.source_id,
                     exterior_observe=observe_frame_exterior,
                     exterior_value_visit_bound=max(0, exterior_remaining),
-                    exterior_prior_retained_bytes=exterior_retained)
+                    exterior_prior_retained_bytes=exterior_retained, partial_contact_stage=contact_stage)
                 common_h_output=photo_frame_output_attempt.common_output
                 common_h_authority=photo_frame_output_attempt.authority
         if global_common_size_recovery_required(lane,common_h_output,common_h_authority,

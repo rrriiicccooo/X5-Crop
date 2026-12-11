@@ -156,7 +156,8 @@ class NativeSeparatorRailStage:
 
     @property
     def value_visit_bound(self) -> int:
-        return self.planning_value_visits + sum(read.plan.value_visit_bound for read in (*self.reads,*self.frame_reads))
+        return (self.planning_value_visits + sum(read.plan.value_visit_bound for read in self.reads)
+                + sum(read.value_visit_bound for read in self.frame_reads))
 
     @property
     def retained_byte_bound(self) -> int:
@@ -387,11 +388,11 @@ def _compile_separator_rail_stage(
         if plan.value_visit_bound > remaining or live+plan.temporary_byte_bound > maximum_temporary_bytes:
             continue
         read = observe_frame(plan)
-        if read.retained_byte_bound > plan.temporary_byte_bound:
+        if read.retained_byte_bound > plan.temporary_byte_bound or read.value_visit_bound > plan.value_visit_bound:
             raise ValueError("native Frame rail exceeded its reserved storage")
         frame_reads.append(read)
         direction_qualified |= isinstance(read.proof,FrameRailSamplingEnclosure)
-        remaining -= plan.value_visit_bound
+        remaining -= read.value_visit_bound
         live += read.retained_byte_bound
     return NativeSeparatorRailStage(source_id,maximum_value_visits,maximum_temporary_bytes,
         persistent_input_bytes,planning,planning_bytes,tuple(reads),tuple(frame_reads))

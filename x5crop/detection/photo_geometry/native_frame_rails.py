@@ -37,6 +37,7 @@ class FrameRailPlan:
     traces: tuple[int, ...]
     parents: tuple[FrameRailParent, FrameRailParent]
     directionless_target: ObservationId | None
+    screen_partial_pair: bool = False
 
     def __post_init__(self):
         low,high = self.trace_interval
@@ -51,7 +52,9 @@ class FrameRailPlan:
                 or any(not set(parent.edge.trace_coordinates_px).issubset(self.traces) for parent in self.parents)
                 or tuple(parent.edge.observation_id for parent in self.parents
                          if parent.edge.full_direction_interval_degrees is None)
-                   != (() if self.directionless_target is None else (self.directionless_target,))):
+                   != (() if self.directionless_target is None else (self.directionless_target,))
+                or type(self.screen_partial_pair) is not bool
+                or self.screen_partial_pair and self.directionless_target is not None):
             raise ValueError('native Frame rail changed its registered source window or raw families')
 
     @property
@@ -66,8 +69,12 @@ class FrameRailPlan:
 
     @property
     def value_visit_bound(self):
-        sites = self.tile_count * self.stride * self.coordinate_count
-        return 160 * sites + 128 * (len(self.traces)+1)**2 + 8192
+        probes = len(self.traces) if self.screen_partial_pair else 0
+        return self.value_bound(self.tile_count, probes)
+
+    def value_bound(self, tile_count, probe_count):
+        sites = tile_count * self.stride * self.coordinate_count
+        return 160 * sites + 128 * (len(self.traces)+1)**2 + 8192 + 256 * probe_count * self.coordinate_count
 
     @property
     def temporary_byte_bound(self):
@@ -96,6 +103,14 @@ class FrameRailRead:
     plan: FrameRailPlan
     twice_median_rgb_hex: str
     proof: FrameRailSamplingEnclosure | FrameRailPartialContact | None
+    rejected_probe_traces: tuple[int, ...] = ()
+
+    @property
+    def value_visit_bound(self):
+        if not self.rejected_probe_traces:
+            return self.plan.value_visit_bound
+        tiles = {_trace_tile(self.plan, trace) for trace in self.rejected_probe_traces}
+        return self.plan.value_bound(len(tiles), len(self.rejected_probe_traces))
 
     @property
     def retained_byte_bound(self):
@@ -279,13 +294,22 @@ def _paired_contact(plan, rails, values, x):
         FiniteInterval(origin+start*plan.stride,origin+stop*plan.stride))
 
 
-def _evaluate_frame_rail(plan, values):
+def _rail_coordinates(plan):
     first,_ = plan.coordinate_interval
-    short,long = plan.kernels
-    x = first+long-.5+np.arange(plan.coordinate_count-2*long+1)
+    long = plan.kernels[-1]
+    return first+long-.5+np.arange(plan.coordinate_count-2*long+1)
+
+
+def _rail_responses(plan, values):
+    long = plan.kernels[-1]
+    return tuple(_signed_flank_contrast(values,kernel)[long-kernel:len(values)-long-kernel+1]
+                 for kernel in plan.kernels)
+
+
+def _evaluate_frame_rail(plan, values):
+    x = _rail_coordinates(plan)
     y = plan.trace_interval[0]+(plan.stride-1)/2+plan.stride*np.arange(plan.tile_count)
-    responses = tuple(_signed_flank_contrast(values,kernel)[long-kernel:len(values)-long-kernel+1]
-                      for kernel in (short,long))
+    responses = _rail_responses(plan, values)
     parents = plan.parents if plan.directionless_target is None else tuple(parent for parent in plan.parents
                                                  if parent.edge.observation_id==plan.directionless_target)
     rails = tuple(_anchored_rail(plan,parent,responses,x,y) for parent in parents)
@@ -295,22 +319,87 @@ def _evaluate_frame_rail(plan, values):
             else _paired_contact(plan,rails,values,x))
 
 
+def _paired_probe_order(plan):
+    left, right = (dict(parent.raw_positions) for parent in plan.parents)
+    return tuple(sorted(((trace, (left[trace], right[trace])) for trace in left.keys() & right.keys()),
+                        key=lambda item: (item[1][1].maximum - item[1][0].minimum, item[0])))
+
+
+def _paired_probe_can_close(plan, trace, intervals, values, coordinates):
+    tile = _trace_tile(plan, trace)
+    center = plan.trace_interval[0] + tile * plan.stride + (plan.stride - 1) / 2
+    responses = _rail_responses(plan, values)
+    matches = []
+    for parent, interval in zip(plan.parents, intervals, strict=True):
+        region = parent.edge.physical_line_region.project(center)
+        possible = (coordinates >= max(region.minimum, interval.minimum)) & (coordinates <= min(region.maximum, interval.maximum))
+        for response in responses:
+            possible &= np.all(-parent.edge.polarity * response >= NATIVE_CODE, axis=1)
+        matches.append(coordinates[possible])
+    left, right = matches
+    short, long = plan.kernels
+    # A full rail must hit both original faces on the donor tile. Its dark
+    # core cannot be wider than the outermost compatible signed positions.
+    return bool(left.size and right.size and math.floor(right[-1]) - math.ceil(left[0]) > 2 * (short + long))
+
+
 def observe_frame_rail(field,plan):
     source = field.source_rgb if plan.width_axis==BoundaryAxis.X else field.source_rgb.transpose(1,0,2)
     low,high = plan.trace_interval
     first,past = plan.coordinate_interval
     pixels = source[low:high,first:past].reshape(plan.tile_count,plan.stride,past-first,3)
-    values = np.median(pixels,axis=1).transpose(1,0,2)
+    paid = {}
+    if plan.screen_partial_pair:
+        coordinates = _rail_coordinates(plan)
+        checked = []
+        for trace, intervals in _paired_probe_order(plan):
+            tile = _trace_tile(plan, trace)
+            if tile not in paid:
+                paid[tile] = np.median(pixels[tile], axis=0)
+            checked.append(trace)
+            if not _paired_probe_can_close(plan, trace, intervals, paid[tile], coordinates):
+                prefix = np.stack(tuple(paid.values()), axis=1)
+                saved = np.asarray(2*prefix, dtype='<u4').tobytes().hex()
+                return FrameRailRead(plan, saved, None, tuple(checked))
+
+    if paid:
+        values = np.empty((plan.coordinate_count, plan.tile_count, 3), dtype=np.float64)
+        first_tile = 0
+        for tile in sorted(paid):
+            if first_tile < tile:
+                values[:, first_tile:tile] = np.median(pixels[first_tile:tile], axis=1).transpose(1, 0, 2)
+            values[:, tile] = paid[tile]
+            first_tile = tile + 1
+        if first_tile < plan.tile_count:
+            values[:, first_tile:] = np.median(pixels[first_tile:], axis=1).transpose(1, 0, 2)
+    else:
+        values = np.median(pixels, axis=1).transpose(1, 0, 2)
     saved = np.asarray(2*values,dtype='<u4').tobytes().hex()
     return FrameRailRead(plan,saved,_evaluate_frame_rail(plan,values))
 
 
 def validate_frame_rail_read(read,plan):
-    if read.plan!=plan or len(read.twice_median_rgb_hex)!=24*plan.coordinate_count*plan.tile_count:
+    rejected = read.rejected_probe_traces
+    if rejected:
+        order = _paired_probe_order(plan)[:len(rejected)]
+        if (not plan.screen_partial_pair or read.proof is not None
+                or rejected != tuple(trace for trace, _ in order)):
+            raise ValueError('native Frame rail changed its rejected original probes')
+        tiles = tuple(dict.fromkeys(_trace_tile(plan, trace) for trace in rejected))
+    else:
+        tiles = range(plan.tile_count)
+    if read.plan!=plan or len(read.twice_median_rgb_hex)!=24*plan.coordinate_count*len(tiles):
         raise ValueError('native Frame rail changed its registered window or sampling lattice')
     codes = np.frombuffer(bytes.fromhex(read.twice_median_rgb_hex),dtype='<u4')
     if np.any(codes>131070):
         raise ValueError('native Frame rail samples left original 16-bit precision')
-    values = codes.reshape(plan.coordinate_count,plan.tile_count,3)*.5
+    values = codes.reshape(plan.coordinate_count,len(tiles),3)*.5
+    if rejected:
+        coordinates = _rail_coordinates(plan)
+        results = tuple(_paired_probe_can_close(plan, trace, intervals,
+            values[:, tiles.index(_trace_tile(plan, trace))], coordinates) for trace, intervals in order)
+        if results != (True,) * (len(rejected)-1) + (False,):
+            raise ValueError('native Frame rail lost its original probe counterevidence')
+        return
     if read.proof!=_evaluate_frame_rail(plan,values):
         raise ValueError('native Frame rail changed its source-side aperture evidence')
