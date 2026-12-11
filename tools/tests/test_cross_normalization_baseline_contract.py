@@ -432,6 +432,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
                     }],
                     "queries": queries,
                     "exterior_regions": [typed_read_model(exterior)],
+                    "content_occupancy": [],
                 },
                 "lanes": [{
                     "lane_id": "lane:0",
