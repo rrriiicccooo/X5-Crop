@@ -415,15 +415,6 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     numeric_work.output_count += 1
                 native.append(output_footprint_from_template_placement(placement,projection,lane=lane,
                     lane_ordinal=ordinal,layout=layout))
-            exterior_reads = []
-            exterior_applied = []
-            exterior_reused = []
-            exterior_spent = 0
-            exterior_retained = 4096
-            exterior_live_bytes = exterior_prior_retained_bytes + plan.retained_byte_bound + plan.member_storage_bound
-            if exterior_observe is not None:
-                exterior_value_visit_bound = remaining_exterior_value_visits(
-                    exterior_value_visit_bound, support_connection_evidence, batch, projections, frame_indices)
             for ordinal, indices in enumerate(frame_indices, 1):
                 common_count+=1
                 if numeric_work is not None:
@@ -432,35 +423,21 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     numeric_work.common_output_count += 1
                     numeric_work.budget_count += len(indices)
                 group = tuple(placements[index] for index in indices)
-                output = common_h_output_footprint(group,
+                outputs.append(common_h_output_footprint(group,
                     tuple(native[index] for index in indices),projections=tuple(projections[index] for index in indices),
-                    native_photo_output_size_proof=size_proof)
-                if exterior_observe is not None:
-                    from .native_exterior_cross_support import (
-                        ExteriorCrossStage, apply_registered_exterior_support,
-                    )
-                    exterior_extent = batch.frame_scopes[0].domain.source_extent
-                    output, observations, applied = apply_registered_exterior_support(
-                        exterior_extent, batch, group,tuple(projections[index] for index in indices), output, ordinal,
-                        size_proof=size_proof,
-                        maximum_visits=max(0, exterior_value_visit_bound - exterior_spent),
-                        maximum_bytes=max(0, maximum_bytes - exterior_live_bytes - exterior_retained),
-                        observe=lambda frame, anchor, request, **evidence: exterior_observe(
-                            group[0].width_axis, frame, anchor, request, **evidence),
-                        earlier_reads=exterior_reads,
-                    )
-                    exterior_reads.extend(observations)
-                    exterior_spent += sum(item.plan.value_visit_bound for item in observations)
-                    exterior_retained += sum(item.retained_byte_bound for item in observations)
-                    if applied:
-                        exterior_applied.append(ordinal)
-                        if not observations:
-                            exterior_reused.append(ordinal)
-                outputs.append(output)
-            if exterior_reads or exterior_reused:
-                exterior_stage = ExteriorCrossStage(exterior_source_id, exterior_extent,
-                    exterior_value_visit_bound, maximum_bytes, exterior_live_bytes,
-                    tuple(exterior_reads), tuple(exterior_applied), tuple(exterior_reused))
+                    native_photo_output_size_proof=size_proof))
+            if exterior_observe is not None:
+                from .native_exterior_cross_support import collect_registered_exterior_support
+
+                exterior_live_bytes = exterior_prior_retained_bytes + plan.retained_byte_bound + plan.member_storage_bound
+                exterior_value_visit_bound = remaining_exterior_value_visits(
+                    exterior_value_visit_bound, support_connection_evidence, batch, projections, frame_indices)
+                outputs, exterior_stage = collect_registered_exterior_support(
+                    batch, placements, projections, frame_indices, outputs, size_proof=size_proof,
+                    source_id=exterior_source_id, maximum_visits=exterior_value_visit_bound, maximum_bytes=maximum_bytes,
+                    prior_live_bytes=exterior_live_bytes, observe=exterior_observe,
+                )
+            if exterior_stage is not None:
                 plan = replace(plan, exterior_cross_retained_byte_bound=exterior_stage.retained_byte_bound,
                                exterior_cross_peak_temporary_byte_bound=exterior_stage.source_peak_byte_bound)
         except ValueError as error:

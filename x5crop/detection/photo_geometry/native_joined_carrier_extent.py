@@ -38,6 +38,8 @@ class JoinedCarrierExtentPlan:
     target: CarrierExteriorPlan
     seam_column: int
     color_calibrations: tuple[CarrierColorCalibration | None, CarrierColorCalibration | None]
+    via_frontier: bool = False
+    inherited_color_sides: tuple[bool, bool] = (False, False)
 
     def __post_init__(self):
         start, stop = self.target.source_trace_interval
@@ -48,6 +50,9 @@ class JoinedCarrierExtentPlan:
                 or self.previous.cell_size != stride
                 or self.seam_column % stride or not max(start, prior_start) <= self.seam_column
                 or self.seam_column + stride > min(stop, prior_stop)
+                or any(self.inherited_color_sides) and not self.via_frontier
+                or any(inherit and calibration is not None for inherit, calibration in zip(
+                    self.inherited_color_sides, self.color_calibrations, strict=True))
                 or any(calibration is not None and not 0 < calibration.maximum_target_prefix_rows <= side.row_count
                        for _, side, calibration in self.read_sides)):
             raise ValueError('joined carrier plan left its measured source seam or read bounds')
@@ -80,7 +85,9 @@ class JoinedCarrierExtentPlan:
                         for index, side, _ in self.read_sides)
         spectral_work = sum(8 * width * calibration.maximum_target_prefix_rows + calibration.value_visit_bound
                             for _, _, calibration in self.read_sides if calibration is not None)
-        return self.target.value_visit_bound + body_work + spectral_work + 8192
+        inherited_work = sum(8 * width * side.row_count for index, side, _ in self.read_sides
+                             if self.inherited_color_sides[index])
+        return self.target.value_visit_bound + body_work + spectral_work + inherited_work + 8192
 
     @property
     def temporary_byte_bound(self):
@@ -94,7 +101,8 @@ class JoinedCarrierExtentPlan:
                        + 32 * (2 * calibration.radius + 1) * max(
                            math.floor(ray.position.minimum) for ray in calibration.rays)
                        for _, _, calibration in self.read_sides if calibration is not None)
-        return self.target.temporary_byte_bound + masks + profiles + 65536
+        inherited = sum(256 * side.row_count for index, side, _ in self.read_sides if self.inherited_color_sides[index])
+        return self.target.temporary_byte_bound + masks + profiles + inherited + 65536
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +110,7 @@ class CarrierExteriorPrefix:
     profiles: tuple[PhotoExteriorRgbProfile, ...]
     minimum_rgb_by_row: tuple[tuple[int, int, int], ...]
     proved_exterior_row_count: int
+    exterior_minimum_rgb: tuple[int, int, int] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +153,7 @@ class JoinedCarrierExtentRead:
                       for item in prefixes if item is not None))
 
 
-def _calibration(side, role, registration, earlier, target_side):
+def _calibrations(side, role, registration, earlier, target_side):
     scope = registration.scope
     candidates = tuple(observation for observation in registration.registered.observations
                        if observation.role == role and observation.source_spanning_continuous
@@ -152,28 +161,33 @@ def _calibration(side, role, registration, earlier, target_side):
                        and observation.physical_line_region is not None
                        and set(observation.transition_ids).issubset(registration.original_transition_ids)
                        and observation.trace_coordinates_px == scope.registered_trace_coordinates_px)
-    if len(candidates) != 1:
-        return None
-    original, = candidates
     reverse = role == BoundaryRole.BOTTOM
     query = scope.original_bottom_query if reverse else scope.original_top_query
     normal = earlier.plan.source_normal_length
     radius = (SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) - 1) // 2
     scale = query.boundary_axis_scale_px_per_mm.maximum
     gap, window = SPEC.transition_gap_px(scale), SPEC.broad_material_window_px(scale)
-    rays = tuple(PhotoExteriorRay(identity, trace,
-        FiniteInterval(normal - 1 - position.maximum, normal - 1 - position.minimum) if reverse else position)
-        for identity, trace, position in zip(original.transition_ids, original.trace_coordinates_px,
-                                              original.trace_position_intervals_px, strict=True))
     start, stop = earlier.plan.source_trace_interval
-    if (query.query_id != side.query_id or not rays or not start <= rays[0].trace - radius
-            or rays[-1].trace + radius >= stop or any(
-                math.floor(ray.position.minimum) <= gap or math.ceil(ray.position.maximum) + gap + window > side.row_count
-                for ray in rays)):
-        return None
     saved = earlier.bottom if reverse else earlier.top
-    return CarrierColorCalibration(original.observation_id, rays, radius, gap, window,
-                                   min(saved.first_material_row_px, target_side.row_count))
+    if query.query_id != side.query_id or saved is None:
+        return ()
+    plans = []
+    for original in candidates:
+        rays = tuple(PhotoExteriorRay(identity, trace,
+            FiniteInterval(normal - 1 - position.maximum, normal - 1 - position.minimum) if reverse else position)
+            for identity, trace, position in zip(original.transition_ids, original.trace_coordinates_px,
+                                                  original.trace_position_intervals_px, strict=True))
+        if (rays and start <= rays[0].trace - radius and rays[-1].trace + radius < stop and all(
+                math.floor(ray.position.minimum) > gap and math.ceil(ray.position.maximum) + gap < side.row_count
+                and math.ceil(ray.position.maximum) + gap + window <= normal for ray in rays)):
+            plans.append(CarrierColorCalibration(original.observation_id, rays, radius, gap, window,
+                                                 min(saved.first_material_row_px, target_side.row_count)))
+    return tuple(plans)
+
+
+def _calibration(side, role, registration, earlier, target_side):
+    plans = _calibrations(side, role, registration, earlier, target_side)
+    return plans[0] if len(plans) == 1 else None
 
 
 def _joined_side_depth(side, query, earlier):
@@ -187,6 +201,8 @@ def _joined_side_depth(side, query, earlier):
 
 
 def joined_carrier_extent_plan(dimensions, target, normal_span, output_height, scope, neighbor_registration, earlier):
+    frontier = earlier if isinstance(earlier, JoinedCarrierExtent) else None
+    earlier = frontier.extent if frontier is not None else earlier
     if earlier.top is None or earlier.bottom is None:
         return None
     previous, preceding = earlier.plan, neighbor_registration.scope.domain
@@ -204,9 +220,16 @@ def joined_carrier_extent_plan(dimensions, target, normal_span, output_height, s
     if not 0 <= first <= past - 3 or past * stride > transverse:
         return None
     shift = previous.source_trace_interval[0] // stride
-    common = set(earlier.top.exterior_anchor_cells).intersection(earlier.bottom.exterior_anchor_cells)
-    inside = tuple((identity, shift + cell) for identity, cell in previous.external_trace_cells
-                   if cell in common and first <= shift + cell < past)
+    if frontier is None:
+        common = set(earlier.top.exterior_anchor_cells).intersection(earlier.bottom.exterior_anchor_cells)
+        inside = tuple((identity, shift + cell) for identity, cell in previous.external_trace_cells
+                       if cell in common and first <= shift + cell < past)
+    else:
+        local_frontier = len(previous.core_trace_cells) - 1 if domain.direction > 0 else 0
+        if not (first <= shift + local_frontier < past and all(local_frontier in dict(side.body_tile_masks_hex)
+                                                              for side in (earlier.top, earlier.bottom))):
+            return None
+        inside = ((previous.external_trace_cells[0][0], shift + local_frontier),)
     if len(inside) != 1:
         return None
     identity, seam = inside[0]
@@ -230,7 +253,11 @@ def joined_carrier_extent_plan(dimensions, target, normal_span, output_height, s
         # the target. An independently measured opposite side stays required
         # when the target's original protection cannot fit after one read.
         return JoinedCarrierExtentPlan(previous, replace(target_plan, measured_sides=(role,)),
-                                       seam * stride, (None, None))
+                                       seam * stride, (None, None), via_frontier=frontier is not None)
+    if frontier is not None:
+        colors = tuple(side is not None and side.exterior_minimum_rgb is not None and side.proved_exterior_row_count > 0
+                       for side in frontier.prefixes)
+        return JoinedCarrierExtentPlan(previous, target_plan, seam * stride, (None, None), True, colors)
     calibrations = tuple(_calibration(side, role, neighbor_registration, earlier, target_side)
                         for side, target_side, role in zip(previous.side_plans, target_plan.side_plans,
                                                           (BoundaryRole.TOP, BoundaryRole.BOTTOM), strict=True))
@@ -243,7 +270,27 @@ def _signals(whole_plan, side_plan, saved):
     return _unpack(saved.transition_mask_hex, (side_plan.row_count - 2 * side_plan.kernel_width + 1, width // stride))
 
 
+def _calibration_hits_body(plan, side, saved, signals, calibration):
+    start = plan.source_trace_interval[0]
+    stride = plan.cell_size
+    donor_columns = dict(saved.trace_body_masks_hex)
+    for ray in calibration.rays:
+        column = ray.trace - start
+        first = max(0, math.floor(ray.position.minimum) - calibration.gap)
+        past = min(len(signals), math.ceil(ray.position.maximum) - calibration.gap + 1)
+        inner = math.ceil(ray.position.maximum) + calibration.gap
+        saved_column = donor_columns.get(ray.trace)
+        if (saved_column is None or not signals[first:past, column // stride].any()
+                or not _unpack(saved_column, (side.row_count,))[inner:inner + calibration.window].any()):
+            return False
+    return True
+
+
 def _matched_support(plan, previous, target):
+    if plan.via_frontier != isinstance(previous, JoinedCarrierExtent):
+        raise ValueError('joined carrier lost the measured source frontier')
+    if plan.via_frontier:
+        previous = previous.extent
     if previous is None or previous.plan != plan.previous or target.plan != plan.target:
         raise ValueError('joined carrier changed the original exterior anchor or target')
     start = previous.plan.source_trace_interval[0]
@@ -259,8 +306,8 @@ def _matched_support(plan, previous, target):
             return None
         anchor = _signals(previous.plan, side, earlier)
         signal = _signals(target.plan, target_side, new)
-        first_body = dict(earlier.anchor_body_masks_hex).get(seam)
-        next_body = dict(new.anchor_body_masks_hex).get(next_seam)
+        first_body = dict(earlier.body_tile_masks_hex).get(seam)
+        next_body = dict(new.body_tile_masks_hex).get(next_seam)
         if first_body is None or next_body is None:
             return None
         body = _unpack(first_body, (side.row_count, stride))
@@ -270,23 +317,19 @@ def _matched_support(plan, previous, target):
         if (not (anchor[:response_depth, seam] & signal[:response_depth, next_seam]).any()
                 or not (body[:depth] & continuation[:depth]).any()):
             return None
-        if calibration is not None:
-            donor_columns = dict(earlier.trace_body_masks_hex)
-            for ray in calibration.rays:
-                column = ray.trace - start
-                first = max(0, math.floor(ray.position.minimum) - calibration.gap)
-                past = min(len(anchor), math.ceil(ray.position.maximum) - calibration.gap + 1)
-                inner = math.ceil(ray.position.maximum) + calibration.gap
-                saved_column = donor_columns.get(ray.trace)
-                if (saved_column is None or not anchor[first:past, column // stride].any()
-                        or not _unpack(saved_column, (side.row_count,))[inner:inner + calibration.window].any()):
-                    calibration = None
-                    break
-        ready[index] = calibration
+        if calibration is not None and _calibration_hits_body(previous.plan, side, earlier, anchor, calibration):
+            ready[index] = calibration
     return tuple(ready)
 
 
-def _measure_prefix(pixels, plan, calibration, stop):
+def _measure_prefix(pixels, plan, profiles, rgb, stop):
+    span = plan.protected_trace_interval_px
+    first, past = max(0, math.ceil(span.minimum - .5)), math.floor(span.maximum + .5) + 1
+    minima = np.min(pixels[:stop, first:past], axis=1)
+    return CarrierExteriorPrefix(profiles, tuple(map(tuple, minima.tolist())), _rows_with_exterior_rgb(rgb, minima), rgb)
+
+
+def _measure_color_profiles(pixels, calibration):
     profiles = []
     for ray in calibration.rays:
         outer = math.floor(ray.position.minimum) - calibration.gap
@@ -296,17 +339,22 @@ def _measure_prefix(pixels, plan, calibration, stop):
         inner_samples = np.median(pixels[inner:inner + calibration.window, trace], axis=1).astype(int)
         profiles.append(PhotoExteriorRgbProfile(tuple(map(tuple, outer_samples.tolist())),
                                                tuple(map(tuple, inner_samples.tolist()))))
-    span = plan.protected_trace_interval_px
-    first, past = max(0, math.ceil(span.minimum - .5)), math.floor(span.maximum + .5) + 1
-    minima = np.min(pixels[:min(stop, calibration.maximum_target_prefix_rows), first:past], axis=1)
-    return CarrierExteriorPrefix(tuple(profiles), tuple(map(tuple, minima.tolist())), _exterior_row_count(profiles, minima))
+    return tuple(profiles)
 
 
 def _exterior_row_count(profiles, minima):
+    return _rows_with_exterior_rgb(_exterior_rgb(profiles), minima)
+
+
+def _exterior_rgb(profiles):
     palette = _palette_limits(profiles)
-    if palette is None or palette[0] != 1:
+    return None if palette is None or palette[0] != 1 else tuple(map(int, palette[1]))
+
+
+def _rows_with_exterior_rgb(rgb, minima):
+    if rgb is None:
         return 0
-    threshold = palette[1] - NATIVE_CODE
+    threshold = np.asarray(rgb, dtype=np.int32) - NATIVE_CODE
     exterior = np.all(np.asarray(minima).reshape(-1, 3) >= threshold, axis=1)
     failures = np.flatnonzero(~exterior)
     return int(failures[0]) if failures.size else len(exterior)
@@ -319,10 +367,19 @@ def observe_joined_carrier_extent(pixels, plan, *, prior):
     calibrations = _matched_support(plan, prior, target)
     if calibrations is None:
         return None
-    prefixes = tuple(None if calibration is None else _measure_prefix(source, plan, calibration, side.first_material_row_px)
-                     for source, calibration, side in zip((pixels, pixels[::-1]), calibrations,
-                                                           (target.top, target.bottom), strict=True))
-    return JoinedCarrierExtent(plan, target, prefixes)
+    prefixes = []
+    for index, (source, calibration, side) in enumerate(zip((pixels, pixels[::-1]), calibrations,
+                                                            (target.top, target.bottom), strict=True)):
+        if plan.inherited_color_sides[index]:
+            rgb = prior.prefixes[index].exterior_minimum_rgb
+            prefixes.append(_measure_prefix(source, plan, (), rgb, side.first_material_row_px))
+        elif calibration is not None:
+            profiles = _measure_color_profiles(source, calibration)
+            stop = min(side.first_material_row_px, calibration.maximum_target_prefix_rows)
+            prefixes.append(_measure_prefix(source, plan, profiles, _exterior_rgb(profiles), stop))
+        else:
+            prefixes.append(None)
+    return JoinedCarrierExtent(plan, target, tuple(prefixes))
 
 
 def validate_joined_carrier_extent(observation, plan, *, prior):
@@ -333,16 +390,21 @@ def validate_joined_carrier_extent(observation, plan, *, prior):
     calibrations = _matched_support(plan, prior, target)
     if calibrations is None:
         raise ValueError('joined carrier exterior lost its measured seam')
-    for prefix, calibration, side in zip(observation.prefixes, calibrations, (target.top, target.bottom), strict=True):
-        if (prefix is None) != (calibration is None):
+    for index, (prefix, calibration, side) in enumerate(zip(observation.prefixes, calibrations,
+                                                            (target.top, target.bottom), strict=True)):
+        inherited = plan.inherited_color_sides[index]
+        if (prefix is None) != (calibration is None and not inherited):
             raise ValueError('joined carrier altered its original color calibration')
         if prefix is None:
             continue
-        lengths = tuple((math.floor(ray.position.minimum) - calibration.gap, calibration.window) for ray in calibration.rays)
+        lengths = () if inherited else tuple((math.floor(ray.position.minimum) - calibration.gap, calibration.window)
+                                             for ray in calibration.rays)
+        rgb = prior.prefixes[index].exterior_minimum_rgb if inherited else _exterior_rgb(prefix.profiles)
+        stop = side.first_material_row_px if inherited else min(side.first_material_row_px, calibration.maximum_target_prefix_rows)
         if (tuple((len(profile.outer_rows), len(profile.inner_rows)) for profile in prefix.profiles) != lengths
-                or len(prefix.minimum_rgb_by_row) != min(side.first_material_row_px, calibration.maximum_target_prefix_rows)
+                or len(prefix.minimum_rgb_by_row) != stop or prefix.exterior_minimum_rgb != rgb
                 or any(len(row) != 3 or any(type(code) is not int or not 0 <= code <= 65535 for code in row)
                        for rows in (prefix.minimum_rgb_by_row, *(rows for profile in prefix.profiles
                            for rows in (profile.outer_rows, profile.inner_rows))) for row in rows)
-                or prefix.proved_exterior_row_count != _exterior_row_count(prefix.profiles, prefix.minimum_rgb_by_row)):
+                or prefix.proved_exterior_row_count != _rows_with_exterior_rgb(rgb, prefix.minimum_rgb_by_row)):
             raise ValueError('joined carrier omitted original RGB source samples')

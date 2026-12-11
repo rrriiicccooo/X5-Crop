@@ -193,7 +193,7 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
         elif isinstance(read, ScopedCarrierExtentRead):
             if (not 1 <= read.frame_ordinal <= len(collection.assessments)
                     or read.anchor_ordinal != read.frame_ordinal and (
-                        read.anchor_ordinal != read.frame_ordinal - 1 or read.anchor_ordinal not in verified_scoped_carriers)):
+                        abs(read.anchor_ordinal - read.frame_ordinal) != 1 or read.anchor_ordinal not in verified_scoped_carriers)):
                 raise ValueError('scoped carrier protection left its original Frame position')
             assessment = collection.assessments[read.frame_ordinal - 1]
             axis = int(assessment.registration.scope.domain.width_axis.value == 'y')
@@ -205,6 +205,8 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
             prior = None if neighbor is None else verified_scoped_carriers[read.anchor_ordinal]
             expected = scoped_carrier_extent_plan(dimensions, FiniteInterval(min(traces), max(traces)),
                                                    assessment, collection.scoped_exterior, neighbor=neighbor, prior=prior)
+            if expected is not None and read.plan.preserve_all_non_exterior:
+                expected = replace(expected, preserve_all_non_exterior=True)
             if expected is None or read.plan != expected:
                 raise ValueError('scoped carrier protection changed its original photo fronts or width')
             validate_scoped_carrier_extent(read.observation, expected, prior=prior)

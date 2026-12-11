@@ -53,7 +53,7 @@ class CarrierExteriorPlan:
 
     @property
     def body_witness_width(self):
-        return self.cell_size * len(self.external_trace_cells) + len(self.body_trace_coordinates_px)
+        return self.cell_size * (len(self.external_trace_cells) + 2) + len(self.body_trace_coordinates_px)
 
     @property
     def value_visit_bound(self):
@@ -78,13 +78,13 @@ class CarrierSideObservation:
     exterior_anchor_cells: tuple[int, ...]
     first_material_row_px: int
     last_signed_transition_row_px: int
-    anchor_body_masks_hex: tuple[tuple[int, str], ...]
+    body_tile_masks_hex: tuple[tuple[int, str], ...]
     trace_body_masks_hex: tuple[tuple[int, str], ...]
 
     @property
     def retained_byte_bound(self):
         return (4096 + len(self.transition_mask_hex) + len(self.non_exterior_mask_hex) + 512 * len(self.reference_minimum)
-                + sum(128 + len(mask) for _, mask in (*self.anchor_body_masks_hex, *self.trace_body_masks_hex)))
+                + sum(128 + len(mask) for _, mask in (*self.body_tile_masks_hex, *self.trace_body_masks_hex)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,12 +306,13 @@ def _match_carrier(transition, non_exterior, plan, side):
         return None
     anchors = tuple(sorted(common_anchors))
     stride = plan.cell_size
-    body_at_anchors = tuple((cell, _pack(labels[:, cell * stride:(cell + 1) * stride] == material_id))
-                            for cell in anchors)
+    frontier = set(plan.core_trace_cells).intersection((0, transition.shape[1] - 1))
+    body_tiles = tuple((cell, _pack(labels[:, cell * stride:(cell + 1) * stride] == material_id))
+                       for cell in sorted(frontier.union(anchors)))
     body_at_traces = tuple((trace, _pack(labels[:, trace - trace_first] == material_id))
                            for trace in plan.body_trace_coordinates_px)
     last_transition = int(np.flatnonzero(transition.any(axis=1))[-1] + side.kernel_width)
-    return anchors, int(material_rows[0]), last_transition, body_at_anchors, body_at_traces
+    return anchors, int(material_rows[0]), last_transition, body_tiles, body_at_traces
 
 
 def _measure_side(source, plan, side):
@@ -365,7 +366,7 @@ def validate_carrier_extent(observation, plan):
                 or np.any(raw[:side.reference_row_count])
                 or _match_carrier(transition, raw, plan, side) != (saved.exterior_anchor_cells,
                     saved.first_material_row_px, saved.last_signed_transition_row_px,
-                    saved.anchor_body_masks_hex, saved.trace_body_masks_hex)):
+                    saved.body_tile_masks_hex, saved.trace_body_masks_hex)):
             raise ValueError('carrier extent lost its connected native material or exterior')
     if (observation.top is not None and observation.bottom is not None
             and not set(observation.top.exterior_anchor_cells).intersection(observation.bottom.exterior_anchor_cells)

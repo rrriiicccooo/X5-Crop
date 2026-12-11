@@ -17,7 +17,7 @@ from x5crop.detection.photo_geometry.native_joined_carrier_extent import (
 )
 from x5crop.detection.photo_geometry.native_photo_exterior_front import PhotoExteriorRay
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
-from x5crop.detection.photo_geometry.template_output import _carrier_bounds_only_unmeasured_continuation
+from x5crop.detection.photo_geometry.template_output import _carrier_observed_aperture_limits
 
 
 class NativeCarrierExtentTest(unittest.TestCase):
@@ -94,15 +94,15 @@ class NativeCarrierExtentTest(unittest.TestCase):
         placement = SimpleNamespace(photo_frame_measurement_scope=scope, width_axis=BoundaryAxis.X, cross_fit=fit)
         frame = SimpleNamespace(canonical_source_polygon=((10, 34), (85, 34), (85, 132), (10, 132)))
         self.assertLess(top.effective_physical_line_region.project(10).minimum, limits.minimum)
-        self.assertTrue(_carrier_bounds_only_unmeasured_continuation(placement, frame, measured, limits))
+        self.assertEqual(_carrier_observed_aperture_limits(placement, frame, measured, limits), limits)
 
         raw = top.trace_position_intervals_px
         top.trace_position_intervals_px = (FiniteInterval(limits.minimum - .5, 34.5), raw[1])
-        self.assertFalse(_carrier_bounds_only_unmeasured_continuation(placement, frame, measured, limits))
+        self.assertIsNone(_carrier_observed_aperture_limits(placement, frame, measured, limits))
 
         top.trace_position_intervals_px = raw
         top.effective_physical_line_region = PhysicalLineRegion(60, ((33.5, .07), (34.5, .07), (34.5, .08), (33.5, .08)))
-        self.assertFalse(_carrier_bounds_only_unmeasured_continuation(placement, frame, measured, limits))
+        self.assertIsNone(_carrier_observed_aperture_limits(placement, frame, measured, limits))
 
     def test_original_core_and_connected_bent_continuation_protect_the_full_carrier(self):
         for first, height in ((90, 31), (100, 27), (110, 23)):

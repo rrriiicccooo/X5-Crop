@@ -333,9 +333,9 @@ photo body. If both sides confirm the same enclosure, it enters the shared windo
 content protection still requires review.
 The program can follow a verified enclosure across the full photo width to measure the carrier edge. It also protects
 uncertainty along the long edges and continues to allow for changes in direction beyond the original measurements.
-When a neighboring photo has measured top and bottom carrier edges, the program can check those same pixels to
-verify that the carrier continues across the target photo's full protected width. It checks the crop against the target
-photo's own measurements and preserves the original measured boundaries and carrier marks.
+When the preceding or following photo has measured top and bottom carrier edges, the program can check those same
+pixels to verify that the carrier continues across the target photo's full protected width. It checks the exterior colors
+and crop margins using the target photo's own measurements and preserves the original measured boundaries and material.
 If the remaining budget permits measuring only one carrier edge, the program can use that edge's independent evidence
 to check the crop and retain the original protection on the opposite side.
 When a measurement window cuts off a peak group, the program checks the full observable source trace for the original

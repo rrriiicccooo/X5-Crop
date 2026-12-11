@@ -1187,56 +1187,70 @@ def carrier_required_normal_interval(placement, frame, trace_span):
     return FiniteInterval(min(positions), max(positions))
 
 
-def _carrier_bounds_only_unmeasured_continuation(placement, frame, evidence, limits):
+def _carrier_observed_aperture_limits(placement, frame, evidence, limits):
     """Test whether a measured enclosure leaves the original aperture intact."""
     from .native_carrier_extent import CarrierExteriorObservation
+    from .native_joined_carrier_extent import JoinedCarrierExtent
+    from .native_scoped_carrier_extent import ScopedCarrierExtent
 
     scope = placement.photo_frame_measurement_scope
     cross = placement.cross_fit
+    carrier = evidence.extent if isinstance(evidence, JoinedCarrierExtent) else evidence
+    scoped_continuation = isinstance(carrier, ScopedCarrierExtent) and carrier.plan.previous_body_column is not None
+    native_carrier = isinstance(carrier, CarrierExteriorObservation) and carrier.top is not None and carrier.bottom is not None
     if (scope is None or not cross.direct_pair or cross.boundary_use != OutputBoundaryUse.APERTURE_PAIR
-            or not isinstance(evidence, CarrierExteriorObservation) or evidence.top is None or evidence.bottom is None
+            or not (scoped_continuation or native_carrier)
             or limits != evidence.protected_normal_interval_px):
-        return False
-    plan = evidence.plan
+        return None
+    plan = carrier.plan
     trace_span = plan.protected_trace_interval_px
-    first = plan.source_trace_interval[0] // plan.cell_size
-    trace_cells = tuple(sorted({trace // plan.cell_size - first for trace in scope.registered_trace_coordinates_px}))
-    if ((plan.top.query_id, plan.bottom.query_id) !=
+    if native_carrier:
+        first = plan.source_trace_interval[0] // plan.cell_size
+        trace_cells = {trace // plan.cell_size - first for trace in scope.registered_trace_coordinates_px}
+        if ((plan.top.query_id, plan.bottom.query_id) !=
             (scope.original_top_query.query_id, scope.original_bottom_query.query_id)
-            or trace_cells != plan.core_trace_cells):
-        return False
+                or not trace_cells.issubset(plan.core_trace_cells)):
+            return None
     normal_index = 1 if placement.width_axis == BoundaryAxis.X else 0
-    if any(not limits.contains(point[normal_index]) for point in frame.canonical_source_polygon):
-        return False
+    measured_positions = [point[normal_index] for point in frame.canonical_source_polygon]
     epsilon = LINE_REGION_ARITHMETIC_EPSILON_PX
     for binding in cross.direct_bindings:
         region = binding.effective_physical_line_region
         measures = (binding.trace_position_intervals_px, binding.effective_trace_position_intervals_px)
         traces = binding.effective_trace_coordinates_px
         if (binding.measurement_scope_id != scope.scope_id or region is None or not traces or not all(measures)
-                or not all(trace_span.contains(trace) for trace in (*binding.trace_coordinates_px, *traces))
-                or any(not limits.contains(position, epsilon=epsilon) for measure in measures for interval in measure
-                       for position in (interval.minimum, interval.maximum))):
-            return False
+                or not all(trace_span.contains(trace) for trace in (*binding.trace_coordinates_px, *traces))):
+            return None
         measured_span = FiniteInterval(traces[0] - .5, traces[-1] + .5)
         observed = _aperture_binding_positions(binding, lane_reference_trace_px=cross.lane_reference_trace_px,
             support=measured_span, line_projection_basis=CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION)
-        if not observed or not all(limits.contains(position, epsilon=epsilon) for position in observed):
-            return False
+        if not observed:
+            return None
+        measured_positions.extend(observed)
+        measured_positions.extend(position for measure in measures for interval in measure
+                                  for position in (interval.minimum, interval.maximum))
+    if scoped_continuation:
+        # A connected exterior read can still leave an original aperture
+        # alternative outside its color contour. Protect both observations.
+        limits = FiniteInterval(min(limits.minimum, *measured_positions), max(limits.maximum, *measured_positions))
+    elif not all(limits.contains(position, epsilon=epsilon) for position in measured_positions):
+        return None
+    for binding in cross.direct_bindings:
+        region = binding.effective_physical_line_region
         vertices = region.vertices
         for trace in (trace_span.minimum, trace_span.maximum):
             offset = trace - region.reference_trace_px
             vertices = _clip_line_region(vertices, 1., offset, limits.maximum)
             vertices = _clip_line_region(vertices, -1., -offset, -limits.minimum)
         if not vertices:
-            return False
+            return None
         continuation = PhysicalLineRegion(region.reference_trace_px, vertices)
-        for trace in {region.reference_trace_px, *binding.trace_coordinates_px, *traces}:
+        for trace in {region.reference_trace_px, *binding.trace_coordinates_px, *binding.effective_trace_coordinates_px}:
             original = region.project(trace)
             bounded = continuation.project(trace)
             if not (bounded.contains(original.minimum, epsilon=epsilon) and bounded.contains(original.maximum, epsilon=epsilon)):
-                return False
-    return True
+                return None
+    return limits
 
 
 def _carrier_protected_footprint(placement, frame, original, evidence, *, limits=None):
@@ -1254,9 +1268,10 @@ def _carrier_protected_footprint(placement, frame, original, evidence, *, limits
     if not all(trace_span.contains(position) for position in traces):
         raise ValueError("carrier protection left its complete original photo range")
     required = carrier_required_normal_interval(placement, frame, trace_span)
-    if (not limits.contains(required.minimum) or not limits.contains(required.maximum)) and not (
-            _carrier_bounds_only_unmeasured_continuation(placement, frame, evidence, limits)):
-        raise ValueError("carrier protection conflicts with the original photo placement or directly measured aperture")
+    if not limits.contains(required.minimum) or not limits.contains(required.maximum):
+        limits = _carrier_observed_aperture_limits(placement, frame, evidence, limits)
+        if limits is None:
+            raise ValueError("carrier protection conflicts with the original photo placement or directly measured aperture")
     native_minimum = max(min(normals), limits.minimum)
     native_maximum = min(max(normals), limits.maximum)
     if native_minimum >= native_maximum:

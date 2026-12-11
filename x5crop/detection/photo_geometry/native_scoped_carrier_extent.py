@@ -33,6 +33,7 @@ class ScopedCarrierExtentPlan:
     source_trace_interval: tuple[int, int]
     sides: tuple[ScopedCarrierSide, ScopedCarrierSide]
     previous_body_column: int | None = None
+    preserve_all_non_exterior: bool = False
 
     def __post_init__(self):
         first, past = self.source_trace_interval
@@ -55,7 +56,8 @@ class ScopedCarrierExtentPlan:
     @property
     def value_visit_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
-        return 256 * width * sum(item.original.front_read_rows for item in self.sides)
+        per_site = 128 if self.preserve_all_non_exterior else 256
+        return per_site * width * sum(item.original.front_read_rows for item in self.sides)
 
     @property
     def temporary_byte_bound(self):
@@ -81,7 +83,8 @@ class ScopedCarrierExtentRead:
 
     def __post_init__(self):
         offset = int(self.plan.previous_body_column is not None)
-        if self.anchor_ordinal < 1 or self.frame_ordinal != self.anchor_ordinal + offset or self.observation.plan != self.plan:
+        if (self.anchor_ordinal < 1 or self.frame_ordinal < 1
+                or abs(self.frame_ordinal - self.anchor_ordinal) != offset or self.observation.plan != self.plan):
             raise ValueError('scoped carrier read changed its original Frame or adjacent body')
 
     @property
@@ -101,7 +104,7 @@ def scoped_carrier_extent_plan(dimensions, target, assessment, stage, *, neighbo
     scope = anchor.registration.scope
     target_domain, anchor_domain = assessment.registration.scope.domain, scope.domain
     if neighbor is not None and (
-            anchor_domain.frame_ordinal + 1 != target_domain.frame_ordinal
+            abs(anchor_domain.frame_ordinal - target_domain.frame_ordinal) != 1
             or (anchor_domain.source_extent, anchor_domain.width_axis, anchor_domain.direction,
                 anchor_domain.role_observation_ids, anchor_domain.phase_anchor_observation_ids, anchor_domain.integer_slot_offset)
                != (target_domain.source_extent, target_domain.width_axis, target_domain.direction,
@@ -131,7 +134,7 @@ def scoped_carrier_extent_plan(dimensions, target, assessment, stage, *, neighbo
     return ScopedCarrierExtentPlan(target, normal, (first, past), sides, joint)
 
 
-def _wide_front_limit(outside, side, start, target, joint=None):
+def _wide_front_limit(outside, side, start, target, joint=None, *, preserve_all=False):
     original = side.original
     if joint is None:
         left, right = original.read_box.left - start, original.read_box.right - start
@@ -158,11 +161,16 @@ def _wide_front_limit(outside, side, start, target, joint=None):
     (identity,) = body
     body_columns = tuple(_pack(material[:, col] == identity) for col in (0, -1))
     del material
-    exterior, _ = label(outside, structure=connectivity)
-    root = exterior == exterior[0, 0]
-    del exterior
-    significant = ~exterior_without_subresolution_marks(root, original)
-    material_rows = np.flatnonzero(significant[:, target].any(axis=1))
+    if preserve_all:
+        # Each all-exterior row before the first differing pixel connects to
+        # the TIFF edge in its own column. Keep even isolated differences.
+        material_rows = np.flatnonzero(~outside[:, target].all(axis=1))
+    else:
+        exterior, _ = label(outside, structure=connectivity)
+        root = exterior == exterior[0, 0]
+        del exterior
+        significant = ~exterior_without_subresolution_marks(root, original)
+        material_rows = np.flatnonzero(significant[:, target].any(axis=1))
     if not material_rows.size:
         return None
     return float(material_rows[0]) - original.gap - .5, body_columns
@@ -178,7 +186,7 @@ def _wide_protection(plan, masks, prior=None):
         end_index = int(column != prior.plan.source_trace_interval[0])
         joints = tuple((column - start, _unpack(saved[end_index], (side.original.front_read_rows,)))
                        for saved, side in zip(prior.body_column_masks_hex, plan.sides, strict=True))
-    top, bottom = tuple(_wide_front_limit(mask, side, start, target, joint)
+    top, bottom = tuple(_wide_front_limit(mask, side, start, target, joint, preserve_all=plan.preserve_all_non_exterior)
                         for mask, side, joint in zip(masks, plan.sides, joints, strict=True))
     if top is None or bottom is None:
         return None, None

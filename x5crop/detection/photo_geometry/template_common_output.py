@@ -37,6 +37,7 @@ from .template_phase_model import PhaseFitResult, PhaseFitStatus
 from .template_placement import FormatPlacement
 from .native_exterior_cross_support import ExteriorCrossStage
 from .native_carrier_extent import CarrierExteriorRead
+from .native_carrier_color_extent import CarrierColorExtentRead
 from .native_scoped_carrier_extent import ScopedCarrierExtentRead
 from .template_registration import CrossRegistrationWorkReceipt, local_cross_refinements_closed
 from .template_registration import membership_projection_coverage
@@ -249,7 +250,8 @@ class CommonHOutput:
                 or any(not 1 <= item.frame_ordinal <= first.output_slot_count
                        or not 1 <= item.anchor_ordinal <= first.output_slot_count
                        or not isinstance(item, ScopedCarrierExtentRead) and
-                           abs(item.frame_ordinal - item.anchor_ordinal) != (0 if isinstance(item, CarrierExteriorRead) else 1)
+                           abs(item.frame_ordinal - item.anchor_ordinal) !=
+                           (0 if isinstance(item, (CarrierExteriorRead, CarrierColorExtentRead)) else 1)
                        for item in exterior.reads)):
             raise ValueError("common H output borrowed an exterior proof from another source or scope")
         frame_mode=self.photo_frame_cross is not None

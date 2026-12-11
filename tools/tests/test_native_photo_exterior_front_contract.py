@@ -85,6 +85,16 @@ class NativePhotoExteriorFrontTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'same-source original front pixels'):
             validate_scoped_carrier_extent(changed, expanded)
 
+    def test_complete_exterior_prefix_keeps_even_one_unclassified_source_pixel(self):
+        sides = self._paired_carrier_fronts()
+        original = ScopedCarrierExtentPlan(FiniteInterval(-.5, 83.5), 90, (0, 84), sides)
+        strict = replace(original, preserve_all_non_exterior=True)
+        self.pixels[8, 3] = (12000, 13000, 14000)
+        result = observe_scoped_carrier_extent(self.pixels, strict)
+        self.assertEqual(result.protected_normal_interval_px, FiniteInterval(3.5, 63.5))
+        self.assertLess(strict.value_visit_bound, original.value_visit_bound)
+        validate_scoped_carrier_extent(result, strict)
+
     def _paired_carrier_fronts(self):
         self.pixels[60:] = self.pixels[0, 0]
         cells = tuple(replace(cell, oriented_box=replace(cell.oriented_box, top=45, bottom=55))

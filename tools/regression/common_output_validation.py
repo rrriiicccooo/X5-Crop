@@ -245,7 +245,7 @@ def _replay_frame_exterior_stage(typed, extent, projections):
     if stage is None:
         return None
     from x5crop.detection.photo_geometry.native_exterior_cross_support import (
-        ExteriorCrossReplay, apply_registered_exterior_support,
+        ExteriorCrossReplay, collect_registered_exterior_support,
     )
     from x5crop.detection.photo_geometry.template_output import (
         _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope,
@@ -253,9 +253,7 @@ def _replay_frame_exterior_stage(typed, extent, projections):
 
     replay = ExteriorCrossReplay(stage)
 
-    observed, applied, members = [], [], []
-    retained = 4096
-    visits = 0
+    originals = []
     for ordinal,(indices, saved) in enumerate(zip(typed.frame_member_indices,typed.output_footprints,strict=True),1):
         group = tuple(typed.placements[index] for index in indices)
         projected = tuple(projections[index] for index in indices)
@@ -264,22 +262,15 @@ def _replay_frame_exterior_stage(typed, extent, projections):
             envelope=joint_placement_envelope(placement,projection,ordinal), source_extent=extent,
             authority=member.sampling_authority_box, authority_profile_id=member.authority_profile_id,
         ) for placement,projection,member in zip(group,projected,saved.members,strict=True))
-        original = common_h_output_footprint(group,native,projections=projected,
-                                            native_photo_output_size_proof=typed.native_photo_output_size_proof)
-        result,attempts,used = apply_registered_exterior_support(
-            extent, typed.photo_frame_cross, group, projected, original, ordinal,
-            size_proof=typed.native_photo_output_size_proof,
-            maximum_visits=max(0,stage.maximum_value_visits-visits),
-            maximum_bytes=max(0,stage.maximum_temporary_bytes-stage.prior_live_bytes-retained),
-            observe=replay.observe, earlier_reads=observed,
-        )
-        observed.extend(attempts)
-        retained += sum(item.retained_byte_bound for item in attempts)
-        visits += sum(item.plan.value_visit_bound for item in attempts)
-        if used:
-            applied.append(ordinal)
-        members.append(result.members)
+        originals.append(common_h_output_footprint(group,native,projections=projected,
+                                                   native_photo_output_size_proof=typed.native_photo_output_size_proof))
+    outputs, observed = collect_registered_exterior_support(
+        typed.photo_frame_cross, typed.placements, projections, typed.frame_member_indices, originals,
+        size_proof=typed.native_photo_output_size_proof, source_id=stage.source_id, maximum_visits=stage.maximum_value_visits,
+        maximum_bytes=stage.maximum_temporary_bytes, prior_live_bytes=stage.prior_live_bytes,
+        observe=lambda _width_axis, frame, anchor, request, **evidence: replay.observe(frame, anchor, request, **evidence),
+    )
     replay.finish()
-    if tuple(observed)!=stage.reads or tuple(applied)!=stage.applied_frame_ordinals:
+    if observed != stage:
         raise ValueError("exterior support changed its complete original work and output use")
-    return tuple(members)
+    return tuple(result.members for result in outputs)
