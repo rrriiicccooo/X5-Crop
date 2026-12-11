@@ -524,6 +524,11 @@ class PhotoFrameCrossCollection:
                 or self.work.material_value_visit_bound != sum(item.value_visits for item in stages)
                 or self.work.material_retained_byte_bound != sum(item.retained_bytes for item in stages)):
             raise ValueError("Frame Cross material proof changed its source pool")
+        stage = self.early_registration_stage
+        registration_budget = budget if stage is None else stage.budget
+        _validate_registration_ledger(registration_budget, self.frame_scopes, self.registrations,
+                                      self.work, self.lattice_domain_input, self.unregistered_peak_associations,
+                                      failure_kind=self.failure_kind)
         original_scopes = {scope.scope_id for scope in self.frame_scopes}
         legacy_attempts = {} if material is None else {
             scope_id: tuple(proof for item in material.attempts if item.plan.scope_id == scope_id
@@ -542,11 +547,6 @@ class PhotoFrameCrossCollection:
             if (assessment.material_refutations and assessment.material_refutations != groups
                     or assessment.edge_refutations and (attempt is None or assessment.edge_refutations != attempt.edge_refutations)):
                 raise ValueError("Frame Cross borrowed material proof from another competition")
-        stage = self.early_registration_stage
-        registration_budget = budget if stage is None else stage.budget
-        _validate_registration_ledger(registration_budget, self.frame_scopes, self.registrations,
-                                      self.work, self.lattice_domain_input, self.unregistered_peak_associations,
-                                      failure_kind=self.failure_kind)
         top = budget.initial_top_run_count + sum(item.registered.registered_top_run_count for item in self.registrations)
         bottom = budget.initial_bottom_run_count + sum(item.registered.registered_bottom_run_count for item in self.registrations)
         observations = budget.initial_solver_observation_count + sum(len(project_cross_solver_bindings(

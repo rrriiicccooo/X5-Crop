@@ -45,6 +45,7 @@ class _UnclosedCollection:
     assessments: tuple[str, ...] = ("retained member", "unresolved member")
     failure_kind: str = "members_unclosed"
     registration_checkpoint: object = None
+    scoped_texture: None = None
 
 
 def _with_review(detection, review, *, collection=None):
