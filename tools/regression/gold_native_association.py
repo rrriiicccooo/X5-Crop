@@ -38,7 +38,7 @@ def _assignments(values, qualified):
             for ordinal, keys in sorted(values.items())]
 
 
-def native_association_diagnostic(lane, references, *, count, read_proof):
+def native_association_diagnostic(lane, references, *, count, read_proof, native_compartments=None):
     """Audit every registered pool and original member, without a pixel query.
 
     Call only after canonical report validation. References are canonical
@@ -58,6 +58,9 @@ def native_association_diagnostic(lane, references, *, count, read_proof):
                     raise ValueError("native association audit requires unique registered transitions")
                 transitions[identity] = point
                 points_by_basis[field].append(point)
+    material_positions = ({} if native_compartments is None else {
+        identity: (trace, interval) for identity, trace, interval in native_compartments["raw_position_records"]
+    })
     intrinsic = intrinsic_direct_role_authority_bases(
         tuple(read_proof(edge, BoundaryEdgeObservation) for edge in observations["sequence_edges"]),
         tuple(read_proof(query, PhotoBoundaryMeasurementSet) for query in queries),
@@ -96,9 +99,13 @@ def native_association_diagnostic(lane, references, *, count, read_proof):
                 marginal = _contains(edge["full_position_interval_px"], position)
                 failures = []
                 for identity in edge["transition_ids"]:
-                    point = transitions[identity]
-                    expected = reference["position_at_trace_zero_px"] + reference["slope"] * point["trace_coordinate_px"]
-                    if not _contains(point["physical_position_interval_px"], expected):
+                    if edge["measurement_basis"] == "native_film_material" and identity not in transitions:
+                        trace, interval = material_positions[identity]
+                    else:
+                        point = transitions[identity]
+                        trace, interval = point["trace_coordinate_px"], point["physical_position_interval_px"]
+                    expected = reference["position_at_trace_zero_px"] + reference["slope"] * trace
+                    if not _contains(interval, expected):
                         failures.append(identity)
                 if not marginal and failures:
                     continue

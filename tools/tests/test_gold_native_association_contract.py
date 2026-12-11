@@ -39,6 +39,26 @@ def _audit(lane, references):
 
 
 class GoldNativeAssociationContractTest(unittest.TestCase):
+    def test_native_material_edges_compare_every_original_physical_position(self):
+        lane, references = _fixture()
+        edge = lane["observations"]["sequence_edges"][0]
+        query = lane["phase_input"]["sequence_measurement_sets"][0]
+        points = [point for point in query["transitions"] if point["transition_id"] in edge["transition_ids"]]
+        raw_positions = [["film:" + point["transition_id"], point["trace_coordinate_px"],
+                          point["physical_position_interval_px"]]
+                         for point in points]
+        edge.update(measurement_basis="native_film_material", transition_ids=[item[0] for item in raw_positions])
+        material = {"raw_position_records": raw_positions}
+        result = native_association_diagnostic(lane, references, count=2, read_proof=_read_common_proof,
+                                               native_compartments=material)
+        match = next(item for item in result["reference_boundaries"][0]["matches"]
+                     if item["observation_id"] == edge["observation_id"])
+        self.assertTrue(match["complete_raw_transition_match"])
+        missing = raw_positions.pop()[0]
+        with self.assertRaisesRegex(KeyError, missing):
+            native_association_diagnostic(lane, references, count=2, read_proof=_read_common_proof,
+                                          native_compartments=material)
+
     def test_candidate_local_cross_refinements_do_not_enter_independent_spatial_probe(self):
         lane, references = _fixture()
         baseline = _audit(lane, references)["native_spatial_incidence"]

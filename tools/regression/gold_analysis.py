@@ -625,14 +625,15 @@ def _referenced_sequence_roles(
     return tuple(roles)
 
 
-def native_boundary_association_diagnostic(geometry, lane):
+def native_boundary_association_diagnostic(geometry, lane, *, native_compartments=None):
     references = []
     for item in _referenced_sequence_roles(geometry):
         zero, one = (line_axis_position(geometry, item["line"], axis="sequence", reference_trace_px=trace)
                      for trace in (0.0, 1.0))
         references.append({"ordinal": item["ordinal"], "role": item["role"], "line_id": item["line_id"],
             "review_basis": item["line"]["review_basis"], "position_at_trace_zero_px": zero, "slope": one - zero})
-    return native_association_diagnostic(lane, references, count=int(geometry["count"]), read_proof=_read_common_proof)
+    return native_association_diagnostic(lane, references, count=int(geometry["count"]), read_proof=_read_common_proof,
+                                         native_compartments=native_compartments)
 
 
 def native_endpoint_connection_diagnostic(source, *, source_lane, sequence_edges, side_lines,
@@ -767,10 +768,12 @@ def _interval_distance(interval: dict[str, Any], value: float) -> float:
     return 0.0
 
 
-def _selected_native_placement(lane: dict[str, Any]) -> dict[str, Any] | None:
+def _selected_native_placement(
+    lane: dict[str, Any], *, common_phase_placement_id: str | None = None,
+) -> dict[str, Any] | None:
     competition = lane["placement_competition"]
     selected_id = competition.get("selected_placement_id")
-    if selected_id is None:
+    if selected_id is None or selected_id == common_phase_placement_id:
         return None
     common = lane.get("common_h_output")
     if isinstance(common, dict) and common.get("placement_id") == selected_id:
@@ -798,6 +801,7 @@ def sequence_boundary_diagnostics(
     lane: dict[str, Any],
     *,
     placement_state: str,
+    common_phase_placement_id: str | None = None,
 ) -> tuple[dict[str, Any], ...]:
     observations = tuple(lane["observations"]["sequence_edges"])
     observation_by_id = {
@@ -813,7 +817,7 @@ def sequence_boundary_diagnostics(
             for binding in best["role_bindings"]
         ]
     )
-    selected_placement = _selected_native_placement(lane)
+    selected_placement = _selected_native_placement(lane, common_phase_placement_id=common_phase_placement_id)
     selected_frames = (
         () if selected_placement is None else selected_placement["frames"]
     )
@@ -913,10 +917,11 @@ def cross_boundary_diagnostics(
     lane: dict[str, Any],
     *,
     placement_state: str,
+    common_phase_placement_id: str | None = None,
 ) -> tuple[dict[str, Any], ...]:
     competition = lane["cross_competition"]
     best = competition.get("best")
-    selected_placement = _selected_native_placement(lane)
+    selected_placement = _selected_native_placement(lane, common_phase_placement_id=common_phase_placement_id)
     selected_cross = (
         None if selected_placement is None else selected_placement["cross_fit"]
     )
@@ -1565,16 +1570,20 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
         placement_state = report["photo_geometry"]["source_placement_selection"][
             "state"
         ]
+        phase_selection = production_lanes[0]["common_phase_selection"]
+        common_phase_placement_id = None if phase_selection is None else phase_selection["placement_id"]
         boundaries = (
             *sequence_boundary_diagnostics(
                 record["confirmed_geometry"],
                 development_lanes[0],
                 placement_state=placement_state,
+                common_phase_placement_id=common_phase_placement_id,
             ),
             *cross_boundary_diagnostics(
                 record["confirmed_geometry"],
                 development_lanes[0],
                 placement_state=placement_state,
+                common_phase_placement_id=common_phase_placement_id,
             ),
         )
         frame_diagnostics = _frame_diagnostics_with_physical_identity(
@@ -1702,7 +1711,8 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
         "current_phase_scope_gold_diagnostic": _current_phase_scope_gold_diagnostic(
             record, development_lanes[0]),
         "native_boundary_association_diagnostic": native_boundary_association_diagnostic(
-            record["confirmed_geometry"], development_lanes[0]),
+            record["confirmed_geometry"], development_lanes[0],
+            native_compartments=production_lanes[0]["native_aperture_compartments"]),
         "native_endpoint_connection_diagnostic": native_connections,
         "global_lattice_authority_state": (
             None if global_lattice is None else global_lattice["state"]

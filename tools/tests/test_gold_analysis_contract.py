@@ -233,6 +233,18 @@ class GoldAnalysisContractTest(unittest.TestCase):
         )
         self.assertTrue(all(item["resolution"] == "resolved" for item in diagnostics))
 
+    def test_selected_common_phase_output_keeps_the_native_members_as_interpretations(self):
+        retained = {"placement_id": "native-member"}
+        competition = {"selected_placement_id": "common-phase-placement:1", "placements": [retained]}
+        lane = {"placement_competition": competition}
+        self.assertIsNone(gold_analysis._selected_native_placement(lane,
+            common_phase_placement_id="common-phase-placement:1"))
+        with self.assertRaisesRegex(ValueError, "selected placement identity"):
+            gold_analysis._selected_native_placement(lane, common_phase_placement_id="other-output")
+        competition["selected_placement_id"] = retained["placement_id"]
+        self.assertIs(gold_analysis._selected_native_placement(lane,
+            common_phase_placement_id="common-phase-placement:1"), retained)
+
     @staticmethod
     def _analysis_record(
         sample_id: str,
