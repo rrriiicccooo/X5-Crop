@@ -443,29 +443,46 @@ class PhotoDomainSupport:
                       for binding in fit.role_bindings) == self.domains[0].role_observation_ids)
 
 
-def native_photo_support_domains(fit, direct, sequence_edges, *, source_extent, width_axis):
-    """Freeze all complete native Frame domains; never substitute model W."""
+def native_photo_support_role_facts(fit, direct):
+    """Require every role's independent coordinate facts before reading line geometry."""
     if fit is None or direct is None or any(binding is None for binding in fit.role_bindings):
         return ()
     from .template_model import OverlapRelation
     if any(isinstance(relation, OverlapRelation) for relation in fit.adjacency_relations):
         return ()
+    by_role = {fact.role_index: fact for fact in direct.facts}
+    facts = tuple(by_role.get(index) for index in range(len(fit.role_bindings)))
+    for binding, fact in zip(fit.role_bindings, facts, strict=True):
+        if (
+            fact is None
+            or not fact.has_topology_independent_coordinate_authority
+            or fact.observation_id != binding.observation_id
+            or fact.evidence_group_id != binding.evidence_group_id
+        ):
+            return ()
+    if any(start.evidence_group_id == end.evidence_group_id
+           for start, end in zip(facts[::2], facts[1::2], strict=True)):
+        return ()
+    return facts
+
+
+def native_photo_support_domains(fit, direct, sequence_edges, *, source_extent, width_axis):
+    """Freeze all complete native Frame domains; never substitute model W."""
+    facts = native_photo_support_role_facts(fit, direct)
+    if not facts:
+        return ()
     by_id = {edge.observation_id: edge for edge in sequence_edges}
     if len(by_id) != len(sequence_edges):
         raise ValueError('photo support requires unique native observation identities')
-    facts = {fact.role_index: fact for fact in direct.facts}
     role_ids = tuple(binding.observation_id for binding in fit.role_bindings)
     domains = []
     for ordinal in range(1, fit.template.count+1):
         boundaries = []
         for index in (2*(ordinal-1), 2*(ordinal-1)+1):
             binding = fit.role_bindings[index]
-            fact = facts.get(index)
+            fact = facts[index]
             edge = by_id.get(binding.observation_id)
-            if (fact is None or edge is None
-                    or not fact.has_topology_independent_coordinate_authority
-                    or fact.observation_id != binding.observation_id
-                    or fact.evidence_group_id != binding.evidence_group_id
+            if (edge is None
                     or edge.full_direction_interval_degrees is None
                     or edge.physical_line_region is None):
                 return ()
@@ -473,8 +490,6 @@ def native_photo_support_domains(fit, direct, sequence_edges, *, source_extent, 
                 else edge.sequence_connection_constraint.physical_line_region)
             boundaries.append(PhotoSupportNativeBoundary(fact, edge.reference_trace_px,
                 edge.effective_full_position_interval_px, edge.full_direction_interval_degrees, region,edge))
-        if boundaries[0].fact.evidence_group_id == boundaries[1].fact.evidence_group_id:
-            return ()
         domains.append(NativePhotoSupportDomain(source_extent, width_axis, fit.template.direction,
             role_ids, ordinal, *boundaries))
     return tuple(domains)

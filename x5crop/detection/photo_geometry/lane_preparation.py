@@ -53,6 +53,7 @@ from .observation_types import (
 )
 from .template_evidence import template_evidence_use_ledger
 from .template_direct_role_authority import intrinsic_direct_role_authority_bases
+from .template_photo_support import native_photo_support_role_facts
 from .template_frame_width import (
     SourceFrameWidthAuthority,
     apply_placement_source_frame_width,
@@ -245,6 +246,7 @@ class CrossContextWork:
     scope_count: int = field(default=0, init=False)
     trace_count: int = field(default=0, init=False)
     projection_preflight_binding_count: int = field(default=0, init=False)
+    photo_support_role_check_bound: int = field(default=0, init=False)
     recorded: bool = field(default=False, init=False)
 
     @property
@@ -305,7 +307,10 @@ def prepare_template_cross_context(
 
     if context_work is not None and not isinstance(context_work, CrossContextWork):
         raise TypeError('Cross context requires its typed local projection recorder')
-    if context_work is not None and (context_work.recorded or context_work.projection_preflight_binding_count):
+    if context_work is not None and (
+        context_work.recorded or context_work.projection_preflight_binding_count
+        or context_work.photo_support_role_check_bound
+    ):
         raise ValueError('Cross context cannot reuse a local projection recorder with recorded work')
     if (isinstance(base,RegisteredCrossEvidence) and base.membership_receipt is not None
             and base.membership_receipt.native_fit_prefix is not None):
@@ -384,12 +389,28 @@ def prepare_template_cross_context(
                 +sum(len(scope.trace_selections) for scope in after.local_refinement_scopes)
                 -sum(len(scope.trace_selections) for scope in before.local_refinement_scopes))
             photo_units = max(0,photo_units-local_units)
-        cross = apply_native_photo_domain_support(cross,fit=photo_fit,
-            direct=phase.direct_role_binding_authority,sequence_edges=registered.sequence_edges,
-            top_measurement=top_measurement,bottom_measurement=bottom_measurement,
-            source_extent=source_extent,width_axis=registered.width_axis,
-            maximum_assessments=registered.measurement_plan.cross_bounds.max_compatible_pairs,
-            maximum_temporary_bytes=photo_memory,maximum_work_units=photo_units)
+        direct = phase.direct_role_binding_authority
+        plan_photo_support = True
+        if context_work is not None and photo_units is not None and direct is not None:
+            # The historical audit may reject this optional stage by its role
+            # facts alone. Reserve that entire scan before planning any raw data.
+            role_check_bound = (
+                1 + 6 * len(photo_fit.role_bindings) + len(direct.facts)
+                + len(photo_fit.adjacency_relations)
+            )
+            if photo_units < role_check_bound:
+                plan_photo_support = False
+            else:
+                context_work.photo_support_role_check_bound = role_check_bound
+                photo_units -= role_check_bound
+                plan_photo_support = bool(native_photo_support_role_facts(photo_fit, direct))
+        if plan_photo_support:
+            cross = apply_native_photo_domain_support(cross, fit=photo_fit,
+                direct=direct, sequence_edges=registered.sequence_edges,
+                top_measurement=top_measurement, bottom_measurement=bottom_measurement,
+                source_extent=source_extent, width_axis=registered.width_axis,
+                maximum_assessments=registered.measurement_plan.cross_bounds.max_compatible_pairs,
+                maximum_temporary_bytes=photo_memory, maximum_work_units=photo_units)
     enclosing = _enclosing_support_for_canonical_height(
         registered.coarse_support.enclosing_support, canonical_height,
     )
