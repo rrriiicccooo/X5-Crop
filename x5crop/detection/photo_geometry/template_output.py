@@ -983,10 +983,22 @@ def output_footprint_from_template_placement(
     lane: SourceLaneEvidence,
     lane_ordinal: int,
     layout: str,
-    native_compartment_limits: tuple[FiniteInterval, tuple[FiniteInterval, ...]] | None = None,
 ) -> OutputFootprint:
     """Position one shared-size window around complete physical protection."""
 
+    return _output_footprint_from_template_placement(
+        placement, projection, lane=lane, lane_ordinal=lane_ordinal, layout=layout)
+
+
+def _output_footprint_from_template_placement(
+    placement: FormatPlacement,
+    projection: FeasiblePlacementProjection,
+    *,
+    lane: SourceLaneEvidence,
+    lane_ordinal: int,
+    layout: str,
+    native_compartment_limits: tuple[FiniteInterval, tuple[FiniteInterval, ...]] | None = None,
+) -> OutputFootprint:
     frame = _frame(placement, lane_ordinal)
     if not isinstance(lane, SourceLaneEvidence):
         raise TypeError("template output requires source-lane authority")

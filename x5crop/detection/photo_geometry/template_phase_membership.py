@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from collections.abc import Iterable, Sequence
 
-from ...domain import FiniteInterval, ObservationId, PositiveInterval
+from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 from .template_nominal_grid_model import CalibratedNominalGridPrior
 from .template_model import (
     AdjacencyRelation,
@@ -203,7 +203,7 @@ def fixed_member_projection_preserves_bindings(
     output_fit: SequenceFit,
     projection: PhaseCandidateAuthorityProjection,
 ) -> bool:
-    """Keep native geometry and allow correlations to accumulate across a refit."""
+    """Keep fixed bindings and admit correlations from the same proved divider."""
 
     try:
         _validate_projection_for_fit(input_fit, output_fit, projection)
@@ -213,18 +213,34 @@ def fixed_member_projection_preserves_bindings(
     if removed.intersection(role for role, _ in
             adjacency_relation_required_bindings(output_fit.adjacency_relations)):
         return False
-    return all(
-        after is None if index in removed else _preserves_native_role(before, after)
-        for index, (before, after) in enumerate(zip(
-            input_fit.role_bindings, output_fit.role_bindings, strict=True))
-    )
+    native_bands_by_role = {
+        fact.role_index: fact.supporting_native_compartment_band_ids
+        for fact in projection.input_direct_role_authority.facts
+        if fact.state == EvidenceState.SUPPORTED and fact.supporting_native_compartment_band_ids
+    }
+    output_bindings = output_fit.role_bindings
+    for index, (before, after) in enumerate(zip(input_fit.role_bindings, output_bindings, strict=True)):
+        if index in removed:
+            if after is not None:
+                return False
+            continue
+        if before == after:
+            continue
+        bands = native_bands_by_role.get(index)
+        if (before is None or after is None or not bands or not 0 < index < len(output_bindings) - 1):
+            return False
+        if after.evidence_group_id not in bands:
+            other_index = index + 1 if index % 2 else index - 1
+            other = output_bindings[other_index]
+            if (other is None or other.evidence_group_id != after.evidence_group_id
+                    or after.evidence_group_id not in native_bands_by_role.get(other_index, ())):
+                return False
+        if not _preserves_native_role_with_correlations(before, after):
+            return False
+    return True
 
 
-def _preserves_native_role(before, after):
-    if before == after:
-        return True
-    if before is None or after is None:
-        return False
+def _preserves_native_role_with_correlations(before, after):
     original_groups = {before.evidence_group_id, before.binding_support_id, *before.correlated_binding_group_ids}
     updated_groups = after.correlated_binding_group_ids
     # A newly joined material component may take a new name. All previous

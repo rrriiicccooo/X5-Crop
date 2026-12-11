@@ -627,6 +627,7 @@ class DebugAnalysisContractTest(unittest.TestCase):
         )
         competition = SimpleNamespace(
             common_h_output=None,
+            common_phase_output=None,
             placements=(winner, runner),
             selected_placement_id="winner",
             runner_up_placement_id="runner",

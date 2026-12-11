@@ -45,7 +45,9 @@ def _profiles(edges):
                             edge.fit_residual_px, 10., True) for edge in edges)
     return {basis: BasicAxisProfile("sequence", 200, (0, 10, 20) if basis == SeparatorBandMeasurementBasis.DIRECT_TRACE else (),
                                    runs if basis == SeparatorBandMeasurementBasis.DIRECT_TRACE else ())
-            for basis in SeparatorBandMeasurementBasis}
+            for basis in (SeparatorBandMeasurementBasis.DIRECT_TRACE,
+                          SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+                          SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)}
 
 
 def _source_kwargs(edges):

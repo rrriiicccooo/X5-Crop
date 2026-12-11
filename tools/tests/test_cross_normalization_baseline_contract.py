@@ -460,6 +460,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "sequence_polarity_work": typed_read_model(polarity.proof.work),
             "native_separator_core_work": None,
             "contact_material_stage": None,
+            "native_compartment_work": None,
         }
         record["photo_geometry"]["lanes"] = [production_lane]
         measurement_work = TemplateMeasurementWorkReceipt(

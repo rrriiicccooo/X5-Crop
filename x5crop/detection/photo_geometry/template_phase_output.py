@@ -39,7 +39,7 @@ from .template_model import (SequenceFit, SeparatorRelation, SourceFrameWidthAut
     TemplateSearchReceipt, adjacency_relation_evidence_identity)
 from .template_model import MAX_TEMPLATE_FIT_PASSES
 from .template_output import (
-    common_direct_use_budget_assessment, common_phase_output_footprint, output_footprint_from_template_placement,
+    _output_footprint_from_template_placement, common_direct_use_budget_assessment, common_phase_output_footprint,
     template_direct_use_budget_assessment,
 )
 from .template_phase_candidate_model import _phase_residual_compatible
@@ -1047,7 +1047,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             limits = None if compartment is None else compartment.output_limits(
                 lane_id=placement.lane_id, fit=fit, source_extent=source_extent, direct=assessed.direct_role_binding_authority,
                 edges=raw_edges, lane_ordinal=ordinal)
-            native.append(output_footprint_from_template_placement(placement, projection,
+            native.append(_output_footprint_from_template_placement(placement, projection,
                 lane=lane.lane, lane_ordinal=ordinal, layout=lane.layout, native_compartment_limits=limits))
         outputs = tuple(native)
         budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in outputs)

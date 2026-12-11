@@ -57,6 +57,8 @@ def validate_material_band_sources(material_bands, sequence_edges, cross_height_
     bands = {band.observation_id: band for band in material_bands}
     pairs = {(band.measurement_basis, band.left_edge_observation_id, band.right_edge_observation_id)
              for band in material_bands}
+    if not profiles.keys() <= sources.keys() or any(band.measurement_basis not in profiles for band in material_bands):
+        raise ValueError("raw material validation requires its registered raw profile basis")
     if len(bands) != len(material_bands) or len(pairs) != len(material_bands):
         raise ValueError("raw material bands must be registered once")
     runs_by_basis = {basis: {run.run_id: run for run in profile.runs} for basis, profile in profiles.items()}
