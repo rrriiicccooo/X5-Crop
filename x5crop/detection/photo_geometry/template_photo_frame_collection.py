@@ -34,6 +34,7 @@ from .template_photo_frame_registration import (
 )
 from .template_photo_frame_support import native_photo_frame_domains
 from .native_photo_material_membership import NativePhotoMaterialStageEvidence
+from .native_photo_exterior_stage import ScopedPhotoExteriorStage
 from .native_scoped_texture_stage import ScopedPhotoTextureStage
 from .template_registration import (
     apply_coherent_cross_roles, cross_registration_runs, project_cross_solver_bindings,
@@ -465,6 +466,7 @@ class PhotoFrameCrossCollection:
     unregistered_peak_associations: tuple[tuple[NativePhotoPeakAssociation, ...], ...] = ()
     material_membership: NativePhotoMaterialStageEvidence | None = None
     scoped_texture: ScopedPhotoTextureStage | None = None
+    scoped_exterior: ScopedPhotoExteriorStage | None = None
 
     @property
     def peak_associations(self):
@@ -517,9 +519,11 @@ class PhotoFrameCrossCollection:
         budget=self.budget
         material=self.material_membership
         texture = self.scoped_texture
-        stages = tuple(item for item in (material, texture) if item is not None)
+        exterior = self.scoped_exterior
+        stages = tuple(item for item in (material, texture, exterior) if item is not None)
         if (material is not None and not isinstance(material, NativePhotoMaterialStageEvidence)
                 or texture is not None and not isinstance(texture, ScopedPhotoTextureStage)
+                or exterior is not None and not isinstance(exterior, ScopedPhotoExteriorStage)
                 or stages and self.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE
                 or self.work.material_value_visit_bound != sum(item.value_visits for item in stages)
                 or self.work.material_retained_byte_bound != sum(item.retained_bytes for item in stages)):
@@ -536,7 +540,13 @@ class PhotoFrameCrossCollection:
             for scope_id in {item.plan.scope_id for item in material.attempts}
         }
         texture_attempts = {} if texture is None else {item.scope_id: item for item in texture.attempts}
-        if not set(legacy_attempts) | set(texture_attempts) <= original_scopes:
+        exterior_scopes = set() if exterior is None else {read.plan.scope_id for read in exterior.reads}
+        exterior_refutations = {} if exterior is None else {
+            scope_id: tuple(item for item in exterior.edge_refutations if item.scope_id == scope_id)
+            for scope_id in {item.scope_id for item in exterior.edge_refutations}
+        }
+        if not (set(legacy_attempts) | set(texture_attempts) | exterior_scopes) <= original_scopes or not (
+                set(exterior_refutations) <= exterior_scopes):
             raise ValueError("Frame Cross material proof changed its original photo scopes")
         for assessment in self.assessments:
             scope_id = assessment.registration.scope.scope_id
@@ -544,8 +554,13 @@ class PhotoFrameCrossCollection:
             groups = legacy_attempts.get(scope_id, ())
             if attempt is not None:
                 groups = tuple(dict.fromkeys((*groups, *attempt.group_refutations)))
+            edges = (*(attempt.edge_refutations if attempt is not None else ()),
+                     *exterior_refutations.get(scope_id, ()))
+            measured = (() if scope_id not in exterior_refutations else tuple(read.plan.observation_id
+                for read in exterior.reads if read.plan.scope_id == scope_id and read.front is not None))
             if (assessment.material_refutations and assessment.material_refutations != groups
-                    or assessment.edge_refutations and (attempt is None or assessment.edge_refutations != attempt.edge_refutations)):
+                    or (assessment.edge_refutations or measured) and assessment.edge_refutations != edges
+                    or assessment.independently_measured_enclosing_edges != measured):
                 raise ValueError("Frame Cross borrowed material proof from another competition")
         top = budget.initial_top_run_count + sum(item.registered.registered_top_run_count for item in self.registrations)
         bottom = budget.initial_bottom_run_count + sum(item.registered.registered_bottom_run_count for item in self.registrations)

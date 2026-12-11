@@ -18,6 +18,7 @@ from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePola
 from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossFailureKind
 from x5crop.detection.photo_geometry.template_photo_frame_cross import photo_frame_fit_members
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
+from .scoped_photo_exterior_validation import replay_scoped_photo_exterior, separate_scoped_photo_exterior
 
 
 class _ReportedTextureMeasurement:
@@ -136,30 +137,40 @@ def separate_original_membership(collection):
                    failure_kind=PhotoFrameCrossFailureKind.MEMBER_AUTHORITY_UNAVAILABLE, scoped_texture=None)
 
 
-def validate_ordinary_scoped_photo_texture(lane, collection, attempt, source_id, extent, *, read_proof):
-    stage = None if collection is None else collection.scoped_texture
+def validate_ordinary_scoped_photo_membership(lane, collection, attempt, source_id, extent, *, read_proof):
+    stages = () if collection is None else tuple(stage for stage in (
+        collection.scoped_texture, collection.scoped_exterior) if stage is not None)
     occupancy = lane.get("native_scoped_occupancy")
-    if (stage is None) != (occupancy is None):
-        raise ValueError("short-edge texture changed its original source occupancy owner")
-    if stage is None:
+    if bool(stages) != (occupancy is not None):
+        raise ValueError('scoped Frame measurement changed its original source occupancy owner')
+    if not stages:
         return collection
     occupancy = read_proof(occupancy, ContentOccupancyObservationSet)
     if occupancy.lane_id != lane["lane_id"]:
-        raise ValueError("short-edge texture borrowed occupied cells from another lane")
-    polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
-    if polarity.source is None or polarity.source.normalization_baseline is None:
-        raise ValueError("short-edge texture lost the original source sequence registration")
-    source = polarity.source
-    measurements = (source.normalization_baseline, *source.measurements, *stage.original_short_measurements)
-    bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane["separator_bands"])
+        raise ValueError('scoped Frame measurement borrowed occupied cells from another lane')
     if attempt is not None and attempt.support_connection_evidence is not None:
         registered = {item.query.query_id: item for item in attempt.support_connection_evidence.measurements}
-        if any(registered.get(item.query.query_id) != item for item in stage.original_short_measurements):
-            raise ValueError("short-edge texture changed the source queries used by enclosing support")
-    base = separate_original_membership(collection)
-    actual = replay_scoped_photo_texture(base, stage, measurements, bands, source_id, extent, occupancy)
-    if actual != collection or lane["peak_temporary_bytes"] < actual.work.peak_temporary_byte_bound:
-        raise ValueError("short-edge texture changed the original Frame members or memory")
+        if any(registered.get(item.query.query_id) != item for stage in stages
+               for item in stage.original_short_measurements):
+            raise ValueError('scoped Frame measurement changed the original enclosing-support queries')
+    before_exterior = separate_scoped_photo_exterior(collection)
+    base = separate_original_membership(before_exterior)
+    actual = base
+    if (texture := collection.scoped_texture) is not None:
+        polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
+        if polarity.source is None or polarity.source.normalization_baseline is None:
+            raise ValueError('short-edge texture lost the original source sequence registration')
+        source = polarity.source
+        measurements = (source.normalization_baseline, *source.measurements, *texture.original_short_measurements)
+        bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane["separator_bands"])
+        actual = replay_scoped_photo_texture(base, texture, measurements, bands, source_id, extent, occupancy)
+        if actual != before_exterior:
+            raise ValueError('short-edge texture changed the original Frame membership')
+    if (exterior := collection.scoped_exterior) is not None:
+        actual = replay_scoped_photo_exterior(actual, exterior, exterior.original_short_measurements,
+                                               source_id, extent, occupancy)
+    if actual != collection or lane["peak_temporary_bytes"] < collection.work.peak_temporary_byte_bound:
+        raise ValueError('scoped Frame measurement changed the original members or memory')
     return base
 
 

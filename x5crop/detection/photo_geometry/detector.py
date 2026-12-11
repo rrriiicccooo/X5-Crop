@@ -523,6 +523,8 @@ def reconstruct_photo_geometry(
             photo_frame_cross=apply_photo_material_membership(photo_frame_cross,lane.measurement_sets,field)
             from .native_scoped_texture_stage import apply_scoped_photo_texture
             photo_frame_cross = apply_scoped_photo_texture(photo_frame_cross, lane, field, content)
+            from .native_photo_exterior_stage import apply_scoped_photo_exterior
+            photo_frame_cross = apply_scoped_photo_exterior(photo_frame_cross, lane.measurement_sets, field, content)
             if photo_frame_cross is not None and photo_frame_cross.complete:
                 from .native_support_connections import native_support_connection_budget, prepare_native_support_connections
                 support_connections = prepare_native_support_connections(field, lane, photo_frame_cross,

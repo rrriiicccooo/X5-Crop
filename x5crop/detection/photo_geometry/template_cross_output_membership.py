@@ -24,10 +24,26 @@ def complete_enclosing_output_members(cross: CrossFitCompetition):
     return None
 
 
-def complete_scoped_enclosing_output_members(cross: CrossFitCompetition):
+def complete_scoped_enclosing_output_members(cross: CrossFitCompetition, *, refuted_edges=(), measured_edges=()):
     """The Frame extension admits no nonempty formal AP production group."""
     if not isinstance(cross, CrossFitCompetition):
         raise TypeError('scoped enclosing membership requires its original Cross competition')
     if cross.fit_groups or cross.conditional_fit_groups:
         return None
-    return complete_enclosing_output_members(cross)
+    if not measured_edges:
+        return complete_enclosing_output_members(cross)
+    original = cross.enclosing_support_fits
+    if (not refuted_edges or len(measured_edges) != 2
+            or not cross.support_output_eligible or not 1 < len(original) <= MAX_CROSS_PAIRS
+            or tuple(fit.direct_bindings for fit in original) != cross.support_pair_bindings):
+        return None
+    remaining = tuple(fit for fit in original if not any(
+        (binding.role, binding.observation_id) in refuted_edges for binding in fit.direct_bindings))
+    if len(remaining) != 1:
+        return None
+    fit, = remaining
+    if (fit.conditional_family_ids or fit.measurement_scope_id is None
+            or fit.bound_observation_ids != measured_edges
+            or any(binding.measurement_scope_id != fit.measurement_scope_id for binding in fit.direct_bindings)):
+        return None
+    return remaining

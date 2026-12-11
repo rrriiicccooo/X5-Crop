@@ -43,6 +43,7 @@ from x5crop.detection.photo_geometry.native_support_connections import (
 from x5crop.detection.photo_geometry.template_registration import cross_membership_storage_bound
 from x5crop.run_local_identity import source_identity_scope
 
+from .scoped_photo_exterior_validation import replay_scoped_photo_exterior
 from .scoped_photo_texture_validation import replay_scoped_photo_texture
 
 
@@ -296,6 +297,7 @@ def validate_photo_frame_output_replay(
     outer_placement: FormatPlacement | None,
     additional_retained_temporary_bytes: int = 0,
     collection_only: bool = False,
+    verify_scoped_exterior: bool = False,
 ) -> PhotoFrameCrossCollection | None:
     """Reproduce every Frame interpretation, work receipt, and fixed window.
 
@@ -364,6 +366,10 @@ def validate_photo_frame_output_replay(
                     prepared.phase_input.separator_bands, prepared.scoped_texture_source_id,
                     prepared.phase_input.source_domain.source_extent, prepared.scoped_texture_occupancy,
                 )
+            if verify_scoped_exterior or saved_collection.scoped_exterior is not None:
+                replayed = replay_scoped_photo_exterior(replayed, saved_collection.scoped_exterior,
+                    prepared.measurement_sets, prepared.scoped_texture_source_id,
+                    prepared.phase_input.source_domain.source_extent, prepared.scoped_texture_occupancy)
             _same(saved_collection, replayed, "collection")
             if collection_only:
                 return replayed

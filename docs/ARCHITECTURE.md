@@ -2613,6 +2613,20 @@ normal 相位使用原物理单元尺度，任一完整列的连续证据可反�
 和保护。此证明只授予所测局部反证。报告保存原峰、见证 RGB、原内容单元和连通掩码，复算纹理及
 掩码连通，开发报告重放原几何和完整工作顺序。
 
+`native_photo_exterior_front.py` 对已闭合相位、无正式 AP 组的原逐照片外框竞争追加短边读数。每侧限定在
+该照片已确认的共同内部，复用该侧全部原生测线和完整峰区间。读取从真实 TIFF 外缘一直到另一侧走廊之前的
+原内容单元。使用外侧和内侧各行的三通道中位数确认统一方向与原始 RGB 量化间隔。前沿两侧须分别连通
+真实 TIFF 外缘和同一照片主体。前沿须落入每个原峰的完整区间，照片主体须包含三个原区域的完整占用单元。
+
+其它同侧原边只有在其完整原峰与测量核都位于已证实外部时才能被排除。与测量边界相接或达到测量核尺寸的
+组件保留为可能片材。双方实测前沿须与唯一保留外框的两条有权原边完全相同。该外框沿用原 membership、
+方向、投影、固定窗口、内容和余量核验。原始竞争全集及反证继续记录，前沿只用于核实原外框的归属。
+
+`native_photo_exterior_stage.py` 先为原测量和原内容单元索引预留工作。每次读取再按实际矩形面积的 256 倍
+预留源值访问，同时为原测线中位数、组件和反证留出空间。临时存储按面积的 128 倍加报表保留量与仍存活的
+父证据共同准入。已启动但缺少物理证明的读取同样保存全部原 RGB 行统计及可用的分类位图。普通报告复核原
+短轴登记、读取顺序、正负读数、组件与完整竞争账本。开发报告还用独立保存的原测量和占用单元重放阶段准入。
+
 `native_exterior_cross_support.py` 可为已闭合相位的逐照片共同窗口补充独立外侧界限。仅当一格的完整
 Cross 集合均有直接 TOP、推断 BOTTOM，且原共同窗口预算不足时，核验相邻格的已获权直接 BOTTOM。
 候选相邻格的全部解释须共同支持该边。向外保留该边的完整原生范围，至少两个原采样区域的外侧测量
@@ -3793,7 +3807,7 @@ evidence group 均不重复。经原图分隔与终端独立确认的完整照�
 逐序号纹理保护均成立时生成。正式身份归属于共同裁切，原长轴解释继续保留。选中前使用实际共同多边形执行
 内容核验，选中后继续通过整源 Candidate／Decision Gate 和原 TIFF 写出流程。
 
-完整历史验证自报告 schema 195 起提供。schema 227 保存原图分区、共用工作账本、原生外缘接头、局部短边
+完整历史验证自报告 schema 195 起提供。schema 228 保存原图分区、共用工作账本、原生外缘接头、局部短边
 反证、长引片测线和原始 RGB 中位数、首尾独立宽度边对与正式共同选择。
 直接分区来源保存原料测量、真实末端、原场景登记、已付费的局部读区、分隔掩码和独立边对关联。
 报告校验复算采集时的掩码摘要，并重放读区、掩码连通性和分区。
@@ -4633,6 +4647,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_support_connections.py`、`native_support_connection_model.py` | 原 scoped 支撑的最近网格邻域测量、完整峰竞争传播与共享输出坐标证明；不授予 AP、照片或终端身份 |
 | `photo_geometry/native_photo_material_membership.py` | 已独立定位照片的原生边框材料、外缘连接、跨原峰二维纹理、成员反证和资源回放 |
 | `photo_geometry/native_scoped_photo_texture.py`、`native_scoped_texture_stage.py` | 保守同照片内部的原生纹理反证、原边与原组关联以及共享的载片读取工作 |
+| `photo_geometry/native_photo_exterior_front.py`、`native_photo_exterior_stage.py` | 同照片完整短轴测线、原内容与 TIFF 外缘连通证据，以及唯一原外框的完整反证账本 |
 | `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

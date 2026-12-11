@@ -321,6 +321,9 @@ A completely measured set of enclosing supports can also bound a photo together.
 and the shared crop window must pass each frame's margin checks.
 The program measures continuing enclosing supports within the independently confirmed interior of that photo.
 It uses the additional measurements for cropping when they fit every retained interpretation.
+When a photo has several possible enclosing borders, the program can trace each side to the TIFF exterior and the
+photo body. If both sides confirm the same enclosure, it enters the shared window check. Insufficient margin or
+content protection still requires review.
 When a measurement window cuts off a peak group, the program checks the full observable source trace for the original
 peak and all physically compatible alternatives.
 The program reuses recorded source measurements to check the full segment between two verified boundary samples.

@@ -95,6 +95,8 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/report_sequence_validation.py",
     "tools/regression/report_validation.py",
     "tools/regression/report_value_validation.py",
+    "tools/regression/scoped_photo_exterior_validation.py",
+    "tools/regression/scoped_photo_texture_validation.py",
     "tools/regression/sequence_connection_validation.py",
     "tools/regression/sequence_polarity_validation.py",
     "tools/regression/source_native_size_validation.py",

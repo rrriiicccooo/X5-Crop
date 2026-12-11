@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from ...domain import EvidenceState
+from ...domain import EvidenceState, ObservationId
 from .model import BoundaryRole
 from .native_photo_material_membership import NativePhotoMaterialEdgeRefutation, NativePhotoMaterialGroupRefutation
 from .output_model import OutputBoundaryUse
@@ -86,7 +86,8 @@ def photo_frame_native_direction_proof_bounds(registrations, coarse_bindings):
     return visits, retained, scratch
 
 
-def photo_frame_fit_members(cross, registration, inputs, *, material_refutations=(), edge_refutations=()):
+def photo_frame_fit_members(cross, registration, inputs, *, material_refutations=(), edge_refutations=(),
+                            independently_measured_enclosing_edges=()):
     """Cover every independent AP group and original enclosing fit or grant nothing."""
     if (not isinstance(cross,CrossFitCompetition) or not isinstance(registration,PhotoFrameCrossRegistration)
             or inputs.photo_frame_measurement_scope!=registration.scope
@@ -94,24 +95,12 @@ def photo_frame_fit_members(cross, registration, inputs, *, material_refutations
         raise ValueError('Frame Cross fit set borrowed another measurement scope')
     if not registration.peak_associations_complete:
         return None
-    # The same complete enclosing set already admitted by global Common can
-    # cover this independently registered Frame when its formal AP producer
-    # is empty. Keep the retained AP diagnostic and its unresolved failure;
-    # neither its coordinates nor a successful support prefix gain authority.
-    support_only = complete_scoped_enclosing_output_members(cross) is not None
     if (cross.status not in (CrossFitStatus.RESOLVED,CrossFitStatus.UNRESOLVED)
-            or cross.status==CrossFitStatus.UNRESOLVED and cross.failure_kind not in (
-                CrossFailureKind.NON_EQUIVALENT_FITS,CrossFailureKind.FAMILY_ASSIGNMENT_UNRESOLVED) and not support_only
             or cross.aperture_aspect_ratio_authority.blocks_cross_resolution
             or registration.registered.membership_receipt is None
             or registration.registered.membership_receipt.state!=MembershipState.COMPLETE):
         return None
     cross.receipt.validate_bounds()
-    coverage=membership_projection_coverage(registration.registered.membership_receipt,
-        registration.registered.observations,(*inputs.top_bindings,*inputs.bottom_bindings),
-        physically_refuted=material_refutations)
-    if coverage is None:
-        return None
     denied = set()
     if edge_refutations:
         original_observations = {item.observation_id: item for item in registration.registered.observations}
@@ -126,6 +115,22 @@ def photo_frame_fit_members(cross, registration, inputs, *, material_refutations
                     or original is None or tuple(sorted(original.transition_ids, key=str)) != proof.raw_ids):
                 raise ValueError("short-edge contradiction changed a complete original Frame binding")
             denied.add(key)
+
+    # Keep the complete producer ledger and use every surviving enclosing
+    # interpretation when all excluded uses have original physical witnesses.
+    support_only = complete_scoped_enclosing_output_members(cross, refuted_edges=denied,
+        measured_edges=independently_measured_enclosing_edges) is not None
+    if independently_measured_enclosing_edges and not support_only:
+        return None
+    if (cross.status == CrossFitStatus.UNRESOLVED and cross.failure_kind not in (
+            CrossFailureKind.NON_EQUIVALENT_FITS, CrossFailureKind.FAMILY_ASSIGNMENT_UNRESOLVED)
+            and not support_only):
+        return None
+    coverage = membership_projection_coverage(registration.registered.membership_receipt,
+        registration.registered.observations, (*inputs.top_bindings, *inputs.bottom_bindings),
+        physically_refuted=material_refutations)
+    if coverage is None:
+        return None
 
     def contradicted(fit):
         return bool(denied and any(binding.measurement_scope_id == registration.scope.scope_id
@@ -214,11 +219,13 @@ class PhotoFrameCrossAssessment:
     enclosing_member_indices: tuple[int,...] = ()
     material_refutations: tuple[NativePhotoMaterialGroupRefutation,...] = ()
     edge_refutations: tuple[NativePhotoMaterialEdgeRefutation, ...] = ()
+    independently_measured_enclosing_edges: tuple[ObservationId, ...] = ()
 
     def __post_init__(self):
         expected=photo_frame_fit_members(self.competition,self.registration,self.cross_input,
                                          material_refutations=self.material_refutations,
-                                         edge_refutations=self.edge_refutations)
+                                         edge_refutations=self.edge_refutations,
+                                         independently_measured_enclosing_edges=self.independently_measured_enclosing_edges)
         actual=(self.member_fits,self.group_member_indices,self.membership_coverage,self.enclosing_member_indices)
         if actual!=((None,((),()),None,()) if expected is None else expected):
             raise ValueError('Frame Cross assessment changed its complete retained interpretation set')

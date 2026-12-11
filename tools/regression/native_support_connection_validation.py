@@ -7,7 +7,7 @@ from x5crop.detection.photo_geometry.native_support_connections import replay_na
 from x5crop.detection.photo_geometry.template_photo_frame_output import retain_compatible_frame_support
 from x5crop.detection.photo_geometry.transition_peak_validation import validate_peak_source_measurements
 from .photo_frame_report_validation import read_photo_frame_output_records
-from .scoped_photo_texture_validation import validate_ordinary_scoped_photo_texture, validate_reused_carrier_support
+from .scoped_photo_texture_validation import validate_ordinary_scoped_photo_membership, validate_reused_carrier_support
 
 
 def validate_native_support_connections(record, *, read_proof):
@@ -16,7 +16,8 @@ def validate_native_support_connections(record, *, read_proof):
     for lane in record['photo_geometry']['lanes']:
         batch, attempt = read_photo_frame_output_records(lane,
             source_output_count=record['photo_geometry']['output_slot_count'], read_proof=read_proof)
-        material_batch = validate_ordinary_scoped_photo_texture(lane, batch, attempt, source_id, extent, read_proof=read_proof)
+        material_batch = validate_ordinary_scoped_photo_membership(lane, batch, attempt, source_id, extent,
+                                                                  read_proof=read_proof)
         validate_reused_carrier_support(batch, attempt, source_id, extent)
         if material_batch is not None and material_batch.material_membership is not None:
             material_measurements = material_batch.material_membership.measurements
