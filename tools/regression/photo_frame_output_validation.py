@@ -262,7 +262,7 @@ def _replay_registration_stage(prepared, saved_stage):
         source_width_authority=prepared.source_frame_width_authority,
         sequence_edges=prepared.sequence_edges, measurement_sets=prepared.measurement_sets,
         source_extent=prepared.phase_input.source_domain.source_extent,
-        width_axis=prepared.width_axis, budget=budget)
+        width_axis=prepared.width_axis, budget=budget, separator_rails=measurement.native_separator_rail_stage)
     _same(saved_stage, replayed, "registration_stage")
     return replayed
 
@@ -358,6 +358,7 @@ def validate_photo_frame_output_replay(
                     - prepared.measurement_work.peak_source_value_visit_bound),
                 prior_peak_temporary_bytes=prior_peak,
                 registration_stage=registration_stage,
+                separator_rails=prepared.measurement_work.native_separator_rail_stage,
             )
             replayed = replay_photo_material_stage(replayed, prepared.measurement_sets, saved_collection.material_membership)
             if saved_collection.scoped_texture is not None:

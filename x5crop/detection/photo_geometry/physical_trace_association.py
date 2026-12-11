@@ -379,98 +379,104 @@ def associate_physical_trace_peaks(
         # rebuilding it there would scan the same required identities again.
         return frozenset(changed), (lower, upper, lower_owners, upper_owners)
 
-    def physical_conflict(pool):
-        first = ordered[pool[0]]
+    def initial_polygon(first_index):
+        first = ordered[first_index]
         interval = first.transition.physical_position_interval_px
         allowance = maximum_slope * abs(first.trace - reference_trace_px)
         lower, upper = interval.minimum - allowance, interval.maximum + allowance
-        vertices = ((lower, -maximum_slope), (upper, -maximum_slope),
-                    (upper, maximum_slope), (lower, maximum_slope))
-        # Competing peaks benefit from constraining the full trace span first.
-        # This only permutes the original half-planes; every raw is still
-        # clipped, and an unambiguous component keeps its original order.
+        return ((lower, -maximum_slope), (upper, -maximum_slope),
+                (upper, maximum_slope), (lower, maximum_slope))
+
+    def clip_raw(vertices, index, held_vertices=0):
+        point = ordered[index]
+        interval = point.transition.physical_position_interval_px
+        delta = point.trace - reference_trace_px
+        for a, b, limit in ((1.0, delta, interval.maximum), (-1.0, -delta, -interval.minimum)):
+            charge('polygon_vertex_evaluation_count', len(vertices) + 1)
+            counters['polygon_clip_count'] += 1
+            counters['peak_polygon_vertex_count'] = max(counters['peak_polygon_vertex_count'],
+                held_vertices + 2 * len(vertices) + 1)
+            vertices = _clip_line_region(vertices, a, b, limit)
+            if not vertices:
+                break
+        return vertices
+
+    def physical_conflict(pool):
+        vertices = initial_polygon(pool[0])
+        # Preserve the original clip order for all physical certificates.
         for rank in range(len(pool)):
             index = pool[rank]
             if not unique_traces and rank:
                 index = pool[-1] if rank == 1 else pool[rank - 1]
-            point = ordered[index]
-            interval = point.transition.physical_position_interval_px
-            delta = point.trace - reference_trace_px
-            for a, b, limit in ((1.0, delta, interval.maximum), (-1.0, -delta, -interval.minimum)):
-                charge('polygon_vertex_evaluation_count', len(vertices) + 1)
-                counters['polygon_clip_count'] += 1
-                counters['peak_polygon_vertex_count'] = max(
-                    counters['peak_polygon_vertex_count'], 2 * len(vertices) + 1,
-                )
-                vertices = _clip_line_region(vertices, a, b, limit)
-                if not vertices:
-                    # Pairwise intercept intervals characterize the slope
-                    # interval. Only after actual clipping failed do we seek
-                    # a smaller outward-certified conflict (at most 4 raw).
-                    # The new raw made the previously clipped prefix empty.
-                    # Try the raw that actually made this ordered clipping
-                    # pass empty before unrelated physical pairs.  This only
-                    # schedules the same outward certificates: the complete
-                    # original pool and OR/fallback behavior remain intact;
-                    # a smaller certificate is accepted only after the same
-                    # outward-conservative arithmetic recheck. One-peak-
-                    # per-trace components therefore use the actual failed
-                    # rank too; same-trace components retain the original
-                    # endpoint schedule for their competing alternatives.
-                    failed_rank = (rank if unique_traces
-                                   else len(pool) - 1 if rank == 1
-                                   else max(0, rank - 1))
+            vertices = clip_raw(vertices,index)
+            if not vertices:
+                # Pairwise intercept intervals characterize the slope
+                # interval. Only after actual clipping failed do we seek
+                # a smaller outward-certified conflict (at most 4 raw).
+                # The new raw made the previously clipped prefix empty.
+                # Try the raw that actually made this ordered clipping
+                # pass empty before unrelated physical pairs.  This only
+                # schedules the same outward certificates: the complete
+                # original pool and OR/fallback behavior remain intact;
+                # a smaller certificate is accepted only after the same
+                # outward-conservative arithmetic recheck. One-peak-
+                # per-trace components therefore use the actual failed
+                # rank too; same-trace components retain the original
+                # endpoint schedule for their competing alternatives.
+                failed_rank = (rank if unique_traces
+                               else len(pool) - 1 if rank == 1
+                               else max(0, rank - 1))
 
-                    def certificate_owner(position):
-                        if not failed_rank:
-                            return pool[position]
-                        if not position:
-                            return pool[failed_rank]
-                        if position == 1:
-                            return pool[0]
-                        if failed_rank == len(pool) - 1:
-                            return pool[position - 1]
-                        if position == 2:
-                            return pool[-1]
-                        original = position - 2
-                        return pool[original + (original >= failed_rank)]
+                def certificate_owner(position):
+                    if not failed_rank:
+                        return pool[position]
+                    if not position:
+                        return pool[failed_rank]
+                    if position == 1:
+                        return pool[0]
+                    if failed_rank == len(pool) - 1:
+                        return pool[position - 1]
+                    if position == 2:
+                        return pool[-1]
+                    original = position - 2
+                    return pool[original + (original >= failed_rank)]
 
-                    lo_bound, hi_bound, lo_owners, hi_owners = base_bounds
-                    for pair_rank in range(len(pool)):
-                        current = certificate_owner(pair_rank)
-                        for previous_rank in range(pair_rank):
-                            prior = certificate_owner(previous_rank)
-                            lo, hi = pair_bounds(prior, current)
-                            if lo > lo_bound:
-                                lo_bound, lo_owners = lo, (prior, current)
-                            if hi < hi_bound:
-                                hi_bound, hi_owners = hi, (prior, current)
-                            if lo_bound > hi_bound:
-                                charge('dominance_member_check_count', len(lo_owners) + len(hi_owners))
-                                conflict = tuple(sorted(set(lo_owners + hi_owners)))
-                                if len(conflict) == 4:
-                                    # Four endpoint owners can describe a
-                                    # smaller strip contradiction. Certify a
-                                    # three-raw subset with the same outward
-                                    # arithmetic before creating its branches.
-                                    for omitted in range(4):
-                                        lo_subset, hi_subset = base_bounds[:2]
-                                        for right in range(4):
-                                            if right == omitted:
+                lo_bound, hi_bound, lo_owners, hi_owners = base_bounds
+                for pair_rank in range(len(pool)):
+                    current = certificate_owner(pair_rank)
+                    for previous_rank in range(pair_rank):
+                        prior = certificate_owner(previous_rank)
+                        lo, hi = pair_bounds(prior, current)
+                        if lo > lo_bound:
+                            lo_bound, lo_owners = lo, (prior, current)
+                        if hi < hi_bound:
+                            hi_bound, hi_owners = hi, (prior, current)
+                        if lo_bound > hi_bound:
+                            charge('dominance_member_check_count', len(lo_owners) + len(hi_owners))
+                            conflict = tuple(sorted(set(lo_owners + hi_owners)))
+                            if len(conflict) == 4:
+                                # Four endpoint owners can describe a
+                                # smaller strip contradiction. Certify a
+                                # three-raw subset with the same outward
+                                # arithmetic before creating its branches.
+                                for omitted in range(4):
+                                    lo_subset, hi_subset = base_bounds[:2]
+                                    for right in range(4):
+                                        if right == omitted:
+                                            continue
+                                        for left in range(right):
+                                            if left == omitted:
                                                 continue
-                                            for left in range(right):
-                                                if left == omitted:
-                                                    continue
-                                                lo, hi = pair_bounds(conflict[left], conflict[right])
-                                                lo_subset, hi_subset = max(lo_subset, lo), min(hi_subset, hi)
-                                        if lo_subset > hi_subset:
-                                            charge('dominance_member_check_count', 4)
-                                            return tuple(index for rank, index in enumerate(conflict)
-                                                         if rank != omitted)
-                                return conflict
-                    # At arithmetic boundaries use the entire actually
-                    # clipped union, rather than infer a smaller conflict.
-                    return tuple(pool)
+                                            lo, hi = pair_bounds(conflict[left], conflict[right])
+                                            lo_subset, hi_subset = max(lo_subset, lo), min(hi_subset, hi)
+                                    if lo_subset > hi_subset:
+                                        charge('dominance_member_check_count', 4)
+                                        return tuple(index for rank, index in enumerate(conflict)
+                                                     if rank != omitted)
+                            return conflict
+                # At arithmetic boundaries use the entire actually
+                # clipped union, rather than infer a smaller conflict.
+                return tuple(pool)
         if any(not math.isfinite(value) for vertex in vertices for value in vertex):
             raise ValueError("physical association produced nonfinite geometry")
         return None
@@ -1025,6 +1031,33 @@ def associate_physical_trace_peaks(
                             continue
                         conflict = next(((first, second) for first, second in zip(pool, pool[1:])
                                          if not linked(first, second)), None)
+                        if (depth == 1 and unique_traces and not required and len(pool) >= 3
+                                and len(completed) == component_start and conflict is not None and conflict == (pool[-2], pool[-1])
+                                and all(region_counts[raw_regions[i]] > quotas[raw_regions[i]] for i in conflict)
+                                and linked(pool[-3],pool[-1])):
+                            # Both alternatives keep the complete linked prefix. An explanation
+                            # cannot contain both consecutive non-linked original raws. Only
+                            # if both complete leaves pass the unchanged closed clips is their
+                            # maximal covering set known without required-range propagation.
+                            prefix = initial_polygon(pool[0])
+                            for rank in range(len(pool)-2):
+                                prefix = clip_raw(prefix,pool[rank])
+                                if not prefix:
+                                    break
+                            if prefix:
+                                def closed_leaf(index):
+                                    vertices = clip_raw(prefix,index,len(prefix))
+                                    return bool(vertices) and all(math.isfinite(value) for vertex in vertices for value in vertex)
+                                if all(closed_leaf(index) for index in conflict):
+                                    if len(completed) + 2 > p:
+                                        raise _BoundExceeded('completed_path_bound')
+                                    reference_peak(2 * mask_references)
+                                    words(2)
+                                    completed.extend((component, mask ^ bit(index)) for index in conflict)
+                                    completed_references += 2 * mask_references
+                                    counters['peak_completed_path_count'] = max(counters['peak_completed_path_count'],len(completed))
+                                    return
+                            prefix = None
                         if conflict is None:
                             conflict = physical_conflict(pool)
                         if conflict is None:

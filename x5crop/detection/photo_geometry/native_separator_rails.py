@@ -11,6 +11,9 @@ from .cross_height_transition_measurement import spatial_region_trace_ordinals
 from .line_observations import PhysicalLineRegion
 from .model import BoundaryAxis, BoundaryEvidenceState, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_exterior_cross_support import NATIVE_CODE, _signed_flank_contrast
+from .native_frame_rails import (
+    FrameRailRead, FrameRailSamplingEnclosure, frame_rail_plans, observe_frame_rail, validate_frame_rail_read,
+)
 from .native_photo_material_membership import _native_luma, _pack, _unpack
 from .observation_types import NativeSeparatorGapBound
 from .robust_line_fit import _clip_line_region
@@ -128,30 +131,42 @@ class NativeSeparatorRailStage:
     planning_value_visits: int
     planning_bytes: int
     reads: tuple[NativeSeparatorRailRead, ...]
+    frame_reads: tuple[FrameRailRead, ...] = ()
 
     def __post_init__(self) -> None:
         if (not isinstance(self.source_id, str) or not self.source_id
                 or any(type(value) is not int or value < 0 for value in (
                     self.maximum_value_visits, self.maximum_temporary_bytes, self.persistent_input_bytes,
                     self.planning_value_visits, self.planning_bytes))
-                or len({read.plan.band_id for read in self.reads}) != len(self.reads)
+                or len({read.plan.band_id for read in (*self.reads,*self.frame_reads)})
+                   != len(self.reads)+len(self.frame_reads)
                 or self.value_visit_bound > self.maximum_value_visits
                 or self.source_peak_bytes > self.maximum_temporary_bytes):
             raise ValueError("native separator read stage exceeds the source plan")
+        direction_qualified=False
+        pairs_started=False
+        for read in self.frame_reads:
+            if read.plan.directionless_target is None:
+                if not direction_qualified:
+                    raise ValueError('native Frame pair read lacks a recovered registration scope')
+                pairs_started=True
+            elif pairs_started:
+                raise ValueError('native Frame rails changed the original scope recovery order')
+            direction_qualified |= isinstance(read.proof,FrameRailSamplingEnclosure)
 
     @property
     def value_visit_bound(self) -> int:
-        return self.planning_value_visits + sum(read.plan.value_visit_bound for read in self.reads)
+        return self.planning_value_visits + sum(read.plan.value_visit_bound for read in (*self.reads,*self.frame_reads))
 
     @property
     def retained_byte_bound(self) -> int:
-        return 4096 + sum(read.retained_byte_bound for read in self.reads)
+        return 4096 + sum(read.retained_byte_bound for read in (*self.reads,*self.frame_reads))
 
     @property
     def source_peak_bytes(self) -> int:
         live = self.persistent_input_bytes + self.planning_bytes + 4096
         peak = live
-        for read in self.reads:
+        for read in (*self.reads,*self.frame_reads):
             peak = max(peak, live + read.plan.temporary_byte_bound)
             live += read.retained_byte_bound
         return max(peak, live)
@@ -321,17 +336,18 @@ def prepare_registered_separator_rails(
         trace_interval=trace_interval,maximum_value_visits=maximum_value_visits,
         maximum_temporary_bytes=maximum_temporary_bytes,persistent_input_bytes=persistent_input_bytes,
         observe=lambda plan: observe_separator_rails(field.source_rgb,plan),
+        observe_frame=lambda plan: observe_frame_rail(field,plan),
     )
 
 
 def _compile_separator_rail_stage(
     source_id, source_extent, bands, edges, transitions, query, *, trace_interval,
-    maximum_value_visits, maximum_temporary_bytes, persistent_input_bytes, observe,
+    maximum_value_visits, maximum_temporary_bytes, persistent_input_bytes, observe, observe_frame,
 ):
     if not bands:
         return None
-    planning = 4096 + 128*len(bands) + 32*len(edges) + 64*sum(len(edge.transition_ids) for edge in edges)
-    planning_bytes = 8192 + 128*len(edges) + 2048*len(bands)
+    planning = 4096 + 256*len(bands) + 64*len(edges) + 128*sum(len(edge.transition_ids) for edge in edges)
+    planning_bytes = 8192 + 128*len(edges) + 4096*len(bands)
     if (planning > maximum_value_visits
             or planning_bytes + persistent_input_bytes + 4096 > maximum_temporary_bytes):
         return None
@@ -362,14 +378,30 @@ def _compile_separator_rail_stage(
         reads.append(read)
         remaining -= plan.value_visit_bound
         live += read.retained_byte_bound
+    frame_reads = []
+    direction_qualified=False
+    frame_plans = frame_rail_plans(bands,by_id,transitions,query,trace_interval,coordinate_length)
+    for plan in sorted(frame_plans,key=lambda item:item.directionless_target is None):
+        if plan.directionless_target is None and not direction_qualified:
+            break
+        if plan.value_visit_bound > remaining or live+plan.temporary_byte_bound > maximum_temporary_bytes:
+            continue
+        read = observe_frame(plan)
+        if read.retained_byte_bound > plan.temporary_byte_bound:
+            raise ValueError("native Frame rail exceeded its reserved storage")
+        frame_reads.append(read)
+        direction_qualified |= isinstance(read.proof,FrameRailSamplingEnclosure)
+        remaining -= plan.value_visit_bound
+        live += read.retained_byte_bound
     return NativeSeparatorRailStage(source_id,maximum_value_visits,maximum_temporary_bytes,
-        persistent_input_bytes,planning,planning_bytes,tuple(reads))
+        persistent_input_bytes,planning,planning_bytes,tuple(reads),tuple(frame_reads))
 
 
 def replay_registered_separator_rails(
     stage, source_id, source_extent, bands, edges, transitions, query, *, trace_interval,
 ):
     recorded = iter(stage.reads)
+    frame_recorded = iter(stage.frame_reads)
 
     def observe(plan):
         read = next(recorded,None)
@@ -377,10 +409,17 @@ def replay_registered_separator_rails(
             raise ValueError("native separator stage lost an originally admitted band")
         return None if read.observation is None else replay_separator_rails(read.observation,plan)
 
+    def observe_frame(plan):
+        read = next(frame_recorded,None)
+        if read is None:
+            raise ValueError("native separator stage lost an originally admitted Frame rail")
+        validate_frame_rail_read(read,plan)
+        return read
+
     expected = _compile_separator_rail_stage(
         source_id,source_extent,bands,edges,transitions,query,trace_interval=trace_interval,
         maximum_value_visits=stage.maximum_value_visits,maximum_temporary_bytes=stage.maximum_temporary_bytes,
-        persistent_input_bytes=stage.persistent_input_bytes,observe=observe,
+        persistent_input_bytes=stage.persistent_input_bytes,observe=observe,observe_frame=observe_frame,
     )
     if expected != stage:
         raise ValueError("native separator stage changed the source or complete read set")
@@ -408,5 +447,5 @@ def attach_native_separator_bounds(bands, stage):
 def native_separator_rail_bands(bands, stage):
     if stage is None:
         return ()
-    measured = {read.plan.band_id for read in stage.reads}
+    measured = {read.plan.band_id for read in (*stage.reads,*stage.frame_reads)}
     return tuple(band for band in bands if band.observation_id in measured)

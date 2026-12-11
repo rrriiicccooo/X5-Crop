@@ -518,7 +518,8 @@ def reconstruct_photo_geometry(
                     - lane.measurement_work.pixel_query_count - lane.measurement_work.peak_source_value_visit_bound),
                 prior_peak_temporary_bytes=(template_pre_frame_live_temporary_bytes(lane)
                     + primary_qualification.work.retained_byte_bound),
-                registration_stage=lane.photo_frame_registration_stage)
+                registration_stage=lane.photo_frame_registration_stage,
+                separator_rails=lane.measurement_work.native_separator_rail_stage)
             from .native_photo_material_membership import apply_photo_material_membership
             photo_frame_cross=apply_photo_material_membership(photo_frame_cross,lane.measurement_sets,field)
             from .native_scoped_texture_stage import apply_scoped_photo_texture

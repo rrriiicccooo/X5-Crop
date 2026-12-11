@@ -12,9 +12,10 @@ from functools import cached_property
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId, WorkspaceExtent
 from .model import BoundaryAxis
+from .native_frame_rails import FrameRailPartialContact, FrameRailSamplingEnclosure
 from .observation_types import BoundaryEdgeObservation
 from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX
-from .template_direct_role_authority import DirectRoleAuthorityFact
+from .template_direct_role_authority import DirectRoleAuthorityBasis, DirectRoleAuthorityFact
 from .template_frame_width import SourceFrameWidthAuthority
 from .template_model import OverlapRelation, SequenceBindingUse, SourceFrameWidthAuthorityBasis
 from .template_photo_support import full_native_sequence_projection
@@ -61,12 +62,20 @@ class PhotoFrameNativeInput:
     evidence_group_id: ObservationId
     observation: BoundaryEdgeObservation
     fact: DirectRoleAuthorityFact | None
+    sampling_enclosure: FrameRailSamplingEnclosure | None = None
+    partial_contact: FrameRailPartialContact | None = None
 
     def __post_init__(self):
         if (type(self.role_index) is not int or self.role_index < 0
                 or not isinstance(self.evidence_group_id, ObservationId)
                 or not isinstance(self.observation, BoundaryEdgeObservation)
-                or self.observation.full_direction_interval_degrees is None
+                or (self.observation.full_direction_interval_degrees is None) != (self.sampling_enclosure is not None)
+                or self.sampling_enclosure is not None and (
+                    self.sampling_enclosure.observation_id!=self.observation.observation_id
+                    or self.observation.physical_line_region is not None)
+                or self.partial_contact is not None and (
+                    self.partial_contact.observation_id!=self.observation.observation_id
+                    or self.fact is None or DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR not in self.fact.bases)
                 or self.fact is not None and (
                     not isinstance(self.fact, DirectRoleAuthorityFact)
                     or self.fact.role_index != self.role_index
@@ -80,8 +89,17 @@ class PhotoFrameNativeInput:
         return (self.fact is not None and self.fact.has_topology_independent_coordinate_authority
             and self.observation.physical_line_region is not None)
 
+    @property
+    def sampling_direction_degrees(self):
+        return (self.observation.full_direction_interval_degrees if self.sampling_enclosure is None
+            else self.sampling_enclosure.direction_degrees)
+
     def project_whole_source(self, source_extent, width_axis):
         edge = self.observation
+        measured = self.sampling_enclosure
+        if measured is not None:
+            return full_native_sequence_projection(measured.position_px, measured.direction_degrees,
+                edge.reference_trace_px, None, source_extent, width_axis)
         region = (edge.physical_line_region if edge.sequence_connection_constraint is None
             else edge.sequence_connection_constraint.physical_line_region)
         return full_native_sequence_projection(edge.effective_full_position_interval_px,
@@ -132,6 +150,10 @@ class PhotoFrameDomain:
                     or boundary.role_index != index
                     or boundary.observation.observation_id != roles[index]):
                 raise ValueError('photo Frame domain borrowed another native role')
+            if boundary is not None and boundary.partial_contact is not None:
+                peer=index+1 if index%2 else index-1
+                if not 0<=peer<len(roles) or boundary.partial_contact.other_observation_id!=roles[peer]:
+                    raise ValueError('photo Frame domain borrowed an unrelated separator contact')
         known = tuple(boundary for boundary in (self.start, self.end)
             if boundary is not None and boundary.coordinate_authorized)
         if not known:
@@ -202,15 +224,44 @@ class PhotoFrameDomain:
                       for binding in fit.role_bindings) == self.phase_anchor_observation_ids)
 
 
+def registered_frame_side_inputs(fit, direct, sequence_edges, separator_rails=None):
+    """Preserve every original binding with any separately measured source facts."""
+    edges = {edge.observation_id: edge for edge in sequence_edges}
+    if len(edges) != len(sequence_edges):
+        raise ValueError('photo Frame domains require unique original native identities')
+    measured = () if separator_rails is None else tuple(read.proof for read in separator_rails.frame_reads)
+    enclosures = {proof.observation_id:proof for proof in measured if isinstance(proof,FrameRailSamplingEnclosure)}
+    contacts = tuple(proof for proof in measured if isinstance(proof,FrameRailPartialContact))
+    facts = {fact.role_index: fact for fact in direct.facts}
+    roles = tuple(None if binding is None else binding.observation_id for binding in fit.role_bindings)
+    values = []
+    for index, binding in enumerate(fit.role_bindings):
+        if binding is None:
+            continue
+        edge = edges.get(binding.observation_id)
+        enclosure = enclosures.get(binding.observation_id)
+        if edge is None or edge.full_direction_interval_degrees is None and enclosure is None:
+            return ()
+        fact = facts.get(index)
+        peer = index+1 if index%2 else index-1
+        partial = () if (fact is None or DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR not in fact.bases
+                or not 0<=peer<len(roles) or roles[peer] is None) else tuple(proof for proof in contacts
+                if (proof.observation_id,proof.other_observation_id)==(edge.observation_id,roles[peer]))
+        values.append(PhotoFrameNativeInput(index,binding.evidence_group_id,edge,fact,
+            enclosure if edge.full_direction_interval_degrees is None else None,partial[0] if len(partial)==1 else None))
+    return tuple(values)
+
+
 def native_photo_frame_domains(fit, direct, sequence_edges, *, source_extent, width_axis,
-                               source_width_authority=None):
+                               source_width_authority=None, separator_rails=None):
     """Build every requested domain before any Frame-scoped support is used."""
     if fit is None or direct is None or any(isinstance(relation, OverlapRelation)
                                            for relation in fit.adjacency_relations):
         return ()
+    native = {item.role_index:item for item in registered_frame_side_inputs(fit,direct,sequence_edges,separator_rails)}
+    if not native:
+        return ()
     edges = {edge.observation_id: edge for edge in sequence_edges}
-    if len(edges) != len(sequence_edges):
-        raise ValueError('photo Frame domains require unique original native identities')
     facts = {fact.role_index: fact for fact in direct.facts}
     roles = tuple(None if binding is None else binding.observation_id for binding in fit.role_bindings)
     anchors = tuple(binding.observation_id if binding is not None
@@ -218,16 +269,7 @@ def native_photo_frame_domains(fit, direct, sequence_edges, *, source_extent, wi
     domains = []
     component_checked = False
     for ordinal in range(1, fit.template.count+1):
-        boundaries = []
-        for index in (2*(ordinal-1), 2*(ordinal-1)+1):
-            binding = fit.role_bindings[index]
-            if binding is None:
-                boundaries.append(None)
-                continue
-            edge = edges.get(binding.observation_id)
-            if edge is None or edge.full_direction_interval_degrees is None:
-                return ()
-            boundaries.append(PhotoFrameNativeInput(index, binding.evidence_group_id, edge, facts.get(index)))
+        boundaries = native.get(2*(ordinal-1)),native.get(2*(ordinal-1)+1)
         known_count = sum(boundary is not None and boundary.coordinate_authorized for boundary in boundaries)
         if not known_count or known_count == 1 and (_native_frame_measurement_width(
                 source_width_authority, ordinal) is None

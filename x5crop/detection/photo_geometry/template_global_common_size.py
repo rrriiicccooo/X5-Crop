@@ -116,7 +116,8 @@ def recover_global_common_size(prepared,original,authority, *, source_output_cou
         maximum_coherent_role_value_visits=max(0, prepared.measurement_plan.pixel_bounds.max_pixel_queries
             - prepared.measurement_work.pixel_query_count - prepared.measurement_work.peak_source_value_visit_bound),
         prior_peak_temporary_bytes=template_pre_frame_live_temporary_bytes(prepared)+reserve+retained_review_bytes,
-        registration_stage=prepared.photo_frame_registration_stage)
+        registration_stage=prepared.photo_frame_registration_stage,
+        separator_rails=prepared.measurement_work.native_separator_rail_stage)
     if batch is None:
         raise ValueError('eligible global common metrology lost its original registered input')
     return evaluate_global_common_size(original,batch,

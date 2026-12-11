@@ -75,7 +75,7 @@ class ConnectedFrameWidthReportContractTest(unittest.TestCase):
         cls.authority, cls.lane, cls.production, cls.queries = _fixture()
 
     def test_schema_and_ordinary_reader_call_complete_typed_replay(self):
-        self.assertEqual(REPORT_SCHEMA_REVISION, "x5crop_v5_template_report_235")
+        self.assertEqual(REPORT_SCHEMA_REVISION, "x5crop_v5_template_report_236")
         calls = []
         def read(raw, kind):
             calls.append(kind)

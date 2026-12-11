@@ -1618,7 +1618,7 @@ def prepare_template_lane(
             frame_registration = register_photo_frame_cross_stage(phase=frame_phase,
                 source_width_authority=source_frame_width_authority, sequence_edges=placement_sequence_edges,
                 measurement_sets=registered.measurement_sets, source_extent=field.source_extent,
-                width_axis=width_axis, budget=budget)
+                width_axis=width_axis, budget=budget, separator_rails=native_rails)
             work = replace(work, photo_frame_cross_role_value_visit_bound=(
                 0 if frame_registration is None else frame_registration.work.source_value_visit_bound))
     if (cross.membership_receipt is None

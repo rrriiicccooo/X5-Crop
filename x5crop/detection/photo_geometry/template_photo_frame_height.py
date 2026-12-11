@@ -716,11 +716,12 @@ def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_cal
         and scope in height_calibration.frame_scopes
         and len(set(height_calibration.donor_frame_ordinals)-{scope.domain.frame_ordinal})>=2)
     anchor=cross.direct_bindings[0] if len(cross.direct_bindings)==1 else None
-    independent=(independent and anchor is not None and anchor.evidence==CrossEvidence.DIRECT
+    independent_anchor=(anchor is not None and anchor.evidence==CrossEvidence.DIRECT
         and anchor.has_aperture_role_authority and anchor.independent_support_region_count==3
         and anchor.effective_source_spanning_continuous and anchor.measurement_scope_id==scope.scope_id)
+    independent=independent and independent_anchor
     facts=[]
-    identities=() if not independent else tuple(dict.fromkeys((anchor.observation_id,
+    height_identities=() if not independent else tuple(dict.fromkeys((anchor.observation_id,
         *(identity for pair in height_calibration.member_observation_pairs for identity in pair))))
     for fact in required:
         binding=sequence.role_bindings[fact.role_index]
@@ -729,10 +730,11 @@ def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_cal
         traces=FiniteInterval(float(min(fact.trace_coordinates_px))-PIXEL_CENTER_HALF_EXTENT_PX,
                               float(max(fact.trace_coordinates_px))+PIXEL_CENTER_HALF_EXTENT_PX)
         domain=None;basis=None
+        identities=height_identities
         state=EvidenceState.UNAVAILABLE
         failure=DirectRoleApertureDomainFailureKind.TWO_SIDED_CROSS_DOMAIN_UNAVAILABLE
+        native=scope.domain.start if fact.role_index%2==0 else scope.domain.end
         if independent:
-            native=scope.domain.start if fact.role_index%2==0 else scope.domain.end
             if (native is None or native.observation.observation_id!=binding.observation_id
                     or native.fact!=fact):
                 raise ValueError('partial-role aperture proof lost its unchanged native edge')
@@ -776,6 +778,20 @@ def frame_partial_role_aperture_authority(sequence,direct,scope,cross,height_cal
                     contained=domain.contains(traces.minimum,epsilon=1e-9) and domain.contains(traces.maximum,epsilon=1e-9)
                     state=EvidenceState.SUPPORTED if contained else EvidenceState.CONTRADICTED
                     failure=None if contained else DirectRoleApertureDomainFailureKind.SUPPORT_OUTSIDE_APERTURE_DOMAIN
+        elif independent_anchor and getattr(native,'partial_contact',None) is not None:
+            # Pair contact covers the original partial edge's traces. The
+            # observed short side still independently restricts that support.
+            observed=native.partial_contact.trace_extent_px
+            native_positions=frame_partial_native_edge_projection(binding,native,traces)
+            projected=frame_binding_projection(anchor,cross.lane_reference_trace_px,native_positions)
+            lower=max(observed.minimum,projected.maximum) if anchor.role==BoundaryRole.TOP else observed.minimum
+            upper=min(observed.maximum,projected.minimum) if anchor.role==BoundaryRole.BOTTOM else observed.maximum
+            if lower<traces.minimum<traces.maximum<upper:
+                domain=FiniteInterval(lower,upper)
+                basis=DirectRoleApertureDomainBasis.CONNECTED_NATIVE_SEPARATOR
+                identities=(anchor.observation_id,)
+                state=EvidenceState.SUPPORTED
+                failure=None
         facts.append(DirectRoleApertureDomainFact(fact.role_index,fact.observation_id,binding.full_position_interval_px,
             traces,domain,basis,identities,state,failure))
     unsupported=tuple(fact.role_index for fact in facts if fact.state!=EvidenceState.SUPPORTED)

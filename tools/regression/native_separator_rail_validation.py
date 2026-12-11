@@ -3,11 +3,13 @@
 from dataclasses import replace
 
 from x5crop.detection.photo_geometry.model import BoundaryAxis, QueryPurpose
+from x5crop.detection.photo_geometry.native_frame_rails import frame_rail_plans, validate_frame_rail_read
 from x5crop.detection.photo_geometry.native_separator_rails import (
     NativeSeparatorRailStage, attach_native_separator_bounds, replay_registered_separator_rails,
     replay_separator_rails,
 )
 from x5crop.detection.photo_geometry.observation_types import SeparatorBandObservation
+from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 from x5crop.detection.photo_geometry.template_phase_model import TemplatePhaseInput
 
 
@@ -30,12 +32,18 @@ def validate_native_separator_rail_report(record, source_extent, measurement_pla
         measurement = measurement_plans[lane["lane_id"]]
         box = measurement.exterior_region_query.work_box
         trace_interval = (box.top, box.bottom)
+        standard_ids = tuple(read.plan.band_id for read in stage.reads)
         if (stage.source_id != record["measurement"]["source_id"]
                 or stage.maximum_value_visits > measurement.pixel_bounds.max_pixel_queries
                 or stage.maximum_temporary_bytes != measurement.pixel_bounds.max_peak_temporary_bytes
-                or tuple(band.observation_id for band in bands) != tuple(read.plan.band_id for read in stage.reads)):
+                or tuple(band.observation_id for band in bands if band.observation_id in standard_ids)!=standard_ids
+                or {band.observation_id for band in bands}
+                   != {read.plan.band_id for read in (*stage.reads,*stage.frame_reads)}
+                or len({band.observation_id for band in bands})!=len(bands)):
             raise ValueError("native separator stage changed the measured source or original band set")
-        for read, band in zip(stage.reads, bands, strict=True):
+        by_id = {band.observation_id:band for band in bands}
+        for read in stage.reads:
+            band = by_id[read.plan.band_id]
             plan = read.plan
             if (plan.boundary_axis != axis or plan.lane_trace_interval != trace_interval
                     or plan.coordinate_interval[-1] > normal_length or plan.trace_interval[-1] > trace_length
@@ -44,6 +52,31 @@ def validate_native_separator_rail_report(record, source_extent, measurement_pla
                 raise ValueError("native separator proof borrowed another lane or original pair")
             if read.observation is not None:
                 replay_separator_rails(read.observation, plan)
+        if stage.frame_reads:
+            polarity = read_proof(lane['sequence_polarity_views'],SequencePolarityProof)
+            original = polarity.source
+            if original is None or original.normalization_baseline is None:
+                raise ValueError('native Frame rail lost its original source lattice')
+            query = original.normalization_baseline.query
+            positions = {point.transition_id:point for parent in original.measurements if parent.coverage.complete
+                         for point in parent.transitions}
+            families = {edge.observation_id:edge for edge in (polarity.coherent_role_projection or
+                        (*polarity.baseline_observations,*(row.observation for row in polarity.edge_assessments
+                                                          if row.observation is not None)))}
+            for read in stage.frame_reads:
+                plan = read.plan
+                band = by_id[plan.band_id]
+                parents = {parent.edge.observation_id:parent.edge for parent in plan.parents}
+                for identity,edge in parents.items():
+                    registered = families.get(identity)
+                    if (registered is None or (registered.transition_ids,registered.polarity,
+                            registered.reference_trace_px,registered.physical_line_region)!=(edge.transition_ids,
+                            edge.polarity,edge.reference_trace_px,edge.physical_line_region)):
+                        raise ValueError('native Frame rail borrowed another original edge family')
+                plans = frame_rail_plans((band,),parents,positions,query,trace_interval,normal_length)
+                if plans!=(plan,):
+                    raise ValueError('native Frame rail borrowed another original query or separator')
+                validate_frame_rail_read(read,plans[0])
         originals = tuple(replace(band, native_gap_bound=None) for band in bands)
         if attach_native_separator_bounds(originals, stage) != bands:
             raise ValueError("native separator report lost its replayed same-trace gap")

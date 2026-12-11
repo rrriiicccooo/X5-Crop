@@ -29,7 +29,7 @@ from .template_phase_model import (
     GlobalLatticeAuthorityBasis,
     PhaseFitStatus,
 )
-from .template_photo_frame_support import PhotoFrameNativeInput
+from .template_photo_frame_support import PhotoFrameNativeInput, registered_frame_side_inputs
 from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX
 
 
@@ -317,7 +317,7 @@ class QualifiedLatticePhotoFrameInput:
         for native in self.native_inputs:
             binding = fit.role_bindings[native.role_index]
             edge = native.observation
-            direction = edge.full_direction_interval_degrees
+            direction = native.sampling_direction_degrees
             if (native.fact != facts[native.role_index]
                     or native.observation.observation_id != binding.observation_id
                     or native.evidence_group_id != binding.evidence_group_id
@@ -334,6 +334,12 @@ class QualifiedLatticePhotoFrameInput:
                         and not native.fact.has_width_independent_coordinate_authority
                     )):
                 raise ValueError('photo lattice scope changed a native coordinate or its original authority')
+            if native.partial_contact is not None:
+                index=native.role_index
+                peer=index+1 if index%2 else index-1
+                if (not 0<=peer<len(fit.role_bindings) or fit.role_bindings[peer] is None
+                        or native.partial_contact.other_observation_id!=fit.role_bindings[peer].observation_id):
+                    raise ValueError('photo lattice scope borrowed an unrelated separator contact')
         if not self.native_inputs or len({item.observation.reference_trace_px for item in self.native_inputs}) != 1:
             raise ValueError('photo lattice scope requires one original coordinate reference')
         if (self.basis == PhotoFrameSpatialDomainBasis.ORDERED_NATIVE_BOUNDARIES
@@ -512,6 +518,7 @@ def prepare_lattice_photo_frame_domains(
     width_axis,
     nominal_grid_evidence=None,
     phase_status=None,
+    separator_rails=None,
 ):
     """Preserve an executed proof body even when its full interior is empty."""
     nominal_requested = (
@@ -535,24 +542,17 @@ def prepare_lattice_photo_frame_domains(
         return None, ()
     else:
         basis = PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
-    by_id = {edge.observation_id: edge for edge in sequence_edges}
-    if len(by_id) != len(sequence_edges):
-        raise ValueError('photo lattice scope needs unique original native observations')
     facts = {fact.role_index: fact for fact in direct.facts}
     bound_indices = tuple(
         index for index, binding in enumerate(fit.role_bindings) if binding is not None
     )
     if nominal_requested and tuple(facts) != bound_indices:
         return None, ()
-    native = []
+    native = registered_frame_side_inputs(fit,direct,sequence_edges,None if nominal_requested else separator_rails)
     ordered = False
-    for index, binding in enumerate(fit.role_bindings):
-        if binding is None:
-            continue
-        edge = by_id.get(binding.observation_id)
-        if edge is None or edge.full_direction_interval_degrees is None:
-            return None, ()
-        fact = facts.get(index)
+    for item in native:
+        binding = fit.role_bindings[item.role_index]
+        edge,fact = item.observation,item.fact
         if nominal_requested:
             if (
                 fact is None
@@ -568,14 +568,13 @@ def prepare_lattice_photo_frame_domains(
                 fact is None or not fact.has_topology_independent_coordinate_authority
                 or edge.physical_line_region is None):
             ordered = True
-        native.append(PhotoFrameNativeInput(index, binding.evidence_group_id, edge, fact))
     limit = PHOTO_BOUNDARY_MEASUREMENT_SPEC.maximum_measurable_line_angle_degrees
     if not isinstance(source_extent, WorkspaceExtent) or not isinstance(width_axis, BoundaryAxis):
         return None, ()
     length = source_extent.height if width_axis == BoundaryAxis.X else source_extent.width
     if (not native or len({item.observation.reference_trace_px for item in native}) != 1
-            or any(item.observation.full_direction_interval_degrees.minimum < -limit
-                   or item.observation.full_direction_interval_degrees.maximum > limit
+            or any(item.sampling_direction_degrees.minimum < -limit
+                   or item.sampling_direction_degrees.maximum > limit
                    or not -0.5 <= item.observation.reference_trace_px <= length - 0.5
                    for item in native)):
         return None, ()

@@ -9,12 +9,13 @@ from tools.tests.test_photo_frame_cross_scope_contract import (
     _rename_bottom_measurement,
 )
 from tools.tests.test_photo_frame_polarity_tracking_contract import _case, _mixed
-from x5crop.domain import ObservationId
+from x5crop.domain import FiniteInterval, ObservationId
 from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry import native_photo_peak_association as owner
 from x5crop.detection.photo_geometry.model import (
     BoundaryRole,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
+    spatial_support_region_index,
 )
 from x5crop.detection.photo_geometry.physical_trace_association import (
     PhysicalAssociationState,
@@ -323,6 +324,21 @@ class NativePhotoPeakAssociationContractTest(unittest.TestCase):
             set(result.input_transition_ids),
             {item.transition_id for item in partial},
         )
+
+    def test_disconnected_terminal_pair_retains_both_complete_prefix_extensions(self):
+        traces = tuple(range(10, 81, 10))
+        coordinates = (50, 50, 50, 50, 50, 50, 49, 51)
+        peaks = tuple(PhysicalTracePeak('query', ObservationId(f'peak:{i}'), i, trace, value,
+            FiniteInterval(value-2, value+2), 1, 'left', spatial_support_region_index(traces,trace))
+            for i,(trace,value) in enumerate(zip(traces,coordinates,strict=True)))
+
+        result = associate_physical_trace_peaks(peaks,traces,reference_trace_px=45,connection_px=1,
+                                                maximum_slope=.05,maximum_missing_lattice_steps=1)
+
+        expected = tuple(tuple(item.transition_id for item in (*peaks[:6],end)) for end in peaks[6:])
+        self.assertEqual(result.state,PhysicalAssociationState.COMPLETE)
+        self.assertEqual(result.paths,expected)
+        self.assertLess(result.work.charged_work,5*len(peaks)**2)
 
     def test_real_bound_exceeded_result_keeps_failure_and_never_emits_a_success_prefix(self):
         view = _case()

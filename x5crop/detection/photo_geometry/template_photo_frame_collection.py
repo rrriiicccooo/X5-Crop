@@ -862,10 +862,11 @@ def _registration_planning_bound(sequence_edges, measurements, frame_count):
 
 
 def _registration_domains(phase, source_width_authority, sequence_edges, *, source_extent, width_axis,
-                          budget):
+                          budget, separator_rails=None):
     """Admit the single new shared input before constructing or projecting it."""
     domains = native_photo_frame_domains(phase.best, phase.direct_role_binding_authority, sequence_edges,
-        source_extent=source_extent, width_axis=width_axis, source_width_authority=source_width_authority)
+        source_extent=source_extent, width_axis=width_axis, source_width_authority=source_width_authority,
+        separator_rails=separator_rails)
     if domains:
         return None, domains, 0, 0, False
     lattice = getattr(phase, 'global_lattice_authority', None)
@@ -886,7 +887,8 @@ def _registration_domains(phase, source_width_authority, sequence_edges, *, sour
             + budget.following_reserved_temporary_bytes > budget.maximum_temporary_bytes):
         return None, (), visits, retained, True
     body, domains = prepare_lattice_photo_frame_domains(phase.best, phase.direct_role_binding_authority,
-        lattice, sequence_edges, source_extent=source_extent, width_axis=width_axis, **scope_arguments)
+        lattice, sequence_edges, source_extent=source_extent, width_axis=width_axis,
+        separator_rails=separator_rails, **scope_arguments)
     if body is not None and (body.planning_visit_bound, body.retained_byte_bound) != bounds:
         raise ValueError('Frame lattice proof changed its admitted original-input bounds')
     return body, domains, visits, retained, False
@@ -897,7 +899,7 @@ def _validate_registration_original_inputs(prepared, batch):
     body, expected_domains, visits, _retained, _memory_failure = _registration_domains(
         phase, prepared.source_frame_width_authority, prepared.sequence_edges,
         source_extent=prepared.phase_input.source_domain.source_extent, width_axis=prepared.width_axis,
-        budget=batch.budget)
+        budget=batch.budget, separator_rails=prepared.measurement_work.native_separator_rail_stage)
     measurements={item.query.purpose:item for item in prepared.measurement_sets
                   if item.query.purpose in (QueryPurpose.TOP_CORRIDOR,QueryPurpose.BOTTOM_CORRIDOR)}
     if (batch.lattice_domain_input != body or batch.work.domain_proof_visit_bound != visits
@@ -993,7 +995,7 @@ def validate_photo_frame_registration_parent(prepared, stage):
 def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_edges,measurement_sets,
         source_extent,width_axis,original_cross_input,original_cross,original_registration_work,
         coarse_bindings,maximum_temporary_bytes,maximum_coherent_role_value_visits,
-        prior_peak_temporary_bytes,registration_stage=None):
+        prior_peak_temporary_bytes,registration_stage=None,separator_rails=None):
     """Use one remaining lane budget; no successful Frame prefix is output."""
     if photo_frame_interpretation_scope(phase) is None:
         return None
@@ -1016,13 +1018,13 @@ def build_photo_frame_cross_collection(*,phase,source_width_authority,sequence_e
             coarse_bindings=coarse_bindings, solver_budget=budget, following_membership=membership)
     stage = register_photo_frame_cross_stage(phase=phase, source_width_authority=source_width_authority,
         sequence_edges=sequence_edges, measurement_sets=measurement_sets, source_extent=source_extent,
-        width_axis=width_axis, budget=budget)
+        width_axis=width_axis, budget=budget, separator_rails=separator_rails)
     return assess_photo_frame_cross_stage(stage, phase=phase, original_cross_input=original,
         coarse_bindings=coarse_bindings)
 
 
 def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_edges, measurement_sets,
-                                     source_extent, width_axis, budget):
+                                     source_extent, width_axis, budget, separator_rails=None):
     """Materialize the entire native registration before requesting a solver."""
     # Registration has no placement/output authority. A later Cross context
     # may withhold the phase while retaining these already measured facts.
@@ -1053,7 +1055,8 @@ def register_photo_frame_cross_stage(*, phase, source_width_authority, sequence_
                 anchor_competition_metadata_plan_visit_bounds=anchor_metadata_plan),failure,lattice_domain_input,
                 all_associations[len(registrations):])
     lattice_domain_input,domains,domain_proof_visits,planned_domain_bytes,memory_failure = _registration_domains(
-        phase,source_width_authority,sequence_edges,source_extent=source_extent,width_axis=width_axis,budget=budget)
+        phase,source_width_authority,sequence_edges,source_extent=source_extent,width_axis=width_axis,budget=budget,
+        separator_rails=separator_rails)
     planning+=domain_proof_visits
     peak=max(peak,prior_peak_temporary_bytes+planned_domain_bytes)
     if memory_failure:
