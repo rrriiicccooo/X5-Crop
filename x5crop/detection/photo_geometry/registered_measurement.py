@@ -41,7 +41,7 @@ from .registered_transition_measurement import (
 )
 from .transition_peak_capture import TransitionPeakCapture, peak_source_receipt
 from .physical_identity import physical_observation_id
-from .native_background_texture import (native_background_texture_query,
+from .native_background_texture import (native_background_texture_queries,
     NATIVE_BACKGROUND_TEXTURE_PURPOSES, native_texture_planning_visits, native_texture_batch_metadata_bytes)
 from .native_texture_batch import plan_native_texture_batch, measure_native_texture_batch
 
@@ -694,9 +694,9 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
                             + m.coverage.native_texture_value_visit_bound for m in measurements))
     # Length-only admission comes before the complete plan/index allocation.
     admitted = used + planning <= pixel_limit and origin_retained + metadata <= memory_limit
-    plans = ({m.query.query_id: plan_native_texture_batch(tuple(
-        native_background_texture_query(field.source_extent, m.query, t, spec)
-        for t in m.transitions)) for m in applicable} if admitted else {})
+    plans = ({m.query.query_id: plan_native_texture_batch(
+        native_background_texture_queries(field.source_extent, m.query, m.transitions, spec))
+        for m in applicable} if admitted else {})
     extra = sum(plan.pixel_query_count for plan in plans.values())
     peak = max(origin_retained + metadata
                + max((plan.peak_temporary_bytes for plan in plans.values()), default=0),

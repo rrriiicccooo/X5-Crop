@@ -58,12 +58,14 @@ def _clip_line_region(
     previous_value = position_coefficient * previous[0] + slope_coefficient * previous[1] - limit
     if abs(previous_value) <= LINE_REGION_ARITHMETIC_EPSILON_PX:
         previous_value = 0.0
+    previous_inside = previous_value <= 0.0
     for current in vertices:
         current_value = position_coefficient * current[0] + slope_coefficient * current[1] - limit
         # Keep the existing closed-set arithmetic allowance at each vertex.
         if abs(current_value) <= LINE_REGION_ARITHMETIC_EPSILON_PX:
             current_value = 0.0
-        if (previous_value <= 0.0) != (current_value <= 0.0):
+        current_inside = current_value <= 0.0
+        if previous_inside != current_inside:
             fraction = previous_value / (previous_value - current_value)
             point = (
                 previous[0] + fraction * (current[0] - previous[0]),
@@ -71,10 +73,11 @@ def _clip_line_region(
             )
             if not result or point != result[-1]:
                 result.append(point)
-        if current_value <= 0.0 and (not result or current != result[-1]):
+        if current_inside and (not result or current != result[-1]):
             result.append(current)
         previous = current
         previous_value = current_value
+        previous_inside = current_inside
     if len(result) > 1 and result[0] == result[-1]:
         result.pop()
     return tuple(result)

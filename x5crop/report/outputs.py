@@ -17,8 +17,8 @@ def append_report_jsonl(path: Path, result: dict[str, Any]) -> None:
         # Shared facts are independently copied; repeating a per-container
         # circular-reference map adds no report fact. Invalid recursive input
         # still fails during encoding, before a record is appended.
-        f.write(json.dumps(result, ensure_ascii=False, check_circular=False,
-                           separators=(',', ':')) + "\n")
+        f.write(json.dumps(result, ensure_ascii=False, check_circular=False, separators=(',', ':')))
+        f.write("\n")
 
 
 def append_summary_csv(path: Path, result: dict[str, Any]) -> None:

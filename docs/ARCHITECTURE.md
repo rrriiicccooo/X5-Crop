@@ -4226,7 +4226,9 @@ stride 为 `H-K`，至少容纳原最长 query 的 `h-1` 个原始响应，保�
 所有组先作数值域和资源预检；不允许先读可用前缀再拒绝后续超界核。
 核及响应 scratch 取本组最大值；兄弟组保留量、当前完整 metadata 与 scratch 同时相加，不另开资源池。
 Coverage 保存登记／完成窗口数、原生像素、metadata 访问与整批超界状态；统一工作 owner 将原生保留量和
-访问传至后续关联、连续性、尺寸及输出。报告从原峰与尺度重建全部核、计数及 Cross→Sequence 同存前缀，
+访问传至后续关联、连续性、尺寸及输出。每个已登记 query 的核参数共享一次编译，冻结的批计划复用自己的
+数值域、访问量与峰值。校验按原 query、源尺寸和每个峰位置核对全部已有窗口，再从同一完整窗口集复算
+计数及 Cross→Sequence 同存前缀，
 不接受移动核、遗漏窗口、删减规划费用或仅够单 query 的内存。此逻辑数值／索引账不代表 Python heap 或 RSS。
 失败批次清空原 raw 引用后，回放须从完整 source capture 和原登记峰数恢复释放前的引用保留量，再判定
 原始长度准入；不能用清空后的较小内存或被删除的规划费用重写已经发生的工作。
@@ -4351,6 +4353,7 @@ Cross 来源和原生纹理先按原合同完成，随后 Sequence 来源仅使�
 TOP／BOTTOM 输入，不把新增 Sequence 来源重复计入无关关联。所有来源仍计入同一 source 总池。
 `NativeTraceBridgePlan` 冻结 `split_gradient_reversals`，相同归一化行可服务两类选择器；响应 mask、原峰
 及完整物理区间分别保留。Cross 连续证明只接受原反向分峰规则，Sequence 单峰重放不取得 Cross 资格。
+只有一个候选的连续原可信组沿完整半高峰走查一次，使用原可信组内的交集确定定位，继续拒绝在读区端点被截断的峰。
 `record_peaks` 默认为 true；false 只表示完整信号阶段，保留每行全零峰 offsets，并要求峰与定位 payload
 均为空。Cross 及 Sequence 原峰对应入口显式拒绝该阶段，不能把“未提峰”当成“提峰后没有候选”。
 `record_gradient_tail` 使用严格 bool，默认 false；仅在明确请求时保存第四份 mask，positive／negative

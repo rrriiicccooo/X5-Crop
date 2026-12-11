@@ -1076,13 +1076,7 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                 if ordinal == len(peak_candidates) - 1
                 else partitions[ordinal]
             )
-            assigned = group if len(peak_candidates) == 1 else group[
-                (coordinates[group] >= physical_minimum)
-                & (coordinates[group] <= physical_maximum)
-            ]
-            peak_position = int(np.searchsorted(assigned, peak_index))
-            left_position = peak_position
-            right_position = peak_position
+            single_lobe = len(peak_candidates) == 1
             peak_polarity = (
                 1
                 if measurement.signed_gradient[peak_index] > 0.0
@@ -1092,28 +1086,32 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
             )
 
             def same_peak(candidate: int) -> bool:
-                candidate_polarity = (
-                    1
-                    if measurement.signed_gradient[candidate] > 0.0
-                    else -1
-                    if measurement.signed_gradient[candidate] < 0.0
-                    else 0
-                )
-                return localization[candidate] >= half_height and (
-                    not polarity_runs or candidate_polarity == peak_polarity
-                )
+                if not localization[candidate] >= half_height:
+                    return False
+                if not polarity_runs:
+                    return True
+                signed = measurement.signed_gradient[candidate]
+                if peak_polarity > 0:
+                    return signed > 0.0
+                if peak_polarity < 0:
+                    return signed < 0.0
+                return not (signed > 0.0 or signed < 0.0)
 
-            while left_position > 0 and same_peak(
-                int(assigned[left_position - 1])
-            ):
-                left_position -= 1
-            while right_position + 1 < assigned.size and same_peak(
-                int(assigned[right_position + 1])
-            ):
-                right_position += 1
-            peak_members = assigned[left_position : right_position + 1]
-            observed_left = int(peak_members[0])
-            observed_right = int(peak_members[-1])
+            if single_lobe:
+                # A credible group is contiguous in source indices. Walk
+                # the actual lobe once, then intersect it with that group.
+                peak_left = peak_right = peak_index
+            else:
+                assigned = group[(coordinates[group] >= physical_minimum)
+                                 & (coordinates[group] <= physical_maximum)]
+                peak_position = int(np.searchsorted(assigned, peak_index))
+                left_position = right_position = peak_position
+                while left_position > 0 and same_peak(int(assigned[left_position - 1])):
+                    left_position -= 1
+                while right_position + 1 < assigned.size and same_peak(int(assigned[right_position + 1])):
+                    right_position += 1
+                peak_left, peak_right = int(assigned[left_position]), int(assigned[right_position])
+            observed_left, observed_right = peak_left, peak_right
             while observed_left > 0 and same_peak(observed_left - 1):
                 observed_left -= 1
             while observed_right + 1 < coordinates.size and same_peak(observed_right + 1):
@@ -1125,12 +1123,15 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                 # without changing their localization or merging identities:
                 # a below-threshold but observed tail is not missing data.
                 continue
+            if single_lobe:
+                peak_left = max(observed_left, int(group[0]))
+                peak_right = min(observed_right, int(group[-1]))
             peak_minimum = (
-                float(coordinates[int(peak_members[0])])
+                float(coordinates[peak_left])
                 - PIXEL_CENTER_HALF_EXTENT_PX
             )
             peak_maximum = (
-                float(coordinates[int(peak_members[-1])])
+                float(coordinates[peak_right])
                 + PIXEL_CENTER_HALF_EXTENT_PX
             )
             # Positional base fields follow TransitionPeakSelection's one

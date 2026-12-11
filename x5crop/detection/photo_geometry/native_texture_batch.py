@@ -8,6 +8,7 @@ valid mean kernel while preserving the raw adjacent differences.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 
@@ -89,11 +90,11 @@ class NativeTextureBatchPlan:
     queries: tuple[NativeBackgroundTextureQuery, ...]
     runs: tuple[_ProfileRun, ...]
 
-    @property
+    @cached_property
     def numeric_domain_supported(self) -> bool:
         return all(run.numeric_domain_supported for run in self.runs)
 
-    @property
+    @cached_property
     def pixel_query_count(self) -> int:
         if not self.numeric_domain_supported:
             return 0
@@ -104,7 +105,7 @@ class NativeTextureBatchPlan:
                 + sum(_splice_value_visits(run, self.queries[index])
                       for run in self.runs for index in run.query_indices))
 
-    @property
+    @cached_property
     def peak_temporary_bytes(self) -> int:
         if not self.numeric_domain_supported:
             return 0

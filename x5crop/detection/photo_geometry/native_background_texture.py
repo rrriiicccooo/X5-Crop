@@ -2,7 +2,8 @@
 
 from ...domain import EvidenceState
 from .measurement_model import (
-    NATIVE_COHERENT_TEXTURE_REVISION, NativeBackgroundTexture, NativeBackgroundTextureQuery,
+    NATIVE_BACKGROUND_TEXTURE_REVISION, NATIVE_COHERENT_TEXTURE_REVISION, NativeBackgroundTexture,
+    NativeBackgroundTextureQuery,
 )
 from .model import BoundaryAxis, QueryPurpose
 from .native_texture_batch import plan_native_texture_batch
@@ -26,14 +27,26 @@ def native_texture_batch_metadata_bytes(count, query_count):
     return 256 * count + 192 * count + 64 * query_count
 
 
-def native_background_texture_query(source_extent, query, transition, spec):
+def _texture_kernel(query, spec):
+    return (spec.local_window_px(query.boundary_axis_scale_px_per_mm.maximum),
+            spec.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum),
+            spec.local_window_px(query.trace_axis_scale_px_per_mm.maximum))
+
+
+def _texture_query_at(source_extent, query, transition, kernel):
     if transition.texture_sample_coordinate_px is None:
         raise ValueError("native texture requires the original localized peak coordinate")
     return NativeBackgroundTextureQuery(query.query_id, query.boundary_axis,
-        transition.trace_coordinate_px, transition.texture_sample_coordinate_px, source_extent,
-        spec.local_window_px(query.boundary_axis_scale_px_per_mm.maximum),
-        spec.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum),
-        spec.local_window_px(query.trace_axis_scale_px_per_mm.maximum))
+        transition.trace_coordinate_px, transition.texture_sample_coordinate_px, source_extent, *kernel)
+
+
+def native_background_texture_query(source_extent, query, transition, spec):
+    return _texture_query_at(source_extent, query, transition, _texture_kernel(query, spec))
+
+
+def native_background_texture_queries(source_extent, query, transitions, spec):
+    kernel = _texture_kernel(query, spec)
+    return tuple(_texture_query_at(source_extent, query, transition, kernel) for transition in transitions)
 
 
 def measure_native_background_texture(field, query):
@@ -85,14 +98,23 @@ def validate_native_background_textures(measurement, source_extent, spec):
             raise ValueError("failed native texture batch changed its planning work")
         return
     queries = []
+    parent = measurement.query
+    kernel = _texture_kernel(parent, spec)
+    original_domain = parent.query_id, parent.boundary_axis, source_extent, *kernel, NATIVE_BACKGROUND_TEXTURE_REVISION
     for transition in measurement.transitions:
-        expected = native_background_texture_query(source_extent, measurement.query, transition, spec)
+        if transition.texture_sample_coordinate_px is None:
+            raise ValueError("native texture requires the original localized peak coordinate")
         evidence = transition.native_background_texture
-        if (evidence is None or evidence.query != expected
+        query = None if evidence is None else evidence.query
+        if (type(query) is not NativeBackgroundTextureQuery
+                or (query.query_id, query.boundary_axis, query.source_extent, query.window_px, query.gap_px,
+                    query.trace_radius_px, query.basis) != original_domain
+                or query.trace_coordinate_px != transition.trace_coordinate_px
+                or query.boundary_coordinate_px != transition.texture_sample_coordinate_px
                 or evidence.coherent_state is None
                 or evidence.coherent_basis != NATIVE_COHERENT_TEXTURE_REVISION):
             raise ValueError("native background texture changed its complete registered pixel domain")
-        queries.append(expected)
+        queries.append(query)
     plan = plan_native_texture_batch(tuple(queries))
     if (not plan.numeric_domain_supported
             or coverage.native_texture_query_count != len(measurement.transitions)

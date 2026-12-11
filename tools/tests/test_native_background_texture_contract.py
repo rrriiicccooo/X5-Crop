@@ -64,7 +64,7 @@ class NativeBackgroundTextureContractTest(unittest.TestCase):
 
     def test_metadata_admission_precedes_plan_allocation_and_pixels(self):
         field, queries = fixture()
-        with patch('x5crop.detection.photo_geometry.registered_measurement.native_background_texture_query',
+        with patch('x5crop.detection.photo_geometry.registered_measurement.native_background_texture_queries',
                    side_effect=AssertionError('allocated a plan before metadata admission')), patch(
                 'x5crop.detection.photo_geometry.registered_measurement.measure_native_texture_batch',
                 side_effect=AssertionError('read pixels before metadata admission')):
