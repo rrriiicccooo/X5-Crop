@@ -34,6 +34,7 @@ from .template_photo_frame_registration import (
 )
 from .template_photo_frame_support import native_photo_frame_domains
 from .native_photo_material_membership import NativePhotoMaterialStageEvidence
+from .native_scoped_texture_stage import ScopedPhotoTextureStage
 from .template_registration import (
     apply_coherent_cross_roles, cross_registration_runs, project_cross_solver_bindings,
     cross_membership_storage_bound, cross_anchor_competition_parent_storage_bound,
@@ -463,6 +464,7 @@ class PhotoFrameCrossCollection:
     lattice_domain_input: QualifiedLatticePhotoFrameInput | None = None
     unregistered_peak_associations: tuple[tuple[NativePhotoPeakAssociation, ...], ...] = ()
     material_membership: NativePhotoMaterialStageEvidence | None = None
+    scoped_texture: ScopedPhotoTextureStage | None = None
 
     @property
     def peak_associations(self):
@@ -514,23 +516,32 @@ class PhotoFrameCrossCollection:
             raise TypeError('Frame Cross collection requires its original interpretation scope')
         budget=self.budget
         material=self.material_membership
-        if material is None:
-            if (self.work.material_value_visit_bound or self.work.material_retained_byte_bound
-                    or any(a.material_refutations for a in self.assessments)):
-                raise ValueError('Frame Cross borrowed unrecorded material membership evidence')
-        else:
-            if (not isinstance(material,NativePhotoMaterialStageEvidence)
-                    or self.interpretation_scope!=PhotoFrameInterpretationScope.RESOLVED_PHASE
-                    or self.work.material_value_visit_bound!=material.value_visits
-                    or self.work.material_retained_byte_bound!=material.retained_bytes
-                    or not {attempt.plan.scope_id for attempt in material.attempts}.issubset(
-                                scope.scope_id for scope in self.frame_scopes)):
-                raise ValueError('Frame Cross material proof changed its source pool or original photo scopes')
-            for a in self.assessments:
-                refs=tuple(proof for attempt in material.attempts if attempt.plan.scope_id==a.registration.scope.scope_id
-                           for proof in attempt.refutations)
-                if a.material_refutations and a.material_refutations!=refs:
-                    raise ValueError('Frame Cross borrowed material proof from another competition')
+        texture = self.scoped_texture
+        stages = tuple(item for item in (material, texture) if item is not None)
+        if (material is not None and not isinstance(material, NativePhotoMaterialStageEvidence)
+                or texture is not None and not isinstance(texture, ScopedPhotoTextureStage)
+                or stages and self.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE
+                or self.work.material_value_visit_bound != sum(item.value_visits for item in stages)
+                or self.work.material_retained_byte_bound != sum(item.retained_bytes for item in stages)):
+            raise ValueError("Frame Cross material proof changed its source pool")
+        original_scopes = {scope.scope_id for scope in self.frame_scopes}
+        legacy_attempts = {} if material is None else {
+            scope_id: tuple(proof for item in material.attempts if item.plan.scope_id == scope_id
+                            for proof in item.refutations)
+            for scope_id in {item.plan.scope_id for item in material.attempts}
+        }
+        texture_attempts = {} if texture is None else {item.scope_id: item for item in texture.attempts}
+        if not set(legacy_attempts) | set(texture_attempts) <= original_scopes:
+            raise ValueError("Frame Cross material proof changed its original photo scopes")
+        for assessment in self.assessments:
+            scope_id = assessment.registration.scope.scope_id
+            attempt = texture_attempts.get(scope_id)
+            groups = legacy_attempts.get(scope_id, ())
+            if attempt is not None:
+                groups = tuple(dict.fromkeys((*groups, *attempt.group_refutations)))
+            if (assessment.material_refutations and assessment.material_refutations != groups
+                    or assessment.edge_refutations and (attempt is None or assessment.edge_refutations != attempt.edge_refutations)):
+                raise ValueError("Frame Cross borrowed material proof from another competition")
         stage = self.early_registration_stage
         registration_budget = budget if stage is None else stage.budget
         _validate_registration_ledger(registration_budget, self.frame_scopes, self.registrations,

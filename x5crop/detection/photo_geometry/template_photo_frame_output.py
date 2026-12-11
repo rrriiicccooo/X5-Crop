@@ -417,6 +417,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     lane_ordinal=ordinal,layout=layout))
             exterior_reads = []
             exterior_applied = []
+            exterior_reused = []
             exterior_spent = 0
             exterior_retained = 4096
             exterior_live_bytes = exterior_prior_retained_bytes + plan.retained_byte_bound + plan.member_storage_bound
@@ -449,11 +450,13 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     exterior_retained += sum(item.retained_byte_bound for item in observations)
                     if applied:
                         exterior_applied.append(ordinal)
+                        if not observations:
+                            exterior_reused.append(ordinal)
                 outputs.append(output)
-            if exterior_reads:
+            if exterior_reads or exterior_reused:
                 exterior_stage = ExteriorCrossStage(exterior_source_id, exterior_extent,
                     exterior_value_visit_bound, maximum_bytes, exterior_live_bytes,
-                    tuple(exterior_reads), tuple(exterior_applied))
+                    tuple(exterior_reads), tuple(exterior_applied), tuple(exterior_reused))
                 plan = replace(plan, exterior_cross_retained_byte_bound=exterior_stage.retained_byte_bound,
                                exterior_cross_peak_temporary_byte_bound=exterior_stage.source_peak_byte_bound)
         except ValueError as error:

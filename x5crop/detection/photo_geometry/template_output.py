@@ -1022,6 +1022,7 @@ def _output_footprint_from_geometry(
     authority_profile_id: str,
     exterior_bottom_support=None,
     carrier_exterior_support=None,
+    carrier_normal_limits=None,
     native_compartment_limits=None,
 ) -> OutputFootprint:
     """Same output kernel for real source input and exact report replay."""
@@ -1043,7 +1044,8 @@ def _output_footprint_from_geometry(
     local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
     if carrier_exterior_support is not None:
-        mandatory = _carrier_protected_footprint(placement, frame, mandatory, carrier_exterior_support)
+        mandatory = _carrier_protected_footprint(placement, frame, mandatory, carrier_exterior_support,
+                                                limits=carrier_normal_limits)
     native_protection = None
     if native_compartment_limits is not None:
         from .native_compartment_output import bound_native_compartment_output
@@ -1129,12 +1131,17 @@ def _output_footprint_from_geometry(
     )
 
 
-def _carrier_protected_footprint(placement, frame, original, evidence):
+def _carrier_protected_footprint(placement, frame, original, evidence, *, limits=None):
     """Bound visible protection while retaining the original fitted geometry."""
     by_axis = tuple(zip(*original, strict=True))
     width_index = 0 if placement.width_axis == BoundaryAxis.X else 1
     traces, normals = by_axis[width_index], by_axis[1-width_index]
-    limits = evidence.protected_normal_interval_px
+    observed = evidence.protected_normal_interval_px
+    if limits is None:
+        limits = observed
+    elif (limits.minimum not in (-.5, observed.minimum)
+          or limits.maximum not in (evidence.plan.source_normal_length - .5, observed.maximum)):
+        raise ValueError("carrier protection changed its measured source limits")
     trace_span = evidence.plan.protected_trace_interval_px
     if not all(trace_span.contains(position) for position in traces):
         raise ValueError("carrier protection left its complete original photo range")

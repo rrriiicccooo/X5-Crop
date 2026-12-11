@@ -84,6 +84,22 @@ class NativePhotoMaterialGroupRefutation:
 
 
 @dataclass(frozen=True, slots=True)
+class NativePhotoMaterialEdgeRefutation:
+    scope_id: str
+    role: BoundaryRole
+    observation_id: ObservationId
+    raw_ids: tuple[ObservationId, ...]
+    rejected_raw_id: ObservationId
+
+    def __post_init__(self):
+        if (not self.scope_id or self.role not in (BoundaryRole.TOP, BoundaryRole.BOTTOM)
+                or not isinstance(self.observation_id, ObservationId)
+                or not self.raw_ids or self.rejected_raw_id not in self.raw_ids
+                or self.raw_ids != tuple(sorted(set(self.raw_ids), key=str))):
+            raise ValueError("short-edge contradiction lost its original source observation")
+
+
+@dataclass(frozen=True, slots=True)
 class NativePhotoMaterialPlan:
     scope_id: str
     source_extent: WorkspaceExtent

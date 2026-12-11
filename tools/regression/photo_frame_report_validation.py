@@ -4,6 +4,7 @@ from dataclasses import fields, replace
 from types import SimpleNamespace
 
 from x5crop.domain import EvidenceState, WorkspaceExtent
+from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.detection.gate_checks import DetectionFailureFact
 from x5crop.detection.photo_geometry.axis_layout import axis_interval
 from x5crop.detection.photo_geometry.corridors import source_lane_box
@@ -153,6 +154,13 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
                                (QueryPurpose.CROSS_BASELINE, QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR))
         if material.source_id != measurement["field"]["source_id"] or material.measurements != original_sides:
             raise ValueError("native Frame material proof changed its original source queries")
+    scoped_occupancy = None
+    if batch is not None and batch.scoped_texture is not None:
+        content = tuple(read_proof(row, ContentOccupancyObservationSet)
+                        for row in measurement["content_occupancy"] if row["lane_id"] == lane["lane_id"])
+        if len(content) != 1 or read_proof(production["native_scoped_occupancy"], ContentOccupancyObservationSet) != content[0]:
+            raise ValueError("short-edge texture changed its independently recorded original occupied cells")
+        scoped_occupancy, = content
     width_axis, height_axis = ((BoundaryAxis.X, BoundaryAxis.Y) if layout == "horizontal"
                                else (BoundaryAxis.Y, BoundaryAxis.X))
     box = source_lane_box(source_lane, layout)
@@ -202,6 +210,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         source_scan_geometry=source_geometry,
         base_cross_registration=base_registration,
         photo_frame_registration_stage=stage,
+        scoped_texture_source_id=measurement["field"]["source_id"],
+        scoped_texture_occupancy=scoped_occupancy,
     )
     validate_photo_frame_membership_initial_state(stage, prepared.cross_registration_work.membership)
     if stage is not None or batch is not None:

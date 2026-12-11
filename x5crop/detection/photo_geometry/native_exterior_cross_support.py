@@ -114,6 +114,7 @@ class ExteriorCrossStage:
     prior_live_bytes: int
     reads: tuple[ExteriorCrossRead | CarrierExteriorRead, ...]
     applied_frame_ordinals: tuple[int, ...]
+    reused_carrier_frame_ordinals: tuple[int, ...] = ()
 
     @property
     def value_visit_bound(self):
@@ -132,12 +133,17 @@ class ExteriorCrossStage:
         return self.prior_live_bytes + max(peak, retained)
 
     def __post_init__(self):
-        if (not self.source_id or not isinstance(self.source_extent, WorkspaceExtent) or not self.reads
-                or not 0 < self.value_visit_bound <= self.maximum_value_visits
+        if (not self.source_id or not isinstance(self.source_extent, WorkspaceExtent)
+                or not (self.reads or self.reused_carrier_frame_ordinals)
+                or not 0 <= self.value_visit_bound <= self.maximum_value_visits
                 or not 0 <= self.prior_live_bytes < self.source_peak_byte_bound <= self.maximum_temporary_bytes
                 or len({(item.frame_ordinal,item.anchor_ordinal) for item in self.reads}) != len(self.reads)
                 or self.applied_frame_ordinals != tuple(sorted(set(self.applied_frame_ordinals)))
-                or any(not any(item.frame_ordinal==ordinal and item.observation is not None for item in self.reads)
+                or self.reused_carrier_frame_ordinals != tuple(sorted(set(self.reused_carrier_frame_ordinals)))
+                or not set(self.reused_carrier_frame_ordinals).issubset(self.applied_frame_ordinals)
+                or any(item.frame_ordinal in self.reused_carrier_frame_ordinals for item in self.reads)
+                or any(ordinal not in self.reused_carrier_frame_ordinals
+                       and not any(item.frame_ordinal==ordinal and item.observation is not None for item in self.reads)
                        for ordinal in self.applied_frame_ordinals)):
             raise ValueError("exterior measurements lost their original source and work")
 
@@ -398,6 +404,20 @@ def _independent_bottom(assessment):
     return anchor
 
 
+def _reused_carrier(batch, scope, target):
+    stage = batch.scoped_texture
+    if stage is None:
+        return None
+    for attempt in stage.attempts:
+        carrier = attempt.carrier
+        if attempt.scope_id != scope.scope_id or carrier is None:
+            continue
+        measured = carrier.plan.protected_trace_interval_px
+        if measured.contains(target.minimum) and measured.contains(target.maximum):
+            return carrier
+    return None
+
+
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
 ):
@@ -420,27 +440,47 @@ def apply_registered_exterior_support(
         if (target_span.width > output.fixed_size.output_width_px or any(
                 placement.photo_frame_measurement_scope != scope for placement in placements)):
             return output, (), False
-        carrier_plan = carrier_exterior_plan(dimensions, target_span,
-            FiniteInterval(min(normal_coordinates), max(normal_coordinates)), scope)
-        if (carrier_plan is None or carrier_plan.temporary_byte_bound > maximum_bytes
-                or carrier_plan.value_visit_bound > maximum_visits):
-            return output, (), False
-        carrier = observe(ordinal, ordinal, carrier_plan)
-        read = CarrierExteriorRead(ordinal, ordinal, carrier_plan, carrier)
+        carrier = _reused_carrier(batch, scope, target_span)
+        reads = ()
         if carrier is None:
-            return output, (read,), False
-        try:
-            drafts = tuple(_output_footprint_from_geometry(
-                item, projection, frame=item.frames[ordinal - 1],
-                envelope=original.envelope, source_extent=source_extent,
-                authority=original.sampling_authority_box, authority_profile_id=original.authority_profile_id,
-                carrier_exterior_support=carrier,
-            ) for item, projection, original in zip(placements, projections, output.members, strict=True))
-            rebuilt = common_h_output_footprint(placements, drafts, projections=projections,
-                                                native_photo_output_size_proof=size_proof)
-        except ValueError:
-            return output, (read,), False
-        return (rebuilt, (read,), True) if rebuilt.budget_supported else (output, (read,), False)
+            adjoining = (() if not 1 < ordinal < len(batch.assessments) else
+                         (batch.assessments[ordinal - 2].registration.scope,
+                          batch.assessments[ordinal].registration.scope))
+            carrier_plan = carrier_exterior_plan(
+                dimensions, target_span, FiniteInterval(min(normal_coordinates), max(normal_coordinates)),
+                scope, adjoining=adjoining,
+            )
+            if (carrier_plan is None or carrier_plan.temporary_byte_bound > maximum_bytes
+                    or carrier_plan.value_visit_bound > maximum_visits):
+                return output, (), False
+            carrier = observe(ordinal, ordinal, carrier_plan)
+            reads = (CarrierExteriorRead(ordinal, ordinal, carrier_plan, carrier),)
+            if carrier is None:
+                return output, reads, False
+        def rebuild(limits):
+            try:
+                drafts = tuple(_output_footprint_from_geometry(
+                    item, projection, frame=item.frames[ordinal - 1],
+                    envelope=original.envelope, source_extent=source_extent,
+                    authority=original.sampling_authority_box, authority_profile_id=original.authority_profile_id,
+                    carrier_exterior_support=carrier, carrier_normal_limits=limits,
+                ) for item, projection, original in zip(placements, projections, output.members, strict=True))
+                return common_h_output_footprint(placements, drafts, projections=projections,
+                                                 native_photo_output_size_proof=size_proof)
+            except ValueError:
+                return None
+
+        rebuilt = rebuild(None)
+        if rebuilt is None:
+            bounds = carrier.protected_normal_interval_px
+            single = tuple(result for limits in (
+                FiniteInterval(bounds.minimum, carrier.plan.source_normal_length - .5),
+                FiniteInterval(-.5, bounds.maximum),
+            ) if (result := rebuild(limits)) is not None)
+            if len(single) != 1:
+                return output, reads, False
+            rebuilt, = single
+        return (rebuilt, reads, True) if rebuilt.budget_supported else (output, reads, False)
 
     if any(placement.photo_frame_measurement_scope is None
            or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR

@@ -21,6 +21,9 @@ class CarrierSidePlan:
     reference_row_count: int
     kernel_width: int
 
+    def contour_work_limit(self, cells):
+        return 64 * (cells + 1) * (cells + 1 + self.row_count)
+
 
 @dataclass(frozen=True, slots=True)
 class CarrierExteriorPlan:
@@ -36,7 +39,9 @@ class CarrierExteriorPlan:
     @property
     def value_visit_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
-        return 160 * width * (self.top.row_count + self.bottom.row_count) + 64 * (width // self.cell_size + 1)**2
+        cells = width // self.cell_size
+        return (160 * width * (self.top.row_count + self.bottom.row_count)
+                + self.top.contour_work_limit(cells) + self.bottom.contour_work_limit(cells))
 
     @property
     def temporary_byte_bound(self):
@@ -116,19 +121,55 @@ def _side_plan(query, previous_limit, normal_length, *, reverse):
     return CarrierSidePlan(query.query_id, bounds, row_count, reference_rows, kernel)
 
 
-def carrier_exterior_plan(dimensions, trace_span, normal_span, scope):
+def _carrier_anchor_extents(scope, adjoining, normal_length):
+    domain = scope.domain
+    start, end = tuple(_line_extent(boundary, normal_length) for boundary in (domain.start, domain.end))
+    if start is not None and end is not None:
+        return start, end
+    if domain.frame_ordinal == 1 and domain.start is None and end is not None:
+        return None, end
+    if domain.frame_ordinal == len(domain.role_observation_ids) // 2 and domain.end is None and start is not None:
+        return start, None
+    if len(adjoining) != 2:
+        return ()
+    before, after = (neighbor.domain for neighbor in adjoining)
+    if any((neighbor.source_extent, neighbor.width_axis, neighbor.direction, neighbor.role_observation_ids,
+            neighbor.phase_anchor_observation_ids, neighbor.integer_slot_offset) !=
+           (domain.source_extent, domain.width_axis, domain.direction, domain.role_observation_ids,
+            domain.phase_anchor_observation_ids, domain.integer_slot_offset)
+           for neighbor in (before, after)):
+        return ()
+    if (before.frame_ordinal, after.frame_ordinal) != (domain.frame_ordinal - 1, domain.frame_ordinal + 1):
+        return ()
+    # Neighboring photo edges are exterior read anchors. They supply no
+    # coordinate authority for the target photograph's own long ends.
+    extents = tuple(_line_extent(boundary, normal_length) for boundary in (before.end, after.start))
+    if any(item is None for item in extents):
+        return ()
+    left, right = sorted((item[1] for item in extents), key=lambda position: position.center)
+    interior = domain.common_interior_px
+    if interior is None or not left.maximum < interior.minimum <= interior.maximum < right.minimum:
+        return ()
+    return extents
+
+
+def carrier_exterior_plan(dimensions, trace_span, normal_span, scope, *, adjoining=()):
     normal_length, trace_length = dimensions
-    edges = tuple(_line_extent(boundary, normal_length) for boundary in (scope.domain.start, scope.domain.end))
-    if any(item is None for item in edges):
+    edges = _carrier_anchor_extents(scope, adjoining, normal_length)
+    if not edges:
         return None
-    (left_id, left), (right_id, right) = sorted(edges, key=lambda item: item[1].center)
-    if left.maximum >= right.minimum or not -.5 <= trace_span.minimum < trace_span.maximum <= trace_length - .5:
+    start, end = edges
+    left, right = (start, end) if scope.domain.direction > 0 else (end, start)
+    if (left is not None and right is not None and left[1].maximum >= right[1].minimum
+            or not -.5 <= trace_span.minimum < trace_span.maximum <= trace_length - .5):
         return None
     stride = SPEC.local_window_px(scope.original_top_query.trace_axis_scale_px_per_mm.maximum)
-    left_anchor = math.floor((min(left.minimum, trace_span.minimum) - 2 * stride) / stride)
-    right_anchor = math.ceil((max(right.maximum, trace_span.maximum) + stride) / stride)
-    anchors = tuple((identity, cell) for identity, cell in ((left_id, left_anchor), (right_id, right_anchor))
-                    if 0 <= cell < trace_length // stride)
+    candidates = []
+    if left is not None:
+        candidates.append((left[0], math.floor((min(left[1].minimum, trace_span.minimum) - 2 * stride) / stride)))
+    if right is not None:
+        candidates.append((right[0], math.ceil((max(right[1].maximum, trace_span.maximum) + stride) / stride)))
+    anchors = tuple((identity, cell) for identity, cell in candidates if 0 <= cell < trace_length // stride)
     target_first = math.ceil(trace_span.minimum - .5) // stride
     target_last = min(trace_length - 1, math.floor(trace_span.maximum + .5)) // stride
     first_cell = min(target_first, *(cell for _, cell in anchors)) if anchors else -1
@@ -163,26 +204,24 @@ def _transition_components(response, plan, side):
     common = set.intersection(*(set(components[:, cell]) for cell in plan.core_trace_cells)) - {0}
     external = set().union(*(set(components[:, cell]) for _, cell in plan.external_trace_cells))
     identities = common & external
-    if len(identities) != 1:
-        return None
-    identity, = identities
-    return components == identity
+    return None if not identities else np.isin(components, tuple(identities))
 
 
-def _match_carrier(transition, non_exterior, plan, side):
-    if label(transition)[1] != 1 or not np.all(transition.any(axis=0)[list(plan.core_trace_cells)]):
-        return None
-    external = tuple(cell for _, cell in plan.external_trace_cells if np.any(transition[:, cell]))
-    if not external or np.any(transition & ~_response_rows(plan, side, (side.row_count,))[:, None]):
-        return None
+def _contour_material(component, domain, identity, labels, plan, side):
     radius, stride = side.kernel_width, plan.cell_size
     trace_first = plan.source_trace_interval[0]
-    labels, _ = label(non_exterior, structure=np.ones((3, 3), dtype=bool))
     possible = None
     points = []
-    for cell in np.flatnonzero(transition.any(axis=0)):
-        rows = np.flatnonzero(transition[:, cell])
-        first, last = int(rows[0] + radius), int(rows[-1] + radius)
+    rows, cells = domain
+    contour = component[domain] == identity
+    supported = {cells.start + int(cell) for cell in np.flatnonzero(contour.any(axis=0))}
+    external = {cell for _, cell in plan.external_trace_cells if cell in supported}
+    if not external or not supported.issuperset(plan.core_trace_cells):
+        return None
+    for cell in sorted(supported):
+        positions = np.flatnonzero(contour[:, cell - cells.start])
+        first = int(positions[0] + rows.start + radius)
+        last = int(positions[-1] + rows.start + radius)
         points.append((trace_first + cell * stride + (stride - 1) / 2, FiniteInterval(first - .5, last + .5)))
         inward = set(labels[first:last+radius+1, cell*stride:(cell+1)*stride].ravel()) - {0}
         possible = inward if possible is None else possible.intersection(inward)
@@ -190,17 +229,46 @@ def _match_carrier(transition, non_exterior, plan, side):
             tuple(points), math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)),
             plan.protected_trace_interval_px.center) is None:
         return None
-    identity, = possible
+    material_id, = possible
+    return material_id, external
+
+
+def _match_carrier(transition, non_exterior, plan, side):
+    if np.any(transition & ~_response_rows(plan, side, (side.row_count,))[:, None]):
+        return None
+    components, count = label(transition)
+    if count == 0:
+        return None
+    boxes = find_objects(components)
+    limit = side.contour_work_limit(transition.shape[1])
+    work = 0
+    for rows, cells in boxes:
+        width = cells.stop - cells.start
+        work += 64 * (width + 1) ** 2 + 4 * width * (rows.stop - rows.start)
+        if work > limit:
+            return None
+    labels, _ = label(non_exterior, structure=np.ones((3, 3), dtype=bool))
+    material_id = None
+    common_anchors = {cell for _, cell in plan.external_trace_cells}
+    for identity, domain in enumerate(boxes, 1):
+        result = _contour_material(components, domain, identity, labels, plan, side)
+        if result is None or material_id is not None and material_id != result[0]:
+            return None
+        material_id, anchors = result
+        common_anchors.intersection_update(anchors)
+        if not common_anchors:
+            return None
     objects = find_objects(labels)
     # A detached response that can span the original transition kernel still
     # contributes to protection. Smaller detached marks cannot extend the carrier.
     relevant = np.zeros(len(objects) + 1, dtype=bool)
     for index, extent in enumerate(objects, 1):
-        relevant[index] = index == identity or max(axis.stop - axis.start for axis in extent) >= radius
+        relevant[index] = index == material_id or max(axis.stop - axis.start for axis in extent) >= side.kernel_width
+    trace_first = plan.source_trace_interval[0]
     target_first = max(0, math.ceil(plan.protected_trace_interval_px.minimum - .5) - trace_first)
     target_stop = math.floor(plan.protected_trace_interval_px.maximum + .5) + 1 - trace_first
     material_rows = np.flatnonzero(np.any(relevant[labels[:, target_first:target_stop]], axis=1))
-    return None if not material_rows.size else (external, int(material_rows[0]))
+    return None if not material_rows.size else (tuple(sorted(common_anchors)), int(material_rows[0]))
 
 
 def _measure_side(source, plan, side):

@@ -38,6 +38,18 @@ class NativeCarrierExtentTest(unittest.TestCase):
         self.pixels[125:145, 99:] = (62000, 63000, 61000)
         self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
 
+    def test_distinct_full_edge_responses_in_one_carrier_share_one_protection_limit(self):
+        self.pixels[22:35] = (42000, 43000, 41000)
+        self.pixels[145:158] = (42000, 43000, 41000)
+        proof = observe_carrier_extent(self.pixels, self.plan)
+        self.assertIsNotNone(proof)
+        self.assertEqual(proof.protected_normal_interval_px, FiniteInterval(17.5, 161.5))
+        validate_carrier_extent(proof, self.plan)
+
+    def test_detached_full_edge_response_cannot_explain_the_same_carrier(self):
+        self.pixels[22:26] = (42000, 43000, 41000)
+        self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
+
 
 if __name__ == "__main__":
     unittest.main()
