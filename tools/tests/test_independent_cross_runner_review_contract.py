@@ -368,8 +368,12 @@ class IndependentCrossRunnerReviewContractTest(unittest.TestCase):
         context = portfolio.cross_runner_parent_context
         forged = _replace_context_and_reprice(lane, portfolio, replace(context,
             cross_registration_work=replace(context.cross_registration_work, membership=None)))
+        work = registered.work_receipt
+        membership_bytes = (work.membership_cache_peak_temporary_bytes
+                            + sum(scope.retained_bytes for scope in work.membership.scopes))
+        self.assertGreater(membership_bytes, 0)
         self.assertEqual(portfolio.cross_runner_budget.prior_peak_temporary_bytes
-            - forged.cross_runner_budget.prior_peak_temporary_bytes, 64496)
+            - forged.cross_runner_budget.prior_peak_temporary_bytes, membership_bytes)
         with self.assertRaisesRegex(ValueError, 'base Cross work parent'):
             validate_independent_phase_runner_source(ordinary, forged, **arguments)
 
