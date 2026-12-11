@@ -211,6 +211,9 @@ requires one fixed crop window to cover every remaining interpretation.
 When both ends of a photo have independent evidence, the program can check whether its border material connects to
 the TIFF edge and whether image texture continues across a proposed boundary. The report keeps the original
 measurements and counterevidence. Every remaining interpretation still passes its own protection and crop-margin checks.
+The program can establish photo order when the original scan shows both strip ends and each divider's connection to the
+TIFF edges. A common crop for each photo must cover every remaining positioning interpretation and pass the dimension,
+content protection, crop-margin, and source-wide safety checks.
 When the photo extent and supporting boundary have independent evidence, the program may also measure original
 pixels near the boundary's endpoints to check continuity and reduce positional uncertainty. New measurements of
 the same edge apply to every relevant boundary combination, with all added measurement uncertainty protected.

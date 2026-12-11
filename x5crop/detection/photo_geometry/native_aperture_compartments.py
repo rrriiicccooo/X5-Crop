@@ -17,6 +17,7 @@ from .native_material_barriers import (
 from .native_material_compartments import (
     NativeMaterialCompartment, observe_material_compartments, refute_material_compartment_role,
 )
+from .native_material_direct_rails import NativeApertureRasterMeasurement
 from .native_material_face_connection import (
     NativeMaterialFaceConnection, extend_material_core, extend_native_material_band_membership,
     observe_native_material_face_connection,
@@ -54,6 +55,7 @@ class NativeApertureCompartmentEvidence:
     width_evidence: NativeCompartmentWidthEvidence | None
     face_connections: tuple[NativeMaterialFaceConnection, ...]
     aperture_scene_id: ObservationId
+    raster_measurement: NativeApertureRasterMeasurement | None = None
 
     def __post_init__(self) -> None:
         normal, transverse = self.source_shape
@@ -69,8 +71,20 @@ class NativeApertureCompartmentEvidence:
                 or any(not isinstance(parent, ObservationId) for parent in self.original_scene_parents)):
             raise ValueError("native aperture evidence lost its source or complete ordinal scope")
         stop = 0
+        raster = self.raster_measurement
+        if raster is not None and (
+            not isinstance(raster,NativeApertureRasterMeasurement) or raster.source_id!=self.source_id
+            or tuple(item.material_id for item in raster.dividers)!=self.ordered_material_ids
+            or tuple(item.read_interval for item in raster.dividers)!=self.barrier_reads
+            or any(len(item.material_mask_hex) != 2*((transverse*(bounds[1]-bounds[0])+7)//8)
+                   for item,bounds in zip(raster.dividers,self.barrier_reads,strict=True))
+            or any(not -.5 <= join.transverse_bridge_px.minimum < join.transverse_bridge_px.maximum <= transverse-.5
+                   for divider in raster.dividers for join in divider.joins)
+        ):
+            raise ValueError("raster aperture evidence changed its source divider reads")
         for (first, past), sides in zip(self.barrier_reads, self.native_side_bridges, strict=True):
-            if (not stop < first < past < normal or len(sides) != 2 or any(not side for side in sides)
+            if (not stop < first < past < normal or len(sides) != 2
+                    or (any(not side for side in sides) if raster is None else any(sides))
                     or any(not first <= bridge.anchor.trace < past
                            for side in sides for bridge in side)):
                 raise ValueError("native aperture divider lost its original exterior joints")
@@ -241,9 +255,22 @@ class NativeApertureCompartmentEvidence:
         ordered = self.ordered_material_ids if self.direction > 0 else self.ordered_material_ids[::-1]
         indexes = {identity: index for index, identity in enumerate(ordered, 1)}
         count = len(self.compartments)
-        return tuple(replace(band, native_material_separator_position=(indexes[band.native_film_material_group_id],
-                    count, self.direction)) if band.native_film_material_group_id in indexes else band
-                     for band in (*bands, *added))
+        if self.raster_measurement is None:
+            return tuple(replace(band,native_material_separator_position=(indexes[band.native_film_material_group_id],
+                         count,self.direction)) if band.native_film_material_group_id in indexes else band
+                         for band in (*bands,*added))
+        verified = {divider.registered_band_id:divider for divider in self.raster_measurement.dividers
+                    if divider.registered_band_id is not None}
+        result = []
+        for band in bands:
+            evidence = verified.get(band.observation_id)
+            if evidence is not None:
+                if (band.left_edge_observation_id,band.right_edge_observation_id)!=evidence.observation_ids:
+                    raise ValueError("raster divider changed the original separator faces")
+                band=replace(band,native_registered_compartment_group_id=evidence.material_id,
+                    native_material_separator_position=(indexes[evidence.material_id],count,self.direction))
+            result.append(band)
+        return tuple(result)
 
     def grid_role_bounds(self, fit):
         if fit.template.direction != self.direction or fit.template.count != len(self.compartments):

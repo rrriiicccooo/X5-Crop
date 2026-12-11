@@ -563,7 +563,8 @@ def reconstruct_photo_geometry(
         complete_live = None
         common_phase_output = None
         compartments = lane.native_aperture_compartments
-        if (len(prepared) == 1 and compartments is not None and compartments.width_evidence is not None
+        if (len(prepared) == 1 and compartments is not None
+                and (compartments.width_evidence is not None or compartments.raster_measurement is not None)
                 and common_h_output is None and lane.phase_competition.runner_up is not None
                 and lane.phase_competition.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
                 and lane.cross_competition.status != CrossFitStatus.BOUND_EXCEEDED):

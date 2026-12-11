@@ -505,6 +505,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     detail = None
     work = PhaseMemberOutputWork()
     local = late = assessed = width = adjacency = context = placement = propagation = None
+    late_output = None
     member_cross_context = None
     native_grid = admission = native_output = None
     snapshot = None
@@ -567,22 +568,16 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if (compartment is not None and not work.native_compartment_check_work_units and gaps
                 and not outputs and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in gaps):
             early_variants = (member.input_fit, *(state for state in (member.projected_fit, local,
-                None if snapshot is None else snapshot.checked_fit, fit) if state is not None))
-            early_projections = (member.projection, late, None if propagation is None else propagation.projection)
-            # A failed projection with no geometry has produced no alternate
-            # role mapping. Any actual captured state is evaluated alongside
-            # the original and prevents refutation when it omits a bound role.
-            unowned = (frozenset(binding.role_index for projection in early_projections if projection is not None
-                                 for binding in projection.projected_out_bindings)
-                       if member.projected_fit is not None or local is not None or snapshot is not None else ())
+                None if snapshot is None else snapshot.checked_fit, late_output,
+                None if propagation is None else propagation.output_fit, fit) if state is not None))
             raw_edges = {edge.observation_id: edge for edge in lane.phase_input.observations}
             scale = lane.lane.scan_canvas.axis_scales.width_axis_px_per_mm.maximum
             transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale) // 2
-            # Preserve unresolved roles explicitly removed by an earlier
-            # projection. This compares only their remaining recorded roles.
+            # Check only actual mappings. A failed projection has no fit
+            # with a removed role that can supply a competing interpretation.
             remaining = max(0, available_work_units-current_work_units())
             compartment_role_conflicts, spent = compartment.role_conflicts(early_variants, raw_edges,
-                transition_guard_px=transition_guard, work_limit=remaining, unowned_roles=unowned)
+                transition_guard_px=transition_guard, work_limit=remaining)
             work = replace(work, native_compartment_check_work_units=spent)
             if compartment_role_conflicts:
                 gaps.append(PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED)
@@ -738,6 +733,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             available_projection_work_units=max(0, available_work_units
                 - current_work_units()
                 - _pre_cross_work_reserve(local, phase_input)))
+        late_output = projected
     except CandidateProjectionWorkBoundError as error:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = str(error)

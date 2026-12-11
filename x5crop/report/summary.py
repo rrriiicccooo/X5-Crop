@@ -243,6 +243,12 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "sequence_polarity_views": lane.prepared.sequence_polarity_views,
                 "native_aperture_compartments": lane.prepared.native_aperture_compartments,
                 "native_compartment_work": lane.prepared.measurement_work.native_compartment_work,
+                **({
+                    "native_raster_raw_bands": lane.prepared.raw_material_bands,
+                    "native_raster_content": core.content_occupancy,
+                }
+                   if lane.prepared.native_aperture_compartments is not None
+                   and lane.prepared.native_aperture_compartments.raster_measurement is not None else {}),
                 "source_frame_width_authority": (
                     lane.prepared.source_frame_width_authority
                 ),

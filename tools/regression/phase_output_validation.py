@@ -75,7 +75,8 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = read_proof(lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)
     peak = lane.get("peak_temporary_bytes")
     if (type(peak) is not int or live + proof.peak_temporary_bytes > peak
-            or compartments.width_evidence is None or compartments.lane_id != lane["lane_id"]):
+            or (compartments.width_evidence is None and compartments.raster_measurement is None)
+            or compartments.lane_id != lane["lane_id"]):
         raise ValueError("common phase production stage changed its live parents or native lane")
     with source_identity_scope():
         expected = select_proven_phase_output(proof, compartments)
@@ -429,7 +430,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     cross = read_proof(lane["cross_competition"], CrossFitCompetition)
     production_live = production.get("complete_phase_live_bytes")
     should_start_production = (len(measurement["source_lanes"]) == 1 and compartments is not None
-        and compartments.width_evidence is not None and production["common_h_output"] is None
+        and (compartments.width_evidence is not None or compartments.raster_measurement is not None)
+        and production["common_h_output"] is None
         and phase.runner_up is not None and phase.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
         and cross.status != CrossFitStatus.BOUND_EXCEEDED)
     if should_start_production != (production_live is not None):
@@ -690,7 +692,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     if compartments is not None:
         from .native_compartment_validation import validate_native_compartment_inputs
         validate_native_compartment_inputs(compartments, inputs, queries, replay_registered, measurement, observations,
-                                           read_proof=read_proof)
+                                           read_proof=read_proof, production_lane=production)
     bounds = SimpleNamespace(**{name: getattr(cross_input, other) for name, other in (
         ("max_registered_runs_per_role", "maximum_registered_runs_per_role"),
         ("max_fitted_observations", "maximum_fitted_observations"),

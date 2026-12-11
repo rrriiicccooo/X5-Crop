@@ -542,6 +542,7 @@ class SeparatorBandObservation:
     native_film_material_group_id: ObservationId | None = None
     native_film_material_shared_core_used: bool = False
     native_material_separator_position: tuple[int, int, int] | None = None
+    native_registered_compartment_group_id: ObservationId | None = None
 
     def __post_init__(self) -> None:
         if self.native_film_material_group_id is not None and (
@@ -551,9 +552,15 @@ class SeparatorBandObservation:
             raise ValueError("native film material group changed its band owner")
         if self.native_film_material_shared_core_used and self.native_film_material_group_id is None:
             raise ValueError("material statistics lost the independently measured shared core")
+        if self.native_registered_compartment_group_id is not None and (
+            not isinstance(self.native_registered_compartment_group_id, ObservationId)
+            or self.native_film_material_group_id is not None
+            or self.native_material_separator_position is None
+        ):
+            raise ValueError("registered material band lost its original native compartment")
         if self.native_material_separator_position is not None:
             ordinal, count, direction = self.native_material_separator_position
-            if (self.native_film_material_group_id is None
+            if (self.native_film_material_group_id is None and self.native_registered_compartment_group_id is None
                     or self.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
                     or not 1 <= ordinal < count or direction not in (-1, 1)):
                 raise ValueError('separator position requires an independently closed physical compartment')

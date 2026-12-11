@@ -1,16 +1,20 @@
 """Recheck native aperture evidence against the original report's observations."""
 
 from functools import lru_cache
+from hashlib import sha256
 import math
 import re
 from types import SimpleNamespace
 
 import numpy as np
+from scipy.ndimage import label
+from scipy.spatial import ConvexHull, QhullError
 
-from x5crop.domain import Box, FiniteInterval
+from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.evidence.content_occupancy_model import (
     CONTENT_OCCUPANCY_MEASUREMENT_SPEC as CONTENT, ContentOccupancyObservationSet,
 )
+from x5crop.detection.photo_geometry.aggregate_edge_support import resolve_aggregate_separator_support
 from x5crop.detection.photo_geometry.aggregate_edge_work import (
     AggregateEdgeWork, aggregate_edge_retained_byte_bound, aggregate_edge_value_visit_bound,
 )
@@ -20,20 +24,38 @@ from x5crop.detection.photo_geometry.model import (
 )
 from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from x5crop.detection.photo_geometry.native_aperture_compartments import _original_side_anchors, _source_width_pairs
+from x5crop.detection.photo_geometry.native_aperture_raster import _divider_plans, _material_bands
 from x5crop.detection.photo_geometry.native_aperture_scene import _observed_strip_roles
-from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentStage
+from x5crop.detection.photo_geometry.native_compartment_work import (
+    NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentWork,
+)
 from x5crop.detection.photo_geometry.native_exterior_cross_support import NATIVE_CODE
-from x5crop.detection.photo_geometry.native_material_face_connection import _original_face_intersection
+from x5crop.detection.photo_geometry.native_film_material import _strict_interior_windows
+from x5crop.detection.photo_geometry.native_material_compartments import (
+    observe_material_compartments, observe_material_side_bridge,
+)
+from x5crop.detection.photo_geometry.native_material_direct_rails import extend_measured_material_at_traces
+from x5crop.detection.photo_geometry.native_material_face_connection import (
+    _original_face_intersection, observe_native_material_face_connection,
+)
 from x5crop.detection.photo_geometry.native_leading_material import (
     _distances, _oriented, _positive_faces, _registered_leading_plate_faces,
 )
+from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
 from x5crop.detection.photo_geometry.native_source_material_reference import _source_material_reference_plans
-from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation, SeparatorMaterialPolarity
+from x5crop.detection.photo_geometry.observation_types import (
+    AggregateEdgeResolution, BoundaryEdgeMeasurementBasis, BoundaryEdgeObservation,
+    SeparatorBandMeasurementBasis, SeparatorBandObservation, SeparatorMaterialPolarity,
+)
 from x5crop.detection.photo_geometry.robust_line_fit import intersect_physical_line_regions, physical_line_region_in_slopes
 from x5crop.detection.photo_geometry.separator_observations import NativeSeparatorCoreWork
 from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
+from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
+from x5crop.detection.photo_geometry.template_measurement_plan import _gap_interval_px, _scaled_extent
 from x5crop.detection.photo_geometry.template_photo_support import native_sequence_projection
 from x5crop.run_local_identity import run_local_id, source_identity_scope
+
+from .material_registration_validation import _derived_physical_records, _replay_aggregate_stages
 
 
 def _contains(container, inner):
@@ -70,16 +92,21 @@ def validate_native_compartment_work(work, evidence, lane, measurement, bounds, 
                 max(prior_retained, broad_registration["coverage_peak_temporary_bytes"])
                 + (0 if core is None else core.retained_byte_bound))):
         raise ValueError("native aperture work borrowed an allowance from an unrelated source stage")
-    if evidence is not None:
-        stages = tuple(step.stage for step in work.steps)
-        count = len(evidence.ordered_material_ids)
-        if (stages.count(NativeCompartmentStage.BARRIER_PLAN) != count
-                or stages.count(NativeCompartmentStage.BARRIERS) != count
-                or stages.count(NativeCompartmentStage.APERTURE_COMPONENTS) != 1
-                or stages.count(NativeCompartmentStage.SOURCE_MEMBERSHIP) != 1
-                or stages.count(NativeCompartmentStage.MATERIAL_FACE_SAMPLE) < len(evidence.face_connections)
-                or evidence.terminal_content is not None and NativeCompartmentStage.TERMINAL_CONTENT not in stages):
-            raise ValueError("native aperture evidence omitted its original measured stages")
+    if evidence is None:
+        return
+    stages = tuple(step.stage for step in work.steps)
+    raster = evidence.raster_measurement
+    count = len(evidence.ordered_material_ids)
+    plans = count if raster is None else len(raster.plan_attempts)
+    reads = count if raster is None else sum(len(item.attempted_reads) for item in raster.donor_attempts)
+    faces = len(evidence.face_connections) if raster is None else sum(len(item.face_connections) for item in raster.dividers)
+    if (stages.count(NativeCompartmentStage.BARRIER_PLAN) != plans
+            or stages.count(NativeCompartmentStage.BARRIERS) != reads
+            or stages.count(NativeCompartmentStage.APERTURE_COMPONENTS) != 1
+            or stages.count(NativeCompartmentStage.SOURCE_MEMBERSHIP) != 1
+            or stages.count(NativeCompartmentStage.MATERIAL_FACE_SAMPLE) < faces
+            or evidence.terminal_content is not None and NativeCompartmentStage.TERMINAL_CONTENT not in stages):
+        raise ValueError("native aperture evidence omitted its original measured stages")
 
 
 def validate_native_compartment_summary(evidence, lane, measurement, extent):
@@ -114,7 +141,8 @@ def validate_native_compartment_summary(evidence, lane, measurement, extent):
             registered_groups.setdefault(group, set()).update(
                 (band["left_edge_observation_id"], band["right_edge_observation_id"]))
     certified = sorted({identity for edge_ids in registered_groups.values() for identity in edge_ids})
-    if set(groups) != registered_groups.keys() or list(evidence.certified_material_edge_ids) != certified:
+    raster = evidence.raster_measurement
+    if raster is None and (set(groups) != registered_groups.keys() or list(evidence.certified_material_edge_ids) != certified):
         raise ValueError("native aperture compartments changed registered material groups or faces")
     if any(not _valid_box(box, normal, transverse) or region not in range(SPATIAL_SUPPORT_REGION_COUNT)
            for box, region in evidence.original_witnesses):
@@ -139,7 +167,8 @@ def validate_native_compartment_summary(evidence, lane, measurement, extent):
             (*cut, before, after, sides) for cut, before, after, sides in zip(reads, parts[:-1], parts[1:], bridges, strict=True)):
         cut = FiniteInterval(first - 0.5, stop - 0.5)
         if (not cut.contains(before.source_normal_extent_px.maximum)
-                or not cut.contains(after.source_normal_extent_px.minimum) or not all(sides)
+                or not cut.contains(after.source_normal_extent_px.minimum)
+                or raster is None and not all(sides)
                 or any(not first <= item.anchor.trace < stop or not _contains(item.anchor.full_position_px, item.bridge_px)
                     or len(item.true_exterior_rgb[0]) != 3 or len(item.true_exterior_rgb[1]) != 3
                     or any(not 0 <= low <= high <= 65535 or high - low > NATIVE_CODE
@@ -160,6 +189,520 @@ def validate_native_compartment_summary(evidence, lane, measurement, extent):
                 or link.material_edge_id not in registered_groups[link.material_group_id]
                 or link.original_edge_id == link.material_edge_id or not link.samples):
             raise ValueError("native same-face evidence lost its registered material parent")
+    if raster is not None:
+        _validate_raster_summary(evidence, lane, traces)
+
+
+def _registered_raster_inputs(evidence, lane, read_proof):
+    polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
+    source = polarity.source
+    registration = lane["native_broad_registration"]
+    if source is None or source.normalization_baseline is None or registration is None:
+        raise ValueError("native raster lost its registered source measurement")
+    query = source.normalization_baseline.query
+    measurements = (source.normalization_baseline, *source.measurements)
+    points = _raster_points(measurements)
+    sequence_edges = _replay_aggregate_stages(
+        polarity, registration, lane["aggregate_edge_work"], read_proof=read_proof)
+    source_edges = {edge.observation_id: edge for edge in sequence_edges}
+    cross_edges, broad_edges = (
+        tuple(read_proof(row, BoundaryEdgeObservation) for row in registration[name])
+        for name in ("cross_height_edges", "broad_material_edges"))
+    for edge in (*cross_edges, *broad_edges):
+        source_edges.setdefault(edge.observation_id, edge)
+    cross_resolutions, broad_resolutions = (
+        tuple(read_proof(row, AggregateEdgeResolution) for row in registration[name])
+        for name in ("cross_height_edge_resolutions", "broad_material_edge_resolutions"))
+    bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane["separator_bands"])
+    raw_bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane["native_raster_raw_bands"])
+    original = (polarity.baseline_observations if polarity.coherent_role_projection is None
+                else polarity.coherent_role_projection)
+    _validate_raster_bands(raw_bands, bands, (original, cross_edges, broad_edges),
+                           (cross_resolutions, broad_resolutions), sequence_edges, points)
+    geometry = read_proof(lane["source_scan_geometry"], SourceScanGeometry)
+    frame, scale = geometry.frame_spec, geometry.width_state.scale_authority
+    width = _scaled_extent(frame.frame_width_mm, scale, *frame.width_factor_bounds)
+    maximum_gap = _gap_interval_px(frame, scale, width).maximum
+    return SimpleNamespace(query=query, measurements=measurements, points=points, sequence_edges=sequence_edges,
+                           source_edges=source_edges, cross_edges=cross_edges, broad_edges=broad_edges,
+                           bands=bands, raw_bands=raw_bands, cross_resolutions=cross_resolutions,
+                           broad_resolutions=broad_resolutions, maximum_gap=maximum_gap)
+
+
+def _validate_raster_bands(raw, projected, edge_sources, resolutions, sequence_edges, points):
+    bases = (SeparatorBandMeasurementBasis.DIRECT_TRACE, SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+             SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)
+    if any(band.measurement_basis not in bases for band in raw) or len({band.observation_id for band in raw}) != len(raw):
+        raise ValueError("native raster repeated or replaced an original raw material band")
+    groups = []
+    for basis, edges in zip(bases, edge_sources, strict=True):
+        by_id = {edge.observation_id: edge for edge in edges}
+        group = tuple(band for band in raw if band.measurement_basis == basis)
+        for band in group:
+            left, right = (by_id.get(identity) for identity in (band.left_edge_observation_id, band.right_edge_observation_id))
+            if left is None or right is None:
+                raise ValueError("native raster raw material left its original registered edge family")
+            gap = FiniteInterval(max(0., right.fit_position_interval_px.minimum - left.fit_position_interval_px.maximum),
+                                 max(0., right.fit_position_interval_px.maximum - left.fit_position_interval_px.minimum))
+            polarity = {(-1, 1): SeparatorMaterialPolarity.DARK, (1, -1): SeparatorMaterialPolarity.LIGHT}
+            if (band.left_run_id != left.run_id or band.right_run_id != right.run_id or band.gap_interval_px != gap
+                    or band.material_polarity != polarity.get((left.polarity, right.polarity))
+                    or band.continuous_support_fraction != min(left.continuous_support_fraction, right.continuous_support_fraction)
+                    or left.fit_position_interval_px.center >= right.fit_position_interval_px.center
+                    or band.native_film_material_group_id is not None or band.native_registered_compartment_group_id is not None
+                    or band.native_gap_bound is not None):
+                raise ValueError("native raster raw material changed its original geometry, run or signed support")
+            sampled = frozenset(band.transition_ids)
+            left_ids = sampled.intersection(left.transition_ids)
+            right_ids = sampled.intersection(right.transition_ids)
+            if not left_ids or not right_ids or left_ids | right_ids != sampled or not sampled <= points.keys():
+                raise ValueError("native raster raw material borrowed another registered peak")
+            left_samples, right_samples = ({points[identity].trace_coordinate_px: points[identity] for identity in ids}
+                                           for ids in (left_ids, right_ids))
+            if (len(left_samples) != len(left_ids) or len(right_samples) != len(right_ids)
+                    or left_samples.keys() != right_samples.keys()
+                    or any(left_samples[trace].canonical_coordinate_px >= right_samples[trace].canonical_coordinate_px
+                           for trace in left_samples)):
+                raise ValueError("native raster raw material lost its original paired traces")
+        groups.append(group)
+    direct, cross, broad = groups
+    with source_identity_scope():
+        cross = resolve_aggregate_separator_support(cross, resolutions[0], sequence_edges, direct, aggregate_basis=bases[1])
+        broad = resolve_aggregate_separator_support(broad, resolutions[1], sequence_edges, (*direct, *cross), aggregate_basis=bases[2])
+    if _derived_physical_records((*direct, *cross, *broad)) != _derived_physical_records(projected):
+        raise ValueError("native raster divider plans changed the original projected material bands")
+
+
+def _raster_points(measurements):
+    points = {}
+    for measurement in measurements:
+        for point in (*measurement.transitions, *measurement.cross_height_transitions,
+                      *measurement.broad_material_transitions):
+            if points.setdefault(point.transition_id, point) != point:
+                raise ValueError("native raster lost the original registered peak identity")
+    return points
+
+
+def _validate_raster_query(evidence, query, traces):
+    raster = evidence.raster_measurement
+    if (query.purpose != QueryPurpose.SEQUENCE_BASELINE or query.lane_id != evidence.lane_id or query.query_id != raster.query_id
+            or query.boundary_axis != evidence.width_axis or query.trace_positions_px != traces
+            or raster.source_id != evidence.source_id
+            or raster.short_kernel != SPEC.transition_gap_px(query.trace_axis_scale_px_per_mm.maximum)
+            or raster.long_kernel != SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) // 2):
+        raise ValueError("native raster changed its source, lane or registered sequence query")
+
+
+def _terminal_dimensions(evidence, query):
+    normal, transverse = evidence.source_shape
+    traces = query.trace_positions_px
+    depth = 24 * max(CONTENT.internal_subcells_per_axis,
+                     math.floor(query.boundary_axis_scale_px_per_mm.minimum * CONTENT.cell_extent_mm))
+    rail = max(CONTENT.internal_subcells_per_axis,
+               math.floor(query.trace_axis_scale_px_per_mm.minimum * CONTENT.cell_extent_mm))
+    if normal <= 2 * depth or not rail <= traces[0] < traces[-1] < transverse - rail:
+        raise ValueError("native raster terminal changed its registered source dimensions")
+    return depth, rail
+
+
+def _validate_raster_terminals(evidence, query, sequence_edges, points, content):
+    depth, rail = _terminal_dimensions(evidence, query)
+    normal, transverse = evidence.source_shape
+    traces = query.trace_positions_px
+    positions = evidence.positions_by_transition
+    edges = {edge.observation_id: edge for edge in sequence_edges}
+    parent_cells = {item.observation_id: set(item.source_cells) for item in content.observations}
+    for terminal, part in zip(evidence.raster_measurement.terminals,
+                              (evidence.compartments[0], evidence.compartments[-1]), strict=True):
+        exterior = terminal.exterior
+        increasing = exterior.side_increasing
+        limits = (normal - depth, normal) if increasing else (0, depth)
+        role = BoundaryRole.END if increasing == (evidence.direction > 0) else BoundaryRole.START
+        edge = edges.get(terminal.observation_id)
+        samples = exterior.exact_front_samples
+        if (terminal.role != role or exterior.normal_read_interval != limits
+                or exterior.trace_rail_depth != rail or edge is None or role not in edge.qualified_anchor_roles
+                or edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                                                  BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+                or not limits[0] < edge.canonical_position_px < limits[1] - 1
+                or tuple(trace for trace, _, _ in samples) != traces
+                or set(edge.transition_ids) != {identity for _, _, identity in samples}
+                or any(high - low > NATIVE_CODE
+                       for low, high in zip(exterior.rgb_minimum, exterior.rgb_maximum, strict=True))):
+            raise ValueError("native raster terminal lost its independent exterior and original edge")
+        for trace, normal_position, identity in samples:
+            point = points.get(identity)
+            if (point is None or not limits[0] < normal_position < limits[1] - 1
+                    or point.trace_coordinate_px != trace
+                    or not point.physical_position_interval_px.contains(normal_position)
+                    or positions.get(identity) != (trace, point.physical_position_interval_px)):
+                raise ValueError("native raster terminal changed an original registered peak")
+
+        witnesses = terminal.scene_witnesses
+        groups = tuple(witness.spatial_region for witness in witnesses)
+        if (len(set(witnesses)) != len(witnesses) or groups != tuple(sorted(groups))
+                or any(not 1 <= groups.count(region) <= 2 for region in range(SPATIAL_SUPPORT_REGION_COUNT))):
+            raise ValueError("native raster terminal lost its spatially independent scene witnesses")
+        for witness in witnesses:
+            box = witness.box
+            original = box if evidence.width_axis == BoundaryAxis.Y else Box(box.top, box.left, box.bottom, box.right)
+            if (not _valid_box(box, normal, transverse) or not traces[0] <= box.left < box.right <= traces[-1] + 1
+                    or not limits[0] <= box.top < box.bottom <= limits[1]
+                    or spatial_support_region_index(traces, (box.left + box.right - 1) / 2) != witness.spatial_region
+                    or not _contains(part.source_normal_extent_px, FiniteInterval(box.top - .5, box.bottom - .5))
+                    or original not in parent_cells.get(witness.content_observation_id, ())):
+                raise ValueError("native raster terminal borrowed a scene outside its original aperture")
+
+
+def _validate_raster_join(join, material, first, terminal, *, short_kernel, long_kernel):
+    rows, width = material.shape
+    index = join.original_coordinate - first
+    if not long_kernel <= index < rows - long_kernel:
+        raise ValueError("native raster bridge left its independently measured read window")
+    if any(high < original_low - NATIVE_CODE or low > original_high + NATIVE_CODE
+           for low, high, original_low, original_high in zip(
+               join.exterior_rgb_minimum, join.exterior_rgb_maximum,
+               terminal.exterior.rgb_minimum, terminal.exterior.rgb_maximum, strict=True)):
+        raise ValueError("native raster bridge changed its independently measured exterior side")
+    row = material[index, ::-1] if join.side_increasing else material[index]
+    dark = np.flatnonzero(row)
+    if not len(dark):
+        raise ValueError("native raster bridge lost its original material component")
+    material_first = int(dark[0])
+    stop = min(width, material_first + 2 * long_kernel + 1)
+    if not 2 * (long_kernel + 1) + long_kernel < material_first <= width // 2 or len(join.oriented_source_rgb) != stop:
+        raise ValueError("native raster bridge changed its original transverse read")
+    source = np.asarray(join.oriented_source_rgb, dtype=np.uint16)
+    lower = np.asarray(join.exterior_rgb_minimum, dtype=np.int32)
+    upper = np.asarray(join.exterior_rgb_maximum, dtype=np.int32)
+    exterior = np.all((source >= lower - NATIVE_CODE) & (source <= upper + NATIVE_CODE), axis=1)
+    foreground = np.flatnonzero(~exterior)
+    if not len(foreground) or not 0 < material_first - int(foreground[0]) <= short_kernel:
+        raise ValueError("native raster bridge lost its signed exterior-to-material interval")
+    raw_envelope = FiniteInterval(int(foreground[0]) - 1.5, material_first + .5)
+    bridge = observe_material_side_bridge(source, exterior, row[:stop], raw_envelope,
+                                          short_kernel=short_kernel, long_kernel=long_kernel)
+    if bridge is not None and join.side_increasing:
+        bridge = FiniteInterval(width - 1 - bridge.maximum, width - 1 - bridge.minimum)
+    if bridge != join.transverse_bridge_px:
+        raise ValueError("native raster bridge changed the two-scale response of its original samples")
+
+
+def _replay_raster_mask(divider, plan, traces, terminals, *, short_kernel, long_kernel):
+    first, past = divider.read_interval
+    width = len(plan.starts)
+    material = _unpack(divider.material_mask_hex, (past - first, width))
+    if sha256(bytes.fromhex(divider.material_mask_hex)).hexdigest() != divider.material_mask_sha256:
+        raise ValueError("native raster mask changed after the original material read")
+    rows = np.arange(first, past)[:, None]
+    if (np.any(material & ((rows < np.asarray(plan.starts)) | (rows >= np.asarray(plan.stops))))
+            or not np.all(material[:, traces].any(axis=0)) or label(material)[1] != 1):
+        raise ValueError("native raster divider changed its connected component or original read limits")
+    barrier = material.copy()
+    for join, terminal in zip(divider.joins, terminals, strict=True):
+        _validate_raster_join(join, material, first, terminal, short_kernel=short_kernel, long_kernel=long_kernel)
+        row = join.original_coordinate - first
+        if join.side_increasing:
+            barrier[row, int(join.transverse_bridge_px.minimum + .5):] = True
+        else:
+            barrier[row, :int(join.transverse_bridge_px.maximum) + 1] = True
+    return first, barrier
+
+
+class _RasterWorkReplay:
+    def __init__(self, work):
+        self.steps = work.steps
+        self.index = 0
+        self.budget = NativeCompartmentBudget(
+            work.source_id, work.lane_id, available_value_visits=work.available_value_visits,
+            persistent_input_bytes=work.persistent_input_bytes, maximum_temporary_bytes=work.maximum_temporary_bytes)
+
+    @property
+    def next(self):
+        return self.steps[self.index] if self.index < len(self.steps) else None
+
+    @property
+    def exhausted(self):
+        return self.budget.exhausted
+
+    def reserve(self, stage, visits, temporary, *, retain=0):
+        step = self.next
+        if (step is None or not self.budget.reserve(stage, visits, temporary, retain=retain)
+                or step != self.budget.steps[-1]):
+            raise ValueError(f"native raster {stage} changed its paid work or previous source allowance")
+        self.index += 1
+        return True
+
+
+def _replay_terminal_work(evidence, inputs, work, content):
+    query = inputs.query
+    depth, _ = _terminal_dimensions(evidence, query)
+    sites = depth * evidence.source_shape[1]
+    field = SimpleNamespace(source_id=evidence.source_id)
+    direct = tuple(band for band in inputs.raw_bands if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE)
+    prior_plans = _source_material_reference_plans(
+        field, query, direct, inputs.sequence_edges, inputs.maximum_gap, evidence.source_shape)
+    if prior_plans:
+        work.reserve(NativeCompartmentStage.SOURCE_EXTERIOR,
+                     sum(plan.value_visit_bound for plan, _ in prior_plans),
+                     max(plan.temporary_byte_bound for plan, _ in prior_plans),
+                     retain=2048 + 256 * len(query.trace_positions_px))
+    visits = 96 * sites + 128 * content.occupied_cell_count
+    for _ in evidence.raster_measurement.terminals:
+        work.reserve(NativeCompartmentStage.SOURCE_EXTERIOR, visits, visits + 8192, retain=8192)
+
+
+def _replay_stock_work(band, reference, radius, evidence, inputs, work, stage):
+    traces = inputs.query.trace_positions_px
+    windows = _strict_interior_windows(evidence.source_shape, band, inputs.source_edges, inputs.points, radius)
+    if independent_spatial_support_count(traces, tuple(trace for _, _, trace, _, _ in windows)) != SPATIAL_SUPPORT_REGION_COUNT:
+        if reference is not None:
+            raise ValueError("native raster borrowed an unmeasurable material core")
+        return
+    count = sum(last - first for _, _, _, first, last in windows)
+    retained = 4096 + 1024 * count
+    area = (2 * radius + 1) * count
+    work.reserve(stage, 24 * area + 64 * count**2, retained + 64 * area, retain=retained)
+    if reference is None:
+        return
+    if (reference.radius_px != radius or len(reference.cores) != len(windows)
+            or any((core.left_id, core.right_id, core.trace, *core.coordinate_range) != window
+                   or len(core.transverse_median_rgb) != window[-1] - window[-2]
+                   or any(len(row) != 3 or any(type(code) is not int or not 0 <= code <= 65535
+                                               for code in row) for row in core.transverse_median_rgb)
+                   for core, window in zip(reference.cores, windows, strict=True))):
+        raise ValueError("native raster stock contains a different original band or measured samples")
+    colors = np.asarray([row for core in reference.cores for row in core.transverse_median_rgb], dtype=float)
+    try:
+        planes = tuple(tuple(map(float, row)) for row in ConvexHull(colors).equations)
+    except (ValueError, QhullError) as exc:
+        raise ValueError("native raster stock contains no measured color range") from exc
+    if planes != reference.planes:
+        raise ValueError("native raster changed the physical material reading")
+
+
+def _replay_donor_work(evidence, inputs, work):
+    raster = evidence.raster_measurement
+    _, width = evidence.source_shape
+    donors = tuple(sorted((band for band in _material_bands(inputs.raw_bands)
+                           if band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT),
+                          key=lambda band: (-band.material_contrast_interval.minimum, str(band.observation_id))))
+    attempts = raster.donor_attempts
+    if (len({band.observation_id for band in inputs.raw_bands}) != len(inputs.raw_bands)
+            or tuple(attempt.band for attempt in attempts) != donors[:len(attempts)]):
+        raise ValueError("native raster used another raw donor or changed its measured donor order")
+    reverse_reads = tuple(reversed(evidence.barrier_reads))
+    rail = 2 * (raster.long_kernel + 1)
+    join_bytes = 2 * 128 * (width // 2 + 2 * raster.long_kernel + 1)
+    for attempt in attempts:
+        _replay_stock_work(attempt.band, attempt.reference, 0, evidence, inputs, work,
+                           NativeCompartmentStage.BARRIER_REFERENCE)
+        reads = attempt.attempted_reads
+        if (reads != reverse_reads[:len(reads)] or attempt.completed_reads > len(reads)
+                or attempt.reference is not None
+                and len(reads) - attempt.completed_reads != (attempt is not attempts[-1])):
+            raise ValueError("native raster donor changed its previous completed and failed reads")
+        for start, stop in reads:
+            rows = stop - start
+            sites = rows * width
+            planes = len(attempt.reference.planes)
+            visits = sites * (16 * planes + 256) + 128 * rail * raster.long_kernel * rows
+            temporary = 24 * sites + 24 * rows * min(width, 32) * planes + 128 * width + 8192 + join_bytes
+            work.reserve(NativeCompartmentStage.BARRIERS, visits, temporary, retain=2 * sites + join_bytes)
+
+
+def _replay_scene_work(evidence, query, work, planes, content):
+    occupied = content.occupied_cell_count
+    work.reserve(NativeCompartmentStage.APERTURE_SCENES, 128 * occupied, 8192 + 256 * occupied)
+    terminals = evidence.raster_measurement.terminals
+    minimum = max(y for _, y, _ in terminals[0].exterior.exact_front_samples)
+    maximum = min(y for _, y, _ in terminals[1].exterior.exact_front_samples)
+    traces = query.trace_positions_px
+    original = {}
+    for item in content.observations:
+        for box in item.source_cells:
+            native = box if query.boundary_axis == BoundaryAxis.Y else Box(box.top, box.left, box.bottom, box.right)
+            if minimum <= native.top < native.bottom <= maximum and traces[0] <= native.left < native.right <= traces[-1]:
+                original[native, item.observation_id] = native.width * native.height
+    witnesses = tuple((box, parent) for (box, _), parent in
+                      zip(evidence.original_witnesses, evidence.original_scene_parents, strict=True))
+    if (len(original) > occupied or len(set(witnesses)) != len(witnesses)
+            or any((box, parent) not in original or region != spatial_support_region_index(
+                    traces, (box.left + box.right - 1) / 2)
+                   for (box, parent), (_, region) in zip(witnesses, evidence.original_witnesses, strict=True))):
+        raise ValueError("native raster changed the originally measured aperture cells")
+    cells, sites, largest = len(original), sum(original.values()), max(original.values(), default=0)
+    work.reserve(NativeCompartmentStage.APERTURE_SCENES, 96 * sites + 64 * planes * cells,
+                 8192 + 384 * cells + 128 * largest + 128 * planes, retain=4096 + 192 * cells)
+
+
+def _planned_stage(operation, *args, **kwargs):
+    paid = []
+
+    def reserve(stage, visits, temporary, *, retain=0):
+        paid.append((stage, visits, temporary, retain))
+        return False
+
+    operation(*args, **kwargs, work_budget=SimpleNamespace(reserve=reserve))
+    return paid[0] if paid else None
+
+
+def _available_stage(plan, work):
+    if plan is None or work.next is None:
+        return False
+    stage, visits, temporary, retained = plan
+    return (work.next.stage == stage and work.next.value_visit_bound == visits
+            and work.next.live_byte_bound == work.budget.retained_bytes + temporary
+            and work.next.new_retained_byte_bound == retained)
+
+
+def _replay_face_work(evidence, inputs, plans, work):
+    raster = evidence.raster_measurement
+    references = raster.face_references
+    candidates = tuple((divider, plan) for divider, plan in zip(raster.dividers, plans, strict=True)
+                       if plan.band is not None and plan.band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT
+                       and any(edge.measurement_basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+                               for edge in plan.edges))
+    if not candidates:
+        if references or any(divider.face_connections for divider in raster.dividers):
+            raise ValueError("native raster surface association borrowed an unrelated material band")
+        return
+    scale = inputs.query.trace_axis_scale_px_per_mm.maximum
+    radii = (SPEC.local_window_px(scale) - 1) // 2, (math.ceil(SPEC.broad_material_window_mm * scale) - 1) // 2
+    if len(references) != len(radii):
+        raise ValueError("native raster lost both independent scales of its measured material")
+    donor = raster.donor_attempts[-1]
+    for radius, reference in zip(radii, references, strict=True):
+        _replay_stock_work(donor.band, reference, radius, evidence, inputs, work, NativeCompartmentStage.FILM_REFERENCE)
+    if any(ref is None for ref in references) or radii[0] >= radii[1]:
+        if any(divider.face_connections for divider in raster.dividers):
+            raise ValueError("native raster accepted a face without independently measured material scales")
+        return
+
+    peers_by_edge = {}
+    for resolution in inputs.broad_resolutions:
+        parent = resolution.final_edge_observation_id
+        peer = inputs.source_edges.get(resolution.support_observation_id)
+        if (parent is not None and peer is not None
+                and resolution.compatible_existing_edge_ids == (parent,)
+                and peer.measurement_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
+                and peer.physical_line_region is not None and peer.full_direction_interval_degrees is not None):
+            peers_by_edge.setdefault(parent, []).append(peer)
+    pixels = SimpleNamespace(shape=evidence.source_shape)
+    traces = inputs.query.trace_positions_px
+    recorded = {divider.material_id for divider, _ in candidates}
+    if any(divider.face_connections and divider.material_id not in recorded for divider in raster.dividers):
+        raise ValueError("native raster changed its association to the originally registered band")
+    for divider, plan in candidates:
+        links = divider.face_connections
+        options = tuple(tuple(sorted(peers_by_edge.get(edge.observation_id, ()),
+                                     key=lambda peer: (-len(peer.trace_coordinates_px), str(peer.observation_id))))
+                        for edge in plan.edges)
+        if any(not peers for peers in options):
+            if links:
+                raise ValueError("native raster face lost its independent registered original family")
+            continue
+        raw = SimpleNamespace(first=plan.first, material=range(plan.past-plan.first))
+        paid = _planned_stage(extend_measured_material_at_traces, pixels, raw,
+            (*plan.edges, *(peer for peers in options for peer in peers)), donor.reference.planes, traces, radius=radii[0])
+        if paid is None:
+            if links:
+                raise ValueError("native raster face lost its paid original material component")
+            continue
+        stage, visits, temporary, retained = paid
+        work.reserve(stage, visits, temporary, retain=retained)
+        if links and divider.registered_band_id != plan.band.observation_id:
+            raise ValueError("native raster face borrowed another original registered separator")
+        for index, (edge, peers) in enumerate(zip(plan.edges, options, strict=True)):
+            link = links[index] if links else None
+            chosen = False
+            for peer in peers:
+                paid = _planned_stage(observe_native_material_face_connection, pixels, None, divider.material_id,
+                    edge, peer, inputs.points, references, inputs.query, increasing_side_dark=index == 0)
+                if paid is not None and (links or _available_stage(paid, work)):
+                    stage, visits, temporary, retained = paid
+                    work.reserve(stage, visits, temporary, retain=retained)
+                if link is not None and link.material_edge_id == peer.observation_id:
+                    if (paid is None or edge.polarity != peer.polarity or edge.polarity != (-1 if index == 0 else 1)
+                            or _face_region(link, inputs.source_edges, evidence.positions_by_transition, traces)
+                            != link.shared_native_region):
+                        raise ValueError("native raster face changed its full original peak families or shared position")
+                    chosen = True
+                    break
+            if link is not None and not chosen:
+                raise ValueError("native raster face replaced its registered physical family")
+
+
+def _validate_raster_summary(evidence, lane, traces, *, content=None, read_proof=None):
+    if read_proof is None:
+        from .report_validation import _read_common_proof
+
+        read_proof = _read_common_proof
+    raster = evidence.raster_measurement
+    if (lane["native_compartment_work"] is None or lane.get("native_raster_raw_bands") is None
+            or lane.get("native_raster_content") is None
+            or evidence.certified_material_edge_ids or evidence.width_evidence is not None
+            or evidence.terminal_content is not None or evidence.face_connections
+            or any(any(sides) for sides in evidence.native_side_bridges)):
+        raise ValueError("native raster aperture borrowed the older material proof or lost its original work")
+    inputs = _registered_raster_inputs(evidence, lane, read_proof)
+    raw_content = lane["native_raster_content"]
+    if not isinstance(raw_content, list) or any(not isinstance(item, dict) for item in raw_content):
+        raise ValueError("native raster lost its registered source content observation sets")
+    matching = [item for item in raw_content if item.get("lane_id") == evidence.lane_id]
+    if len(matching) != 1:
+        raise ValueError("native raster lost its uniquely registered lane's content observations")
+    registered_content = read_proof(matching[0], ContentOccupancyObservationSet)
+    if content is not None and registered_content != content:
+        raise ValueError("native raster changed the lane's complete original content observations")
+    content = registered_content
+    query = inputs.query
+    _validate_raster_query(evidence, query, traces)
+    _validate_raster_terminals(evidence, query, inputs.sequence_edges, inputs.points, content)
+    actual_work = read_proof(lane["native_compartment_work"], NativeCompartmentWork)
+    work = _RasterWorkReplay(actual_work)
+    _replay_terminal_work(evidence, inputs, work, content)
+    plans, plan_attempts = _divider_plans(SimpleNamespace(shape=evidence.source_shape), query, raster.terminals,
+        inputs.sequence_edges, inputs.bands, inputs.raw_bands, inputs.source_edges, inputs.cross_resolutions,
+        direction=evidence.direction, maximum_material_gap=inputs.maximum_gap, work_budget=work)
+    if (plan_attempts != raster.plan_attempts or len(plans) != len(raster.dividers)
+            or tuple((plan.first, plan.past) for plan in plans) != evidence.barrier_reads):
+        raise ValueError("native raster changed its complete registered divider plan")
+    with source_identity_scope():
+        material_ids = tuple(ObservationId(run_local_id("native-raster-divider", evidence.source_id, query.query_id,
+            plan.first, plan.past, *(edge.observation_id for edge in plan.edges))) for plan in plans)
+        scene_id = ObservationId(run_local_id("native-raster-aperture-scene", evidence.source_id, query.query_id, *material_ids))
+    if (material_ids != evidence.ordered_material_ids or scene_id != evidence.aperture_scene_id
+            or tuple(item.material_id for item in raster.dividers) != material_ids
+            or any(divider.observation_ids != tuple(edge.observation_id for edge in plan.edges)
+                   or divider.read_interval != (plan.first, plan.past)
+                   for divider, plan in zip(raster.dividers, plans, strict=True))):
+        raise ValueError("native raster changed its registered divider or scene identity")
+    _replay_donor_work(evidence, inputs, work)
+    barriers = tuple(_replay_raster_mask(divider, plan, traces, raster.terminals, short_kernel=raster.short_kernel,
+                                        long_kernel=raster.long_kernel)
+                     for divider, plan in zip(raster.dividers, plans, strict=True))
+    planes = len(raster.donor_attempts[-1].reference.planes)
+    _replay_scene_work(evidence, query, work, planes, content)
+    compartments = observe_material_compartments(evidence.source_shape, barriers, traces, evidence.original_witnesses,
+        trace_guard_px=1, expected_photo_count=len(evidence.compartments), work_budget=work)
+    if compartments != evidence.compartments:
+        raise ValueError("native raster changed the complete source aperture and ordinal result")
+    _replay_face_work(evidence, inputs, plans, work)
+    identities = {identity for edge in inputs.sequence_edges for identity in edge.transition_ids if identity in inputs.points}
+    identities.update(identity for divider in raster.dividers for link in divider.face_connections
+                      for sample in link.samples for identity in sample.source_transition_ids)
+    if not identities <= inputs.points.keys() or evidence.positions_by_transition != {
+            identity: (inputs.points[identity].trace_coordinate_px, inputs.points[identity].physical_position_interval_px)
+            for identity in identities}:
+        raise ValueError("native raster changed its complete registered original peak coordinates")
+    sites = sum(barrier.size for _, barrier in barriers)
+    facts = 256 * (len(evidence.original_witnesses) + len(identities)) + 1024 * len(plans)
+    bound = 8192 + facts + 2 * sites
+    work.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, facts + 4 * sites, bound, retain=bound)
+    if work.next is not None or work.budget.work(work.budget.retained_bytes) != actual_work:
+        raise ValueError("native raster changed its complete original work and retained storage")
+    return inputs
 
 
 def _face_region(link, edges, positions, traces):
@@ -192,7 +735,28 @@ def _face_region(link, edges, positions, traces):
     return region
 
 
-def validate_native_compartment_inputs(evidence, inputs, queries, base, measurement, observations, *, read_proof):
+def _validate_raster_inputs(evidence, queries, content, observations, production_lane, read_proof):
+    if production_lane is None:
+        raise ValueError("native raster lost its coupled ordinary and original development reports")
+    traces = tuple(trace for trace, _ in evidence.compartments[0].original_trace_bounds)
+    registered = _validate_raster_summary(evidence, production_lane, traces, content=content, read_proof=read_proof)
+    ids = {measurement.query.query_id for measurement in registered.measurements}
+    original_queries = tuple(item for item in queries if item.query.query_id in ids)
+    if (len(original_queries) != len(ids) or {item.query.query_id: item for item in original_queries}
+            != {item.query.query_id: item for item in registered.measurements}):
+        raise ValueError("native raster changed its complete queries or source peak IDs in the original measurements")
+    for key, model, original in (
+            ("raw_material_bands", SeparatorBandObservation, registered.raw_bands),
+            ("cross_height_edges", BoundaryEdgeObservation, registered.cross_edges),
+            ("broad_material_edges", BoundaryEdgeObservation, registered.broad_edges),
+            ("cross_height_edge_resolutions", AggregateEdgeResolution, registered.cross_resolutions),
+            ("broad_material_edge_resolutions", AggregateEdgeResolution, registered.broad_resolutions)):
+        if tuple(read_proof(value, model) for value in observations[key]) != original:
+            raise ValueError(f"native raster changed its original development registration in {key}")
+
+
+def validate_native_compartment_inputs(evidence, inputs, queries, base, measurement, observations, *,
+                                       read_proof, production_lane=None):
     """Replay the source bindings around the independently measured native raster facts."""
     if evidence.source_id != measurement["field"]["source_id"]:
         raise ValueError("native aperture replay borrowed another original TIFF")
@@ -200,6 +764,9 @@ def validate_native_compartment_inputs(evidence, inputs, queries, base, measurem
     if len(raw_content) != 1:
         raise ValueError("native aperture replay lost its original content observation set")
     content = read_proof(raw_content[0], ContentOccupancyObservationSet)
+    if evidence.raster_measurement is not None:
+        _validate_raster_inputs(evidence, queries, content, observations, production_lane, read_proof)
+        return
     by_purpose = {item.query.purpose: item for item in queries}
     traces = tuple(trace for trace, _ in evidence.compartments[0].original_trace_bounds)
     sequence_traces = {measure.query.trace_positions_px for measure in queries

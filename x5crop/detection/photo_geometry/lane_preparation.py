@@ -40,6 +40,7 @@ from .aggregate_edge_support import (
 )
 from .outer_material import observe_outer_material_boundaries
 from .native_aperture_compartments import close_native_aperture_compartments
+from .native_aperture_raster import observe_native_raster_apertures
 from .native_aperture_scene import observe_native_aperture_scenes
 from .native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from .native_film_material import observe_native_film_material, native_film_material_bands
@@ -1012,6 +1013,7 @@ def prepare_template_lane(
         direct_separator_bands, resolved_sequence_edges, transition_by_id, material_seed,
         reference_trace_px=height_authority.center, work_budget=material_budget)
     material_compartments = None
+    extra_edges = ()
     cross = None
     if material is not None and material.shared_cores:
         extra_outer = observe_native_leading_material(field, sequence_baseline.query, direct_separator_bands,
@@ -1047,6 +1049,15 @@ def prepare_template_lane(
                 and (fact.native_leading_material is not None or fact.native_source_exterior is not None)
                 else fact for fact in raw_outer)
             separator_bands = tuple(sorted(raw_bands, key=lambda band: str(band.observation_id)))
+    if (material_compartments is None and source_material is None and full_source_lane
+            and not material_budget.exhausted and len(separator_bands) >= output_slot_count-2
+            and any(band.material_support_region_count == 3
+                    and band.measurement_basis == SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+                    for band in separator_bands)):
+        material_compartments = observe_native_raster_apertures(field,sequence_baseline.query,content_observations,
+            resolved_sequence_edges,separator_bands,raw_material_bands,cross_height_edges,broad_material_edges,
+            cross_height_edge_resolutions,broad_material_edge_resolutions,transition_by_id,direction=template.direction,
+            maximum_material_gap=template.gap_prior_px.maximum,output_slot_count=output_slot_count,work_budget=material_budget)
     compartment_work = material_budget.work(
         0 if material_compartments is None else material_budget.retained_bytes)
     compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound

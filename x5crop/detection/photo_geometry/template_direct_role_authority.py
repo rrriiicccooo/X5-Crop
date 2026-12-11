@@ -9,6 +9,7 @@ from types import MappingProxyType
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import (
+    BoundaryEvidenceState,
     BoundaryRole,
     SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
@@ -606,9 +607,9 @@ def _direct_role_authority_ledger(
         }
     )
     compartment_roles_by_edge = {}
-    for band in role_authority_bands:
+    for band in separator_bands:
         position = band.native_material_separator_position
-        if position is None:
+        if position is None or band.evidence_state!=BoundaryEvidenceState.SUPPORT:
             continue
         ordinal, count, direction = position
         if (count, direction) != (fit.template.count, fit.template.direction):
