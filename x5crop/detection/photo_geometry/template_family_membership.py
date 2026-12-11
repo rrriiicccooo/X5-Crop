@@ -9,7 +9,10 @@ import math
 
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
-from .robust_line_fit import physical_line_region
+from .robust_line_fit import (
+    LINE_PREFIX_CACHE_MAXIMUM_ENTRIES, LINE_PREFIX_RAW_INTERVALS, LinePrefixPreparation,
+    line_prefix_cache_bound, physical_line_region,
+)
 from .template_measurement_plan_model import (
     MAX_CROSS_REGISTERED_RUNS_PER_ROLE,
     MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES,
@@ -36,11 +39,17 @@ def _maximal_working_bytes(atom_count: int, group_count_bound: int) -> int:
     return 256 + group_count_bound * (256 + 8 * atom_count) if group_count_bound else 0
 
 
+def _line_prefix_capacity(trace_count, visit_budget):
+    if trace_count < LINE_PREFIX_RAW_INTERVALS or visit_budget < 2:
+        return 0
+    return min(LINE_PREFIX_CACHE_MAXIMUM_ENTRIES, visit_budget)
+
+
 def _identity_memory_plan(
     atom_count: int, anchor_count: int, transition_count: int, atom_input_count: int,
     raw_count: int, trace_count: int, visit_budget: int, retained_scope_prefix_bytes: int,
     *, anchor_policy: MembershipAnchorPolicy = MembershipAnchorPolicy.FIXED_ALL,
-) -> tuple[int, int, int, int, int, int]:
+) -> tuple[int, int, int, int, int, int, int]:
     """Conservative working bytes for inputs, DFS, oracle and optional index.
 
     Input identities/measurements are borrowed. The new dict/set/list slots,
@@ -59,7 +68,7 @@ def _identity_memory_plan(
         # candidate-anchor validation set. The fixed-all plan stays unchanged.
         inputs += 512 + 128 * anchor_count
     if not anchor_count:
-        return inputs, 0, 0, 0, 0, retained_scope_prefix_bytes + inputs
+        return inputs, 0, 0, 0, 0, 0, retained_scope_prefix_bytes + inputs
     # At depth <= A, each suspended search frame retains at most six A-long
     # tuple/list sequences (48 A bytes of references), plus masks, generator
     # state, local scalars and frame overhead. Reserve 64 A^2 + 4096 A.
@@ -84,7 +93,17 @@ def _identity_memory_plan(
     check = 512 + 40 * words + 32 * ((atom_count + 29) // 30)
     peak = (retained_scope_prefix_bytes + base_working + maximal + retained
             + max(build, check + _cache_temporary_bytes(atom_count, visit_budget)))
-    return base_working, maximal, retained, build, check, peak
+    prefix = line_prefix_cache_bound(_line_prefix_capacity(trace_count, visit_budget))
+    if peak + prefix > MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES:
+        prefix = 0
+    return base_working, maximal, retained, build, check, prefix, peak + prefix
+
+
+def membership_scratch_forecast(plan, atom_count, trace_count, visit_budget):
+    # The forecast may have more input traces and less headroom than a later
+    # actual scope. Include the maximum optional prefix reservation either way.
+    prefix = line_prefix_cache_bound(_line_prefix_capacity(trace_count, visit_budget))
+    return sum(plan[:-2]) + prefix + _cache_temporary_bytes(atom_count, visit_budget)
 
 
 class MembershipState(str, Enum):
@@ -114,6 +133,7 @@ class MembershipIdentityPlan:
     index_planned_retained_bytes: int
     index_planned_build_temporary_bytes: int
     precheck_planned_temporary_bytes: int
+    polygon_prefix_cache_byte_bound: int
     planned_peak_temporary_bytes: int
 
     def __post_init__(self) -> None:
@@ -177,6 +197,9 @@ class MembershipWork:
     trace_conflict_count: int = 0
     physical_region_count: int = 0
     raw_interval_count: int = 0
+    polygon_prefix_lookup_count: int = 0
+    polygon_prefix_reuse_count: int = 0
+    polygon_prefix_cache_entry_count: int = 0
     polygon_clip_count: int = 0
     polygon_vertex_evaluation_count: int = 0
     empty_region_count: int = 0
@@ -239,6 +262,9 @@ class MembershipWork:
             or self.cache_peak_entry_count > MAXIMUM_MEMBERSHIP_VISITS
             or (self.cache_peak_entry_count == 0) != (self.visited_count == 0)
             or self.polygon_clip_count > 2 * self.raw_interval_count
+            or not (self.polygon_prefix_reuse_count + self.polygon_prefix_cache_entry_count
+                    <= self.polygon_prefix_lookup_count <= self.physical_region_count)
+            or self.polygon_prefix_lookup_count * LINE_PREFIX_RAW_INTERVALS > self.raw_interval_count
             or self.identity_precheck_pass_without_actual_count > 1
             or self.identity_reject_count > self.identity_precheck_count
             or self.identity_word_access_count != (
@@ -296,6 +322,7 @@ class MembershipScope:
         memo = (_cache_temporary_bytes(self.atom_count, self.work.cache_peak_entry_count)
                 if self.work.feasibility_lookup_count else 0)
         base = (plan.retained_scope_prefix_bytes + plan.base_working_temporary_bytes
+                + plan.polygon_prefix_cache_byte_bound
                 + _maximal_working_bytes(self.atom_count, self.work.search_branch_count + 1
                                          if self.work.search_node_count else 0))
         if plan.state != MembershipIdentityPrecheckState.ENABLED:
@@ -381,6 +408,7 @@ class MembershipScope:
             or tuple(getattr(plan, name) for name in (
                 'base_working_temporary_bytes', 'maximal_planned_working_bytes', 'index_planned_retained_bytes',
                 'index_planned_build_temporary_bytes', 'precheck_planned_temporary_bytes',
+                'polygon_prefix_cache_byte_bound',
                 'planned_peak_temporary_bytes')) != expected_memory
             or (plan.state == MembershipIdentityPrecheckState.NO_INDEPENDENT_ANCHOR) != (not has_anchor)
             or (has_anchor and enabled != (
@@ -436,6 +464,8 @@ class MembershipScope:
             or self.work.raw_union_input_count > self.raw_transition_count * self.work.raw_union_atom_visit_count
             or self.work.raw_identity_check_count > self.raw_transition_count * self.work.visited_count
             or self.work.raw_interval_count > self.query_trace_count * self.work.physical_region_count
+            or self.work.polygon_prefix_cache_entry_count > _line_prefix_capacity(plan.trace_identity_count, plan.visit_budget)
+            or (plan.polygon_prefix_cache_byte_bound == 0 and self.work.polygon_prefix_lookup_count)
             or self.work.polygon_vertex_evaluation_count > self.work.physical_region_count * (
                 4 * self.query_trace_count ** 2 + 10 * self.query_trace_count)
             or self.work.maximality_variable_visit_count > self.atom_count * self.work.search_node_count
@@ -815,6 +845,9 @@ def enumerate_membership_scope(
     allowance = spec.inlier_minimum_threshold_mm * scale_px_per_mm
     cap = math.tan(math.radians(spec.maximum_measurable_line_angle_degrees))
     reference = (query_trace_positions_px[0] + query_trace_positions_px[-1]) / 2
+    prefix_preparation = None
+    if identity_plan.polygon_prefix_cache_byte_bound:
+        prefix_preparation = LinePrefixPreparation(_line_prefix_capacity(len(scope_traces), remaining_visits))
     maximal: list[tuple[ObservationId, ...]] = []
 
     class Exhausted(Exception):
@@ -862,7 +895,8 @@ def enumerate_membership_scope(
         )) for key in sorted(identities, key=str))
         work['physical_region_count'] += 1
         work['raw_interval_count'] += len(intervals)
-        if physical_line_region(intervals, cap, reference, work=work) is None:
+        region = physical_line_region(intervals, cap, reference, work=work, prefix_preparation=prefix_preparation)
+        if region is None:
             work['empty_region_count'] += 1
             feasibility_cache[cache_key] = False
             work['cache_peak_entry_count'] = len(feasibility_cache)
@@ -920,6 +954,8 @@ def enumerate_membership_scope(
         result = receipt(MembershipState.SEARCH_BOUND_EXCEEDED)
     finally:
         feasibility_cache.clear()
+        if prefix_preparation is not None:
+            prefix_preparation.clear()
         anchor_raw_bits.clear()
         anchor_trace_bits.clear()
         for raw_bits, trace_bits in variable_bits:

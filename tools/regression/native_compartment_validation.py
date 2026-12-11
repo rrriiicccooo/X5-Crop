@@ -72,17 +72,18 @@ def _valid_box(box, normal, transverse):
     return 0 <= box.left < box.right <= transverse and 0 <= box.top < box.bottom <= normal
 
 
-def validate_native_compartment_work(work, evidence, lane, measurement, bounds, *, read_proof):
+def validate_native_compartment_work(work, evidence, lane, measurement, bounds, *, read_proof, guarded=None):
     """Bind paid raw work to this measurement plan and installed evidence."""
     if work is None:
-        if evidence is not None:
+        if evidence is not None or guarded is not None:
             raise ValueError("native aperture compartments have no original source work receipt")
         return
     if (work.source_id != measurement["source_id"] or work.lane_id != lane["lane_id"]
             or work.maximum_temporary_bytes != bounds.max_peak_temporary_bytes
             or work.available_value_visits > bounds.max_pixel_queries
             or work.source_peak_bytes > lane["peak_temporary_bytes"]
-            or (work.retained_bytes > 0) != (evidence is not None)):
+            or evidence is not None and guarded is not None
+            or (work.retained_bytes > 0) != (evidence is not None or guarded is not None)):
         raise ValueError("native aperture work changed its original source, lane or reservation")
     polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
     aggregate = tuple(read_proof(item, AggregateEdgeWork) for item in lane["aggregate_edge_work"])

@@ -126,6 +126,7 @@ from .aggregate_edge_work import (
     validate_aggregate_edge_work_stages,
 )
 from .native_compartment_work import NativeCompartmentWork
+from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 
 
 def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
@@ -383,6 +384,7 @@ class RegisteredTemplateLane:
     sequence_connections: SequenceConnectionEvidence | None = field(default=None, kw_only=True)
     sequence_polarity_views: SequencePolarityProof | None = field(default=None, kw_only=True)
     native_aperture_compartments: NativeApertureCompartmentEvidence | None = field(default=None, kw_only=True)
+    guarded_raster_ordinals: GuardedRasterOrdinalEvidence | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.measurement_plan, TemplateMeasurementPlan):
@@ -444,7 +446,12 @@ class RegisteredTemplateLane:
                     raise ValueError("native aperture work changed its original source reserve")
         native_work = self.measurement_work.native_compartment_work
         compartments = self.native_aperture_compartments
-        if ((compartments is not None) != (native_work is not None and native_work.retained_bytes > 0)
+        guarded = self.guarded_raster_ordinals
+        if (((compartments is not None or guarded is not None) != (native_work is not None and native_work.retained_bytes > 0))
+                or (compartments is not None and guarded is not None)
+                or guarded is not None and (not isinstance(guarded, GuardedRasterOrdinalEvidence)
+                    or guarded.source_id != native_work.source_id or guarded.lane_id != self.lane.domain.lane_id
+                    or guarded.width_axis != self.width_axis or len(guarded.partition.compartments) != self.output_slot_count)
                 or native_work is not None and self.sequence_polarity_views is None
                 or compartments is not None and (compartments.source_id != native_work.source_id
                     or compartments.lane_id != self.lane.domain.lane_id or compartments.width_axis != self.width_axis
@@ -1739,7 +1746,8 @@ class TemplateLaneReconstruction:
         common_phase = self.placement_competition.common_phase_output
         if self.complete_phase_live_bytes is not None and (
                 type(self.complete_phase_live_bytes) is not int or self.complete_phase_live_bytes < 0
-                or self.complete_phase_output is None or self.prepared.native_aperture_compartments is None
+                or self.complete_phase_output is None
+                or self.prepared.native_aperture_compartments is None and self.prepared.guarded_raster_ordinals is None
                 or self.complete_phase_live_bytes + self.complete_phase_output.peak_temporary_bytes
                     > self.work.peak_temporary_bytes):
             raise ValueError("front-of-Gate common phase proof lost its live source and work")

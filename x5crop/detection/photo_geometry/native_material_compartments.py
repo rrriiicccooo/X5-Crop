@@ -21,6 +21,18 @@ class NativeMaterialCompartment:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeCompartmentUnassignedWitness:
+    witness_index: int
+    intersected_ordinals: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NativeMaterialPartition:
+    compartments: tuple[NativeMaterialCompartment, ...]
+    unassigned: tuple[NativeCompartmentUnassignedWitness, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NativeCompartmentRoleRefutation:
     role_index: int
     observation_id: ObservationId
@@ -135,7 +147,15 @@ def observe_material_side_bridge(
     return observed
 
 
-def observe_material_compartments(
+def observe_material_compartments(source_shape, barriers, trace_positions, content_witnesses, *,
+                                  trace_guard_px, expected_photo_count, work_budget):
+    result = observe_material_partition(source_shape, barriers, trace_positions, content_witnesses,
+        trace_guard_px=trace_guard_px, expected_photo_count=expected_photo_count, work_budget=work_budget,
+        record_unassigned=False)
+    return () if result is None else result.compartments
+
+
+def observe_material_partition(
     source_shape,
     barriers,
     trace_positions,
@@ -144,6 +164,7 @@ def observe_material_compartments(
     trace_guard_px,
     expected_photo_count,
     work_budget,
+    record_unassigned=True,
 ):
     """Treat unmeasured pixels as open and keep the complete source domain per trace.
 
@@ -156,7 +177,7 @@ def observe_material_compartments(
             or height < 2 or width < 2 or trace_guard_px < 0
             or tuple(sorted(set(trace_positions))) != trace_positions or not trace_positions
             or trace_positions[0] - trace_guard_px < 0 or trace_positions[-1] + trace_guard_px >= width):
-        return ()
+        return None
 
     cut_intervals = []
     prior_stop = 0
@@ -164,7 +185,7 @@ def observe_material_compartments(
         stop = first + len(boundary)
         if (boundary.dtype != np.bool_ or boundary.ndim != 2 or boundary.shape[1] != width
                 or not prior_stop < first < stop < height):
-            return ()
+            return None
         cut_intervals.append((first, stop))
         prior_stop = stop
     number_of_rows = expected_photo_count + sum(stop - first for first, stop in cut_intervals)
@@ -175,14 +196,16 @@ def observe_material_compartments(
         if (not isinstance(witness, Box)
                 or not (0 <= witness.left < witness.right <= width and 0 <= witness.top < witness.bottom <= height)
                 or region not in (0, 1, 2)):
-            return ()
+            return None
         witness_visits += witness.width * witness.height
     from .native_compartment_work import NativeCompartmentStage
     visits = (8 + 4 * expected_photo_count) * raster_pixels + 8 * expected_photo_count * trace_visits + 8 * witness_visits
-    retained = 8192 + 32 * len(content_witnesses) + 256 * expected_photo_count * len(trace_positions)
+    witness_storage = 128 + 16 * expected_photo_count if record_unassigned else 32
+    retained = (8192 + witness_storage * len(content_witnesses)
+                + 256 * expected_photo_count * len(trace_positions))
     if not work_budget.reserve(NativeCompartmentStage.APERTURE_COMPONENTS, visits,
             24 * raster_pixels + 128 * height + 256 * len(content_witnesses) + retained, retain=retained):
-        return ()
+        return None
 
     # A fully open run of rows has the same connectivity as a single fully
     # open row. Keep its entire original domain for every trace projection.
@@ -212,19 +235,25 @@ def observe_material_compartments(
     components, _ = label(~barrier_mask, structure=np.ones((3, 3), dtype=np.bool_))
     ordered_labels = tuple(map(int, components[empty_rows, 0]))
     if len(set(ordered_labels)) != len(ordered_labels):
-        return ()
+        return None
     by_label = {identity: ([], set()) for identity in ordered_labels}
+    ordinals = {identity: index for index, identity in enumerate(ordered_labels, 1)} if record_unassigned else {}
+    unassigned = []
     for index, (witness, region) in enumerate(content_witnesses):
         covered = components[source_to_compact[witness.top]:source_to_compact[witness.bottom - 1] + 1,
                              witness.left:witness.right]
         identity = int(covered[0, 0])
         if identity not in by_label or not np.all(covered == identity):
-            return ()
+            if not record_unassigned:
+                return None
+            hits = {ordinals[label] for label in covered.flat if label in ordinals}
+            unassigned.append(NativeCompartmentUnassignedWitness(index, tuple(sorted(hits))))
+            continue
         assigned, regions = by_label[identity]
         assigned.append(index)
         regions.add(region)
     if any(regions != {0, 1, 2} for _, regions in by_label.values()):
-        return ()
+        return None
 
     result = []
     for ordinal, identity in enumerate(ordered_labels, 1):
@@ -238,4 +267,4 @@ def observe_material_compartments(
             bounds.append((trace, FiniteInterval(float(compact_low[observed[0]]) - 0.5,
                                                   float(compact_high[observed[-1]]) + 0.5)))
         result.append(NativeMaterialCompartment(ordinal, source_interval, tuple(bounds), tuple(by_label[identity][0])))
-    return tuple(result)
+    return NativeMaterialPartition(tuple(result), tuple(unassigned))

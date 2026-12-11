@@ -1,0 +1,138 @@
+"""Associate unchanged role observations with independently measured original scene ordinals."""
+
+from dataclasses import dataclass
+from functools import cached_property
+
+from ...domain import Box, FiniteInterval, ObservationId
+from .model import SPATIAL_SUPPORT_REGION_COUNT
+from .native_material_compartments import NativeMaterialCompartment, refute_material_compartment_role
+from .native_terminal_content import (
+    NativeSceneRoleRefutation, NativeTerminalContent, project_role_at_cell, raw_role_projection_regions,
+    refute_terminal_role,
+)
+from .observation_types import BoundaryEdgeMeasurementBasis
+
+
+@dataclass(frozen=True)
+class NativeOrdinalRoleEvidence:
+    direction: int
+    compartments: tuple[NativeMaterialCompartment, ...]
+    original_witnesses: tuple[tuple[Box, int], ...]
+    original_scene_parents: tuple[ObservationId, ...]
+    raw_position_records: tuple[tuple[ObservationId, int, FiniteInterval], ...]
+    certified_material_edge_ids: tuple[ObservationId, ...] = ()
+    terminal_content: NativeTerminalContent | None = None
+
+    @cached_property
+    def positions_by_transition(self):
+        return {identity: (trace, position) for identity, trace, position in self.raw_position_records}
+
+    def raw_positions_for(self, edge):
+        return {trace: position for identity in edge.transition_ids
+                if (row := self.positions_by_transition.get(identity)) is not None
+                for trace, position in (row,)}
+
+    @cached_property
+    def extreme_scene_witnesses(self):
+        frontiers = []
+        for part in self.compartments:
+            groups = tuple(tuple(index for index in part.witness_indices if self.original_witnesses[index][1] == region)
+                           for region in range(SPATIAL_SUPPORT_REGION_COUNT))
+            starting = tuple(min(items, key=lambda index: self.original_witnesses[index][0].bottom) for items in groups)
+            ending = tuple(max(items, key=lambda index: self.original_witnesses[index][0].top) for items in groups)
+            frontiers.append((starting, ending))
+        return tuple(frontiers)
+
+    def _scene_role_conflict(self, role_index, edge, shapes, indexes, source_increasing):
+        regions = raw_role_projection_regions(edge, shapes)
+        if not regions:
+            return None
+        for index in indexes:
+            box = self.original_witnesses[index][0]
+            interval = project_role_at_cell(regions, box)
+            if (interval.maximum < box.top-.5 if source_increasing else interval.minimum > box.bottom-.5):
+                return NativeSceneRoleRefutation(role_index, edge.observation_id,
+                    self.original_scene_parents[index], box, interval)
+        return None
+
+    def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
+                       target_role_indices=None):
+        if not variants or any(fit.template.direction != self.direction
+                               or fit.template.count != len(self.compartments) for fit in variants):
+            return (), 0
+        spent = 0
+        for index in range(2 * len(self.compartments)):
+            if index in unowned_roles or target_role_indices is not None and index not in target_role_indices:
+                continue
+            per_role = 4 + len(variants)
+            if per_role > work_limit - spent:
+                break
+            spent += per_role
+            shapes = tuple(fit.role_bindings[index] for fit in variants)
+            identity = None if shapes[0] is None else shapes[0].observation_id
+            if identity is None or any(shape is None or shape.observation_id != identity for shape in shapes):
+                continue
+            edge = edges.get(identity)
+            if edge is None or not (edge.measurement_basis in (
+                    BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+                    or edge.measurement_basis == BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL
+                    and identity in self.certified_material_edge_ids):
+                continue
+            position = index // 2
+            part = self.compartments[position if self.direction > 0 else -position-1]
+            if part.source_normal_extent_px.contains(edge.canonical_position_px):
+                source_increasing = bool(index % 2) == (self.direction > 0)
+                indexes = self.extreme_scene_witnesses[part.ordinal-1][int(source_increasing)]
+                needed = tuple(witness for witness in indexes
+                    if (edge.canonical_position_px < self.original_witnesses[witness][0].top-.5
+                        if source_increasing else edge.canonical_position_px > self.original_witnesses[witness][0].bottom-.5))
+                if needed:
+                    scene_cost = 16 * len(needed) * (2 + len(shapes))
+                    if scene_cost > work_limit - spent:
+                        break
+                    spent += scene_cost
+                    scene_conflict = self._scene_role_conflict(index, edge, shapes, needed, source_increasing)
+                    if scene_conflict is not None:
+                        return (scene_conflict,), spent
+                terminal = self.terminal_content
+                if (terminal is not None and part.ordinal == terminal.ordinal
+                        and bool(index % 2) == (terminal.increasing_side == (self.direction > 0))
+                        and any(edge.canonical_position_px < cell.box.top-.5 if terminal.increasing_side
+                                else edge.canonical_position_px > cell.box.bottom-.5 for cell in terminal.cells)):
+                    cost = 16 * len(terminal.cells) * (2 + len(shapes))
+                    if cost > work_limit - spent:
+                        break
+                    spent += cost
+                    observed_texture = refute_terminal_role(terminal, index, edge, shapes)
+                    if observed_texture is not None:
+                        return (observed_texture,), spent
+                continue
+            traces = self.raw_positions_for(edge)
+            if not traces:
+                continue
+            # Each role compares the full native state at each of its raw
+            # trace coordinates, including all recorded geometry variants.
+            per_trace = 12 * (2 + len(shapes))
+            cost = len(traces) * per_trace
+            if cost > work_limit - spent:
+                break
+            spent += cost
+            fact = refute_material_compartment_role(self.compartments, self.direction, index, edge, traces,
+                shapes, native_transition_guard_px=transition_guard_px,
+                certified_material_edge_ids=self.certified_material_edge_ids)
+            if fact is not None:
+                return (fact,), spent
+        return (), spent
+
+    def refute_removed_faces(self, fits, removed, edges, *, transition_guard_px, work_limit):
+        """Refute each retired raw face without eliminating its surviving branch."""
+        observed = []
+        spent = 0
+        for role, identity in sorted(removed, key=lambda item: (item[0], str(item[1]))):
+            variants = tuple(fit for fit in fits if fit.role_bindings[role] is not None
+                             and fit.role_bindings[role].observation_id == identity)
+            conflicts, charged = self.role_conflicts(variants, edges,
+                transition_guard_px=transition_guard_px, work_limit=work_limit-spent, target_role_indices=(role,))
+            observed.extend(conflicts)
+            spent += charged
+        return tuple(observed), spent

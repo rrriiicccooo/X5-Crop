@@ -23,6 +23,7 @@ from x5crop.detection.photo_geometry.template_photo_frame_collection import (
 from x5crop.detection.photo_geometry.template_photo_frame_output import PhotoFrameOutputPlan
 from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasurementWorkReceipt
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
+from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof
@@ -2561,7 +2562,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SourceGeometryReconciliation, CurrentOutputQualification,
                      CurrentOutputQualificationWork, InitialCrossSourceInput,
                      CoherentCrossRoleSupport, CoherentCrossRoleWork,
-                     PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput,
+                     PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput, GuardedRasterOrdinalEvidence,
                      NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
@@ -3678,7 +3679,7 @@ def _validate_geometry(
                 or sum(scope.scope_id==current_scope_id for scope in scopes)!=1):
             raise ValueError("current phase producer identity is not uniquely registered")
         if not {"complete_phase_output", "complete_phase_live_bytes", "common_phase_selection",
-                "native_aperture_compartments", "native_compartment_work"}.issubset(lane):
+                "native_aperture_compartments", "guarded_raster_ordinals", "native_compartment_work"}.issubset(lane):
             raise ValueError("source lane lost complete phase output validation")
         if (not complete_requested and lane["complete_phase_live_bytes"] is None
                 and lane["complete_phase_output"] is not None):
@@ -3694,8 +3695,16 @@ def _validate_geometry(
                         _read_common_proof(lane["native_aperture_compartments"], NativeApertureCompartmentEvidence))
         native_work = (None if lane["native_compartment_work"] is None else
                        _read_common_proof(lane["native_compartment_work"], NativeCompartmentWork))
+        guarded_ordinals = (None if lane["guarded_raster_ordinals"] is None else
+                            _read_common_proof(lane["guarded_raster_ordinals"], GuardedRasterOrdinalEvidence))
         validate_native_compartment_work(native_work, compartments, lane, record["measurement"],
-                                         measurement_plans[lane_id].pixel_bounds, read_proof=_read_common_proof)
+                                         measurement_plans[lane_id].pixel_bounds, read_proof=_read_common_proof,
+                                         guarded=guarded_ordinals)
+        if guarded_ordinals is not None:
+            from .guarded_raster_ordinal_validation import validate_guarded_raster_summary
+
+            validate_guarded_raster_summary(guarded_ordinals, native_work, lane, record["measurement"],
+                                            expected_source_extent, read_proof=_read_common_proof)
         if compartments is not None:
             validate_native_compartment_summary(compartments, lane, record["measurement"], expected_source_extent)
         assessments = lane.get("retained_adjacency_assessments")

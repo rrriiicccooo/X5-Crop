@@ -1065,8 +1065,21 @@ def prepare_template_lane(
             maximum_material_gap=template.gap_prior_px.maximum,physical_width=template.frame_width_px,
             output_slot_count=output_slot_count,
             work_budget=material_budget,polarity_source=polarity_views.proof.source)
+    guarded_ordinals = None
+    if (material_compartments is None and source_material is None and full_source_lane
+            and not material_budget.exhausted and not material_budget.steps
+            and any(band.material_support_region_count == 3 for band in raw_material_bands)):
+        from .native_raster_guarded_partition import observe_guarded_raster_ordinal
+
+        original_sequence = tuple(item for item in measurement_sets if item.query.purpose in (
+            QueryPurpose.SEQUENCE_BASELINE, QueryPurpose.SEQUENCE_ANCHOR_WINDOW))
+        guarded_ordinals = observe_guarded_raster_ordinal(
+            field, sequence_baseline.query, content_observations, resolved_sequence_edges, raw_material_bands,
+            cross_height_edges, broad_material_edges, (*cross_height_edge_resolutions, *broad_material_edge_resolutions),
+            original_sequence, direction=template.direction, maximum_gap=template.gap_prior_px.maximum,
+            count=output_slot_count, budget=material_budget)
     compartment_work = material_budget.work(
-        0 if material_compartments is None else material_budget.retained_bytes)
+        0 if material_compartments is None and guarded_ordinals is None else material_budget.retained_bytes)
     compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
     compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
     topology_sequence_edges = (
@@ -1219,6 +1232,7 @@ def prepare_template_lane(
         sequence_connections=sequence_connections,
         sequence_polarity_views=polarity_views.proof,
         native_aperture_compartments=material_compartments,
+        guarded_raster_ordinals=guarded_ordinals,
     )
     template = measurement_plan.template_spec
     provisional_phase = fit_template_phase(

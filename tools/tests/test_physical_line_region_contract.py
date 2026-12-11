@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from copy import deepcopy
 import math
@@ -17,6 +18,7 @@ from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryTransition
 from x5crop.detection.photo_geometry.measurement_points import TransitionPoint
 from x5crop.detection.photo_geometry.robust_line_fit import (
+    LinePrefixPreparation,
     physical_line_region as compile_physical_line_region,
     physical_line_region_in_slopes,
     physical_line_region_at_positions,
@@ -70,6 +72,22 @@ def physical_line_region(points, maximum_slope, reference_trace_px):
 
 
 class PhysicalLineRegionContractTest(unittest.TestCase):
+    def test_original_prefix_reuse_preserves_the_complete_correlated_vertices(self) -> None:
+        prefix = tuple((trace, FiniteInterval(1, 3)) for trace in (0, 3, 7, 10))
+        compatible = (*prefix, (12, FiniteInterval(1.5, 4)))
+        incompatible = (*prefix, (12, FiniteInterval(20, 23)))
+        scopes = ((compatible, 0.25, 5.0), (incompatible, 0.25, 5.0), (compatible, 0.1, 6.0))
+        cache = LinePrefixPreparation(2)
+        work = Counter()
+        for intervals, cap, reference in scopes:
+            self.assertEqual(
+                compile_physical_line_region(intervals, cap, reference, work=work, prefix_preparation=cache),
+                compile_physical_line_region(intervals, cap, reference),
+            )
+        self.assertEqual(work["polygon_prefix_cache_entry_count"], 2)
+        self.assertEqual(work["polygon_prefix_reuse_count"], 1)
+        self.assertLess(work["polygon_clip_count"], 2 * sum(len(row[0]) for row in scopes))
+
     def test_shuffled_fit_residuals_remain_paired_with_their_selected_points(self) -> None:
         points = _points((0, 100, 200, 300), ((90, 110), (91, 111), (92, 112), (95, 115)))
         points = tuple(replace(point, transition=replace(point.transition,

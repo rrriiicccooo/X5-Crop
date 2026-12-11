@@ -1,0 +1,369 @@
+"""Independently measured photograph ordinals from TIFF exterior and raw stock guards."""
+
+from dataclasses import dataclass
+from functools import cached_property
+import math
+
+import numpy as np
+from scipy.ndimage import label
+
+from ...domain import Box, FiniteInterval, ObservationId
+from ..evidence.content_occupancy_model import CONTENT_OCCUPANCY_MEASUREMENT_SPEC as CONTENT
+from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
+from .native_aperture_raster import RasterDividerPlan, _material_bands, _read_stock, _scene_cells
+from .native_aperture_terminals import NativeTerminalSceneWitness, TerminalReadPlan, _scene_witnesses
+from .native_compartment_work import NativeCompartmentStage
+from .native_film_material import NativeFilmMaterialReference
+from .native_guarded_material_faces import GuardedMaterialFaceRead, observe_guarded_material_faces
+from .native_material_compartments import NativeMaterialPartition, observe_material_partition
+from .native_material_direct_rails import GuardedRasterColorRead, NativeMaterialRasterJoin, observe_guarded_raster_divider
+from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from .native_photo_material_membership import _pack
+from .native_raster_raw_guards import RawDividerGuard, RawExteriorFace, associate_raw_exterior_faces, plan_raw_divider_guards
+from .native_source_material_reference import capture_source_exterior_rgb, source_exterior_front_coordinates
+from .observation_types import NativeSourceExteriorSupport
+
+
+@dataclass(frozen=True, slots=True)
+class GuardedRasterTerminalFront:
+    plan: TerminalReadPlan
+    exterior: NativeSourceExteriorSupport
+    original_faces: tuple[RawExteriorFace, ...]
+    exterior_mask_hex: str
+
+    def __post_init__(self):
+        if (not self.original_faces or self.exterior.exact_front_samples != self.original_faces[0].exact_front_samples
+                or self.plan.normal_interval != self.exterior.normal_read_interval
+                or self.plan.exterior_rail_width != self.exterior.trace_rail_depth
+                or self.plan.increasing_side != self.exterior.side_increasing):
+            raise ValueError('guarded terminal lost its original source face and read')
+
+
+@dataclass(frozen=True, slots=True)
+class GuardedRasterTerminal:
+    front: GuardedRasterTerminalFront
+    read_interval: tuple[int, int]
+    scene_witnesses: tuple[NativeTerminalSceneWitness, ...]
+    inward_read: str
+
+    def __post_init__(self):
+        first, past = self.read_interval
+        if (not 0 <= first < past or {witness.spatial_region for witness in self.scene_witnesses} != {0, 1, 2}
+                or any(not first <= witness.box.top < witness.box.bottom <= past
+                       for witness in self.scene_witnesses)):
+            raise ValueError('guarded terminal content left its original pixels')
+
+    @property
+    def exterior(self):
+        return self.front.exterior
+
+
+@dataclass(frozen=True, slots=True)
+class GuardedRasterDivider:
+    plan: RawDividerGuard
+    material_mask_hex: str
+    joins: tuple[NativeMaterialRasterJoin, NativeMaterialRasterJoin]
+    color_read: GuardedRasterColorRead
+
+    def __post_init__(self):
+        first, past = self.plan.read_interval
+        if (tuple(join.side_increasing for join in self.joins) != (False, True)
+                or any(not first <= join.original_coordinate < past for join in self.joins)):
+            raise ValueError('guarded divider left the source rails or registered raw read')
+
+
+@dataclass(frozen=True)
+class GuardedRasterOrdinalEvidence:
+    source_id: str
+    lane_id: str
+    width_axis: BoundaryAxis
+    source_shape: tuple[int, int]
+    terminal_reads: tuple[GuardedRasterTerminal, GuardedRasterTerminal]
+    divider_reads: tuple[GuardedRasterDivider, ...]
+    stock_band_attempts: tuple[ObservationId, ...]
+    stock_reference: NativeFilmMaterialReference
+    original_cell_colors: tuple[tuple[Box, ObservationId, tuple[float, float, float]], ...]
+    original_content_cells: tuple[tuple[Box, int, ObservationId], ...]
+    partition: NativeMaterialPartition
+    direction: int
+    original_direct_positions: tuple[tuple[ObservationId, int, FiniteInterval], ...]
+    face_read: GuardedMaterialFaceRead | None = None
+
+    def __post_init__(self):
+        parts = self.partition.compartments
+        labels = tuple(index for part in parts for index in part.witness_indices)
+        unassigned = tuple(item.witness_index for item in self.partition.unassigned)
+        if (not self.source_id or not self.lane_id or len(parts) != len(self.divider_reads)+1
+                or self.direction not in (-1, 1)
+                or not self.stock_band_attempts or len(set(self.stock_band_attempts)) != len(self.stock_band_attempts)
+                or any(len(item.intersected_ordinals) > 1 for item in self.partition.unassigned)
+                or tuple(end.front.plan.increasing_side for end in self.terminal_reads) != (False, True)
+                or any(end.exterior.source_id != self.source_id for end in self.terminal_reads)
+                or sorted((*labels, *unassigned)) != list(range(len(self.original_content_cells)))
+                or tuple(part.ordinal for part in parts) != tuple(range(1, len(parts) + 1))):
+            raise ValueError('guarded source ordinals lost a registered original witness or divider')
+
+    @property
+    def stock_band_id(self):
+        return self.stock_band_attempts[-1]
+
+    @cached_property
+    def ordinal_roles(self):
+        cells = self.original_content_cells
+        return NativeOrdinalRoleEvidence(self.direction, self.partition.compartments,
+            tuple((box, region) for box, region, _ in cells),
+            tuple(parent for _, _, parent in cells), self.original_direct_positions)
+
+
+    @cached_property
+    def restorable_roles(self):
+        return (frozenset() if self.face_read is None else
+                self.face_read.roles(len(self.partition.compartments), self.direction))
+
+
+def guarded_direct_positions(sequence_edges, measurements):
+    original = {point.transition_id: point for measurement in measurements
+                if measurement.coverage.complete for point in measurement.transitions}
+    identities = {identity for edge in sequence_edges for identity in edge.transition_ids}
+    return tuple((key, original[key].trace_coordinate_px, original[key].physical_position_interval_px)
+                 for key in sorted(original.keys() & identities, key=str))
+
+
+def _terminal_plans(query, normal):
+    step, rail = (max(CONTENT.internal_subcells_per_axis, math.floor(axis.minimum * CONTENT.cell_extent_mm))
+                  for axis in (query.boundary_axis_scale_px_per_mm, query.trace_axis_scale_px_per_mm))
+    depth = 24 * step
+    if 2 * depth >= normal:
+        return ()
+    return TerminalReadPlan(False, (0, depth), rail), TerminalReadPlan(True, (normal-depth, normal), rail)
+
+
+def _bind_terminal_front(source_id, query, plan, capture, observations, measurements):
+    lower, upper, mask = capture
+    positions = source_exterior_front_coordinates(mask, plan)
+    if positions is None:
+        return None
+    faces = associate_raw_exterior_faces(observations, measurements, query.trace_positions_px, positions,
+                                         increasing=plan.increasing_side)
+    if not faces:
+        return None
+    exterior = NativeSourceExteriorSupport(source_id, query.query_id, plan.increasing_side, lower, upper,
+        plan.normal_interval, plan.exterior_rail_width, faces[0].exact_front_samples)
+    return GuardedRasterTerminalFront(plan, exterior, faces, _pack(mask))
+
+
+def guarded_dividers_between_fronts(guards, fronts):
+    low = max(position for _, position, _ in fronts[0].exterior.exact_front_samples)
+    high = min(position for _, position, _ in fronts[-1].exterior.exact_front_samples)
+    return low < guards[0].read_interval[0] and guards[-1].read_interval[1] < high
+
+
+def _terminal_content_interval(front, divider, query, occupancy, normal):
+    positions = tuple(position for _, position, _ in front.exterior.exact_front_samples)
+    left, right = divider.plan.read_interval
+    high = front.plan.increasing_side
+    low, stop = (right, min(positions)) if high else (max(positions), left)
+    traces = query.trace_positions_px
+    candidates = [[] for _ in range(3)]
+    for observation in occupancy.observations:
+        for cell in observation.source_cells:
+            if query.boundary_axis == BoundaryAxis.X:
+                cell = Box(cell.top, cell.left, cell.bottom, cell.right)
+            if low <= cell.top < cell.bottom <= stop and traces[0] <= cell.left < cell.right <= traces[-1]+1:
+                region = spatial_support_region_index(traces, (cell.left + cell.right - 1) / 2)
+                candidates[region].append(cell)
+    if not all(candidates):
+        return None
+    initial_low, initial_past = front.plan.normal_interval
+    if high:
+        start = min(initial_low, *(max(cell.top for cell in cells) for cells in candidates))
+        return (start, normal) if start > left else None
+    finish = max(initial_past, *(min(cell.bottom for cell in cells) for cells in candidates))
+    return (0, finish) if finish < right else None
+
+
+def _terminal_scene(mask, front, interval, query, occupancy):
+    first, stop = interval
+    traces = query.trace_positions_px
+    if np.any(mask[:, :traces[0]]) or np.any(mask[:, traces[-1]+1:]):
+        return ()
+    components, _ = label(mask)
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    kernel, gap = SPEC.local_window_px(scale), SPEC.transition_gap_px(scale)
+    high = front.plan.increasing_side
+    anchors = []
+    for trace, position, _ in front.exterior.exact_front_samples:
+        low, past = (position-kernel, position-gap) if high else (position+gap, position+kernel)
+        if not first <= low < past <= stop:
+            return ()
+        anchors.append(set(components[low-first:past-first, trace]) - {0})
+    shared = set.intersection(*anchors)
+    return () if len(shared) != 1 else _scene_witnesses(occupancy, components, next(iter(shared)),
+        query=query, first_row=first, increasing=high)
+
+
+def _observe_terminal_scene(pixels, front, divider, query, occupancy, budget):
+    interval = _terminal_content_interval(front, divider, query, occupancy, pixels.shape[0])
+    if interval is None:
+        return None
+    first, past = interval
+    if not reserve_guarded_terminal_scene(budget, interval, pixels.shape[1], occupancy.occupied_cell_count):
+        return None
+    region = pixels[first:past]
+    lower, upper = front.exterior.rgb_minimum, front.exterior.rgb_maximum
+    inside = ~np.all((region >= lower) & (region <= upper), axis=2)
+    traces = query.trace_positions_px
+    inside[:, :traces[0]] = False
+    inside[:, traces[-1]+1:] = False
+    witnesses = _terminal_scene(inside, front, interval, query, occupancy)
+    if not witnesses:
+        return None
+    return GuardedRasterTerminal(front, interval, witnesses, _pack(inside))
+
+
+def reserve_guarded_terminal_scene(budget, interval, transverse, occupied_count):
+    first, past = interval
+    sites = (past - first) * transverse
+    retained = 8192 + (sites + 3) // 4
+    visits = 96 * sites + 256 * occupied_count
+    return budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR, visits, visits + retained, retain=retained)
+
+
+def reserve_guarded_terminal_front(budget, plan, transverse, trace_count, planning):
+    first, past = plan.normal_interval
+    sites = (past-first)*transverse
+    retained = 16384 + (sites+3)//4 + 1024 * trace_count
+    return budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR,
+        96*sites + planning, 96*sites + retained, retain=retained)
+
+
+def guarded_stock_donors(bands):
+    return tuple(sorted((band for band in bands if band.material_support_region_count == 3),
+                        key=lambda band: (-band.material_contrast_interval.minimum, str(band.observation_id))))
+
+
+def _reference_stock(pixels, query, bands, edges, raw, budget):
+    attempts = []
+    for donor in guarded_stock_donors(bands):
+        attempts.append(donor.observation_id)
+        reference = _read_stock(pixels, donor, edges, raw, query.trace_positions_px, 0,
+            NativeCompartmentStage.BARRIER_REFERENCE, budget)
+        if reference is not None:
+            return tuple(attempts), reference
+        if budget.exhausted:
+            break
+    return None
+
+
+def _original_pairs(bands):
+    full = tuple((band.left_edge_observation_id, band.right_edge_observation_id)
+                 for band in bands if band.material_support_region_count == 3)
+    local = tuple((band.left_edge_observation_id, band.right_edge_observation_id)
+                  for band in bands if band.material_support_region_count < 3)
+    return full, local
+
+
+def _raw_aliases(resolutions):
+    aliases = {}
+    for item in resolutions:
+        support = item.support_observation_id
+        for original in item.compatible_existing_edge_ids:
+            aliases.setdefault(original, set()).add(support)
+            aliases.setdefault(support, set()).add(original)
+    return aliases
+
+
+def guarded_planning_bounds(sequence_edges, cross_edges, broad_edges, bands, resolutions, measurements, trace_count):
+    edge_count = len(sequence_edges) + len(cross_edges) + len(broad_edges)
+    rows = sum(len(m.transitions) + len(m.cross_height_transitions) + len(m.broad_material_transitions) for m in measurements)
+    # One quadratic pass over observed pairs plus the capped local and alias
+    # alternatives. The per-pair reserve covers each original trace.
+    visits = 8192 + 128 * (rows + len(resolutions)) + 64 * (edge_count + len(bands) + 1)**2 * trace_count
+    memory = 8192 + 512 * (rows + edge_count + len(resolutions) + len(bands)) + 128 * edge_count**2
+    return visits, memory
+
+
+def reserve_guarded_ordinal_membership(budget, cells, positions):
+    storage = 8192 + 256 * (len(cells) + len(positions))
+    return budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, storage, storage, retain=storage)
+
+
+def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_bands, cross_edges, broad_edges,
+        resolutions, measurements, *, direction, maximum_gap, count, budget):
+    """Close photographed regions before attributing a role to a candidate."""
+    if content is None or count < 2 or field.source_rgb.dtype != np.uint16:
+        return None
+    pixels = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
+    normal, transverse = pixels.shape[:2]
+    plans = _terminal_plans(query, normal)
+    traces = query.trace_positions_px
+    if not plans or not traces or not plans[0].exterior_rail_width <= traces[0] < traces[-1] < transverse - plans[0].exterior_rail_width:
+        return None
+    bands = _material_bands(raw_bands)
+    full, local = _original_pairs(bands)
+    if not full:
+        return None
+    metadata, map_bytes = guarded_planning_bounds(sequence_edges, cross_edges, broad_edges, bands, resolutions,
+                                                  measurements, len(traces))
+    if not budget.reserve(NativeCompartmentStage.GUARDED_PARTITION_PLAN, metadata, map_bytes, retain=map_bytes):
+        return None
+    edges = {edge.observation_id:edge for edge in sequence_edges}
+    for edge in (*cross_edges, *broad_edges):
+        edges.setdefault(edge.observation_id, edge)
+    raw = {point.transition_id:point for m in measurements for point in (
+        *m.transitions, *m.cross_height_transitions, *m.broad_material_transitions)}
+    guards = plan_raw_divider_guards(tuple(edges.values()), full, raw, traces, source_limits=(-.5, normal-.5),
+        direction=direction, maximum_gap=maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
+    if len(guards) != count-1 or any(guard is None for guard in guards) or any(
+            left.read_interval[1] >= right.read_interval[0] for left, right in zip(guards, guards[1:])):
+        return None
+    fronts = []
+    source_id = field.source_id
+    for plan in plans:
+        if not reserve_guarded_terminal_front(budget, plan, transverse, len(traces), metadata):
+            return None
+        capture = capture_source_exterior_rgb(pixels, plan)
+        if capture is None:
+            return None
+        front = _bind_terminal_front(source_id, query, plan, capture, tuple(edges.values()), measurements)
+        if front is None:
+            return None
+        fronts.append(front)
+    if not guarded_dividers_between_fronts(guards, fronts):
+        return None
+    stock = _reference_stock(pixels, query, bands, edges, raw, budget)
+    if stock is None:
+        return None
+    donors, reference = stock
+    planes = np.asarray(reference.planes)
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    short_kernel, long_kernel = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)//2
+    certificates, masks = [], []
+    for guard in guards:
+        first, past = guard.read_interval
+        region = RasterDividerPlan(first, past, (first,)*transverse, (past,)*transverse, (), None)
+        divider = observe_guarded_raster_divider(pixels, region, planes, traces, guard.trace_guards,
+            short_kernel=short_kernel, long_kernel=long_kernel, work_budget=budget)
+        if divider is None or any(not join.matches_exterior(end.exterior)
+                for join, end in zip(divider.joins, fronts, strict=True)):
+            return None
+        certificates.append(GuardedRasterDivider(guard, _pack(divider.material), divider.joins, divider.guarded_color_read))
+        masks.append((divider.first, divider.mask))
+    terminals = tuple(_observe_terminal_scene(pixels, front, divider, query, content, budget)
+                      for front, divider in zip(fronts, (certificates[0], certificates[-1]), strict=True))
+    if any(terminal is None for terminal in terminals):
+        return None
+    colors = []
+    cells = _scene_cells(pixels, content, terminals, query, planes, work_budget=budget, record_colors=colors)
+    proof = observe_material_partition(pixels.shape[:2], tuple(masks), traces, tuple((box, region) for box, region, _ in cells),
+        trace_guard_px=1, expected_photo_count=count, work_budget=budget)
+    if proof is None or budget.exhausted or any(len(item.intersected_ordinals) > 1 for item in proof.unassigned):
+        return None
+    positions = guarded_direct_positions(sequence_edges, measurements)
+    if not reserve_guarded_ordinal_membership(budget, cells, positions):
+        return None
+    donor = next(band for band in bands if band.observation_id == donors[-1])
+    face_read = observe_guarded_material_faces(pixels, query, tuple(certificates), donor, reference, edges, raw,
+        resolutions, direction=direction, budget=budget)
+    return GuardedRasterOrdinalEvidence(source_id, query.lane_id, query.boundary_axis, pixels.shape[:2], terminals,
+        tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read)

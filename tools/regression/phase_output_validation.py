@@ -13,6 +13,7 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, Qu
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile, SeparatorBandObservation
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
+from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
@@ -66,16 +67,23 @@ def read_common_phase_selection(lane, *, read_proof):
         if selection is not None:
             raise ValueError("common phase selection lacks its production replay stage")
         return None
+    raw_compartments = lane.get("native_aperture_compartments")
+    guarded = lane.get("guarded_raster_ordinals")
     if (type(live) is not int or live < 0 or lane.get("complete_phase_output") is None
-            or lane.get("native_aperture_compartments") is None or lane["common_h_output"] is not None
+            or raw_compartments is None and guarded is None or lane["common_h_output"] is not None
             or lane["phase_status"] in {PhaseFitStatus.RESOLVED.value, PhaseFitStatus.BOUND_EXCEEDED.value}
             or lane["cross_status"] == "bound_exceeded"):
         raise ValueError("complete phase production replay stage is invalid")
     proof = read_proof(lane["complete_phase_output"], CompletePhaseOutputProof)
-    compartments = read_proof(lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)
     peak = lane.get("peak_temporary_bytes")
-    if (type(peak) is not int or live + proof.peak_temporary_bytes > peak
-            or (compartments.width_evidence is None and compartments.raster_measurement is None)
+    if type(peak) is not int or live + proof.peak_temporary_bytes > peak:
+        raise ValueError("common phase production stage changed its live parents")
+    if raw_compartments is None:
+        if selection is not None:
+            raise ValueError("measured ordinal membership granted an aperture window")
+        return None
+    compartments = read_proof(raw_compartments, NativeApertureCompartmentEvidence)
+    if ((compartments.width_evidence is None and compartments.raster_measurement is None)
             or compartments.lane_id != lane["lane_id"]):
         raise ValueError("common phase production stage changed its live parents or native lane")
     with source_identity_scope():
@@ -427,10 +435,12 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     inputs = read_proof(lane["phase_input"], TemplatePhaseInput)
     raw_compartments = production.get("native_aperture_compartments")
     compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
+    raw_guarded = production.get("guarded_raster_ordinals")
+    guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
     cross = read_proof(lane["cross_competition"], CrossFitCompetition)
     production_live = production.get("complete_phase_live_bytes")
-    should_start_production = (len(measurement["source_lanes"]) == 1 and compartments is not None
-        and (compartments.width_evidence is not None or compartments.raster_measurement is not None)
+    should_start_production = (len(measurement["source_lanes"]) == 1 and (guarded is not None or compartments is not None
+        and (compartments.width_evidence is not None or compartments.raster_measurement is not None))
         and production["common_h_output"] is None
         and phase.runner_up is not None and phase.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
         and cross.status != CrossFitStatus.BOUND_EXCEEDED)
@@ -705,6 +715,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         phase_projection_snapshots=snapshots,
         cross_input=cross_input,
         native_aperture_compartments=compartments,
+        guarded_raster_ordinals=guarded,
         initial_cross_source_input=capture, output_slot_count=phase.template.count,
         source_frame_width_authority=read_proof(lane['source_frame_width_authority'],SourceFrameWidthAuthority),
         sequence_edges=inputs.observations,

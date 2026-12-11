@@ -382,6 +382,7 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
         self.assertEqual(
             scope.cache_temporary_bytes,
             scope.identity_plan.base_working_temporary_bytes
+            + scope.identity_plan.polygon_prefix_cache_byte_bound
             + membership._maximal_working_bytes(scope.atom_count, scope.work.search_branch_count + 1)
             + scope.identity_plan.index_planned_retained_bytes
             + max(scope.identity_plan.index_planned_build_temporary_bytes,
@@ -740,6 +741,7 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
                              'trace_positions', 'feasibility_cache', 'anchor_raw_bits',
                              'anchor_trace_bits', 'variable_bits', 'raw_bits', 'trace_bits', 'maximal', 'search'):
                     self.assertFalse(values[name], name)
+                self.assertFalse(values['prefix_preparation'].clipped)
             else:
                 self.fail('injected physical exception was swallowed')
 
@@ -794,7 +796,15 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
         tampered = replace(second, identity_plan=tampered_plan)
         with self.assertRaises(ValueError):
             MembershipReceipt(MembershipState.COMPLETE, (first, tampered), budgets, frozen)
-        prefix = 32 * 1024 * 1024 - first.identity_plan.planned_peak_temporary_bytes + 1
+        scratch_limit = 32 * 1024 * 1024
+        peak = first.identity_plan.planned_peak_temporary_bytes
+        optional = first.identity_plan.polygon_prefix_cache_byte_bound
+        prefix = scratch_limit - peak + 1
+        without_prefix_cache = enumerate_membership_scope(**{**problem, 'retained_scope_prefix_bytes': prefix})
+        self.assertEqual(without_prefix_cache.identity_plan.state, MembershipIdentityPrecheckState.ENABLED)
+        self.assertEqual(without_prefix_cache.identity_plan.polygon_prefix_cache_byte_bound, 0)
+        self.assertEqual(without_prefix_cache.maximal_member_groups, first.maximal_member_groups)
+        prefix += optional
         disabled = enumerate_membership_scope(**{**problem, 'retained_scope_prefix_bytes': prefix})
         self.assertEqual(disabled.identity_plan.state, MembershipIdentityPrecheckState.MEMORY_ALLOWANCE_EXCEEDED)
         self.assertGreater(disabled.identity_plan.planned_peak_temporary_bytes, 32 * 1024 * 1024)

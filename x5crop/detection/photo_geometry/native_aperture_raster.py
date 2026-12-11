@@ -288,7 +288,7 @@ def _observe_leader_raster(
     return (NativeLeadingRasterTerminal(start_edge.observation_id, connection), end), plans, attempts, groups, measured
 
 
-def _scene_cells(pixels, content, terminals, query, planes, *, work_budget):
+def _scene_candidate_cells(content, terminals, query):
     traces = query.trace_positions_px
     start, end = terminals
     minimum = (start.aperture_inner_limit if isinstance(start, NativeLeadingRasterTerminal)
@@ -296,12 +296,7 @@ def _scene_cells(pixels, content, terminals, query, planes, *, work_budget):
     maximum = min(position for _, position, _ in end.exterior.exact_front_samples)
     if end.inward_read is not None:
         maximum -= .5
-    if not work_budget.reserve(NativeCompartmentStage.APERTURE_SCENES,
-                               128 * content.occupied_cell_count, 8192 + 256 * content.occupied_cell_count):
-        return ()
     cells = []
-    sites = 0
-    largest_cell = 0
     for parent in content.observations:
         for box in parent.source_cells:
             if query.boundary_axis == BoundaryAxis.X:
@@ -309,16 +304,33 @@ def _scene_cells(pixels, content, terminals, query, planes, *, work_budget):
             if (minimum <= box.top < box.bottom <= maximum
                     and traces[0] <= box.left < box.right <= traces[-1]):
                 cells.append((parent.observation_id, box))
-                area = box.width * box.height
-                sites += area
-                largest_cell = max(largest_cell, area)
-    retained = 4096 + 192 * len(cells)
+    return tuple(cells)
+
+
+def reserve_scene_inventory(budget, occupied_count):
+    return budget.reserve(NativeCompartmentStage.APERTURE_SCENES,
+                          128 * occupied_count, 8192 + 256 * occupied_count)
+
+
+def reserve_scene_color_reads(budget, cells, plane_count, *, record_colors):
+    areas = tuple(box.width * box.height for _, box in cells)
+    sites, largest_cell = sum(areas), max(areas, default=0)
+    color_retained = 256 * len(cells) if record_colors else 0
+    retained = 4096 + 192 * len(cells) + color_retained
     # Each original RGB cell has one median. The material hull is applied
     # once to that measured color, with no source-sized score array.
-    if not work_budget.reserve(NativeCompartmentStage.APERTURE_SCENES,
-                               96 * sites + 64 * len(planes) * len(cells),
-                               8192 + 384 * len(cells) + 128 * largest_cell + 128 * len(planes),
-                               retain=retained):
+    return budget.reserve(NativeCompartmentStage.APERTURE_SCENES,
+                          96 * sites + 64 * plane_count * len(cells),
+                          8192 + 384 * len(cells) + 128 * largest_cell + 128 * plane_count + color_retained,
+                          retain=retained)
+
+
+def _scene_cells(pixels, content, terminals, query, planes, *, work_budget, record_colors=None):
+    if not reserve_scene_inventory(work_budget, content.occupied_cell_count):
+        return ()
+    traces = query.trace_positions_px
+    cells = _scene_candidate_cells(content, terminals, query)
+    if not reserve_scene_color_reads(work_budget, cells, len(planes), record_colors=record_colors is not None):
         return ()
     normals = planes[:, :3]
     offsets = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
@@ -326,6 +338,8 @@ def _scene_cells(pixels, content, terminals, query, planes, *, work_budget):
     for parent, box in cells:
         original = pixels[box.top:box.bottom, box.left:box.right].reshape(-1, 3)
         median = np.median(original, axis=0)
+        if record_colors is not None:
+            record_colors.append((box, parent, tuple(map(float, median))))
         if np.max(median @ normals.T + offsets) > 0:
             region = spatial_support_region_index(traces, (box.left + box.right - 1) / 2)
             witnesses.append((box, region, parent))

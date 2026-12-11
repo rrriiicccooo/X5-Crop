@@ -510,6 +510,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     native_grid = admission = native_output = None
     snapshot = None
     compartment = getattr(lane, 'native_aperture_compartments', None)
+    guarded = getattr(lane, 'guarded_raster_ordinals', None)
+    ordinal_roles = compartment.ordinal_roles if compartment is not None else (
+        None if guarded is None else guarded.ordinal_roles)
     compartment_role_conflicts = ()
     refuted_removed_faces = ()
     restored_native_roles = ()
@@ -517,9 +520,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     registered_input = (lane.phase_input if material_qualification_bands is None else
                         replace(lane.phase_input, separator_bands=material_qualification_bands))
     independently_restored_roles = set()
-    if material_qualification_bands is not None and member.projection is not None:
+    if (member.projection is not None
+            and (material_qualification_bands is not None or guarded is not None and guarded.restorable_roles)):
         wanted = {(row.role_index, row.observation_id) for row in member.projection.projected_out_bindings}
-        for band in material_qualification_bands:
+        if (guarded is not None
+                and fit.template.direction == guarded.direction
+                and fit.template.count == len(guarded.partition.compartments)):
+            independently_restored_roles.update(wanted & guarded.restorable_roles)
+        for band in material_qualification_bands or ():
             position = band.native_material_separator_position
             if position is None:
                 continue
@@ -565,7 +573,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
 
     def result():
         nonlocal compartment_role_conflicts, work
-        if (compartment is not None and not work.native_compartment_check_work_units and gaps
+        if (ordinal_roles is not None and not work.native_compartment_check_work_units and gaps
                 and not outputs and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in gaps):
             early_variants = (member.input_fit, *(state for state in (member.projected_fit, local,
                 None if snapshot is None else snapshot.checked_fit, late_output,
@@ -576,7 +584,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             # Check only actual mappings. A failed projection has no fit
             # with a removed role that can supply a competing interpretation.
             remaining = max(0, available_work_units-current_work_units())
-            compartment_role_conflicts, spent = compartment.role_conflicts(early_variants, raw_edges,
+            compartment_role_conflicts, spent = ordinal_roles.role_conflicts(early_variants, raw_edges,
                 transition_guard_px=transition_guard, work_limit=remaining)
             work = replace(work, native_compartment_check_work_units=spent)
             if compartment_role_conflicts:
@@ -812,12 +820,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = replace(work, registered_fact_check_bound=work.registered_fact_check_bound
         + provenance_check_bound)
     retired = frozenset()
-    if compartment is not None and removed:
+    if ordinal_roles is not None and removed:
         variants = tuple(state for state in (member.input_fit, member.projected_fit, local, projected,
             None if propagation is None else propagation.output_fit, fit) if state is not None)
         raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
         transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scales.width_axis_px_per_mm.maximum) // 2
-        refuted_removed_faces, spent = compartment.refute_removed_faces(variants, removed, raw_edges,
+        refuted_removed_faces, spent = ordinal_roles.refute_removed_faces(variants, removed, raw_edges,
             transition_guard_px=transition_guard, work_limit=max(0, available_work_units-current_work_units()))
         work = replace(work, native_removed_face_work_units=spent)
         retired = frozenset((fact.role_index, fact.observation_id) for fact in refuted_removed_faces)
@@ -888,12 +896,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if direct_role_input_preparation is not None:
         pending_work += (direct_role_input_preparation.lookup_count - native_before[0]
             + direct_role_input_preparation.preparation_count - native_before[1])
-    if compartment is not None:
+    if ordinal_roles is not None:
         variants = (member.input_fit, *(state for state in (member.projected_fit, local, projected,
             None if propagation is None else propagation.output_fit, fit) if state is not None))
         raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
         transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scales.width_axis_px_per_mm.maximum) // 2
-        compartment_role_conflicts, spent = compartment.role_conflicts(variants, raw_edges,
+        compartment_role_conflicts, spent = ordinal_roles.role_conflicts(variants, raw_edges,
             transition_guard_px=transition_guard, work_limit=max(0, available_work_units-current_work_units()-pending_work))
         work = replace(work, native_compartment_check_work_units=spent)
         if compartment_role_conflicts:

@@ -6,6 +6,7 @@ from enum import StrEnum
 
 class NativeCompartmentStage(StrEnum):
     SOURCE_EXTERIOR = "source_exterior"
+    GUARDED_PARTITION_PLAN = "guarded_partition_plan"
     FILM_REFERENCE = "film_reference"
     FILM_MATERIAL = "film_material"
     LEADING_MATERIAL = "leading_material"
@@ -13,10 +14,13 @@ class NativeCompartmentStage(StrEnum):
     BASE_CROSS = "base_cross"
     BARRIER_REFERENCE = "barrier_reference"
     BARRIER_PLAN = "barrier_plan"
+    BARRIER_COLOR_FILTER = "barrier_color_filter"
+    BARRIER_COLOR_BOUNDARY = "barrier_color_boundary"
     BARRIERS = "barriers"
     APERTURE_COMPONENTS = "aperture_components"
     TERMINAL_CONTENT = "terminal_content"
     MATERIAL_FACE_PLAN = "material_face_plan"
+    GUARDED_MATERIAL_FACE_MASK = "guarded_material_face_mask"
     MATERIAL_FACE_CORE = "material_face_core"
     MATERIAL_FACE_SAMPLE = "material_face_sample"
     SOURCE_MEMBERSHIP = "source_membership"
@@ -55,7 +59,7 @@ class NativeCompartmentWork:
                 or any(not isinstance(step, NativeCompartmentStepWork) for step in self.steps)
                 or self.value_visit_bound > self.available_value_visits
                 or self.source_peak_bytes > self.maximum_temporary_bytes
-                or self.steps[0].stage != NativeCompartmentStage.SOURCE_EXTERIOR):
+                or self.steps[0].stage not in (NativeCompartmentStage.SOURCE_EXTERIOR, NativeCompartmentStage.GUARDED_PARTITION_PLAN)):
             raise ValueError("native aperture source work exceeded its shared reserve")
         prior = 0
         for step in self.steps:

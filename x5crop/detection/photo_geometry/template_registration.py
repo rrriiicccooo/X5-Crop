@@ -36,7 +36,7 @@ from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
     MembershipReceipt, MembershipState, MembershipTransition, NativeMembershipFitPrefix, enumerate_membership_scope,
     new_membership_groups,
-    _identity_memory_plan, _cache_temporary_bytes, _ALTERNATIVE_ANCHOR_CACHE_BYTES,
+    _identity_memory_plan, _ALTERNATIVE_ANCHOR_CACHE_BYTES, membership_scratch_forecast,
 )
 from .source_geometry import SourceScanGeometry
 from .coherent_cross_roles import CoherentCrossRoleWork, project_coherent_cross_roles
@@ -1564,7 +1564,7 @@ def cross_membership_storage_bound(registered, top_measurement, bottom_measureme
             len(raw), len(traces), MAXIMUM_MEMBERSHIP_VISITS, 0, anchor_policy=policy)
         # Sum rather than choose mutually exclusive index phases. This is a
         # preflight upper bound, not an assertion that these bytes were used.
-        scratch = max(scratch, sum(plan[:-1]) + _cache_temporary_bytes(count, MAXIMUM_MEMBERSHIP_VISITS))
+        scratch = max(scratch, membership_scratch_forecast(plan, count, len(traces), MAXIMUM_MEMBERSHIP_VISITS))
         atom_total += count
         largest = max(largest, count)
         scope_count += 1

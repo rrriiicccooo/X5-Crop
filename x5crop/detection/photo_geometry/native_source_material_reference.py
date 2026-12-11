@@ -99,6 +99,15 @@ def _source_material_reference_plans(field, query, bands, edges, maximum_gap_px,
 
 
 def _measure_reference_front(pixels, plan):
+    captured = capture_source_exterior_rgb(pixels, plan)
+    if captured is None:
+        return None
+    lower, upper, exterior_color = captured
+    coordinates = source_exterior_front_coordinates(exterior_color, plan)
+    return None if coordinates is None else (lower, upper, coordinates)
+
+
+def capture_source_exterior_rgb(pixels, plan):
     low, high = plan.normal_interval
     original = pixels[low:high]
     raster = original if plan.increasing_side else original[::-1]
@@ -109,13 +118,18 @@ def _measure_reference_front(pixels, plan):
     if np.any(upper - lower > NATIVE_CODE):
         return None
     exterior_color = np.all((raster >= lower) & (raster <= upper), axis=2)
+    return tuple(map(int, lower)), tuple(map(int, upper)), exterior_color
+
+
+def source_exterior_front_coordinates(exterior_color, plan):
+    low, high = plan.normal_interval
+    rail = plan.exterior_rail_width
     labels, _ = label(exterior_color)
     connected = labels == labels[-1, 0]
     if not (connected[-1].all() and connected[:, :rail].all() and connected[:, -rail:].all()):
         return None
-    suffix = np.where(connected.all(axis=0), len(raster), np.argmax(~connected[::-1], axis=0))
-    coordinates = high - suffix if plan.increasing_side else low + suffix - 1
-    return tuple(map(int, lower)), tuple(map(int, upper)), coordinates
+    suffix = np.where(connected.all(axis=0), len(exterior_color), np.argmax(~connected[::-1], axis=0))
+    return high - suffix if plan.increasing_side else low + suffix - 1
 
 
 def measure_source_material_reference(

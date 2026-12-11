@@ -7,15 +7,21 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.native_aperture_raster import _registered_width_face_plans
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_guarded_material_faces import (
+    GuardedDividerFaceAttempt, GuardedMaterialFaceRead, guarded_material_face_plans,
+)
+from x5crop.detection.photo_geometry.native_material_compartments import (
+    observe_material_compartments, observe_material_partition,
+)
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     NativeRasterDividerCertificate, NativeRasterPlanAttempt, extend_measured_material_at_traces,
-    observe_material_raster_divider,
+    observe_guarded_raster_divider, observe_material_raster_divider,
 )
-from x5crop.detection.photo_geometry.native_photo_material_membership import _pack
+from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 
 from tools.regression.native_compartment_validation import _replay_raster_mask
@@ -72,6 +78,43 @@ class NativeRasterDividerContractTest(unittest.TestCase):
 
         pixels[50:78, 95:102] = 18000
         self.assertIsNone(self._measure(pixels))
+
+    def test_guarded_color_filter_preserves_dense_membership_and_original_guards(self):
+        pixels = self._pixels()
+        bounds = np.vstack((self._STOCK_BOUNDS, (.25, .25, .25, -782.25)))
+        pixels[62, 64] = 1400
+        pixels[64, 64] = 1300
+        traces = (30, 47, 64, 81, 90)
+        plan = _NativeRead(50, 78, (50,) * pixels.shape[1], (78,) * pixels.shape[1])
+        expected = observe_material_raster_divider(pixels, plan, bounds, traces,
+            short_kernel=2, long_kernel=4, work_budget=self._budget())
+        guards = tuple((trace, 56, 60) for trace in traces)
+        actual = observe_guarded_raster_divider(pixels, plan, bounds, traces, guards,
+            short_kernel=2, long_kernel=4, work_budget=self._budget())
+        self.assertIsNotNone(expected)
+        self.assertIsNotNone(actual)
+        np.testing.assert_array_equal(actual.mask, expected.mask)
+        np.testing.assert_array_equal(actual.material, expected.material)
+        possible = _unpack(actual.guarded_color_read.possible_mask_hex, actual.material.shape)
+        self.assertTrue(possible[62 - plan.first, 64])
+        self.assertFalse(actual.material[62 - plan.first, 64])
+        self.assertIn(64, actual.guarded_color_read.numerical_boundary_columns)
+        self.assertIsNone(observe_guarded_raster_divider(pixels, plan, bounds, traces, ((64, 62, 63),),
+            short_kernel=2, long_kernel=4, work_budget=self._budget()))
+
+    def test_guarded_partition_keeps_a_stock_crossing_cell_unassigned(self):
+        source_shape = (25, 30)
+        traces = (4, 14, 24)
+        barrier = ((11, np.ones((2, 30), dtype=bool)),)
+        content = tuple((Box(trace, normal, trace + 2, normal + 2), region)
+                        for normal in (4, 18) for region, trace in enumerate(traces))
+        cells = (*content, (Box(13, 10, 15, 13), 1))
+        proof = observe_material_partition(source_shape, barrier, traces, cells,
+            trace_guard_px=1, expected_photo_count=2, work_budget=self._budget())
+        self.assertEqual(tuple(part.witness_indices for part in proof.compartments), ((0, 1, 2), (3, 4, 5)))
+        self.assertEqual(tuple((row.witness_index, row.intersected_ordinals) for row in proof.unassigned), ((6, (1,)),))
+        self.assertEqual(observe_material_compartments(source_shape, barrier, traces, cells,
+            trace_guard_px=1, expected_photo_count=2, work_budget=self._budget()), ())
 
     def test_face_extension_measures_only_stock_connected_to_the_original_divider(self):
         pixels = self._pixels()
@@ -152,3 +195,36 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mask"):
             _replay_raster_mask(replace(proof, material_mask_hex=_pack(modified)), plan, traces, terminals,
                                 short_kernel=2, long_kernel=4)
+
+    def test_guarded_face_restores_only_the_signed_original_alias_in_its_own_divider(self):
+        original_id = ObservationId("edge:direct")
+        broad_id = ObservationId("edge:broad")
+        region = object()
+        original = SimpleNamespace(measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+            qualified_anchor_roles=(BoundaryRole.START, BoundaryRole.END), polarity=1,
+            physical_line_region=region, full_direction_interval_degrees=FiniteInterval.exact(0))
+        broad = SimpleNamespace(**vars(original))
+        broad.measurement_basis = BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
+        edges = {original_id: original, broad_id: broad}
+        resolution = SimpleNamespace(support_observation_id=broad_id, final_edge_observation_id=original_id,
+                                    compatible_existing_edge_ids=(original_id,))
+        face = SimpleNamespace(plan=SimpleNamespace(left_ids=(), right_ids=(original_id, broad_id)))
+        plans = guarded_material_face_plans((face,), edges, (resolution,), direction=1, budget=self._budget())
+        self.assertEqual(len(plans), 1)
+        read = GuardedMaterialFaceRead(plans, (None, None), (GuardedDividerFaceAttempt(1, True, (object(),)),))
+        self.assertEqual(read.roles(2, 1), {(2, original_id)})
+        self.assertEqual(read.roles(2, -1), {(1, original_id)})
+        missing = replace(read, divider_attempts=(GuardedDividerFaceAttempt(1, True, (None,)),))
+        self.assertEqual(missing.roles(2, 1), set())
+        ambiguous = replace(read, plans=(*plans, replace(plans[0], divider_ordinal=2)))
+        self.assertEqual(ambiguous.roles(3, 1), set())
+        self.assertEqual(guarded_material_face_plans((face,), edges, (resolution,), direction=1, budget=
+            NativeCompartmentBudget("source:test", "lane:test", available_value_visits=0,
+                                    persistent_input_bytes=0, maximum_temporary_bytes=0)), ())
+        resolution.compatible_existing_edge_ids = (original_id, broad_id)
+        self.assertEqual(guarded_material_face_plans((face,), edges, (resolution,), direction=1,
+                                                     budget=self._budget()), ())
+        resolution.compatible_existing_edge_ids = (original_id,)
+        broad.polarity = -1
+        self.assertEqual(guarded_material_face_plans((face,), edges, (resolution,), direction=1,
+                                                     budget=self._budget()), ())

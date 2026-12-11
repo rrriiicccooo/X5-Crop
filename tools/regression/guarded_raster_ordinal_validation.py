@@ -1,0 +1,257 @@
+"""Replay recorded source ordinal evidence without inferred photo boundaries."""
+
+from itertools import groupby
+from types import SimpleNamespace
+
+import numpy as np
+from scipy.ndimage import label
+
+from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
+from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
+from x5crop.detection.photo_geometry.native_aperture_raster import (
+    _material_bands, _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
+)
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentStage
+from x5crop.detection.photo_geometry.native_exterior_cross_support import NATIVE_CODE
+from x5crop.detection.photo_geometry.native_guarded_material_faces import (
+    guarded_face_core_inputs, guarded_face_identity, guarded_material_face_plans,
+)
+from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
+from x5crop.detection.photo_geometry.native_material_direct_rails import (
+    extend_measured_material_at_traces,
+    guarded_color_filter_facets, guarded_color_stripes, reserve_guarded_color_boundary,
+    reserve_guarded_color_filter, reserve_guarded_color_raster,
+)
+from x5crop.detection.photo_geometry.native_material_face_connection import observe_native_material_face_connection
+from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
+from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
+    _bind_terminal_front, _original_pairs, _raw_aliases, _terminal_content_interval, _terminal_plans, _terminal_scene,
+    guarded_direct_positions, guarded_dividers_between_fronts, guarded_planning_bounds, guarded_stock_donors,
+    reserve_guarded_ordinal_membership, reserve_guarded_terminal_front, reserve_guarded_terminal_scene,
+)
+from x5crop.detection.photo_geometry.native_raster_raw_guards import plan_raw_divider_guards
+from x5crop.run_local_identity import source_identity_scope
+
+from .native_compartment_validation import (
+    _RasterWorkReplay, _face_region, _planned_stage, _registered_raster_inputs, _replay_stock_work, _validate_raster_join,
+)
+
+
+def _replay_guard_divider(saved, front, traces, width, short_kernel, long_kernel, planes, work):
+    first, past = saved.plan.read_interval
+    shape = (past-first, width)
+    possible = _unpack(saved.color_read.possible_mask_hex, shape)
+    length = past-first
+    reserve_guarded_color_filter(work, length, width, len(planes), len(guarded_color_filter_facets(planes)))
+    stripes = guarded_color_stripes(possible)
+    temporary = reserve_guarded_color_raster(work, length, width, len(planes), long_kernel, stripes)
+    by_start = {low: (high, active) for low, high, active in stripes}
+    columns = saved.color_read.numerical_boundary_columns
+    if tuple(sorted(set(columns))) != columns or any(
+            low not in by_start or not by_start[low][1].any() for low in columns):
+        raise ValueError('guarded material changed its original color classification blocks')
+    for low in columns:
+        reserve_guarded_color_boundary(work, length, by_start[low][0]-low, len(planes), temporary)
+    measured = _unpack(saved.color_read.classified_mask_hex, shape)
+    material = _unpack(saved.material_mask_hex, shape)
+    if np.any(measured & ~possible):
+        raise ValueError('guarded material left its necessary original color region')
+    components, _ = label(measured)
+    choices = set.intersection(*(set(map(int, components[:, trace])) for trace in traces)) - {0}
+    if (len(choices) != 1 or not np.array_equal(material, components == next(iter(choices)))
+            or any(not material[low-first:high-first, trace].any() for trace, low, high in saved.plan.trace_guards)):
+        raise ValueError('guarded material lost a unique complete registered stock component')
+    for join, terminal in zip(saved.joins, front, strict=True):
+        _validate_raster_join(join, material, first, terminal, short_kernel=short_kernel, long_kernel=long_kernel)
+    barrier = material.copy()
+    left, right = saved.joins
+    barrier[left.original_coordinate-first, :int(left.transverse_bridge_px.maximum)+1] = True
+    barrier[right.original_coordinate-first, int(right.transverse_bridge_px.minimum+.5):] = True
+    return first, barrier
+
+
+class _GuardedReadReplay:
+    def __init__(self, work):
+        self.work = work
+
+    @property
+    def exhausted(self):
+        return self.work.budget.exhausted
+
+    def reserve(self, stage, visits, temporary, *, retain=0):
+        budget = self.work.budget
+        if visits > budget.remaining_visits or temporary > budget.remaining_bytes:
+            return budget.reserve(stage, visits, temporary, retain=retain)
+        return self.work.reserve(stage, visits, temporary, retain=retain)
+
+    def planned(self, planned):
+        if planned is None:
+            return False
+        stage, visits, temporary, retained = planned
+        return self.reserve(stage, visits, temporary, retain=retained)
+
+
+def _validate_guarded_faces(evidence, inputs, donor, resolutions, work):
+    replay = _GuardedReadReplay(work)
+    edges, raw, query = inputs.source_edges, inputs.points, inputs.query
+    plans = guarded_material_face_plans(evidence.divider_reads, edges, resolutions, evidence.direction, budget=replay)
+    read = evidence.face_read
+    if not plans:
+        if read is not None:
+            raise ValueError("guarded material faces have no registered original aliases")
+        return
+    if read is None or read.plans != plans:
+        raise ValueError("guarded material faces changed the complete original alias plan")
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    radii = (SPEC.local_window_px(scale) - 1) // 2, (SPEC.broad_material_window_px(scale) - 1) // 2
+    for reference, radius in zip(read.references, radii, strict=True):
+        before = work.index
+        _replay_stock_work(donor, reference, radius, evidence, inputs, replay, NativeCompartmentStage.FILM_REFERENCE)
+        if reference is not None and before == work.index:
+            raise ValueError("guarded material faces acquired an unpaid stock reference")
+
+    observed = iter(read.divider_attempts)
+    if all(reference is not None for reference in read.references) and radii[0] < radii[1]:
+        pixels = SimpleNamespace(shape=evidence.source_shape)
+        traces = query.trace_positions_px
+        positions = {identity: (point.trace_coordinate_px, point.physical_position_interval_px)
+                     for identity, point in raw.items()}
+        with source_identity_scope():
+            for ordinal, grouped in groupby(plans, key=lambda plan: plan.divider_ordinal):
+                if replay.exhausted:
+                    break
+                grouped = tuple(grouped)
+                divider = evidence.divider_reads[ordinal - 1]
+                core_inputs = guarded_face_core_inputs(divider, grouped, edges, pixels.shape[1], budget=replay)
+                if core_inputs is None:
+                    break
+                parent, families = core_inputs
+                paid = replay.planned(_planned_stage(extend_measured_material_at_traces, pixels, parent,
+                    families, evidence.stock_reference.planes, traces, radius=radii[0]))
+                attempt = next(observed, None)
+                if (attempt is None or attempt.divider_ordinal != ordinal
+                        or attempt.core_connected and not paid):
+                    raise ValueError("guarded material face changed or omitted its original connected-component read")
+                links = iter(attempt.observations)
+                missing = object()
+                if attempt.core_connected:
+                    identity = guarded_face_identity(query, divider)
+                    for plan in grouped:
+                        if replay.exhausted:
+                            break
+                        original, broad = edges[plan.original_edge_id], edges[plan.broad_edge_id]
+                        paid = replay.planned(_planned_stage(observe_native_material_face_connection,
+                            pixels, None, identity, original, broad, raw, read.references, query,
+                            increasing_side_dark=plan.increasing_side_dark))
+                        link = next(links, missing)
+                        if link is missing:
+                            raise ValueError("guarded material face omitted an attempted raw read")
+                        if link is not None and (not paid or (link.original_edge_id, link.material_edge_id,
+                                link.increasing_side_dark, link.material_group_id) !=
+                                (plan.original_edge_id, plan.broad_edge_id, plan.increasing_side_dark, identity)
+                                or _face_region(link, edges, positions, traces) != link.shared_native_region):
+                            raise ValueError("guarded material face changed its paid original signed RGB association")
+                if next(links, missing) is not missing:
+                    raise ValueError("guarded material face added an observation outside its attempted plan")
+    if next(observed, None) is not None:
+        raise ValueError("guarded material faces added an unmeasured divider")
+
+
+def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, source_id, ordered_shape, direction, count):
+    query, measurements = inputs.query, inputs.measurements
+    edges, raw = tuple(inputs.source_edges.values()), inputs.points
+    resolutions = (*inputs.cross_resolutions, *inputs.broad_resolutions)
+    if ((evidence.source_id, evidence.lane_id, evidence.width_axis, evidence.source_shape, evidence.direction)
+            != (source_id, query.lane_id, query.boundary_axis, ordered_shape, direction)
+            or actual_work is None or actual_work.retained_bytes == 0):
+        raise ValueError('guarded ordinals borrowed another TIFF or original scope')
+    work = _RasterWorkReplay(actual_work)
+    normal, transverse = ordered_shape
+    traces = query.trace_positions_px
+    registered = _material_bands(inputs.raw_bands)
+    metadata, map_bytes = guarded_planning_bounds(inputs.sequence_edges, inputs.cross_edges, inputs.broad_edges,
+                                                  registered, resolutions, measurements, len(traces))
+    work.reserve(NativeCompartmentStage.GUARDED_PARTITION_PLAN, metadata, map_bytes, retain=map_bytes)
+    full, local = _original_pairs(registered)
+    guards = plan_raw_divider_guards(edges, full, raw, traces, source_limits=(-.5, normal-.5),
+        direction=direction, maximum_gap=inputs.maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
+    plans = _terminal_plans(query, normal)
+    if (len(guards) != count-1 or tuple(read.plan for read in evidence.divider_reads) != guards
+            or tuple(read.front.plan for read in evidence.terminal_reads) != plans):
+        raise ValueError('guarded ordinals lost their complete registered raw windows')
+    for terminal in evidence.terminal_reads:
+        front = terminal.front
+        reserve_guarded_terminal_front(work, front.plan, transverse, len(traces), metadata)
+        a,b = front.plan.normal_interval
+        mask = _unpack(front.exterior_mask_hex, (b-a,transverse))
+        expected = _bind_terminal_front(source_id,query,front.plan,
+            (front.exterior.rgb_minimum,front.exterior.rgb_maximum,mask),edges,measurements)
+        if expected != front:
+            raise ValueError('guarded front lost its complete source component or original signed peaks')
+    if not guarded_dividers_between_fronts(guards, tuple(terminal.front for terminal in evidence.terminal_reads)):
+        raise ValueError('guarded divider left its measured source exteriors')
+    attempts = evidence.stock_band_attempts
+    donors = guarded_stock_donors(registered)[:len(attempts)]
+    if tuple(band.observation_id for band in donors) != attempts:
+        raise ValueError('guarded ordinal lost the complete original ordered stock donors')
+    for band in donors:
+        reference = evidence.stock_reference if band.observation_id == evidence.stock_band_id else None
+        _replay_stock_work(band, reference, 0, evidence, inputs, work, NativeCompartmentStage.BARRIER_REFERENCE)
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    short_kernel,long_kernel = SPEC.transition_gap_px(scale),SPEC.local_window_px(scale)//2
+    planes = np.asarray(evidence.stock_reference.planes)
+    barriers = tuple(_replay_guard_divider(divider,evidence.terminal_reads,traces,transverse,
+        short_kernel,long_kernel,planes,work) for divider in evidence.divider_reads)
+    for terminal, divider in zip(evidence.terminal_reads,(evidence.divider_reads[0],evidence.divider_reads[-1]),strict=True):
+        front = terminal.front
+        interval = _terminal_content_interval(front,divider,query,content,normal)
+        if interval is None or interval != terminal.read_interval:
+            raise ValueError('guarded terminal changed its original scene window')
+        a,b = interval
+        reserve_guarded_terminal_scene(work, interval, transverse, content.occupied_cell_count)
+        body = _unpack(terminal.inward_read,(b-a,transverse))
+        if _terminal_scene(body,front,interval,query,content) != terminal.scene_witnesses:
+            raise ValueError('guarded terminal changed its connected original scene')
+    reserve_scene_inventory(work, content.occupied_cell_count)
+    cells = _scene_candidate_cells(content,evidence.terminal_reads,query)
+    if tuple((parent,box) for box,parent,_ in evidence.original_cell_colors) != cells:
+        raise ValueError('guarded ordinals changed the original content cell inventory')
+    reserve_scene_color_reads(work, cells, len(planes), record_colors=True)
+    expected_cells = []
+    normals = planes[:, :3]
+    offsets = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
+    for box, parent, rgb in evidence.original_cell_colors:
+        if not all(0 <= code <= 65535 and 2*code == int(2*code) for code in rgb):
+            raise ValueError('guarded cell color is outside native sample precision')
+        if np.max(np.asarray(rgb) @ normals.T + offsets) > 0:
+            region = spatial_support_region_index(traces,(box.left+box.right-1)/2)
+            expected_cells.append((box,region,parent))
+    if tuple(expected_cells) != evidence.original_content_cells:
+        raise ValueError('guarded ordinals changed the original non-stock scene cells')
+    partition = observe_material_partition(ordered_shape,barriers,traces,
+        tuple((box,region) for box,region,_ in expected_cells),trace_guard_px=1,expected_photo_count=count,work_budget=work)
+    if partition != evidence.partition:
+        raise ValueError('guarded source ordinals changed compartment membership or unassigned cells')
+    positions = guarded_direct_positions(inputs.sequence_edges, measurements)
+    if positions != evidence.original_direct_positions:
+        raise ValueError('guarded source ordinals changed the complete original role peak coordinates')
+    reserve_guarded_ordinal_membership(work, expected_cells, positions)
+    _validate_guarded_faces(evidence, inputs, donors[-1], resolutions, work)
+    if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
+        raise ValueError('guarded source ordinals lost or repeated an original source stage')
+
+
+def validate_guarded_raster_summary(evidence, work, lane, measurement, extent, *, read_proof):
+    inputs = _registered_raster_inputs(evidence, lane, read_proof)
+    raw_content = lane.get('native_raster_content')
+    if not isinstance(raw_content, list) or any(not isinstance(row, dict) for row in raw_content):
+        raise ValueError('guarded source ordinals lost the original content ledger')
+    matching = [row for row in raw_content if row.get('lane_id') == lane['lane_id']]
+    if len(matching) != 1:
+        raise ValueError('guarded source ordinals lost their uniquely registered content lane')
+    content = read_proof(matching[0], ContentOccupancyObservationSet)
+    ordered_shape = ((extent.width, extent.height) if measurement['layout'] == 'horizontal'
+                     else (extent.height, extent.width))
+    spec = lane['template_spec']
+    validate_guarded_raster_ordinal(evidence, inputs, content, work, source_id=measurement['source_id'],
+        ordered_shape=ordered_shape, direction=spec['direction'], count=spec['count'])

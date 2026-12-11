@@ -2230,9 +2230,13 @@ gradient、全部顶点的 first-order gap，并要求 `gap <= robust_fit_tolera
 原子的单扩展；均不可行才闭合该极大解释，否则拒绝这份非极大解释。完整并集不可行时才分支，加入
 原子后仍用同一联合原始物理域过滤待选及排除集合，不以成对相容代替联合可行性。
 同一 scope 的原子、anchor、原始 transition、query 与尺度固定后，初始／分支过滤和极大性扩展可以
-按原整数 mask 复用已完成的完整 raw 核验布尔结果。True／False 均保留；不复用子集、超集或其它
-scope，不缓存物理多边形、拟合、角色或搜索分组。Anchor 与真实 whole-union 查询继续实际核验，
+按原整数 mask 复用已完成的完整 raw 核验布尔结果。True／False 均保留，结果与完整 mask 一一对应。
+Anchor 与真实 whole-union 查询继续实际核验，
 预算耗尽、异常或未完成的检查不得进入缓存。
+同一 scope 余额允许时，可保留前四个原始 interval 完整裁剪后的联合顶点或空集。仅当四个有序 interval、
+斜率范围和 reference 完全相同才复用，随后按原顺序核验本次输入的其余约束。最多保存 32 份。
+前置预留 `512+3072C` bytes（C 为条数上限），计入普通及逐照片精测预检。报告分别登记实际裁剪、
+前缀查询、命中与存入数量，完整集合访问继续计入原 4096 次额度。结束、耗尽或异常均释放前缀。
 上述三类用途在原 memo 未命中后，可先核验完整 raw union 是否存在同 trace 的不同 transition。索引分别
 按精确 raw identity 与 trace coordinate 建立 30-bit 分词位集；合并后两者基数相等，才继续原完整物理核验。
 共享同一 raw 不构成冲突；不同 raw 共用同一 trace 才拒绝。前置拒绝不写入物理 memo、不计实际访问 V，
@@ -2304,8 +2308,8 @@ Raster trace 不连续不等于物理边界不同；完整并集重拟合能够�
 pending 中的每个原子也已分别与该 required 的完整原始 union 一起核验。因此 pending 至多一个时，
 whole-union 直接复用这份相同集合证明，以 `union_lookahead_reuse_count` 单独记账，不再消耗实际
 oracle 访问；两个及以上 pending 仍完整求交，不能用两两相容代替联合域。Excluded 的极大性扩展仍
-逐项查询，只有相同完整 mask 的已完成结果才能复用；不新增成员、不缓存子集、不改变 raw、权限或
-每条 lane 的 4096 次实际核验上限。
+逐项查询，只有相同完整 mask 的已完成布尔结果才能复用。每条 lane 继续使用原 raw、成员、权限与
+4096 次实际核验上限。
 令一次 scope 有 A 个原子、T 个原始 transition、Q 条 query trace、V 次实际访问、N 个搜索节点：
 原子输入访问不超过 `AV`，raw union 输入不超过 `ATV`，identity 检查不超过 `TV`；每个无身份冲突集合至多 Q 条约束，
 裁剪至多 `2Q` 次、顶点检查至多 `4Q²+10Q` 次，极大性检查至多 `AN`。临时 DFS 深度至多 A，
@@ -3833,14 +3837,28 @@ evidence group 均不重复。经原图分隔与终端独立确认的完整照�
 登记到同一直接边，独立的聚合原峰与直接边须在同一已测材料上通过双尺度核验。首尾实测终端和不同材料组
 形成两组独立原生 W。尺寸采用原生边完整位置区间和格式物理范围，每个保留成员仍独立接受共同 W/H 和窗口检查。
 
+原体系无法计划实际读数时，`native_raster_guarded_partition.py` 可用原登记的三区域分隔读区、同源窄
+带和已登记别名，核验由弯曲片基构成的完整分隔。各原测线上的材料须处于同一连通域，其两端各接到真实
+TIFF 外缘。颜色前置过滤只排除必然超出原片基色域的像素，剩余像素沿用完整色域判定。
+两端原图界面在原测线上须精确命中。漏登记的接点只用同查询、同尺度和同极性的唯一原峰补齐，完整保留
+原峰、补充点及同一实际外缘的其它身份。向内连通区按原图独立核验三处横向场景。
+完全落入单一分区的原场景格可核验历史解释的照片序号。触及片基或小孔的格继续待核，触及多个照片区则整批
+沿用原判断。片带外缘保留为独立事实，照片边、宽高、短轴竞争及裁切继续核验各自原证据。
+每侧按同一分隔读区内唯一登记的直接边与 broad 别名复测。两条原峰族保留各自坐标和极性，双尺度原 RGB
+须与同一已测片基连通并通过所有原测线。分隔内侧和外侧可独立成立。已确认的原角色只能恢复同一历史
+成员被投影移除的原绑定，保持局部用途和完整区间，继续执行该成员各项资格核验。原角色仍有分区歧义时
+不得恢复。规划、掩码解码、局部连通和双尺度取样在同一原图余额内逐阶段预付。
+
 `CommonPhaseOutput` 仅在单 lane 的实际原图分区、完整历史集合、独立共同 W/H、全部 aperture 成员预算及
 逐序号纹理保护均成立时生成。正式身份归属于共同裁切，原长轴解释继续保留。选中前使用实际共同多边形执行
 内容核验，选中后继续通过整源 Candidate／Decision Gate 和原 TIFF 写出流程。
 
-完整历史验证自报告 schema 195 起提供。schema 231 保存原图分区、共用工作账本、原生外缘接头、局部短边
+完整历史验证自报告 schema 195 起提供。schema 232 保存原图分区、共用工作账本、原生外缘接头、局部短边
 反证、长引片测线和原始 RGB 中位数、首尾独立宽度边对与正式共同选择。
 直接分区来源保存原料测量、真实末端、原场景登记、已付费的局部读区、分隔掩码和独立边对关联。
 报告校验复算采集时的掩码摘要，并重放读区、掩码连通性和分区。
+弯曲分隔路径保存原锚点归属、片基颜色过滤与原连通掩码、完整场景格、未归属项和单侧原峰连接。
+普通报告从原注册测量重放读区、分隔、原峰关联和实际费用，开发详情重放全部历史成员。
 黄金 record／summary 为 46／48。
 `PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
 由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留完整 producer 账本、
@@ -4740,6 +4758,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员、独立 W/H/Cross 资格、完整共同窗口以及独立共同输出身份；原相位竞争保持 |
 | `photo_geometry/native_aperture_compartments.py`、`native_compartment_work.py` | 原 TIFF 分隔、终端与照片分区的独立关联；完整来源工作和继续存活的测量记账 |
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |
+| `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
 | `photo_geometry/template_phase_native_output.py`、`template_cross_numeric_reuse.py` | 历史成员自己的原生域与完整输入核对、同源完整数值复用、独立逐照片输出资格；不借用当前解释权限或选择历史解释 |
 | `photo_geometry/template_member_numeric_work.py`、`template_cross_numeric_work.py`、`template_photo_frame_output_work.py` | 条件原生输出的实际比较、构造／验证／窗口循环与临时内存预留，沿用原历史工作池 |
 | `photo_geometry/template_member_refutation.py` | 归约本成员的明确原生物理反证；保留完整记录，解除具名条件解释的共同窗口义务；不将缺证当排除或选择 winner |

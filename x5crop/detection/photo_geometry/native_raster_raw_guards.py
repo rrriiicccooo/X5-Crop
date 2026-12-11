@@ -1,0 +1,180 @@
+"""Plan bounded native stock reads from the complete registered raw faces."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+import math
+
+from ...domain import ObservationId
+from .model import BoundaryRole, QueryPurpose, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count
+from .observation_types import BoundaryEdgeMeasurementBasis
+
+
+@dataclass(frozen=True, slots=True)
+class RawDividerGuard:
+    left_ids: tuple[ObservationId, ...]
+    right_ids: tuple[ObservationId, ...]
+    read_interval: tuple[int, int]
+    trace_guards: tuple[tuple[int, int, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RawExteriorFace:
+    observation_id: ObservationId
+    original_transition_ids: tuple[ObservationId, ...]
+    supplemental_transition_ids: tuple[ObservationId, ...]
+    exact_front_samples: tuple[tuple[int, int, ObservationId], ...]
+
+
+def associate_raw_exterior_faces(edges, measurements, traces, coordinates, *, increasing):
+    """Associate actual TIFF contacts to unchanged peaks in the same registered query."""
+    direct_bases = (BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+    windows = tuple(measurement for measurement in measurements if measurement.coverage.complete
+                    and measurement.query.purpose == QueryPurpose.SEQUENCE_ANCHOR_WINDOW
+                    and measurement.query.trace_positions_px == traces)
+    direct = tuple(point for measurement in windows for point in measurement.transitions)
+    broad = tuple(point for measurement in windows for point in measurement.broad_material_transitions)
+    records = {point.transition_id: point for point in (*direct, *broad)}
+    original = defaultdict(list)
+    for is_broad, collection in ((False, direct), (True, broad)):
+        for point in collection:
+            if not point.physical_position_interval_px.contains(float(coordinates[point.trace_coordinate_px])
+                    + (-.5 if increasing else .5)):
+                continue
+            original[(point.query_id, point.trace_coordinate_px, point.polarity, is_broad)].append(point)
+    result = []
+    for edge in edges:
+        pixels = tuple(records.get(identity) for identity in edge.transition_ids)
+        is_broad = edge.measurement_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
+        if (not pixels or (not is_broad and edge.measurement_basis not in direct_bases)
+                or not edge.qualified_anchor_roles or any(point is None for point in pixels)):
+            continue
+        queries = {p.query_id for p in pixels}
+        if len(queries) != 1:
+            continue
+        query, = queries
+        owned = {p.trace_coordinate_px:p for p in pixels}
+        if independent_spatial_support_count(traces, tuple(sorted(owned))) != SPATIAL_SUPPORT_REGION_COUNT:
+            continue
+        samples, supplement = [], []
+        for trace in traces:
+            choices = original.get((query, trace, edge.polarity, is_broad), ())
+            direct_point = owned.get(trace)
+            if direct_point is not None:
+                if direct_point not in choices:
+                    break
+                point = direct_point
+            elif len(choices) == 1 and not original.get((query, trace, -edge.polarity, is_broad)):
+                point, = choices
+                supplement.append(point.transition_id)
+            else:
+                break
+            samples.append((trace, int(coordinates[trace]), point.transition_id))
+        if len(samples) == len(traces):
+            result.append(RawExteriorFace(edge.observation_id, edge.transition_ids, tuple(supplement), tuple(samples)))
+    return tuple(result)
+
+
+def _literal_guard(left, right, raw_by_edge, traces, *, maximum_gap, source_limits, minimum_regions):
+    left_raw, right_raw = raw_by_edge[left], raw_by_edge[right]
+    shared = tuple(trace for trace in traces if trace in left_raw and trace in right_raw)
+    if independent_spatial_support_count(traces, shared) < minimum_regions:
+        return None
+    starts = tuple(math.floor(left_raw[trace].maximum) + 1 for trace in shared)
+    stops = tuple(math.ceil(right_raw[trace].minimum) for trace in shared)
+    if any(not 2 <= stop - start <= maximum_gap for start, stop in zip(starts, stops, strict=True)):
+        return None
+    first = math.floor(min(row.minimum for row in left_raw.values()))
+    past = math.ceil(max(row.maximum for row in right_raw.values()))
+    if not source_limits[0] < first < past < source_limits[1]:
+        return None
+    return RawDividerGuard((left,), (right,), (first, past), tuple(zip(shared, starts, stops, strict=True)))
+
+
+def _combine_group(group, raw_by_edge, traces, *, maximum_gap):
+    left_ids = tuple(sorted({identity for guard in group for identity in guard.left_ids}))
+    right_ids = tuple(sorted({identity for guard in group for identity in guard.right_ids}))
+    by_side = []
+    for identities in (left_ids, right_ids):
+        positions = defaultdict(list)
+        for identity in identities:
+            for trace, row in raw_by_edge[identity].items():
+                positions[trace].append(row)
+        by_side.append(positions)
+    left, right = by_side
+    shared = tuple(trace for trace in traces if trace in left and trace in right)
+    if independent_spatial_support_count(traces, shared) != SPATIAL_SUPPORT_REGION_COUNT:
+        return None
+    starts = tuple(math.floor(max(interval.maximum for interval in left[trace])) + 1 for trace in shared)
+    stops = tuple(math.ceil(min(interval.minimum for interval in right[trace])) for trace in shared)
+    if any(not 2 <= stop - start <= maximum_gap for start, stop in zip(starts, stops, strict=True)):
+        return None
+    first = min(item.read_interval[0] for item in group)
+    past = max(item.read_interval[1] for item in group)
+    return RawDividerGuard(left_ids, right_ids, (first, past), tuple(zip(shared, starts, stops, strict=True)))
+
+
+def plan_raw_divider_guards(edges, original_pairs, raw, traces, *, source_limits, direction, maximum_gap,
+                            local_pairs=(), aliases=None):
+    """Retain every compatible raw face in each continuous stock search window."""
+    by_id = {edge.observation_id: edge for edge in edges}
+    raw_by_edge = {}
+    for edge in edges:
+        points = tuple(raw.get(identity) for identity in edge.transition_ids)
+        if not points or any(point is None for point in points):
+            continue
+        rows = {point.trace_coordinate_px: point.physical_position_interval_px for point in points}
+        if len(rows) == len(points):
+            raw_by_edge[edge.observation_id] = rows
+    left_role, right_role = (BoundaryRole.END, BoundaryRole.START) if direction > 0 else (
+        BoundaryRole.START, BoundaryRole.END)
+    broad = tuple(edge for edge in edges if edge.observation_id in raw_by_edge
+                  and edge.measurement_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE)
+    raw_pairs = {(left.observation_id, right.observation_id) for left in broad for right in broad
+                 if left.polarity == -1 and right.polarity == 1
+                 and left_role in left.qualified_anchor_roles and right_role in right.qualified_anchor_roles
+                 and 0 < right.canonical_position_px - left.canonical_position_px <= maximum_gap}
+    raw_pairs.update(original_pairs)
+    planned = tuple(guard for a, b in sorted(raw_pairs) if a in raw_by_edge and b in raw_by_edge
+                    and by_id[a].polarity == -1 and by_id[b].polarity == 1
+                    if (guard := _literal_guard(a, b, raw_by_edge, traces, maximum_gap=maximum_gap,
+                        source_limits=source_limits, minimum_regions=SPATIAL_SUPPORT_REGION_COUNT)) is not None)
+    ordered = sorted(planned, key=lambda guard: guard.read_interval)
+    clusters = []
+    current_past = 0
+    for guard in ordered:
+        start, stop = guard.read_interval
+        if start >= current_past:
+            clusters.append([])
+        clusters[-1].append(guard)
+        current_past = max(current_past, stop)
+    # A local pair can contribute to an existing bounded read, but never
+    # creates its own source divider. The source pixels must close the join.
+    partial = tuple(guard for a, b in local_pairs if a in raw_by_edge and b in raw_by_edge
+                    and by_id[a].polarity == -1 and by_id[b].polarity == 1
+                    if (guard := _literal_guard(a, b, raw_by_edge, traces, maximum_gap=maximum_gap,
+                                                source_limits=source_limits, minimum_regions=1)) is not None)
+    remaining_alternatives = 4 * (len(by_id) + len(original_pairs) + len(local_pairs) + 1)**2
+    remaining_alternatives -= len(clusters) * len(partial)
+    if remaining_alternatives < 0:
+        return ()
+    final = []
+    for cluster in clusters:
+        first = min(guard.read_interval[0] for guard in cluster)
+        past = max(guard.read_interval[1] for guard in cluster)
+        cluster.extend(guard for guard in partial if guard.read_interval[0] < past and first < guard.read_interval[1])
+        if aliases:
+            relevant = tuple((left, right) for guard in cluster for left in guard.left_ids for right in guard.right_ids)
+            extended = set()
+            for left, right in relevant:
+                left_ids = {left} | aliases.get(left, set())
+                right_ids = {right} | aliases.get(right, set())
+                remaining_alternatives -= len(left_ids) * len(right_ids)
+                if remaining_alternatives < 0:
+                    return ()
+                extended.update((a, b) for a in left_ids for b in right_ids)
+            cluster.extend(guard for a, b in sorted(extended) if a in raw_by_edge and b in raw_by_edge
+                           and by_id[a].polarity == -1 and by_id[b].polarity == 1
+                           if (guard := _literal_guard(a, b, raw_by_edge, traces, maximum_gap=maximum_gap,
+                                                       source_limits=source_limits, minimum_regions=1)) is not None)
+        final.append(_combine_group(cluster, raw_by_edge, traces, maximum_gap=maximum_gap))
+    return tuple(final)

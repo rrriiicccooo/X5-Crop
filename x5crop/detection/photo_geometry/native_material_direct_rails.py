@@ -15,6 +15,7 @@ from .native_exterior_cross_support import NATIVE_CODE
 from .native_film_material import NativeFilmMaterialReference, _distance
 from .native_material_compartments import observe_material_side_bridge
 from .native_material_face_connection import ExtendedMaterialCore, NativeMaterialFaceConnection
+from .native_photo_material_membership import _pack
 from .observation_types import NativeSourceExteriorSupport, SeparatorBandObservation
 from .template_photo_support import native_sequence_projection
 
@@ -176,12 +177,20 @@ class NativeApertureRasterMeasurement:
             raise ValueError("native raster measurement requires its complete source order")
 
 
+@dataclass(frozen=True, slots=True)
+class GuardedRasterColorRead:
+    possible_mask_hex: str
+    classified_mask_hex: str
+    numerical_boundary_columns: tuple[int, ...]
+
+
 @dataclass(slots=True)
 class NativeMaterialRasterDivider:
     first: int
     mask: np.ndarray
     material: np.ndarray
     joins: tuple[NativeMaterialRasterJoin, NativeMaterialRasterJoin]
+    guarded_color_read: GuardedRasterColorRead | None = None
 
 
 def _measure_raster_join(pixels, material, plan, *, increasing, short_kernel, long_kernel):
@@ -258,6 +267,10 @@ def observe_material_raster_divider(pixels, plan, planes, traces, *, short_kerne
         block = readings[:, low:high]
         inside = (np.asarray(plan.starts[low:high]) <= rows) & (rows < np.asarray(plan.stops[low:high]))
         dark[:, low:high] = inside & ((block @ vectors.T + bias).max(axis=-1) <= 0)
+    return _connected_raster_stock(readings, plan, dark, traces, short_kernel, long_kernel)
+
+
+def _connected_raster_stock(readings, plan, dark, traces, short_kernel, long_kernel):
     labels, _ = label(dark)
     choices = set.intersection(*(set(map(int, labels[:, trace])) for trace in traces)) - {0}
     if len(choices) != 1:
@@ -272,6 +285,102 @@ def observe_material_raster_divider(pixels, plan, planes, traces, *, short_kerne
     barrier[lower.original_coordinate - plan.first, :int(lower.transverse_bridge_px.maximum) + 1] = True
     barrier[upper.original_coordinate - plan.first, int(upper.transverse_bridge_px.minimum + .5):] = True
     return NativeMaterialRasterDivider(plan.first, barrier, material, joins)
+
+
+_GUARDED_COLOR_TILE_WIDTH = 32
+
+
+def guarded_color_filter_facets(planes):
+    vectors = planes[:, :3]
+    return np.unique(np.concatenate((vectors.argmin(axis=0), vectors.argmax(axis=0))))
+
+
+def reserve_guarded_color_filter(budget, length, width, plane_count, filter_count):
+    sites = length * width
+    tile = min(width, _GUARDED_COLOR_TILE_WIDTH)
+    fixed = 8192 + 256 * width + 64 * plane_count
+    return budget.reserve(NativeCompartmentStage.BARRIER_COLOR_FILTER, 4096 + (16 + 16 * filter_count) * sites,
+        fixed + sites + 24 * length * tile * filter_count)
+
+
+def guarded_color_stripes(possible):
+    width = possible.shape[1]
+    return tuple((low, high, np.any(possible[:, low:high], axis=1))
+                 for low in range(0, width, _GUARDED_COLOR_TILE_WIDTH)
+                 for high in (min(width, low + _GUARDED_COLOR_TILE_WIDTH),))
+
+
+def reserve_guarded_color_raster(budget, length, width, plane_count, long_kernel, stripes):
+    sites = length * width
+    tile = min(width, _GUARDED_COLOR_TILE_WIDTH)
+    fixed = 8192 + 256 * width + 64 * plane_count
+    rail = 2 * (long_kernel + 1)
+    join = 2 * 128 * (width // 2 + 2 * long_kernel + 1)
+    temporary = 26 * sites + 24 * length * tile * plane_count + fixed + join
+    active = sum(int(np.count_nonzero(rows)) * (high - low) for low, high, rows in stripes)
+    admitted = budget.reserve(NativeCompartmentStage.BARRIERS,
+        256 * sites + 16 * plane_count * active + 128 * rail * long_kernel * length,
+        temporary, retain=2 * sites + join)
+    return temporary if admitted else None
+
+
+def reserve_guarded_color_boundary(budget, length, width, plane_count, reserved_bytes):
+    return budget.reserve(NativeCompartmentStage.BARRIER_COLOR_BOUNDARY,
+                          16 * plane_count * length * width, reserved_bytes)
+
+
+def observe_guarded_raster_divider(pixels, plan, planes, traces, guards, *, short_kernel, long_kernel, work_budget):
+    """Use a necessary stock-color filter before evaluating every surviving native pixel."""
+    normal, transverse = pixels.shape[:2]
+    length = plan.past - plan.first
+    if (pixels.dtype != np.uint16 or pixels.ndim != 3 or pixels.shape[2] != 3
+            or not 0 < plan.first < plan.past < normal or length <= 2 * long_kernel
+            or not 0 < short_kernel <= long_kernel or not traces or not 0 <= traces[0] < traces[-1] < transverse
+            or planes.ndim != 2 or planes.shape[1] != 4 or not len(planes) or not np.all(np.isfinite(planes))
+            or any(not plan.first <= first < past <= plan.past or trace not in traces for trace,first,past in guards)):
+        return None
+    vectors = planes[:, :3]
+    bias = planes[:, 3] - NATIVE_CODE * np.abs(vectors).sum(axis=1)
+    indices = guarded_color_filter_facets(planes)
+    selected = vectors[indices]
+    selected_bias = bias[indices]
+    # RGB uint16 conversion is exact. Charge a wide guard around the result of
+    # the three products, their additions and the final addition of the bias.
+    roundoff = 16 * np.finfo(np.float64).eps * (np.abs(bias) + 65535 * np.abs(vectors).sum(axis=1))
+    if not reserve_guarded_color_filter(work_budget, length, transverse, len(planes), len(indices)):
+        return None
+    readings = pixels[plan.first:plan.past]
+    possible = np.empty((length, transverse), dtype=bool)
+    for low in range(0, transverse, _GUARDED_COLOR_TILE_WIDTH):
+        high = min(transverse, low + _GUARDED_COLOR_TILE_WIDTH)
+        possible[:, low:high] = np.all(
+            readings[:, low:high] @ selected.T + selected_bias <= roundoff[indices], axis=-1)
+    stripes = guarded_color_stripes(possible)
+    temporary = reserve_guarded_color_raster(work_budget, length, transverse, len(planes), long_kernel, stripes)
+    if temporary is None:
+        return None
+    dark = np.zeros_like(possible)
+    numerical_boundary_columns = []
+    for low, high, active in stripes:
+        block = readings[:, low:high]
+        if not active.any():
+            continue
+        scores = block[active] @ vectors.T + bias
+        accepted = scores.max(axis=-1) <= 0
+        near = ~np.any(scores > roundoff, axis=-1) & np.any(scores >= -roundoff, axis=-1)
+        if near.any():
+            if not reserve_guarded_color_boundary(work_budget, block.shape[0], block.shape[1], len(planes), temporary):
+                return None
+            exact = (block @ vectors.T + bias).max(axis=-1) <= 0
+            accepted[near] = exact[active][near]
+            numerical_boundary_columns.append(low)
+        dark[active, low:high] = accepted & possible[active, low:high]
+    result = _connected_raster_stock(readings, plan, dark, traces, short_kernel, long_kernel)
+    if result is not None and all(result.material[first-plan.first:past-plan.first, trace].any()
+                                  for trace, first, past in guards):
+        result.guarded_color_read = GuardedRasterColorRead(_pack(possible), _pack(dark), tuple(numerical_boundary_columns))
+        return result
+    return None
 
 
 def extend_measured_material_at_traces(pixels, divider, edges, planes, traces, *, radius, work_budget):

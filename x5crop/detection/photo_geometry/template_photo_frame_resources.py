@@ -6,7 +6,7 @@ from enum import Enum
 from .model import BoundaryRole, MINIMUM_INDEPENDENT_SUPPORT_REGIONS
 from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, NativeMembershipFitPrefix,
-    _ALTERNATIVE_ANCHOR_CACHE_BYTES, _cache_temporary_bytes, _identity_memory_plan,
+    _ALTERNATIVE_ANCHOR_CACHE_BYTES, _identity_memory_plan, membership_scratch_forecast,
 )
 from .template_registration import RegisteredCrossEvidence, cross_membership_parents
 
@@ -53,7 +53,7 @@ def photo_frame_membership_resource_bounds(registered, raw_count, trace_count, v
         references=sum(len(group) for group in parent.member_transition_groups)
         plan=_identity_memory_plan(count,anchors,raw_count,references,raw,trace_count,
                                    visit_budget,0,anchor_policy=policy)
-        scratch=max(scratch,sum(plan[:-1])+_cache_temporary_bytes(count,visit_budget))
+        scratch=max(scratch,membership_scratch_forecast(plan,count,trace_count,visit_budget))
         scope_headers+=8192+(_ALTERNATIVE_ANCHOR_CACHE_BYTES
                             if policy==MembershipAnchorPolicy.ALTERNATIVES else 0)
         atom_total+=count;largest=max(largest,count)

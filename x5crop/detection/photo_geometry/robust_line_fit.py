@@ -56,17 +56,17 @@ def _clip_line_region(
         _work["polygon_vertex_evaluation_count"] += len(vertices) + 1
     previous = vertices[-1]
     previous_value = position_coefficient * previous[0] + slope_coefficient * previous[1] - limit
-    if abs(previous_value) <= LINE_REGION_ARITHMETIC_EPSILON_PX:
-        previous_value = 0.0
-    previous_inside = previous_value <= 0.0
+    epsilon = LINE_REGION_ARITHMETIC_EPSILON_PX
+    previous_inside = previous_value <= epsilon
     for current in vertices:
         current_value = position_coefficient * current[0] + slope_coefficient * current[1] - limit
-        # Keep the existing closed-set arithmetic allowance at each vertex.
-        if abs(current_value) <= LINE_REGION_ARITHMETIC_EPSILON_PX:
-            current_value = 0.0
-        current_inside = current_value <= 0.0
+        current_inside = current_value <= epsilon
         if previous_inside != current_inside:
-            fraction = previous_value / (previous_value - current_value)
+            # Only crossings consume the epsilon-snapped signed distances.
+            # Keep the original closed-set convention and interpolation order.
+            first_distance = 0.0 if previous_inside and previous_value >= -epsilon else previous_value
+            second_distance = 0.0 if current_inside and current_value >= -epsilon else current_value
+            fraction = first_distance / (first_distance - second_distance)
             point = (
                 previous[0] + fraction * (current[0] - previous[0]),
                 previous[1] + fraction * (current[1] - previous[1]),
@@ -89,6 +89,7 @@ def physical_line_region(
     reference_trace_px: float,
     *,
     work: dict[str, int] | None = None,
+    prefix_preparation: LinePrefixPreparation | None = None,
 ) -> PhysicalLineRegion | None:
     """Retain all raw-physical straight-line states without another fit or LP.
 
@@ -102,7 +103,7 @@ def physical_line_region(
         raise ValueError("physical line inputs are invalid")
     return physical_line_region_in_slopes(
         trace_intervals, FiniteInterval(-maximum_slope, maximum_slope),
-        reference_trace_px, work=work,
+        reference_trace_px, work=work, prefix_preparation=prefix_preparation,
     )
 
 
@@ -112,6 +113,7 @@ def physical_line_region_in_slopes(
     reference_trace_px: float,
     *,
     work: dict[str, int] | None = None,
+    prefix_preparation: LinePrefixPreparation | None = None,
 ) -> PhysicalLineRegion | None:
     """Shared clipping owner; optional counters do not alter its arithmetic."""
 
@@ -121,24 +123,77 @@ def physical_line_region_in_slopes(
         or any(not math.isfinite(trace) for trace, _ in trace_intervals)
     ):
         raise ValueError("physical line inputs are invalid")
-    first_trace, interval = trace_intervals[0]
+    remaining = trace_intervals
+    if prefix_preparation is not None and len(trace_intervals) >= LINE_PREFIX_RAW_INTERVALS:
+        vertices = prefix_preparation.clip(trace_intervals[:LINE_PREFIX_RAW_INTERVALS],
+                                           slopes, reference_trace_px, work)
+        remaining = remaining[LINE_PREFIX_RAW_INTERVALS:]
+    else:
+        vertices = _line_region_seed(trace_intervals[0], slopes, reference_trace_px)
+    if vertices:
+        vertices = _clip_trace_intervals(vertices, remaining, reference_trace_px, work=work)
+    return PhysicalLineRegion(reference_trace_px, vertices) if vertices else None
+
+
+def _line_region_seed(first, slopes, reference_trace_px):
+    first_trace, interval = first
     distance = first_trace - reference_trace_px
     offsets = (slopes.minimum * distance, slopes.maximum * distance)
     minimum = interval.minimum - max(offsets)
     maximum = interval.maximum - min(offsets)
-    vertices = (
+    return (
         (minimum, slopes.minimum),
         (maximum, slopes.minimum),
         (maximum, slopes.maximum),
         (minimum, slopes.maximum),
     )
-    for trace, interval in trace_intervals:
+
+
+def _clip_trace_intervals(vertices, intervals, reference_trace_px, *, work):
+    for trace, interval in intervals:
         distance = trace - reference_trace_px
         vertices = _clip_line_region(vertices, 1.0, distance, interval.maximum, _work=work)
         vertices = _clip_line_region(vertices, -1.0, -distance, -interval.minimum, _work=work)
         if not vertices:
-            return None
-    return PhysicalLineRegion(reference_trace_px, vertices)
+            return ()
+    return vertices
+
+
+LINE_PREFIX_RAW_INTERVALS = 4
+LINE_PREFIX_CACHE_MAXIMUM_ENTRIES = 32
+
+
+def line_prefix_cache_bound(entry_count):
+    # Include input pairs, tuple/slice scratch, at most 12 retained vertices
+    # and the dictionary entry for each four-interval prefix.
+    return 512 + 3072 * entry_count if entry_count else 0
+
+
+class LinePrefixPreparation:
+    """Reuse only a completely clipped initial raw prefix within one scope."""
+
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.clipped = {}
+
+    def clip(self, prefix, slopes, reference, work):
+        key = (prefix, slopes, reference)
+        vertices = self.clipped.get(key)
+        if work is not None:
+            work["polygon_prefix_lookup_count"] += 1
+        if vertices is None:
+            initial = _line_region_seed(prefix[0], slopes, reference)
+            vertices = _clip_trace_intervals(initial, prefix, reference, work=work)
+            if len(self.clipped) < self.capacity:
+                self.clipped[key] = vertices
+                if work is not None:
+                    work["polygon_prefix_cache_entry_count"] += 1
+        elif work is not None:
+            work["polygon_prefix_reuse_count"] += 1
+        return vertices
+
+    def clear(self):
+        self.clipped.clear()
 
 
 def physical_line_region_intersection_work_bound(
