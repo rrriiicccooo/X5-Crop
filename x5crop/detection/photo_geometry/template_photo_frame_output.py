@@ -18,7 +18,7 @@ from .template_direct_role_authority import DirectRoleAuthorityBasis
 from .template_feasible_geometry import project_format_placement, support_connections_share_feasible_direction
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import common_h_output_footprint,output_footprint_from_template_placement
-from .native_support_connections import NativeSupportConnectionEvidence
+from .native_support_connections import NativeSupportConnectionEvidence, remaining_exterior_value_visits
 from .template_photo_frame_height import (
     frame_partial_role_aperture_authority,native_photo_frame_height_calibration,
     native_photo_frame_height_measurement_bounds,
@@ -421,6 +421,9 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             exterior_spent = 0
             exterior_retained = 4096
             exterior_live_bytes = exterior_prior_retained_bytes + plan.retained_byte_bound + plan.member_storage_bound
+            if exterior_observe is not None:
+                exterior_value_visit_bound = remaining_exterior_value_visits(
+                    exterior_value_visit_bound, support_connection_evidence, batch, projections, frame_indices)
             for ordinal, indices in enumerate(frame_indices, 1):
                 common_count+=1
                 if numeric_work is not None:
@@ -442,8 +445,9 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                         size_proof=size_proof,
                         maximum_visits=max(0, exterior_value_visit_bound - exterior_spent),
                         maximum_bytes=max(0, maximum_bytes - exterior_live_bytes - exterior_retained),
-                        observe=lambda frame, anchor, request: exterior_observe(
-                            group[0].width_axis, frame, anchor, request),
+                        observe=lambda frame, anchor, request, **evidence: exterior_observe(
+                            group[0].width_axis, frame, anchor, request, **evidence),
+                        earlier_reads=exterior_reads,
                     )
                     exterior_reads.extend(observations)
                     exterior_spent += sum(item.plan.value_visit_bound for item in observations)

@@ -271,7 +271,7 @@ def _replay_frame_exterior_stage(typed, extent, projections):
             size_proof=typed.native_photo_output_size_proof,
             maximum_visits=max(0,stage.maximum_value_visits-visits),
             maximum_bytes=max(0,stage.maximum_temporary_bytes-stage.prior_live_bytes-retained),
-            observe=replay.observe,
+            observe=replay.observe, earlier_reads=observed,
         )
         observed.extend(attempts)
         retained += sum(item.retained_byte_bound for item in attempts)

@@ -253,11 +253,11 @@ def _isolated_incompatible_pixels(mask):
     return count == np.count_nonzero(mask)
 
 
-def observe_exterior_cross(pixels, plan):
+def observe_exterior_cross(pixels, plan, *, prior=None):
     if isinstance(plan, CarrierExteriorPlan):
         return observe_carrier_extent(pixels, plan)
     if isinstance(plan, ScopedCarrierExtentPlan):
-        return observe_scoped_carrier_extent(pixels, plan)
+        return observe_scoped_carrier_extent(pixels, plan, prior=prior)
     start, stop = plan.source_trace_interval
     first, last = plan.source_normal_interval
     stride, window = plan.cell_size, plan.flank_size
@@ -377,7 +377,7 @@ class ExteriorCrossReplay:
     def __init__(self, stage):
         self._reads = iter(stage.reads)
 
-    def observe(self, ordinal, anchor, request):
+    def observe(self, ordinal, anchor, request, *, prior=None):
         current = next(self._reads, None)
         if current is None or (current.frame_ordinal, current.anchor_ordinal, current.plan) != (ordinal,anchor,request):
             raise ValueError("exterior support changed its original output and raw measurement scope")
@@ -385,7 +385,7 @@ class ExteriorCrossReplay:
             if isinstance(request, CarrierExteriorPlan):
                 validate_carrier_extent(current.observation, request)
             elif isinstance(request, ScopedCarrierExtentPlan):
-                validate_scoped_carrier_extent(current.observation, request)
+                validate_scoped_carrier_extent(current.observation, request, prior=prior)
             else:
                 validate_exterior_cross_observation(current.observation, request)
         return current.observation
@@ -429,6 +429,7 @@ def _reused_carrier(batch, scope, target):
 
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
+    earlier_reads=(),
 ):
     from .output_model import OutputBoundaryUse
     from .template_feasible_geometry import refine_inferred_bottom_projection
@@ -464,12 +465,24 @@ def apply_registered_exterior_support(
             )
             if carrier_plan is None:
                 carrier_plan = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior)
-            if (carrier_plan is None or carrier_plan.temporary_byte_bound > maximum_bytes
-                    or carrier_plan.value_visit_bound > maximum_visits):
-                return output, (), False
-            carrier = observe(ordinal, ordinal, carrier_plan)
-            report_read = ScopedCarrierExtentRead if isinstance(carrier_plan, ScopedCarrierExtentPlan) else CarrierExteriorRead
-            reads = (report_read(ordinal, ordinal, carrier_plan, carrier),)
+            if (carrier_plan is not None and carrier_plan.temporary_byte_bound <= maximum_bytes
+                    and carrier_plan.value_visit_bound <= maximum_visits):
+                carrier = observe(ordinal, ordinal, carrier_plan)
+                report_read = (ScopedCarrierExtentRead if isinstance(carrier_plan, ScopedCarrierExtentPlan)
+                               else CarrierExteriorRead)
+                reads = (report_read(ordinal, ordinal, carrier_plan, carrier),)
+            prior = next((item for item in reversed(earlier_reads)
+                if isinstance(item, ScopedCarrierExtentRead) and item.frame_ordinal == item.anchor_ordinal == ordinal - 1
+                and item.observation.protected_normal_interval_px is not None), None)
+            if (carrier is None or carrier.protected_normal_interval_px is None) and prior is not None:
+                neighbor = batch.assessments[ordinal - 2]
+                continued = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior,
+                                                       neighbor=neighbor, prior=prior.observation)
+                if (continued is not None
+                        and continued.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) <= maximum_visits
+                        and continued.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) <= maximum_bytes):
+                    carrier = observe(ordinal, ordinal - 1, continued, prior=prior.observation)
+                    reads = (*reads, ScopedCarrierExtentRead(ordinal, ordinal - 1, continued, carrier))
             if carrier is None or carrier.protected_normal_interval_px is None:
                 return output, reads, False
         def rebuild(limits):

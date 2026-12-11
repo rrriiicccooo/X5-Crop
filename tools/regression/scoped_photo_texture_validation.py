@@ -186,11 +186,14 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
         return
     if (stage.source_id, stage.source_extent) != (source_id, source_extent):
         raise ValueError("carrier protection borrowed another TIFF")
+    verified_scoped_carriers = {}
     for read in stage.reads:
         if isinstance(read.plan, CarrierExteriorPlan) and read.observation is not None:
             validate_carrier_extent(read.observation, read.plan)
         elif isinstance(read, ScopedCarrierExtentRead):
-            if not 1 <= read.frame_ordinal <= len(collection.assessments) or read.anchor_ordinal != read.frame_ordinal:
+            if (not 1 <= read.frame_ordinal <= len(collection.assessments)
+                    or read.anchor_ordinal != read.frame_ordinal and (
+                        read.anchor_ordinal != read.frame_ordinal - 1 or read.anchor_ordinal not in verified_scoped_carriers)):
                 raise ValueError('scoped carrier protection left its original Frame position')
             assessment = collection.assessments[read.frame_ordinal - 1]
             axis = int(assessment.registration.scope.domain.width_axis.value == 'y')
@@ -198,11 +201,15 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
                           else (source_extent.width, source_extent.height))
             footprint = attempt.common_output.output_footprints[read.frame_ordinal - 1]
             traces = tuple(point[axis] for point in footprint.mandatory_source_footprint)
+            neighbor = None if read.anchor_ordinal == read.frame_ordinal else collection.assessments[read.anchor_ordinal - 1]
+            prior = None if neighbor is None else verified_scoped_carriers[read.anchor_ordinal]
             expected = scoped_carrier_extent_plan(dimensions, FiniteInterval(min(traces), max(traces)),
-                                                   assessment, collection.scoped_exterior)
+                                                   assessment, collection.scoped_exterior, neighbor=neighbor, prior=prior)
             if expected is None or read.plan != expected:
                 raise ValueError('scoped carrier protection changed its original photo fronts or width')
-            validate_scoped_carrier_extent(read.observation, expected)
+            validate_scoped_carrier_extent(read.observation, expected, prior=prior)
+            if neighbor is None and read.observation.protected_normal_interval_px is not None:
+                verified_scoped_carriers[read.frame_ordinal] = read.observation
     if not stage.reused_carrier_frame_ordinals:
         return
     texture = collection.scoped_texture

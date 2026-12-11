@@ -394,12 +394,13 @@ def validate_photo_frame_output_replay(
                 budget = native_support_connection_budget(prepared,replayed,
                     additional_retained_temporary_bytes=additional_retained_temporary_bytes)
                 remaining = max(0, budget.maximum_value_visits -
-                                (0 if support is None else support.work.allocated_value_visit_bound))
+                                (0 if support is None else support.work.source_visit_bound))
                 prior = budget.prior_retained_byte_bound + (0 if support is None else support.work.retained_bytes)
                 capture = ExteriorCrossReplay(exterior)
                 exterior_args = {
                     "exterior_source_id": exterior.source_id,
-                    "exterior_observe": lambda _width,frame,anchor,plan: capture.observe(frame,anchor,plan),
+                    "exterior_observe": lambda _width, frame, anchor, plan, **evidence: capture.observe(
+                        frame, anchor, plan, **evidence),
                     "exterior_value_visit_bound": remaining,
                     "exterior_prior_retained_bytes": prior,
                 }

@@ -135,6 +135,10 @@ class NativeSupportConnectionWork:
     def allocated_value_visit_bound(self):
         return self.value_visit_bound + self.consumer_reservation_value_visit_bound
 
+    @property
+    def source_visit_bound(self):
+        return self.allocated_value_visit_bound + self.pixel_query_count
+
 
 @dataclass(frozen=True)
 class NativeSupportConnectionEvidence:
@@ -173,8 +177,7 @@ class NativeSupportConnectionEvidence:
                     for batch in (self.flank_batch, self.interior_batch))
                 or self.work.pixel_query_count != sum(batch.pixel_query_count
                     for batch in (self.batch, self.flank_batch, self.interior_batch) if batch is not None)
-                or self.work.allocated_value_visit_bound + self.work.pixel_query_count
-                    > self.budget.maximum_value_visits
+                or self.work.source_visit_bound > self.budget.maximum_value_visits
                 or self.work.peak_temporary_bytes > self.budget.remaining_temporary_bytes):
             raise ValueError('support connections lost their complete source/work ledger')
         for request, assessment in zip(self.requests, self.assessments, strict=True):
@@ -695,7 +698,7 @@ def _finish_constraints(prepared, measurements, source_id, source_extent):
     return tuple(assessments)
 
 
-def _consumer_reservation(collection, assessments):
+def _consumer_reservation(collection, assessments, state_counts=None):
     """Capacity for compact whole-span consumption by every shared member.
 
     No placement may use this reservation for a partial span. The output
@@ -705,7 +708,7 @@ def _consumer_reservation(collection, assessments):
     """
     by_id = {a.observation_id: a.constraint for a in assessments if a.constraint is not None}
     visits = 0
-    for assessment in collection.assessments:
+    for frame, assessment in enumerate(collection.assessments):
         for index in assessment.enclosing_member_indices:
             fit = assessment.member_fits[index]
             connections = tuple(by_id[b.observation_id] for b in fit.direct_bindings
@@ -715,7 +718,8 @@ def _consumer_reservation(collection, assessments):
                 vertices = sum(len(c.physical_line_region.vertices) for c in connections)
                 rows = sum(len(c.trace_coordinates_px) + len(c.query_trace_coordinates_px)
                            for c in connections)
-                visits += 1024 * (256 * (critical + 16) + 128 * vertices) + 8192 * (rows + 1)
+                states = 1024 if state_counts is None else state_counts[frame][index]
+                visits += states * (256 * (critical + 16) + 128 * vertices) + 8192 * (rows + 1)
                 pair = fit.enclosing_support_pair
                 measured = (len(pair.top_trace_coordinates_px), len(pair.bottom_trace_coordinates_px))
                 carried_vertices = sum(len(domain.physical_line_region.vertices)
@@ -727,6 +731,27 @@ def _consumer_reservation(collection, assessments):
                 visits += 3 * (4096 + 512 * (vertices + carried_vertices)
                     + 128 * sum((2 * traces + 5) ** 2 for traces in measured))
     return visits
+
+
+def remaining_exterior_value_visits(remaining, support, collection, projections, frame_indices):
+    """Release only the unused whole-output state allowance after materialization."""
+    if support is None or not support.work.consumer_reservation_value_visit_bound:
+        return remaining
+    accounting = 4096 + 128 * (len(projections) + len(support.assessments) + len(support.interior_assessments))
+    if remaining < accounting:
+        return remaining
+    state_counts = tuple(tuple(len(projections[index].frame_states[0])
+                               if projections[index].projected_frame_ordinals == (ordinal,) else 1024
+                               for index in indices)
+                         for ordinal, indices in enumerate(frame_indices, 1))
+    if (tuple(map(len, state_counts)) != tuple(len(assessment.member_fits) for assessment in collection.assessments)
+            or any(not 0 < count <= 1024 for counts in state_counts for count in counts)):
+        raise ValueError('support reservation lost its complete original member or state bounds')
+    used = (_consumer_reservation(collection, support.assessments, state_counts)
+            + 2 * _consumer_reservation(collection, support.interior_assessments, state_counts))
+    if used > support.work.consumer_reservation_value_visit_bound:
+        raise ValueError('materialized support consumption exceeded its original reservation')
+    return remaining - accounting + support.work.consumer_reservation_value_visit_bound - used
 
 
 def _run_support_connections(collection, measurements, source_id, source_extent, budget, measure):
@@ -992,7 +1017,7 @@ def _run_interior_support(evidence, collection, measure):
     supplement = None
 
     def fits(value_visits, peak_bytes):
-        return (work.allocated_value_visit_bound + work.pixel_query_count
+        return (work.source_visit_bound
                 + planned + measured + visits + physical + pixels + value_visits <= budget.maximum_value_visits
                 and peak_bytes <= budget.remaining_temporary_bytes)
 
@@ -1026,7 +1051,7 @@ def _run_interior_support(evidence, collection, measure):
         live = retained+planner_bytes
         if not fits(preflight, live):
             return settled()
-        remaining = budget.maximum_value_visits-work.allocated_value_visit_bound-work.pixel_query_count-planned
+        remaining = budget.maximum_value_visits - work.source_visit_bound - planned
         supplement = measure(plans, remaining, budget.remaining_temporary_bytes-live)
         measured = supplement.preflight_value_visit_bound+supplement.completed_value_visit_bound
         pixels = supplement.pixel_query_count

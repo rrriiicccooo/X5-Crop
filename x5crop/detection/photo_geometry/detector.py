@@ -532,13 +532,13 @@ def reconstruct_photo_geometry(
                 exterior_budget = native_support_connection_budget(lane, photo_frame_cross,
                     additional_retained_temporary_bytes=primary_qualification.work.retained_byte_bound)
                 exterior_remaining = exterior_budget.maximum_value_visits - (
-                    0 if support_connections is None else support_connections.work.allocated_value_visit_bound)
+                    0 if support_connections is None else support_connections.work.source_visit_bound)
                 exterior_retained = exterior_budget.prior_retained_byte_bound + (
                     0 if support_connections is None else support_connections.work.retained_bytes)
                 from .native_exterior_cross_support import observe_exterior_cross
-                def observe_frame_exterior(width_axis, _ordinal, _anchor, request):
+                def observe_frame_exterior(width_axis, _ordinal, _anchor, request, *, prior=None):
                     pixels = field.source_rgb if width_axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
-                    return observe_exterior_cross(pixels, request)
+                    return observe_exterior_cross(pixels, request, prior=prior)
 
                 photo_frame_output_attempt=build_photo_frame_common_output(photo_frame_cross,
                     phase=lane.phase_competition,source_geometry=cross_recovery_source or geometry,

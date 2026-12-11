@@ -12,7 +12,8 @@ from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasu
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_support_connections import (
     NativeSupportConnectionAssessment, NativeSupportConnectionBudget, NativeSupportConnectionFailure,
-    _interior_support_requests, _run_complete_support_connections, replay_native_support_connection_evidence,
+    _interior_support_requests, _run_complete_support_connections, remaining_exterior_value_visits,
+    replay_native_support_connection_evidence,
 )
 from x5crop.detection.photo_geometry.native_trace_bridge_measurement import measure_native_trace_bridges
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
@@ -167,6 +168,28 @@ class NativeSupportConnectionsContractTest(unittest.TestCase):
                     e.work.consumer_reservation_value_visit_bound-1))):
             with self.assertRaises(ValueError):
                 replay_native_support_connection_evidence(changed, self.case[2])
+
+    def test_exterior_budget_charges_pixels_and_settles_only_materialized_states(self):
+        evidence = self.evidence
+        work = evidence.work
+        collection = self.case[2]
+        self.assertEqual(work.source_visit_bound - work.allocated_value_visit_bound, work.pixel_query_count)
+        remaining = evidence.budget.maximum_value_visits - work.source_visit_bound
+        count = 3
+        projection = NS(projected_frame_ordinals=(1,), frame_states=((None,) * count,))
+        used = remaining_exterior_value_visits(remaining, evidence, collection, (projection,), ((0,),))
+        unscoped = remaining_exterior_value_visits(remaining, evidence, collection,
+            (NS(projected_frame_ordinals=(), frame_states=projection.frame_states),), ((0,),))
+        per_state = 0
+        for copies, outcomes in ((1, evidence.assessments), (2, evidence.interior_assessments)):
+            for outcome in outcomes:
+                connection = outcome.constraint
+                if connection is not None:
+                    per_state += copies * (256 * (len(connection.protection_trace_intervals_px) + 16)
+                                           + 128 * len(connection.physical_line_region.vertices))
+        self.assertLess(unscoped, remaining)
+        self.assertEqual(used - unscoped, (1024 - count) * per_state)
+        self.assertEqual(remaining_exterior_value_visits(1, evidence, collection, (projection,), ((0,),)), 1)
 
 
 if __name__ == '__main__':
