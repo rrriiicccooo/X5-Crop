@@ -88,11 +88,12 @@ def _sample_interior_rgb(
     indices[0] += origin
     value = coordinates[0]
     for channel, plane in enumerate(planes):
-        value.fill(0.0)
         # Preserve source * row weight * column weight, then the C-order tap
         # sum.  Combining weights first changes truncation at integer ties.
+        np.multiply(plane[indices[0]], weights[0], out=term)
+        term *= weights[1]
+        np.add(0.0, term, out=value)
         for offset, row_weight, column_weight in (
-            (0, weights[0], weights[1]),
             (column_step, weights[0], weights[3]),
             (row_step, weights[2], weights[1]),
             (row_step + column_step, weights[2], weights[3]),

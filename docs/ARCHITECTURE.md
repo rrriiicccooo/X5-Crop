@@ -1137,8 +1137,10 @@ Cross support 编译。全图存在未闭合的 conditional family 时，沿用�
 分开记录。后者保留先前实际发生的登记；前者不能因保留了诊断 fit 就被误认为已经执行早期登记。
 
 `PhotoFrameMeasurementView` 只分区原已完整登记的 TOP／BOTTOM query，不读取新像素或移动 search、
-归一化、峰、纹理核和来源。某照片接纳的原 lattice trace 上全部原峰都进入原 tracker／fitter／family
-owner，重新建立该照片的完整 canonical 和 conditional 竞争。原全图家族、粗测 side 义务和全部原提案
+归一化、峰、纹理核和来源。同一组照片视图对每侧未裁剪的原父项只校验一次全部纹理核，逐视图核对
+相同父对象、源尺寸与当前照片范围。独立构造的视图自行核验完整原父项。某照片接纳的原 lattice
+trace 上全部原峰都进入原 tracker／fitter／family owner，重新建立该照片的完整 canonical 和
+conditional 竞争。原全图家族、粗测 side 义务和全部原提案
 继续保留。新 binding 使用显式 `measurement_scope_id`；无 scope 的全图 Cross input 拒绝局部证据，
 局部 input 也拒绝不同照片的 trace、binding 或 scope。局部可组合性不能反向把全图线段宣布为真实边。
 每个 scope 保存原 query、原生边及角色 fact、完整 trace lattice；新增原始点引用保留原身份，派生观察
@@ -4543,6 +4545,7 @@ winner/runner、provenance、footprint 或输出像素。
 分块缓冲，从原坐标取值并使用精确不等式，无需另建坐标、浮点 RGB、旋转图或 mask。
 共享 kernel 保留 SciPy `order=1` 的逐次浮点顺序：第二权重由 `1-(1-frac)` 生成，每个 tap 先乘
 行权重再乘列权重，按 `00,01,10,11` 顺序累加，再截断为 uint16；不能预乘权重或改为四舍五入。
+首个 tap 直接使用已计算的原索引，并将首项与浮点零相加，保留相同的累加语义。
 坐标和数值始终使用 float64，黑色 `cval=0` 与恒等直接 slice 保持。共享 kernel 每块最多 64 行，
 按每像素 `7×8+2×sizeof(intp)+2` bytes 预留坐标、权重、索引、累加／乘积和一次 uint16 gather；
 实际行数进一步收紧，确保不超过原 `24×min(256,ROI高度)×ROI宽度` scratch 上界。连一行也无法

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
 
 from tools.tests.test_photo_domain_support_contract import _measurement, _texture_coverage
 from tools.tests.test_photo_frame_domain_contract import _fixture
@@ -12,6 +13,7 @@ from x5crop.detection.photo_geometry.measurement_model import (
     PhotoBoundaryMeasurementSet,
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.native_background_texture import validate_native_background_textures
 from x5crop.detection.photo_geometry.template_photo_frame_measurement import (
     PhotoFrameMeasurementView,
     photo_frame_measurement_views,
@@ -350,13 +352,28 @@ class PhotoFrameMeasurementViewContractTest(unittest.TestCase):
             top,
             transitions=tuple(
                 replace(transition, native_background_texture=None)
-                if index == 0
+                if index == len(top.transitions) - 1
                 else transition
                 for index, transition in enumerate(top.transitions)
             ),
         )
         with self.assertRaisesRegex(ValueError, "native background texture"):
             photo_frame_measurement_views(missing_texture, bottom, domains)
+        with self.assertRaisesRegex(ValueError, "native background texture"):
+            PhotoFrameMeasurementView(missing_texture, domains[0])
+
+    def test_frame_batch_checks_each_complete_texture_parent_once(self):
+        axis = BoundaryAxis.X
+        top = _rich_measurement(axis, BoundaryRole.TOP)
+        bottom = _rich_measurement(axis, BoundaryRole.BOTTOM)
+        domains = _domains(axis)
+        with patch("x5crop.detection.photo_geometry.template_photo_frame_measurement.validate_native_background_textures",
+                   wraps=validate_native_background_textures) as validate:
+            views = photo_frame_measurement_views(top, bottom, domains)
+        self.assertEqual(len(views), len(domains))
+        self.assertEqual(validate.call_count, 2)
+        self.assertIs(validate.call_args_list[0].args[0], top)
+        self.assertIs(validate.call_args_list[1].args[0], bottom)
 
     def test_foreign_missing_and_duplicate_frame_collections_are_rejected(self):
         top = _rich_measurement(BoundaryAxis.X, BoundaryRole.TOP)

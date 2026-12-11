@@ -7,10 +7,10 @@ spatial support. It is not a new pixel query or source-wide observation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import InitVar, dataclass, replace
 from functools import cached_property
 
-from ...domain import EvidenceState
+from ...domain import EvidenceState, WorkspaceExtent
 from .measurement_model import PhotoBoundaryMeasurementQuery, PhotoBoundaryMeasurementSet
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .native_background_texture import validate_native_background_textures
@@ -67,6 +67,16 @@ def _trace_indices(query, domain):
                  if trace-radius >= interior.minimum and trace+radius <= interior.maximum)
 
 
+@dataclass(frozen=True, slots=True)
+class _ValidatedFrameTextureParent:
+    measurement: PhotoBoundaryMeasurementSet
+    source_extent: WorkspaceExtent
+
+    def __post_init__(self):
+        validate_native_background_textures(self.measurement, self.source_extent,
+                                            PHOTO_BOUNDARY_MEASUREMENT_SPEC)
+
+
 @dataclass(frozen=True)
 class PhotoFrameMeasurementView:
     """All original peaks on all registered traces wholly inside one Frame.
@@ -80,8 +90,9 @@ class PhotoFrameMeasurementView:
 
     parent: PhotoBoundaryMeasurementSet
     domain: PhotoFrameDomainProof
+    _validated_texture: InitVar[_ValidatedFrameTextureParent | None] = None
 
-    def __post_init__(self):
+    def __post_init__(self, _validated_texture):
         if (not isinstance(self.parent, PhotoBoundaryMeasurementSet)
                 or not isinstance(self.domain, _DOMAIN_TYPES)):
             raise TypeError('Frame measurement view requires its complete original query and qualified domain')
@@ -96,10 +107,12 @@ class PhotoFrameMeasurementView:
                 or self.parent.coarse_aggregate is not None
                 or self.domain.common_interior_px is None):
             raise ValueError('Frame measurement view lost a complete original Cross query')
-        # Validate the complete parent before selecting a domain. Missing or
-        # replaced original texture kernels cannot disappear outside the view.
-        validate_native_background_textures(self.parent, self.domain.source_extent,
-                                            PHOTO_BOUNDARY_MEASUREMENT_SPEC)
+        if _validated_texture is None:
+            _ValidatedFrameTextureParent(self.parent, self.domain.source_extent)
+        elif (not isinstance(_validated_texture, _ValidatedFrameTextureParent)
+                or _validated_texture.measurement is not self.parent
+                or _validated_texture.source_extent != self.domain.source_extent):
+            raise ValueError('Frame measurement view borrowed another original texture check')
         if len(self.trace_indices) < 2:
             raise ValueError('Frame measurement view lacks two original registered traces')
 
@@ -190,8 +203,12 @@ def photo_frame_measurement_views(top_measurement, bottom_measurement, domains):
             or any(len(_trace_indices(parent.query,domain)) < 2
                    for parent in (top_measurement,bottom_measurement) for domain in domains)):
         return ()
-    return tuple((PhotoFrameMeasurementView(top_measurement, domain),
-                  PhotoFrameMeasurementView(bottom_measurement, domain)) for domain in domains)
+    # Each parent contains the full original lattice, including textures
+    # outside any one Frame. All views share the two complete checks.
+    top_texture = _ValidatedFrameTextureParent(top_measurement, first.source_extent)
+    bottom_texture = _ValidatedFrameTextureParent(bottom_measurement, first.source_extent)
+    return tuple((PhotoFrameMeasurementView(top_measurement, domain, top_texture),
+                  PhotoFrameMeasurementView(bottom_measurement, domain, bottom_texture)) for domain in domains)
 
 
 @dataclass(frozen=True)
