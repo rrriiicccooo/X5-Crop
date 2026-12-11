@@ -47,6 +47,7 @@ class _UnclosedCollection:
     registration_checkpoint: object = None
     scoped_texture: None = None
     scoped_exterior: None = None
+    scoped_stock_front: None = None
 
 
 def _with_review(detection, review, *, collection=None):
