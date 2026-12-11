@@ -1360,7 +1360,8 @@ def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
     return _build_complete_phase_output(lane, retained_review_bytes=retained_review_bytes,
         preparation=CoarsePairGeometryPreparation(), direct_preparation=DirectRoleInputPreparation(
             inputs.observations, inputs.separator_bands if qualification_bands is None else qualification_bands,
-            inputs.sequence_measurement_sets, inputs.outer_material_boundaries), material_qualification_bands=qualification_bands,
+            inputs.sequence_measurement_sets, inputs.outer_material_boundaries,
+            guarded_ordinals=getattr(lane, "guarded_raster_ordinals", None)), material_qualification_bands=qualification_bands,
         native_preparation=ConditionalNativeFramePreparation(lane,native_measurement_parent,
             source_output_count=source_output_count))
 

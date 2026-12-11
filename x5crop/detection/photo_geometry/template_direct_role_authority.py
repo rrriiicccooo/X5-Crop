@@ -36,6 +36,7 @@ class DirectRoleAuthorityBasis(str, Enum):
     OUTER_MATERIAL_BOUNDARY = "outer_material_boundary"
     NATIVE_APERTURE_SCENE_EDGE = "native_aperture_scene_edge"
     NATIVE_COMPARTMENT_SEPARATOR_EDGE = "native_compartment_separator_edge"
+    NATIVE_COMPARTMENT_FACE = "native_compartment_face"
     SHARED_CONTACT_EDGE = "shared_contact_edge"
 
 
@@ -46,6 +47,7 @@ _UNCONDITIONAL_DIRECT_ROLE_BASES = frozenset(
         DirectRoleAuthorityBasis.SEPARATOR_PAIR,
         DirectRoleAuthorityBasis.NATIVE_APERTURE_SCENE_EDGE,
         DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_SEPARATOR_EDGE,
+        DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_FACE,
         DirectRoleAuthorityBasis.SHARED_CONTACT_EDGE,
     }
 )
@@ -72,6 +74,7 @@ class DirectRoleAuthorityFact:
     width_excluded_material_conflict_ids: tuple[ObservationId, ...] = ()
     conflict_exclusion_width_px: FiniteInterval | None = None
     supporting_native_compartment_band_ids: tuple[ObservationId, ...] = ()
+    supporting_native_compartment_face_ids: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -150,6 +153,10 @@ class DirectRoleAuthorityFact:
             or (DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_SEPARATOR_EDGE in self.bases)
                != bool(self.supporting_native_compartment_band_ids)
             or tuple(sorted(set(self.supporting_native_compartment_band_ids))) != self.supporting_native_compartment_band_ids
+            or (DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_FACE in self.bases)
+               != bool(self.supporting_native_compartment_face_ids)
+            or any(not isinstance(item, ObservationId) for item in self.supporting_native_compartment_face_ids)
+            or tuple(sorted(set(self.supporting_native_compartment_face_ids))) != self.supporting_native_compartment_face_ids
             or (
                 DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR
                 in self.bases
@@ -262,6 +269,7 @@ class _DirectRoleAuthorityLedger:
     ]
     supported_material_roles: frozenset[tuple[ObservationId, BoundaryRole]]
     compartment_roles: dict[tuple[int, ObservationId], tuple[ObservationId, ...]]
+    compartment_face_roles: dict[tuple[int, ObservationId], tuple[ObservationId, ...]]
     contradicted_component_role_conflicts: dict[
         tuple[ObservationId, BoundaryRole],
         tuple[ObservationId, ...],
@@ -283,8 +291,9 @@ class _DirectRoleAuthorityLedger:
 class DirectRoleInputPreparation:
     """Source-local immutable input indexes, never a member authority result."""
 
-    def __init__(self, observations, separator_bands, measurement_sets, outer_material_boundaries):
+    def __init__(self, observations, separator_bands, measurement_sets, outer_material_boundaries, *, guarded_ordinals=None):
         self.inputs = observations, separator_bands, measurement_sets, outer_material_boundaries
+        self.guarded_ordinals = guarded_ordinals
         self._ledgers = {}
         self._projection_facts = {}
         self._intrinsic = None
@@ -293,6 +302,8 @@ class DirectRoleInputPreparation:
         self.group_resolution_peak_temporary_bytes = 0
         self.ledger_bytes = 4096 + 8192 * sum(len(items) for items in (
             observations, separator_bands, outer_material_boundaries))
+        if guarded_ordinals is not None:
+            self.ledger_bytes += 1024 * len(guarded_ordinals.material_face_role_ids)
         self.intrinsic_bytes = 1024 * len(observations)
         self.projection_facts_bytes = 4096 + 4096 * len(observations) + 1024 * len(separator_bands)
         if separator_bands or any(item.raw_evidence_group_id is not None for item in observations):
@@ -361,7 +372,7 @@ class DirectRoleInputPreparation:
         if ledger is not None:
             return ledger
         self.preparation_count += 1
-        ledger = _direct_role_authority_ledger(fit, *given)
+        ledger = _direct_role_authority_ledger(fit, *given, guarded_ordinals=self.guarded_ordinals)
         ledger = replace(ledger, **{field.name: MappingProxyType(value)
             for field in fields(ledger) if isinstance(value := getattr(ledger, field.name), dict)})
         if len(self._ledgers) < MAX_TEMPLATE_FIT_PASSES:
@@ -512,6 +523,7 @@ def _direct_role_authority_ledger(
         OuterMaterialBoundaryObservation,
         ...,
     ],
+    *, guarded_ordinals=None,
 ) -> _DirectRoleAuthorityLedger:
     trace_lattice, region_counts = _trace_lattice_and_support_region_counts(
         observations,
@@ -620,6 +632,10 @@ def _direct_role_authority_ledger(
     compartment_roles = {(index, identity): tuple(sorted(ids))
         for identity, roles in compartment_roles_by_edge.items() if len(roles) == 1
         for index, ids in roles.items()}
+    face_roles = {}
+    if guarded_ordinals is not None and (fit.template.count, fit.template.direction) == (
+            len(guarded_ordinals.partition.compartments), guarded_ordinals.direction):
+        face_roles = guarded_ordinals.material_face_role_ids
     # A fork cancels positive pair authority, but not the complete material
     # observation that opposes one endpoint's selected role.  The partner is
     # not assigned an ordinal or treated as a same-role coordinate alternative.
@@ -742,6 +758,7 @@ def _direct_role_authority_ledger(
         },
         supported_material_roles=supported_material_roles,
         compartment_roles=compartment_roles,
+        compartment_face_roles=face_roles,
         contradicted_component_role_conflicts={
             key: tuple(sorted(values))
             for key, values in contradicted_component_conflict_sets.items()
@@ -871,6 +888,8 @@ def _assess_direct_role_binding_authority(
                 if intrinsic_role_qualified else DirectRoleAuthorityBasis.SHARED_CONTACT_EDGE)
         if (role_index, observation.observation_id) in ledger.compartment_roles:
             bases[role_index].add(DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_SEPARATOR_EDGE)
+        if (role_index, observation.observation_id) in ledger.compartment_face_roles:
+            bases[role_index].add(DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_FACE)
         outer_role_index = (
             0 if role == BoundaryRole.START else len(fit.template.roles) - 1
         )
@@ -1047,6 +1066,8 @@ def _assess_direct_role_binding_authority(
             conflict_exclusion_width_px=(authorized_source_frame_width_px
                 if width_excluded_conflicts[role_index] else None),
             supporting_native_compartment_band_ids=ledger.compartment_roles.get(
+                (role_index, selected[role_index].observation_id), ()),
+            supporting_native_compartment_face_ids=ledger.compartment_face_roles.get(
                 (role_index, selected[role_index].observation_id), ()),
         )
         for role_index in sorted(selected)

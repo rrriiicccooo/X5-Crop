@@ -129,6 +129,12 @@ class GuardedRasterOrdinalEvidence:
         return (frozenset() if self.face_read is None else
                 self.face_read.roles(len(self.partition.compartments), self.direction))
 
+    @cached_property
+    def material_face_role_ids(self):
+        if self.face_read is None or all(isinstance(end.front, GuardedRasterTerminalFront) for end in self.terminal_reads):
+            return {}
+        return self.face_read.role_face_ids(len(self.partition.compartments), self.direction)
+
 
 def guarded_direct_positions(sequence_edges, measurements):
     original = {point.transition_id: point for measurement in measurements
@@ -182,7 +188,7 @@ def _ordered_guards(guards):
 
 def guarded_exterior_reconciliation_needed(guards, plans):
     """Offer a raw retry only where a registered guard can straddle the source end."""
-    return _ordered_guards(guards) and any(
+    return any(
         guard.read_interval[0] < plans[0].normal_interval[1] or guard.read_interval[1] > plans[1].normal_interval[0]
         for guard in guards)
 
@@ -197,10 +203,8 @@ def reconcile_guarded_dividers(guards, fronts, query, original, raw, source_shap
     low, high = (_exterior_faces(front) for front in fronts)
     paired = tuple(guard for guard in guards if not low.intersection(guard.left_ids)
                    and not high.intersection(guard.right_ids))
-    if len(paired) == len(guards) or len(paired) > count-1:
+    if len(paired) == len(guards):
         return ()
-    if len(paired) == count-1:
-        return paired if guarded_dividers_between_fronts(paired, fronts) else ()
     observed = low | high | frozenset(identity for guard in guards for identity in (*guard.left_ids, *guard.right_ids))
     missing = []
     for edge in original:
@@ -388,10 +392,9 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         *m.transitions, *m.cross_height_transitions, *m.broad_material_transitions)}
     guards = plan_raw_divider_guards(tuple(edges.values()), full, raw, traces, source_limits=(-.5, normal-.5),
         direction=direction, maximum_gap=maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
-    reconcile_exterior = guarded_exterior_reconciliation_needed(guards, plans)
-    original_plan = len(guards) == count-1 and _ordered_guards(guards)
-    if not original_plan and not reconcile_exterior:
+    if len(guards) != count-1 or not _ordered_guards(guards):
         return None
+    reconcile_exterior = guarded_exterior_reconciliation_needed(guards, plans)
     fronts = []
     source_id = field.source_id
     for plan in plans:
@@ -417,7 +420,7 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         if not guards:
             return None
         bands = guarded_interior_donors(bands, guards)
-    elif not original_plan or not guarded_dividers_between_fronts(guards, fronts):
+    elif not guarded_dividers_between_fronts(guards, fronts):
         return None
     stock = _reference_stock(pixels, query, bands, edges, raw, budget)
     if stock is None:
@@ -453,6 +456,7 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         return None
     donor = next(band for band in bands if band.observation_id == donors[-1])
     face_read = observe_guarded_material_faces(pixels, query, tuple(certificates), donor, reference, edges, raw,
-        resolutions, direction=direction, budget=budget)
+        resolutions, direction=direction, budget=budget, allow_cross_material=any(
+            isinstance(front, GuardedMeasuredTerminalFront) for front in fronts))
     return GuardedRasterOrdinalEvidence(source_id, query.lane_id, query.boundary_axis, pixels.shape[:2], terminals,
         tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read)

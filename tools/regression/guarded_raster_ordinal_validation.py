@@ -29,7 +29,8 @@ from x5crop.detection.photo_geometry.native_material_direct_rails import (
 from x5crop.detection.photo_geometry.native_material_face_connection import observe_native_material_face_connection
 from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
-    _bind_terminal_front, _original_pairs, _raw_aliases, _terminal_content_interval, _terminal_plans, _terminal_scene,
+    _bind_terminal_front, _ordered_guards, _original_pairs, _raw_aliases,
+    _terminal_content_interval, _terminal_plans, _terminal_scene,
     guarded_direct_positions, guarded_dividers_between_fronts, guarded_exterior_reconciliation_needed,
     guarded_interior_donors, guarded_planning_bounds, guarded_scene_limits, guarded_stock_donors, reconcile_guarded_dividers,
     reserve_guarded_ordinal_membership, reserve_guarded_terminal_front, reserve_guarded_terminal_scene,
@@ -99,7 +100,9 @@ class _GuardedReadReplay:
 def _validate_guarded_faces(evidence, inputs, donor, resolutions, work):
     replay = _GuardedReadReplay(work)
     edges, raw, query = inputs.source_edges, inputs.points, inputs.query
-    plans = guarded_material_face_plans(evidence.divider_reads, edges, resolutions, evidence.direction, budget=replay)
+    plans = guarded_material_face_plans(evidence.divider_reads, edges, resolutions, evidence.direction, budget=replay,
+        allow_cross_material=any(isinstance(terminal.front, GuardedMeasuredTerminalFront)
+                                 for terminal in evidence.terminal_reads))
     read = evidence.face_read
     if not plans:
         if read is not None:
@@ -181,7 +184,8 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     guards = plan_raw_divider_guards(edges, full, raw, traces, source_limits=(-.5, normal-.5),
         direction=direction, maximum_gap=inputs.maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
     plans = _terminal_plans(query, normal)
-    if tuple(read.front.plan for read in evidence.terminal_reads) != plans:
+    if (len(guards) != count-1 or not _ordered_guards(guards)
+            or tuple(read.front.plan for read in evidence.terminal_reads) != plans):
         raise ValueError('guarded ordinals lost their complete registered raw windows')
     may_reconcile = guarded_exterior_reconciliation_needed(guards, plans)
     fronts = tuple(terminal.front for terminal in evidence.terminal_reads)

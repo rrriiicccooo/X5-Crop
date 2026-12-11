@@ -254,6 +254,18 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         self.assertEqual(missing.roles(2, 1), set())
         ambiguous = replace(read, plans=(*plans, replace(plans[0], divider_ordinal=2)))
         self.assertEqual(ambiguous.roles(3, 1), set())
+
+        original.qualified_anchor_roles = (BoundaryRole.END,)
+        broad.qualified_anchor_roles = (BoundaryRole.END,)
+        broad.measurement_basis = BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+        self.assertEqual(guarded_material_face_plans((face,), edges, (resolution,), direction=1, budget=self._budget()), ())
+        measured_plans = guarded_material_face_plans((face,), edges, (resolution,), direction=1,
+            budget=self._budget(), allow_cross_material=True)
+        self.assertEqual(measured_plans, plans)
+        observed = SimpleNamespace(material_group_id=ObservationId("material:test"))
+        read = GuardedMaterialFaceRead(measured_plans, (None, None), (GuardedDividerFaceAttempt(1, True, (observed,)),))
+        self.assertEqual(set(read.role_face_ids(2, 1)), {(2, original_id)})
+        self.assertEqual(set(read.role_face_ids(2, -1)), {(1, original_id)})
         self.assertEqual(guarded_material_face_plans((face,), edges, (resolution,), direction=1, budget=
             NativeCompartmentBudget("source:test", "lane:test", available_value_visits=0,
                                     persistent_input_bytes=0, maximum_temporary_bytes=0)), ())

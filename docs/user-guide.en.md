@@ -132,6 +132,8 @@ Historical interpretations can also be checked against each photo's own complete
 are reused only when the full inputs match and that interpretation independently meets its prerequisites. Its crop
 windows and margins are checked separately; a qualified interpretation does not establish a common window for the complete set.
 These reports distinguish qualified, physically refuted, and unresolved members.
+A source measurement that verifies where a photo meets the film between frames can restore that boundary's
+eligibility in the matching interpretation. Crop size, protection, and margins still have to pass.
 Reports distinguish width measured from native photo pairs from joint derivations, retaining the
 separator inputs and alternatives excluded during qualification. Width indirectly derived from a
 boundary cannot establish that boundary's reliability; missing independent evidence still requires review.
