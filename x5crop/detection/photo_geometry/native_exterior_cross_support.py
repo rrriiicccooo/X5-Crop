@@ -17,6 +17,10 @@ from .model import (
     BoundaryRole,
     spatial_support_region_index,
 )
+from .native_joined_carrier_extent import (
+    JoinedCarrierExtentPlan, JoinedCarrierExtentRead, joined_carrier_extent_plan, observe_joined_carrier_extent,
+    validate_joined_carrier_extent,
+)
 from .native_photo_material_membership import _pack, _unpack
 from .native_scoped_carrier_extent import (
     ScopedCarrierExtentPlan, ScopedCarrierExtentRead, observe_scoped_carrier_extent,
@@ -114,7 +118,7 @@ class ExteriorCrossStage:
     maximum_value_visits: int
     maximum_temporary_bytes: int
     prior_live_bytes: int
-    reads: tuple[ExteriorCrossRead | CarrierExteriorRead | ScopedCarrierExtentRead, ...]
+    reads: tuple[ExteriorCrossRead | CarrierExteriorRead | ScopedCarrierExtentRead | JoinedCarrierExtentRead, ...]
     applied_frame_ordinals: tuple[int, ...]
     reused_carrier_frame_ordinals: tuple[int, ...] = ()
 
@@ -258,6 +262,8 @@ def observe_exterior_cross(pixels, plan, *, prior=None):
         return observe_carrier_extent(pixels, plan)
     if isinstance(plan, ScopedCarrierExtentPlan):
         return observe_scoped_carrier_extent(pixels, plan, prior=prior)
+    if isinstance(plan, JoinedCarrierExtentPlan):
+        return observe_joined_carrier_extent(pixels, plan, prior=prior)
     start, stop = plan.source_trace_interval
     first, last = plan.source_normal_interval
     stride, window = plan.cell_size, plan.flank_size
@@ -386,6 +392,8 @@ class ExteriorCrossReplay:
                 validate_carrier_extent(current.observation, request)
             elif isinstance(request, ScopedCarrierExtentPlan):
                 validate_scoped_carrier_extent(current.observation, request, prior=prior)
+            elif isinstance(request, JoinedCarrierExtentPlan):
+                validate_joined_carrier_extent(current.observation, request, prior=prior)
             else:
                 validate_exterior_cross_observation(current.observation, request)
         return current.observation
@@ -481,59 +489,93 @@ def apply_registered_exterior_support(
         if (target_span.width > output.fixed_size.output_width_px or any(
                 placement.photo_frame_measurement_scope != scope for placement in placements)):
             return output, (), False
+
+        def reprotected(carrier):
+            if carrier is None or carrier.protected_normal_interval_px is None:
+                return None
+
+            def rebuild(limits):
+                try:
+                    drafts = tuple(reprotect_with_carrier(item, projection, original, carrier, limits=limits)
+                                   for item, projection, original in zip(placements, projections, output.members, strict=True))
+                    return common_h_output_footprint(placements, drafts, projections=projections,
+                                                     native_photo_output_size_proof=size_proof)
+                except ValueError:
+                    return None
+
+            rebuilt = rebuild(None)
+            if rebuilt is None:
+                if isinstance(carrier.plan, CarrierExteriorPlan) and len(carrier.plan.measured_sides) == 1:
+                    return None
+                bounds = carrier.protected_normal_interval_px
+                single = tuple(result for limits in (
+                    FiniteInterval(bounds.minimum, carrier.plan.source_normal_length - .5),
+                    FiniteInterval(-.5, bounds.maximum),
+                ) if (result := rebuild(limits)) is not None)
+                if len(single) != 1:
+                    return None
+                rebuilt, = single
+            return rebuilt if rebuilt.budget_supported else None
+
         carrier = _reused_carrier(batch, scope, target_span)
         reads = ()
         if carrier is None:
+            normal_span = FiniteInterval(min(normal_coordinates), max(normal_coordinates))
             adjoining = (() if not 1 < ordinal < len(batch.assessments) else
                          (batch.assessments[ordinal - 2].registration.scope,
                           batch.assessments[ordinal].registration.scope))
-            normal_span = FiniteInterval(min(normal_coordinates), max(normal_coordinates))
-            carrier_plan = carrier_exterior_plan(dimensions, target_span, normal_span, scope, adjoining=adjoining)
-            if carrier_plan is None:
-                carrier_plan = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior)
-            carrier_plan = _admitted_carrier_plan(carrier_plan, placements, ordinal, normal_span,
+            fresh = carrier_exterior_plan(dimensions, target_span, normal_span, scope, adjoining=adjoining)
+            if fresh is None:
+                fresh = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior)
+            fresh = _admitted_carrier_plan(fresh, placements, ordinal, normal_span,
                 output.fixed_size.output_height_px, maximum_visits, maximum_bytes)
-            if carrier_plan is not None:
-                carrier = observe(ordinal, ordinal, carrier_plan)
-                report_read = (ScopedCarrierExtentRead if isinstance(carrier_plan, ScopedCarrierExtentPlan)
-                               else CarrierExteriorRead)
-                reads = (report_read(ordinal, ordinal, carrier_plan, carrier),)
             prior = next((item for item in reversed(earlier_reads)
-                if isinstance(item, ScopedCarrierExtentRead) and item.frame_ordinal == item.anchor_ordinal == ordinal - 1
-                and item.observation.protected_normal_interval_px is not None), None)
-            if (carrier is None or carrier.protected_normal_interval_px is None) and prior is not None:
+                          if isinstance(item, ScopedCarrierExtentRead)
+                          and item.frame_ordinal == item.anchor_ordinal == ordinal - 1
+                          and item.observation.protected_normal_interval_px is not None), None)
+            continued = None
+            if prior is not None:
                 neighbor = batch.assessments[ordinal - 2]
                 continued = scoped_carrier_extent_plan(dimensions, target_span, assessment, batch.scoped_exterior,
                                                        neighbor=neighbor, prior=prior.observation)
-                if (continued is not None
-                        and continued.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) <= maximum_visits
-                        and continued.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) <= maximum_bytes):
-                    carrier = observe(ordinal, ordinal - 1, continued, prior=prior.observation)
-                    reads = (*reads, ScopedCarrierExtentRead(ordinal, ordinal - 1, continued, carrier))
-            if carrier is None or carrier.protected_normal_interval_px is None:
-                return output, reads, False
-        def rebuild(limits):
-            try:
-                drafts = tuple(reprotect_with_carrier(item, projection, original, carrier, limits=limits)
-                               for item, projection, original in zip(placements, projections, output.members, strict=True))
-                return common_h_output_footprint(placements, drafts, projections=projections,
-                                                 native_photo_output_size_proof=size_proof)
-            except ValueError:
-                return None
-
-        rebuilt = rebuild(None)
-        if rebuilt is None:
-            if isinstance(carrier.plan, CarrierExteriorPlan) and len(carrier.plan.measured_sides) == 1:
-                return output, reads, False
-            bounds = carrier.protected_normal_interval_px
-            single = tuple(result for limits in (
-                FiniteInterval(bounds.minimum, carrier.plan.source_normal_length - .5),
-                FiniteInterval(-.5, bounds.maximum),
-            ) if (result := rebuild(limits)) is not None)
-            if len(single) != 1:
-                return output, reads, False
-            rebuilt, = single
-        return (rebuilt, reads, True) if rebuilt.budget_supported else (output, reads, False)
+            # The prior body can avoid a separate raw read. Keep enough work
+            # for the original independent route in case continuation fails.
+            if (continued is not None
+                    and continued.value_visit_bound+(0 if fresh is None else fresh.value_visit_bound)<=maximum_visits
+                    and continued.temporary_byte_bound+(0 if fresh is None else fresh.temporary_byte_bound)<=maximum_bytes):
+                candidate = observe(ordinal, ordinal - 1, continued, prior=prior.observation)
+                reads = (ScopedCarrierExtentRead(ordinal, ordinal - 1, continued, candidate),)
+                rebuilt = reprotected(candidate)
+                if rebuilt is not None:
+                    return rebuilt, reads, True
+                continued = None
+            if fresh is not None:
+                carrier = observe(ordinal, ordinal, fresh)
+                report_read = ScopedCarrierExtentRead if isinstance(fresh, ScopedCarrierExtentPlan) else CarrierExteriorRead
+                reads = (*reads, report_read(ordinal, ordinal, fresh, carrier))
+            if (carrier is None or carrier.protected_normal_interval_px is None) and continued is not None and (
+                    continued.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) <= maximum_visits
+                    and continued.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) <= maximum_bytes):
+                carrier = observe(ordinal, ordinal - 1, continued, prior=prior.observation)
+                reads = (*reads, ScopedCarrierExtentRead(ordinal, ordinal - 1, continued, carrier))
+        rebuilt = reprotected(carrier)
+        if rebuilt is None and carrier is None and ordinal > 1 and not reads:
+            prior = next((item.observation for item in reversed(earlier_reads)
+                          if isinstance(item, CarrierExteriorRead) and item.frame_ordinal == ordinal - 1
+                          and item.observation is not None), None)
+            if prior is not None:
+                neighbor = batch.assessments[ordinal - 2].registration
+                joined = joined_carrier_extent_plan(dimensions, target_span, normal_span,
+                    output.fixed_size.output_height_px, scope, neighbor, prior)
+                if (joined is not None and joined.value_visit_bound <= maximum_visits
+                        and joined.temporary_byte_bound <= maximum_bytes):
+                    carrier = observe(ordinal, ordinal - 1, joined, prior=prior)
+                    reads = (JoinedCarrierExtentRead(ordinal, ordinal - 1, joined, carrier),)
+                    if carrier is not None:
+                        rebuilt = reprotected(carrier.extent)
+                        if rebuilt is None:
+                            rebuilt = reprotected(carrier)
+        return (rebuilt, reads, True) if rebuilt is not None else (output, reads, False)
 
     if any(placement.photo_frame_measurement_scope is None
            or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR

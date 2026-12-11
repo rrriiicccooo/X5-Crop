@@ -1,15 +1,23 @@
 """Check independent exterior support and complete original carrier protection."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
 from x5crop.domain import FiniteInterval, ObservationId
-from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_carrier_extent import (
     CarrierExteriorPlan, CarrierSidePlan, observe_carrier_extent, validate_carrier_extent,
 )
+from x5crop.detection.photo_geometry.native_joined_carrier_extent import (
+    CarrierColorCalibration, JoinedCarrierExtentPlan, observe_joined_carrier_extent, validate_joined_carrier_extent,
+)
+from x5crop.detection.photo_geometry.native_photo_exterior_front import PhotoExteriorRay
+from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
+from x5crop.detection.photo_geometry.template_output import _carrier_bounds_only_unmeasured_continuation
 
 
 class NativeCarrierExtentTest(unittest.TestCase):
@@ -65,6 +73,37 @@ class NativeCarrierExtentTest(unittest.TestCase):
         self.pixels[22:26] = (42000, 43000, 41000)
         self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
 
+    def test_carrier_caps_unmeasured_line_extensions_but_keeps_all_original_intervals(self):
+        measured = observe_carrier_extent(self.pixels, self.plan)
+        limits = measured.protected_normal_interval_px
+        scope = SimpleNamespace(scope_id='frame-scope', registered_trace_coordinates_px=(20, 40, 60, 80),
+            original_top_query=SimpleNamespace(query_id=self.plan.top.query_id),
+            original_bottom_query=SimpleNamespace(query_id=self.plan.bottom.query_id))
+
+        def binding(low, high):
+            region = PhysicalLineRegion(60, ((low, -.07), (high, -.07), (high, .07), (low, .07)))
+            intervals = (FiniteInterval(low, high), FiniteInterval(low - .7, high + .7))
+            return SimpleNamespace(measurement_scope_id=scope.scope_id, effective_physical_line_region=region,
+                trace_coordinates_px=(60, 70), effective_trace_coordinates_px=(60, 70),
+                trace_position_intervals_px=intervals, effective_trace_position_intervals_px=intervals,
+                fit_direction_interval_degrees=None, fit_interval_px=intervals[0])
+
+        top, bottom = binding(33.5, 34.5), binding(130., 134.)
+        fit = SimpleNamespace(direct_pair=True, boundary_use=OutputBoundaryUse.APERTURE_PAIR,
+                              lane_reference_trace_px=60, direct_bindings=(top, bottom))
+        placement = SimpleNamespace(photo_frame_measurement_scope=scope, width_axis=BoundaryAxis.X, cross_fit=fit)
+        frame = SimpleNamespace(canonical_source_polygon=((10, 34), (85, 34), (85, 132), (10, 132)))
+        self.assertLess(top.effective_physical_line_region.project(10).minimum, limits.minimum)
+        self.assertTrue(_carrier_bounds_only_unmeasured_continuation(placement, frame, measured, limits))
+
+        raw = top.trace_position_intervals_px
+        top.trace_position_intervals_px = (FiniteInterval(limits.minimum - .5, 34.5), raw[1])
+        self.assertFalse(_carrier_bounds_only_unmeasured_continuation(placement, frame, measured, limits))
+
+        top.trace_position_intervals_px = raw
+        top.effective_physical_line_region = PhysicalLineRegion(60, ((33.5, .07), (34.5, .07), (34.5, .08), (33.5, .08)))
+        self.assertFalse(_carrier_bounds_only_unmeasured_continuation(placement, frame, measured, limits))
+
     def test_original_core_and_connected_bent_continuation_protect_the_full_carrier(self):
         for first, height in ((90, 31), (100, 27), (110, 23)):
             self.pixels[height:35, first:first+10] = (3000, 4500, 6000)
@@ -76,6 +115,31 @@ class NativeCarrierExtentTest(unittest.TestCase):
         self.pixels[15:145, 109:110] = (62000, 63000, 61000)
         self.pixels[15:145, 90:99] = (62000, 63000, 61000)
         self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
+
+    def test_join_replays_both_paid_body_slices_and_keeps_a_detached_original_mark(self):
+        pixels = np.tile(self.pixels[:, :90], (1, 2, 1))
+        pixels[29:31, 115:121] = (24000, 26000, 28000)
+        rail = ObservationId('real-join')
+        previous_plan = replace(self.plan, source_trace_interval=(0, 100), external_trace_cells=((rail, 9),),
+                                body_trace_coordinates_px=(40, 60, 80))
+        previous = observe_carrier_extent(pixels, previous_plan)
+        target = replace(self.plan, source_trace_interval=(80, 180), protected_trace_interval_px=FiniteInterval(85, 175),
+                         core_trace_cells=tuple(range(10)), external_trace_cells=((rail, 1),))
+        calibration = CarrierColorCalibration(ObservationId('original-top'), tuple(
+            PhotoExteriorRay(ObservationId(f'original-peak:{trace}'), trace, FiniteInterval(34.5, 35.5))
+            for trace in previous_plan.body_trace_coordinates_px), 4, 4, 10, 35)
+        plan = JoinedCarrierExtentPlan(previous_plan, target, 90, (calibration, None))
+        read = observe_joined_carrier_extent(pixels, plan, prior=previous)
+        self.assertIsNotNone(read)
+        self.assertEqual(read.extent.protected_normal_interval_px.minimum, 24.5)
+        self.assertEqual(read.protected_normal_interval_px.minimum, 28.5)
+        self.assertEqual(read.prefixes[0].proved_exterior_row_count, 29)
+        validate_joined_carrier_extent(read, plan, prior=previous)
+
+        forged = replace(read.prefixes[0], proved_exterior_row_count=30)
+        with self.assertRaisesRegex(ValueError, 'original RGB source samples'):
+            validate_joined_carrier_extent(replace(read, prefixes=(forged, None)), plan, prior=previous)
+        self.assertIsNone(observe_joined_carrier_extent(pixels, replace(plan, seam_column=80), prior=previous))
 
 
 if __name__ == "__main__":

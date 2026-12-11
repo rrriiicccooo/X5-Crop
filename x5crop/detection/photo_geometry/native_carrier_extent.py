@@ -36,27 +36,37 @@ class CarrierExteriorPlan:
     top: CarrierSidePlan
     bottom: CarrierSidePlan
     measured_sides: tuple[BoundaryRole, ...] = (BoundaryRole.TOP, BoundaryRole.BOTTOM)
+    body_trace_coordinates_px: tuple[int, ...] = ()
 
     def __post_init__(self):
         if self.measured_sides not in ((BoundaryRole.TOP,), (BoundaryRole.BOTTOM,),
                                        (BoundaryRole.TOP, BoundaryRole.BOTTOM)):
             raise ValueError('carrier plan requires an ordered measured side')
+        first, past = self.source_trace_interval
+        if (self.body_trace_coordinates_px != tuple(sorted(set(self.body_trace_coordinates_px)))
+                or any(not first <= trace < past for trace in self.body_trace_coordinates_px)):
+            raise ValueError('carrier plan body traces left the original source span')
 
     @property
     def side_plans(self):
         return tuple(self.top if role == BoundaryRole.TOP else self.bottom for role in self.measured_sides)
 
     @property
+    def body_witness_width(self):
+        return self.cell_size * len(self.external_trace_cells) + len(self.body_trace_coordinates_px)
+
+    @property
     def value_visit_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
         cells = width // self.cell_size
-        return sum(160 * width * side.row_count + side.contour_work_limit(cells) for side in self.side_plans)
+        return sum((160 * width + 4 * self.body_witness_width) * side.row_count + side.contour_work_limit(cells)
+                   for side in self.side_plans)
 
     @property
     def temporary_byte_bound(self):
         width = self.source_trace_interval[1] - self.source_trace_interval[0]
         rows = tuple(side.row_count for side in self.side_plans)
-        return 88 * width * max(rows) + 2 * width * sum(rows) + 65536
+        return 88 * width * max(rows) + (2 * width + 2 * self.body_witness_width) * sum(rows) + 65536
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,10 +77,14 @@ class CarrierSideObservation:
     reference_maximum: tuple[tuple[int, int, int], ...]
     exterior_anchor_cells: tuple[int, ...]
     first_material_row_px: int
+    last_signed_transition_row_px: int
+    anchor_body_masks_hex: tuple[tuple[int, str], ...]
+    trace_body_masks_hex: tuple[tuple[int, str], ...]
 
     @property
     def retained_byte_bound(self):
-        return 4096 + len(self.transition_mask_hex) + len(self.non_exterior_mask_hex) + 512 * len(self.reference_minimum)
+        return (4096 + len(self.transition_mask_hex) + len(self.non_exterior_mask_hex) + 512 * len(self.reference_minimum)
+                + sum(128 + len(mask) for _, mask in (*self.anchor_body_masks_hex, *self.trace_body_masks_hex)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +214,8 @@ def carrier_exterior_plan(dimensions, trace_span, normal_span, scope, *, adjoini
     if top is None or bottom is None or top.row_count + bottom.row_count > normal_length:
         return None
     return CarrierExteriorPlan(normal_length, (first_cell * stride, (last_cell + 1) * stride), trace_span,
-        stride, trace_cells, tuple((identity, cell - first_cell) for identity, cell in anchors), top, bottom)
+        stride, trace_cells, tuple((identity, cell - first_cell) for identity, cell in anchors), top, bottom,
+        body_trace_coordinates_px=scope.registered_trace_coordinates_px)
 
 
 def _response_rows(plan, side, tile_shape):
@@ -287,7 +302,16 @@ def _match_carrier(transition, non_exterior, plan, side):
     target_first = max(0, math.ceil(plan.protected_trace_interval_px.minimum - .5) - trace_first)
     target_stop = math.floor(plan.protected_trace_interval_px.maximum + .5) + 1 - trace_first
     material_rows = np.flatnonzero(np.any(relevant[labels[:, target_first:target_stop]], axis=1))
-    return None if not material_rows.size else (tuple(sorted(common_anchors)), int(material_rows[0]))
+    if not material_rows.size:
+        return None
+    anchors = tuple(sorted(common_anchors))
+    stride = plan.cell_size
+    body_at_anchors = tuple((cell, _pack(labels[:, cell * stride:(cell + 1) * stride] == material_id))
+                            for cell in anchors)
+    body_at_traces = tuple((trace, _pack(labels[:, trace - trace_first] == material_id))
+                           for trace in plan.body_trace_coordinates_px)
+    last_transition = int(np.flatnonzero(transition.any(axis=1))[-1] + side.kernel_width)
+    return anchors, int(material_rows[0]), last_transition, body_at_anchors, body_at_traces
 
 
 def _measure_side(source, plan, side):
@@ -306,9 +330,8 @@ def _measure_side(source, plan, side):
     connected = _match_carrier(transition, raw, plan, side)
     if connected is None:
         return None
-    anchors, first_row = connected
     return CarrierSideObservation(_pack(transition), _pack(raw), tuple(map(tuple, minimum.tolist())),
-                                  tuple(map(tuple, maximum.tolist())), anchors, first_row)
+                                  tuple(map(tuple, maximum.tolist())), *connected)
 
 
 def observe_carrier_extent(pixels, plan):
@@ -340,7 +363,9 @@ def validate_carrier_extent(observation, plan):
         lo, hi = np.asarray(saved.reference_minimum), np.asarray(saved.reference_maximum)
         if (lo.shape != (cells, 3) or hi.shape != lo.shape or np.any((lo < 0) | (hi > 65535) | (lo > hi))
                 or np.any(raw[:side.reference_row_count])
-                or _match_carrier(transition, raw, plan, side) != (saved.exterior_anchor_cells, saved.first_material_row_px)):
+                or _match_carrier(transition, raw, plan, side) != (saved.exterior_anchor_cells,
+                    saved.first_material_row_px, saved.last_signed_transition_row_px,
+                    saved.anchor_body_masks_hex, saved.trace_body_masks_hex)):
             raise ValueError('carrier extent lost its connected native material or exterior')
     if (observation.top is not None and observation.bottom is not None
             and not set(observation.top.exterior_anchor_cells).intersection(observation.bottom.exterior_anchor_cells)
