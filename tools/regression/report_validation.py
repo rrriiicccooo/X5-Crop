@@ -4614,6 +4614,8 @@ def _validate_phase_competition(value: object) -> None:
         "raw_group_resolution_work_bound",
         "phase_hypothesis_count",
         "phase_offset_lookup_count",
+        "phase_seed_domain_role_visit_bound",
+        "phase_seed_domain_rejected_count",
         "direct_observation_count",
         "inferred_role_count",
         "peak_temporary_bytes",

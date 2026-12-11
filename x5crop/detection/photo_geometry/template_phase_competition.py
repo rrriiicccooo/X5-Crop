@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from dataclasses import replace
+import math
 from typing import Callable, Sequence
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
+from .interval_math import add, scale
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import (
+    BoundaryAxis,
     BoundaryEvidenceState,
     BoundaryRole,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     SPATIAL_SUPPORT_REGION_COUNT,
 )
+from .output_model import sampling_authority_bounds
 from .observation_types import (
     BoundaryEdgeObservation,
     OuterMaterialBoundaryObservation,
@@ -230,6 +234,49 @@ def _candidate_respects_holder_or_terminal_source(
     return source_clipped_terminal_roles(fit, source_domain) is not None
 
 
+def _ordinary_seed_domain_bounds(
+    template: TemplateSpec,
+    pitch: FiniteInterval,
+    holder_limits: tuple[float, float],
+    holder_slack: float,
+    source_domain: PhaseSourceDomain | None,
+    maximum_coordinate_magnitude: float,
+) -> tuple[tuple[tuple[float, float], ...], ...]:
+    """Necessary required-anchor centers for the original fit's domain admission."""
+    roles = template.roles
+    width = FiniteInterval(template.frame_width_px.minimum, template.frame_width_px.maximum)
+    limits = [(holder_limits[0] - holder_slack, holder_limits[1] + holder_slack)]
+    target_roles = [(roles[0], roles[-1])]
+    if source_domain is not None:
+        bounds = sampling_authority_bounds(source_domain.sampling_authority_box, source_domain.source_extent)
+        limits.append((bounds[0], bounds[2]) if source_domain.width_axis == BoundaryAxis.X
+                      else (bounds[1], bounds[3]))
+        # For multiple photos the interior roles must lie in the sampled domain.
+        # For one photo the pair must overlap it. Both allow true clipped terminals.
+        target_roles.append((roles[1], roles[-2]))
+    rounding_guard = 32 * math.ulp(max(1.0, maximum_coordinate_magnitude,
+        *(abs(end) for bound in limits for end in bound),
+        template.count * pitch.maximum + width.maximum))
+    residual = _fitting._required_role_residual_limit_px(width.maximum) + rounding_guard
+
+    def relative(target, anchor):
+        return add(
+            scale(pitch, target.slot_index - anchor.slot_index),
+            scale(width, int(target.role == BoundaryRole.END) - int(anchor.role == BoundaryRole.END)),
+        )
+
+    domains = []
+    for (low, high), (low_role, high_role) in zip(limits, target_roles, strict=True):
+        if template.direction < 0:
+            low, high = -high, -low
+        domains.append(tuple(
+            (low - relative(low_role, anchor).maximum - residual,
+             high - relative(high_role, anchor).minimum + residual)
+            for anchor in roles
+        ))
+    return tuple(domains)
+
+
 def _candidate_respects_phase_anchor_ceiling(fit, ceiling) -> bool:
     return ceiling is None or all(
         (role_index, binding.observation_id) in ceiling
@@ -381,13 +428,17 @@ def fit_template_phase(
     direct_ids = tuple(item.observation_id for item in direct)
     candidates = ()
     projection_records = ()
+    seed_domain_role_visit_bound = 0
+    seed_domain_rejected_count = 0
     padded_terminal_admissions: dict[int, PaddedTerminalAdmission] = {}
     effective_phase_anchor_authority_ceiling = phase_anchor_authority_ceiling
 
     def finish(result: PhaseFitResult) -> PhaseFitResult:
         result = replace(result,receipt=replace(result.receipt,
             raw_group_resolution_work_bound=result.receipt.raw_group_resolution_work_bound+sum(raw_group_work),
-            peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,max(raw_group_peak,default=0))))
+            peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,max(raw_group_peak,default=0)),
+            phase_seed_domain_role_visit_bound=seed_domain_role_visit_bound,
+            phase_seed_domain_rejected_count=seed_domain_rejected_count))
         from .template_phase_membership import (
             PhaseCompetitionInputContext, PhaseCompetitionMember, build_phase_competition_scope,
         )
@@ -494,6 +545,7 @@ def fit_template_phase(
     )
     span_window = max(3.0, pitch0 * 0.35)
     maximum_hypotheses = max(1, len(facts)) * max(6, len(roles))
+    holder_slack = width0 * 0.04
     seed_registration_overflow = False
     seed_values: dict[
         tuple[float, float, tuple[AdjacencyRelation, ...]],
@@ -787,9 +839,50 @@ def fit_template_phase(
                 )
             )
     generate_seeds(register_seed)
-    retained_seeds = {
-        seed: None for seed in seed_values.values() if seed is not None
-    }
+    holder_limits = _observations._holder_limits(holder_span_px)
+    seed_domain_bounds = ()
+    oriented_coordinates = {}
+    seed_domain_peak_bytes = 0
+    if not seed_registration_overflow and not relations and holder_limits is not None:
+        oriented_coordinates = {fact.observation_id: template.direction * fact.coordinate_px
+                                for fact in direct}
+        seed_domain_bounds = _ordinary_seed_domain_bounds(template, pitch_authority, holder_limits,
+            holder_slack, source_domain, max(map(abs, coordinates), default=0.0))
+        seed_domain_peak_bytes = 1024 + 128 * len(direct) + 256 * len(roles)
+
+    def admits_seed_domain(seed: _candidate_model._PhaseSeed) -> bool:
+        nonlocal seed_registration_overflow, seed_domain_role_visit_bound, seed_domain_rejected_count
+        if (not seed_domain_bounds or not seed.required_bindings or seed.adjacency_relations
+                or not pitch_authority.contains(seed.pitch_px)):
+            return True
+        # At most one binding visit per role. Each visit handles the holder
+        # and true sampled source together, using the same immutable coordinate.
+        visits = len(seed.required_bindings)
+        if seed_domain_role_visit_bound + visits > maximum_hypotheses * len(roles):
+            seed_registration_overflow = True
+            return False
+        seed_domain_role_visit_bound += visits
+        holder_admitted = True
+        source_admitted = len(seed_domain_bounds) == 2
+        for role_index, observation_id in seed.required_bindings:
+            coordinate = oriented_coordinates.get(observation_id)
+            if coordinate is None or role_index >= len(roles):
+                continue
+            if holder_admitted:
+                low, high = seed_domain_bounds[0][role_index]
+                holder_admitted = low <= coordinate <= high
+            if source_admitted:
+                low, high = seed_domain_bounds[1][role_index]
+                source_admitted = low <= coordinate <= high
+            if not (holder_admitted or source_admitted):
+                seed_domain_rejected_count += 1
+                return False
+        return True
+
+    # Complete the original geometry buckets before using required bindings.
+    # Earlier filtering could change a bucket's joint bindings or hide a conflict.
+    retained_seeds = {seed: None for seed in seed_values.values()
+                      if seed is not None and admits_seed_domain(seed)}
 
     def retain_conflicting_seed(seed: _candidate_model._PhaseSeed) -> None:
         nonlocal seed_registration_overflow
@@ -799,7 +892,7 @@ def fit_template_phase(
         key = seed.geometry_key
         if key not in seed_values or seed_values[key] is not None:
             return
-        if seed in retained_seeds:
+        if seed in retained_seeds or not admits_seed_domain(seed):
             return
         if len(retained_seeds) >= maximum_hypotheses:
             seed_registration_overflow = True
@@ -852,6 +945,9 @@ def fit_template_phase(
         span_peak_bytes = 1024 + 128 * len(direct) + 512 * len(span_seeds)
         if span_seeds:
             span_peak_bytes += len(retained_seeds) * (128 + 16 * len(roles))
+            for seed in tuple(span_seeds):
+                if seed not in retained_seeds and not admits_seed_domain(seed):
+                    del span_seeds[seed]
     if len(retained_seeds) > maximum_hypotheses or (
         span_seeds and len(retained_seeds) + len(span_seeds.keys() - retained_seeds.keys()) > maximum_hypotheses
     ):
@@ -861,10 +957,12 @@ def fit_template_phase(
                        + 16 * len(seed_values) + 64
                        + (512 + 128 * (len(direct) + len(terminal_role_evidence))
                           if terminal_role_evidence else 0)
-                       + span_peak_bytes)
+                       + span_peak_bytes + seed_domain_peak_bytes)
     seed_values.clear()
     retained_seeds.clear()
     terminal_role_evidence.clear()
+    oriented_coordinates.clear()
+    seed_domain_bounds = ()
     if seed_registration_overflow:
         rejected_seed_count = maximum_hypotheses + 1
         receipt = TemplateSearchReceipt(
@@ -938,7 +1036,7 @@ def fit_template_phase(
             and _candidate_respects_holder_or_terminal_source(
                 value.fit,
                 holder_span_px=holder_span_px,
-                holder_slack_px=width0 * 0.04,
+                holder_slack_px=holder_slack,
                 source_domain=source_domain,
             )
             and (

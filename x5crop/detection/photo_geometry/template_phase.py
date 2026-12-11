@@ -64,6 +64,8 @@ def _aggregate_phase_work(
         phase_offset_lookup_count=sum(
             item.phase_offset_lookup_count for item in receipts
         ),
+        phase_seed_domain_role_visit_bound=sum(item.phase_seed_domain_role_visit_bound for item in receipts),
+        phase_seed_domain_rejected_count=sum(item.phase_seed_domain_rejected_count for item in receipts),
         direct_observation_count=result.receipt.direct_observation_count,
         inferred_role_count=result.receipt.inferred_role_count,
         peak_temporary_bytes=max(

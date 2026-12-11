@@ -85,6 +85,8 @@ Position anchors, common width, and pitch vary together while retaining the comp
 boundaries. Distinct legal contact or overlap interpretations still require review; more local support alone does not
 exclude another interpretation. When position or contact relations remain ambiguous, each interpretation keeps its own
 native boundaries and allowed position ranges for review.
+Placement checks skip fits that cannot satisfy either the holder or the TIFF sampling area.
+First and last photos clipped by a true TIFF edge remain eligible for individual checks.
 Source-clipped diagnostic proposals also retain distinct contact or separator interpretations within the existing count
 limit, with their protection ranges and output margins assessed separately.
 Local boundary completion checks photo width against the full measured error ranges. Multiple possible boundaries

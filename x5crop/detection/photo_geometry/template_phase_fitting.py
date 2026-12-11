@@ -951,6 +951,10 @@ def _bounded_lattice_least_squares(
     )
 
 
+def _required_role_residual_limit_px(width: float) -> float:
+    return max(3.0, width * 0.035)
+
+
 def _fit_seed(
     seed: _candidate_model._PhaseSeed,
     direct: tuple[_candidate_model._AnchorFact, ...],
@@ -1016,7 +1020,7 @@ def _fit_seed(
         )
 
     def compatible_subset() -> tuple[tuple[TemplateRole, _candidate_model._AnchorFact], ...]:
-        residual_limit = max(3.0, width * 0.035)
+        residual_limit = _required_role_residual_limit_px(width)
         return tuple(
             (role, anchor)
             for role, anchor in matches

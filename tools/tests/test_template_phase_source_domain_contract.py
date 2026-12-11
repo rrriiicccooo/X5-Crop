@@ -13,7 +13,7 @@ from tools.tests.template_test_support import (
     phase_template as template,
     unavailable_nominal_grid_prior,
 )
-from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.template_model import (
     SeparatorRelationKind,
     SeparatorRelation,
@@ -95,6 +95,27 @@ class TemplatePhaseSourceDomainContractTest(unittest.TestCase):
                 self.assertEqual(_candidate_respects_holder_or_terminal_source(
                     fit, holder_span_px=holder, holder_slack_px=8.0, source_domain=domain,
                 ), expected)
+
+    def test_seed_domain_preflight_preserves_true_terminal_fits_in_both_directions(self) -> None:
+        domain = PhaseSourceDomain("lane:test", Box(0, 0, 400, 200), WorkspaceExtent(400, 200), BoundaryAxis.X)
+        holder = axis_interval(domain.sampling_authority_box, domain.width_axis)
+        cases = ((1, 1, (350,)), (1, -1, (49,)), (3, 1, (85, 185, 205, 305, 325)))
+        for count, direction, positions in cases:
+            with self.subTest(count=count, direction=direction):
+                observations = tuple(
+                    replace(edge(f"terminal:{i}", position),
+                            qualified_anchor_roles=((BoundaryRole.START, BoundaryRole.END)[i % 2],))
+                    for i, position in enumerate(positions)
+                )
+                compiled = replace(template(count), direction=direction)
+                arguments = dict(holder_span_px=holder, source_domain=domain)
+                with patch.object(phase_competition, "_ordinary_seed_domain_bounds", return_value=()):
+                    reference = fit_template_phase(observations, compiled, **arguments)
+                result = fit_template_phase(observations, compiled, **arguments)
+                self.assertTrue(any(member.source_terminal_role_indices == (2 * count - 1,)
+                                    for member in reference.competition_scopes[0].members))
+                self.assertEqual(result.competition_scopes[0].members, reference.competition_scopes[0].members)
+                result.receipt.validate_bounds()
 
     def test_source_domain_registration_is_typed_and_bound_to_holder_and_queries(self) -> None:
         domain = PhaseSourceDomain("lane:test", Box(0, 0, 1000, 1000), WorkspaceExtent(1000, 1000), BoundaryAxis.X)

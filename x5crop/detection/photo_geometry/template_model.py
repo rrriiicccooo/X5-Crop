@@ -1698,6 +1698,8 @@ class TemplateSearchReceipt:
     lattice_fit_cache_peak_entry_count: int = 0
     local_width_interval_index_work_bound: int = 0
     raw_group_resolution_work_bound: int = 0
+    phase_seed_domain_role_visit_bound: int = 0
+    phase_seed_domain_rejected_count: int = 0
 
     def __post_init__(self) -> None:
         values = (
@@ -1735,6 +1737,8 @@ class TemplateSearchReceipt:
             self.lattice_fit_cache_peak_entry_count,
             self.local_width_interval_index_work_bound,
             self.raw_group_resolution_work_bound,
+            self.phase_seed_domain_role_visit_bound,
+            self.phase_seed_domain_rejected_count,
         )
         if any(not isinstance(value, int) or value < 0 for value in values):
             raise ValueError("template work receipt values must be non-negative integers")
@@ -1761,6 +1765,10 @@ class TemplateSearchReceipt:
             raise ValueError("phase producer scopes exceed the actual fit passes")
         if self.phase_offset_lookup_count > self.phase_hypothesis_count:
             raise ValueError("phase offset lookups exceed phase hypotheses")
+        if (type(self.phase_seed_domain_role_visit_bound) is not int
+                or type(self.phase_seed_domain_rejected_count) is not int
+                or self.phase_seed_domain_rejected_count > self.phase_seed_domain_role_visit_bound):
+            raise ValueError("phase seed domain work is inconsistent")
         if (
             any(type(value) is not int for value in (
                 self.lattice_fit_lookup_count, self.lattice_fit_evaluation_count,
@@ -1851,6 +1859,7 @@ class TemplateSearchReceipt:
         if (
             self.phase_lookup_count > max_hypotheses
             or self.phase_hypothesis_count > max_hypotheses
+            or self.phase_seed_domain_role_visit_bound > max_hypotheses * r
             or self.role_binding_count > self.phase_hypothesis_count * r
             or self.adjacency_relation_evaluation_count
             > max(0, slot_count - 1) * self.fit_pass_count

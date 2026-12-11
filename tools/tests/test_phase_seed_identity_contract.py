@@ -157,6 +157,34 @@ class PhaseSeedIdentityContractTest(unittest.TestCase):
         self.assertEqual(result.receipt.phase_hypothesis_count, cap + 1)
         self.assertGreaterEqual(result.receipt.peak_temporary_bytes, cap * 2 * 32)
 
+    def test_closed_bucket_skips_only_recipes_that_cannot_fit_the_holder(self):
+        native = tuple(
+            anchor(f"native:{i}", coordinate, role)
+            for i, (coordinate, role) in enumerate(zip(
+                (10, 110, 130, 230, 250, 350),
+                (BoundaryRole.START, BoundaryRole.END) * 3,
+                strict=True,
+            ))
+        )
+        outside = tuple(anchor(f"outside:{i}", 500, BoundaryRole.START) for i in range(17))
+        observations = native + outside
+        recipes = tuple(
+            candidate_model._PhaseSeed(500, 120, ((0, first.observation_id), (3, second.observation_id)))
+            for first, second in permutations(outside, 2)
+        )
+        compiled = phase_template(3)
+        holder = FiniteInterval(0, 350)
+        reference = phase_competition.fit_template_phase(observations, compiled, holder_span_px=holder)
+        with patch.object(phase_observations, "_separator_phase_seeds", return_value=recipes):
+            uncontrolled = phase_competition.fit_template_phase(observations, compiled)
+            bounded = phase_competition.fit_template_phase(observations, compiled, holder_span_px=holder)
+        self.assertEqual(uncontrolled.failure_kind, PhaseFailureKind.HYPOTHESIS_BOUND_EXCEEDED)
+        self.assertEqual(bounded.status, PhaseFitStatus.RESOLVED)
+        self.assertEqual(bounded.best, reference.best)
+        self.assertEqual(bounded.competition_scopes[0].members, reference.competition_scopes[0].members)
+        self.assertGreaterEqual(bounded.receipt.phase_seed_domain_rejected_count, len(recipes))
+        bounded.receipt.validate_bounds()
+
     def test_identical_generated_recipes_are_deduplicated_before_cap(self):
         observations = (
             anchor("a", 10, BoundaryRole.START),
