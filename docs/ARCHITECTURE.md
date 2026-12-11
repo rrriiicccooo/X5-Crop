@@ -4506,6 +4506,9 @@ gather，保留原减法和除法顺序；乱序、重复、裁边及可能整�
 索引，原资源界保持。已由本函数 lower／upper 确认完整可观察的 gradient 和 texture 直接使用原连续
 坐标，移除不可能生效的 clip 与重复索引副本；原始信号、核和完整域不变。
 
+内容占据使用原四连通格。当前最小内部距离为 1 格，每个已占据格天然满足该整数距离条件，直接沿用原
+label。子格中可精确求和的 uint8 行先共享整数累加缓冲，再按原顺序执行 float64 均值和横向前缀。
+
 性能合同是 24-source 完整用户路径平均不超过 5 秒；同一均值不超过 3 秒是明确记录但不阻断
 提交、发布或平台 receipt 的 challenge。正式性能验证属于发布验收，绑定同一 release commit；
 开发提交默认不运行该验证，也不要求每次提交生成性能 receipt。
@@ -4535,6 +4538,9 @@ trace 上消费原生 16-bit luma（第 6.3 节）。正式输出仍从已验证
 workspace-owned report facts 冻结后、TIFF sampling 前释放 registered gray；development CLI 同样先
 冻结完整 facts 再释放，只有 Debug Analysis 为画图保留。是否继续拆分 decode、优化 detector、
 sampling 或 I/O 只由阶段证据决定。
+
+人工检查目录中的 TIFF 副本在 macOS 文件系统支持时使用系统写时复制，独立保留完整原 TIFF 和文件元数据。
+跨卷或系统未提供克隆时由普通文件复制完成同一输出。 [Darwin 文件克隆接口](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/clonefile.2)
 
 Affine sampler 独占每格 contiguous 输出缓冲，writer 完成一格后才分配下一格，避免相邻大 crop 同时
 存活；vertical 工作区统计与 deskew 使用灰度转置 view，registered interval 使用连续 slice view。Transition-line

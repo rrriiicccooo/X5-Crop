@@ -7,7 +7,7 @@ from x5crop.detection.photo_geometry import registered_transition_measurement as
 from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 
 
-def original_noise(values, group, _statistics=None):
+def original_noise(values, group, _statistics=None, *, contiguous=False):
     outside = np.ones(values.size, dtype=bool)
     outside[group] = False
     return float(np.median(values[outside]) if np.any(outside) else np.min(values[group]))

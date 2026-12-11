@@ -91,20 +91,6 @@ def _subcell_indices(
     return result
 
 
-def _segment_means(
-    values: np.ndarray,
-    starts: np.ndarray,
-    stops: np.ndarray,
-) -> np.ndarray:
-    prefix = np.empty(values.size + 1, dtype=np.float64)
-    prefix[0] = 0.0
-    np.cumsum(values, dtype=np.float64, out=prefix[1:])
-    lengths = stops - starts
-    if np.any(lengths <= 0):
-        raise ValueError("content lattice segment is empty")
-    return (prefix[stops] - prefix[starts]) / lengths
-
-
 def _cell_means(
     lane: np.ndarray,
     long_indices: np.ndarray,
@@ -114,19 +100,28 @@ def _cell_means(
         (len(cross_indices) - 1, len(long_indices) - 1),
         dtype=np.float32,
     )
+    widths = np.diff(long_indices)
+    if np.any(widths <= 0):
+        raise ValueError("content lattice segment is empty")
+    prefix = np.empty(lane.shape[1] + 1, dtype=np.float64)
+    prefix[0] = 0.0
+    integer_sums = None
+    if lane.dtype == np.uint8 and 255 * lane.shape[0] <= np.iinfo(np.uint32).max:
+        integer_sums = np.empty(lane.shape[1], dtype=np.uint32)
+        strip_mean = np.empty(lane.shape[1], dtype=np.float64)
     for row, (cross_start, cross_stop) in enumerate(
         zip(cross_indices, cross_indices[1:])
     ):
-        strip_mean = np.mean(
-            lane[int(cross_start):int(cross_stop), :],
-            axis=0,
-            dtype=np.float64,
-        )
-        means[row] = _segment_means(
-            strip_mean,
-            long_indices[:-1],
-            long_indices[1:],
-        )
+        strip = lane[int(cross_start):int(cross_stop)]
+        if integer_sums is None:
+            strip_mean = np.mean(strip, axis=0, dtype=np.float64)
+        else:
+            # uint8 sums fit the prechecked integer range. The division
+            # and the horizontal prefix retain the original float64 order.
+            np.sum(strip, axis=0, dtype=np.uint32, out=integer_sums)
+            np.divide(integer_sums, len(strip), out=strip_mean)
+        np.cumsum(strip_mean, dtype=np.float64, out=prefix[1:])
+        means[row] = np.diff(prefix[long_indices]) / widths
     return means
 
 
@@ -239,40 +234,27 @@ def _occupied_components(
     if count == 0:
         return ()
 
-    interior_distance = ndimage.distance_transform_edt(occupied)
     label_ids = np.arange(1, count + 1, dtype=np.int32)
-    maximum_interior_distance = np.asarray(
-        ndimage.maximum(
-            interior_distance,
-            labels=labels,
-            index=label_ids,
-        ),
-        dtype=np.float64,
-    )
-    retained = {
-        int(label)
-        for label, distance in zip(
-            label_ids,
-            maximum_interior_distance,
-            strict=True,
-        )
-        if float(distance) >= minimum_interior_radius_cells
-    }
-    if not retained:
-        return ()
+    if minimum_interior_radius_cells == 1:
+        # Any occupied grid site is at least one cell from an unoccupied
+        # grid site. No distance transform changes this membership.
+        cells = occupied
+    else:
+        distances = ndimage.distance_transform_edt(occupied)
+        maxima = ndimage.maximum(distances, labels=labels, index=label_ids)
+        label_ids = label_ids[np.asarray(maxima) >= minimum_interior_radius_cells]
+        eligible = np.zeros(count + 1, dtype=bool)
+        eligible[label_ids] = True
+        cells = eligible[labels]
 
     # Visit occupied cells once.  Scanning the whole label raster separately
     # for every component made content measurement quadratic in the number of
     # small components without adding any evidence.
-    grouped: dict[int, list[tuple[int, int]]] = {
-        label: [] for label in retained
-    }
-    for row, column in np.argwhere(labels > 0):
-        label = int(labels[row, column])
-        component = grouped.get(label)
-        if component is not None:
-            component.append((int(row), int(column)))
-    return tuple(tuple(grouped[label]) for label in sorted(grouped))
+    grouped = {label: [] for label in label_ids.tolist()}
+    rows, columns = np.nonzero(cells)
+    for label, row, column in zip(labels[rows, columns].tolist(), rows.tolist(), columns.tolist(), strict=True):
+        grouped[label].append((row, column))
+    return tuple(tuple(component) for component in grouped.values())
 
 
 def observe_content_occupancy(
