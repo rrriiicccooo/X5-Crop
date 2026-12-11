@@ -1,5 +1,6 @@
 """Validate source-owned counterevidence used by the canonical phase selector."""
 
+from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.detection.photo_geometry.aggregate_edge_support import placement_sequence_edges_with_material_support
 from x5crop.detection.photo_geometry.native_contact_material import (
     NativeContactMaterialStage,
@@ -30,11 +31,17 @@ def validate_contact_material(record, source_extent, plans, *, read_proof):
                     or stage.maximum_visits > plan.pixel_bounds.max_pixel_queries
                     or stage.source_peak_bytes > lane['peak_temporary_bytes']):
                 raise ValueError('contact material changed the original lane budget or physical width')
+            occupancy = stage.photo_span_occupancy
+            if occupancy is not None and (occupancy.lane_id != lane['lane_id'] or any(
+                    not 0 <= item.source_box.left < item.source_box.right <= source_extent.width
+                    or not 0 <= item.source_box.top < item.source_box.bottom <= source_extent.height
+                    for item in occupancy.observations)):
+                raise ValueError('contact photo span changed its original source content domain')
             validate_peak_source_measurements(measurements, source_id=source_id, source_extent=source_extent)
         replay_native_contact_material(stage, source_id, source_extent, contacts)
 
 
-def validate_original_contact_material_inputs(stage, lane, production, *, read_proof):
+def validate_original_contact_material_inputs(stage, lane, production, *, read_proof, content_occupancy):
     if stage is None:
         return
     phase = read_proof(lane["phase_input"], TemplatePhaseInput)
@@ -49,3 +56,8 @@ def validate_original_contact_material_inputs(stage, lane, production, *, read_p
             or tuple(read_proof(item, ContactEdgeObservation) for item in production["contact_edge_observations"])
             != phase.contact_edge_observations):
         raise ValueError("contact material changed the original phase geometry or contact universe")
+    if stage.photo_span_occupancy is not None:
+        original = tuple(read_proof(row, ContentOccupancyObservationSet)
+                         for row in content_occupancy if row['lane_id'] == production['lane_id'])
+        if original != (stage.photo_span_occupancy,):
+            raise ValueError('contact photo span changed its original source content')

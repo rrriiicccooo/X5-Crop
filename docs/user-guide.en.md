@@ -208,6 +208,8 @@ Touching or overlapping photos use the same checks and remain in review when evi
 If independently measured borders and film material enclose one photo, the program can check whether texture
 continues across a proposed shared edge. The check can sample between the original traces when its work budget allows.
 The original observation and counterevidence remain available in the report.
+The program can also confirm one photo from measured film stock and connected image content at both ends. It checks
+both proposed edges of an overlap against continuous texture in that same photo.
 If the common window is too narrow, the program can use measured film stock, the full outer edge, and connected
 image content to check whether a suspected edge lies inside the photo. The report keeps the measurements. Every
 remaining interpretation still has to fit the same protected crop window and pass the source-wide safety checks.

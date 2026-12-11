@@ -14,14 +14,8 @@ from .model import (
 from .native_exterior_cross_support import _signed_flank_contrast
 from .native_photo_material_membership import NativePhotoMaterialEdgeRefutation, _pack, _unpack
 from .native_scoped_photo_texture import ScopedPhotoTextureSeed, _oriented_cell, _relative_cell
+from .native_stock_front_model import StockFrontRay
 from .template_cross_model import CrossFailureKind, CrossLineProjectionBasis
-
-
-@dataclass(frozen=True, slots=True)
-class StockFrontRay:
-    transition_id: ObservationId
-    trace_px: int
-    position_px: FiniteInterval
 
 
 @dataclass(frozen=True, slots=True)

@@ -1227,15 +1227,24 @@ def fit_template_phase(
         record for index, record in enumerate(projection_records) if fits_canonical_domain(index, record)
     )
     if observe_competing_contacts is not None:
-        competing_ids = tuple(sorted({
-            relation.contact_observation_id
+        contact_for_edge = {contact.physical_edge_id: contact.observation_id for contact in contact_edges}
+        contact_probe_relations = (
+            relation
             for original, projected, _ in canonical_projection_records
             for candidate in (original, projected)
             if candidate is not None
             for relation in candidate.fit.adjacency_relations
-            if isinstance(relation, ContactRelation)
-        }))
-        contact_edges = observe_competing_contacts(competing_ids)
+        )
+        competing_contacts, competing_overlap_edges = set(), set()
+        for relation in contact_probe_relations:
+            if isinstance(relation, ContactRelation):
+                competing_contacts.add(relation.contact_observation_id)
+            elif isinstance(relation, OverlapRelation):
+                competing_overlap_edges.update(edge_id for edge_id in relation.supporting_observation_ids
+                                               if edge_id in contact_for_edge)
+        competing_contacts.update(contact_for_edge[edge_id] for edge_id in competing_overlap_edges)
+        contact_edges = observe_competing_contacts(tuple(sorted(competing_contacts)),
+                                                   tuple(sorted(competing_overlap_edges)))
     native_retention = select_native_phase_retention(
         canonical_projection_records, template=template,
     )
@@ -1247,10 +1256,23 @@ def fit_template_phase(
 
     physically_refuted_contacts = {item.observation_id for item in contact_edges if item.interior_refutation is not None}
     if physically_refuted_contacts:
+        from .native_contact_photo_span import ContactPhotoSpanRefutation
+
+        single_photo_overlaps = {item.physical_edge_id: item.interior_refutation.measured_photo_edges
+            for item in contact_edges if isinstance(item.interior_refutation, ContactPhotoSpanRefutation)
+            and len(item.interior_refutation.dense_crossing_regions) >= 2}
+
+        def disproved_relation(relation):
+            if isinstance(relation, ContactRelation):
+                return relation.contact_observation_id in physically_refuted_contacts
+            if not isinstance(relation, OverlapRelation):
+                return False
+            photo = single_photo_overlaps.get(relation.end_edge_observation_id)
+            return photo is not None and photo == single_photo_overlaps.get(relation.next_start_edge_observation_id)
+
         def uses_refuted_contact(bound_candidate):
-            return bound_candidate is not None and any(isinstance(relation, ContactRelation)
-                and relation.contact_observation_id in physically_refuted_contacts
-                for relation in bound_candidate.fit.adjacency_relations)
+            return bound_candidate is not None and any(
+                disproved_relation(relation) for relation in bound_candidate.fit.adjacency_relations)
 
         canonical_projection_records = tuple(record for record in canonical_projection_records
             if not uses_refuted_contact(record[0]) and not uses_refuted_contact(record[1]))

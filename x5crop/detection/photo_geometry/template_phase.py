@@ -345,7 +345,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
         observe_competing_contacts=observe_competing_contacts,
     )
     if observe_competing_contacts is not None:
-        phase_input = replace(phase_input, contact_edge_observations=observe_competing_contacts(()))
+        phase_input = replace(phase_input, contact_edge_observations=observe_competing_contacts((), ()))
     if normal.status != PhaseFitStatus.RESOLVED or normal.best is None:
         # Discrete identity ambiguity does not erase a positioned candidate's
         # own local pixels. Complete only the two already retained fits, then

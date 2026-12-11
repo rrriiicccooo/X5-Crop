@@ -297,11 +297,12 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
     collector = ProjectionSnapshotCapture(initial_plan)
     contact_replayed = False
 
-    def replay_contact_admission(identities):
+    def replay_contact_admission(identities, overlap_edges):
         nonlocal contact_replayed
         if not contact_replayed:
             before = collector.work
             if (identities != contact.competing_contact_ids
+                    or overlap_edges != contact.competing_overlap_edge_ids
                     or before.charged_value_visit_bound != contact.prior_snapshot_value_visits
                     or before.peak_retained_byte_bound != contact.prior_snapshot_peak_bytes):
                 raise ValueError('contact proof changed its canonical competitors or capture timing')

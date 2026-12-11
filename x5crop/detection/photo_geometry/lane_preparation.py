@@ -1395,7 +1395,7 @@ def prepare_template_lane(
     snapshot_capture = None if snapshot_plan is None else ProjectionSnapshotCapture(snapshot_plan)
     contact_scope_observed = False
 
-    def observe_competing_contacts(identities):
+    def observe_competing_contacts(identities, overlap_edges):
         nonlocal phase_input, work, contact_scope_observed
         if contact_scope_observed or not identities or snapshot_capture is None:
             return phase_input.contact_edge_observations
@@ -1413,6 +1413,8 @@ def prepare_template_lane(
             maximum_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes - prior_peak),
             prior_peak_bytes=prior_peak, prior_snapshot_value_visits=captured.charged_value_visit_bound,
             prior_snapshot_peak_bytes=captured.peak_retained_byte_bound,
+            occupancy=content_observations,
+            competing_overlap_edge_ids=overlap_edges,
         )
         if stage is not None:
             work = replace(work, contact_material_stage=stage,

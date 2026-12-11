@@ -12,7 +12,7 @@ from scipy.ndimage import label
 from ...domain import FiniteInterval, ObservationId, PositiveInterval, WorkspaceExtent
 from ...run_local_identity import source_identity_scope
 from ..evidence.content_occupancy import SCHARR_DERIVATIVE_NORMALIZATION
-from ..evidence.content_occupancy_model import CONTENT_OCCUPANCY_MEASUREMENT_SPEC as CONTENT
+from ..evidence.content_occupancy_model import CONTENT_OCCUPANCY_MEASUREMENT_SPEC as CONTENT, ContentOccupancyObservationSet
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import (
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
@@ -29,6 +29,11 @@ from .native_photo_material_membership import (
     _pack,
     _texture_crossings,
     _unpack,
+)
+from .native_contact_photo_span import (
+    MeasuredPhotoSpan, collect_contact_photo_spans, measure_contact_photo_span,
+    measured_span_refutes_original_edge, measured_span_texture_regions, photo_span_has_one_aperture_width,
+    replay_measured_photo_span,
 )
 from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation, SeparatorMaterialPolarity
 
@@ -206,16 +211,24 @@ class NativeContactMaterialStage:
     prior_snapshot_value_visits: int
     prior_snapshot_peak_bytes: int
     dense_texture_reads: tuple[NativeContactDenseTextureRead, ...] = ()
+    photo_span_reads: tuple[MeasuredPhotoSpan, ...] = ()
+    photo_span_occupancy: ContentOccupancyObservationSet | None = None
+    photo_span_dense_reads: tuple[NativeContactDenseTextureRead, ...] = ()
+    competing_overlap_edge_ids: tuple[ObservationId, ...] = ()
 
     @property
     def value_visit_bound(self):
-        return sum(item.value_visits for item in (*self.boundary_reads, *self.texture_reads, *self.dense_texture_reads))
+        return sum(item.value_visits for item in (
+            *self.boundary_reads, *self.texture_reads, *self.dense_texture_reads,
+            *self.photo_span_reads, *self.photo_span_dense_reads))
 
     @property
     def retained_bytes(self):
-        return 4096 + 512 * len(self.texture_reads) + sum(
-            item.retained_bytes for item in (*self.boundary_reads, *self.texture_reads, *self.dense_texture_reads)
-        )
+        return (4096 + 512 * len(self.texture_reads)
+                + sum(item.retained_bytes for item in (
+                    *self.boundary_reads, *self.texture_reads, *self.dense_texture_reads, *self.photo_span_dense_reads))
+                + sum(item.plan.retained_bytes for item in self.photo_span_reads)
+                + (0 if self.photo_span_occupancy is None else _span_occupancy_bytes(self.photo_span_occupancy)))
 
     @property
     def source_peak_bytes(self):
@@ -233,7 +246,10 @@ class NativeContactMaterialStage:
                 or any(item.query.purpose != QueryPurpose.SEQUENCE_ANCHOR_WINDOW for item in self.measurements)
                 or not self.competing_contact_ids
                 or tuple(sorted(set(self.competing_contact_ids))) != self.competing_contact_ids
-                or not (self.boundary_reads or self.texture_reads)
+                or not (self.boundary_reads or self.texture_reads or self.photo_span_reads)
+                or bool(self.photo_span_reads) != (self.photo_span_occupancy is not None)
+                or self.competing_overlap_edge_ids != tuple(sorted(set(self.competing_overlap_edge_ids)))
+                or any(read.plan.line_id not in self.competing_overlap_edge_ids for read in self.photo_span_dense_reads)
                 or not 0 <= self.retained_bytes <= self.peak_bytes <= self.maximum_bytes
                 or not 0 < self.value_visit_bound <= self.maximum_visits
                 or len({item.edge_ids for item in self.boundary_reads}) != len(self.boundary_reads)
@@ -574,9 +590,14 @@ def _observe_dense_texture(pixels, plan, edge, lattice):
     return ()
 
 
+def _span_occupancy_bytes(occupancy):
+    return 8192 + 768 * len(occupancy.observations) + 256 * occupancy.occupied_cell_count
+
+
 def _contact_stage(source_id, source_extent, width_range, direction, contacts, edges, bands, measurements, normal_baseline, *,
                    competing_contact_ids, maximum_visits, maximum_bytes, prior_peak_bytes,
-                   prior_snapshot_value_visits, prior_snapshot_peak_bytes, read_boundary, read_texture, read_dense_texture):
+                   prior_snapshot_value_visits, prior_snapshot_peak_bytes, read_boundary, read_texture, read_dense_texture,
+                   occupancy=None, read_photo_span=None, read_photo_span_dense=None, competing_overlap_edge_ids=()):
     from .template_direct_role_authority import intrinsic_direct_role_authority_bases
 
     if not set(competing_contact_ids) <= {item.observation_id for item in contacts}:
@@ -722,18 +743,74 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
         retained += read.retained_bytes
         if dense:
             proof.append(NativeContactInteriorProof(source_id, edge.observation_id, *witnesses, (), dense))
-    if not (boundary_reads or texture_reads):
+    span_reads, span_dense = [], []
+    if occupancy is not None and read_photo_span is not None:
+        proved = {item.shared_edge_id for item in proof}
+        unresolved = tuple(native[contact.physical_edge_id] for contact in contacts
+                           if contact.observation_id in competing_contact_ids
+                           and contact.physical_edge_id in native and contact.physical_edge_id not in proved)
+        if unresolved:
+            raw_positions = {identity: item[1] for identity, item in raw.items()}
+            plans = collect_contact_photo_spans(source_id, source_extent, baseline, native, bands, raw_positions,
+                                                width_range, unresolved, direction=direction)
+            occupancy_bytes = _span_occupancy_bytes(occupancy)
+            for plan, relevant in plans:
+                remaining = maximum_visits - spent
+                live = retained + (0 if span_reads else occupancy_bytes)
+                if plan.initial_visits > remaining or live + plan.temporary_bytes > maximum_bytes:
+                    continue
+                measured = read_photo_span(plan, remaining)
+                if measured.plan != plan:
+                    raise ValueError('photo span read changed its registered original scope')
+                span_reads.append(measured)
+                components = replay_measured_photo_span(measured, remaining)
+                retained = live + plan.retained_bytes
+                peak = max(peak, live + plan.temporary_bytes)
+                spent += measured.value_visits
+                if components is None or not photo_span_has_one_aperture_width(
+                        components, plan.registered_traces, width_range):
+                    continue
+                interior = FiniteInterval(max(value.maximum for _, value in components.open_faces),
+                                          min(value.minimum for _, value in components.close_faces))
+                interior_proofs = []
+                for edge in relevant:
+                    value = measured_span_refutes_original_edge(components, plan, edge, occupancy, raw_positions)
+                    if value is None:
+                        continue
+                    dense_plan = (_dense_texture_plan(length, trace_length, edge, trace_span, interior, baseline)
+                                  if edge.observation_id in competing_overlap_edge_ids else None)
+                    live = retained + components.photo.nbytes
+                    if (read_photo_span_dense is not None and dense_plan is not None
+                            and spent + dense_plan.value_visits <= maximum_visits
+                            and live + dense_plan.temporary_bytes <= maximum_bytes):
+                        dense = read_photo_span_dense(dense_plan, edge, baseline.trace_positions_px)
+                        read = NativeContactDenseTextureRead(dense_plan, dense)
+                        span_dense.append(read)
+                        spent += read.value_visits
+                        peak = max(peak, live + dense_plan.temporary_bytes)
+                        retained += read.retained_bytes
+                        value = replace(value, dense_crossing_regions=measured_span_texture_regions(
+                            components, plan, edge, dense))
+                    interior_proofs.append(value)
+                if interior_proofs:
+                    proof.extend(interior_proofs)
+                    # Recompute the original phase before using an unrelated
+                    # contact predicted by the earlier competition.
+                    break
+    if not (boundary_reads or texture_reads or span_reads):
         return (),None
     stage = NativeContactMaterialStage(source_id,source_extent,width_range,direction,measurements,edges,bands,
         maximum_visits,maximum_bytes,prior_peak_bytes,tuple(boundary_reads),tuple(texture_reads),max(peak,retained),
         normal_baseline, competing_contact_ids, prior_snapshot_value_visits, prior_snapshot_peak_bytes,
-        tuple(dense_reads))
+        tuple(dense_reads), tuple(span_reads), occupancy if span_reads else None, tuple(span_dense),
+        competing_overlap_edge_ids)
     return tuple(proof),stage
 
 
 def observe_native_contact_interiors(field, contacts, edges, bands, measurements, template, normal_baseline, *,
                                      competing_contact_ids, maximum_visits, maximum_bytes, prior_peak_bytes,
-                                     prior_snapshot_value_visits, prior_snapshot_peak_bytes):
+                                     prior_snapshot_value_visits, prior_snapshot_peak_bytes, occupancy=None,
+                                     competing_overlap_edge_ids=()):
     """Read the original film frames around registered shared edges once."""
     query = next((m.query for m in measurements if m.query.purpose==QueryPurpose.SEQUENCE_ANCHOR_WINDOW),None)
     if query is None:
@@ -754,7 +831,11 @@ def observe_native_contact_interiors(field, contacts, edges, bands, measurements
         prior_snapshot_value_visits=prior_snapshot_value_visits, prior_snapshot_peak_bytes=prior_snapshot_peak_bytes,
         read_boundary=read_boundary,
         read_texture=lambda _identity,plan: _observe_texture(pixels,plan),
-        read_dense_texture=lambda plan, edge, lattice: _observe_dense_texture(pixels, plan, edge, lattice))
+        read_dense_texture=lambda plan, edge, lattice: _observe_dense_texture(pixels, plan, edge, lattice),
+        occupancy=occupancy,
+        read_photo_span=lambda plan, remaining: measure_contact_photo_span(field.source_rgb, plan, remaining),
+        read_photo_span_dense=lambda plan, edge, lattice: _observe_dense_texture(pixels, plan, edge, lattice),
+        competing_overlap_edge_ids=competing_overlap_edge_ids)
 
 
 def _validate_boundary_read(saved,first,last,trace_span,length,raw,scale,lattice,band_id):
@@ -865,6 +946,8 @@ def replay_native_contact_material(stage, source_id, source_extent, contacts):
     boundaries = iter(stage.boundary_reads)
     textures = iter(stage.texture_reads)
     dense_textures = iter(stage.dense_texture_reads)
+    spans = iter(stage.photo_span_reads)
+    span_dense = iter(stage.photo_span_dense_reads)
 
     def read_boundary(pair,band_id,first,last,trace_span,raw,scale,lattice):
         read = next(boundaries,None)
@@ -887,15 +970,30 @@ def replay_native_contact_material(stage, source_id, source_extent, contacts):
         _validate_dense_texture_read(read.observations, plan, edge, lattice)
         return read.observations
 
+    def read_span(plan, remaining):
+        read = next(spans, None)
+        if read is None or read.plan != plan or read.value_visits > remaining:
+            raise ValueError('contact material omitted, reordered or overspent an original photo span')
+        return read
+
+    def read_span_dense(plan, edge, lattice):
+        read = next(span_dense, None)
+        if read is None or read.plan != plan:
+            raise ValueError('contact material omitted or reordered an original photo span texture read')
+        _validate_dense_texture_read(read.observations, plan, edge, lattice)
+        return read.observations
+
     proofs, replayed = _contact_stage(source_id,source_extent,stage.width_range,stage.direction,original,
         stage.edges,stage.bands,stage.measurements,stage.normal_baseline,
         competing_contact_ids=stage.competing_contact_ids,
         maximum_visits=stage.maximum_visits,maximum_bytes=stage.maximum_bytes,
         prior_peak_bytes=stage.prior_peak_bytes, prior_snapshot_value_visits=stage.prior_snapshot_value_visits,
         prior_snapshot_peak_bytes=stage.prior_snapshot_peak_bytes, read_boundary=read_boundary,read_texture=read_texture,
-        read_dense_texture=read_dense_texture)
+        read_dense_texture=read_dense_texture, occupancy=stage.photo_span_occupancy,
+        read_photo_span=read_span, read_photo_span_dense=read_span_dense,
+        competing_overlap_edge_ids=stage.competing_overlap_edge_ids)
     actual = {item.shared_edge_id:item for item in proofs}
     if (replayed!=stage or next(boundaries,None) is not None or next(textures,None) is not None
-            or next(dense_textures, None) is not None
+            or next(dense_textures, None) is not None or next(spans, None) is not None or next(span_dense, None) is not None
             or any(item.interior_refutation!=actual.get(item.physical_edge_id) for item in contacts)):
         raise ValueError('contact material changed its original proof, source work or complete contact universe')

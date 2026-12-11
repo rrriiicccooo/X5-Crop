@@ -5269,7 +5269,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             if production["native_compartment_work"] != raw_compartment_work:
                 raise ValueError("development native aperture work changed production facts")
             from .contact_material_validation import validate_original_contact_material_inputs
-            validate_original_contact_material_inputs(contact_work, lane, production, read_proof=_read_common_proof)
+            validate_original_contact_material_inputs(contact_work, lane, production, read_proof=_read_common_proof,
+                content_occupancy=record['development']['measurement']['content_occupancy'])
             from .sequence_polarity_validation import validate_development_sequence_polarity
             validate_development_sequence_polarity(lane,production,tuple(decoded_measurements),bounds=bounds,
                 exterior=exterior[lane_id],read_proof=_read_common_proof)
