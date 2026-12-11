@@ -137,6 +137,9 @@ separator inputs and alternatives excluded during qualification. Width indirectl
 boundary cannot establish that boundary's reliability; missing independent evidence still requires review.
 Independent native width measurements retained within a joint width result can also bound additional
 top/bottom checks. Their full measured range and original weak-boundary uncertainty remain protected.
+When one end has a long film leader, the program can verify the start of the first photo, the other end,
+and the intervening separators from the original scan. Complete boundaries from the first and last photos
+can establish a common width when each pair is verified against a different separator.
 Refuted records and their evidence remain visible; common windows cover the complete remaining set. Missing evidence,
 failed fitting, or failed budgets do not exclude an interpretation. This validation does not automatically select another proposal.
 When a positioning proposal terminates because of a registered adjacent-boundary conflict, reports can retain its

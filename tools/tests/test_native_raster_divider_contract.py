@@ -7,13 +7,16 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval
-from x5crop.domain import ObservationId
+from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.native_aperture_raster import _registered_width_face_plans
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
-    NativeRasterDividerCertificate, extend_measured_material_at_traces, observe_material_raster_divider,
+    NativeRasterDividerCertificate, NativeRasterPlanAttempt, extend_measured_material_at_traces,
+    observe_material_raster_divider,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 
 from tools.regression.native_compartment_validation import _replay_raster_mask
 
@@ -91,6 +94,38 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         self.assertTrue(core.mask[48 - core.first_row, 64])
         self.assertFalse(core.mask[43 - core.first_row, 64])
         self.assertFalse(core.mask[48 - core.first_row, 55])
+
+    def test_width_face_plan_requires_two_dividers_and_unique_direct_parents(self):
+        def edge(key, basis, role):
+            return SimpleNamespace(observation_id=ObservationId(key), measurement_basis=basis,
+                qualified_anchor_roles=(role,), trace_coordinates_px=(30, 64, 90),
+                physical_line_region=object(), full_direction_interval_degrees=FiniteInterval.exact(0))
+
+        direct = BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+        aggregate = BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+        first = edge("edge:1", direct, BoundaryRole.END)
+        last = edge("edge:2", direct, BoundaryRole.START)
+        first_peer = edge("edge:3", aggregate, BoundaryRole.END)
+        last_peer = edge("edge:4", aggregate, BoundaryRole.START)
+        edges = {item.observation_id: item for item in (first, last, first_peer, last_peer)}
+        first_inside = ObservationId("edge:first-inner")
+        last_inside = ObservationId("edge:last-inner")
+        groups = (SimpleNamespace(original_plans=(
+            NativeRasterPlanAttempt((first.observation_id, first_inside), (10, 12)),
+            NativeRasterPlanAttempt((first_peer.observation_id, first_inside), (10, 12)),
+        )), SimpleNamespace(original_plans=(
+            NativeRasterPlanAttempt((last_inside, last_peer.observation_id), (30, 32)),
+        )))
+        first_link, last_link = (SimpleNamespace(support_observation_id=peer.observation_id,
+            final_edge_observation_id=parent.observation_id, compatible_existing_edge_ids=(parent.observation_id,))
+            for parent, peer in ((first, first_peer), (last, last_peer)))
+        self.assertEqual(_registered_width_face_plans(groups, edges, (first_link, last_link), (),
+            work_budget=self._budget()), ((0, True, first, first_peer), (1, False, last, last_peer)))
+        self.assertEqual(_registered_width_face_plans(groups[:1], edges, (first_link, last_link), (),
+            work_budget=self._budget()), ())
+        last_link.compatible_existing_edge_ids = (last.observation_id, first.observation_id)
+        self.assertEqual(_registered_width_face_plans(groups, edges, (first_link, last_link), (),
+            work_budget=self._budget()), ())
 
     def test_report_replay_rejects_an_altered_material_mask_with_the_same_outer_bounds(self):
         divider = self._measure(self._pixels())

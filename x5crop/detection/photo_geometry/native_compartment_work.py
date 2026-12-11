@@ -16,6 +16,7 @@ class NativeCompartmentStage(StrEnum):
     BARRIERS = "barriers"
     APERTURE_COMPONENTS = "aperture_components"
     TERMINAL_CONTENT = "terminal_content"
+    MATERIAL_FACE_PLAN = "material_face_plan"
     MATERIAL_FACE_CORE = "material_face_core"
     MATERIAL_FACE_SAMPLE = "material_face_sample"
     SOURCE_MEMBERSHIP = "source_membership"

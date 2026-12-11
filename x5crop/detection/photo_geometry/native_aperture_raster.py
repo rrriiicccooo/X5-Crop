@@ -14,15 +14,18 @@ from .model import (
     PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count,
     spatial_support_region_index,
 )
-from .native_aperture_compartments import NativeApertureCompartmentEvidence
-from .native_aperture_terminals import measure_native_aperture_terminals
+from .native_aperture_compartments import NativeApertureCompartmentEvidence, _source_width_pairs
+from .native_aperture_leader_connection import (
+    NativeLeadingRasterTerminal, measure_native_leading_connection, registered_leading_band,
+)
+from .native_aperture_terminals import measure_native_aperture_terminals, measure_native_inward_aperture_end
 from .native_compartment_work import NativeCompartmentStage
 from .native_exterior_cross_support import NATIVE_CODE
 from .native_film_material import NativeFilmMaterialReference, _sample_interior_windows, _strict_interior_windows
 from .native_material_compartments import observe_material_compartments
 from .native_material_direct_rails import (
-    NativeApertureRasterMeasurement, NativeRasterDividerCertificate,
-    NativeRasterDonorAttempt, NativeRasterPlanAttempt,
+    NativeApertureRasterMeasurement, NativeLeaderDividerBound, NativeRasterDividerCertificate,
+    NativeRasterDividerGroup, NativeRasterDonorAttempt, NativeRasterPlanAttempt,
     extend_measured_material_at_traces, observe_material_raster_divider,
 )
 from .native_material_face_connection import observe_native_material_face_connection
@@ -30,6 +33,7 @@ from .native_photo_material_membership import _pack
 from .observation_types import (
     BoundaryEdgeMeasurementBasis, BoundaryEdgeObservation, SeparatorBandObservation, SeparatorMaterialPolarity,
 )
+from .template_frame_width import NativeCompartmentWidthEvidence
 from .template_photo_support import native_sequence_projection
 
 
@@ -187,11 +191,111 @@ def _partition_dividers(pixels, query, plans, raw_bands, edges, transitions, *, 
     return None
 
 
+def _leader_raster_groups(pixels, bands, registered_bands, edges, photo_limits, *, maximum_material_gap, work_budget):
+    """Find positive original corridors and group only their shared cores."""
+    groups = []
+    attempts = []
+    for band in _material_bands(bands):
+        if band.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT:
+            continue
+        raw_edges = tuple(edges.get(key) for key in (band.left_edge_observation_id, band.right_edge_observation_id))
+        if any(edge is None or edge.physical_line_region is None for edge in raw_edges):
+            continue
+        if not (photo_limits[0] < raw_edges[0].canonical_position_px
+                < raw_edges[1].canonical_position_px < photo_limits[1]):
+            continue
+        plan = _divider_plan(pixels, raw_edges, band, attempts, direction=1,
+                             maximum_material_gap=maximum_material_gap, work_budget=work_budget)
+        if plan is None or not photo_limits[0] < plan.first < plan.past < photo_limits[1]:
+            return (), (), ()
+        groups.append((plan, attempts[-1]))
+    canonical_bands = {band.observation_id for band in registered_bands}
+    clusters = []
+    for plan, read in sorted(groups, key=lambda item: (item[0].first, item[0].past)):
+        if clusters and plan.first < clusters[-1][0].past:
+            matched, audits = clusters[-1]
+            starts = tuple(max(one, other) for one, other in zip(matched.starts, plan.starts, strict=True))
+            stops = tuple(min(one, other) for one, other in zip(matched.stops, plan.stops, strict=True))
+            if any(stop - start < 2 for start, stop in zip(starts, stops, strict=True)):
+                return (), (), ()
+            representative = matched
+            if plan.band.observation_id in canonical_bands and matched.band.observation_id not in canonical_bands:
+                representative = plan
+            clusters[-1] = (RasterDividerPlan(
+                min(starts), max(stops), starts, stops, representative.edges, representative.band,
+            ), (*audits, (plan.band.observation_id, read)))
+        else:
+            clusters.append((plan, ((plan.band.observation_id, read),)))
+    final = tuple(item[0] for item in clusters)
+    retained = tuple(NativeRasterDividerGroup(plan.band.observation_id, tuple(key for key, _ in audits),
+                                      tuple(read for _, read in audits)) for plan, audits in clusters)
+    reads = tuple(NativeRasterPlanAttempt(tuple(edge.observation_id for edge in plan.edges),
+                                          (plan.first, plan.past)) for plan in final)
+    return final, reads, retained
+
+
+def _raster_material_ids(field, query, plans):
+    return tuple(ObservationId(run_local_id(
+        "native-raster-divider", field.source_id, query.query_id, plan.first, plan.past,
+        *(edge.observation_id for edge in plan.edges),
+    )) for plan in plans)
+
+
+def _observe_leader_raster(
+    ordered, field, query, content, sequence_edges, bands, raw_bands, source_edges, transitions, polarity_source,
+    *, work_budget, maximum_material_gap, output_slot_count,
+):
+    leader = registered_leading_band(
+        query, raw_bands, source_edges, transitions, polarity_source, maximum_material_gap=maximum_material_gap,
+    )
+    if leader is None:
+        return None
+    end = measure_native_inward_aperture_end(
+        ordered, source_id=field.source_id, query=query, observations=sequence_edges, transitions=transitions,
+        occupancy=content, work_budget=work_budget,
+    )
+    if end is None:
+        return None
+    start_edge = source_edges[leader.right_edge_observation_id]
+    inclusive_start = max(transitions[identity].physical_position_interval_px.maximum
+                          for identity in start_edge.transition_ids)
+    inclusive_end = min(position - .5 for _, position, _ in end.exterior.exact_front_samples)
+    plans, attempts, groups = _leader_raster_groups(
+        ordered, raw_bands, bands, source_edges, (inclusive_start, inclusive_end),
+        maximum_material_gap=maximum_material_gap, work_budget=work_budget,
+    )
+    if (len(plans) != output_slot_count - 1 or work_budget.exhausted
+            or any(a.past >= b.first for a, b in zip(plans, plans[1:]))):
+        return None
+    # Closed internal material is the donor population. An outer plate, or
+    # an unresolved raw alias of that plate, cannot pay for a stock profile.
+    measured = _partition_dividers(
+        ordered, query, plans, tuple(plan.band for plan in plans), source_edges, transitions,
+        work_budget=work_budget,
+    )
+    if measured is None:
+        return None
+    donor, _, dividers, donor_attempts = measured
+    ids = _raster_material_ids(field, query, plans)
+    first = NativeLeaderDividerBound(ids[0], (plans[0].first, plans[0].past), dividers[0].joins)
+    connection = measure_native_leading_connection(
+        ordered, source_id=field.source_id, query=query, leader_band=leader, donor_band=donor,
+        reference=donor_attempts[-1].reference, divider=first, edges=source_edges, raw=transitions,
+        polarity_source=polarity_source, content=content, work_budget=work_budget,
+    )
+    if connection is None:
+        return None
+    return (NativeLeadingRasterTerminal(start_edge.observation_id, connection), end), plans, attempts, groups, measured
+
+
 def _scene_cells(pixels, content, terminals, query, planes, *, work_budget):
     traces = query.trace_positions_px
-    limits = tuple(item.exterior.exact_front_samples for item in terminals)
-    minimum = max(position for _, position, _ in limits[0])
-    maximum = min(position for _, position, _ in limits[1])
+    start, end = terminals
+    minimum = (start.aperture_inner_limit if isinstance(start, NativeLeadingRasterTerminal)
+               else max(position for _, position, _ in start.exterior.exact_front_samples))
+    maximum = min(position for _, position, _ in end.exterior.exact_front_samples)
+    if end.inward_read is not None:
+        maximum -= .5
     if not work_budget.reserve(NativeCompartmentStage.APERTURE_SCENES,
                                128 * content.occupied_cell_count, 8192 + 256 * content.occupied_cell_count):
         return ()
@@ -228,6 +332,17 @@ def _scene_cells(pixels, content, terminals, query, planes, *, work_budget):
     return tuple(witnesses)
 
 
+def _read_face_references(pixels, query, donor, source_edges, transitions, work_budget):
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    radii = ((SPEC.local_window_px(scale) - 1) // 2, (SPEC.broad_material_window_px(scale) - 1) // 2)
+    references = tuple(
+        _read_stock(pixels, donor, source_edges, transitions, query.trace_positions_px, radius,
+                    NativeCompartmentStage.FILM_REFERENCE, work_budget)
+        for radius in radii
+    )
+    return radii, references
+
+
 def _measure_original_faces(pixels, query, plans, dividers, donor, planes, source_edges, transitions,
                             broad_resolutions, material_ids, *, work_budget):
     candidates = tuple(
@@ -237,13 +352,7 @@ def _measure_original_faces(pixels, query, plans, dividers, donor, planes, sourc
     )
     if not candidates:
         return {}, ()
-    scale = query.trace_axis_scale_px_per_mm.maximum
-    radii = ((SPEC.local_window_px(scale) - 1) // 2, (SPEC.broad_material_window_px(scale) - 1) // 2)
-    references = tuple(
-        _read_stock(pixels, donor, source_edges, transitions, query.trace_positions_px, radius,
-                    NativeCompartmentStage.FILM_REFERENCE, work_budget)
-        for radius in radii
-    )
+    radii, references = _read_face_references(pixels, query, donor, source_edges, transitions, work_budget)
     if any(item is None for item in references) or radii[0] >= radii[1]:
         return {}, references
     by_parent = {}
@@ -284,35 +393,116 @@ def _measure_original_faces(pixels, query, plans, dividers, donor, planes, sourc
     return results, references
 
 
-def observe_native_raster_apertures(field, query, content, sequence_edges, bands, original_bands,
-        cross_edges, broad_edges, cross_resolutions, broad_resolutions, transitions, *, direction,
-        maximum_material_gap,output_slot_count,work_budget):
+def _registered_width_face_plans(groups, edges, cross_resolutions, broad_resolutions, *, work_budget):
+    """Find the two outer divider faces whose original bands agree on one direct edge."""
+    if len(groups) < 2:
+        return ()
+    outer = groups[0], groups[-1]
+    count = len(cross_resolutions) + len(broad_resolutions) + sum(len(group.original_plans) for group in outer)
+    if not work_budget.reserve(NativeCompartmentStage.MATERIAL_FACE_PLAN, 64 * count, 4096 + 192 * count):
+        return ()
+    parents = {row.support_observation_id: row.final_edge_observation_id
+               for row in (*cross_resolutions, *broad_resolutions)
+               if row.final_edge_observation_id is not None
+               and row.compatible_existing_edge_ids == (row.final_edge_observation_id,)}
+    direct_bases = (BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+    plans = []
+    for index, side, group in ((0, 0, outer[0]), (len(groups) - 1, 1, outer[1])):
+        role = BoundaryRole.END if side == 0 else BoundaryRole.START
+        originals = tuple(edges[plan.observation_ids[side]] for plan in group.original_plans)
+        direct_ids = {edge.observation_id if edge.measurement_basis in direct_bases else parents.get(edge.observation_id)
+                      for edge in originals}
+        peers = tuple(edge for edge in originals
+                      if edge.observation_id in parents and edge.physical_line_region is not None
+                      and edge.full_direction_interval_degrees is not None and role in edge.qualified_anchor_roles)
+        if len(direct_ids) != 1 or None in direct_ids or not peers:
+            return ()
+        direct = edges[next(iter(direct_ids))]
+        if (direct.measurement_basis not in direct_bases or role not in direct.qualified_anchor_roles
+                or direct.physical_line_region is None or direct.full_direction_interval_degrees is None):
+            return ()
+        peer = min(peers, key=lambda edge: (-len(edge.trace_coordinates_px), str(edge.observation_id)))
+        plans.append((index, side == 0, direct, peer))
+    return tuple(plans)
+
+
+def _measure_width_faces(pixels, query, divider_groups, dividers, donor, planes, source_edges, transitions,
+                         cross_resolutions, broad_resolutions, material_ids, *, work_budget):
+    plans = _registered_width_face_plans(divider_groups, source_edges, cross_resolutions, broad_resolutions,
+                                          work_budget=work_budget)
+    if not plans:
+        return (), ()
+    radii, references = _read_face_references(pixels, query, donor, source_edges, transitions, work_budget)
+    if any(item is None for item in references) or radii[0] >= radii[1]:
+        return (), references
+    links = []
+    for index, increasing, direct, peer in plans:
+        core = extend_measured_material_at_traces(pixels, dividers[index], (direct, peer), planes,
+                                                   query.trace_positions_px, radius=radii[0], work_budget=work_budget)
+        link = None if core is None else observe_native_material_face_connection(
+            pixels, core, material_ids[index], direct, peer, transitions, references, query,
+            increasing_side_dark=increasing, work_budget=work_budget,
+        )
+        links.append(link)
+    return tuple(links), references
+
+
+def _raster_width_evidence(source_id, lane_id, terminals, material_ids, width_faces, edges, physical_width):
+    if not width_faces or any(link is None for link in width_faces):
+        return None
+    first, last = terminals
+    first_face, last_face = width_faces
+    roles = (({first.observation_id: first.observation_id}, {first_face.original_edge_id: material_ids[0]}),
+             ({last_face.original_edge_id: material_ids[-1]}, {last.observation_id: last.observation_id}))
+    pairs = _source_width_pairs(roles, edges, 1, physical_width)
+    return NativeCompartmentWidthEvidence(source_id, lane_id, material_ids, pairs) if pairs else None
+
+
+def observe_native_raster_apertures(
+    field, query, content, sequence_edges, bands, original_bands, cross_edges, broad_edges,
+    cross_resolutions, broad_resolutions, transitions, *, direction, maximum_material_gap, physical_width,
+    output_slot_count, work_budget, polarity_source=None,
+):
     """Measure a complete set of source compartments before qualifying any historical member."""
     if content is None or field.source_rgb.dtype != np.uint16 or output_slot_count < 2:
         return None
     ordered = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
+    terminal_preflight_visits = work_budget.remaining_visits
     terminals = measure_native_aperture_terminals(
         field.source_rgb, source_id=field.source_id, query=query, observations=sequence_edges,
         transitions=transitions, occupancy=content, direction=direction, work_budget=work_budget,
     )
-    if len(terminals) != 2 or work_budget.exhausted:
-        return None
     original_edges = {edge.observation_id: edge for edge in sequence_edges}
     for edge in (*cross_edges, *broad_edges):
         original_edges.setdefault(edge.observation_id, edge)
-    plans, plan_attempts = _divider_plans(
-        ordered, query, terminals, sequence_edges, bands, original_bands, original_edges, cross_resolutions,
-        direction=direction, maximum_material_gap=maximum_material_gap, work_budget=work_budget,
-    )
-    if (len(plans) != output_slot_count - 1
-            or any(first.past >= second.first for first, second in zip(plans, plans[1:]))
-            or work_budget.exhausted):
-        return None
-    measured = _partition_dividers(
-        ordered, query, plans, original_bands, original_edges, transitions, work_budget=work_budget,
-    )
-    if measured is None:
-        return None
+    leader_groups = ()
+    if len(terminals) != 2:
+        # A paid bare-terminal read owns its result. The mixed path begins
+        # only when the registered original edges cannot plan that read.
+        if direction != 1 or work_budget.exhausted or work_budget.remaining_visits != terminal_preflight_visits:
+            return None
+        observed = _observe_leader_raster(
+            ordered, field, query, content, sequence_edges, bands, original_bands, original_edges, transitions,
+            polarity_source, work_budget=work_budget, maximum_material_gap=maximum_material_gap,
+            output_slot_count=output_slot_count,
+        )
+        if observed is None:
+            return None
+        terminals, plans, plan_attempts, leader_groups, measured = observed
+    else:
+        plans, plan_attempts = _divider_plans(
+            ordered, query, terminals, sequence_edges, bands, original_bands, original_edges, cross_resolutions,
+            direction=direction, maximum_material_gap=maximum_material_gap, work_budget=work_budget,
+        )
+        if (len(plans) != output_slot_count - 1
+                or any(first.past >= second.first for first, second in zip(plans, plans[1:]))
+                or work_budget.exhausted):
+            return None
+        measured = _partition_dividers(
+            ordered, query, plans, original_bands, original_edges, transitions, work_budget=work_budget,
+        )
+        if measured is None:
+            return None
     donor, planes, dividers, donor_attempts = measured
     if any(not join.matches_exterior(terminal.exterior) for divider in dividers
            for join, terminal in zip(divider.joins, terminals, strict=True)):
@@ -325,19 +515,22 @@ def observe_native_raster_apertures(field, query, content, sequence_edges, bands
     )
     if not compartments or work_budget.exhausted:
         return None
-    ids = tuple(ObservationId(run_local_id(
-        "native-raster-divider", field.source_id, query.query_id, plan.first, plan.past,
-        *(edge.observation_id for edge in plan.edges),
-    )) for plan in plans)
+    ids = _raster_material_ids(field, query, plans)
     native_positions = {point.transition_id: point for point in transitions.values()}
-    links, face_references = _measure_original_faces(
-        ordered, query, plans, dividers, donor, planes, original_edges, native_positions,
-        broad_resolutions, ids, work_budget=work_budget,
-    )
+    width_faces = ()
+    if leader_groups:
+        links = {}
+        width_faces, face_references = _measure_width_faces(ordered, query, leader_groups, dividers, donor,
+            planes, original_edges, native_positions, cross_resolutions, broad_resolutions, ids, work_budget=work_budget)
+    else:
+        links, face_references = _measure_original_faces(ordered, query, plans, dividers, donor, planes,
+            original_edges, native_positions, broad_resolutions, ids, work_budget=work_budget)
+    width_evidence = _raster_width_evidence(field.source_id, query.lane_id, terminals, ids, width_faces,
+                                            original_edges, physical_width)
     source_ids = {identity for edge in sequence_edges for identity in edge.transition_ids if identity in native_positions}
-    for _, connections in links.values():
-        source_ids.update(identity for link in connections for sample in link.samples
-                          for identity in sample.source_transition_ids)
+    faces = (*width_faces, *(link for _, connections in links.values() for link in connections))
+    source_ids.update(identity for link in faces if link is not None for sample in link.samples
+                      for identity in sample.source_transition_ids)
     mask_sites = sum(divider.material.size for divider in dividers)
     fact_bound = 256 * (len(witnesses) + len(source_ids)) + 1024 * len(plans)
     # Include packing the complete captured mask and hashing its packed bytes.
@@ -359,6 +552,8 @@ def observe_native_raster_apertures(field, query, content, sequence_edges, bands
         tuple(certificates), plan_attempts, donor_attempts, face_references,
         SPEC.transition_gap_px(query.trace_axis_scale_px_per_mm.maximum),
         SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) // 2,
+        leader_groups,
+        width_faces,
     )
     records = tuple((identity, native_positions[identity].trace_coordinate_px,
                      native_positions[identity].physical_position_interval_px)
@@ -370,7 +565,8 @@ def observe_native_raster_apertures(field, query, content, sequence_edges, bands
         width_axis=query.boundary_axis, direction=direction, source_shape=ordered.shape[:2],
         original_witnesses=tuple((box, region) for box, region, _ in witnesses), raw_position_records=records,
         certified_material_edge_ids=(), terminal_content=None,
-        original_scene_parents=tuple(parent for _, _, parent in witnesses), width_evidence=None, face_connections=(),
+        original_scene_parents=tuple(parent for _, _, parent in witnesses), width_evidence=width_evidence,
+        face_connections=(),
         aperture_scene_id=ObservationId(run_local_id("native-raster-aperture-scene", field.source_id, query.query_id, *ids)),
         raster_measurement=measurement,
     )

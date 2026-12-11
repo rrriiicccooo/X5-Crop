@@ -9,6 +9,7 @@ from scipy.ndimage import label
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole
 from .native_aperture_terminals import NativeApertureTerminal
+from .native_aperture_leader_connection import NativeLeadingRasterTerminal
 from .native_compartment_work import NativeCompartmentStage
 from .native_exterior_cross_support import NATIVE_CODE
 from .native_film_material import NativeFilmMaterialReference, _distance
@@ -48,6 +49,13 @@ class NativeMaterialRasterJoin:
                 terminal.rgb_minimum, terminal.rgb_maximum, strict=True,
             )
         )
+
+
+@dataclass(frozen=True, slots=True)
+class NativeLeaderDividerBound:
+    material_id: ObservationId
+    read_interval: tuple[int, int]
+    joins: tuple[NativeMaterialRasterJoin, NativeMaterialRasterJoin]
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,17 +122,26 @@ class NativeRasterDonorAttempt:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeRasterDividerGroup:
+    representative_band_id: ObservationId
+    original_band_ids: tuple[ObservationId, ...]
+    original_plans: tuple[NativeRasterPlanAttempt, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NativeApertureRasterMeasurement:
     source_id: str
     query_id: str
     donor_band_id: ObservationId
-    terminals: tuple[NativeApertureTerminal, NativeApertureTerminal]
+    terminals: tuple[NativeApertureTerminal | NativeLeadingRasterTerminal, NativeApertureTerminal]
     dividers: tuple[NativeRasterDividerCertificate, ...]
     plan_attempts: tuple[NativeRasterPlanAttempt, ...]
     donor_attempts: tuple[NativeRasterDonorAttempt, ...]
     face_references: tuple[NativeFilmMaterialReference | None, ...]
     short_kernel: int
     long_kernel: int
+    leader_divider_groups: tuple[NativeRasterDividerGroup, ...] = ()
+    width_face_connections: tuple[NativeMaterialFaceConnection | None, ...] = ()
 
     def __post_init__(self):
         if (not self.source_id or not self.query_id or not isinstance(self.donor_band_id, ObservationId)
@@ -136,6 +153,17 @@ class NativeApertureRasterMeasurement:
                        for item in self.terminals)
                 or not self.dividers
                 or not self.plan_attempts or not self.donor_attempts
+                or bool(self.leader_divider_groups) != isinstance(self.terminals[0], NativeLeadingRasterTerminal)
+                or self.leader_divider_groups and len(self.leader_divider_groups) != len(self.dividers)
+                or self.width_face_connections and (
+                    not self.leader_divider_groups or len(self.dividers) < 2
+                    or len(self.width_face_connections) != 2
+                    or len(self.face_references) != 2 or any(item is None for item in self.face_references)
+                    or any(link is not None and (link.material_group_id != divider.material_id
+                                                 or link.increasing_side_dark != increasing)
+                           for link, divider, increasing in zip(
+                               self.width_face_connections, (self.dividers[0], self.dividers[-1]),
+                               (True, False), strict=True)))
                 or sum(attempt.read_interval is not None for attempt in self.plan_attempts) != len(self.dividers)
                 or self.donor_attempts[-1].band.observation_id != self.donor_band_id
                 or self.donor_attempts[-1].reference is None
