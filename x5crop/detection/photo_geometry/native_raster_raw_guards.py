@@ -5,7 +5,10 @@ from dataclasses import dataclass
 import math
 
 from ...domain import ObservationId
-from .model import BoundaryRole, QueryPurpose, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count
+from .model import (
+    BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, QueryPurpose, SPATIAL_SUPPORT_REGION_COUNT,
+    independent_spatial_support_count,
+)
 from .observation_types import BoundaryEdgeMeasurementBasis
 
 
@@ -88,6 +91,38 @@ def _literal_guard(left, right, raw_by_edge, traces, *, maximum_gap, source_limi
     if not source_limits[0] < first < past < source_limits[1]:
         return None
     return RawDividerGuard((left,), (right,), (first, past), tuple(zip(shared, starts, stops, strict=True)))
+
+
+def plan_original_single_face_guard(edge, query, raw, source_shape, *, maximum_gap):
+    """Keep the entire original face and read the side expected to contain stock."""
+    from .native_aperture_raster import _project_read
+
+    if (edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                                       BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+            or edge.polarity not in (-1, 1) or edge.physical_line_region is None
+            or edge.full_direction_interval_degrees is None):
+        return None
+    points = tuple(raw.get(identity) for identity in edge.transition_ids)
+    traces = query.trace_positions_px
+    if (len(points) != len(traces) or any(point is None or point.polarity != edge.polarity for point in points)
+            or len({point.query_id for point in points}) != 1):
+        return None
+    positions = {point.trace_coordinate_px: point.physical_position_interval_px for point in points}
+    if tuple(sorted(positions)) != traces:
+        return None
+    window = min(math.floor(maximum_gap), SPEC.broad_material_window_px(query.boundary_axis_scale_px_per_mm.maximum))
+    normal, transverse = source_shape
+    boundary = tuple(_project_read(edge, trace) for trace in (0, transverse - 1))
+    first = math.floor(min(interval.minimum for interval in boundary)) - 2 * window
+    past = math.ceil(max(interval.maximum for interval in boundary)) + 2 * window + 1
+    if window < 2 or not 0 < first < past < normal:
+        return None
+    enters_stock = edge.polarity < 0
+    identity = (edge.observation_id,)
+    left, right = (identity, ()) if enters_stock else ((), identity)
+    guards = tuple((trace, math.floor(positions[trace].minimum) - (0 if enters_stock else window),
+                    math.ceil(positions[trace].maximum) + (window if enters_stock else 0)) for trace in traces)
+    return RawDividerGuard(left, right, (first, past), guards)
 
 
 def _combine_group(group, raw_by_edge, traces, *, maximum_gap):

@@ -1,6 +1,6 @@
 """Independently measured photograph ordinals from TIFF exterior and raw stock guards."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 import math
 
@@ -9,17 +9,20 @@ from scipy.ndimage import label
 
 from ...domain import Box, FiniteInterval, ObservationId
 from ..evidence.content_occupancy_model import CONTENT_OCCUPANCY_MEASUREMENT_SPEC as CONTENT
-from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
+from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
 from .native_aperture_raster import RasterDividerPlan, _material_bands, _read_stock, _scene_cells
 from .native_aperture_terminals import NativeTerminalSceneWitness, TerminalReadPlan, _scene_witnesses
 from .native_compartment_work import NativeCompartmentStage
 from .native_film_material import NativeFilmMaterialReference
+from .native_guarded_exterior import GuardedMeasuredTerminalFront, GuardedSourceExterior, observe_guarded_exterior_read
 from .native_guarded_material_faces import GuardedMaterialFaceRead, observe_guarded_material_faces
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
 from .native_material_direct_rails import GuardedRasterColorRead, NativeMaterialRasterJoin, observe_guarded_raster_divider
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_photo_material_membership import _pack
-from .native_raster_raw_guards import RawDividerGuard, RawExteriorFace, associate_raw_exterior_faces, plan_raw_divider_guards
+from .native_raster_raw_guards import (
+    RawDividerGuard, RawExteriorFace, associate_raw_exterior_faces, plan_original_single_face_guard, plan_raw_divider_guards,
+)
 from .native_source_material_reference import capture_source_exterior_rgb, source_exterior_front_coordinates
 from .observation_types import NativeSourceExteriorSupport
 
@@ -38,10 +41,14 @@ class GuardedRasterTerminalFront:
                 or self.plan.increasing_side != self.exterior.side_increasing):
             raise ValueError('guarded terminal lost its original source face and read')
 
+    @property
+    def contacts(self):
+        return tuple((trace, position) for trace, position, _ in self.exterior.exact_front_samples)
+
 
 @dataclass(frozen=True, slots=True)
 class GuardedRasterTerminal:
-    front: GuardedRasterTerminalFront
+    front: GuardedRasterTerminalFront | GuardedMeasuredTerminalFront
     read_interval: tuple[int, int]
     scene_witnesses: tuple[NativeTerminalSceneWitness, ...]
     inward_read: str
@@ -112,7 +119,9 @@ class GuardedRasterOrdinalEvidence:
         cells = self.original_content_cells
         return NativeOrdinalRoleEvidence(self.direction, self.partition.compartments,
             tuple((box, region) for box, region, _ in cells),
-            tuple(parent for _, _, parent in cells), self.original_direct_positions)
+            tuple(parent for _, _, parent in cells), self.original_direct_positions,
+            allow_scene_role_refutation=all(isinstance(end.front, GuardedRasterTerminalFront)
+                                            for end in self.terminal_reads))
 
 
     @cached_property
@@ -138,28 +147,86 @@ def _terminal_plans(query, normal):
     return TerminalReadPlan(False, (0, depth), rail), TerminalReadPlan(True, (normal-depth, normal), rail)
 
 
-def _bind_terminal_front(source_id, query, plan, capture, observations, measurements):
+def _bind_terminal_front(source_id, query, plan, capture, observations, measurements, *, allow_measured_contact=False):
     lower, upper, mask = capture
     positions = source_exterior_front_coordinates(mask, plan)
     if positions is None:
         return None
-    faces = associate_raw_exterior_faces(observations, measurements, query.trace_positions_px, positions,
-                                         increasing=plan.increasing_side)
+    variation = sum(b-a > NATIVE_CODE for a, b in zip(lower, upper, strict=True))
+    faces = () if variation else associate_raw_exterior_faces(
+        observations, measurements, query.trace_positions_px, positions, increasing=plan.increasing_side)
     if not faces:
-        return None
+        if not allow_measured_contact or variation > 1:
+            return None
+        low, high = plan.normal_interval
+        contacts = tuple((trace, int(positions[trace])) for trace in query.trace_positions_px)
+        if not all(low < position < high - 1 for _, position in contacts):
+            return None
+        exterior = GuardedSourceExterior(source_id, query.query_id, plan.increasing_side, lower, upper)
+        return GuardedMeasuredTerminalFront(plan, exterior, contacts, _pack(mask))
     exterior = NativeSourceExteriorSupport(source_id, query.query_id, plan.increasing_side, lower, upper,
         plan.normal_interval, plan.exterior_rail_width, faces[0].exact_front_samples)
     return GuardedRasterTerminalFront(plan, exterior, faces, _pack(mask))
 
 
 def guarded_dividers_between_fronts(guards, fronts):
-    low = max(position for _, position, _ in fronts[0].exterior.exact_front_samples)
-    high = min(position for _, position, _ in fronts[-1].exterior.exact_front_samples)
-    return low < guards[0].read_interval[0] and guards[-1].read_interval[1] < high
+    low = max(position for _, position in fronts[0].contacts)
+    high = min(position for _, position in fronts[-1].contacts)
+    return bool(guards) and low < guards[0].read_interval[0] and guards[-1].read_interval[1] < high
+
+
+def _ordered_guards(guards):
+    return bool(guards) and all(guard is not None for guard in guards) and all(
+        left.read_interval[1] < right.read_interval[0] for left, right in zip(guards, guards[1:]))
+
+
+def guarded_exterior_reconciliation_needed(guards, plans):
+    """Offer a raw retry only where a registered guard can straddle the source end."""
+    return _ordered_guards(guards) and any(
+        guard.read_interval[0] < plans[0].normal_interval[1] or guard.read_interval[1] > plans[1].normal_interval[0]
+        for guard in guards)
+
+
+def _exterior_faces(front):
+    if isinstance(front, GuardedRasterTerminalFront):
+        return frozenset(item.observation_id for item in front.original_faces)
+    return frozenset() if front.relative_read is None else frozenset(front.relative_read.associated_edges)
+
+
+def reconcile_guarded_dividers(guards, fronts, query, original, raw, source_shape, *, count, maximum_gap):
+    low, high = (_exterior_faces(front) for front in fronts)
+    paired = tuple(guard for guard in guards if not low.intersection(guard.left_ids)
+                   and not high.intersection(guard.right_ids))
+    if len(paired) == len(guards) or len(paired) > count-1:
+        return ()
+    if len(paired) == count-1:
+        return paired if guarded_dividers_between_fronts(paired, fronts) else ()
+    observed = low | high | frozenset(identity for guard in guards for identity in (*guard.left_ids, *guard.right_ids))
+    missing = []
+    for edge in original:
+        if edge.observation_id in observed:
+            continue
+        guard = plan_original_single_face_guard(edge, query, raw, source_shape, maximum_gap=maximum_gap)
+        if guard is not None and guarded_dividers_between_fronts((guard,), fronts) and all(
+                guard.read_interval[1] < row.read_interval[0] or row.read_interval[1] < guard.read_interval[0]
+                for row in paired):
+            missing.append(guard)
+    result = tuple(sorted((*paired, *missing), key=lambda guard: guard.read_interval))
+    return result if len(result) == count-1 and _ordered_guards(result) else ()
+
+
+def guarded_interior_donors(bands, guards):
+    return tuple(band for band in bands if any(band.left_edge_observation_id in guard.left_ids
+        and band.right_edge_observation_id in guard.right_ids for guard in guards))
+
+
+def guarded_scene_limits(terminals):
+    start, end = terminals
+    return max(position for _, position in start.front.contacts), min(position for _, position in end.front.contacts) - .5
 
 
 def _terminal_content_interval(front, divider, query, occupancy, normal):
-    positions = tuple(position for _, position, _ in front.exterior.exact_front_samples)
+    positions = tuple(position for _, position in front.contacts)
     left, right = divider.plan.read_interval
     high = front.plan.increasing_side
     low, stop = (right, min(positions)) if high else (max(positions), left)
@@ -192,7 +259,10 @@ def _terminal_scene(mask, front, interval, query, occupancy):
     kernel, gap = SPEC.local_window_px(scale), SPEC.transition_gap_px(scale)
     high = front.plan.increasing_side
     anchors = []
-    for trace, position, _ in front.exterior.exact_front_samples:
+    contacts = front.contacts
+    if isinstance(front, GuardedMeasuredTerminalFront) and front.relative_read is not None and front.relative_read.positions:
+        contacts = tuple((trace, position) for (trace, _), position in zip(contacts, front.relative_read.positions, strict=True))
+    for trace, position in contacts:
         low, past = (position-kernel, position-gap) if high else (position+gap, position+kernel)
         if not first <= low < past <= stop:
             return ()
@@ -226,7 +296,11 @@ def reserve_guarded_terminal_scene(budget, interval, transverse, occupied_count)
     sites = (past - first) * transverse
     retained = 8192 + (sites + 3) // 4
     visits = 96 * sites + 256 * occupied_count
-    return budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR, visits, visits + retained, retain=retained)
+    # Four-neighbor labeling gives non-adjacent provisional labels. Charge
+    # the full label array and both old and grown merge tables at peak, not
+    # the number of passes used for the value-visit bound.
+    temporary = 24 * sites + 64 * max(past - first, transverse) + 65536 + 256 * occupied_count
+    return budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR, visits, temporary + retained, retain=retained)
 
 
 def reserve_guarded_terminal_front(budget, plan, transverse, trace_count, planning):
@@ -314,22 +388,36 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         *m.transitions, *m.cross_height_transitions, *m.broad_material_transitions)}
     guards = plan_raw_divider_guards(tuple(edges.values()), full, raw, traces, source_limits=(-.5, normal-.5),
         direction=direction, maximum_gap=maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
-    if len(guards) != count-1 or any(guard is None for guard in guards) or any(
-            left.read_interval[1] >= right.read_interval[0] for left, right in zip(guards, guards[1:])):
+    reconcile_exterior = guarded_exterior_reconciliation_needed(guards, plans)
+    original_plan = len(guards) == count-1 and _ordered_guards(guards)
+    if not original_plan and not reconcile_exterior:
         return None
     fronts = []
     source_id = field.source_id
     for plan in plans:
         if not reserve_guarded_terminal_front(budget, plan, transverse, len(traces), metadata):
             return None
-        capture = capture_source_exterior_rgb(pixels, plan)
+        capture = capture_source_exterior_rgb(pixels, plan, allow_measured_variation=reconcile_exterior)
         if capture is None:
             return None
-        front = _bind_terminal_front(source_id, query, plan, capture, tuple(edges.values()), measurements)
+        front = _bind_terminal_front(source_id, query, plan, capture, tuple(edges.values()), measurements,
+                                     allow_measured_contact=reconcile_exterior)
         if front is None:
             return None
+        if isinstance(front, GuardedMeasuredTerminalFront):
+            front = replace(front, relative_read=observe_guarded_exterior_read(
+                pixels, front, query, sequence_edges, raw, capture[2], budget))
+            if budget.exhausted:
+                return None
         fronts.append(front)
-    if not guarded_dividers_between_fronts(guards, fronts):
+        del capture
+    if any(isinstance(front, GuardedMeasuredTerminalFront) for front in fronts):
+        guards = reconcile_guarded_dividers(guards, fronts, query, sequence_edges, raw, pixels.shape[:2],
+                                           count=count, maximum_gap=maximum_gap)
+        if not guards:
+            return None
+        bands = guarded_interior_donors(bands, guards)
+    elif not original_plan or not guarded_dividers_between_fronts(guards, fronts):
         return None
     stock = _reference_stock(pixels, query, bands, edges, raw, budget)
     if stock is None:
@@ -354,7 +442,8 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     if any(terminal is None for terminal in terminals):
         return None
     colors = []
-    cells = _scene_cells(pixels, content, terminals, query, planes, work_budget=budget, record_colors=colors)
+    cells = _scene_cells(pixels, content, terminals, query, planes, work_budget=budget, record_colors=colors,
+                         source_limits=guarded_scene_limits(terminals))
     proof = observe_material_partition(pixels.shape[:2], tuple(masks), traces, tuple((box, region) for box, region, _ in cells),
         trace_guard_px=1, expected_photo_count=count, work_budget=budget)
     if proof is None or budget.exhausted or any(len(item.intersected_ordinals) > 1 for item in proof.unassigned):

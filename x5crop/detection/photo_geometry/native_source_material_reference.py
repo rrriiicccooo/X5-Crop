@@ -107,7 +107,7 @@ def _measure_reference_front(pixels, plan):
     return None if coordinates is None else (lower, upper, coordinates)
 
 
-def capture_source_exterior_rgb(pixels, plan):
+def capture_source_exterior_rgb(pixels, plan, *, allow_measured_variation=False):
     low, high = plan.normal_interval
     original = pixels[low:high]
     raster = original if plan.increasing_side else original[::-1]
@@ -115,7 +115,8 @@ def capture_source_exterior_rgb(pixels, plan):
     perimeter = (raster[:, :rail], raster[:, -rail:], raster[-1:])
     lower = np.minimum.reduce(tuple(window.min(axis=(0, 1)) for window in perimeter))
     upper = np.maximum.reduce(tuple(window.max(axis=(0, 1)) for window in perimeter))
-    if np.any(upper - lower > NATIVE_CODE):
+    varying_channels = np.count_nonzero(upper - lower > NATIVE_CODE)
+    if varying_channels > int(allow_measured_variation):
         return None
     exterior_color = np.all((raster >= lower) & (raster <= upper), axis=2)
     return tuple(map(int, lower)), tuple(map(int, upper)), exterior_color

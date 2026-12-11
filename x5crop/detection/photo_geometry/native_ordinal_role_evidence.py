@@ -22,6 +22,7 @@ class NativeOrdinalRoleEvidence:
     raw_position_records: tuple[tuple[ObservationId, int, FiniteInterval], ...]
     certified_material_edge_ids: tuple[ObservationId, ...] = ()
     terminal_content: NativeTerminalContent | None = None
+    allow_scene_role_refutation: bool = True
 
     @cached_property
     def positions_by_transition(self):
@@ -81,6 +82,8 @@ class NativeOrdinalRoleEvidence:
             position = index // 2
             part = self.compartments[position if self.direction > 0 else -position-1]
             if part.source_normal_extent_px.contains(edge.canonical_position_px):
+                if not self.allow_scene_role_refutation:
+                    continue
                 source_increasing = bool(index % 2) == (self.direction > 0)
                 indexes = self.extreme_scene_witnesses[part.ordinal-1][int(source_increasing)]
                 needed = tuple(witness for witness in indexes

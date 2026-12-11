@@ -1,5 +1,6 @@
 """Replay recorded source ordinal evidence without inferred photo boundaries."""
 
+from dataclasses import replace
 from itertools import groupby
 from types import SimpleNamespace
 
@@ -13,6 +14,9 @@ from x5crop.detection.photo_geometry.native_aperture_raster import (
 )
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_exterior_cross_support import NATIVE_CODE
+from x5crop.detection.photo_geometry.native_guarded_exterior import (
+    GuardedMeasuredTerminalFront, guarded_exterior_edge_plans, guarded_exterior_read, reserve_guarded_exterior_read,
+)
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     guarded_face_core_inputs, guarded_face_identity, guarded_material_face_plans,
 )
@@ -26,7 +30,8 @@ from x5crop.detection.photo_geometry.native_material_face_connection import obse
 from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
     _bind_terminal_front, _original_pairs, _raw_aliases, _terminal_content_interval, _terminal_plans, _terminal_scene,
-    guarded_direct_positions, guarded_dividers_between_fronts, guarded_planning_bounds, guarded_stock_donors,
+    guarded_direct_positions, guarded_dividers_between_fronts, guarded_exterior_reconciliation_needed,
+    guarded_interior_donors, guarded_planning_bounds, guarded_scene_limits, guarded_stock_donors, reconcile_guarded_dividers,
     reserve_guarded_ordinal_membership, reserve_guarded_terminal_front, reserve_guarded_terminal_scene,
 )
 from x5crop.detection.photo_geometry.native_raster_raw_guards import plan_raw_divider_guards
@@ -176,19 +181,37 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     guards = plan_raw_divider_guards(edges, full, raw, traces, source_limits=(-.5, normal-.5),
         direction=direction, maximum_gap=inputs.maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
     plans = _terminal_plans(query, normal)
-    if (len(guards) != count-1 or tuple(read.plan for read in evidence.divider_reads) != guards
-            or tuple(read.front.plan for read in evidence.terminal_reads) != plans):
+    if tuple(read.front.plan for read in evidence.terminal_reads) != plans:
         raise ValueError('guarded ordinals lost their complete registered raw windows')
+    may_reconcile = guarded_exterior_reconciliation_needed(guards, plans)
+    fronts = tuple(terminal.front for terminal in evidence.terminal_reads)
     for terminal in evidence.terminal_reads:
         front = terminal.front
         reserve_guarded_terminal_front(work, front.plan, transverse, len(traces), metadata)
         a,b = front.plan.normal_interval
         mask = _unpack(front.exterior_mask_hex, (b-a,transverse))
         expected = _bind_terminal_front(source_id,query,front.plan,
-            (front.exterior.rgb_minimum,front.exterior.rgb_maximum,mask),edges,measurements)
-        if expected != front:
+            (front.exterior.rgb_minimum,front.exterior.rgb_maximum,mask),edges,measurements,
+            allow_measured_contact=may_reconcile)
+        if isinstance(expected, GuardedMeasuredTerminalFront) and isinstance(front, GuardedMeasuredTerminalFront):
+            if expected != replace(front, relative_read=None):
+                raise ValueError('guarded front lost its measured source contacts')
+            relative_plans = guarded_exterior_edge_plans(expected, query, inputs.sequence_edges, raw)
+            read = front.relative_read
+            if (read is not None) != bool(relative_plans):
+                raise ValueError('guarded front changed its required original RGB read')
+            if read is not None:
+                reserve_guarded_exterior_read(work, expected, relative_plans, transverse)
+                if guarded_exterior_read(expected, query, relative_plans, read.rgb_hex, mask) != read:
+                    raise ValueError('guarded front changed the original exterior association')
+        elif expected != front:
             raise ValueError('guarded front lost its complete source component or original signed peaks')
-    if not guarded_dividers_between_fronts(guards, tuple(terminal.front for terminal in evidence.terminal_reads)):
+    if any(isinstance(front, GuardedMeasuredTerminalFront) for front in fronts):
+        guards = reconcile_guarded_dividers(guards, fronts, query, inputs.sequence_edges, raw, ordered_shape,
+                                           count=count, maximum_gap=inputs.maximum_gap)
+        registered = guarded_interior_donors(registered, guards)
+    if (len(guards) != count-1 or tuple(read.plan for read in evidence.divider_reads) != guards
+            or not guarded_dividers_between_fronts(guards, fronts)):
         raise ValueError('guarded divider left its measured source exteriors')
     attempts = evidence.stock_band_attempts
     donors = guarded_stock_donors(registered)[:len(attempts)]
@@ -213,7 +236,8 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
         if _terminal_scene(body,front,interval,query,content) != terminal.scene_witnesses:
             raise ValueError('guarded terminal changed its connected original scene')
     reserve_scene_inventory(work, content.occupied_cell_count)
-    cells = _scene_candidate_cells(content,evidence.terminal_reads,query)
+    cells = _scene_candidate_cells(content, evidence.terminal_reads, query,
+        source_limits=guarded_scene_limits(evidence.terminal_reads))
     if tuple((parent,box) for box,parent,_ in evidence.original_cell_colors) != cells:
         raise ValueError('guarded ordinals changed the original content cell inventory')
     reserve_scene_color_reads(work, cells, len(planes), record_colors=True)

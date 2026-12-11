@@ -288,14 +288,17 @@ def _observe_leader_raster(
     return (NativeLeadingRasterTerminal(start_edge.observation_id, connection), end), plans, attempts, groups, measured
 
 
-def _scene_candidate_cells(content, terminals, query):
+def _scene_candidate_cells(content, terminals, query, *, source_limits=None):
     traces = query.trace_positions_px
-    start, end = terminals
-    minimum = (start.aperture_inner_limit if isinstance(start, NativeLeadingRasterTerminal)
-               else max(position for _, position, _ in start.exterior.exact_front_samples))
-    maximum = min(position for _, position, _ in end.exterior.exact_front_samples)
-    if end.inward_read is not None:
-        maximum -= .5
+    if source_limits is None:
+        start, end = terminals
+        minimum = (start.aperture_inner_limit if isinstance(start, NativeLeadingRasterTerminal)
+                   else max(position for _, position, _ in start.exterior.exact_front_samples))
+        maximum = min(position for _, position, _ in end.exterior.exact_front_samples)
+        if end.inward_read is not None:
+            maximum -= .5
+    else:
+        minimum, maximum = source_limits
     cells = []
     for parent in content.observations:
         for box in parent.source_cells:
@@ -325,11 +328,11 @@ def reserve_scene_color_reads(budget, cells, plane_count, *, record_colors):
                           retain=retained)
 
 
-def _scene_cells(pixels, content, terminals, query, planes, *, work_budget, record_colors=None):
+def _scene_cells(pixels, content, terminals, query, planes, *, work_budget, record_colors=None, source_limits=None):
     if not reserve_scene_inventory(work_budget, content.occupied_cell_count):
         return ()
     traces = query.trace_positions_px
-    cells = _scene_candidate_cells(content, terminals, query)
+    cells = _scene_candidate_cells(content, terminals, query, source_limits=source_limits)
     if not reserve_scene_color_reads(work_budget, cells, len(planes), record_colors=record_colors is not None):
         return ()
     normals = planes[:, :3]

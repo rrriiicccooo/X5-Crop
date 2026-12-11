@@ -7,10 +7,14 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, FiniteInterval, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry.native_aperture_raster import _registered_width_face_plans
+from x5crop.detection.photo_geometry.native_aperture_terminals import TerminalReadPlan
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_guarded_exterior import (
+    GuardedMeasuredTerminalFront, guarded_exterior_edge_plans, guarded_exterior_read, observe_guarded_exterior_read,
+)
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     GuardedDividerFaceAttempt, GuardedMaterialFaceRead, guarded_material_face_plans,
 )
@@ -22,6 +26,8 @@ from x5crop.detection.photo_geometry.native_material_direct_rails import (
     observe_guarded_raster_divider, observe_material_raster_divider,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
+from x5crop.detection.photo_geometry.native_raster_guarded_partition import _bind_terminal_front
+from x5crop.detection.photo_geometry.native_source_material_reference import capture_source_exterior_rgb
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
 
 from tools.regression.native_compartment_validation import _replay_raster_mask
@@ -115,6 +121,36 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         self.assertEqual(tuple((row.witness_index, row.intersected_ordinals) for row in proof.unassigned), ((6, (1,)),))
         self.assertEqual(observe_material_compartments(source_shape, barrier, traces, cells,
             trace_guard_px=1, expected_photo_count=2, work_budget=self._budget()), ())
+
+    def test_exterior_association_requires_the_contact_connected_to_the_actual_plate(self):
+        pixels = np.full((128, 32, 3), 19000, dtype=np.uint16)
+        pixels[:, :3] = pixels[:, -3:] = pixels[96:] = 65531
+        pixels[81:96, 3:-3] = 65525
+        pixels[53:60, 3:-3] = 65525
+        traces = (7, 15, 24)
+        query = SimpleNamespace(query_id="query:source", trace_positions_px=traces,
+            boundary_axis_scale_px_per_mm=PositiveInterval(40., 40.))
+        plan = TerminalReadPlan(True, (36, 128), 3)
+        capture = capture_source_exterior_rgb(pixels, plan)
+        front = _bind_terminal_front("source:test", query, plan, capture, (), (), allow_measured_contact=True)
+        self.assertIsInstance(front, GuardedMeasuredTerminalFront)
+        self.assertEqual(front.contacts, tuple((trace, 96) for trace in traces))
+
+        raw = {}
+        edges = []
+        for name, interval in (("exterior", FiniteInterval(78., 83.)), ("reflection", FiniteInterval(50., 61.))):
+            keys = tuple(ObservationId(f"{name}:{trace}") for trace in traces)
+            raw.update((key, SimpleNamespace(trace_coordinate_px=trace, polarity=1, query_id=query.query_id,
+                physical_position_interval_px=interval)) for key, trace in zip(keys, traces, strict=True))
+            edges.append(SimpleNamespace(observation_id=ObservationId(f"edge:{name}"),
+                polarity=1, measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE, transition_ids=keys))
+        plans = guarded_exterior_edge_plans(front, query, edges, raw)
+        self.assertEqual(len(plans), 2)
+        result = observe_guarded_exterior_read(pixels, front, query, edges, raw, capture[2], self._budget())
+        self.assertEqual(result.associated_edges, (ObservationId("edge:exterior"),))
+        self.assertEqual(result.positions, (81,) * len(traces))
+        with self.assertRaisesRegex(ValueError, "recorded source rays"):
+            guarded_exterior_read(front, query, plans, "0000" * (len(result.rgb_hex) // 4), capture[2])
 
     def test_face_extension_measures_only_stock_connected_to_the_original_divider(self):
         pixels = self._pixels()
