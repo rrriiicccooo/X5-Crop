@@ -228,7 +228,7 @@ def registered_frame_side_inputs(fit, direct, sequence_edges, separator_rails=No
     """Preserve every original binding with any separately measured source facts."""
     edges = {edge.observation_id: edge for edge in sequence_edges}
     if len(edges) != len(sequence_edges):
-        raise ValueError('photo Frame domains require unique original native identities')
+        raise ValueError('photo Frame domains require unique original native observations')
     measured = () if separator_rails is None else tuple(read.proof for read in separator_rails.frame_reads)
     enclosures = {proof.observation_id:proof for proof in measured if isinstance(proof,FrameRailSamplingEnclosure)}
     contacts = tuple(proof for proof in measured if isinstance(proof,FrameRailPartialContact))
