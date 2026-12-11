@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .template_phase_output import CompletePhaseOutputProof
+    from .template_phase_output import CommonPhaseOutput, CompletePhaseOutputProof
     from .source_native_size_review import SourceNativeSizeReview
     from .native_member_review import NativeMemberReviewPortfolio
     from .fixed_window_center_review import FixedWindowCenterReview
@@ -116,6 +116,7 @@ from .sequence_connections import SequenceConnectionEvidence
 from .sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
 from .separator_observations import NativeSeparatorCoreWork
 from .native_contact_material import NativeContactMaterialStage
+from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_separator_rails import NativeSeparatorRailStage
 from .native_terminal_padding_model import NativeSourceTerminalWork
 from .coherent_cross_roles import CoherentCrossRoleWork
@@ -124,13 +125,14 @@ from .aggregate_edge_work import (
     AggregateEdgeWork, aggregate_edge_retained_byte_bound, aggregate_edge_value_visit_bound,
     validate_aggregate_edge_work_stages,
 )
+from .native_compartment_work import NativeCompartmentWork
 
 
 def late_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                           source_width_chain_retained_bytes=0, sequence_polarity=None,
                           coherent_cross_role=None, projection_snapshot_work=None,
                           aggregate_edge_work=(), native_separator_core_work=None, contact_material_stage=None,
-                          native_separator_rail_stage=None, native_source_terminal_work=None):
+                          native_separator_rail_stage=None, native_source_terminal_work=None, native_compartment_work=None):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
     polarity_persistent = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes
@@ -138,7 +140,8 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
     aggregate_persistent = max((work.persistent_input_bytes + work.retained_byte_bound
                                for work in aggregate_edge_work if work.peak_temporary_bytes), default=0)
     core_retained = 0 if native_separator_core_work is None else native_separator_core_work.retained_byte_bound
-    return (max(max(original, polarity_persistent, aggregate_persistent) + core_retained,
+    compartment_retained = 0 if native_compartment_work is None else native_compartment_work.retained_bytes
+    return (max(max(original, polarity_persistent, aggregate_persistent) + core_retained + compartment_retained,
                 0 if sequence is None else sequence.persistent_input_bytes)
             +(0 if sequence is None else sequence.retained_bytes)
             +(0 if association is None else association.peak_temporary_bytes)
@@ -155,11 +158,11 @@ def combined_measurement_peak(coverage, exterior, sequence=None, association=Non
                               source_width_chain_retained_bytes=0, sequence_polarity=None,
                               coherent_cross_role=None, projection_snapshot_work=None,
                               aggregate_edge_work=(), native_separator_core_work=None, contact_material_stage=None,
-                              native_separator_rail_stage=None, native_source_terminal_work=None):
+                              native_separator_rail_stage=None, native_source_terminal_work=None, native_compartment_work=None):
     late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
                                source_width_chain_retained_bytes,sequence_polarity,coherent_cross_role,
                                projection_snapshot_work,aggregate_edge_work,native_separator_core_work,contact_material_stage,
-                               native_separator_rail_stage, native_source_terminal_work)
+                               native_separator_rail_stage, native_source_terminal_work, native_compartment_work)
     polarity_peak = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes else
                      sequence_polarity.persistent_input_bytes + sequence_polarity.peak_temporary_bytes)
     coherent_peak = (0 if coherent_cross_role is None or not coherent_cross_role.peak_temporary_byte_bound
@@ -178,6 +181,7 @@ def combined_measurement_peak(coverage, exterior, sequence=None, association=Non
                polarity_peak,coherent_peak,snapshot_peak,aggregate_peak,core_peak,
                0 if native_separator_rail_stage is None else native_separator_rail_stage.source_peak_bytes,
                0 if native_source_terminal_work is None else native_source_terminal_work.source_peak_bytes,
+               0 if native_compartment_work is None else native_compartment_work.source_peak_bytes,
                0 if contact_material_stage is None else contact_material_stage.source_peak_bytes)
 
 
@@ -205,6 +209,7 @@ class TemplateMeasurementWorkReceipt:
     contact_material_stage: NativeContactMaterialStage | None = None
     native_separator_rail_stage: NativeSeparatorRailStage | None = None
     native_source_terminal_work: NativeSourceTerminalWork | None = None
+    native_compartment_work: NativeCompartmentWork | None = None
 
     @property
     def late_stage_peak_temporary_bytes(self):
@@ -212,7 +217,7 @@ class TemplateMeasurementWorkReceipt:
             self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes,
             self.sequence_polarity_work,self.coherent_cross_role_work,self.projection_snapshot_work,
             self.aggregate_edge_work,self.native_separator_core_work,self.contact_material_stage,
-            self.native_separator_rail_stage, self.native_source_terminal_work)
+            self.native_separator_rail_stage, self.native_source_terminal_work, self.native_compartment_work)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
@@ -220,6 +225,7 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.native_separator_core_work is None else self.native_separator_core_work.value_visit_bound)
                 + (0 if self.native_separator_rail_stage is None else self.native_separator_rail_stage.value_visit_bound)
                 + (0 if self.native_source_terminal_work is None else self.native_source_terminal_work.value_visit_bound)
+                + (0 if self.native_compartment_work is None else self.native_compartment_work.value_visit_bound)
                 + (0 if self.contact_material_stage is None else self.contact_material_stage.value_visit_bound)
                 + sum(item.peak_source_value_visit_bound + item.native_texture_value_visit_bound
                     for item in self.coverage_receipts)
@@ -240,6 +246,7 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.native_separator_core_work is None else self.native_separator_core_work.retained_byte_bound)
                 + (0 if self.native_separator_rail_stage is None else self.native_separator_rail_stage.retained_byte_bound)
                 + (0 if self.native_source_terminal_work is None else self.native_source_terminal_work.retained_byte_bound)
+                + (0 if self.native_compartment_work is None else self.native_compartment_work.retained_bytes)
                 + (0 if self.contact_material_stage is None else self.contact_material_stage.retained_bytes)
                 + sum(item.retained_bytes for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
@@ -264,6 +271,8 @@ class TemplateMeasurementWorkReceipt:
             raise TypeError("native separator rails require their original source work reservation")
         if self.native_source_terminal_work is not None and not isinstance(self.native_source_terminal_work, NativeSourceTerminalWork):
             raise TypeError("terminal padding requires its original source work reservation")
+        if self.native_compartment_work is not None and not isinstance(self.native_compartment_work, NativeCompartmentWork):
+            raise TypeError("native compartments require their original source work reservation")
         if self.projection_snapshot_work is not None and not isinstance(self.projection_snapshot_work, ProjectionSnapshotWork):
             raise TypeError('projection snapshots require their original source work receipt')
         if self.coherent_cross_role_work is not None and not isinstance(self.coherent_cross_role_work,CoherentCrossRoleWork):
@@ -313,7 +322,7 @@ class TemplateMeasurementWorkReceipt:
                 self.sequence_connection_work,association,self.native_continuity_work,
                 self.source_width_chain_retained_bytes,self.sequence_polarity_work,self.coherent_cross_role_work,
                 self.projection_snapshot_work,self.aggregate_edge_work,self.native_separator_core_work,self.contact_material_stage,
-                self.native_separator_rail_stage,self.native_source_terminal_work):
+                self.native_separator_rail_stage,self.native_source_terminal_work,self.native_compartment_work):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -373,6 +382,7 @@ class RegisteredTemplateLane:
     native_continuity: NativeTraceContinuityEvidence | None = field(default=None, kw_only=True)
     sequence_connections: SequenceConnectionEvidence | None = field(default=None, kw_only=True)
     sequence_polarity_views: SequencePolarityProof | None = field(default=None, kw_only=True)
+    native_aperture_compartments: NativeApertureCompartmentEvidence | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.measurement_plan, TemplateMeasurementPlan):
@@ -422,6 +432,24 @@ class RegisteredTemplateLane:
                     raise ValueError('aggregate work borrowed another source prefix or resource allowance')
                 remaining = max(0, remaining - stage_work.value_visit_bound)
                 persistent += stage_work.retained_byte_bound
+            native_work = self.measurement_work.native_compartment_work
+            if native_work is not None:
+                core = self.measurement_work.native_separator_core_work
+                if (native_work.available_value_visits != max(0, remaining - (0 if core is None else core.value_visit_bound))
+                        or native_work.persistent_input_bytes != max(persistent,
+                            max(item.peak_temporary_bytes for item in self.measurement_work.coverage_receipts))
+                            + (0 if core is None else core.retained_byte_bound)
+                        or native_work.maximum_temporary_bytes != self.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                        or native_work.lane_id != self.lane.domain.lane_id):
+                    raise ValueError("native aperture work changed its original source reserve")
+        native_work = self.measurement_work.native_compartment_work
+        compartments = self.native_aperture_compartments
+        if ((compartments is not None) != (native_work is not None and native_work.retained_bytes > 0)
+                or native_work is not None and self.sequence_polarity_views is None
+                or compartments is not None and (compartments.source_id != native_work.source_id
+                    or compartments.lane_id != self.lane.domain.lane_id or compartments.width_axis != self.width_axis
+                    or len(compartments.compartments) != self.output_slot_count)):
+            raise ValueError("native aperture evidence lost its original source, ordinals or work")
         if ((self.sequence_connections is None) != (self.measurement_work.sequence_connection_work is None)
                 or self.sequence_connections is not None and self.sequence_connections.work != self.measurement_work.sequence_connection_work):
             raise ValueError("registered Sequence connection lost its complete work")
@@ -1186,6 +1214,7 @@ class TemplatePlacementCompetition:
     cross_runner_proposal_placement_id: str | None = None
     common_h_output: CommonHOutput | None = None
     common_h_authority: CommonHOutputAuthority | None = None
+    common_phase_output: CommonPhaseOutput | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.state, EvidenceState):
@@ -1231,7 +1260,15 @@ class TemplatePlacementCompetition:
         ):
             raise ValueError("common output and its member authority disagree")
         common_id = None if common is None else common.placement_id
-        if self.selected_placement_id not in ({None, common_id} | set(ids)):
+        phase_output = self.common_phase_output
+        if phase_output is not None:
+            from .template_phase_output import CommonPhaseOutput
+            if (not isinstance(phase_output, CommonPhaseOutput) or common is not None
+                    or phase_output.placement_id in ids or self.direct_role_aperture_domain_authority is not None
+                    or self.selected_placement_id not in {None, phase_output.placement_id}):
+                raise ValueError("common phase output cannot borrow another placement authority")
+        phase_output_id = None if phase_output is None else phase_output.placement_id
+        if self.selected_placement_id not in ({None, common_id, phase_output_id} | set(ids)):
             raise ValueError("selected placement is outside its competition")
         if common_id is not None and self.selected_placement_id == common_id and (
             common.failure is not None or authority.state != EvidenceState.SUPPORTED
@@ -1252,11 +1289,13 @@ class TemplatePlacementCompetition:
             raise ValueError("unsupported placement requires a typed failure")
 
     @property
-    def selected_output(self) -> FormatPlacement | CommonHOutput | None:
+    def selected_output(self) -> FormatPlacement | CommonHOutput | CommonPhaseOutput | None:
         if self.selected_placement_id is None:
             return None
         if self.common_h_output is not None and self.selected_placement_id == self.common_h_output.placement_id:
             return self.common_h_output
+        if self.common_phase_output is not None and self.selected_placement_id == self.common_phase_output.placement_id:
+            return self.common_phase_output
         return next(item for item in self.placements if item.placement_id == self.selected_placement_id)
 
 
@@ -1551,7 +1590,7 @@ class TemplateLaneReconstruction:
     placement_competition: TemplatePlacementCompetition
     placement_proposal: TemplatePlacementProposal
     alternative_placement_proposals: tuple[TemplatePlacementProposal, ...]
-    selected_placement: FormatPlacement | CommonHOutput | None
+    selected_placement: FormatPlacement | CommonHOutput | CommonPhaseOutput | None
     output_footprints: tuple[OutputFootprint | CommonOutputFootprint, ...]
     calibrated_nominal_grid_authority: CalibratedNominalGridAuthority
     enclosing_support_aperture_authority: (
@@ -1564,6 +1603,7 @@ class TemplateLaneReconstruction:
     primary_output_qualification: CurrentOutputQualification | None = None
     independent_phase_review: "IndependentPhaseReviewPortfolio | None" = None
     complete_phase_output: CompletePhaseOutputProof | None = None
+    complete_phase_live_bytes: int | None = None
     photo_frame_cross: PhotoFrameCrossCollection | None = None
     photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
     source_native_size_review: SourceNativeSizeReview | None = None
@@ -1696,6 +1736,17 @@ class TemplateLaneReconstruction:
             if (not isinstance(self.complete_phase_output, CompletePhaseOutputProof)
                     or self.complete_phase_output.scopes != self.prepared.phase_competition.competition_scopes):
                 raise ValueError("complete phase output changed the registered member collection")
+        common_phase = self.placement_competition.common_phase_output
+        if self.complete_phase_live_bytes is not None and (
+                type(self.complete_phase_live_bytes) is not int or self.complete_phase_live_bytes < 0
+                or self.complete_phase_output is None or self.prepared.native_aperture_compartments is None
+                or self.complete_phase_live_bytes + self.complete_phase_output.peak_temporary_bytes
+                    > self.work.peak_temporary_bytes):
+            raise ValueError("front-of-Gate common phase proof lost its live source and work")
+        if common_phase is not None and (self.complete_phase_live_bytes is None
+                or common_phase.proof is not self.complete_phase_output
+                or common_phase.compartments is not self.prepared.native_aperture_compartments):
+            raise ValueError("common phase selection lost its complete physical proof")
         portfolio = self.independent_phase_review
         if portfolio is not None:
             from .template_phase_review import (
@@ -1917,7 +1968,11 @@ class TemplateLaneReconstruction:
             raise ValueError("selected placement and competition state disagree")
         if self.selected_placement is not None and self.selected_placement.placement_id != selected_id:
             raise ValueError("selected placement is not competition winner")
-        if isinstance(self.selected_placement, CommonHOutput):
+        if self.selected_placement is not None and self.selected_placement is common_phase:
+            if (common_phase.output_footprints != self.output_footprints
+                    or common_phase.direct_use_budget_assessments != self.direct_use_budget_assessments):
+                raise ValueError("selected common phase output changed its complete geometry or member budgets")
+        elif isinstance(self.selected_placement, CommonHOutput):
             if (self.selected_placement != common or common.failure is not None
                     or common.output_footprints != self.output_footprints
                     or common.direct_use_budget_assessments != self.direct_use_budget_assessments):
@@ -1970,7 +2025,7 @@ class TemplateLaneReconstruction:
             raise ValueError("direct-use assessments require output footprints")
         nominal_fit = (
             None
-            if self.selected_placement is None
+            if self.selected_placement is None or self.selected_placement is common_phase
             else self.selected_placement.sequence_fit.calibrated_nominal_grid_fit_state
         )
         nominal_authority = self.calibrated_nominal_grid_authority
@@ -2070,10 +2125,9 @@ class PhotoGeometryDetectionResult:
         if type(self.complete_phase_validation_requested) is not bool:
             raise TypeError("complete phase validation request must be a bool")
         for lane in self.lane_reconstructions:
-            required = False
-            if self.complete_phase_validation_requested:
-                phase = lane.prepared.phase_competition
-                required = phase.runner_up is not None and phase.status != PhaseFitStatus.RESOLVED
+            phase = lane.prepared.phase_competition
+            required = (self.complete_phase_validation_requested or lane.complete_phase_live_bytes is not None
+                ) and phase.runner_up is not None and phase.status != PhaseFitStatus.RESOLVED
             if required != (lane.complete_phase_output is not None):
                 raise ValueError("complete phase validation does not match its request and producer scope")
         lane_ids = tuple(item.lane_id for item in self.lane_reconstructions)

@@ -719,6 +719,8 @@ def _validate_direct_role_binding_authority(value: object) -> None:
         "separator_pair",
         "partial_height_separator_pair",
         "outer_material_boundary",
+        "native_aperture_scene_edge",
+        "native_compartment_separator_edge",
         "shared_contact_edge",
     }
     for fact in facts:
@@ -736,6 +738,7 @@ def _validate_direct_role_binding_authority(value: object) -> None:
             "supporting_outer_material_observation_ids",
             "width_excluded_material_conflict_ids",
             "conflict_exclusion_width_px",
+            "supporting_native_compartment_band_ids",
         }:
             raise ValueError("direct-role authority fact is invalid")
         index = fact["role_index"]
@@ -747,6 +750,7 @@ def _validate_direct_role_binding_authority(value: object) -> None:
         ]
         width_excluded = fact["width_excluded_material_conflict_ids"]
         exclusion_width = fact["conflict_exclusion_width_px"]
+        compartment_bands = fact["supporting_native_compartment_band_ids"]
         supported = fact["state"] == "supported"
         conflict = fact["state"] == "contradicted"
         if (
@@ -787,6 +791,11 @@ def _validate_direct_role_binding_authority(value: object) -> None:
                 "outer_material_boundary" in bases
             )
             != bool(outer_material)
+            or ("native_aperture_scene_edge" in bases
+                and "outer_material_boundary" not in bases)
+            or not _valid_ids(compartment_bands)
+            or compartment_bands != sorted(set(compartment_bands))
+            or ("native_compartment_separator_edge" in bases) != bool(compartment_bands)
             or (
                 "partial_height_separator_pair" in bases
                 and not traces

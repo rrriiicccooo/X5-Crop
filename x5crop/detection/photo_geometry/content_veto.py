@@ -18,11 +18,12 @@ from .content_veto_model import (
 )
 from .model import BoundaryAxis, BoundaryRole
 from .template_common_output import CommonHOutput
+from .template_phase_output import CommonPhaseOutput
 from .template_placement import FormatPlacement
 
 
 def _strip_footprint(
-    placement: FormatPlacement | CommonHOutput,
+    placement: FormatPlacement | CommonHOutput | CommonPhaseOutput,
     footprint: ConvexPolygon,
 ) -> StripFootprint:
     """Normalize one source-coordinate footprint to strip axes."""
@@ -37,7 +38,7 @@ def _strip_footprint(
 
 
 def content_veto_assessment(
-    placement: FormatPlacement | CommonHOutput,
+    placement: FormatPlacement | CommonHOutput | CommonPhaseOutput,
     required_source_footprints: tuple[ConvexPolygon, ...],
     content_index: ContentTopologyIndex,
 ) -> ContentVetoAssessment:
@@ -48,9 +49,9 @@ def content_veto_assessment(
     only contradict the complete final footprint set.
     """
 
-    if isinstance(placement, CommonHOutput):
-        if placement.failure is not None or not placement.output_footprints:
-            raise ValueError("content veto requires a complete common H output")
+    if isinstance(placement, (CommonHOutput, CommonPhaseOutput)):
+        if not placement.output_footprints or isinstance(placement, CommonHOutput) and placement.failure is not None:
+            raise ValueError("content veto requires a complete common output")
         expected_footprints = tuple(
             output.required_source_footprint
             for output in placement.output_footprints

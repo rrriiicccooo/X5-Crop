@@ -62,7 +62,8 @@ def read_current_cross_recovery_source(lane, *, source_output_count, read_proof)
         source_output_count=source_output_count)
 
 
-def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, read_proof):
+def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, read_proof,
+                                     common_phase_selected=False):
     capture, qualification = read_current_output_records(lane, read_proof=read_proof)
     source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
     if capture is not None and (
@@ -71,7 +72,7 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
             or capture.source_geometry.width_state != source.width_state):
         raise ValueError('current primary input borrowed another source W or scan-window authority')
     common = lane['common_h_output']
-    ordinary_selected = (lane['selected_placement_id'] is not None
+    ordinary_selected = (not common_phase_selected and lane['selected_placement_id'] is not None
         and (common is None or lane['selected_placement_id'] != common['placement_id']))
     if output_authority_supported and ordinary_selected and (
             qualification is None or qualification.geometry_state != EvidenceState.SUPPORTED):

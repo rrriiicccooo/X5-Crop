@@ -17,6 +17,7 @@ from .template_phase_model import PhaseFailureKind, PhaseFitStatus
 from .template_runtime_model import TemplateLaneReconstruction, TemplateSourceSelection
 from .sequence_polarity_model import SequencePolarityState
 from .template_common_output import CommonHOutput
+from .template_phase_output import CommonPhaseOutput
 from .aggregate_edge_work import validate_aggregate_edge_work_stages
 
 
@@ -80,7 +81,8 @@ def build_template_gate(
         for lane in reconstructions)
     aggregate_complete = all(_aggregate_complete(lane.prepared.measurement_work.aggregate_edge_work)
                              for lane in reconstructions)
-    complete = all(lane.placement_competition.placements for lane in reconstructions)
+    complete = all(lane.placement_competition.placements or isinstance(lane.selected_placement, CommonPhaseOutput)
+                   for lane in reconstructions)
     content_rejected = any(lane.content_veto_facts for lane in reconstructions)
     selected = source_selection.state == EvidenceState.SUPPORTED
     fill_states = tuple(
@@ -102,7 +104,7 @@ def build_template_gate(
         (
             lane.prepared.phase_competition
             for lane in reconstructions
-            if lane.prepared.phase_competition.failure_kind
+            if not isinstance(lane.selected_placement, CommonPhaseOutput) and lane.prepared.phase_competition.failure_kind
             in {
                 PhaseFailureKind.ADJACENCY_RELATION_AMBIGUOUS,
                 PhaseFailureKind.ADJACENCY_CONTINUITY_UNRESOLVED,
@@ -153,7 +155,7 @@ def build_template_gate(
     # Complete common outputs retain their own complete-member authority;
     # an ordinary primary must carry its actually produced geometry proof.
     current_geometry_missing = next((lane for lane in reconstructions
-        if lane.selected_placement is not None and not isinstance(lane.selected_placement, CommonHOutput)
+        if lane.selected_placement is not None and not isinstance(lane.selected_placement, (CommonHOutput, CommonPhaseOutput))
         and (lane.primary_output_qualification is None
              or lane.primary_output_qualification.geometry_state != EvidenceState.SUPPORTED)), None)
     current_geometry_failure = None if current_geometry_missing is None else failure_fact(

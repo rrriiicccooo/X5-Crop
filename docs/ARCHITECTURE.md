@@ -2906,7 +2906,8 @@ selected placement
 holder 准入排除、权限缺口、连续吸收与相对选择须分别保留依据；支持较少或未胜出不等于物理反证。
 逐成员重放 Cross 还须从初始 source H 和自身 W 出发，重新编译纵向域及比例权限；相同的已选边界对
 不授权复用另一成员的纵向权限、最终 H 或固定尺寸。测量区间相交本身也不授权新的共同尺寸代表。
-下述实现目前只覆盖固定长轴归属下的 H 竞争；跨 phase、SourceW 或 topology 的共同输出仍需独立证明。
+固定长轴归属使用共同 H。原 TIFF 已独立证明单 lane 内每张照片的空间分区和顺序时，也可核验跨 phase 的共同输出。
+两者均使用原固定窗口与逐成员保护预算 owner。
 第 7.1 节的最终关联证明只覆盖实际保留的解释，不能把它当成完整 phase 集合证明。完整核验必须
 区分 projection 失败、holder/source-domain 准入、残差不相容、连续吸收和仅相对未胜出；holder 排除
 不能冒充物理反证，残差相容且未被连续吸收的其它成员也不能从共同输出集合消失。现有 Cross
@@ -3555,7 +3556,8 @@ anchor ceiling 均保留。过滤 holder、按 rank 排序、连续合并和 bes
 未评估。缺指针、未请求历史验证时为 `null`，空 producer 保存不可用结果，不借其它历史 scope。
 该诊断不进入 retained proposal、排序、candidate、自动批准或 release coverage，summary v43 保持。
 
-显式 Debug Analysis 与 verifier 请求完整历史资格诊断；存在未解决的 plural phase 竞争时，
+原图提供完整分区时，普通运行在 Gate 前核验未解决的多解。Debug Analysis 与 verifier 也可请求完整历史资格诊断。
+存在未解决的 plural phase 竞争时，
 `template_phase_output.py` 对所有已登记作用域中的成员建立
 `complete_recorded_phase_validation`。已失败 projection 与残差不相容成员保留缺口；早期未投影成员从自己的
 原 fit 接受已登记原生事实检查，不能因无排名或旧作用域而消失。其它成员逐一从自身 fit 重建一次原生补边、
@@ -3568,6 +3570,7 @@ Frame，且当前已登记 prior／query 可用，则同一次晚期 projection 
 owner 有界重拟合一次，再重建该成员自身的权限与连续性，随后才测量 W、编译 Cross。原 producer
 记录保持冻结；`PhaseMemberAdjacencyPropagation` 保留输入 fit、完整关系分析、projection 与可选输出 fit。
 模板、integer offset、既有物理关系和全部保留 binding（含 `use`、坐标、完整区间和 line evidence）必须保持。
+新测材料连接可合并原证据组。合并须保留全部旧组与原观察，只计一份相关支持。
 唯一可移出的 binding 须由同次 typed projection 的完整原输入权限账本认证为 `UNAVAILABLE`，
 且不是任何新旧实测关系所必需的端点；复用原 projection owner 的身份校验，不从排名或新拟合反推删除权限。
 原成员及被移出的完整原生事实仍保留，新 projection、既有 projection 和晚期 projection 的全部退出角色
@@ -3694,7 +3697,7 @@ native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身�
 `PhaseProjectionSnapshot.scope=numeric_snapshot_only` 仅证明数值来源，绑定原 scope、record ordinal、
 完整输入及原失败 projection 的角色退出 provenance；不保留物理结论、不改原失败记录、scope identity、
 候选次序或原有输出资格。原始 fit 与 checked fit 的联合包络不得混用。
-后置历史核验只在该成员自己的 checked fit 和原 scope 的具名 query／pair 上重新调用原邻接 owner；
+历史核验只在该成员自己的 checked fit 和原 scope 的具名 query／pair 上重新调用原邻接 owner；
 完整走廊、唯一伙伴、原生角色与完整 signed-gap 条件仍须实际通过。失败标签和 reason 文本不能成为
 反证。即使恢复反证，`projection_failed` 及其它准入缺口继续保留，不能取得 W／H／Cross 或输出权限。
 
@@ -3709,9 +3712,7 @@ fit 上限，推导原 seed、scope、数值缓存及 coverage 临存包络；�
 不重复计入原 scope 存储。完整历史验证另预留其持续存活量，不用历史峰代替存活量。
 普通／开发报告保存同一组合和来源费用；严格回放重建实际完整输入 flow 及原余额，额外早期 scope
 仍按其自身上下文重放。物理反证不触发额外 fit、LP 或像素查询，仍消费原全集历史验证额度。
-这项后置历史核验只改变开发诊断，不进入当前生产 Gate。自动 TIFF 仍由选中输出的
-`CommonHOutputAuthority` 或 `CurrentOutputQualification` 及完整 Candidate／Decision Gate 决定；
-恢复历史反证不等于恢复自动出片资格。
+历史反证只解除对应成员的共同窗口义务。自动 TIFF 使用选中输出自己的完整资格、内容核验和两级 Gate。
 
 全局 Cross 未闭合且其余成员前提完整时，`template_phase_native_output.py` 可消费本 source 已冻结的逐照片
 测量父项。成员先由自己的原生边、direct-role facts 和 W 建立全部原生 domain；自身 W 与当前测量父项的
@@ -3739,10 +3740,10 @@ ratio consumed／blocking 权限，不复制旧权限标记或改写任何真实
 共同窗口不能接收或嵌套逐照片 Common，不能重复历史 key 平铺 leaf；该完整证明尚不具备时明确 unavailable，
 保留所有已独立合格成员和其它未闭合解释，不借某个成员的窗口或 source-size 结论替代历史全集。
 
-成员证明只核验条件几何与保护预算；它不是 canonical proposal，不包含完整 placement feature、Content veto 或
-Gate 准入。`template_common_source_size.py` 为完整具名集合另建独立尺寸证明：只取每个解释均独立认可的
-相同完整原生 pair；至少两对原始 observation 与 evidence group 均不重复，完整共同 pair 的宽度 hull 从初始
-format/source 状态测量共同 W。共同 H 只从每个成员都已完整关联的同一直接 aperture top/bottom pair 独立重建，
+成员证明核验条件几何与保护预算，内容核验和两级 Gate 在实际共同窗口形成后执行。
+`template_common_source_size.py` 从每个解释均独立认可的完整原生 pair 重建共同 W，至少两对原始 observation 与
+evidence group 均不重复。经原图分隔与终端独立确认的完整照片 pair 也可提供共同 W，仍保留每个成员的 W 资格。
+共同 H 从每个成员都已完整关联的同一直接 aperture top/bottom pair 独立重建，
 不消费 W 推导的 aspect H。各成员原有完整 Frame、direct-lattice、W/H 和输出保护保持原样；共同测量的固定
 代表必须落入每个成员自己的条件尺寸范围，否则明确不可用，不能再从区间交集中另选数值。
 完整 producer 账本按同一纯 owner 分成具名反证集合和仍需覆盖的完整集合；各 scope 与历史全集均保存精确
@@ -3751,16 +3752,27 @@ format/source 状态测量共同 W。共同 H 只从每个成员都已完整关�
 核验逐 slot 共同窗口及每个成员预算。各非空 producer scope 的尺寸与窗口另行具名保存，严格核对本 scope
 的完整分区和全部 slot；scope 通过不替代历史全集证明。全部成员被反证时保存 `empty_member_set`，
 空集合不产生尺寸或窗口成功；只剩一个成员仍不进入本分支的 plural 共同窗口，也不晋升 canonical winner。
-`common_outputs` 可保留预算失败窗口作为诊断，只有 `state=supported` 且 `common_failure=null` 才表示窗口
-验证通过。当前该分支在规范 selection/Gate 后执行，不授予照片序号映射、canonical winner 或自动输出权限。
+`common_outputs` 可保留预算失败窗口作为诊断。`state=supported` 且 `common_failure=null` 表示完整窗口验证通过。
 
-完整历史验证自报告 schema 195 起提供。角色检查费用自 schema 221 起保存。黄金 record／summary 为 46／48。
+`native_aperture_compartments.py` 从原生 16 位 RGB 核验片带终端、片间材料及材料到真实两侧外缘的连接。
+真实终端须与 TIFF 外缘连通并与原逐测线峰对应。每道分隔须由原测线约束完整材料载体，并检验两侧各自的
+原生接点；未测像素按可通过处理。各连通区域须包含三处独立横向区域的原照片纹理证据，按实际空间顺序
+登记。符合分区的原始照片边可传播同号关联，明确落入另一分区或被已测末端纹理跨越的旧角色可获得具名反证。
+片夹准入失败且末端 Grid 角色未绑定时，已确认的真实终端外侧可为同一联合求解提供单侧界限，继续核验原 holder 准入。
+对推导保护量使用分区边界前，保留可见的实际拟合几何和所有独立已获权原始边的完整区间。
+
+`CommonPhaseOutput` 仅在单 lane 的实际原图分区、完整历史集合、独立共同 W/H、全部 aperture 成员预算及
+逐序号纹理保护均成立时生成。正式身份归属于共同裁切，原长轴解释继续保留。选中前使用实际共同多边形执行
+内容核验，选中后继续通过整源 Candidate／Decision Gate 和原 TIFF 写出流程。
+
+完整历史验证自报告 schema 195 起提供。schema 224 保存原图分区、共用工作账本和正式共同选择。
+黄金 record／summary 为 46／48。
 `PhotoGeometryDetectionResult.complete_phase_validation_requested` 使用严格 bool，
-由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留原 producer 账本、全部
-提案、独立 Review 方案与两级 Gate，完整历史资格诊断标记为未请求，`complete_phase_output` 为 `null`。
-开发诊断请求不改变测量、候选、选择或正式输出；该后置验证仍不授予自动资格。已请求时，当前有 runner
-且 phase 未 resolved 的 lane 必须保留完整 proof，包括 unavailable／bound-exceeded 结果；沿用原 guard
-无需该证明时仍可为 `null`，不据此宣称历史成员为空。开发报告保留反证分区、条件成员证明与原注册输入，
+由既有 `RunConfig.development_detail` 传入并保存到 `photo_geometry`。普通运行保留完整 producer 账本、
+已有提案、独立 Review 方案与两级 Gate。前置证明实际启动时共同保存 `complete_phase_live_bytes` 和
+`complete_phase_output`。开发详情对其余未闭合的多解请求后置诊断，普通与开发流程得到同一正式选择。
+已请求时，当前有 runner 且 phase 未 resolved 的 lane 保存完整 proof，包括 unavailable／bound-exceeded。
+未启动时值为 `null`。开发报告保留反证分区、条件成员证明与原注册输入，
 用同一纯 owner 重放全部 producer 和独立成员，再比对结果、缺口和工作。请求标记与报告 detail 绑定，
 不得将开发报告改成未请求以跳过重放。成员 Cross 只重复自身 H／纵向域、best/runner、
 求解 receipt 和成员覆盖状态，共享原生测量仍归 lane，不在每个成员中复制全部原始线。
@@ -3804,8 +3816,12 @@ Source 轴状态合并只处理既有二维凸域，不增加 TIFF query、拟�
 同时存活的顶点／投影临时量为 `O(U+V)`，随本次合并释放。点／线段由同一闭集裁剪处理，不用面积阈值
 重建非退化域；联合坐标只沿用 `1e-12` 算术容差。当前至多两条 lane，单 lane 直接使用其原 source 状态。
 
-完整历史成员资格验证只在显式开发诊断中执行；原有完整输入、资源预检、成员、反证和重放合同保持。
-普通运行仍执行全部 proposal 生成与独立 Review，不为该未请求的后置验证计算或申报工作量。
+原始来源值与临时存储在每段原图分区测量前从同一 source 余额预留。原生颜色、实际两侧连通、
+终端纹理和同一材料面采样共用此余额，同一路原测线的左右侧翼复用已完成的光谱距离。
+拒绝的预约在读取前停止，已发生的工作继续计入后续 Sequence、Cross 和输出阶段。
+完整历史成员资格验证沿用六百万工作和同一 source 内存池。正式共同输出预留已存活的前置证据，逐序号
+原图纹理与共同预算复核也受全集工作上限。已做过的短轴核验只有在原测量和完整照片边界事实逐项相同的
+情况下才可复用已完成的拒绝结论，交叉复用不会授予任何候选新的正面资格。
 
 普通独立几何核验从编译时原一百万工作上限预留余额，基础上界仍为
 `Q + 512R × max(6,R) + 4096 + 4`；原基础与新增余额之和不超过一百万。
@@ -4633,7 +4649,8 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_native_retention.py`、`template_source_clipped.py` | 从既有 projection 记录按十二个原生依据/端点类与六个源截断类保留完整解释及分类工作量 |
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |
 | `photo_geometry/template_intrinsic_review_refit.py`、`template_phase_review.py` | 原 compose 失败后的单次固定 intrinsic 重拟合、完整反证、独立初始 source/Cross Review 上下文与有界物化；不参与 canonical competition 或 Gate |
-| `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员账本、独立成员 W/H/Cross 条件几何证明、完整集合共同窗口验证及独立工作 receipt；不选择 winner 或授予自动批准 |
+| `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员、独立 W/H/Cross 资格、完整共同窗口以及独立共同输出身份；原相位竞争保持 |
+| `photo_geometry/native_aperture_compartments.py`、`native_compartment_work.py` | 原 TIFF 分隔、终端与照片分区的独立关联；完整来源工作和继续存活的测量记账 |
 | `photo_geometry/template_phase_native_output.py`、`template_cross_numeric_reuse.py` | 历史成员自己的原生域与完整输入核对、同源完整数值复用、独立逐照片输出资格；不借用当前解释权限或选择历史解释 |
 | `photo_geometry/template_member_numeric_work.py`、`template_cross_numeric_work.py`、`template_photo_frame_output_work.py` | 条件原生输出的实际比较、构造／验证／窗口循环与临时内存预留，沿用原历史工作池 |
 | `photo_geometry/template_member_refutation.py` | 归约本成员的明确原生物理反证；保留完整记录，解除具名条件解释的共同窗口义务；不将缺证当排除或选择 winner |
@@ -4694,8 +4711,8 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   可以由同一物理边界承担前一格 END 与后一格 START，不能仅因角色复用判错。人工确认不成为 Runtime
   输入，任何 source 是否接触仍须依据实际证据判断。
   多种仍有证据支持的解释若能由同一合规输出完整覆盖，可以保留解释差异；必须核验完整竞争集合及
-  每个成员自身的尺寸和权限，不能只证明 primary 安全。第 10 节已实现的共同 H 输出在全部成员权限
-  闭合时进入原自动批准流程；它不自动证明跨 W、逐帧归属或相邻 topology 的共同输出安全。
+  每个成员自身的尺寸和权限。第 10 节的共同 H 和原图独立分区的共同 phase 输出均在完整权限成立后
+  进入原自动批准流程。单个分隔、单个历史作用域或部分照片窗口不取得整源资格。
   角色修正、识别精修、新特征或搜索自由度只在改善最终输出或安全依据时实施；已直接可用的样片继续
   回归，不以内部解释唯一或每条检测线与人工一致作为额外完成条件。
 - 人工 line、polygon 与 `source_truncated` 交集始终以原 TIFF 坐标持久化；Runtime footprint 使用

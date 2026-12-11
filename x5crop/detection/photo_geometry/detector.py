@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .template_global_common_size import GlobalCommonSizeRecovery
+    from .template_phase_output import CompletePhaseOutputProof
 
 from ...configuration.model import DetectionConfiguration, ResolvedSlotCount
 from ...domain import EvidenceState
@@ -70,6 +71,7 @@ from .template_phase_model import (
     PhaseFitStatus,
     best_placement_lattice_authority,
 )
+from .template_phase_output import CommonPhaseOutput, build_complete_phase_output, select_proven_phase_output
 from .template_placement import FormatPlacement, compose_format_placement
 from .template_runtime_model import (
     PhotoGeometryDetectionResult,
@@ -319,6 +321,8 @@ class _ProvisionalLanePlacement:
     photo_frame_cross: PhotoFrameCrossCollection | None = None
     photo_frame_output_attempt: PhotoFrameOutputAttempt | None = None
     global_common_size_recovery: GlobalCommonSizeRecovery | None = None
+    complete_phase_output: CompletePhaseOutputProof | None = None
+    complete_phase_live_bytes: int | None = None
 
 
 def _empty_result(
@@ -410,9 +414,10 @@ def reconstruct_photo_geometry(
                 configuration, lanes, lane
             ),
             configuration=configuration,
+            content_observations=content,
         )
-        for lane, count in zip(
-            lanes, resolved.lane_output_slot_counts, strict=True
+        for lane, count, content in zip(
+            lanes, resolved.lane_output_slot_counts, content_observations, strict=True
         )
     )
     source_reconciliation = _source_reconciliation(prepared)
@@ -554,16 +559,30 @@ def reconstruct_photo_geometry(
                 lane,common_h_output,common_h_authority,source_output_count=resolved.output_slot_count,
                 retained_review_bytes=(0 if independent is None else independent.peak_temporary_bytes)
                     + primary_qualification.work.retained_byte_bound)
-        target = common_h_output or best
+        complete = None
+        complete_live = None
+        common_phase_output = None
+        compartments = lane.native_aperture_compartments
+        if (len(prepared) == 1 and compartments is not None and compartments.width_evidence is not None
+                and common_h_output is None and lane.phase_competition.runner_up is not None
+                and lane.phase_competition.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
+                and lane.cross_competition.status != CrossFitStatus.BOUND_EXCEEDED):
+            complete_live = (current_output_parent_live_temporary_bytes(lane)
+                + primary_qualification.work.retained_byte_bound
+                + photo_frame_post_gate_retained_byte_bound(photo_frame_cross, photo_frame_output_attempt))
+            complete = build_complete_phase_output(lane, retained_review_bytes=complete_live,
+                native_measurement_parent=photo_frame_cross, source_output_count=resolved.output_slot_count)
+            common_phase_output = select_proven_phase_output(complete, compartments)
+        target = common_phase_output or common_h_output or best
         target_outputs = (
-            common_h_output.output_footprints if common_h_output is not None
+            target.output_footprints if common_phase_output is not None or common_h_output is not None
             else () if proposal is None else proposal.output_footprints
         )
         content_assessment = (
             None if target is None or len(target_outputs) != target.output_slot_count
-            or lane.phase_competition.status != PhaseFitStatus.RESOLVED
-            or (common_h_output is None and lane.cross_competition.status != CrossFitStatus.RESOLVED
-                and not raster_output)
+            or common_phase_output is None and (lane.phase_competition.status != PhaseFitStatus.RESOLVED
+                or common_h_output is None and lane.cross_competition.status != CrossFitStatus.RESOLVED
+                    and not raster_output)
             or (common_h_authority is not None and common_h_authority.state != EvidenceState.SUPPORTED)
             else content_veto_assessment(
                 target, tuple(item.required_source_footprint for item in target_outputs),
@@ -575,6 +594,7 @@ def reconstruct_photo_geometry(
             phase=lane.phase_competition, cross=lane.cross_competition,
             content_assessment=content_assessment, common_h_output=common_h_output,
             common_h_authority=common_h_authority,
+            common_phase_output=common_phase_output,
             primary_output_qualification=primary_qualification,
         )
         if any(not work.qualification_complete for work in lane.measurement_work.aggregate_edge_work) or any(
@@ -585,7 +605,7 @@ def reconstruct_photo_geometry(
             competition = withhold_lane_winner(
                 competition, failure=failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED),
             )
-        if (competition.state == EvidenceState.SUPPORTED and common_h_output is None
+        if (competition.state == EvidenceState.SUPPORTED and common_h_output is None and common_phase_output is None
                 and proposal is not None and proposal.state == TemplateProposalState.UNAVAILABLE):
             assert proposal.failure is not None
             competition = withhold_lane_winner(competition, failure=proposal.failure)
@@ -611,7 +631,7 @@ def reconstruct_photo_geometry(
                  else 0 if members is None else len(members[0])),
                 primary_qualification,
                 photo_frame_cross,photo_frame_output_attempt,
-                global_size_recovery,
+                global_size_recovery, complete, complete_live,
             )
         )
 
@@ -690,15 +710,15 @@ def reconstruct_photo_geometry(
         output_footprints = ()
         if selected is not None:
             output_footprints = (
-                selected.output_footprints if isinstance(selected, CommonHOutput)
+                selected.output_footprints if isinstance(selected, (CommonHOutput, CommonPhaseOutput))
                 else values.proposal.output_footprints
             )
         budgets = (
-            selected.direct_use_budget_assessments if isinstance(selected, CommonHOutput)
+            selected.direct_use_budget_assessments if isinstance(selected, (CommonHOutput, CommonPhaseOutput))
             else values.proposal.direct_use_budget_assessments if selected is not None else ()
         )
         nominal_grid_authority = assess_calibrated_nominal_grid_authority(
-            lane.phase_competition.calibrated_nominal_grid_evidence,
+            None if isinstance(selected, CommonPhaseOutput) else lane.phase_competition.calibrated_nominal_grid_evidence,
             placement_id=(
                 None if selected is None else selected.placement_id
             ),
@@ -715,7 +735,8 @@ def reconstruct_photo_geometry(
             None
             if selected is None
             else assess_holder_fill_state(
-                photo_group_outer_from_selected_placement(selected),
+                selected.photo_group_outer if isinstance(selected, CommonPhaseOutput)
+                else photo_group_outer_from_selected_placement(selected),
                 LaneLongAxisAuthority.from_box(
                     selected.lane_id,
                     selected.width_axis,
@@ -767,7 +788,9 @@ def reconstruct_photo_geometry(
                     peak_temporary_bytes=max(template_placement_peak_temporary_bytes(
                         lane,values.photo_frame_cross,values.photo_frame_output_attempt,
                         values.primary_output_qualification),
-                        0 if values.global_common_size_recovery is None else values.global_common_size_recovery.peak_temporary_bytes),
+                        0 if values.global_common_size_recovery is None else values.global_common_size_recovery.peak_temporary_bytes,
+                        0 if values.complete_phase_output is None else
+                            values.complete_phase_live_bytes + values.complete_phase_output.peak_temporary_bytes),
                     bound_exceeded=bound_exceeded,
                     common_h_composition_count=values.common_h_composition_count,
                     primary_output_qualification_work=values.primary_output_qualification.work,
@@ -775,6 +798,8 @@ def reconstruct_photo_geometry(
                 primary_output_qualification=values.primary_output_qualification,
                 photo_frame_cross=values.photo_frame_cross,photo_frame_output_attempt=values.photo_frame_output_attempt,
                 global_common_size_recovery=values.global_common_size_recovery,
+                complete_phase_output=values.complete_phase_output,
+                complete_phase_live_bytes=values.complete_phase_live_bytes,
             )
         )
     reconstructed = tuple(reconstructions)
@@ -783,15 +808,11 @@ def reconstruct_photo_geometry(
         reconstructed,
         source_selection,
     )
-    # Independent Review proposals remain available in every run. Complete
-    # historical qualification is post-Gate development analysis only; its
-    # request never changes candidate, source-proposal or output authority.
+    # Independent Review proposals remain available in every run. Development
+    # detail only adds a complete replay where production did not require it.
     from .source_native_size_review import build_source_native_size_review
     from .native_member_review import build_native_member_review_from_parents
     from .fixed_window_center_context import build_fixed_window_center_review_from_parents
-
-    if complete_phase_validation_requested:
-        from .template_phase_output import build_complete_phase_output
 
     evidence_lanes = []
     for lane in reconstructed:
@@ -822,10 +843,11 @@ def reconstruct_photo_geometry(
             source_output_count=resolved.output_slot_count, independent=independent, sized=sized, members=members)
         centered_peak = 0 if centered is None else centered.peak_temporary_bytes
         retained += 0 if centered is None else centered.own_retained_byte_bound
-        complete = (build_complete_phase_output(lane.prepared, retained_review_bytes=retained,
+        complete = lane.complete_phase_output
+        if complete is None and complete_phase_validation_requested:
+            complete = build_complete_phase_output(lane.prepared, retained_review_bytes=retained,
                     native_measurement_parent=lane.photo_frame_cross, source_output_count=resolved.output_slot_count)
-                    if complete_phase_validation_requested else None)
-        complete_peak = 0 if complete is None else complete.peak_temporary_bytes
+        complete_peak = 0 if complete is None or lane.complete_phase_live_bytes is not None else complete.peak_temporary_bytes
         evidence_lanes.append(replace(lane, independent_phase_review=independent, source_native_size_review=sized,
             native_member_review=members,
             fixed_window_center_review=centered,

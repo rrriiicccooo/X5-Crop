@@ -454,6 +454,10 @@ def sequence_feasible_system(
         assert scale_index is not None
         correlated_rows: list[np.ndarray] = []
         correlated_limits: list[float] = []
+        if nominal_state.terminal_limit is not None:
+            terminal = roles[nominal_state.terminal_limit.role_index]
+            correlated_rows.append(direction * terminal.coefficients)
+            correlated_limits.append(direction * (nominal_state.terminal_limit.limit_px - terminal.constant))
         for variable_index, physical_interval in (
             (1, nominal_state.frame_width_mm),
             (2, nominal_state.pitch_mm),

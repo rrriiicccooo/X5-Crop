@@ -7,7 +7,7 @@ granting output permission, or performing another fit or pixel query.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from collections.abc import Iterable, Sequence
 
@@ -203,7 +203,7 @@ def fixed_member_projection_preserves_bindings(
     output_fit: SequenceFit,
     projection: PhaseCandidateAuthorityProjection,
 ) -> bool:
-    """Allow only the projection owner's certified unavailable-role removal."""
+    """Keep native geometry and allow correlations to accumulate across a refit."""
 
     try:
         _validate_projection_for_fit(input_fit, output_fit, projection)
@@ -214,10 +214,28 @@ def fixed_member_projection_preserves_bindings(
             adjacency_relation_required_bindings(output_fit.adjacency_relations)):
         return False
     return all(
-        after is None if index in removed else after == before
+        after is None if index in removed else _preserves_native_role(before, after)
         for index, (before, after) in enumerate(zip(
             input_fit.role_bindings, output_fit.role_bindings, strict=True))
     )
+
+
+def _preserves_native_role(before, after):
+    if before == after:
+        return True
+    if before is None or after is None:
+        return False
+    original_groups = {before.evidence_group_id, before.binding_support_id, *before.correlated_binding_group_ids}
+    updated_groups = after.correlated_binding_group_ids
+    # A newly joined material component may take a new name. All previous
+    # material groups still supply one vote. A former singleton direct edge
+    # keeps its original raw observation below when it first joins a group.
+    if original_groups == {before.observation_id}:
+        original_groups.clear()
+    if not original_groups < set(updated_groups) or after.evidence_group_id not in updated_groups:
+        return False
+    return after == replace(before, evidence_group_id=after.evidence_group_id,
+        binding_group_id=after.binding_group_id, correlated_binding_group_ids=updated_groups)
 
 
 @dataclass(frozen=True)

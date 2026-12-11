@@ -27,7 +27,7 @@ from .template_nominal_grid_authority import (
     NominalGridSeparatorCenterConstraint,
     solve_calibrated_nominal_grid_envelope,
 )
-from .template_nominal_grid_model import CalibratedNominalGridPrior
+from .template_nominal_grid_model import CalibratedNominalGridPrior, NativeNominalGridTerminalLimit
 from .template_direct_role_authority import (
     DirectRoleAuthorityFact,
     DirectRoleBindingAuthority,
@@ -89,6 +89,7 @@ def _fit_calibrated_nominal_grid_candidate(
     phase_authority: FiniteInterval | None,
     retained_direct_constraint_rank: int,
     separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
+    terminal_limit: NativeNominalGridTerminalLimit | None = None,
     work: CandidateProjectionWork | None = None,
 ) -> _candidate_model._BoundFit | None:
     """Refit one existing discrete mapping against the calibrated Grid."""
@@ -146,6 +147,7 @@ def _fit_calibrated_nominal_grid_candidate(
     try:
         if work is not None:
             work.nominal_grid_solve_count += 1
+        prior_state = candidate.fit.calibrated_nominal_grid_fit_state
         envelope, fit_state = solve_calibrated_nominal_grid_envelope(
             prior=prior,
             template=template,
@@ -157,6 +159,7 @@ def _fit_calibrated_nominal_grid_candidate(
             phase_authority_px=phase_authority,
             retained_direct_constraint_rank=retained_direct_constraint_rank,
             separator_centers=tuple(centers) if separator_center_sources and len(centers) == len(separator_center_sources) else (),
+            terminal_limit=terminal_limit if terminal_limit is not None or prior_state is None else prior_state.terminal_limit,
         )
     except NominalGridInfeasibleError:
         return None
@@ -377,6 +380,32 @@ def _restore_authorized_local_bindings(
     return _candidate_model._BoundFit(fit, projected.residual_compatible)
 
 
+def restore_compartment_local_roles(projected, original, proved_roles):
+    """Reuse observed geometry without reviving the old absolute phase anchors."""
+    bindings = list(projected.role_bindings)
+    intervals = list(projected.model_role_intervals_px)
+    full = list(projected.model_full_role_intervals_px)
+    kept = []
+    assigned_ids = set(projected.bound_observation_ids)
+    for role, identity in sorted(proved_roles):
+        raw = original.role_bindings[role]
+        if (raw is None or raw.observation_id != identity or bindings[role] is not None
+                or identity in assigned_ids):
+            continue
+        if (raw.full_position_interval_px.maximum < full[role].minimum
+                or raw.full_position_interval_px.minimum > full[role].maximum):
+            continue
+        bindings[role] = replace(raw, use=SequenceBindingUse.LOCAL_REFINEMENT)
+        intervals[role] = _interval_hull(intervals[role], raw.fit_position_interval_px)
+        full[role] = _interval_hull(full[role], raw.full_position_interval_px)
+        assigned_ids.add(identity)
+        kept.append((role, identity))
+    if not kept:
+        return projected, ()
+    return replace(projected, role_bindings=tuple(bindings), model_role_intervals_px=tuple(intervals),
+                   model_full_role_intervals_px=tuple(full), frame_width_inference=None), tuple(kept)
+
+
 def project_candidate_to_authorized_direct_roles(
     candidate: _candidate_model._BoundFit,
     authority: DirectRoleBindingAuthority,
@@ -395,6 +424,7 @@ def project_candidate_to_authorized_direct_roles(
     *,
     work: CandidateProjectionWork | None = None,
     separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
+    terminal_limit: NativeNominalGridTerminalLimit | None = None,
 ) -> tuple[_candidate_model._BoundFit | None, PhaseCandidateAuthorityProjection]:
     """Project one mapping with its complete identity ledger and fixed seed scope."""
 
@@ -526,6 +556,7 @@ def project_candidate_to_authorized_direct_roles(
         and retained_rank == 3
         and not complete_frame_unobserved
         and relations == candidate.fit.adjacency_relations
+        and terminal_limit is None
     ):
         return candidate, PhaseCandidateAuthorityProjection(
             input_direct_role_authority=authority,
@@ -535,7 +566,7 @@ def project_candidate_to_authorized_direct_roles(
             retained_direct_constraint_rank=retained_rank,
             reason=None,
         )
-    if retained_rank < 3 or complete_frame_unobserved:
+    if retained_rank < 3 or complete_frame_unobserved or terminal_limit is not None:
         if not retained_phase_facts:
             return None, PhaseCandidateAuthorityProjection(
                 input_direct_role_authority=authority,
@@ -578,6 +609,7 @@ def project_candidate_to_authorized_direct_roles(
             phase_authority=phase_authority,
             retained_direct_constraint_rank=retained_rank,
             separator_center_sources=separator_center_sources,
+            terminal_limit=terminal_limit,
             work=work,
         )
         if nominal is None:

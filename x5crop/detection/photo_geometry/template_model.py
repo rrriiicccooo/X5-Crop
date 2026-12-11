@@ -1508,6 +1508,11 @@ class SequenceFit:
             raise ValueError("one physical edge cannot prove two contacts")
         nominal_state = self.calibrated_nominal_grid_fit_state
         if nominal_state is not None:
+            terminal = nominal_state.terminal_limit
+            if terminal is not None and (terminal.role_index != len(self.role_bindings) - 1
+                    or terminal.direction != self.template.direction
+                    or terminal.direction * (self.model_role_positions_px[terminal.role_index] - terminal.limit_px) > 1e-8):
+                raise ValueError("nominal Grid terminal limit lost its complete source exterior")
             for index, identity in zip(
                 nominal_state.phase_anchor_role_indices,
                 nominal_state.phase_anchor_observation_ids,

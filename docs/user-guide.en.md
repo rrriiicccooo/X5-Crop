@@ -106,7 +106,9 @@ Within the review capacity, original interpretations from successful and failed 
 separately, with protection ranges and margins assessed independently.
 When position remains ambiguous, the program can also check the complete top and bottom boundary set within each
 photo of a retained interpretation and provide a full crop proposal. The report marks this proposal for manual
-review. Passing its window budget does not resolve placement ambiguity or permit automatic TIFF output.
+review. If the source TIFF independently establishes the extent and order of every photo, the program can check one fixed
+window per photo against all viable interpretations. It writes TIFFs automatically when those windows pass the boundary,
+content-protection, and margin checks for the entire source.
 Reports retain direct-boundary proposals, calibrated-template proposals, and diagnostic proposals blocked by evidence,
 with each proposal's geometric basis and unresolved reason. Counterevidence remains attached to diagnostic proposals,
 which still require manual review.
@@ -120,8 +122,8 @@ requires content protection and the complete crop's margin checks.
 When the primary crop's top/bottom competition remains incomplete, the program also checks the complete boundary
 sets already measured within each photo. Recovered output must independently establish a common size and pass
 every member's safety, content-protection, and crop-margin checks; otherwise manual review remains required.
-Completed boundary associations remain available for photo positioning; unresolved
-position alternatives still require manual review. If a common crop exceeds its margin, reports may also retain its native proposals that
+Completed boundary associations remain available for photo positioning. Placement alternatives require review when the
+common windows for the full set have yet to pass. If a common crop exceeds its margin, reports may also retain its native proposals that
 cover every requested photo, with their own boundaries and margins. These proposals still require manual review;
 a local measurement of one photo cannot supply the other photos' crop proposals.
 When positioning still has unresolved plural competition, Debug Analysis development

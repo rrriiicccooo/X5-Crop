@@ -15,7 +15,11 @@ from .lane_preparation import (
     CrossContextWork, CrossProjectionWorkBoundError,
     prepare_template_cross_context,
 )
-from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputFootprint
+from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
+from .native_aperture_compartments import NativeApertureCompartmentEvidence
+from .native_material_compartments import NativeCompartmentRoleRefutation
+from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
+from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
 from .source_geometry import SourceScanGeometry
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment, assess_phase_candidate_adjacency
 from .template_cross_model import CrossFitStatus
@@ -35,7 +39,7 @@ from .template_model import (SequenceFit, SeparatorRelation, SourceFrameWidthAut
     TemplateSearchReceipt, adjacency_relation_evidence_identity)
 from .template_model import MAX_TEMPLATE_FIT_PASSES
 from .template_output import (
-    common_phase_output_footprint, output_footprint_from_template_placement,
+    common_direct_use_budget_assessment, common_phase_output_footprint, output_footprint_from_template_placement,
     template_direct_use_budget_assessment,
 )
 from .template_phase_candidate_model import _phase_residual_compatible
@@ -49,6 +53,7 @@ from .template_phase_model import (
 from .template_phase_observations import _refine_local_role_bindings
 from .template_phase_projection import (
     CandidateProjectionWork, CandidateProjectionWorkBoundError, candidate_projection_work_bound,
+    restore_compartment_local_roles,
 )
 from .template_phase_refinement import (
     _apply_final_lattice_contract, _attach_selected_candidate_authorities,
@@ -68,6 +73,7 @@ from .template_phase_admission import (
 )
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
 from .template_projection_snapshots import PhaseProjectionSnapshot
+from .template_photo_support_reuse import MAX_RETAINED_BYTES as PHOTO_SUPPORT_REUSE_BYTES, PhotoDomainSupportPreparation
 from .template_phase_native_output import (
     ConditionalNativeFramePreparation, PhaseMemberNativeOutputProof,
 )
@@ -185,6 +191,8 @@ class PhaseMemberOutputWork:
     local_width_interval_index_work_bound: int = 0
     raw_group_resolution_work_bound: int = 0
     native_frame_output_work_units: int = 0
+    native_compartment_check_work_units: int = 0
+    native_removed_face_work_units: int = 0
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.__dict__.values()):
@@ -238,7 +246,8 @@ def _member_work_units(work, role_count):
         + work.qualification_check_work_bound
         + work.late_projection_work_bound + work.late_direct_fit_count
         + work.late_nominal_grid_solve_count + work.late_nominal_grid_solve_success_count
-        + work.physical_refutation_check_count + work.native_frame_output_work_units)
+        + work.physical_refutation_check_count + work.native_frame_output_work_units
+        + work.native_compartment_check_work_units + work.native_removed_face_work_units)
 
 
 def _reserve_member_qualification_replay(work, phase, gaps, native_output, available_work_units):
@@ -330,6 +339,9 @@ class PhaseMemberOutputProof:
     admission: PhaseMemberAdmissionProof | None = None
     native_photo_output: PhaseMemberNativeOutputProof | None = None
     projection_snapshot: PhaseProjectionSnapshot | None = None
+    compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation | NativeSceneRoleRefutation, ...] = ()
+    refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation | NativeSceneRoleRefutation, ...] = ()
+    restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
 
@@ -395,7 +407,7 @@ class PhaseMemberOutputProof:
                     or self.work.native_grid_lp_solve_count != native_grid.lp_solve_count
                     or self.work.native_grid_relation_check_count != len(native_grid.facts)
                     or self.work.native_grid_projection_work_bound != native_grid_work_bound(
-                        len(self.phase_assessment.best.role_bindings))):
+                        len(self.phase_assessment.best.role_bindings), len(native_grid.native_compartment_bounds))):
                 raise ValueError("phase member native/Grid proof changed its own state")
             expected_gap = (None if native_grid.state == EvidenceState.SUPPORTED else
                 PhaseMemberOutputGap.NATIVE_GRID_ASSOCIATION_CONTRADICTED
@@ -444,7 +456,10 @@ class PhaseMemberOutputProof:
             + (0 if native_grid is None else len(native_grid.facts)))
         if self.work.physical_refutation_check_count != expected_checks:
             raise ValueError("phase member lost its physical refutation work")
-        refutation = phase_member_physical_refutation(self.adjacency, native_grid)
+        if bool(self.compartment_role_conflicts) != (
+                PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED in self.gaps):
+            raise ValueError('phase member lost its native photo compartment contradiction')
+        refutation = phase_member_physical_refutation(self.adjacency, native_grid, self.compartment_role_conflicts)
         if refutation is not None and self.admission is None:
             raise ValueError("member refutation lacks its original and current producer identity")
         if refutation is not None and not self.gaps:
@@ -481,6 +496,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                coarse_geometry_preparation=None,
                                direct_role_input_preparation=None,
                                maximum_photo_support_temporary_bytes=None,
+                               photo_support_preparation=None,
+                               material_qualification_bands=None,
                                native_frame_preparation=None,
                                available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS) -> PhaseMemberOutputProof:
     """Rebuild a given member without using selected W, H or Cross results."""
@@ -491,7 +508,26 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     member_cross_context = None
     native_grid = admission = native_output = None
     snapshot = None
+    compartment = getattr(lane, 'native_aperture_compartments', None)
+    compartment_role_conflicts = ()
+    refuted_removed_faces = ()
+    restored_native_roles = ()
     fit = member.input_fit
+    registered_input = (lane.phase_input if material_qualification_bands is None else
+                        replace(lane.phase_input, separator_bands=material_qualification_bands))
+    independently_restored_roles = set()
+    if material_qualification_bands is not None and member.projection is not None:
+        wanted = {(row.role_index, row.observation_id) for row in member.projection.projected_out_bindings}
+        for band in material_qualification_bands:
+            position = band.native_material_separator_position
+            if position is None:
+                continue
+            ordinal, count, direction = position
+            if (count, direction) != (fit.template.count, fit.template.direction):
+                continue
+            end, start = ((band.left_edge_observation_id, band.right_edge_observation_id)
+                          if direction > 0 else (band.right_edge_observation_id, band.left_edge_observation_id))
+            independently_restored_roles.update(wanted.intersection(((2*ordinal-1,end),(2*ordinal,start))))
     admission_bound = admission_proof_work_bound(len(fit.role_bindings))
     qualification_bound = output_qualification_work_bound(len(fit.role_bindings))
     if available_work_units < admission_bound + qualification_bound:
@@ -527,6 +563,29 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if phase_input.separator_bands or any(item.raw_evidence_group_id is not None for item in phase_input.observations) else 0)
 
     def result():
+        nonlocal compartment_role_conflicts, work
+        if (compartment is not None and not work.native_compartment_check_work_units and gaps
+                and not outputs and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in gaps):
+            early_variants = (member.input_fit, *(state for state in (member.projected_fit, local,
+                None if snapshot is None else snapshot.checked_fit, fit) if state is not None))
+            early_projections = (member.projection, late, None if propagation is None else propagation.projection)
+            # A failed projection with no geometry has produced no alternate
+            # role mapping. Any actual captured state is evaluated alongside
+            # the original and prevents refutation when it omits a bound role.
+            unowned = (frozenset(binding.role_index for projection in early_projections if projection is not None
+                                 for binding in projection.projected_out_bindings)
+                       if member.projected_fit is not None or local is not None or snapshot is not None else ())
+            raw_edges = {edge.observation_id: edge for edge in lane.phase_input.observations}
+            scale = lane.lane.scan_canvas.axis_scales.width_axis_px_per_mm.maximum
+            transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale) // 2
+            # Preserve unresolved roles explicitly removed by an earlier
+            # projection. This compares only their remaining recorded roles.
+            remaining = max(0, available_work_units-current_work_units())
+            compartment_role_conflicts, spent = compartment.role_conflicts(early_variants, raw_edges,
+                transition_guard_px=transition_guard, work_limit=remaining, unowned_roles=unowned)
+            work = replace(work, native_compartment_check_work_units=spent)
+            if compartment_role_conflicts:
+                gaps.append(PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED)
         own_admission = admission or assess_phase_member_admission(member.input_fit, fit,
             holder_span_px=scope.holder_span_px, source_domain=scope.source_domain)
         if (own_admission.original_holder_admitted != member.holder_admitted
@@ -567,7 +626,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             placement, outputs, budgets,
             tuple(dict.fromkeys(gaps)), detail, measured_work, adjacency_propagation=propagation,
             native_grid_association=native_grid, admission=own_admission, native_photo_output=native_output,
-            projection_snapshot=snapshot)
+            projection_snapshot=snapshot, compartment_role_conflicts=compartment_role_conflicts,
+            refuted_removed_faces=refuted_removed_faces, restored_native_roles=restored_native_roles)
 
     unprojected = member.projection is None
     if not unprojected and (not member.projection.eligible or member.projected_fit is None):
@@ -592,7 +652,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if (tuple(item.query.query_id for item in queries) != original.sequence_measurement_query_ids
                     or tuple(item.observation_id for item in pairs) != original.overlap_observation_ids):
                 raise ValueError('rejected projection borrowed another registered query or topology pair')
-            phase_input = replace(lane.phase_input, template=captured.checked_fit.template,
+            phase_input = replace(registered_input, template=captured.checked_fit.template,
                 phase_authority_px=scope.phase_authority_px, sequence_measurement_sets=queries,
                 overlap_edge_pair_observations=pairs)
             # The snapshot is only the already-computed numeric state. The
@@ -629,7 +689,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if not member.phase_anchor_ceiling_satisfied:
         gaps.append(PhaseMemberOutputGap.PHASE_ANCHOR_CEILING_UNAVAILABLE)
     fit = member.input_fit if unprojected else member.projected_fit
-    phase_input = replace(lane.phase_input, template=fit.template,
+    if independently_restored_roles:
+        fit, restored_native_roles = restore_compartment_local_roles(
+            fit, member.input_fit, independently_restored_roles)
+    phase_input = replace(registered_input, template=fit.template,
         phase_authority_px=scope.phase_authority_px,
         global_lattice_evidence=GlobalLatticeAuthorityEvidence(
             phase_observation_ids=tuple(identity for identity in
@@ -662,10 +725,16 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                  refined.raw_group_peak_temporary_bytes))
     registered_fact_bound = (len(phase_input.observations) + len(phase_input.separator_bands)
         + sum(len(item.transitions) for item in phase_input.sequence_measurement_sets) + len(fit.role_bindings))
+    terminal_limit = None if compartment is None else compartment.terminal_grid_limit(local, phase_input.outer_material_boundaries)
+    if terminal_limit is not None and (terminal_limit.direction * (local.model_role_positions_px[-1] - terminal_limit.limit_px) <= 0
+            or assess_phase_member_admission(member.input_fit, local, holder_span_px=scope.holder_span_px,
+                source_domain=scope.source_domain).current_holder_admitted):
+        terminal_limit = None
     projection_calls = CandidateProjectionWork()
     try:
         projected, late = _project_late_local_candidate(local, phase_input, allow_direct_rank=True,
             direct_role_input_preparation=direct_role_input_preparation, projection_work=projection_calls,
+            terminal_limit=terminal_limit,
             available_projection_work_units=max(0, available_work_units
                 - current_work_units()
                 - _pre_cross_work_reserve(local, phase_input)))
@@ -741,11 +810,25 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         scale_authority=scales)
     provenance = tuple(item for item in (member.projection, late,
         None if propagation is None else propagation.projection) if item is not None)
-    counterevidence_roles = tuple(sorted({binding.role_index for item in provenance
-        for binding in item.projected_out_bindings}))
+    removed = {(binding.role_index, binding.observation_id) for item in provenance
+               for binding in item.projected_out_bindings}
     provenance_check_bound = sum(len(item.projected_out_bindings) for item in provenance)
     work = replace(work, registered_fact_check_bound=work.registered_fact_check_bound
         + provenance_check_bound)
+    retired = frozenset()
+    if compartment is not None and removed:
+        variants = tuple(state for state in (member.input_fit, member.projected_fit, local, projected,
+            None if propagation is None else propagation.output_fit, fit) if state is not None)
+        raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
+        transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scales.width_axis_px_per_mm.maximum) // 2
+        refuted_removed_faces, spent = compartment.refute_removed_faces(variants, removed, raw_edges,
+            transition_guard_px=transition_guard, work_limit=max(0, available_work_units-current_work_units()))
+        work = replace(work, native_removed_face_work_units=spent)
+        retired = frozenset((fact.role_index, fact.observation_id) for fact in refuted_removed_faces)
+    restored = frozenset((role, identity) for role, identity in restored_native_roles
+                         if fit.role_bindings[role] is not None and fit.role_bindings[role].observation_id == identity)
+    cleared = retired | restored
+    counterevidence_roles = tuple(sorted({role for role, _ in removed - cleared}))
     source, width = calibrate_source_frame_width(source, phase, phase_input.observations, phase_input.separator_bands,
         maximum_temporary_bytes=maximum_photo_support_temporary_bytes,
         maximum_work_units=max(0, available_work_units - current_work_units()))
@@ -765,7 +848,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         directly_observed_ordinals=ordinals, source_frame_width_authority=width,
         direct_role_input_preparation=direct_role_input_preparation,
         adjacency_coverage_preparation=coverage_preparation,
-        prior_projected_counterevidence_role_indices=counterevidence_roles)
+        prior_projected_counterevidence_role_indices=counterevidence_roles,
+        resolved_projected_role_evidence=tuple(sorted(cleared)))
     fit = assessed.best
     admission = assess_phase_member_admission(member.input_fit, fit,
         holder_span_px=scope.holder_span_px, source_domain=scope.source_domain)
@@ -808,6 +892,17 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if direct_role_input_preparation is not None:
         pending_work += (direct_role_input_preparation.lookup_count - native_before[0]
             + direct_role_input_preparation.preparation_count - native_before[1])
+    if compartment is not None:
+        variants = (member.input_fit, *(state for state in (member.projected_fit, local, projected,
+            None if propagation is None else propagation.output_fit, fit) if state is not None))
+        raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
+        transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scales.width_axis_px_per_mm.maximum) // 2
+        compartment_role_conflicts, spent = compartment.role_conflicts(variants, raw_edges,
+            transition_guard_px=transition_guard, work_limit=max(0, available_work_units-current_work_units()-pending_work))
+        work = replace(work, native_compartment_check_work_units=spent)
+        if compartment_role_conflicts:
+            gaps.append(PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED)
+            return result()
     if current_work_units() + pending_work + 2 * len(fit.role_bindings) > available_work_units:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = "native/Grid input scan work bound exceeded"
@@ -815,17 +910,20 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = replace(work, native_grid_input_scan_bound=2 * len(fit.role_bindings))
     ordinals = native_grid_relation_ordinals(fit)
     if ordinals:
-        projection_bound = native_grid_work_bound(len(fit.role_bindings))
+        compartment_grid_bounds = () if compartment is None else compartment.grid_role_bounds(fit)
+        projection_bound = native_grid_work_bound(len(fit.role_bindings), len(compartment_grid_bounds))
         if (current_work_units() + pending_work
                 + projection_bound + len(ordinals) * 3 > available_work_units):
             gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
             detail = "native/Grid association projection work bound exceeded"
             return result()
-        native_grid = assess_native_grid_association(assessed, width)
+        native_grid = assess_native_grid_association(assessed, width, compartment_bounds=compartment_grid_bounds)
+        applied_compartment_count = len(native_grid.native_compartment_bounds)
         work = replace(work, native_grid_relation_check_count=len(ordinals),
-            native_grid_projection_work_bound=projection_bound,
+            native_grid_projection_work_bound=native_grid_work_bound(len(fit.role_bindings), applied_compartment_count),
             native_grid_lp_solve_count=native_grid.lp_solve_count,
-            peak_temporary_bytes=max(work.peak_temporary_bytes, native_grid_bytes_bound(len(fit.role_bindings))))
+            peak_temporary_bytes=max(work.peak_temporary_bytes,
+                native_grid_bytes_bound(len(fit.role_bindings), applied_compartment_count)))
         if native_grid.state != EvidenceState.SUPPORTED:
             gaps.append(PhaseMemberOutputGap.NATIVE_GRID_ASSOCIATION_CONTRADICTED
                 if native_grid.state == EvidenceState.CONTRADICTED else
@@ -847,7 +945,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 else max(0, maximum_photo_support_temporary_bytes-chain_bytes)),
             photo_support_maximum_work_units=max(0,available_work_units
                 -current_work_units()-3*MAX_CROSS_PAIRS),
-            context_work=context_work)
+            context_work=context_work, photo_support_preparation=photo_support_preparation,
+            phase_member_key=(scope.scope_id, member.record_ordinal))
     except CrossProjectionWorkBoundError as error:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = str(error)
@@ -940,10 +1039,16 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         projection = project_format_placement(placement)
         work = replace(work, projection_extreme_count=projection.extreme_evaluation_count)
         native = []
+        raw_edges = ({} if compartment is None else
+                     {edge.observation_id: edge for edge in phase_input.observations})
+        source_extent = (None if phase_input.source_domain is None else phase_input.source_domain.source_extent)
         for ordinal in range(1, placement.output_slot_count + 1):
             work = replace(work, output_evaluation_count=work.output_evaluation_count + 1)
+            limits = None if compartment is None else compartment.output_limits(
+                lane_id=placement.lane_id, fit=fit, source_extent=source_extent, direct=assessed.direct_role_binding_authority,
+                edges=raw_edges, lane_ordinal=ordinal)
             native.append(output_footprint_from_template_placement(placement, projection,
-                lane=lane.lane, lane_ordinal=ordinal, layout=lane.layout))
+                lane=lane.lane, lane_ordinal=ordinal, layout=lane.layout, native_compartment_limits=limits))
         outputs = tuple(native)
         budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in outputs)
         work = replace(work, budget_evaluation_count=len(budgets))
@@ -1081,8 +1186,20 @@ class CompletePhaseOutputProof:
                 or self.source_size_proof.placement_ids != tuple(None if member.placement is None
                     else member.placement.placement_id for member in active)):
             raise ValueError("common source size omitted a complete producer member")
+        previous_photo_work = {}
         for proof, (producer_scope, producer) in zip(self.members,
                 ((s, m) for s in self.scopes for m in s.members), strict=True):
+            if proof.cross_context is not None:
+                photo = proof.cross_context.photo_domain_support_work
+                if photo is not None and photo.negative_reuse is not None:
+                    reuse = photo.negative_reuse
+                    parent = previous_photo_work.get((reuse.parent_scope_id, reuse.parent_record_ordinal))
+                    if (parent is None or parent.negative_reuse is not None or parent.bound_exceeded
+                            or not parent.native_domains_available or parent.qualified_observation_count
+                            or parent.observation_count != photo.observation_count
+                            or parent.frame_count < reuse.frame_ordinal):
+                        raise ValueError('member Cross reused an unpaid local rejection')
+                previous_photo_work[(proof.scope_id, proof.record_ordinal)] = photo
             if proof.projection_snapshot is not None:
                 proof.projection_snapshot.validate_member(producer)
             admission = proof.admission
@@ -1125,6 +1242,105 @@ class CompletePhaseOutputProof:
                 raise ValueError("complete common window lacks every member's safe budget")
 
 
+@dataclass(frozen=True)
+class CommonPhaseOutput:
+    """A fixed output whose ordinal authority comes from the native source."""
+
+    proof: CompletePhaseOutputProof
+    compartments: NativeApertureCompartmentEvidence
+    placement_id: str = field(init=False)
+    placements: tuple[FormatPlacement, ...] = field(init=False)
+    direct_use_budget_assessments: tuple[DirectUseBudgetAssessment, ...] = field(init=False)
+    ordinal_witness_counts: tuple[int, ...] = field(init=False)
+
+    def __post_init__(self):
+        proof = self.proof
+        compartments = self.compartments
+        if (not isinstance(proof, CompletePhaseOutputProof) or proof.state != EvidenceState.SUPPORTED
+                or proof.source_size_proof is None or proof.source_size_proof.state != EvidenceState.SUPPORTED
+                or not isinstance(compartments, NativeApertureCompartmentEvidence)
+                or len(proof.common_outputs) != len(compartments.compartments)
+                or any(output.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                       or output.lane_id != compartments.lane_id or output.width_axis != compartments.width_axis
+                       or output.sequence_direction != compartments.direction
+                       or compartments.source_shape != ((output.source_extent.height, output.source_extent.width)
+                            if output.width_axis == BoundaryAxis.Y else (output.source_extent.width, output.source_extent.height))
+                       or output.source_size_proof != proof.source_size_proof for output in proof.common_outputs)):
+            raise ValueError("common phase selection requires complete source size, ordinals, and native aperture outputs")
+        counts = _contained_ordinal_witness_counts(proof, compartments)
+        if counts is None:
+            raise ValueError("common phase selection must contain every original aperture witness in its own ordinal")
+        placements = tuple(member.placement for member in proof.members if member.physical_refutation is None)
+        object.__setattr__(self, 'placements', placements)
+        object.__setattr__(self, 'placement_id', run_local_id('common-phase-placement', compartments.source_id,
+            *(output.geometry_id for output in proof.common_outputs)))
+        object.__setattr__(self, 'direct_use_budget_assessments', tuple(
+            common_direct_use_budget_assessment(output) for output in proof.common_outputs))
+        object.__setattr__(self, 'ordinal_witness_counts', counts)
+
+    @property
+    def output_footprints(self):
+        return self.proof.common_outputs
+
+    @property
+    def lane_id(self):
+        return self.compartments.lane_id
+
+    @property
+    def width_axis(self):
+        return self.compartments.width_axis
+
+    @property
+    def output_slot_count(self):
+        return len(self.output_footprints)
+
+    @property
+    def source_scan_geometry(self):
+        return self.proof.source_size_proof.source_geometry
+
+    @property
+    def enclosing_support_aperture_authority(self):
+        from .template_enclosing_support_aperture import not_applicable_enclosing_support_aperture_authority
+        return not_applicable_enclosing_support_aperture_authority()
+
+    @property
+    def photo_group_outer(self):
+        from .template_holder_fill import photo_group_outer_from_common_members
+        return photo_group_outer_from_common_members(self.placement_id, self.placements, self.source_scan_geometry)
+
+
+def _contained_ordinal_witness_counts(proof, evidence):
+    ordinal_work = 16 * len(evidence.original_witnesses)
+    budget_work = 8 * sum(len(output.member_budgets) for output in proof.common_outputs)
+    if (len(evidence.compartments) != len(proof.common_outputs)
+            or proof.work_units + ordinal_work + budget_work > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS):
+        return None
+    ordered = evidence.compartments[::evidence.direction]
+    counts = []
+    for part, output in zip(ordered, proof.common_outputs, strict=True):
+        polygon = output.required_source_footprint
+        if evidence.width_axis == BoundaryAxis.X:
+            polygon = tuple((y, x) for x, y in polygon)
+        horizontal, vertical = zip(*polygon, strict=True)
+        left, right, top, bottom = min(horizontal), max(horizontal), min(vertical), max(vertical)
+        for index in part.witness_indices:
+            box, _ = evidence.original_witnesses[index]
+            if not (left <= box.left - .5 and box.right - .5 <= right
+                    and top <= box.top - .5 and box.bottom - .5 <= bottom):
+                return None
+        counts.append(len(part.witness_indices))
+    return tuple(counts)
+
+
+def select_proven_phase_output(proof, compartments):
+    if (proof is None or proof.state != EvidenceState.SUPPORTED or proof.source_size_proof is None
+            or proof.source_size_proof.state != EvidenceState.SUPPORTED
+            or any(output.boundary_use != OutputBoundaryUse.APERTURE_PAIR for output in proof.common_outputs)
+            or _contained_ordinal_witness_counts(proof, compartments) is None):
+        return None
+    return CommonPhaseOutput(proof, compartments)
+
+
 def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
                                 native_measurement_parent=None, source_output_count=None) -> CompletePhaseOutputProof | None:
     if type(retained_review_bytes) is not int or retained_review_bytes < 0:
@@ -1134,15 +1350,19 @@ def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
     if lane.phase_competition.runner_up is None or lane.phase_competition.status == PhaseFitStatus.RESOLVED:
         return None
     inputs = lane.phase_input
+    compartment = getattr(lane, 'native_aperture_compartments', None)
+    qualification_bands = (None if compartment is None else
+                           compartment.qualification_bands(inputs.separator_bands, inputs.observations))
     return _build_complete_phase_output(lane, retained_review_bytes=retained_review_bytes,
         preparation=CoarsePairGeometryPreparation(), direct_preparation=DirectRoleInputPreparation(
-            inputs.observations, inputs.separator_bands, inputs.sequence_measurement_sets, inputs.outer_material_boundaries),
+            inputs.observations, inputs.separator_bands if qualification_bands is None else qualification_bands,
+            inputs.sequence_measurement_sets, inputs.outer_material_boundaries), material_qualification_bands=qualification_bands,
         native_preparation=ConditionalNativeFramePreparation(lane,native_measurement_parent,
             source_output_count=source_output_count))
 
 
 def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, direct_preparation,
-                                native_preparation) -> CompletePhaseOutputProof:
+                                native_preparation, material_qualification_bands=None) -> CompletePhaseOutputProof:
     scopes = lane.phase_competition.competition_scopes
     snapshots = getattr(lane, 'phase_projection_snapshots', None)
     # These source-owned numeric parents remain live throughout the historical
@@ -1159,6 +1379,13 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
                            + direct_preparation.reserved_bytes + native_preparation.reserved_bytes)
     extent = None if lane.phase_input.source_domain is None else lane.phase_input.source_domain.source_extent
     memory_limit = None if extent is None else 10 * extent.width * extent.height + 32 * 1024 * 1024
+    photo_support_preparation = None
+    if (scopes and getattr(lane, 'base_cross_registration', None) is not None and memory_limit is not None
+            and retained_review_bytes + retained_bytes + preparation_reserve + PHOTO_SUPPORT_REUSE_BYTES <= memory_limit):
+        measurements = {item.query.purpose: item for item in lane.measurement_sets}
+        photo_support_preparation = PhotoDomainSupportPreparation(edges=lane.sequence_edges,
+            top=measurements.get(QueryPurpose.TOP_CORRIDOR), bottom=measurements.get(QueryPurpose.BOTTOM_CORRIDOR))
+        preparation_reserve += PHOTO_SUPPORT_REUSE_BYTES
     exceeded = lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED or any(
         scope.bound_exceeded for scope in scopes)
     for scope in scopes:
@@ -1185,6 +1412,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
                     coarse_geometry_preparation=preparation, direct_role_input_preparation=direct_preparation,
                     available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - units,
                     native_frame_preparation=native_preparation,
+                    photo_support_preparation=photo_support_preparation,
+                    material_qualification_bands=material_qualification_bands,
                     maximum_photo_support_temporary_bytes=(None if memory_limit is None else
                         max(0,memory_limit-retained_review_bytes-retained_bytes-temporary_bound-preparation_reserve)))
                 work = proof.work
@@ -1208,6 +1437,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     # Every historical key remains in proofs. Only explicit native physical
     # refutations remove a common-output obligation; all unknowns still block.
     active = tuple(proof for proof in proofs if proof.physical_refutation is None)
+    compartment = getattr(lane, 'native_aperture_compartments', None)
+    compartment_width = None if compartment is None else compartment.width_evidence
 
     def source_size(members):
         nonlocal exceeded, size_reserved_bytes
@@ -1218,9 +1449,12 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         if not members:
             size_reserved_bytes += 4096
             return prove_common_source_size(initial, (), (), (), (), ())
-        work_bound = common_source_size_work_bound(phases, contexts, len(lane.phase_input.observations))
+        work_bound = common_source_size_work_bound(phases, contexts, len(lane.phase_input.observations),
+            compartment_width=compartment_width)
         size_bytes = 4096 + len(members) * 256 + 512 * max(
             (0 if phase is None else len(phase.best.role_bindings) // 2 for phase in phases), default=0)
+        if compartment_width is not None:
+            size_bytes += 512 * len(compartment_width.pairs)
         if (exceeded or units + work_bound > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
                 or memory_limit is not None and retained_review_bytes + retained_bytes + preparation_reserve
                     + size_reserved_bytes + size_bytes > memory_limit):
@@ -1228,7 +1462,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
             size_reserved_bytes += 4096 + len(members) * 256
             return unavailable_common_source_size(initial, keys, ids)
         size_reserved_bytes += size_bytes
-        return prove_common_source_size(initial, keys, ids, phases, contexts, lane.phase_input.observations)
+        return prove_common_source_size(initial, keys, ids, phases, contexts, lane.phase_input.observations,
+            compartment_width=compartment_width)
 
     size_proof = None if not proofs else source_size(active)
     scope_outputs = []
@@ -1288,7 +1523,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         for scope in scope_outputs)
     retained += 0 if size_proof is None else 4096 + len(active) * 256 + len(size_proof.width_pairs) * 512
     peak = (retained + max((proof.work.peak_temporary_bytes for proof in proofs), default=0)
-            + preparation.retained_bytes + direct_preparation.retained_bytes)
+            + preparation.retained_bytes + direct_preparation.retained_bytes
+            + (0 if photo_support_preparation is None else photo_support_preparation.retained_bytes))
     return CompletePhaseOutputProof(scopes, tuple(proofs), outputs, failure, units, peak, exceeded,
                                    common_work_units=common_work, source_size_proof=size_proof,
                                    scope_outputs=tuple(scope_outputs))

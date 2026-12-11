@@ -105,7 +105,7 @@ class CompletePhaseDiagnosticModeContractTest(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             phase_output = __import__(
-                "x5crop.detection.photo_geometry.template_phase_output",
+                "x5crop.detection.photo_geometry.detector",
                 fromlist=["build_complete_phase_output"],
             )
             with patch.object(
@@ -175,7 +175,7 @@ class CompletePhaseDiagnosticModeContractTest(unittest.TestCase):
             with self.subTest(route=label), TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 phase_output = __import__(
-                    "x5crop.detection.photo_geometry.template_phase_output",
+                    "x5crop.detection.photo_geometry.detector",
                     fromlist=["build_complete_phase_output"],
                 )
                 real_builder = phase_output.build_complete_phase_output

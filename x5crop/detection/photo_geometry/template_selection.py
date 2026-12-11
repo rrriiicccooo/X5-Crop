@@ -35,6 +35,7 @@ def select_lane_template_placement(
     content_assessment: ContentVetoAssessment | None,
     common_h_output: CommonHOutput | None = None,
     common_h_authority: CommonHOutputAuthority | None = None,
+    common_phase_output=None,
     primary_output_qualification: CurrentOutputQualification | None = None,
 ) -> TemplatePlacementCompetition:
     """Publish the fit owners' winner while retaining one bounded runner."""
@@ -52,7 +53,7 @@ def select_lane_template_placement(
         raise ValueError("template placement crosses lane authority")
     if len({item.placement_id for item in placements}) != len(placements):
         raise ValueError("template winner and runner identities must differ")
-    target = common_h_output or best
+    target = common_phase_output or common_h_output or best
     evidence = None if primary_output_qualification is None else primary_output_qualification.evidence
     raster_output = evidence is not None and evidence.raster_axis_coverage is not None
     if raster_output and (evidence.placement != best or evidence.phase != PhaseOutputGeometryFacts.from_phase(phase)):
@@ -63,8 +64,8 @@ def select_lane_template_placement(
         not isinstance(content_assessment, ContentVetoAssessment)
         or target is None
         or content_assessment.placement_id != target.placement_id
-        or phase.status != PhaseFitStatus.RESOLVED
-        or common_h_output is None and cross.status != CrossFitStatus.RESOLVED and not raster_output
+        or common_phase_output is None and (phase.status != PhaseFitStatus.RESOLVED
+            or common_h_output is None and cross.status != CrossFitStatus.RESOLVED and not raster_output)
     ):
         raise ValueError("content veto requires the actual complete output selection")
 
@@ -77,6 +78,7 @@ def select_lane_template_placement(
             placements, selected, None if runner_up is None else runner_up.placement_id,
             state, failure, aperture_domain_authority,
             common_h_output=common_h_output, common_h_authority=common_h_authority,
+            common_phase_output=common_phase_output,
         )
 
     bounds_exceeded = phase.status == PhaseFitStatus.BOUND_EXCEEDED or cross.status == CrossFitStatus.BOUND_EXCEEDED
@@ -87,6 +89,16 @@ def select_lane_template_placement(
         bounds_exceeded = True
     if bounds_exceeded:
         return result(EvidenceState.CONTRADICTED, failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED))
+    if common_phase_output is not None:
+        if (phase.status == PhaseFitStatus.RESOLVED or phase.runner_up is None
+                or common_phase_output.proof.scopes != phase.competition_scopes or common_phase_output.lane_id != lane_id
+                or content_assessment is None):
+            raise ValueError("common phase selection requires its original competition and final content check")
+        return result(
+            EvidenceState.CONTRADICTED if content_assessment.vetoed else EvidenceState.SUPPORTED,
+            failure_fact(GateGap.CONTENT_VETO_REJECTED) if content_assessment.vetoed else None,
+            selected=None if content_assessment.vetoed else common_phase_output.placement_id,
+        )
     if phase.status != PhaseFitStatus.RESOLVED or phase.best is None:
         phase_gap = {
             PhaseFailureKind.DIRECT_PHASE_ANCHOR_UNAVAILABLE: (

@@ -63,6 +63,21 @@ from x5crop.domain import (
 
 
 class TemplatePhaseMembershipContractTest(unittest.TestCase):
+    def test_fixed_refit_keeps_native_geometry_when_material_groups_merge(self):
+        raw = placement_sequence(placement_template(3)).role_bindings[0]
+        original_group = ObservationId("material:1")
+        joined_group = ObservationId("material:2")
+        before = replace(raw, evidence_group_id=original_group, binding_group_id=None)
+        after = replace(before, evidence_group_id=joined_group,
+            correlated_binding_group_ids=(original_group, joined_group))
+        self.assertTrue(phase_membership._preserves_native_role(before, after))
+        self.assertFalse(phase_membership._preserves_native_role(before,
+            replace(after, correlated_binding_group_ids=(joined_group,))))
+        self.assertFalse(phase_membership._preserves_native_role(before,
+            replace(after, observation_id=ObservationId("different-edge"), line_evidence=None)))
+        self.assertFalse(phase_membership._preserves_native_role(before,
+            replace(after, use=SequenceBindingUse.LOCAL_REFINEMENT)))
+
     def _receipt(
         self,
         *,

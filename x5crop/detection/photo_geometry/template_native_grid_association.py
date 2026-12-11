@@ -104,6 +104,19 @@ class NativeGridConstraintKind(str, Enum):
     MEASURED_RELATION = "registered_measured_relation"
 
 
+@dataclass(frozen=True, slots=True)
+class NativeCompartmentGridBound:
+    role_index: int
+    source_material_id: ObservationId
+    signed_role_limit_px: float
+
+    def __post_init__(self):
+        if (type(self.role_index) is not int or self.role_index < 1
+                or not isinstance(self.source_material_id, ObservationId)
+                or not math.isfinite(self.signed_role_limit_px)):
+            raise ValueError('native compartment Grid bound lost its material divider')
+
+
 @dataclass(frozen=True)
 class NativeGridIndependentConstraint:
     kind: NativeGridConstraintKind
@@ -142,6 +155,7 @@ class NativeGridAssociationProof:
     unqualified_grid_anchor_role_indices: tuple[int, ...] = ()
     unqualified_native_role_indices: tuple[int, ...] = ()
     uncompiled_grid_anchor_role_indices: tuple[int, ...] = ()
+    native_compartment_bounds: tuple[NativeCompartmentGridBound, ...] = ()
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
@@ -162,6 +176,9 @@ class NativeGridAssociationProof:
                 or len(set(self.native_variable_observation_ids)) != len(self.native_variable_observation_ids)
                 or any(not isinstance(i, ObservationId) for i in self.native_variable_observation_ids)
                 or len(set(self.independent_constraints)) != len(self.independent_constraints)
+                or any(not isinstance(limit, NativeCompartmentGridBound) for limit in self.native_compartment_bounds)
+                or len({item.role_index for item in self.native_compartment_bounds}) != len(self.native_compartment_bounds)
+                or self.native_compartment_bounds and not self.variable_count
                 or not self.variable_count and (self.native_variable_observation_ids or self.independent_constraints)
                 or self.grid_authority_failure is not None and (
                     type(self.grid_authority_failure) is not str or not self.grid_authority_failure or self.lp_solve_count)
@@ -179,7 +196,8 @@ class NativeGridAssociationProof:
             else EvidenceState.SUPPORTED))
 
     def matches_inputs(self, phase, source_frame_width_authority) -> bool:
-        return self.input_fingerprint == _input_fingerprint(phase, source_frame_width_authority)
+        return self.input_fingerprint == _input_fingerprint(phase, source_frame_width_authority,
+                                                            self.native_compartment_bounds)
 
 
 def _qualified_global(phase):
@@ -188,7 +206,7 @@ def _qualified_global(phase):
             and global_lattice_authority_matches_fit(authority, phase.best) else None)
 
 
-def _input_fingerprint(phase, width):
+def _input_fingerprint(phase, width, compartment_bounds=()):
     fit = phase.best
     if fit is None:
         raise ValueError("native/Grid proof requires its own fit")
@@ -212,7 +230,8 @@ def _input_fingerprint(phase, width):
         None if width is None else (width.state, width.width_px, width.canonical_width_px,
             width.observation_ids, width.matches_placement(fit),
             inference is not None and inference.authority_id == width.authority_id))
-    return sha256(repr(key).encode("utf-8")).hexdigest()
+    payload = key if not compartment_bounds else (*key, compartment_bounds)
+    return sha256(repr(payload).encode("utf-8")).hexdigest()
 
 
 def native_grid_relation_ordinals(fit: SequenceFit) -> tuple[int, ...]:
@@ -224,15 +243,15 @@ def native_grid_relation_ordinals(fit: SequenceFit) -> tuple[int, ...]:
         and (i not in relations or isinstance(relations[i], SeparatorRelation) and not relations[i].is_measured))
 
 
-def native_grid_work_bound(role_count: int) -> int:
+def native_grid_work_bound(role_count: int, compartment_count: int = 0) -> int:
     if type(role_count) is not int or role_count < 2 or role_count % 2:
         raise ValueError("native/Grid work requires a positive even role count")
-    return 128 + 32 * role_count * (role_count + 10)
+    return 128 + 32 * role_count * (role_count + 10) + 32 * role_count * compartment_count
 
 
-def native_grid_bytes_bound(role_count: int) -> int:
-    native_grid_work_bound(role_count)
-    return 8192 + 512 * role_count * (role_count + 10)
+def native_grid_bytes_bound(role_count: int, compartment_count: int = 0) -> int:
+    native_grid_work_bound(role_count, compartment_count)
+    return 8192 + 512 * role_count * (role_count + 10) + 512 * role_count * compartment_count
 
 
 def _grid_qualification(phase):
@@ -279,7 +298,7 @@ def _grid_authorized(phase):
     return _grid_qualification(phase)[0]
 
 
-def _independent_native_system(phase, anchors, facts_by_role):
+def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds):
     """Keep native coordinates and their existing physical relations together.
 
     Native/local variables never constrain their model roles. A complete
@@ -315,6 +334,11 @@ def _independent_native_system(phase, anchors, facts_by_role):
     rows = [np.pad(row, (0, len(native_ids))) for row in system.inequalities[0]]
     limits = list(system.inequalities[1])
     constraints = []
+    for limit in compartment_bounds:
+        expression = roles[limit.role_index]
+        sign = fit.template.direction * (1 if limit.role_index % 2 else -1)
+        rows.append(sign * np.pad(expression.coefficients, (0, len(native_ids))))
+        limits.append(limit.signed_role_limit_px - sign * expression.constant)
 
     def retain(kind, ordinal, first, second, interval):
         if first not in native_expressions or second not in native_expressions:
@@ -343,7 +367,7 @@ def _independent_native_system(phase, anchors, facts_by_role):
             native_expressions, native_ids, tuple(constraints))
 
 
-def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_authority=None):
+def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_authority=None, *, compartment_bounds=()):
     """Project a conservative actual gap without assuming its desired sign."""
     fit = phase.best
     if fit is None:
@@ -351,6 +375,9 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
     ordinals = native_grid_relation_ordinals(fit)
     if not ordinals:
         return None
+    grid_roles = {role for ordinal in ordinals for role in (2*ordinal-1, 2*ordinal)
+                  if fit.role_bindings[role] is None and fit.role_bindings[role ^ 1] is None}
+    selected_bounds = tuple(item for item in compartment_bounds if item.role_index in grid_roles)
     system = roles = None
     native_expressions = None
     native_ids = independent_constraints = ()
@@ -424,7 +451,7 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
             continue
         if system is None:
             system, roles, native_expressions, native_ids, independent_constraints = _independent_native_system(
-                phase, anchors, facts_by_role)
+                phase, anchors, facts_by_role, selected_bounds)
         end_coefficients, end_offset = expression(end)
         start_coefficients, start_offset = expression(start)
         objective = direction * (start_coefficients - end_coefficients)
@@ -459,8 +486,9 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
                 # the existing joint-projection arithmetic tolerance.
                 bounds = FiniteInterval(min(minimum, maximum), max(minimum, maximum))
         facts.append(NativeGridGapFact(ordinal, end, start, bounds, canonical, not infeasible))
-    return NativeGridAssociationProof(_input_fingerprint(phase, width), tuple(facts),
+    applied = () if system is None else selected_bounds
+    return NativeGridAssociationProof(_input_fingerprint(phase, width, applied), tuple(facts),
         0 if system is None else len(system.bounds),
         0 if system is None else len(system.inequalities[1]), solve_count,
         native_ids, independent_constraints, grid_failure, unqualified_anchors, unqualified_native,
-        uncompiled_grid_anchor_role_indices=uncompiled_anchors)
+        uncompiled_grid_anchor_role_indices=uncompiled_anchors, native_compartment_bounds=applied)

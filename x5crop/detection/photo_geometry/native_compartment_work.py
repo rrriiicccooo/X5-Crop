@@ -1,0 +1,110 @@
+"""Pay for native source measurements before installing their evidence."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class NativeCompartmentStage(StrEnum):
+    SOURCE_EXTERIOR = "source_exterior"
+    FILM_REFERENCE = "film_reference"
+    FILM_MATERIAL = "film_material"
+    LEADING_MATERIAL = "leading_material"
+    APERTURE_SCENES = "aperture_scenes"
+    BASE_CROSS = "base_cross"
+    BARRIER_REFERENCE = "barrier_reference"
+    BARRIER_PLAN = "barrier_plan"
+    BARRIERS = "barriers"
+    APERTURE_COMPONENTS = "aperture_components"
+    TERMINAL_CONTENT = "terminal_content"
+    MATERIAL_FACE_CORE = "material_face_core"
+    MATERIAL_FACE_SAMPLE = "material_face_sample"
+    SOURCE_MEMBERSHIP = "source_membership"
+
+
+@dataclass(frozen=True, slots=True)
+class NativeCompartmentStepWork:
+    stage: NativeCompartmentStage
+    value_visit_bound: int
+    live_byte_bound: int
+    new_retained_byte_bound: int
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.stage, NativeCompartmentStage)
+                or any(type(value) is not int or value < 0 for value in (
+                    self.value_visit_bound, self.live_byte_bound, self.new_retained_byte_bound))
+                or self.new_retained_byte_bound > self.live_byte_bound):
+            raise ValueError("native aperture step requires bounded registered work")
+
+
+@dataclass(frozen=True, slots=True)
+class NativeCompartmentWork:
+    source_id: str
+    lane_id: str
+    available_value_visits: int
+    persistent_input_bytes: int
+    maximum_temporary_bytes: int
+    steps: tuple[NativeCompartmentStepWork, ...]
+    retained_bytes: int
+
+    def __post_init__(self) -> None:
+        if (not self.source_id or not self.lane_id or not self.steps
+                or any(type(value) is not int or value < 0 for value in (
+                    self.available_value_visits, self.persistent_input_bytes,
+                    self.maximum_temporary_bytes, self.retained_bytes))
+                or any(not isinstance(step, NativeCompartmentStepWork) for step in self.steps)
+                or self.value_visit_bound > self.available_value_visits
+                or self.source_peak_bytes > self.maximum_temporary_bytes
+                or self.steps[0].stage != NativeCompartmentStage.SOURCE_EXTERIOR):
+            raise ValueError("native aperture source work exceeded its shared reserve")
+        prior = 0
+        for step in self.steps:
+            prior += step.new_retained_byte_bound
+            if step.live_byte_bound < prior:
+                raise ValueError("native aperture work omitted live earlier measurements")
+        if self.retained_bytes not in {0, prior}:
+            raise ValueError("native aperture work lost its complete storage reservation")
+
+    @property
+    def value_visit_bound(self) -> int:
+        return sum(step.value_visit_bound for step in self.steps)
+
+    @property
+    def source_peak_bytes(self) -> int:
+        return self.persistent_input_bytes + max(step.live_byte_bound for step in self.steps)
+
+
+class NativeCompartmentBudget:
+    """Sequential reads share one source cap, including unsuccessful reads."""
+
+    def __init__(self, source_id, lane_id, *, available_value_visits, persistent_input_bytes,
+                 maximum_temporary_bytes):
+        self.source_id = source_id
+        self.lane_id = lane_id
+        self.available_value_visits = available_value_visits
+        self.persistent_input_bytes = persistent_input_bytes
+        self.maximum_temporary_bytes = maximum_temporary_bytes
+        self.remaining_visits = available_value_visits
+        self.retained_bytes = 0
+        self.steps = []
+        self.exhausted = False
+
+    @property
+    def remaining_bytes(self) -> int:
+        return max(0, self.maximum_temporary_bytes - self.persistent_input_bytes - self.retained_bytes)
+
+    def reserve(self, stage, visits, temporary, *, retain=0) -> bool:
+        if visits > self.remaining_visits or temporary > self.remaining_bytes:
+            self.exhausted = True
+            return False
+        step = NativeCompartmentStepWork(stage, visits, self.retained_bytes + temporary, retain)
+        self.steps.append(step)
+        self.remaining_visits -= visits
+        self.retained_bytes += retain
+        return True
+
+    def work(self, retained_bytes) -> NativeCompartmentWork | None:
+        if not self.steps:
+            return None
+        return NativeCompartmentWork(self.source_id, self.lane_id, self.available_value_visits,
+                                     self.persistent_input_bytes, self.maximum_temporary_bytes,
+                                     tuple(self.steps), retained_bytes)

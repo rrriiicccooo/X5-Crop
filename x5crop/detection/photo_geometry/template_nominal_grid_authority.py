@@ -26,6 +26,7 @@ from .template_nominal_grid_model import (
     CalibratedNominalGridEvidence,
     CalibratedNominalGridFitState,
     CalibratedNominalGridPrior,
+    NativeNominalGridTerminalLimit,
     NominalGridFailureKind,
     nominal_grid_shared_anchor_roles,
 )
@@ -304,6 +305,7 @@ def solve_calibrated_nominal_grid_envelope(
     phase_authority_px: FiniteInterval | None,
     retained_direct_constraint_rank: int,
     separator_centers: tuple[NominalGridSeparatorCenterConstraint, ...] = (),
+    terminal_limit: NativeNominalGridTerminalLimit | None = None,
 ) -> tuple[CalibratedNominalGridEnvelope, CalibratedNominalGridFitState]:
     """Fit one existing discrete mapping and project its complete envelope."""
 
@@ -449,6 +451,13 @@ def solve_calibrated_nominal_grid_envelope(
             role_expressions[constraint.role_index],
             constraint.full_interval_px,
         )
+    if terminal_limit is not None:
+        terminal_index = 2 * template.count - 1
+        if terminal_limit.role_index != terminal_index or terminal_limit.direction != direction:
+            raise ValueError("nominal Grid terminal limit changed its source role")
+        terminal = role_expressions[terminal_index]
+        rows.append(direction * terminal.coefficients)
+        limits.append(direction * (terminal_limit.limit_px - terminal.constant))
     if (tuple(sorted({item.ordinal for item in separator_centers}))
             != tuple(item.ordinal for item in separator_centers)
             or len({item.band_id for item in separator_centers}) != len(separator_centers)
@@ -731,6 +740,11 @@ def solve_calibrated_nominal_grid_envelope(
                 scale_interval(relative, direction),
             )
         )
+    if terminal_limit is not None:
+        original = role_intervals[-1]
+        exterior = (FiniteInterval(original.minimum, max(original.minimum, terminal_limit.limit_px))
+                    if direction > 0 else FiniteInterval(min(original.maximum, terminal_limit.limit_px), original.maximum))
+        role_intervals[-1] = intersect_interval(original, exterior)
     role_intervals = tuple(role_intervals)
     role_positions = tuple(item.value(canonical) for item in role_expressions)
     envelope = CalibratedNominalGridEnvelope(
@@ -761,6 +775,7 @@ def solve_calibrated_nominal_grid_envelope(
         phase_anchor_role_indices=anchor_indices,
         phase_anchor_observation_ids=anchor_ids,
         retained_direct_constraint_rank=retained_direct_constraint_rank,
+        terminal_limit=terminal_limit,
     )
     return envelope, fit_state
 
@@ -779,6 +794,8 @@ def nominal_grid_evidence_id(
         inferred_adjacency_ordinals,
         unobserved_frame_ordinals,
         covering_query_ids,
+        *(() if fit_state.terminal_limit is None else (fit_state.terminal_limit.material_observation_id,
+            fit_state.terminal_limit.measurement_query_id, fit_state.terminal_limit.limit_px)),
     )
 
 

@@ -39,6 +39,12 @@ from .aggregate_edge_support import (
     resolve_aggregate_separator_support,
 )
 from .outer_material import observe_outer_material_boundaries
+from .native_aperture_compartments import close_native_aperture_compartments
+from .native_aperture_scene import observe_native_aperture_scenes
+from .native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
+from .native_film_material import observe_native_film_material, native_film_material_bands
+from .native_leading_material import observe_native_leading_material
+from .native_source_material_reference import measure_source_material_reference
 from .output_model import ResolvedOutputSlots, SharedStripDirection
 from .profile_adapters import cross_profile_from_regions, sequence_profile_from_regions
 from .registered_measurement import measure_registered_queries
@@ -297,6 +303,8 @@ def prepare_template_cross_context(
     photo_support_maximum_temporary_bytes: int | None = None,
     photo_support_maximum_work_units: int | None = None,
     context_work: CrossContextWork | None = None,
+    photo_support_preparation=None,
+    phase_member_key=None,
 ) -> TemplateCrossContext:
     """Compile the same canonical Cross path for each supplied role mapping.
 
@@ -410,7 +418,8 @@ def prepare_template_cross_context(
                 top_measurement=top_measurement, bottom_measurement=bottom_measurement,
                 source_extent=source_extent, width_axis=registered.width_axis,
                 maximum_assessments=registered.measurement_plan.cross_bounds.max_compatible_pairs,
-                maximum_temporary_bytes=photo_memory, maximum_work_units=photo_units)
+                maximum_temporary_bytes=photo_memory, maximum_work_units=photo_units,
+                preparation=photo_support_preparation, member_key=phase_member_key)
     enclosing = _enclosing_support_for_canonical_height(
         registered.coarse_support.enclosing_support, canonical_height,
     )
@@ -650,6 +659,7 @@ def prepare_template_lane(
     output_slot_count: int,
     measurement_slot_count: int,
     configuration: DetectionConfiguration,
+    content_observations=None,
 ) -> PreparedTemplateLane:
     """Measure every finite corridor once before fitting any template."""
 
@@ -981,6 +991,66 @@ def prepare_template_lane(
             measurement_plan.template_spec.gap_prior_px.maximum
         ),
     )
+    core_visits = 0 if separator_core_work is None else separator_core_work.value_visit_bound
+    core_bytes = 0 if separator_core_work is None else separator_core_work.retained_byte_bound
+    material_budget = NativeCompartmentBudget(field.source_id, lane.domain.lane_id,
+        available_value_visits=max(0, aggregate_source_values - aggregate_values - core_visits),
+        persistent_input_bytes=max(max(item.peak_temporary_bytes for item in coverage),
+            aggregate_source_memory + aggregate_retained) + core_bytes,
+        maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes)
+    template = measurement_plan.template_spec
+    full_source_lane = authority == Box(0, 0, field.source_extent.width, field.source_extent.height)
+    source_material = (None if output_slot_count < 2 or not full_source_lane else
+        measure_source_material_reference(field, sequence_baseline.query,
+        direct_separator_bands, resolved_sequence_edges, transition_by_id,
+        maximum_gap_px=template.gap_prior_px.maximum, work_budget=material_budget))
+    source_outer = None if source_material is None else source_material.outer_boundary(
+        direct_separator_bands, resolved_sequence_edges, observed_outer_material_boundaries,
+        direction=template.direction)
+    material_seed = observed_outer_material_boundaries + (() if source_outer is None else (source_outer,))
+    material = observe_native_film_material(field, sequence_baseline, sequence_measurement_sets,
+        direct_separator_bands, resolved_sequence_edges, transition_by_id, material_seed,
+        reference_trace_px=height_authority.center, work_budget=material_budget)
+    material_compartments = None
+    cross = None
+    if material is not None and material.shared_cores:
+        extra_outer = observe_native_leading_material(field, sequence_baseline.query, direct_separator_bands,
+            resolved_sequence_edges, transition_by_id, direction=template.direction,
+            maximum_material_width_px=template.gap_prior_px.maximum,
+            work_budget=material_budget)
+        extra_edges, extra_bands = native_film_material_bands(material)
+        raw_outer = material_seed + extra_outer
+        raw_edges = (*resolved_sequence_edges, *extra_edges)
+        raw_bands = (*separator_bands, *extra_bands)
+        candidate_independent_scenes = observe_native_aperture_scenes(field, content_observations, material,
+            raw_edges, raw_bands, raw_outer, direction=template.direction, width_axis=width_axis,
+            output_slot_count=output_slot_count, work_budget=material_budget)
+        cross_storage = 32768 + 4096 * (len(top_measurement.transitions) + len(bottom_measurement.transitions))
+        if candidate_independent_scenes is not None and material_budget.reserve(NativeCompartmentStage.BASE_CROSS,
+                0, 2 * cross_storage, retain=cross_storage):
+            cross = register_cross_evidence(profile=cross_profile, top_measurement=top_measurement,
+                bottom_measurement=bottom_measurement, width_axis=width_axis, height_axis=height_axis,
+                height_scale_px_per_mm=scales.height_axis_px_per_mm, lane_reference_trace_px=width_authority.center,
+                maximum_runs_per_role=measurement_plan.cross_bounds.max_registered_runs_per_role,
+                defer_membership=True)
+            material_compartments = close_native_aperture_compartments(field, candidate_independent_scenes,
+                material, raw_bands, raw_edges, cross, top=top_measurement, bottom=bottom_measurement,
+                transitions=transition_by_id, outer_boundaries=raw_outer, physical_width=template.frame_width_px,
+                work_budget=material_budget)
+        if material_compartments is not None:
+            first_ids = candidate_independent_scenes.scenes[0].native_start_ids
+            last_ids = candidate_independent_scenes.scenes[-1].native_end_ids
+            observed_outer_material_boundaries = tuple(
+                replace(fact, native_aperture_scene_id=candidate_independent_scenes.observation_id)
+                if (fact.role == BoundaryRole.START and fact.boundary_edge_observation_id in first_ids
+                    or fact.role == BoundaryRole.END and fact.boundary_edge_observation_id in last_ids)
+                and (fact.native_leading_material is not None or fact.native_source_exterior is not None)
+                else fact for fact in raw_outer)
+            separator_bands = tuple(sorted(raw_bands, key=lambda band: str(band.observation_id)))
+    compartment_work = material_budget.work(
+        0 if material_compartments is None else material_budget.retained_bytes)
+    compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
+    compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
     topology_sequence_edges = (
         placement_sequence_edges_with_material_support(
             resolved_sequence_edges,
@@ -1001,6 +1071,9 @@ def prepare_template_lane(
             observed_outer_material_boundaries,
         )
     )
+    if material_compartments is not None:
+        placement_sequence_edges = (*placement_sequence_edges, *extra_edges)
+        topology_sequence_edges = (*topology_sequence_edges, *extra_edges)
     placement_sequence_edge_ids = frozenset(
         item.observation_id for item in placement_sequence_edges
     )
@@ -1019,13 +1092,12 @@ def prepare_template_lane(
                                  -sum(c.value_visit_bound for c in coverage)
                                  -polarity_work.value_visit_bound
                                  -aggregate_values
-                                 -(0 if separator_core_work is None else separator_core_work.value_visit_bound)),
+                                 -core_visits-compartment_values),
         maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes,
         persistent_input_bytes=max(sequence_connection_persistent_input_bound(measurement_sets,
             len(placement_sequence_edges),measurement_plan.exterior_region_query.work_box.height)
             +polarity_work.retained_bytes, aggregate_source_memory)
-            +aggregate_retained
-            +(0 if separator_core_work is None else separator_core_work.retained_byte_bound))
+            +aggregate_retained+core_bytes+compartment_bytes)
     sequence_work = None if sequence_connections is None else sequence_connections.work
     placement_sequence_edges = apply_sequence_connections(placement_sequence_edges,sequence_connections)
     topology_sequence_edges = apply_sequence_connections(topology_sequence_edges,sequence_connections)
@@ -1035,13 +1107,14 @@ def prepare_template_lane(
         completed_query_count=sum(item.complete for item in coverage),
         peak_temporary_bytes=combined_measurement_peak(coverage,None,sequence_work,
             sequence_polarity=polarity_work,aggregate_edge_work=aggregate_work,
-            native_separator_core_work=separator_core_work),
+            native_separator_core_work=separator_core_work,native_compartment_work=compartment_work),
         coverage_receipts=coverage,
         exterior_work=None,
         sequence_connection_work=sequence_work,
         sequence_polarity_work=polarity_work,
         aggregate_edge_work=aggregate_work,
         native_separator_core_work=separator_core_work,
+        native_compartment_work=compartment_work,
     )
     box = lane.domain.work_box
     # The lane's working X axis always follows the strip. Its transverse
@@ -1059,10 +1132,10 @@ def prepare_template_lane(
         work = replace(work,native_separator_rail_stage=native_rails,
             peak_temporary_bytes=combined_measurement_peak(coverage,None,sequence_work,
                 sequence_polarity=polarity_work,aggregate_edge_work=aggregate_work,
-                native_separator_core_work=separator_core_work,native_separator_rail_stage=native_rails))
+                native_separator_core_work=separator_core_work,native_separator_rail_stage=native_rails,
+                native_compartment_work=compartment_work))
     cross_interval = coarse_support.short_axis.direct_interval_px
-    if (authority == Box(0, 0, field.source_extent.width, field.source_extent.height)
-            and cross_interval is not None and coarse_support.enclosing_support is not None):
+    if full_source_lane and cross_interval is not None and coarse_support.enclosing_support is not None:
         from .native_source_terminal_padding import measure_native_source_terminal_padding
 
         terminal_work = measure_native_source_terminal_padding(
@@ -1079,7 +1152,7 @@ def prepare_template_lane(
                 peak_temporary_bytes=combined_measurement_peak(coverage, None, sequence_work,
                     sequence_polarity=polarity_work, aggregate_edge_work=aggregate_work,
                     native_separator_core_work=separator_core_work, native_separator_rail_stage=native_rails,
-                    native_source_terminal_work=terminal_work))
+                    native_source_terminal_work=terminal_work, native_compartment_work=compartment_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes,
@@ -1127,6 +1200,7 @@ def prepare_template_lane(
         measurement_plan=measurement_plan,
         sequence_connections=sequence_connections,
         sequence_polarity_views=polarity_views.proof,
+        native_aperture_compartments=material_compartments,
     )
     template = measurement_plan.template_spec
     provisional_phase = fit_template_phase(
@@ -1142,6 +1216,8 @@ def prepare_template_lane(
     # pitch in its own compiled neighbourhood before committing it; an
     # independent closure must survive typed coordinate-authority projection.
     # A raw resolved fit can still depend entirely on unavailable weak edges.
+    pitch_bands = (separator_bands if material_compartments is None else tuple(band for band in separator_bands
+        if band.native_film_material_group_id in material_compartments.ordered_material_ids))
     pitch_calibration = (
         TemplatePitchCalibration(template, None, None, (), (), 0, False)
         if provisional_phase.status == PhaseFitStatus.BOUND_EXCEEDED
@@ -1149,7 +1225,7 @@ def prepare_template_lane(
             template,
             provisional_phase,
             placement_sequence_edges,
-            separator_bands,
+            pitch_bands,
             holder_span_px=width_authority,
             max_lattice_hypotheses=measurement_plan.phase_bounds.max_hypotheses,
             allow_joint_grid=measurement_plan.calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED,
@@ -1333,7 +1409,7 @@ def prepare_template_lane(
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, work.coherent_cross_role_work,
             snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-            work.native_separator_rail_stage, work.native_source_terminal_work))
+            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
     if pitch_lattice_bound_exceeded:
         phase_candidate = replace(
             phase_candidate,
@@ -1361,7 +1437,7 @@ def prepare_template_lane(
     # Registration uses only the frozen pixel/profile inputs. Produce it
     # once before width qualification so its exact following storage can be
     # reserved; phase-dependent membership remains below.
-    cross = register_cross_evidence(
+    cross = cross if cross is not None else register_cross_evidence(
         profile=cross_profile,
         top_measurement=top_measurement,
         bottom_measurement=bottom_measurement,
@@ -1394,7 +1470,7 @@ def prepare_template_lane(
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,work.projection_snapshot_work,
             work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-            work.native_separator_rail_stage, work.native_source_terminal_work))
+            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1479,7 +1555,7 @@ def prepare_template_lane(
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work,
             work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-            work.native_separator_rail_stage, work.native_source_terminal_work))
+            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1537,7 +1613,7 @@ def prepare_template_lane(
                        work.sequence_connection_work,association_work,work.native_continuity_work,
                        width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
                        work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-                       work.native_separator_rail_stage, work.native_source_terminal_work))
+                       work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1551,7 +1627,7 @@ def prepare_template_lane(
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
                 width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
                 work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-                work.native_separator_rail_stage, work.native_source_terminal_work))
+                work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)

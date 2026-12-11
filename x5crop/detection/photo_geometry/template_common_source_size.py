@@ -12,7 +12,8 @@ from .template_cross import calibrate_source_frame_height
 from .template_cross_model import CrossFitStatus
 from .template_family_membership import MembershipState
 from .template_frame_width import (
-    DirectFrameWidthObservation, complete_frame_width_observations, independent_frame_width_pairs,
+    DirectFrameWidthObservation, NativeCompartmentWidthEvidence, complete_frame_width_observations,
+    independent_frame_width_pairs,
 )
 
 
@@ -48,6 +49,7 @@ class CommonSourceSizeProof:
     source_geometry: SourceScanGeometry | None
     gaps: tuple[CommonSourceSizeGap, ...]
     work_units: int
+    measured_compartment_width: NativeCompartmentWidthEvidence | None = None
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
@@ -62,6 +64,9 @@ class CommonSourceSizeProof:
                 or self.initial_source_geometry.width_state.observation_ids
                 or self.initial_source_geometry.height_state.observation_ids
                 or len(set(self.width_pairs)) != len(self.width_pairs)
+                or self.measured_compartment_width is not None and (
+                    not isinstance(self.measured_compartment_width, NativeCompartmentWidthEvidence)
+                    or self.measured_compartment_width.pairs != self.width_pairs)
                 or tuple(dict.fromkeys(self.gaps)) != self.gaps
                 or any(not isinstance(item, CommonSourceSizeGap) for item in self.gaps)
                 or type(self.work_units) is not int or self.work_units < 0
@@ -92,7 +97,7 @@ def _source_from_measurements(initial, pairs, height):
         scale_authority=initial.scale_authority)
 
 
-def common_source_size_work_bound(phases, contexts, observation_count):
+def common_source_size_work_bound(phases, contexts, observation_count, *, compartment_width=None):
     """Compile work before raw-pair/H reconstruction; no new search or pixels.
 
     Each pair checks two bindings and native intervals. H and final source
@@ -100,7 +105,8 @@ def common_source_size_work_bound(phases, contexts, observation_count):
     independent-pair checks are quadratic in the at-most count native pairs.
     """
     pair_bound = max((0 if phase is None else len(phase.best.role_bindings) // 2 for phase in phases), default=0)
-    return (128 + 2 * len(phases) + 2 * pair_bound ** 2
+    compartment_bound = 0 if compartment_width is None else 2 * len(compartment_width.pairs) ** 2
+    return (128 + 2 * len(phases) + 2 * pair_bound ** 2 + compartment_bound
         + sum(0 if phase is None else observation_count + 16 * len(phase.best.role_bindings) for phase in phases)
         + sum(0 if context is None else 128 + len(context.membership_scope_states) for context in contexts))
 
@@ -111,7 +117,8 @@ def unavailable_common_source_size(initial, member_keys, placement_ids):
         (CommonSourceSizeGap.WORK_BOUND_EXCEEDED if member_keys else CommonSourceSizeGap.EMPTY_MEMBER_SET,), 0)
 
 
-def prove_common_source_size(initial, member_keys, placement_ids, phases, contexts, observations) -> CommonSourceSizeProof:
+def prove_common_source_size(initial, member_keys, placement_ids, phases, contexts, observations, *,
+                             compartment_width=None) -> CommonSourceSizeProof:
     """Use identical native pairs, never an intersection of fitted W/H estimates.
 
     Every conditional state stays intact. Its narrower lattice or other Frame
@@ -128,7 +135,7 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
     height_complete = True
     missing = False
     extents = []
-    work = common_source_size_work_bound(phases, contexts, len(observations))
+    work = common_source_size_work_bound(phases, contexts, len(observations), compartment_width=compartment_width)
     physical = initial.width_state.extent_projection_px()
     for phase, context in zip(phases, contexts, strict=True):
         if phase is None:
@@ -169,6 +176,10 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
         height = candidate if height is None else height
     width_pairs = tuple(sorted(shared or (), key=lambda pair: (
         str(pair.start_observation_id), str(pair.end_observation_id))))
+    width_source = None
+    if not independent_frame_width_pairs(width_pairs) and compartment_width is not None:
+        width_source = compartment_width
+        width_pairs = width_source.pairs
     if not height_complete:
         height = None
     gaps = []
@@ -187,4 +198,4 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
             gaps.append(CommonSourceSizeGap.CONDITIONAL_SIZE_CONFLICT)
             source = None
     return CommonSourceSizeProof(tuple(member_keys), tuple(placement_ids), initial, width_pairs, height, tuple(extents),
-                                 source, tuple(gaps), work)
+                                 source, tuple(gaps), work, measured_compartment_width=width_source)

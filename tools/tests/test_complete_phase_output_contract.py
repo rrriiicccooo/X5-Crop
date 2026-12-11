@@ -9,15 +9,16 @@ from tools.regression.phase_output_validation import assert_replayed_facts
 from tools.tests import test_template_phase_membership_contract as membership_fixture
 from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import placement_sequence, placement_template
-from x5crop.domain import EvidenceState
+from x5crop.domain import Box, EvidenceState
 from x5crop.run_local_identity import run_local_id, source_identity_scope
 from x5crop.detection.photo_geometry.template_phase_output import (
     CompletePhaseOutputProof, PhaseMemberOutputProof, PhaseMemberOutputGap, PhaseMemberOutputWork,
     MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS,
     _member_registration_ids,
     _build_complete_phase_output,
+    _contained_ordinal_witness_counts,
 )
-from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitStatus
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.domain import PositiveInterval
@@ -25,6 +26,22 @@ from x5crop.formats import FramePhysicalSpec
 
 
 class CompletePhaseOutputContractTest(unittest.TestCase):
+    def test_shared_windows_must_protect_original_witnesses_in_their_own_photo(self):
+        before = SimpleNamespace(witness_indices=(0,))
+        after = SimpleNamespace(witness_indices=(1,))
+        left = SimpleNamespace(member_budgets=(), required_source_footprint=((-.5, -.5), (9.5, -.5), (9.5, 9.5), (-.5, 9.5)))
+        right = SimpleNamespace(member_budgets=(), required_source_footprint=((9.5, -.5), (19.5, -.5), (19.5, 9.5), (9.5, 9.5)))
+        compartments = SimpleNamespace(compartments=(before, after), direction=1, width_axis=BoundaryAxis.X,
+            original_witnesses=((Box(2, 2, 4, 4), 0), (Box(2, 12, 4, 14), 0)))
+        proof = SimpleNamespace(work_units=0, common_outputs=(left, right))
+        self.assertEqual(_contained_ordinal_witness_counts(proof, compartments), (1, 1))
+        proof.common_outputs = (right, left)
+        self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments))
+        compartments.direction = -1
+        self.assertEqual(_contained_ordinal_witness_counts(proof, compartments), (1, 1))
+        proof.work_units = MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+        self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments))
+
     def test_member_cannot_spend_work_reserved_for_the_complete_ledger(self):
         fit = placement_sequence(placement_template(3))
         fixture = membership_fixture.TemplatePhaseMembershipContractTest()

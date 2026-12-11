@@ -4,28 +4,34 @@ from dataclasses import fields, replace
 from types import SimpleNamespace
 
 from x5crop.domain import EvidenceState
+from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.source_core import SourceLaneEvidence
 from x5crop.detection.photo_geometry.axis_layout import axis_interval
-from x5crop.detection.photo_geometry.model import BoundaryAxis, QueryPurpose
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile, SeparatorBandObservation
+from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
-from x5crop.detection.photo_geometry.template_cross_model import TemplateCrossInput, CrossRoleBinding
+from x5crop.detection.photo_geometry.template_cross_model import (
+    CrossBoundaryFamilyResolution, CrossFitCompetition, CrossFitStatus, CrossRoleBinding, TemplateCrossInput,
+)
 from x5crop.detection.photo_geometry.line_observations import PhotoBoundaryObservation
-from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, TemplatePhaseInput
+from x5crop.detection.photo_geometry.template_phase_model import PhaseFitResult, PhaseFitStatus, TemplatePhaseInput
 from x5crop.detection.photo_geometry.template_phase_competition import fit_template_phase
 from x5crop.detection.photo_geometry.template_pitch import (
     SeparatorPitchInput,
     compile_separator_pitch,
     reported_separator_pitch_input,
 )
-from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof, build_complete_phase_output
+from x5crop.detection.photo_geometry.template_phase_output import (
+    CompletePhaseOutputProof, build_complete_phase_output, select_proven_phase_output,
+)
 from x5crop.detection.photo_geometry.template_registration import (
-    RegisteredCrossEvidence,
+    CrossRegistrationWorkReceipt, RegisteredCrossEvidence,
     apply_coherent_cross_roles,
     cross_membership_storage_bound,
     cross_registration_retained_byte_bound,
@@ -50,6 +56,59 @@ _ALLOCATED_PREFIXES = frozenset({
     'phase-member-native-placement', 'phase-member-native-outer-placement',
     'photo-frame-common-output',
 })
+
+
+def read_common_phase_selection(lane, *, read_proof):
+    """Bind a production selection to its full proof and original native ordinals."""
+    selection = lane.get("common_phase_selection")
+    live = lane.get("complete_phase_live_bytes")
+    if live is None:
+        if selection is not None:
+            raise ValueError("common phase selection lacks its production replay stage")
+        return None
+    if (type(live) is not int or live < 0 or lane.get("complete_phase_output") is None
+            or lane.get("native_aperture_compartments") is None or lane["common_h_output"] is not None
+            or lane["phase_status"] in {PhaseFitStatus.RESOLVED.value, PhaseFitStatus.BOUND_EXCEEDED.value}
+            or lane["cross_status"] == "bound_exceeded"):
+        raise ValueError("complete phase production replay stage is invalid")
+    proof = read_proof(lane["complete_phase_output"], CompletePhaseOutputProof)
+    compartments = read_proof(lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)
+    peak = lane.get("peak_temporary_bytes")
+    if (type(peak) is not int or live + proof.peak_temporary_bytes > peak
+            or compartments.width_evidence is None or compartments.lane_id != lane["lane_id"]):
+        raise ValueError("common phase production stage changed its live parents or native lane")
+    with source_identity_scope():
+        expected = select_proven_phase_output(proof, compartments)
+    if expected is None:
+        if selection is not None:
+            raise ValueError("common phase selection has no qualified complete proof")
+        return None
+    if (not isinstance(selection, dict) or set(selection) != {
+            "placement_id", "output_geometry_ids", "ordinal_witness_counts"}
+            or not isinstance(selection["ordinal_witness_counts"], list)
+            or any(type(count) is not int for count in selection["ordinal_witness_counts"])
+            or selection["placement_id"] != expected.placement_id
+            or selection["output_geometry_ids"] != [output.geometry_id for output in expected.output_footprints]
+            or selection["ordinal_witness_counts"] != list(expected.ordinal_witness_counts)
+            or lane["selected_placement_id"] not in {None, expected.placement_id}):
+        raise ValueError("common phase selection changed its native ordinals, outputs or identity")
+    return expected
+
+
+def validate_common_phase_content(selection, lane, production, measurement, *, layout, read_proof):
+    """Reapply the normal content veto to the exact shared windows."""
+    from x5crop.detection.photo_geometry.content_topology import build_content_topology_index
+    from x5crop.detection.photo_geometry.content_veto import content_veto_assessment
+
+    rows = [row for row in measurement["content_occupancy"] if row["lane_id"] == selection.lane_id]
+    if len(rows) != 1:
+        raise ValueError("common phase selection lost its original content observations")
+    content = read_proof(rows[0], ContentOccupancyObservationSet)
+    footprints = tuple(output.required_source_footprint for output in selection.output_footprints)
+    assessment = content_veto_assessment(selection, footprints, build_content_topology_index(content, layout=layout))
+    if (typed_read_model(assessment.facts) != lane["content_veto_facts"]
+            or assessment.vetoed and production["selected_placement_id"] == selection.placement_id):
+        raise ValueError("common phase selected windows changed their original content protection")
 
 
 def assert_replayed_facts(expected, actual, *, protected_native_ids=None,
@@ -101,7 +160,7 @@ def assert_replayed_facts(expected, actual, *, protected_native_ids=None,
     compare(expected, actual, "proof")
 
 
-def _registered_replay_identity_context(lane, read_proof):
+def _registered_replay_identity_context(lane, read_proof, *, native_compartments=None):
     names, keys = set(), []
     def collect(value):
         if isinstance(value, str):
@@ -119,6 +178,8 @@ def _registered_replay_identity_context(lane, read_proof):
                   'photo_frame_cross_attempt', 'photo_frame_registration_stage'):
         if field in lane:
             collect(lane[field])
+    if native_compartments is not None:
+        collect(native_compartments)
     geometry = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
     if geometry.width_state.observation_ids or geometry.height_state.observation_ids:
         keys.append(('source-scan-geometry', (geometry.frame_spec.identity_fields, geometry.scale_authority,
@@ -197,7 +258,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             native_separator_core_work=measured.native_separator_core_work,
             contact_material_stage=measured.contact_material_stage,
             native_separator_rail_stage=measured.native_separator_rail_stage,
-            native_source_terminal_work=measured.native_source_terminal_work))
+            native_source_terminal_work=measured.native_source_terminal_work,
+            native_compartment_work=measured.native_compartment_work))
     original_inputs = replace(inputs, global_lattice_evidence=replace(inputs.global_lattice_evidence,
                                                                     frame_width_observation_ids=()))
     bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, inputs.template.count)
@@ -218,7 +280,8 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
                 aggregate_edge_work=measured.aggregate_edge_work,
                 native_separator_core_work=measured.native_separator_core_work,
                 native_separator_rail_stage=measured.native_separator_rail_stage,
-                native_source_terminal_work=measured.native_source_terminal_work))
+                native_source_terminal_work=measured.native_source_terminal_work,
+                native_compartment_work=measured.native_compartment_work))
         initial_plan = projection_snapshot_plan(original_inputs, before_contact, bounds)
         original_inputs = replace(original_inputs, contact_edge_observations=tuple(
             replace(item, interior_refutation=None) for item in recorded_contacts))
@@ -361,6 +424,16 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     # All producer scopes must replay, including unprojected history and the
     # third or lower-ranked member, whether or not output validation is needed.
     inputs = read_proof(lane["phase_input"], TemplatePhaseInput)
+    raw_compartments = production.get("native_aperture_compartments")
+    compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
+    cross = read_proof(lane["cross_competition"], CrossFitCompetition)
+    production_live = production.get("complete_phase_live_bytes")
+    should_start_production = (len(measurement["source_lanes"]) == 1 and compartments is not None
+        and compartments.width_evidence is not None and production["common_h_output"] is None
+        and phase.runner_up is not None and phase.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
+        and cross.status != CrossFitStatus.BOUND_EXCEEDED)
+    if should_start_production != (production_live is not None):
+        raise ValueError("complete phase replay changed its production applicability")
     expected_pitch_input = reported_separator_pitch_input(inputs.template, inputs.observations, inputs.separator_bands)
     if production["separator_pitch_input"] != typed_read_model(expected_pitch_input):
         raise ValueError("separator phase source changed its complete measured material bands or endpoints")
@@ -460,7 +533,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         late_measurement_peak,
     )
     profile = read_proof(lane["search"]["cross_profile"], BasicAxisProfile)
-    with _registered_replay_identity_context(lane, read_proof):
+    with _registered_replay_identity_context(lane, read_proof, native_compartments=raw_compartments):
         regions = tuple(_physical_transition_regions((item,), reference_trace_px=width_authority.center,
             boundary_axis_scale_px_per_mm=scales.height_axis_px_per_mm,
             minimum_independent_support_regions=1) for item in (top, bottom))
@@ -539,6 +612,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             pre_source_visits += 0 if rails is None else rails.value_visit_bound
             terminal = measurement_work.native_source_terminal_work
             pre_source_visits += 0 if terminal is None else terminal.value_visit_bound
+            compartment_work = measurement_work.native_compartment_work
+            pre_source_visits += 0 if compartment_work is None else compartment_work.value_visit_bound
             contact = measurement_work.contact_material_stage
             pre_source_visits += 0 if contact is None else contact.value_visit_bound
             pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
@@ -558,6 +633,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 contact_material_stage=contact,
                 native_separator_rail_stage=rails,
                 native_source_terminal_work=terminal,
+                native_compartment_work=compartment_work,
             )
             stripped_base = replace(
                 base,
@@ -611,6 +687,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                     initial_retained_scope_prefix_bytes=initial_prefix,
                 )
     assert_replayed_facts(typed_read_model(replay_registered), typed_read_model(base))
+    if compartments is not None:
+        from .native_compartment_validation import validate_native_compartment_inputs
+        validate_native_compartment_inputs(compartments, inputs, queries, replay_registered, measurement, observations,
+                                           read_proof=read_proof)
     bounds = SimpleNamespace(**{name: getattr(cross_input, other) for name, other in (
         ("max_registered_runs_per_role", "maximum_registered_runs_per_role"),
         ("max_fitted_observations", "maximum_fitted_observations"),
@@ -622,6 +702,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     prepared = SimpleNamespace(lane=source_lane, layout=layout, phase_input=inputs,
         phase_projection_snapshots=snapshots,
         cross_input=cross_input,
+        native_aperture_compartments=compartments,
         initial_cross_source_input=capture, output_slot_count=phase.template.count,
         source_frame_width_authority=read_proof(lane['source_frame_width_authority'],SourceFrameWidthAuthority),
         sequence_edges=inputs.observations,
@@ -653,13 +734,30 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     retained += 0 if recovery is None else read_proof(recovery,GlobalCommonSizeRecovery).own_retained_byte_bound
     from x5crop.detection.photo_geometry.template_runtime_model import (
         photo_frame_post_gate_retained_byte_bound, current_output_retained_byte_bound,
+        current_output_parent_live_temporary_bytes,
     )
     retained += current_output_retained_byte_bound(prepared, qualification)
     from .photo_frame_report_validation import read_photo_frame_output_records
     batch,attempt=read_photo_frame_output_records(production,
         source_output_count=source_output_count,read_proof=read_proof)
     retained += photo_frame_post_gate_retained_byte_bound(batch,attempt)
-    with _registered_replay_identity_context(lane, read_proof):
+    if production_live is not None:
+        bindings = tuple(read_proof(item, CrossRoleBinding) for item in observations["registered_top_bottom_bindings"])
+        prepared.top_cross_bindings = tuple(item for item in bindings if item.role == BoundaryRole.TOP)
+        prepared.bottom_cross_bindings = tuple(item for item in bindings if item.role == BoundaryRole.BOTTOM)
+        prepared.raw_cross_observations = tuple(read_proof(item, PhotoBoundaryObservation)
+            for item in observations["raw_top_bottom_lines"])
+        prepared.cross_boundary_family_resolutions = tuple(read_proof(item, CrossBoundaryFamilyResolution)
+            for item in observations["cross_boundary_family_resolutions"])
+        prepared.cross_competition = cross
+        prepared.cross_registration_work = read_proof(lane["cross_registration_work"], CrossRegistrationWorkReceipt)
+        prepared.measurement_work = read_proof(lane["measurement_work"], TemplateMeasurementWorkReceipt)
+        prepared.photo_frame_registration_stage = early_registration
+        retained = (current_output_parent_live_temporary_bytes(prepared) + qualification.work.retained_byte_bound
+                    + photo_frame_post_gate_retained_byte_bound(batch, attempt))
+        if retained != production_live:
+            raise ValueError("complete phase production replay changed its actual pre-Gate live parents")
+    with _registered_replay_identity_context(lane, read_proof, native_compartments=raw_compartments):
         expected = build_complete_phase_output(prepared, retained_review_bytes=retained,
             native_measurement_parent=batch, source_output_count=source_output_count)
     native_ids = {str(observation.observation_id) for observation in base.observations}

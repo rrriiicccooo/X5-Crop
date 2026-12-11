@@ -377,6 +377,7 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
                     "supporting_outer_material_observation_ids": [],
                     "width_excluded_material_conflict_ids": [],
                     "conflict_exclusion_width_px": None,
+                    "supporting_native_compartment_band_ids": [],
                 }
             ],
             "unsupported_role_indices": [],
@@ -463,6 +464,7 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
                     "supporting_outer_material_observation_ids": [],
                     "width_excluded_material_conflict_ids": [],
                     "conflict_exclusion_width_px": None,
+                    "supporting_native_compartment_band_ids": [],
                 }
             ],
             "unsupported_role_indices": [],
@@ -507,6 +509,7 @@ class SourceCoordinateRuntimeContractTest(unittest.TestCase):
                     "supporting_outer_material_observation_ids": [],
                     "width_excluded_material_conflict_ids": [],
                     "conflict_exclusion_width_px": None,
+                    "supporting_native_compartment_band_ids": [],
                 }
             ],
             "unsupported_role_indices": [0],

@@ -76,6 +76,10 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     terminal = (None if work.get("native_source_terminal_work") is None else
                 read_proof(work["native_source_terminal_work"], NativeSourceTerminalWork))
     prior_values += 0 if terminal is None else terminal.value_visit_bound
+    from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
+    compartment = (None if work.get("native_compartment_work") is None else
+                   read_proof(work["native_compartment_work"], NativeCompartmentWork))
+    prior_values += 0 if compartment is None else compartment.value_visit_bound
     from x5crop.detection.photo_geometry.native_contact_material import NativeContactMaterialStage
     contact = (None if work.get('contact_material_stage') is None else
                read_proof(work['contact_material_stage'], NativeContactMaterialStage))
@@ -98,7 +102,7 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
         source_width_chain_retained_bytes=source_width_chain_bytes,sequence_polarity=polarity,
         coherent_cross_role=coherent, projection_snapshot_work=snapshots,
         aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core,contact_material_stage=contact,
-        native_separator_rail_stage=rails, native_source_terminal_work=terminal))
+        native_separator_rail_stage=rails, native_source_terminal_work=terminal, native_compartment_work=compartment))
     if 'photo_frame_registration_stage' in lane:
         from .photo_frame_report_validation import read_photo_frame_registration_stage
         stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)

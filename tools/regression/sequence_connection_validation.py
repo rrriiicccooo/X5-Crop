@@ -101,6 +101,12 @@ def validate_development_sequence_connections(lane, production, measurements, *,
         core = read_proof(core, NativeSeparatorCoreWork)
         visits += core.value_visit_bound
         persistent += core.retained_byte_bound
+    from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
+    compartment = production.get("native_compartment_work")
+    if compartment is not None:
+        compartment = read_proof(compartment, NativeCompartmentWork)
+        visits += compartment.value_visit_bound
+        persistent += compartment.retained_bytes
     if polarity is not None:
         visits += polarity.value_visit_bound
     budget = evidence.budget

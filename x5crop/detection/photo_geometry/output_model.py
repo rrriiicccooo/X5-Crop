@@ -20,6 +20,7 @@ from ...geometry.convex import (
     signed_area,
 )
 from .line_observations import SourceCoordinateLine
+from .native_compartment_output import NativeCompartmentOutputProtection, bound_native_compartment_output
 from .source_geometry import SourceFixedOutputSize
 from .template_model import SequenceRoleLineEvidence
 from .model import (
@@ -545,6 +546,7 @@ class OutputFootprint:
     source_extent: WorkspaceExtent
     authority_profile_id: str
     raster_axis_long_start_px: FiniteInterval | None = None
+    native_compartment_protection: NativeCompartmentOutputProtection | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.fixed_size, SourceFixedOutputSize):
@@ -558,6 +560,16 @@ class OutputFootprint:
                 or self.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR
                 or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height)):
             raise ValueError("whole-axis footprint requires typed positioning on the real source")
+        native = self.native_compartment_protection
+        if native is not None:
+            if (not isinstance(native, NativeCompartmentOutputProtection)
+                    or native.bounded_mandatory != self.mandatory_source_footprint
+                    or native != bound_native_compartment_output(native.original_mandatory,
+                        self.envelope.canonical_source_footprint, lane_id=self.lane_id,
+                        lane_ordinal=self.lane_ordinal, width_axis=self.width_axis, source_extent=self.source_extent,
+                        independent_aperture_positions=native.independent_aperture_positions,
+                        native_interval=native.native_interval)):
+                raise ValueError('output compartment did not preserve its own native aperture')
         _validate_source_requirement(self)
         if tuple(item.role for item in self.boundary_protections) != (
             BoundaryRole.START,

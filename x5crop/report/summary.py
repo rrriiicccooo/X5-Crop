@@ -113,6 +113,17 @@ def photo_frame_output_work(attempt: object) -> dict[str, Any] | None:
             if field.name not in {"common_output", "authority"}}
 
 
+def common_phase_selection(competition):
+    output = competition.common_phase_output
+    if output is None:
+        return None
+    return {
+        "placement_id": output.placement_id,
+        "output_geometry_ids": tuple(item.geometry_id for item in output.output_footprints),
+        "ordinal_witness_counts": output.ordinal_witness_counts,
+    }
+
+
 def template_alignment_path(phase: object, alignment: object) -> str | None:
     if phase.retained_proposal_basis is not None:
         return "retained_phase_proposal"
@@ -230,6 +241,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "native_separator_core_work": lane.prepared.measurement_work.native_separator_core_work,
                 "separator_bands": lane.prepared.separator_bands,
                 "sequence_polarity_views": lane.prepared.sequence_polarity_views,
+                "native_aperture_compartments": lane.prepared.native_aperture_compartments,
+                "native_compartment_work": lane.prepared.measurement_work.native_compartment_work,
                 "source_frame_width_authority": (
                     lane.prepared.source_frame_width_authority
                 ),
@@ -257,6 +270,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     and lane.primary_output_qualification.evidence is not None else None,
                 ),
                 "complete_phase_output": lane.complete_phase_output,
+                "complete_phase_live_bytes": lane.complete_phase_live_bytes,
+                "common_phase_selection": common_phase_selection(lane.placement_competition),
                 "contact_edge_observations": (
                     lane.prepared.phase_input.contact_edge_observations
                 ),

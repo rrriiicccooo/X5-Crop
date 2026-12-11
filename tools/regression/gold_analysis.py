@@ -1168,10 +1168,24 @@ def _retained_placement_gold_labels(
         NativeMemberReviewPortfolio, native_member_review_outputs,
     )
     from x5crop.detection.photo_geometry.template_output import common_direct_use_budget_assessment
+    from .phase_output_validation import read_common_phase_selection
+    phase_common = (None if lane.get("common_phase_selection") is None else
+                    read_common_phase_selection(lane, read_proof=_read_common_proof))
     for role, common_record, proof_type in (
             ("source_size_review", sized_review, SourceNativeSizeReview),
             ("common_output", common, CommonHOutput),
             ("window_center_review", lane['fixed_window_center_review'], FixedWindowCenterReview)):
+        if role == "common_output" and phase_common is not None:
+            proposals += ((role, {
+                "placement_id": phase_common.placement_id,
+                "lane_id": phase_common.lane_id,
+                "state": "generated",
+                "failure": None,
+                "output_footprints": typed_read_model(phase_common.output_footprints),
+                "direct_use_budget_assessments": typed_read_model(phase_common.direct_use_budget_assessments),
+                "acceptability_features": None,
+            }),)
+            continue
         if role == "common_output" and lane.get("native_member_review") is not None:
             if common is None:
                 raise ValueError("native-member Review lost its complete Common parent")

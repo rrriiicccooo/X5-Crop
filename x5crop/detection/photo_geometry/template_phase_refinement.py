@@ -43,6 +43,7 @@ from .template_direct_role_authority import (
 )
 from .template_outer_frame_authority import assess_outer_frame_observation_authority
 from .template_phase_membership import fixed_member_projection_preserves_bindings
+from .template_nominal_grid_model import NativeNominalGridTerminalLimit
 from .template_phase_model import (
     PhaseCandidateAuthorityProjection,
     PhaseCandidateProjectionOutcome,
@@ -361,6 +362,7 @@ def _project_late_local_candidate(
     adjacency_relations: tuple[AdjacencyRelation, ...] | None = None,
     projection_work: _projection.CandidateProjectionWork | None = None,
     available_projection_work_units: int | None = None,
+    terminal_limit: NativeNominalGridTerminalLimit | None = None,
 ) -> tuple[SequenceFit | None, PhaseCandidateAuthorityProjection | None]:
     """Yield unsupported late local bindings back to this candidate's lattice.
 
@@ -380,6 +382,9 @@ def _project_late_local_candidate(
         raise ValueError("late candidate projection work must be a nonnegative integer")
     relations = fit.adjacency_relations if adjacency_relations is None else adjacency_relations
     relation_refit = relations != fit.adjacency_relations
+    terminal_refit = terminal_limit is not None
+    if terminal_refit and (fit.calibrated_nominal_grid_fit_state is None or fit.role_bindings[-1] is not None):
+        raise ValueError("a measured terminal limit may refit only an unbound terminal Grid role")
     if relation_refit and not phase_input.sequence_measurement_sets:
         raise ValueError("adjacency propagation requires registered sequence measurements")
     if (
@@ -421,13 +426,13 @@ def _project_late_local_candidate(
         and phase_input.calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED
         and any(fit.role_bindings[i] is None and fit.role_bindings[i + 1] is None
                 for i in range(0, len(fit.role_bindings), 2)))
-    if authority.state != EvidenceState.UNAVAILABLE and not relation_refit and not missing_nominal_state:
+    if authority.state != EvidenceState.UNAVAILABLE and not relation_refit and not missing_nominal_state and not terminal_refit:
         return fit, None
     unsupported_bindings = tuple(
         fit.role_bindings[role_index]
         for role_index in authority.unsupported_role_indices
     )
-    if not relation_refit and not missing_nominal_state and (not unsupported_bindings or any(
+    if not relation_refit and not missing_nominal_state and not terminal_refit and (not unsupported_bindings or any(
         binding is None
         or binding.use != SequenceBindingUse.LOCAL_REFINEMENT
         for binding in unsupported_bindings
@@ -508,8 +513,9 @@ def _project_late_local_candidate(
             phase_input.observations, phase_input.separator_bands,
             phase_input.separator_center_source_ids, template.direction,
         ),
+        terminal_limit=terminal_limit,
     )
-    if projected is not None and (relation_refit or missing_nominal_state) and (
+    if projected is not None and (relation_refit or missing_nominal_state or terminal_refit) and (
             projected.fit.template != fit.template
             or projected.fit.phase_lattice_fit.integer_slot_offset
                 != fit.phase_lattice_fit.integer_slot_offset
@@ -850,6 +856,7 @@ def _apply_final_lattice_contract(
     direct_role_input_preparation=None,
     adjacency_coverage_preparation=None,
     prior_projected_counterevidence_role_indices: tuple[int, ...] = (),
+    resolved_projected_role_evidence: tuple[tuple[int, ObservationId], ...] = (),
 ) -> PhaseFitResult:
     """Require direct-role, global, and local authority for one placement."""
 
@@ -902,6 +909,7 @@ def _apply_final_lattice_contract(
                     else result.best_phase_candidate_authority_projection
                     .projected_out_bindings
                 )
+                if (item.role_index, item.observation_id) not in resolved_projected_role_evidence
             ))),
         )
         receipt = replace(

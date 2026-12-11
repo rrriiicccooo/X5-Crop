@@ -31,6 +31,21 @@ from .trace_support import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class NegativePhotoSupportReuse:
+    parent_scope_id: str
+    parent_record_ordinal: int
+    frame_ordinal: int
+    missing_observation_count: int
+
+    def __post_init__(self):
+        if (not isinstance(self.parent_scope_id, str) or not self.parent_scope_id
+                or type(self.parent_record_ordinal) is not int or self.parent_record_ordinal < 0
+                or type(self.frame_ordinal) is not int or self.frame_ordinal < 1
+                or type(self.missing_observation_count) is not int or self.missing_observation_count < 0):
+            raise ValueError('negative photo support requires an earlier complete original evaluation')
+
+
 @dataclass(frozen=True)
 class PhotoDomainSupportWork:
     """Whole-ledger geometry bounds; no pixel/response queries or new fits."""
@@ -48,6 +63,8 @@ class PhotoDomainSupportWork:
     maximum_work_units: int | None = None
     native_domains_available: bool = False
     qualified_observation_count: int = 0
+    reuse_check_work_units: int = 0
+    negative_reuse: NegativePhotoSupportReuse | None = None
 
     @property
     def planned_assessment_count(self):
@@ -62,19 +79,27 @@ class PhotoDomainSupportWork:
             +64*self.cross_vertex_visit_bound)
 
     @property
+    def native_domain_work_unit_bound(self):
+        return (4*(self.native_edge_count+self.native_vertex_bound)
+                +self.registered_trace_count+2*self.observation_count)
+
+    @property
     def work_unit_bound(self):
-        return (4*(self.native_edge_count+self.native_vertex_bound)+2*self.transition_count
-            +self.registered_trace_count+2*self.observation_count
+        native = self.native_domain_work_unit_bound + self.reuse_check_work_units
+        if self.negative_reuse is not None:
+            return native
+        return (native+2*self.transition_count
             +self.transition_reference_count*(self.frame_count+1)
             +self.registered_trace_count*self.planned_assessment_count+8*self.cross_vertex_visit_bound)
 
     @property
     def completed_work_unit_bound(self):
         if self.bound_exceeded:
+            if self.reuse_check_work_units:
+                return self.native_domain_work_unit_bound + self.reuse_check_work_units
             return 4*self.native_edge_count+2*self.observation_count+self.registered_trace_count
         if not self.native_domains_available:
-            return (4*(self.native_edge_count+self.native_vertex_bound)
-                +2*self.observation_count+self.registered_trace_count)
+            return self.native_domain_work_unit_bound + self.reuse_check_work_units
         return self.work_unit_bound
 
     @property
@@ -99,7 +124,7 @@ class PhotoDomainSupportWork:
         counts = (self.observation_count,self.frame_count,self.native_edge_count,self.native_vertex_bound,
             self.transition_count,self.transition_reference_count,self.registered_trace_count,
             self.maximum_assessments,self.maximum_temporary_bytes,self.qualified_observation_count,
-            self.cross_vertex_visit_bound)
+            self.cross_vertex_visit_bound,self.reuse_check_work_units)
         if (any(type(value) is not int or value < 0 for value in counts)
                 or not self.observation_count or not self.frame_count
                 or type(self.native_domains_available) is not bool
@@ -107,6 +132,12 @@ class PhotoDomainSupportWork:
                    and (type(self.maximum_work_units) is not int or self.maximum_work_units < 0)
                 or self.qualified_observation_count > self.observation_count
                 or self.qualified_observation_count and not self.native_domains_available
+                or self.negative_reuse is not None and (
+                    not isinstance(self.negative_reuse, NegativePhotoSupportReuse)
+                    or not self.reuse_check_work_units or not self.native_domains_available
+                    or self.qualified_observation_count
+                    or self.negative_reuse.frame_ordinal > self.frame_count
+                    or self.negative_reuse.missing_observation_count >= self.observation_count)
                 or self.bound_exceeded and (self.native_domains_available or self.qualified_observation_count)):
             raise ValueError('photo-local support changed its complete geometry work bound')
 
@@ -495,18 +526,24 @@ def native_photo_support_domains(fit, direct, sequence_edges, *, source_extent, 
     return tuple(domains)
 
 
-def photo_domain_support_for_observation(observation, measurement, domains):
-    """Derive a positive proof from the whole original raw family, or none."""
+def photo_domain_support_candidate(observation, measurement, domains, *, transitions_by_id=None):
+    """Bind the original raw family before checking all of its local photo votes."""
     if (not domains or not measurement.coverage.complete or not observation.transition_ids
             or observation.physical_line_region is None):
         return None
-    by_id = {point.transition_id: point for point in measurement.transitions}
-    points = tuple(by_id.get(identity) for identity in observation.transition_ids)
+    if transitions_by_id is None:
+        transitions_by_id = {point.transition_id: point for point in measurement.transitions}
+    points = tuple(transitions_by_id.get(identity) for identity in observation.transition_ids)
     if any(point is None or point.native_background_texture is None for point in points):
         return None
     radius = SPEC.local_window_px(measurement.query.trace_axis_scale_px_per_mm.maximum)
-    proof = PhotoDomainSupport(observation.observation_id, observation.role, measurement.query.query_id,
+    return PhotoDomainSupport(observation.observation_id, observation.role, measurement.query.query_id,
         measurement.query.trace_positions_px, radius, observation.transition_ids,
         tuple(PhotoSupportTexturePoint(point.transition_id, point.native_background_texture,point) for point in points),
         domains,observation,measurement.query,measurement.coverage)
-    return proof if proof.supported else None
+
+
+def photo_domain_support_for_observation(observation, measurement, domains):
+    """Derive a positive proof from the whole original raw family, or none."""
+    proof = photo_domain_support_candidate(observation, measurement, domains)
+    return proof if proof is not None and proof.supported else None

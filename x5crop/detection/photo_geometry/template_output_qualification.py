@@ -43,6 +43,7 @@ class PhaseMemberOutputGap(str, Enum):
     PHASE_GEOMETRY_UNAVAILABLE = "phase_geometry_unavailable"
     LATTICE_IDENTITY_UNQUALIFIED = "lattice_identity_unqualified"
     NATIVE_ADJACENCY_CONTRADICTED = "native_adjacency_contradicted"
+    NATIVE_COMPARTMENT_ROLE_CONTRADICTED = "native_compartment_role_contradicted"
     ADJACENCY_PROPAGATION_FAILED = "adjacency_propagation_failed"
     NATIVE_GRID_ASSOCIATION_UNAVAILABLE = "native_grid_association_unavailable"
     NATIVE_GRID_ASSOCIATION_CONTRADICTED = "native_grid_association_contradicted"

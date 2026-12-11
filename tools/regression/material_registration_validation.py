@@ -189,7 +189,7 @@ def _validate_native_broad_material(lane, registration, proof, baseline, direct_
         raise ValueError("ordinary separator changed its same-scale broad material projection")
 
 
-def validate_registered_material_evidence(lane):
+def validate_registered_material_evidence(lane, *, native_compartment=None):
     # Decode through the same strict typed owner used by the other report
     # replays; importing locally avoids a validator module cycle.
     from .report_validation import _read_common_proof, _validate_separator_material_states
@@ -207,6 +207,9 @@ def validate_registered_material_evidence(lane):
     broad_resolutions = read("broad_material_edge_resolutions", AggregateEdgeResolution)
     resolutions = (*cross_resolutions, *broad_resolutions)
     outer = read("outer_material_boundaries", OuterMaterialBoundaryObservation)
+    native_outer = tuple(item for item in outer
+                         if item.native_source_exterior is not None or item.native_leading_material is not None)
+    recorded_outer = tuple(item for item in outer if item not in native_outer)
     phase_input = _read_common_proof(lane["phase_input"], TemplatePhaseInput)
     resolved = replay_registered_aggregate_edges(lane, read_proof=_read_common_proof)
     transitions = {str(point.transition_id): point
@@ -215,7 +218,7 @@ def validate_registered_material_evidence(lane):
                                  *measurement.broad_material_transitions)}
     work = lane["measurement_work"].get("native_separator_core_work")
     core_work = None if work is None else _read_common_proof(work, NativeSeparatorCoreWork)
-    validate_material_band_sources(bands, edges, cross, broad, resolutions, outer,
+    validate_material_band_sources(bands, edges, cross, broad, resolutions, recorded_outer,
         transition_by_id=transitions,
         profiles={basis: _read_common_proof(lane["search"][key], BasicAxisProfile)
                   for basis, key in (
@@ -244,7 +247,9 @@ def validate_registered_material_evidence(lane):
         aggregate_basis=SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)
     projected = (*direct, *projected_cross, *projected_broad)
     recorded = read("separator_bands", SeparatorBandObservation)
-    if _derived_physical_records(projected) != _derived_physical_records(recorded):
+    film_bands = tuple(band for band in recorded if band.measurement_basis == SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL)
+    registered_bands = tuple(band for band in recorded if band.measurement_basis != SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL)
+    if _derived_physical_records(projected) != _derived_physical_records(registered_bands):
         raise ValueError("registered separator material changed its original projection")
     # Registration preceded pitch/W calibration. Rebuild its fixed format
     # ceiling from the original scale authority, never a later fitted gap.
@@ -257,14 +262,25 @@ def validate_registered_material_evidence(lane):
         maximum_material_width_px=registration_gap.maximum,
         intrinsic_authority_edge_ids=frozenset(intrinsic_direct_role_authority_bases(
             resolved, phase_input.sequence_measurement_sets)))
+    native_edges = tuple(edge for edge in edges if edge.measurement_basis == BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL)
+    if native_outer or film_bands or native_edges:
+        if native_compartment is None:
+            raise ValueError("native film material lacks its original aperture compartment evidence")
+        from .native_compartment_validation import validate_native_compartment_material
+        proof = _read_common_proof(lane["sequence_polarity_views"], SequencePolarityProof)
+        baseline = proof.source.normalization_baseline
+        validate_native_compartment_material(native_compartment, native_edges, film_bands, native_outer,
+            original_edges=resolved, direct_bands=direct, query=baseline.query,
+            transitions={**transitions, **{str(point.transition_id): point for point in baseline.transitions}},
+            registration_gap=registration_gap.maximum)
     expected_edges = placement_sequence_edges_with_material_support(
-        resolved, (*projected_cross, *projected_broad), observed)
-    expected_ids = {edge.observation_id for edge in expected_edges}
+        resolved, (*projected_cross, *projected_broad), (*observed, *native_outer))
+    expected_ids = {edge.observation_id for edge in (*expected_edges, *native_edges)}
     expected_outer = tuple(item for item in observed if {
         item.boundary_edge_observation_id, item.exterior_edge_observation_id}.issubset(expected_ids))
     connection = (None if lane["sequence_connections"] is None else
                   _read_common_proof(lane["sequence_connections"], SequenceConnectionEvidence))
-    expected_edges = apply_sequence_connections(expected_edges, connection)
-    if (_derived_physical_records(expected_outer, outer=True) != _derived_physical_records(outer, outer=True)
+    expected_edges = apply_sequence_connections((*expected_edges, *native_edges), connection)
+    if (_derived_physical_records(expected_outer, outer=True) != _derived_physical_records(recorded_outer, outer=True)
             or expected_edges != edges):
         raise ValueError("outer material or placement edges changed their original registered evidence")

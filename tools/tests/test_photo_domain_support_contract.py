@@ -48,6 +48,7 @@ from x5crop.detection.photo_geometry.template_photo_support import (
     native_photo_support_domains,
     photo_domain_support_for_observation,
 )
+from x5crop.detection.photo_geometry.template_photo_support_reuse import PhotoDomainSupportPreparation
 from x5crop.detection.photo_geometry.template_registration import (
     RegisteredCrossEvidence,
     apply_native_photo_domain_support,
@@ -442,6 +443,37 @@ def _photo_application_fixture(*, missing_fact=None):
 
 
 class PhotoDomainSupportContractTest(TestCase):
+    def test_reused_negative_frame_preserves_every_original_family(self):
+        _base, fit, direct, edges, _top, bottom, extent = _photo_application_fixture()
+        traces = (30, 40, 50, 60, 70, 110, 120, 130, 140, 150)
+        states = {trace: (EvidenceState.SUPPORTED, 100., 200.) if trace < 100
+                  else (EvidenceState.SUPPORTED, 200., 100.) for trace in traces}
+        observation, top = _measurement(traces, source_extent=extent, state_map=states)
+        base = _registered_photo_base(observation)
+        prepare = PhotoDomainSupportPreparation(edges=edges, top=top, bottom=bottom)
+        arguments = dict(fit=fit, direct=direct, sequence_edges=edges,
+            top_measurement=top, bottom_measurement=bottom, source_extent=extent,
+            width_axis=BoundaryAxis.X, maximum_assessments=64, maximum_temporary_bytes=1_000_000)
+        first = apply_native_photo_domain_support(base, **arguments,
+            preparation=prepare, member_key=('before', 1))
+        first_work = first.photo_domain_support_work
+        self.assertIsNone(first_work.negative_reuse)
+        self.assertEqual(first_work.qualified_observation_count, 0)
+        observed = apply_native_photo_domain_support(base, **arguments,
+            preparation=prepare, member_key=('after', 1))
+        reused = observed.photo_domain_support_work
+        self.assertEqual(reused.negative_reuse.parent_scope_id, 'before')
+        self.assertEqual(reused.negative_reuse.frame_ordinal, 2)
+        self.assertLess(reused.completed_work_unit_bound, first_work.completed_work_unit_bound)
+        self.assertEqual(observed.top_bindings, first.top_bindings)
+        self.assertIs(observed.observations, base.observations)
+
+        arguments['top_measurement'] = replace(top)
+        independent = apply_native_photo_domain_support(base, **arguments,
+            preparation=prepare, member_key=('fresh-raw', 1))
+        self.assertIsNone(independent.photo_domain_support_work.negative_reuse)
+        self.assertEqual(independent.top_bindings, first.top_bindings)
+
     def test_apply_zero_work_preflight_reuses_original_registration(self):
         base, fit, direct, edges, top, bottom, extent = _photo_application_fixture()
         result = _apply_photo_support(

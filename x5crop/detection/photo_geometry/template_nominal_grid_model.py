@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
 
@@ -123,6 +124,26 @@ class CalibratedNominalGridPrior:
 
 
 @dataclass(frozen=True)
+class NativeNominalGridTerminalLimit:
+    """The actual source extent behind a measured, complete terminal exterior."""
+
+    source_id: str
+    measurement_query_id: str
+    material_observation_id: ObservationId
+    role_index: int
+    direction: int
+    limit_px: float
+
+    def __post_init__(self) -> None:
+        if (not self.source_id or not self.measurement_query_id
+                or not isinstance(self.material_observation_id, ObservationId)
+                or type(self.role_index) is not int or self.role_index < 1 or self.role_index % 2 != 1
+                or type(self.direction) is not int or self.direction not in {-1, 1}
+                or not math.isfinite(self.limit_px)):
+            raise ValueError("nominal Grid terminal limit lost its native source evidence")
+
+
+@dataclass(frozen=True)
 class CalibratedNominalGridFitState:
     """Correlated prior state retained by one existing SequenceFit."""
 
@@ -134,6 +155,7 @@ class CalibratedNominalGridFitState:
     phase_anchor_role_indices: tuple[int, ...]
     phase_anchor_observation_ids: tuple[ObservationId, ...]
     retained_direct_constraint_rank: int
+    terminal_limit: NativeNominalGridTerminalLimit | None = None
 
     def __post_init__(self) -> None:
         nominal_grid_shared_anchor_roles(
@@ -150,6 +172,7 @@ class CalibratedNominalGridFitState:
                 <= self.scale_px_per_mm.maximum + 1.0e-9
             )
             or not 0 <= self.retained_direct_constraint_rank <= 3
+            or self.terminal_limit is not None and not isinstance(self.terminal_limit, NativeNominalGridTerminalLimit)
         ):
             raise ValueError("calibrated nominal Grid fit state is invalid")
 

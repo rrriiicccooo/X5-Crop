@@ -76,6 +76,7 @@ class BoundaryEdgeMeasurementBasis(str, Enum):
     CROSS_HEIGHT_AGGREGATE = "cross_height_aggregate"
     BROAD_MATERIAL_TRACE = "broad_material_trace"
     DIRECT_WITH_AGGREGATE = "direct_with_aggregate"
+    NATIVE_FILM_MATERIAL = "native_film_material"
 
 
 @dataclass(frozen=True)
@@ -427,6 +428,7 @@ class SeparatorBandMeasurementBasis(str, Enum):
     DIRECT_TRACE = "direct_trace"
     CROSS_HEIGHT_AGGREGATE = "cross_height_aggregate"
     BROAD_MATERIAL_TRACE = "broad_material_trace"
+    NATIVE_FILM_MATERIAL = "native_film_material"
 
 
 class SeparatorMaterialRegionState(str, Enum):
@@ -537,8 +539,24 @@ class SeparatorBandObservation:
     native_uniform_core: NativeUniformSeparatorCore | None = None
     native_broad_core_samples: tuple[NativeBroadSeparatorCoreSample, ...] = ()
     native_gap_bound: NativeSeparatorGapBound | None = None
+    native_film_material_group_id: ObservationId | None = None
+    native_film_material_shared_core_used: bool = False
+    native_material_separator_position: tuple[int, int, int] | None = None
 
     def __post_init__(self) -> None:
+        if self.native_film_material_group_id is not None and (
+            not isinstance(self.native_film_material_group_id, ObservationId)
+            or self.measurement_basis != SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL
+        ):
+            raise ValueError("native film material group changed its band owner")
+        if self.native_film_material_shared_core_used and self.native_film_material_group_id is None:
+            raise ValueError("material statistics lost the independently measured shared core")
+        if self.native_material_separator_position is not None:
+            ordinal, count, direction = self.native_material_separator_position
+            if (self.native_film_material_group_id is None
+                    or self.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                    or not 1 <= ordinal < count or direction not in (-1, 1)):
+                raise ValueError('separator position requires an independently closed physical compartment')
         if (
             not self.left_run_id
             or not self.right_run_id
@@ -632,6 +650,68 @@ class SeparatorBandObservation:
 
 
 @dataclass(frozen=True)
+class NativeSourceExteriorSupport:
+    source_id: str
+    query_id: str
+    side_increasing: bool
+    rgb_minimum: tuple[int, int, int]
+    rgb_maximum: tuple[int, int, int]
+    normal_read_interval: tuple[int, int]
+    trace_rail_depth: int
+    exact_front_samples: tuple[tuple[int, int, ObservationId], ...]
+
+    def __post_init__(self) -> None:
+        low, high = self.normal_read_interval
+        traces = tuple(trace for trace, _, _ in self.exact_front_samples)
+        if (not self.source_id or not self.query_id or type(self.side_increasing) is not bool
+                or type(low) is not int or type(high) is not int or not 0 <= low < high
+                or type(self.trace_rail_depth) is not int or self.trace_rail_depth < 1
+                or len(self.rgb_minimum) != 3 or len(self.rgb_maximum) != 3
+                or any(type(a) is not int or type(b) is not int or not 0 <= a <= b <= 65535
+                       for a, b in zip(self.rgb_minimum, self.rgb_maximum, strict=True))
+                or not traces or traces != tuple(sorted(set(traces)))
+                or any(type(trace) is not int or trace < 0 or type(position) is not int
+                       or not low < position < high - 1 or not isinstance(identity, ObservationId)
+                       for trace, position, identity in self.exact_front_samples)):
+            raise ValueError("native terminal exterior lost its original raster fronts")
+
+
+@dataclass(frozen=True, slots=True)
+class NativeLeadingMaterialTrace:
+    trace: int
+    exterior_transition_id: ObservationId | None
+    inner_transition_id: ObservationId
+    exterior_full_position: FiniteInterval | None
+    exterior_native_front: FiniteInterval
+    inner_full_position: FiniteInterval
+    material_core_windows: tuple[tuple[int, int], ...]
+    material_core_rgb: tuple[tuple[float, float, float], ...]
+    held_out_planes: tuple[tuple[float, ...], ...]
+    face_rgb: tuple[tuple[tuple[float, float, float], ...], ...]
+    face_distances: tuple[tuple[float, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NativeLeadingMaterialSupport:
+    source_id: str
+    query_id: str
+    source_plate_band_id: ObservationId | None
+    source_plate_edge_ids: tuple[ObservationId, ObservationId]
+    direction: int
+    source_normal_length: int
+    transverse_radius: int
+    normal_window_sizes: tuple[int, ...]
+    native_plate_traces: tuple[
+        tuple[int, ObservationId, ObservationId, tuple[int, int], int, int], ...
+    ]
+    native_front_read_span: tuple[int, int]
+    native_front_source_intervals: tuple[tuple[int, FiniteInterval], ...]
+    associated_broad_observation_ids: tuple[ObservationId, ...]
+    material_traces: tuple[NativeLeadingMaterialTrace, ...]
+    paired_supported_traces: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class OuterMaterialBoundaryObservation:
     """One outer material band supporting an inner aperture-edge hypothesis.
 
@@ -654,8 +734,12 @@ class OuterMaterialBoundaryObservation:
     independent_support_region_count: int
     exterior_edge_has_intrinsic_authority: bool
     state: EvidenceState = EvidenceState.SUPPORTED
+    native_source_exterior: NativeSourceExteriorSupport | None = None
+    native_leading_material: NativeLeadingMaterialSupport | None = None
+    native_aperture_scene_id: ObservationId | None = None
 
     def __post_init__(self) -> None:
+        native_leading = self.native_leading_material is not None
         if (
             not isinstance(self.observation_id, ObservationId)
             or not isinstance(self.evidence_group_id, ObservationId)
@@ -672,7 +756,7 @@ class OuterMaterialBoundaryObservation:
             == self.exterior_edge_observation_id
             or tuple(sorted(set(self.supporting_band_observation_ids)))
             != self.supporting_band_observation_ids
-            or not self.supporting_band_observation_ids
+            or bool(self.supporting_band_observation_ids) == native_leading
             or any(
                 not isinstance(item, ObservationId)
                 for item in self.supporting_band_observation_ids
@@ -683,14 +767,14 @@ class OuterMaterialBoundaryObservation:
                 if item in self.measurement_bases
             )
             != self.measurement_bases
-            or not self.measurement_bases
+            or bool(self.measurement_bases) == native_leading
             or tuple(
                 item
                 for item in SeparatorMaterialPolarity
                 if item in self.material_polarities
             )
             != self.material_polarities
-            or not self.material_polarities
+            or bool(self.material_polarities) == native_leading
             or self.material_interval_px.minimum < 0.0
             or self.independent_support_region_count
             not in {
@@ -707,6 +791,17 @@ class OuterMaterialBoundaryObservation:
                 and not self.exterior_edge_has_intrinsic_authority
             )
             or self.state != EvidenceState.SUPPORTED
+            or (native_leading and (
+                self.role != BoundaryRole.START
+                or self.native_source_exterior is not None
+                or not self.exterior_edge_has_intrinsic_authority
+                or self.independent_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+            ))
+            or (self.native_aperture_scene_id is not None and (
+                not isinstance(self.native_aperture_scene_id, ObservationId)
+                or not (native_leading or self.native_source_exterior is not None)
+                or self.independent_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+            ))
         ):
             raise ValueError("outer material boundary observation is invalid")
 

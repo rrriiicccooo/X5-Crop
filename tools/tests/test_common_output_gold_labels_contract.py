@@ -2,15 +2,17 @@
 
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
 from tools.regression.gold_analysis import (
     RETAINED_PLACEMENT_SCOPE, _retained_placement_gold_labels, _retained_placement_summary,
 )
+from tools.regression.report_validation import _read_common_proof
 from tools.regression.placement_ranking import _examples
 from tools.tests.output_fixture_support import _lane, _placement, translated_h
 from tools.tests.template_runtime_test_support import retained_proposal_fixture
 from tools.tests.test_gold_accuracy_contract import _directional_geometry
-from x5crop.detection.photo_geometry.template_common_output import materialize_common_h_output
+from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, materialize_common_h_output
 from x5crop.report.read_models import typed_read_model
 
 
@@ -62,6 +64,19 @@ class CommonOutputGoldLabelsContractTest(unittest.TestCase):
         gold["confirmed_geometry"]["frames"][0]["polygon_source_pixel_center_coordinates"][0][0] -= 1000
         unsafe = _retained_placement_gold_labels(gold, lane)
         self.assertEqual(unsafe[-1]["geometry_conformance"], "unsafe")
+
+    def test_complete_phase_selection_consumes_the_composite_label(self):
+        gold, lane = _fixture()
+        selected = _read_common_proof(lane.pop("common_h_output"), CommonHOutput)
+        lane["common_h_output"] = None
+        lane["common_phase_selection"] = {"placement_id": selected.placement_id}
+        with patch("tools.regression.phase_output_validation.read_common_phase_selection", return_value=selected):
+            labels = _retained_placement_gold_labels(gold, lane)
+        self.assertEqual([item["role"] for item in labels], ["primary", "common_output"])
+        self.assertEqual(labels[-1]["placement_id"], selected.placement_id)
+        self.assertEqual(labels[-1]["geometry_conformance"], "safe")
+        self.assertEqual(labels[-1]["budget_state"], "passed")
+        self.assertIsNone(labels[-1]["acceptability_features"])
 
     def test_common_proof_never_masquerades_as_one_ranked_native_placement(self):
         gold, lane = _fixture()

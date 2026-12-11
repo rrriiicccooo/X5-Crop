@@ -19,6 +19,7 @@ from .observation_types import (
     BoundaryEdgeMeasurementBasis,
     BoundaryEdgeObservation,
     OuterMaterialBoundaryObservation,
+    SeparatorBandMeasurementBasis,
     SeparatorBandObservation,
 )
 from .trace_support import source_spanning_continuous_trace_support
@@ -98,7 +99,9 @@ def _facts(
     for observation in observations:
         region_count = (independent_spatial_support_count(
             registered_trace_positions_px, observation.trace_coordinates_px)
-            if observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE else 0)
+            if observation.measurement_basis in (
+                BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL,
+            ) else 0)
         result.append(
             _candidate_model._AnchorFact(
                 observation_id=observation.observation_id,
@@ -139,8 +142,9 @@ def _facts(
                 polarity=observation.polarity,
                 qualified_anchor_roles=observation.qualified_anchor_roles,
                 source_spanning_direct_line=(
-                    observation.measurement_basis
-                    == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                    observation.measurement_basis in (
+                        BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL,
+                    )
                     and region_count == SPATIAL_SUPPORT_REGION_COUNT
                     and source_spanning_continuous_trace_support(
                         registered_trace_positions_px,
@@ -827,6 +831,14 @@ def _separator_span_phase_seeds(
     pitch_authority: FiniteInterval,
 ) -> dict[_candidate_model._PhaseSeed, tuple[ObservationId, ...]]:
     """Propose an independent terminal and its same-side advance on a measured span."""
+    supports = frozenset(separator_phase_support_ids)
+    bands = tuple(band for band in separator_bands if band.observation_id in supports)
+    if (len(bands) == 2 and all(band.measurement_basis == SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL
+                               and band.native_film_material_group_id is not None for band in bands)
+            and len({band.native_film_material_group_id for band in bands}) == 2):
+        source_ends = tuple(item for item in outer_material_boundaries if item.native_aperture_scene_id is not None)
+        return _native_material_span_phase_seeds(bands, source_ends,
+            {item.observation_id: item for item in direct}, template, phase_authority, pitch_authority)
     if len({item.role for item in outer_material_boundaries}) != len(outer_material_boundaries):
         return {}
     by_id = {item.observation_id: item for item in direct}
@@ -893,6 +905,88 @@ def _separator_span_phase_seeds(
                 ),
             )
             seeds[seed] = tuple(item.observation_id for item in (start, *middle, end))
+    return seeds
+
+
+def _native_material_span_phase_seeds(
+    bands, outer_material_boundaries, by_id, template, phase_authority, pitch_authority,
+):
+    """Try the measured local advances and both independent material ends in one fit."""
+    from .template_residual import AdjacencyGapFact, _measured_separator_relation
+
+    direction = template.direction
+    resolved_pairs = []
+    for band in bands:
+        ordered = (band.left_edge_observation_id, band.right_edge_observation_id)
+        if direction < 0:
+            ordered = ordered[::-1]
+        end, start = (by_id.get(identity) for identity in ordered)
+        if end is None or start is None or not (
+            end.source_spanning_direct_line and start.source_spanning_direct_line
+        ):
+            return {}
+        resolved_pairs.append((band, end, start))
+    resolved_pairs.sort(key=lambda item: direction * item[1].coordinate_px)
+    (_, first_end, second_start), (_, second_end, last_start) = resolved_pairs
+
+    leading = tuple(item for item in outer_material_boundaries if item.native_leading_material is not None)
+    terminal = tuple(item for item in outer_material_boundaries if (
+        item.role == BoundaryRole.END and item.native_source_exterior is not None
+        and item.independent_support_region_count == SPATIAL_SUPPORT_REGION_COUNT
+    ))
+    if not leading or len(terminal) != 1:
+        return {}
+    end = by_id.get(terminal[0].boundary_edge_observation_id)
+    if end is None or not end.source_spanning_direct_line:
+        return {}
+
+    def advance(left, right):
+        return scale(subtract(right.full_interval_px, left.full_interval_px), direction)
+
+    gaps = tuple(advance(left, right) for _, left, right in resolved_pairs)
+    if any(gap.minimum <= 0 for gap in gaps):
+        return {}
+    width = FiniteInterval(template.frame_width_px.minimum, template.frame_width_px.maximum)
+    width = intersect(width, advance(second_start, second_end))
+    if width is None or (width := intersect(width, advance(last_start, end))) is None:
+        return {}
+    fixed = (first_end, second_start, second_end, last_start, end)
+    consumed = {item.binding_support_id for item in fixed}
+    seeds = {}
+    for material in leading:
+        start = by_id.get(material.boundary_edge_observation_id)
+        if start is None or start.binding_support_id in consumed:
+            continue
+        if intersect(start.full_interval_px, phase_authority) is None:
+            continue
+        common_width = intersect(width, advance(start, first_end))
+        if common_width is None:
+            continue
+        nominal = common_width.center + sum(
+            direction * (right.coordinate_px - left.coordinate_px)
+            for _, left, right in resolved_pairs
+        ) / len(resolved_pairs)
+        if not pitch_authority.contains(nominal):
+            continue
+        gap_facts = (
+            AdjacencyGapFact(
+                ordinal, native_gap, direction * (right.coordinate_px - left.coordinate_px),
+                (left.observation_id, right.observation_id), band.observation_id,
+            )
+            for ordinal, ((band, left, right), native_gap) in enumerate(zip(resolved_pairs, gaps, strict=True), 1)
+        )
+        relations = tuple(
+            _measured_separator_relation(
+                fact, width_interval_px=common_width, canonical_width_px=common_width.center,
+                pitch_interval_px=pitch_authority, canonical_pitch_px=nominal,
+            )
+            for fact in gap_facts
+        )
+        identities = tuple(item.observation_id for item in (start, *fixed))
+        seed = _candidate_model._PhaseSeed(
+            start.coordinate_px, nominal, tuple(enumerate(identities)), relations,
+        )
+        seeds[seed] = identities
     return seeds
 
 

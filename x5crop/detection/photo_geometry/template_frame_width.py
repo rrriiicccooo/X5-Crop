@@ -122,6 +122,21 @@ def independent_frame_width_pairs(pairs: tuple[DirectFrameWidthObservation, ...]
                for index, left in enumerate(pairs) for right in pairs[index + 1:])
 
 
+@dataclass(frozen=True, slots=True)
+class NativeCompartmentWidthEvidence:
+    source_id: str
+    lane_id: str
+    separator_material_ids: tuple[ObservationId, ...]
+    pairs: tuple[DirectFrameWidthObservation, ...]
+
+    def __post_init__(self) -> None:
+        if (not self.source_id or not self.lane_id or not self.separator_material_ids
+                or len(set(self.separator_material_ids)) != len(self.separator_material_ids)
+                or len(set(self.pairs)) != len(self.pairs)
+                or not independent_frame_width_pairs(self.pairs)):
+            raise ValueError('native source width requires independently measured physical photos')
+
+
 def _connected_frame_width_chain_ordinals(direction, relations, measured_pairs, sequence_edges, separator_bands,
                                         *, check_raw=True):
     """Find measured two-aperture chains without treating shared groups as votes."""

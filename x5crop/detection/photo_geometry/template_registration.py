@@ -51,8 +51,8 @@ from .template_cross_model import (
 from .template_cross_longitudinal import covers_all_template_domains
 from .template_model import TemplateSpec
 from .template_photo_support import (
-    PhotoDomainSupportWork, native_photo_support_domains,
-    photo_domain_support_for_observation,
+    NegativePhotoSupportReuse, PhotoDomainSupportWork, native_photo_support_domains,
+    photo_domain_support_candidate,
 )
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope, PhotoFrameMeasurementView
 from .native_photo_peak_association import (
@@ -189,6 +189,7 @@ def photo_domain_support_work_plan(
 def apply_native_photo_domain_support(
     base, *, fit, direct, sequence_edges, top_measurement, bottom_measurement,
     source_extent, width_axis, maximum_assessments, maximum_temporary_bytes,maximum_work_units=None,
+    preparation=None, member_key=None,
 ):
     """Qualify original families inside every independently measured Frame.
 
@@ -210,22 +211,49 @@ def apply_native_photo_domain_support(
         maximum_work_units=maximum_work_units)
     if work is None:
         return base
-    if work.bound_exceeded:
-        return replace(base,photo_domain_support_work=work)
-    domains = native_photo_support_domains(fit,direct,sequence_edges,
-        source_extent=source_extent,width_axis=width_axis)
+    reuse_check_work = (4 + work.frame_count * (4 + 4 * work.observation_count
+        + work.transition_reference_count + work.cross_vertex_visit_bound))
+    may_check_parent = (preparation is not None and member_key is not None
+        and preparation.owns(sequence_edges, top_measurement, bottom_measurement)
+        and work.planned_assessment_count <= work.maximum_assessments
+        and work.peak_temporary_byte_bound <= work.maximum_temporary_bytes
+        and (maximum_work_units is None
+             or work.native_domain_work_unit_bound + reuse_check_work <= maximum_work_units))
+    if work.bound_exceeded and not may_check_parent:
+        return replace(base, photo_domain_support_work=work)
+    if may_check_parent:
+        work = replace(work, reuse_check_work_units=reuse_check_work)
+    domains = native_photo_support_domains(fit, direct, sequence_edges,
+        source_extent=source_extent, width_axis=width_axis)
     if not domains:
         return replace(base,photo_domain_support_work=work)
     weak_ids = {binding.observation_id for binding in (*base.top_bindings,*base.bottom_bindings)
         if binding.evidence == CrossEvidence.DIRECT
         and (not binding.role_authorized or binding.independent_support_region_count < 3)}
     originals = tuple(observation for observation in base.observations if observation.observation_id in weak_ids)
+    if may_check_parent and len(originals) == work.observation_count:
+        parent = preparation.rejection(domains, originals)
+        if parent is not None:
+            reuse = NegativePhotoSupportReuse(parent.scope_id, parent.record_ordinal,
+                parent.frame.ordinal, parent.missing_count)
+            return replace(base, photo_domain_support_work=replace(
+                work, native_domains_available=True, negative_reuse=reuse))
+    if work.bound_exceeded:
+        return replace(base, photo_domain_support_work=work)
+    measurements = {BoundaryRole.TOP: top_measurement, BoundaryRole.BOTTOM: bottom_measurement}
+    transitions = {role: {point.transition_id: point for point in measurement.transitions}
+                   for role, measurement in measurements.items()}
     proofs = {}
+    checks = []
     for observation in originals:
-        measurement = top_measurement if observation.role == BoundaryRole.TOP else bottom_measurement
-        proof = photo_domain_support_for_observation(observation,measurement,domains)
-        if proof is not None:
+        proof = photo_domain_support_candidate(observation, measurements[observation.role], domains,
+            transitions_by_id=transitions[observation.role])
+        if proof is not None and proof.supported:
             proofs[observation.observation_id] = proof
+        if may_check_parent:
+            checks.append(None if proof is None else proof.frame_support)
+    if may_check_parent and not proofs and len(originals) == work.observation_count:
+        preparation.record(member_key, domains, originals, checks)
     work = replace(work,native_domains_available=True,qualified_observation_count=len(proofs))
     def attach(items):
         return tuple(replace(binding,photo_domain_support=proofs[binding.observation_id])

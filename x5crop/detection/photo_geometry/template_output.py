@@ -983,6 +983,7 @@ def output_footprint_from_template_placement(
     lane: SourceLaneEvidence,
     lane_ordinal: int,
     layout: str,
+    native_compartment_limits: tuple[FiniteInterval, tuple[FiniteInterval, ...]] | None = None,
 ) -> OutputFootprint:
     """Position one shared-size window around complete physical protection."""
 
@@ -995,7 +996,7 @@ def output_footprint_from_template_placement(
     source_extent = _source_canvas_extent(lane, layout)
     return _output_footprint_from_geometry(placement, projection, frame=frame, envelope=envelope,
         source_extent=source_extent, authority=_source_lane_authority(lane, layout),
-        authority_profile_id=lane.domain.authority_profile_id)
+        authority_profile_id=lane.domain.authority_profile_id, native_compartment_limits=native_compartment_limits)
 
 
 def _output_footprint_from_geometry(
@@ -1009,6 +1010,7 @@ def _output_footprint_from_geometry(
     authority_profile_id: str,
     exterior_bottom_support=None,
     carrier_exterior_support=None,
+    native_compartment_limits=None,
 ) -> OutputFootprint:
     """Same output kernel for real source input and exact report replay."""
     lane_ordinal = frame.lane_ordinal
@@ -1030,6 +1032,16 @@ def _output_footprint_from_geometry(
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
     if carrier_exterior_support is not None:
         mandatory = _carrier_protected_footprint(placement, frame, mandatory, carrier_exterior_support)
+    native_protection = None
+    if native_compartment_limits is not None:
+        from .native_compartment_output import bound_native_compartment_output
+        native_interval, independent_positions = native_compartment_limits
+        native_protection = bound_native_compartment_output(mandatory, envelope.canonical_source_footprint,
+            lane_id=placement.lane_id, lane_ordinal=lane_ordinal, width_axis=placement.width_axis,
+            source_extent=source_extent, independent_aperture_positions=independent_positions,
+            native_interval=native_interval)
+        if native_protection is not None:
+            mandatory = native_protection.bounded_mandatory
     scope = placement.photo_frame_measurement_scope
     if scope is not None and source_extent != scope.domain.source_extent:
         raise ValueError("scoped output source extent disagrees with Frame measurement scope")
@@ -1101,6 +1113,7 @@ def _output_footprint_from_geometry(
         sampling_authority_box=authority,
         source_extent=source_extent,
         authority_profile_id=authority_profile_id,
+        native_compartment_protection=native_protection,
     )
 
 

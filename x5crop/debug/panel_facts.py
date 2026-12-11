@@ -295,7 +295,10 @@ def competition_summary(detection: FinalDetection) -> str:
                 + "]"
             )
         cross_basis = lane.prepared.cross_competition.winner_basis
-        if (competition.common_h_output is not None
+        if (competition.common_phase_output is not None
+                and competition.selected_placement_id == competition.common_phase_output.placement_id):
+            cross_bases.add("COMMON PHASE OUTPUT")
+        elif (competition.common_h_output is not None
                 and competition.selected_placement_id == competition.common_h_output.placement_id):
             cross_bases.add("COMMON OUTPUT")
         elif cross_basis is not None:

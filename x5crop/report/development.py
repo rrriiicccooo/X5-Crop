@@ -54,7 +54,7 @@ def _placement_competition_read_model(competition: object) -> dict[str, Any]:
     # member placements and native footprints inside the competition ledger.
     return {field.name: typed_read_model(getattr(competition, field.name))
             for field in fields(competition)
-            if field.name not in {"common_h_output", "common_h_authority"}}
+            if field.name not in {"common_h_output", "common_h_authority", "common_phase_output"}}
 
 
 def development_report_facts(

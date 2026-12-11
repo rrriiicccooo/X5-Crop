@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...domain import EvidenceState
+from .native_material_compartments import NativeCompartmentRoleRefutation
+from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .template_adjacency_topology import (
     PhaseCandidateAdjacencyAssessment, RegisteredAdjacencyRoleAssociation,
 )
@@ -21,9 +23,13 @@ from .template_native_grid_association import NativeGridAssociationProof, Native
 class PhaseMemberPhysicalRefutation:
     registered_partner_conflicts: tuple[RegisteredAdjacencyRoleAssociation, ...]
     native_grid_conflicts: tuple[NativeGridGapFact, ...]
+    compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation | NativeSceneRoleRefutation, ...] = ()
 
     def __post_init__(self) -> None:
-        if (not (self.registered_partner_conflicts or self.native_grid_conflicts)
+        if (not (self.registered_partner_conflicts or self.native_grid_conflicts or self.compartment_role_conflicts)
+                or len(set(self.compartment_role_conflicts)) != len(self.compartment_role_conflicts)
+                or any(not isinstance(fact, (NativeCompartmentRoleRefutation, NativeTerminalRoleRefutation, NativeSceneRoleRefutation))
+                       for fact in self.compartment_role_conflicts)
                 or len(set(self.registered_partner_conflicts)) != len(self.registered_partner_conflicts)
                 or len(set(self.native_grid_conflicts)) != len(self.native_grid_conflicts)
                 or any(not isinstance(fact, RegisteredAdjacencyRoleAssociation)
@@ -39,6 +45,7 @@ class PhaseMemberPhysicalRefutation:
 def phase_member_physical_refutation(
     adjacency: PhaseCandidateAdjacencyAssessment | None,
     native_grid: NativeGridAssociationProof | None,
+    compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation | NativeSceneRoleRefutation, ...] = (),
 ) -> PhaseMemberPhysicalRefutation | None:
     """Consume the member's own already evaluated physical owners, once.
 
@@ -55,4 +62,5 @@ def phase_member_physical_refutation(
                  else tuple(fact for fact in native_grid.facts
                             if fact.state == EvidenceState.CONTRADICTED
                             and fact.end.coordinate_authorized and fact.next_start.coordinate_authorized))
-    return PhaseMemberPhysicalRefutation(partners, conflicts) if partners or conflicts else None
+    return (PhaseMemberPhysicalRefutation(partners, conflicts, compartment_role_conflicts)
+            if partners or conflicts or compartment_role_conflicts else None)

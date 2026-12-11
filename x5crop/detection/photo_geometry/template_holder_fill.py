@@ -126,11 +126,22 @@ class HolderFillAssessment:
             raise ValueError("holder-fill assessment is inconsistent")
 
 
-def photo_group_outer_from_selected_placement(
-    placement: FormatPlacement | CommonHOutput,
-) -> PhotoGroupOuter:
+def photo_group_outer_from_common_members(placement_id, members, source_geometry) -> PhotoGroupOuter:
+    native_outers = tuple(photo_group_outer_from_selected_placement(member) for member in members)
+    first = native_outers[0]
+    if any(item.axis != first.axis or item.lane_id != first.lane_id for item in native_outers):
+        raise ValueError("photo-group outer requires one native lane and axis")
+    return PhotoGroupOuter(placement_id, first.lane_id, first.axis,
+        FiniteInterval(min(item.lower_px.minimum for item in native_outers),
+                       max(item.lower_px.maximum for item in native_outers)),
+        FiniteInterval(min(item.upper_px.minimum for item in native_outers),
+                       max(item.upper_px.maximum for item in native_outers)),
+        source_geometry.width_state.extent_projection_px())
+
+
+def photo_group_outer_from_selected_placement(placement: FormatPlacement | CommonHOutput) -> PhotoGroupOuter:
     if isinstance(placement, CommonHOutput):
-        if placement.failure is not None or not placement.output_footprints:
+        if not placement.output_footprints or placement.failure is not None:
             raise ValueError("photo-group outer requires a complete common H output")
         if placement.photo_frame_cross is not None:
             if placement.outer_placement is None:
@@ -140,26 +151,8 @@ def photo_group_outer_from_selected_placement(
             # uncertainty; only its selected-output identity changes.
             original=photo_group_outer_from_selected_placement(placement.outer_placement)
             return replace(original,placement_id=placement.placement_id)
-        native_outers = tuple(
-            photo_group_outer_from_selected_placement(member)
-            for member in placement.placements
-        )
-        return PhotoGroupOuter(
-            placement_id=placement.placement_id,
-            lane_id=placement.lane_id,
-            axis=placement.width_axis,
-            lower_px=FiniteInterval(
-                min(item.lower_px.minimum for item in native_outers),
-                max(item.lower_px.maximum for item in native_outers),
-            ),
-            upper_px=FiniteInterval(
-                min(item.upper_px.minimum for item in native_outers),
-                max(item.upper_px.maximum for item in native_outers),
-            ),
-            frame_width_px=(
-                placement.source_scan_geometry.width_state.extent_projection_px()
-            ),
-        )
+        return photo_group_outer_from_common_members(placement.placement_id, placement.placements,
+                                                     placement.source_scan_geometry)
     if not isinstance(placement, FormatPlacement):
         raise TypeError("photo-group outer requires a selected placement")
     first = placement.frames[0]
