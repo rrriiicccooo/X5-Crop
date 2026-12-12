@@ -636,7 +636,8 @@ class MembershipProjectionCoverage:
         if not self.parent_family_id or self.role not in (BoundaryRole.TOP, BoundaryRole.BOTTOM):
             raise ValueError("membership projection requires its parent and role")
         for identities in (self.member_observation_ids, self.member_transition_ids, self.solver_observation_ids):
-            if not identities or tuple(sorted(set(identities), key=str)) != identities:
+            if (not isinstance(identities, tuple) or not identities
+                    or any(str(left) >= str(right) for left, right in zip(identities, identities[1:]))):
                 raise ValueError("membership projection identities are incomplete")
 
 

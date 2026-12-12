@@ -210,6 +210,8 @@ continues across a proposed shared edge. The check can sample between the origin
 The original observation and counterevidence remain available in the report.
 The program can also confirm one photo from measured film stock and connected image content at both ends. It checks
 both proposed edges of an overlap against continuous texture in that same photo.
+When the first photo has conflicting edge readings, the program can use measured film stock and connected image
+content to distinguish the photo boundary from a signal within it. The report keeps the original measurements.
 If the common window is too narrow, the program can use measured film stock, the full outer edge, and connected
 image content to check whether a suspected edge lies inside the photo. The report keeps the measurements. Every
 remaining interpretation still has to fit the same protected crop window and pass the source-wide safety checks.

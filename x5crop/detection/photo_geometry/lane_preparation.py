@@ -1078,8 +1078,21 @@ def prepare_template_lane(
             cross_height_edges, broad_material_edges, (*cross_height_edge_resolutions, *broad_material_edge_resolutions),
             original_sequence, direction=template.direction, maximum_gap=template.gap_prior_px.maximum,
             count=output_slot_count, budget=material_budget)
-    compartment_work = material_budget.work(
-        0 if material_compartments is None and guarded_ordinals is None else material_budget.retained_bytes)
+    leading_role_stage = None
+    if (material_compartments is None and guarded_ordinals is None and full_source_lane
+            and polarity_views.proof.source is not None):
+        from .native_leading_role_front import measure_leading_role_front
+
+        front_transitions = {point.transition_id: point for parent in polarity_views.proof.source.measurements
+                             if parent.coverage.complete for point in parent.transitions}
+        leading_role_stage = measure_leading_role_front(field, sequence_baseline.query,
+            direct_sequence_edges, direct_separator_bands, front_transitions, content_observations,
+            work=material_budget, direction=template.direction)
+        if leading_role_stage is not None:
+            phase_source_domain = replace(phase_source_domain,
+                interior_start_boundaries=leading_role_stage.interior_start_boundaries)
+    compartment_work = material_budget.work(material_budget.retained_bytes if any(
+        item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage)) else 0)
     compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
     compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
     topology_sequence_edges = (
@@ -1233,6 +1246,7 @@ def prepare_template_lane(
         sequence_polarity_views=polarity_views.proof,
         native_aperture_compartments=material_compartments,
         guarded_raster_ordinals=guarded_ordinals,
+        native_leading_role_stage=leading_role_stage,
     )
     template = measurement_plan.template_spec
     provisional_phase = fit_template_phase(

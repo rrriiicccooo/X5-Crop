@@ -118,11 +118,16 @@ def membership_projection_coverage(
         raise ValueError('membership projection repeated material counterevidence')
     by_id = {item.observation_id: item for item in observations}
     represented = {}
+    raw_keys = {}
     for binding in solver_bindings:
         observation = by_id.get(binding.observation_id)
         if observation is not None and binding.has_independent_spatial_support:
-            union = tuple(sorted(observation.transition_ids, key=str))
+            union = raw_keys.get(observation.observation_id)
+            if union is None:
+                union = tuple(sorted(observation.transition_ids, key=str))
+                raw_keys[observation.observation_id] = union
             represented.setdefault((binding.role, union), []).append(binding.observation_id)
+    represented = {key: tuple(sorted(identities, key=str)) for key, identities in represented.items()}
     coverage = []
     for scope in receipt.scopes:
         anchors = set(scope.anchor_observation_ids)
@@ -135,7 +140,7 @@ def membership_projection_coverage(
                 if key not in refs:
                     return None
                 refs.remove(key)
-            identities = tuple(sorted(represented.get((scope.role, union), ()), key=str))
+            identities = represented.get((scope.role, union))
             if not identities:
                 return None
             coverage.append(MembershipProjectionCoverage(scope.parent_family_id, scope.role, members, union, identities))

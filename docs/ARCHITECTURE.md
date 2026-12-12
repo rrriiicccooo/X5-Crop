@@ -605,6 +605,14 @@ texture 上界时才为 `supported`；否则明确为 `tone_unresolved` 或 `mat
 材料测量，原观察、物理区间和角色仍分别保留。完整原峰集合的核验每组执行一次，逐测线仍最多测量
 每个相邻位置的一对边。开发报告从相同的原 profile、峰身份与拟合记录重放。
 
+`native_leading_role_front.py` 核验正向片带首段的原峰归属。同源组有两条已登记 START 解释，且原测线完全
+相同、只在一条测线分别绑定正向峰和后方反向峰时，才读取接面。两种测量尺度的原 RGB 有符号响应须通过
+正向解释的全部原峰区间。原片基取自独立确认的三区域暗分隔，接面两侧分别须与同一片基分量、同一含三区
+原占据单元的照片分量连通。反向峰须完整位于该照片分量内并与同测线接面分离，才可排除其 START 角色。
+原观察、全部历史候选和其他角色仍保留。该反证只传播到 phase 的有效解释选择，按相同原角色在 pitch 前及
+最终 phase 复用。查询、片基、像素范围及带预算的读数随原图报告重放。工作共用原片材池，每个原同源组的
+候选对、占据格、原 RGB 量测和返回账本分别预留。
+
 直接边的三个高度区域均已观察、代表位置之间的取样却因弱色调或不均匀留下反证时，可核验同一边对的
 确定内部。逐 trace 取严格大于左边原生位置上界、严格小于右边原生位置下界的全部像素中心，每条至少
 两个。全部原相邻 trace 须保留，且全部中心须共享同一原生 uint16 RGB 和对应的登记灰度值。
@@ -3750,6 +3758,9 @@ placement；资格缺口和真实矛盾分别保存，不借首选的 W/H/Cross�
 历史 wrapper 继续拥有真实 scope／record、重建过程、未决选择和费用；共享核心不要求或制造历史 key，
 不运行像素、fit、LP、完整输出投影或内容检查，也不选择 winner。普通提案和历史成员共用逐项预算归属
 检查，预算必须按原顺序绑定同一份 output geometry ID，不能借同数量的其它输出预算。
+每个已登记 Cross observation 只排序一次原峰身份。每份原样角色和完整原峰并集的 solver 身份列表只排序
+一次，各成员分别核验原峰并集、成员身份和对应 solver 身份，重复出现在不同范围的完整成员仍各自记录。
+主路径按实际 solver 列表排序及逐成员线性身份核验预留资格工作。
 历史成员的 `gaps=()` 只有在自身准入证明存在、全部适用 native／Grid 邻接确有匹配证明，且原有
 W/H、角色、域、membership、窗口及预算条件均成立时才能表示合格。清空缺口、删除 proof 并清零
 对应工作字段不能建立资格；W unavailable 仍按原 Grid 合同处理，不新增统一否决。
@@ -4871,6 +4882,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
 | `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
 | `photo_geometry/native_frame_rails.py` | 由两条原登记分隔边限定的双尺度原图读区、逐照片采样外包及局部接面归属 |
+| `photo_geometry/native_leading_role_front.py` | 同源竞争原峰的前导片基与照片接面、独立 START 角色反证 |
 | `photo_geometry/template_phase_native_output.py`、`template_cross_numeric_reuse.py` | 历史成员自己的原生域与完整输入核对、同源完整数值复用、独立逐照片输出资格；不借用当前解释权限或选择历史解释 |
 | `photo_geometry/template_member_numeric_work.py`、`template_cross_numeric_work.py`、`template_photo_frame_output_work.py` | 条件原生输出的实际比较、构造／验证／窗口循环与临时内存预留，沿用原历史工作池 |
 | `photo_geometry/template_member_refutation.py` | 归约本成员的明确原生物理反证；保留完整记录，解除具名条件解释的共同窗口义务；不将缺证当排除或选择 winner |

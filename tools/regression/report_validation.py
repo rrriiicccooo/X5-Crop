@@ -2532,6 +2532,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     )
     from x5crop.detection.photo_geometry.template_pitch import SeparatorPitchInput
     from x5crop.detection.photo_geometry.native_contact_material import NativeContactMaterialStage
+    from x5crop.detection.photo_geometry.native_leading_role_front import NativeLeadingRoleStage
     from x5crop.detection.photo_geometry.native_separator_rails import NativeSeparatorRailStage
     from x5crop.detection.photo_geometry.native_frame_contact_stage import NativeFrameContactStage
     from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
@@ -2565,7 +2566,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      CoherentCrossRoleSupport, CoherentCrossRoleWork,
                      PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput, GuardedRasterOrdinalEvidence,
                      NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork,
-                     NativeFrameContactStage):
+                     NativeFrameContactStage, NativeLeadingRoleStage):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -3484,7 +3485,7 @@ def _validate_independent_phase_context(
                           if scope.scope_id == phase.current_competition_scope_id), None)
     if current_scope is not None and current_scope.source_domain is not None:
         captured = current_scope.source_domain
-        if replace(captured, terminal_padding=()) != source_domain:
+        if replace(captured, terminal_padding=(), interior_start_boundaries=()) != source_domain:
             raise ValueError("terminal source scope changed canonical lane geometry")
         source_domain = captured
     if portfolio.source_clipped_phase_retention is not None and (
@@ -3699,9 +3700,22 @@ def _validate_geometry(
                        _read_common_proof(lane["native_compartment_work"], NativeCompartmentWork))
         guarded_ordinals = (None if lane["guarded_raster_ordinals"] is None else
                             _read_common_proof(lane["guarded_raster_ordinals"], GuardedRasterOrdinalEvidence))
+        from x5crop.detection.photo_geometry.native_leading_role_front import NativeLeadingRoleStage
+
+        leading_raw = lane.get('native_leading_role_stage')
+        leading = None if leading_raw is None else _read_common_proof(leading_raw, NativeLeadingRoleStage)
         validate_native_compartment_work(native_work, compartments, lane, record["measurement"],
                                          measurement_plans[lane_id].pixel_bounds, read_proof=_read_common_proof,
-                                         guarded=guarded_ordinals)
+                                         guarded=guarded_ordinals, leading=leading)
+        if leading is not None:
+            from .leading_role_validation import validate_leading_role_summary
+
+            validate_leading_role_summary(leading, native_work, lane, record['measurement'], expected_source_extent,
+                                          read_proof=_read_common_proof)
+        rejected_start_boundaries = () if leading is None else leading.interior_start_boundaries
+        if any((() if scope.source_domain is None else scope.source_domain.interior_start_boundaries)
+               != rejected_start_boundaries for scope in scopes):
+            raise ValueError('phase competition lost its original leading role counterevidence')
         if guarded_ordinals is not None:
             from .guarded_raster_ordinal_validation import validate_guarded_raster_summary
 
@@ -5270,6 +5284,14 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 raise ValueError("development terminal padding changed production facts")
             if production["native_compartment_work"] != raw_compartment_work:
                 raise ValueError("development native aperture work changed production facts")
+            raw_leading = production.get('native_leading_role_stage')
+            domain = lane['phase_input'].get('source_domain')
+            read_rejected = [] if raw_leading is None else sorted({read['plan']['conflicting_edge_id']
+                for read in raw_leading['reads'] if read['conflict_is_inside']})
+            if (domain is not None and domain['interior_start_boundaries'] != read_rejected
+                    or raw_leading is not None and production['native_leading_role_content']
+                    != record['development']['measurement']['content_occupancy']):
+                raise ValueError('leading photo role changed its original phase or source content')
             from .contact_material_validation import validate_original_contact_material_inputs
             validate_original_contact_material_inputs(contact_work, lane, production, read_proof=_read_common_proof,
                 content_occupancy=record['development']['measurement']['content_occupancy'])

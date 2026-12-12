@@ -117,6 +117,7 @@ from .sequence_polarity_model import SequencePolarityProof, SequencePolarityWork
 from .separator_observations import NativeSeparatorCoreWork
 from .native_contact_material import NativeContactMaterialStage
 from .native_aperture_compartments import NativeApertureCompartmentEvidence
+from .native_leading_role_front import NativeLeadingRoleStage
 from .native_separator_rails import NativeSeparatorRailStage
 from .native_terminal_padding_model import NativeSourceTerminalWork
 from .coherent_cross_roles import CoherentCrossRoleWork
@@ -385,6 +386,7 @@ class RegisteredTemplateLane:
     sequence_polarity_views: SequencePolarityProof | None = field(default=None, kw_only=True)
     native_aperture_compartments: NativeApertureCompartmentEvidence | None = field(default=None, kw_only=True)
     guarded_raster_ordinals: GuardedRasterOrdinalEvidence | None = field(default=None, kw_only=True)
+    native_leading_role_stage: NativeLeadingRoleStage | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.measurement_plan, TemplateMeasurementPlan):
@@ -447,8 +449,12 @@ class RegisteredTemplateLane:
         native_work = self.measurement_work.native_compartment_work
         compartments = self.native_aperture_compartments
         guarded = self.guarded_raster_ordinals
-        if (((compartments is not None or guarded is not None) != (native_work is not None and native_work.retained_bytes > 0))
-                or (compartments is not None and guarded is not None)
+        front = self.native_leading_role_stage
+        sources = sum(item is not None for item in (compartments, guarded, front))
+        if ((bool(sources) != (native_work is not None and native_work.retained_bytes > 0))
+                or sources > 1
+                or front is not None and (not isinstance(front, NativeLeadingRoleStage)
+                    or front.source_id != native_work.source_id or front.lane_id != self.lane.domain.lane_id)
                 or guarded is not None and (not isinstance(guarded, GuardedRasterOrdinalEvidence)
                     or guarded.source_id != native_work.source_id or guarded.lane_id != self.lane.domain.lane_id
                     or guarded.width_axis != self.width_axis or len(guarded.partition.compartments) != self.output_slot_count)
@@ -932,6 +938,11 @@ class PreparedTemplateLane(RegisteredTemplateLane):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        front = self.native_leading_role_stage
+        expected_front_roles = () if front is None else front.interior_start_boundaries
+        domain = self.phase_input.source_domain
+        if (() if domain is None else domain.interior_start_boundaries) != expected_front_roles:
+            raise ValueError('prepared phase changed its original leading role counterevidence')
         snapshots = self.phase_projection_snapshots
         if ((None if snapshots is None else snapshots.work) != self.measurement_work.projection_snapshot_work
                 or snapshots is not None and not isinstance(snapshots, PhaseProjectionSnapshotPortfolio)):

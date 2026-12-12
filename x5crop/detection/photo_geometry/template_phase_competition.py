@@ -1283,6 +1283,19 @@ def fit_template_phase(
         return _candidate_respects_phase_anchor_ceiling(
             candidate.fit, effective_phase_anchor_authority_ceiling)
 
+    interior_starts = frozenset() if source_domain is None else frozenset(source_domain.interior_start_boundaries)
+
+    def crossed_front(candidate):
+        return bool(interior_starts) and candidate is not None and any(
+            binding is not None and binding.observation_id in interior_starts
+            and role.role == BoundaryRole.START for role, binding in zip(
+                candidate.fit.template.roles, candidate.fit.role_bindings, strict=True))
+
+    if interior_starts:
+        canonical_projection_records = tuple((original, projected, projection)
+            for original, projected, projection in canonical_projection_records
+            if not crossed_front(original if projected is None else projected))
+
     eligible_records: tuple[
         tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None], ...
     ] = (
@@ -1301,6 +1314,7 @@ def fit_template_phase(
                 holder_slack_px=width0 * 0.04,
             )
             and respects_phase_anchor_authority_ceiling(candidate)
+            and not crossed_front(candidate)
         )
     )
     terminal_records = tuple(

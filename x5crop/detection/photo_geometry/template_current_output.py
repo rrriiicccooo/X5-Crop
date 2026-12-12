@@ -250,20 +250,23 @@ def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
     by_id = {observation.observation_id: observation for observation in observations}
     raw = sum(len(observation.transition_ids) for observation in observations)
     raw_max = max((len(observation.transition_ids) for observation in observations), default=0)
+    anchors = sum(len(scope.anchor_observation_ids) for scope in scopes)
+    represented_raw = sum(len(by_id[binding.observation_id].transition_ids)
+        for binding in (*inputs.top_bindings, *inputs.bottom_bindings) if binding.observation_id in by_id)
     union_total = union_max = 0
     for scope in scopes:
         for group in scope.maximal_member_groups:
             size = sum(0 if identity not in by_id else len(by_id[identity].transition_ids) for identity in group)
             union_total += size
             union_max = max(union_max, size)
-    # Dictionary/tuple formation, sorting each original and complete union,
-    # and all three identity checks in each coverage fact. No pixels or fits.
-    work = 256 + 8*(c+b+s+members
+    # Solver lists are sorted per exact role/union key. Each retained group
+    # still checks all returned identities and its literal raw union.
+    work = 256 + 8*(c+b+s+members+anchors+4*represented_raw
         + raw*(1+raw_max.bit_length())
         + union_total*(1+union_max.bit_length())
         + members*(1+members.bit_length())
-        + groups*b*(1+b.bit_length()))
-    peak = planning_peak + 256*(raw+union_total+members+groups*b+c+b+s)
+        + b*(1+b.bit_length()) + groups*(b+1))
+    peak = planning_peak + 256*(raw+union_total+members+anchors+groups*b+c+b+s)
     context = 2048 + 32*(c+b+s)
     return _MembershipPlan(True, planning, work, peak, context,
         planning_peak_bytes=planning_peak)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...domain import Box, FiniteInterval, WorkspaceExtent
+from ...domain import Box, FiniteInterval, ObservationId, WorkspaceExtent
 from .axis_layout import axis_interval
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import AuthoritySide, BoundaryAxis
@@ -23,6 +23,7 @@ class PhaseSourceDomain:
     source_extent: WorkspaceExtent
     width_axis: BoundaryAxis
     terminal_padding: tuple[NativeSourceTerminalPadding, ...] = ()
+    interior_start_boundaries: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -43,6 +44,12 @@ class PhaseSourceDomain:
                 or self.terminal_padding and self.sampling_authority_box != Box(
                     0, 0, self.source_extent.width, self.source_extent.height)):
             raise ValueError("terminal padding needs the complete true TIFF domain")
+        if (not isinstance(self.interior_start_boundaries, tuple)
+                or any(not isinstance(item, ObservationId) for item in self.interior_start_boundaries)
+                or tuple(sorted(set(self.interior_start_boundaries), key=str)) != self.interior_start_boundaries
+                or self.interior_start_boundaries and self.sampling_authority_box != Box(
+                    0, 0, self.source_extent.width, self.source_extent.height)):
+            raise ValueError('leading photo role counterevidence requires its complete original source')
         source_boundary_sides(self.sampling_authority_box, self.source_extent)
 
     def validate_registration(
