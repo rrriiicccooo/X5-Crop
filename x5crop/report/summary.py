@@ -263,6 +263,12 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     "native_leading_role_stage": lane.prepared.native_leading_role_stage,
                     "native_leading_role_content": core.content_occupancy,
                 } if lane.prepared.native_leading_role_stage is not None else {}),
+                **({"native_optical_content": core.content_occupancy}
+                   if lane.prepared.native_leading_role_stage is None
+                   and lane.primary_output_qualification is not None
+                   and lane.primary_output_qualification.evidence is not None
+                   and lane.primary_output_qualification.evidence.optical_attempt is not None
+                   and lane.primary_output_qualification.evidence.optical_attempt.protection is not None else {}),
                 **({"native_leading_role_raw_bands": lane.prepared.raw_material_bands}
                    if lane.prepared.native_leading_role_stage is not None
                    and lane.prepared.native_leading_role_stage.interior_separator_read is not None else {}),

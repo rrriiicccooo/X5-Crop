@@ -64,7 +64,7 @@ def read_current_cross_recovery_source(lane, *, source_output_count, read_proof)
         source_output_count=source_output_count)
 
 
-def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, read_proof,
+def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, source_id, read_proof,
                                      common_phase_selected=False):
     capture, qualification = read_current_output_records(lane, read_proof=read_proof)
     source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
@@ -99,7 +99,7 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
         if lane['phase_status'] != 'resolved' or not evidence.outputs:
             raise ValueError('optical protection requires its independently selected photo sequence')
         validate_optical_compartment_attempt(evidence.optical_attempt, lane, evidence.outputs[0].source_extent,
-                                             read_proof=read_proof)
+                                             source_id=source_id, read_proof=read_proof)
     alignment = lane['template_alignment']
     context = evidence.cross_context
     competition = context.competition

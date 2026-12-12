@@ -621,11 +621,13 @@ def reconstruct_photo_geometry(
             target.output_footprints if common_phase_output is not None or common_h_output is not None
             else () if proposal is None else proposal.output_footprints
         )
+        proof = primary_qualification.evidence
+        independent_cross_coverage = proof is not None and proof.covers_unresolved_cross
         content_assessment = (
             None if target is None or len(target_outputs) != target.output_slot_count
             or common_phase_output is None and (lane.phase_competition.status != PhaseFitStatus.RESOLVED
                 or common_h_output is None and lane.cross_competition.status != CrossFitStatus.RESOLVED
-                    and not raster_output)
+                    and not independent_cross_coverage)
             or (common_h_authority is not None and common_h_authority.state != EvidenceState.SUPPORTED)
             else content_veto_assessment(
                 target, tuple(item.required_source_footprint for item in target_outputs),

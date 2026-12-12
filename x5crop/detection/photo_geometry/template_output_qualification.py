@@ -421,15 +421,24 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
             from .native_compartment_output import cover_optical_compartments
             from .output_model import OutputBoundaryUse
             from .template_output import template_direct_use_budget_assessment
+
+            competition = cross_context.competition
+            registered_cross = (competition.status == CrossFitStatus.RESOLVED
+                and cross_context.membership_projection_complete and not cross_context.local_refinements_closed
+                and cross_context.membership_state == MembershipState.COMPLETE
+                and all(state == MembershipState.COMPLETE for state in cross_context.membership_scope_states))
+            variable_cross = (competition.status == CrossFitStatus.UNRESOLVED
+                and competition.failure_kind == CrossFailureKind.NON_EQUIVALENT_FITS
+                and competition.runner_up is not None
+                and competition.runner_up.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+                and placement.enclosing_support_aperture_authority.state != EvidenceState.CONTRADICTED
+                and optical_compartment_protection is not None and optical_compartment_protection.stock_origin is not None)
             if (direct.aperture_domain_required_role_indices
                     or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
                     or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
                     or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
-                    or cross_context.competition.status != CrossFitStatus.RESOLVED
-                    or cross_context.competition.aperture_aspect_ratio_authority.blocks_cross_resolution
-                    or not cross_context.membership_projection_complete or cross_context.local_refinements_closed
-                    or cross_context.membership_state != MembershipState.COMPLETE
-                    or any(state != MembershipState.COMPLETE for state in cross_context.membership_scope_states)
+                    or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
+                    or not (registered_cross or variable_cross)
                     or cover_optical_compartments(placement, optical_original_outputs, optical_compartment_protection) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,

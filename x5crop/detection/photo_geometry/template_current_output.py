@@ -14,7 +14,7 @@ from .native_compartment_output import cover_optical_compartments
 from .native_compartment_work import NativeCompartmentBudget
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
-from .output_model import OutputFootprint, DirectUseBudgetAssessment
+from .output_model import OutputBoundaryUse, OutputFootprint, DirectUseBudgetAssessment
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment
 from .template_cross_model import CrossFailureKind, CrossFitStatus
 from .template_frame_width import SourceFrameWidthAuthority
@@ -130,6 +130,11 @@ class CurrentOutputEvidence:
     optical_attempt: OpticalCompartmentAttempt | None = None
     optical_original_outputs: tuple[OutputFootprint, ...] = ()
     check: IndependentGeometryCheck = field(init=False)
+
+    @property
+    def covers_unresolved_cross(self):
+        return (self.raster_axis_coverage is not None or bool(self.optical_original_outputs)
+                and self.cross_context.competition.status == CrossFitStatus.UNRESOLVED)
 
     def __post_init__(self):
         optical = None if self.optical_attempt is None else self.optical_attempt.protection
@@ -256,28 +261,43 @@ def optical_compartment_budget(lane, qualification, frame_cross, source_id):
 
 
 def qualify_optical_compartments(lane, qualification, frame_cross, field, content):
-    """Recover a current output whose unfinished local Cross can be contained physically."""
+    """Recover a current output whose uncertain Cross can be contained physically."""
     from .template_photo_frame_collection import PhotoFrameCrossFailureKind
     from .template_family_membership import MembershipState
 
     evidence = qualification.evidence
     donor = lane.native_leading_role_stage
     read = None if donor is None else donor.interior_separator_read
-    if (evidence is None or qualification.gap != PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE
+    if (evidence is None or qualification.gap not in (PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE,
+                                                     PhaseMemberOutputGap.CROSS_UNRESOLVED)
             or lane.phase_competition.status != PhaseFitStatus.RESOLVED
             or frame_cross is not None and frame_cross.failure_kind != PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE
-            or read is None or read.witness is None or read.reference is None
-            or not evidence.cross_context.membership_projection_complete
-            or evidence.cross_context.membership_state != MembershipState.COMPLETE
-            or any(state != MembershipState.COMPLETE for state in evidence.cross_context.membership_scope_states)
             or evidence.placement.source_scan_geometry != evidence.cross_context.initial_source_scan_geometry
             or evidence.phase.direct_role_binding_authority.aperture_domain_required_role_indices
             or any(budget.state != EvidenceState.SUPPORTED for budget in evidence.budgets)):
         return qualification
-    query = lane.sequence_polarity_views.source.normalization_baseline.query
+    context = evidence.cross_context
+    unresolved = qualification.gap == PhaseMemberOutputGap.CROSS_UNRESOLVED
+    if unresolved:
+        cross = context.competition
+        if (cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS or cross.runner_up is None
+                or cross.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                or evidence.placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                or evidence.placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED):
+            return qualification
+    elif (read is None or read.witness is None or read.reference is None
+            or not context.membership_projection_complete or context.membership_state != MembershipState.COMPLETE
+            or any(state != MembershipState.COMPLETE for state in context.membership_scope_states)):
+        return qualification
+    polarity = lane.sequence_polarity_views
+    if polarity is None or polarity.source is None or polarity.source.normalization_baseline is None:
+        return qualification
+    query = polarity.source.normalization_baseline.query
     work = optical_compartment_budget(lane, qualification, frame_cross, field.source_id)
-    result = measure_optical_compartments(field, query, content, read.reference, donor.donor_band_id,
-                                         evidence.placement.output_slot_count, work)
+    reference = None if unresolved else read.reference
+    donor_id = None if unresolved else donor.donor_band_id
+    result = measure_optical_compartments(field, query, content, reference, donor_id,
+        evidence.placement.output_slot_count, work, polarity=polarity, bands=lane.separator_bands)
     if result is None:
         return qualification
     outputs = cover_optical_compartments(evidence.placement, evidence.outputs, result.protection)
@@ -391,7 +411,14 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
                         budgets = tuple(template_direct_use_budget_assessment(placement, output)
                                         for output in outputs)
                         raster_bytes = size
-        if raster_proof is None:
+        physical_cross_candidate = (
+            cross.status == CrossFitStatus.UNRESOLVED and cross.failure_kind == CrossFailureKind.NON_EQUIVALENT_FITS
+            and phase.status == PhaseFitStatus.RESOLVED and source_domain is not None
+            and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
+            and source_reconciliation.lane_ids == (placement.lane_id,)
+            and placement.source_scan_geometry == captured.source_geometry
+            and lane.cross_input.photo_frame_measurement_scope is None)
+        if raster_proof is None and not physical_cross_candidate:
             return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')
     groups = lane.cross_input.longitudinal_support_domain_groups_px
     try:

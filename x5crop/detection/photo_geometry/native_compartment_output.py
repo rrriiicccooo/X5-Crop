@@ -73,6 +73,15 @@ def cover_optical_compartments(placement, outputs, protection):
                    or output.sampling_authority_box != Box(0, 0, extent.width, extent.height) for output in outputs)):
         return ()
     intervals = protection.photo_intervals
+    collar = protection.terminal_collar
+    if collar is not None:
+        terminal = collar.protected_extent_px
+        long = intervals[-1 if collar.increasing_side else 0][0]
+        known = [point[axis_index] for output in outputs for point in output.envelope.canonical_source_footprint]
+        if (terminal.width >= placement.sequence_fit.template.frame_width_px.minimum
+                or not (long.contains(terminal.minimum) and long.contains(terminal.maximum))
+                or (max(known) > terminal.minimum if collar.increasing_side else min(known) < terminal.maximum)):
+            return ()
     if placement.sequence_fit.template.direction < 0:
         intervals = intervals[::-1]
     rebuilt = []

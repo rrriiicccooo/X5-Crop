@@ -3829,6 +3829,7 @@ def _validate_geometry(
         proposal = lane["placement_proposal"]
         from .current_output_validation import validate_current_output_geometry
         validate_current_output_geometry(lane, reconciliation=reconciliation,
+            source_id=record['measurement']['source_id'],
             output_authority_supported=(record['decision']['status'] == 'approved_auto' or any(
                 check['code'] == 'selected_output_footprint' and check['evaluated']
                 and check['state'] == EvidenceState.SUPPORTED.value
@@ -5376,6 +5377,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             read_rejected = [] if leading is None else list(leading.interior_start_boundaries)
             if (domain is not None and domain['interior_start_boundaries'] != read_rejected
                     or raw_leading is not None and production['native_leading_role_content']
+                    != record['development']['measurement']['content_occupancy']
+                    or 'native_optical_content' in production and production['native_optical_content']
                     != record['development']['measurement']['content_occupancy']
                     or leading is not None and leading.interior_separator_read is not None
                     and production.get('native_leading_role_raw_bands') != lane['observations']['raw_material_bands']

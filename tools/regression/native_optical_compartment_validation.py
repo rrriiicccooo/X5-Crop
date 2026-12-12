@@ -9,7 +9,7 @@ from x5crop.detection.photo_geometry.model import (
 from x5crop.detection.photo_geometry.native_aperture_raster import (
     _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
 )
-from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_contact_separator import (
     reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
@@ -17,7 +17,7 @@ from x5crop.detection.photo_geometry.native_leading_role_front import NativeLead
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_optical_compartments import (
     measured_compartment_normal_intervals, optical_compartment_intervals, optical_compartment_kernels,
-    optical_compartment_rail_connections, optical_compartment_rail_plan, optical_stock_core_plan,
+    optical_compartment_rail_connections, optical_compartment_rail_plan, optical_stock_core_plans,
     optical_stock_wall, optical_terminal_limits, reserve_optical_compartment_plan,
     reserve_optical_compartment_prefixes, reserve_optical_compartment_rails, reserve_optical_compartment_terminals,
 )
@@ -25,15 +25,17 @@ from x5crop.detection.photo_geometry.native_optical_exterior import (
     OpticalExteriorObservation, replay_optical_prefix_lengths, replay_optical_signed_cuts,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack
+from x5crop.detection.photo_geometry.native_optical_stock_origin import anchored_stock_origin_wall, replay_optical_stock_origin
+from x5crop.detection.photo_geometry.native_optical_terminal_collar import replay_optical_terminal_collar
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_interval_registration, stock_candidate_runs
+from x5crop.detection.photo_geometry.observation_types import SeparatorBandObservation
 from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
 
 from .native_contact_separator_validation import _replay_core_color
 
 
 def _replay_walls(proof, query, shape, reference, count, work):
-    if not reserve_optical_compartment_plan(query, count, work) or not reserve_stock_interval_registration(
-            shape, query, reference, work):
+    if not reserve_stock_interval_registration(shape, query, reference, work):
         raise ValueError("optical stock lost its original stripe reservation")
     kernels = optical_compartment_kernels(query)
     narrow = 2 * SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
@@ -42,21 +44,32 @@ def _replay_walls(proof, query, shape, reference, count, work):
         raise ValueError("optical stock lost a registered dark band")
     walls = []
     planes = np.asarray(reference.planes)
-    for span, read in zip(candidates, proof.stock_reads, strict=True):
-        plan = optical_stock_core_plan(query, shape, span, kernels)
-        if not spectral_contact_core_preflight(plan, planes, work):
-            raise ValueError("optical stock exceeded its original core allowance")
-        held = reserve_spectral_contact_core(plan, work)
-        rgb, classified = _replay_core_color(read, plan, planes, work, held)
-        wall = optical_stock_wall(plan, rgb.astype(np.uint16, copy=False), classified, work)
+    origin = proof.stock_origin
+    donor_wall_closed = origin is None
+    for span, reads in zip(candidates, proof.stock_reads, strict=True):
+        plans = optical_stock_core_plans(query, shape, span, kernels)
+        if not 1 <= len(reads) <= len(plans):
+            raise ValueError("optical stock lost its extent of core reads")
+        wall = None
+        for plan, read in zip(plans, reads):
+            if wall is not None or not spectral_contact_core_preflight(plan, planes, work):
+                raise ValueError("optical stock did not follow its original bounded core search")
+            held = reserve_spectral_contact_core(plan, work)
+            rgb, classified = _replay_core_color(read, plan, planes, work, held)
+            wall = optical_stock_wall(plan, rgb.astype(np.uint16, copy=False), classified, work)
         if wall is not None:
             walls.append(wall)
-    if work.exhausted or len(walls) != count - 1:
+            if not donor_wall_closed:
+                donor_wall_closed = anchored_stock_origin_wall(origin, span, plan.core_interval)
+        elif len(reads) != len(plans):
+            raise ValueError("optical stock skipped an original bounded core")
+    if (work.exhausted or not donor_wall_closed
+            or len(walls) != count - 1 + (proof.terminal_collar is not None)):
         raise ValueError("optical stock lost its complete source walls")
     return walls, kernels
 
 
-def _replay_scenes(proof, occupancy, query, limits, shape, planes, walls, work):
+def _replay_scenes(proof, occupancy, query, limits, planes, work):
     cells = _scene_candidate_cells(occupancy, (), query, source_limits=limits)
     if (not reserve_scene_inventory(work, occupancy.occupied_cell_count)
             or not reserve_scene_color_reads(work, cells, len(planes), record_colors=True)
@@ -71,40 +84,53 @@ def _replay_scenes(proof, occupancy, query, limits, shape, planes, walls, work):
             raise ValueError("optical stock changed an original scene cell read")
         if np.max(np.asarray(rgb) @ normals.T + offsets) > 0:
             region = spatial_support_region_index(query.trace_positions_px, (box.left + box.right - 1) / 2)
-            witnesses.append((box, region))
-    result = observe_material_partition(shape, tuple((wall.first, wall.material) for wall in walls),
-        query.trace_positions_px, tuple(witnesses), trace_guard_px=1, expected_photo_count=len(walls)+1, work_budget=work)
-    if result is None or result != proof.partition:
-        raise ValueError("optical stock changed the original connected photo compartments")
-    return result
+            witnesses.append((box, region, identity))
+    return tuple(witnesses)
 
 
-def validate_optical_compartment_attempt(attempt, lane, extent, *, read_proof):
+def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, read_proof):
     receipt, proof = attempt.work, attempt.protection
-    donor = read_proof(lane['native_leading_role_stage'], NativeLeadingRoleStage)
-    read = donor.interior_separator_read
+    signed = any(step.stage == NativeCompartmentStage.STOCK_OPTICAL_ORIGIN_PLAN for step in receipt.steps)
     polarity = read_proof(lane['sequence_polarity_views'], SequencePolarityProof)
-    if (read is None or read.reference is None or read.witness is None or polarity.source is None
-            or polarity.source.normalization_baseline is None
-            or donor.source_extent != extent or donor.lane_id != lane['lane_id']
-            or receipt.source_id != donor.source_id or receipt.lane_id != donor.lane_id
+    if (polarity.source is None or polarity.source.normalization_baseline is None
+            or receipt.source_id != source_id or receipt.lane_id != lane['lane_id']
             or receipt.source_peak_bytes > lane['peak_temporary_bytes']):
-        raise ValueError("optical stock lost its independent original donor or source")
+        raise ValueError("optical stock lost its original source or paid measurements")
+    donor_id = None
+    reference = None
+    if not signed and lane['cross_status'] == 'resolved':
+        donor = read_proof(lane['native_leading_role_stage'], NativeLeadingRoleStage)
+        read = donor.interior_separator_read
+        if (read is None or read.reference is None or read.witness is None
+                or donor.source_extent != extent or donor.lane_id != lane['lane_id']
+                or receipt.source_id != donor.source_id or receipt.lane_id != donor.lane_id):
+            raise ValueError("optical stock lost its independent original donor")
+        donor_id, reference = donor.donor_band_id, read.reference
     if proof is None:
         return
     query = polarity.source.normalization_baseline.query
-    if (proof.source_id, proof.lane_id, proof.query_id, proof.donor_band_id) != (
-            donor.source_id, donor.lane_id, query.query_id, donor.donor_band_id):
-        raise ValueError("optical stock changed its original source, query or donor")
-    occupancy, = tuple(read_proof(row, ContentOccupancyObservationSet) for row in lane['native_leading_role_content']
-                       if row['lane_id'] == proof.lane_id)
     axis = query.boundary_axis
     shape = (extent.width, extent.height) if axis == BoundaryAxis.X else (extent.height, extent.width)
     count = lane['template_spec']['count']
     work = NativeCompartmentBudget(receipt.source_id, receipt.lane_id, available_value_visits=receipt.available_value_visits,
         persistent_input_bytes=receipt.persistent_input_bytes, maximum_temporary_bytes=receipt.maximum_temporary_bytes)
-    walls, kernels = _replay_walls(proof, query, shape, read.reference, count, work)
-    plan = optical_compartment_rail_plan(shape, axis, donor.source_id, donor.lane_id, donor.donor_band_id, walls, kernels)
+    if not reserve_optical_compartment_plan(query, count, work):
+        raise ValueError("optical stock changed its original plan allowance")
+    if signed:
+        reference = proof.stock_origin
+        bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane['separator_bands'])
+        if reference is None or not replay_optical_stock_origin(reference, shape, query, polarity, bands, work):
+            raise ValueError("optical stock changed its independently signed donor")
+        donor_id = reference.plan.band_id
+    if (reference is None or (proof.stock_origin is not None) != signed
+            or (proof.source_id, proof.lane_id, proof.query_id, proof.donor_band_id) != (
+                source_id, lane['lane_id'], query.query_id, donor_id)):
+        raise ValueError("optical stock changed its original source, query or donor")
+    content = lane.get('native_leading_role_content', lane.get('native_optical_content', ()))
+    occupancy, = tuple(read_proof(row, ContentOccupancyObservationSet) for row in content
+                       if row['lane_id'] == proof.lane_id)
+    walls, kernels = _replay_walls(proof, query, shape, reference, count, work)
+    plan = optical_compartment_rail_plan(shape, axis, source_id, lane['lane_id'], donor_id, walls, kernels)
     if not reserve_optical_compartment_rails(plan, work):
         raise ValueError("optical rails exceeded their original source allowance")
     masks = tuple(replay_optical_signed_cuts(groups, plan, rows)
@@ -117,7 +143,18 @@ def validate_optical_compartment_attempt(attempt, lane, extent, *, read_proof):
     if terminals is None:
         raise ValueError("optical rails lost their measured open source ends")
     limits, exterior_rgb = terminals
-    partition = _replay_scenes(proof, occupancy, query, limits, shape, np.asarray(read.reference.planes), walls, work)
+    scenes = _replay_scenes(proof, occupancy, query, limits, np.asarray(reference.planes), work)
+    collar = proof.terminal_collar
+    if collar is not None:
+        if not replay_optical_terminal_collar(collar, plan, walls, masks, contacts, limits, scenes, query,
+                                             polarity, work):
+            raise ValueError("optical terminal changed its original opaque strip and common rail contacts")
+        walls = walls[:-1] if collar.increasing_side else walls[1:]
+    partition = observe_material_partition(shape, tuple((wall.first, wall.material) for wall in walls),
+        query.trace_positions_px, tuple((box, region) for box, region, _ in scenes),
+        trace_guard_px=1, expected_photo_count=count, work_budget=work)
+    if partition is None or partition != proof.partition:
+        raise ValueError("optical stock changed the original connected photo compartments")
     plan, spans = optical_compartment_intervals(plan, partition, limits)
     if not reserve_optical_compartment_prefixes(plan, work):
         raise ValueError("optical rails exceeded their original per-column pixel allowance")

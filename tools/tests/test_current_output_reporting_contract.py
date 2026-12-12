@@ -14,6 +14,8 @@ from x5crop.detection.photo_geometry.source_geometry import SourceGeometryReconc
 from x5crop.detection.photo_geometry.template_current_output import CurrentOutputQualification, qualify_current_primary
 from x5crop.report.read_models import typed_read_model
 
+SOURCE_ID = 'fixture-source'
+
 
 def _report_lane(prepared, proposal, qualification):
     cross = prepared.cross_competition
@@ -71,7 +73,7 @@ class CurrentOutputReportingContractTest(unittest.TestCase):
                    side_effect=AssertionError('report reading must not solve native/Grid again')):
             self.assertEqual(_read_common_proof(raw, CurrentOutputQualification), self.qualification)
             validate_current_output_geometry(self.lane, reconciliation=self.reconciliation,
-                output_authority_supported=True, read_proof=_read_common_proof)
+                output_authority_supported=True, source_id=SOURCE_ID, read_proof=_read_common_proof)
 
     def test_derived_qualification_and_work_cannot_be_relabelled(self):
         for path in (('geometry_state',), ('work', 'work_units'),
@@ -93,7 +95,7 @@ class CurrentOutputReportingContractTest(unittest.TestCase):
             available_temporary_bytes=1_000_000)
         lane = _report_lane(prepared, proposal, qualification)
         validate_current_output_geometry(lane, reconciliation=reconciliation,
-            output_authority_supported=True, read_proof=_read_common_proof)
+            output_authority_supported=True, source_id=SOURCE_ID, read_proof=_read_common_proof)
         proof = lane['primary_output_qualification']['evidence']['native_grid']
         fact = next(item for item in proof['facts'] if item['signed_gap_interval_px'] is not None)
         fact['signed_gap_interval_px'] = {
@@ -104,19 +106,19 @@ class CurrentOutputReportingContractTest(unittest.TestCase):
         _read_common_proof(lane['primary_output_qualification'], CurrentOutputQualification)
         with self.assertRaisesRegex(ValueError, 'native/Grid bounds'):
             validate_current_output_geometry(lane, reconciliation=reconciliation,
-                output_authority_supported=True, read_proof=_read_common_proof)
+                output_authority_supported=True, source_id=SOURCE_ID, read_proof=_read_common_proof)
 
     def test_ordinary_report_cannot_borrow_a_different_source_or_output(self):
         other_parent = SourceGeometryReconciliation(('other-lane',),
             self.reconciliation.source_geometries)
         with self.assertRaisesRegex(ValueError, 'produced source'):
             validate_current_output_geometry(self.lane, reconciliation=other_parent,
-                output_authority_supported=True, read_proof=_read_common_proof)
+                output_authority_supported=True, source_id=SOURCE_ID, read_proof=_read_common_proof)
         raw = deepcopy(self.lane)
         raw['placement_proposal']['output_footprints'][0]['geometry_id'] = 'foreign-output'
         with self.assertRaisesRegex(ValueError, 'different proposal'):
             validate_current_output_geometry(raw, reconciliation=self.reconciliation,
-                output_authority_supported=True, read_proof=_read_common_proof)
+                output_authority_supported=True, source_id=SOURCE_ID, read_proof=_read_common_proof)
 
     def test_own_work_and_development_copy_must_match(self):
         raw = deepcopy(self.lane)
@@ -136,7 +138,7 @@ class CurrentOutputReportingContractTest(unittest.TestCase):
             available_temporary_bytes=1_000_000)
         lane = _report_lane(prepared, proposal, qualification)
         validate_current_output_geometry(lane, reconciliation=reconciliation,
-            output_authority_supported=False, read_proof=_read_common_proof)
+            output_authority_supported=False, source_id=SOURCE_ID, read_proof=_read_common_proof)
         with self.assertRaisesRegex(ValueError, 'independently qualified geometry'):
             validate_current_output_geometry(lane, reconciliation=reconciliation,
-                output_authority_supported=True, read_proof=_read_common_proof)
+                output_authority_supported=True, source_id=SOURCE_ID, read_proof=_read_common_proof)

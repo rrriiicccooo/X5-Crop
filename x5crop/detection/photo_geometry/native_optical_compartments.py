@@ -22,6 +22,8 @@ from .native_optical_exterior import (
     OpticalExteriorObservation, OpticalExteriorPlan, _original_prefix_lengths, _signed_cuts, _trace_window,
     connected_rail_ranges, optical_frame_protection,
 )
+from .native_optical_stock_origin import OpticalStockOriginRead, anchored_stock_origin_wall, observe_optical_stock_origin
+from .native_optical_terminal_collar import OpticalTerminalCollarRead, measure_optical_terminal_collar
 from .native_photo_material_membership import _pack
 from .native_stock_partition import _stock_interval_registration, stock_divider_core_interval
 
@@ -56,7 +58,7 @@ class NativeOpticalCompartmentProtection:
     query_id: str
     donor_band_id: ObservationId
     stock_medians_hex: str
-    stock_reads: tuple[OpticalStockCoreRead, ...]
+    stock_reads: tuple[tuple[OpticalStockCoreRead, ...], ...]
     optical_median_blocks: tuple[tuple[str, ...], tuple[str, ...]]
     terminal_column_rgb_hex: tuple[str, str]
     original_scene_colors: tuple[tuple[Box, ObservationId, tuple[float, float, float]], ...]
@@ -64,13 +66,17 @@ class NativeOpticalCompartmentProtection:
     exterior: OpticalExteriorObservation
     exterior_prefix_masks: tuple[tuple[str, ...], tuple[str, ...]]
     photo_intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
+    stock_origin: OpticalStockOriginRead | None = None
+    terminal_collar: OpticalTerminalCollarRead | None = None
 
     def __post_init__(self):
         plan = self.exterior.plan
         if (not self.query_id or (self.source_id, self.lane_id, self.donor_band_id)
                 != (plan.source_id, plan.lane_id, plan.contact_id)
+                or self.stock_origin is not None and self.stock_origin.plan.band_id != self.donor_band_id
                 or len(self.partition.compartments) != len(self.photo_intervals)
                 or len(self.stock_reads) < len(self.photo_intervals) - 1
+                or any(not 1 <= len(reads) <= 3 for reads in self.stock_reads)
                 or tuple(_trace_window(long) for long, _ in self.photo_intervals) != plan.protected_trace_windows
                 or any(len(item.intersected_ordinals) > 1 for item in self.partition.unassigned)):
             raise ValueError("optical photo protection lost its complete original source or compartments")
@@ -99,10 +105,14 @@ def reserve_optical_compartment_plan(query, count, work):
     return work.reserve(NativeCompartmentStage.STOCK_OPTICAL_PLAN, work_bound, work_bound)
 
 
-def optical_stock_core_plan(query, shape, span, kernels):
+def optical_stock_core_plans(query, shape, span, kernels):
     short = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
-    return OpticalStockCorePlan(shape, stock_divider_core_interval(query, span),
-                                query.trace_positions_px, short, kernels)
+    center = stock_divider_core_interval(query, span)
+    width = center[1] - center[0]
+    first, past = span
+    intervals = dict.fromkeys((center, (first, first + width), (past - width, past)))
+    return tuple(OpticalStockCorePlan(shape, interval, query.trace_positions_px, short, kernels)
+                 for interval in intervals)
 
 
 def _bridge_column(rgb, stock, side, upper, kernels):
@@ -249,7 +259,8 @@ def measured_compartment_normal_intervals(exterior, spans):
     return tuple((span, item.protected_normal_interval_px) for span, item in zip(spans, bounds, strict=True))
 
 
-def measure_optical_compartments(field, query, occupancy, reference, donor_band_id, count, work):
+def measure_optical_compartments(field, query, occupancy, reference, donor_band_id, count, work, *,
+                                 polarity=None, bands=()):
     def finish(protection=None):
         receipt = work.work(0 if protection is None else work.retained_bytes)
         return None if receipt is None else OpticalCompartmentAttempt(receipt, protection)
@@ -260,10 +271,18 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
     kernels = optical_compartment_kernels(query)
     narrow = 2 * SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
     if (count < 2 or rgb.dtype != np.uint16 or not 0 < kernels[2] < kernels[0] < kernels[1]
-            or occupancy.lane_id != query.lane_id or not reference.cores):
+            or occupancy.lane_id != query.lane_id):
         return None
     if not reserve_optical_compartment_plan(query, count, work):
         return None
+    stock_origin = None
+    if reference is None:
+        stock_origin = observe_optical_stock_origin(rgb, query, polarity, bands, work)
+        if stock_origin is None:
+            return finish()
+        reference, donor_band_id = stock_origin, stock_origin.plan.band_id
+    if not reference.planes:
+        return finish()
     seed = _stock_interval_registration(source, query, reference, work, minimum_length=narrow)
     if seed is None:
         return finish()
@@ -272,23 +291,29 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
         return finish()
     planes = np.asarray(reference.planes)
     reads, walls = [], []
+    donor_wall_closed = stock_origin is None
     for span in candidates:
-        core_plan = optical_stock_core_plan(query, source.shape[:2], span, kernels)
-        if not spectral_contact_core_preflight(core_plan, planes, work):
-            return finish()
-        held = reserve_spectral_contact_core(core_plan, work)
-        low, high = core_plan.core_interval
-        original = source[low:high]
-        classified, saved = _observe_stock_color(original, planes, work, held)
-        if classified is None:
-            return finish()
-        reads.append(OpticalStockCoreRead(np.asarray(original, dtype="<u2").tobytes().hex(), saved))
-        wall = optical_stock_wall(core_plan, original, classified, work)
-        if work.exhausted:
-            return finish()
-        if wall is not None:
-            walls.append(wall)
-    if len(walls) != count - 1:
+        band_reads = []
+        for core_plan in optical_stock_core_plans(query, source.shape[:2], span, kernels):
+            if not spectral_contact_core_preflight(core_plan, planes, work):
+                return finish()
+            held = reserve_spectral_contact_core(core_plan, work)
+            low, high = core_plan.core_interval
+            original = source[low:high]
+            classified, saved = _observe_stock_color(original, planes, work, held)
+            if classified is None:
+                return finish()
+            band_reads.append(OpticalStockCoreRead(np.asarray(original, dtype="<u2").tobytes().hex(), saved))
+            wall = optical_stock_wall(core_plan, original, classified, work)
+            if work.exhausted:
+                return finish()
+            if wall is not None:
+                walls.append(wall)
+                if not donor_wall_closed:
+                    donor_wall_closed = anchored_stock_origin_wall(stock_origin, span, core_plan.core_interval)
+                break
+        reads.append(tuple(band_reads))
+    if not donor_wall_closed or not count - 1 <= len(walls) <= count:
         return finish()
     plan = optical_compartment_rail_plan(source.shape[:2], axis, field.source_id, query.lane_id,
                                        donor_band_id, walls, kernels)
@@ -309,6 +334,15 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
     colors = []
     witnesses = _scene_cells(source, occupancy, (), query, planes, work_budget=work, record_colors=colors,
                              source_limits=limits)
+    collar = None
+    if len(walls) == count:
+        collar = measure_optical_terminal_collar(source, plan, walls, masks, contacts, limits, witnesses, query,
+                                                 polarity, work)
+        if collar is None:
+            return finish()
+        # Retain this material measurement and its shared rails. The terminal
+        # zone now stays entirely inside the outermost protected crop.
+        walls = walls[:-1] if collar.increasing_side else walls[1:]
     partition = observe_material_partition(source.shape[:2], tuple((wall.first, wall.material) for wall in walls),
         query.trace_positions_px, tuple((box, region) for box, region, _ in witnesses), trace_guard_px=1,
         expected_photo_count=count, work_budget=work)
@@ -328,4 +362,4 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
         return finish()
     return finish(NativeOpticalCompartmentProtection(field.source_id, query.lane_id, query.query_id, donor_band_id,
         median_codes, tuple(reads), tuple(map(tuple, medians)), terminal_codes, tuple(colors), partition,
-        exterior, tuple(map(tuple, prefix_masks)), intervals))
+        exterior, tuple(map(tuple, prefix_masks)), intervals, stock_origin, collar))

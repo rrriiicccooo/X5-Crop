@@ -5,13 +5,16 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_optical_compartments import optical_terminal_columns, optical_terminal_limits
 from x5crop.detection.photo_geometry.native_optical_exterior import (
     OpticalExteriorPlan, _signed_cuts, connected_rail_ranges, observe_optical_exterior,
     optical_frame_protection, replay_optical_signed_cuts, validate_optical_exterior,
+)
+from x5crop.detection.photo_geometry.native_optical_terminal_collar import (
+    _TerminalCollarPlan, _terminal_scene_contacts,
 )
 
 
@@ -72,6 +75,21 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         self.assertEqual(result[0], (96, 544))
         self.source[65, 628] = (10000, 9800, 9600)
         self.assertIsNone(optical_terminal_limits(self.plan, contacts, optical_terminal_columns(self.source, contacts)))
+
+    def test_terminal_texture_must_follow_the_original_opaque_front_on_every_row(self):
+        for increasing in (False, True):
+            with self.subTest(increasing=increasing):
+                collar = _TerminalCollarPlan(increasing, ObservationId("edge"), 10, 30, 13, 20,
+                                             (3, 15), (FiniteInterval(14, 15),) * 2, (4, 8, 2))
+                span = (623, 626) if increasing else (14, 17)
+                scenes = ((Box(5, span[0], 9, span[1]), 1, ObservationId("texture")),)
+                opaque = np.zeros((20, 19), dtype=bool)
+                contour = opaque.copy()
+                opaque[5:7, 5:9] = True
+                contour[4, 5:9] = True
+                self.assertTrue(_terminal_scene_contacts(collar, self.plan, scenes, opaque, contour))
+                contour[4, 7] = False
+                self.assertFalse(_terminal_scene_contacts(collar, self.plan, scenes, opaque, contour))
 
 
 if __name__ == "__main__":

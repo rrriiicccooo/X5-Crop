@@ -175,6 +175,9 @@ stage's common window from the complete historical set. Passing some stages stil
 Where the film leader meets the image along a curve, X5 Crop can use the measured transition and the connected image
 in the first source compartment to check positioning interpretations. Unmeasured areas remain uncertain and the crop
 still has to pass protection checks for the whole photo.
+When the photo order is confirmed and several short-axis positions remain plausible, measured separators and scan edges
+can establish the complete visible area of each photo. The fixed crop must protect that area and all uncertain pixels
+at the film end before automatic output.
 The measured divider and a confirmed short edge of the same photo can establish where a partial long edge belongs.
 Each remaining short-edge interpretation and its crop margin still has to pass the crop checks.
 Reports identify the positioning set used by the current decision, distinguishing current gaps from historical results.
