@@ -21,7 +21,7 @@ AFFINE_BACKGROUND_VALUE = 0
 _AFFINE_RGB_ROW_CHUNK_SIZE = 64
 _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL = (
     7 * np.dtype("float64").itemsize
-    + 2 * np.dtype("intp").itemsize
+    + 4 * np.dtype("intp").itemsize
     + np.dtype("uint16").itemsize
 )
 
@@ -86,20 +86,23 @@ def _sample_interior_rgb(
     indices[1] *= column_step
     indices[0] += indices[1]
     indices[0] += origin
+    np.add(indices[0], column_step, out=indices[1])
+    np.add(indices[0], row_step, out=indices[2])
+    np.add(indices[0], row_step + column_step, out=indices[3])
     value = coordinates[0]
+    remaining_taps = (
+        (indices[1], weights[0], weights[3]),
+        (indices[2], weights[2], weights[1]),
+        (indices[3], weights[2], weights[3]),
+    )
     for channel, plane in enumerate(planes):
         # Preserve source * row weight * column weight, then the C-order tap
         # sum.  Combining weights first changes truncation at integer ties.
         np.multiply(plane[indices[0]], weights[0], out=term)
         term *= weights[1]
         np.add(0.0, term, out=value)
-        for offset, row_weight, column_weight in (
-            (column_step, weights[0], weights[3]),
-            (row_step, weights[2], weights[1]),
-            (row_step + column_step, weights[2], weights[3]),
-        ):
-            np.add(indices[0], offset, out=indices[1])
-            np.multiply(plane[indices[1]], row_weight, out=term)
+        for tap, row_weight, column_weight in remaining_taps:
+            np.multiply(plane[tap], row_weight, out=term)
             term *= column_weight
             value += term
         output[..., channel] = value
@@ -200,16 +203,26 @@ def sample_affine_roi(
     # for unusually large legal output domains as well as unsupported strides.
     flat_rgb = _flat_spatial_rgb(arr) if box.bottom <= 2**53 else None
     chunk_rows = AFFINE_ROW_CHUNK_SIZE
+    horizontal_terms = None
     if flat_rgb is not None:
         # Stay within the former two float64 coordinate planes plus one value
         # plane.  Tiny ROIs without room for one kernel row keep that path.
+        scratch_bytes_per_column = 24 * min(AFFINE_ROW_CHUNK_SIZE, box.height)
         kernel_rows = min(
             _AFFINE_RGB_ROW_CHUNK_SIZE,
-            24 * min(AFFINE_ROW_CHUNK_SIZE, box.height)
-            // _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL,
+            scratch_bytes_per_column // _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL,
         )
         if kernel_rows:
             chunk_rows = kernel_rows
+            # The horizontal factor is constant throughout the ROI. Keep two
+            # float64 rows so each coordinate plane needs only one initial write.
+            horizontal_bytes_per_column = 2 * np.dtype("float64").itemsize
+            if (kernel_rows * _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL + horizontal_bytes_per_column
+                    <= scratch_bytes_per_column):
+                horizontal_terms = np.empty((2, 1, box.width), dtype=np.float64)
+                np.multiply(expanded_x, inverse[1][0], out=horizontal_terms[0])
+                np.multiply(expanded_x, inverse[0][0], out=horizontal_terms[1])
+                expanded_x = None
         else:
             flat_rgb = None
     maximum_chunk_rows = min(chunk_rows, box.height)
@@ -221,7 +234,7 @@ def sample_affine_roi(
     weights = indices = None
     if flat_rgb is not None:
         weights = np.empty((4, maximum_chunk_rows, box.width), dtype=np.float64)
-        indices = np.empty((2, maximum_chunk_rows, box.width), dtype=np.intp)
+        indices = np.empty((4, maximum_chunk_rows, box.width), dtype=np.intp)
         planes, row_step, column_step, origin = flat_rgb
         origin += (
             sampling_authority_box.top * row_step
@@ -236,20 +249,16 @@ def sample_affine_roi(
             dtype=np.float64,
         )[:, None]
         chunk_coordinates = coordinates[:, :row_count]
-        np.multiply(
-            expanded_x,
-            inverse[1][0],
-            out=chunk_coordinates[0],
-        )
-        chunk_coordinates[0] += inverse[1][1] * expanded_y
+        if horizontal_terms is None:
+            np.multiply(expanded_x, inverse[1][0], out=chunk_coordinates[0])
+            chunk_coordinates[0] += inverse[1][1] * expanded_y
+            np.multiply(expanded_x, inverse[0][0], out=chunk_coordinates[1])
+            chunk_coordinates[1] += inverse[0][1] * expanded_y
+        else:
+            np.add(horizontal_terms[0], inverse[1][1] * expanded_y, out=chunk_coordinates[0])
+            np.add(horizontal_terms[1], inverse[0][1] * expanded_y, out=chunk_coordinates[1])
         chunk_coordinates[0] += inverse[1][2]
         chunk_coordinates[0] -= sampling_authority_box.top
-        np.multiply(
-            expanded_x,
-            inverse[0][0],
-            out=chunk_coordinates[1],
-        )
-        chunk_coordinates[1] += inverse[0][1] * expanded_y
         chunk_coordinates[1] += inverse[0][2]
         chunk_coordinates[1] -= sampling_authority_box.left
         chunk_value = value[:row_count]

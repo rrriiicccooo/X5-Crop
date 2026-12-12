@@ -4742,11 +4742,13 @@ winner/runner、provenance、footprint 或输出像素。
 分块缓冲，从原坐标取值并使用精确不等式，无需另建坐标、浮点 RGB、旋转图或 mask。
 共享 kernel 保留 SciPy `order=1` 的逐次浮点顺序：第二权重由 `1-(1-frac)` 生成，每个 tap 先乘
 行权重再乘列权重，按 `00,01,10,11` 顺序累加，再截断为 uint16；不能预乘权重或改为四舍五入。
-首个 tap 直接使用已计算的原索引，并将首项与浮点零相加，保留相同的累加语义。
+四个 tap 的源索引在三个通道间复用，首项仍与浮点零相加。同一 ROI 在分块缓冲有余量时保留横坐标的
+两项 float64 乘积，按原逐次运算顺序生成各块坐标。
 坐标和数值始终使用 float64，黑色 `cval=0` 与恒等直接 slice 保持。共享 kernel 每块最多 64 行，
-按每像素 `7×8+2×sizeof(intp)+2` bytes 预留坐标、权重、索引、累加／乘积和一次 uint16 gather；
-实际行数进一步收紧，确保不超过原 `24×min(256,ROI高度)×ROI宽度` scratch 上界。连一行也无法
-容纳时使用原 256 行策略；行起点超过 `2**53` 时同样保留原分块，避免改变 `arange` 的量化结果。
+按每像素 `7×8+4×sizeof(intp)+2` bytes 预留坐标、权重、索引、累加／乘积和一次 uint16 gather。
+横坐标缓存占每列 16 bytes，按原剩余缓冲预留。合计占用受原
+`24×min(256,ROI高度)×ROI宽度` scratch 上限约束。连一行也无法容纳时使用原 256 行策略。
+行起点超过 `2**53` 时沿用原分块以保留 `arange` 的量化结果。
 单次 lattice fit 内，同一 slot 的不可变 adjacency prefix 系数只计算一次，供 START/END、矩阵、
 固定 delta 与低秩 offset 复用；空 prefix 直接返回原空求和结果。缓存随该次 fit 释放，不跨候选或 source。
 `TemplateSpec.roles` 只在该不可变模板实例首次访问时构造；角色顺序与 count 绑定，不缓存拟合结果。
