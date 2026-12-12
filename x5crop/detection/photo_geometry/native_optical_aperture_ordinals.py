@@ -334,7 +334,7 @@ def observe_optical_aperture_ordinals(field, query, occupancy, edges, bands, raw
     original = field.source_rgb if axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
     source = original.transpose(1, 0, 2)
     shape = source.shape[:2]
-    if (source.dtype != np.uint16 or count < 2 or occupancy.lane_id != query.lane_id
+    if (source.dtype != np.uint16 or count < 2 or occupancy is None or occupancy.lane_id != query.lane_id
             or not reserve_optical_compartment_plan(query, count, work)):
         return None
     plans = tuple(sorted(paired_optical_terminal_plans(field.source_id, shape, query, edges, bands, raw, maximum_gap),
