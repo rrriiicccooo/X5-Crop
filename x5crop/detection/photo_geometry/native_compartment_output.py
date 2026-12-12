@@ -54,9 +54,6 @@ def bound_native_compartment_output(original, canonical, *, lane_id, lane_ordina
 
 def cover_optical_compartments(placement, outputs, protection):
     """Cover each optically bounded compartment and the original output requirements."""
-    from .output_model import BoundaryProtectionFact
-    from .template_output import _canonical_boundaries, _expansion_px, _fixed_source_window
-
     if protection is None or not outputs:
         return ()
     plan = protection.exterior.plan
@@ -82,6 +79,16 @@ def cover_optical_compartments(placement, outputs, protection):
                 or not (long.contains(terminal.minimum) and long.contains(terminal.maximum))
                 or (max(known) > terminal.minimum if collar.increasing_side else min(known) < terminal.maximum)):
             return ()
+    return _cover_measured_intervals(placement, outputs, intervals)
+
+
+def _cover_measured_intervals(placement, outputs, intervals):
+    from .output_model import BoundaryProtectionFact
+    from .template_output import _canonical_boundaries, _expansion_px, _fixed_source_window
+
+    axis_index = int(placement.width_axis == BoundaryAxis.Y)
+    extent = outputs[0].source_extent
+    shape = (extent.width, extent.height) if axis_index == 0 else (extent.height, extent.width)
     if placement.sequence_fit.template.direction < 0:
         intervals = intervals[::-1]
     rebuilt = []
@@ -102,3 +109,54 @@ def cover_optical_compartments(placement, outputs, protection):
         rebuilt.append(replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
             required_source_footprint=required, saturation_facts=saturation, boundary_protections=protections))
     return tuple(rebuilt)
+
+
+@dataclass(frozen=True, slots=True)
+class OpticalOrdinalOutputProtection:
+    source_id: str
+    lane_id: str
+    query_id: str
+    width_axis: BoundaryAxis
+    source_shape: tuple[int, int]
+    direction: int
+    long_intervals: tuple[FiniteInterval, ...]
+
+    def __post_init__(self):
+        if (not self.source_id or not self.lane_id or not self.query_id or self.direction not in (-1,1)
+                or not isinstance(self.width_axis,BoundaryAxis)
+                or len(self.source_shape)!=2 or any(type(value) is not int or value<=0 for value in self.source_shape)
+                or len(self.long_intervals)<2
+                or any(not -.5<=item.minimum<item.maximum<=self.source_shape[0]-.5 for item in self.long_intervals)
+                or any(left.maximum>=right.minimum for left,right in zip(self.long_intervals,self.long_intervals[1:]))):
+            raise ValueError("optical protection requires ordered, disjoint source photo intervals")
+
+
+def cover_optical_ordinal_output(placement, outputs, protection):
+    """Protect the complete sampled short axis, fitting between the neighboring apertures."""
+    if not isinstance(protection, OpticalOrdinalOutputProtection) or not outputs:
+        return ()
+    extent = outputs[0].source_extent
+    axis = placement.width_axis
+    shape = (extent.width, extent.height) if axis == BoundaryAxis.X else (extent.height, extent.width)
+    size = placement.source_scan_geometry.fixed_output_size
+    height = placement.source_scan_geometry.height_state.extent_projection_px()
+    if (protection.lane_id != placement.lane_id or protection.width_axis != axis
+            or protection.source_shape != shape
+            or protection.direction != placement.sequence_fit.template.direction
+            or len(outputs) != len(protection.long_intervals) or len(outputs)!=placement.output_slot_count
+            or placement.photo_frame_measurement_scope is not None
+            or height.minimum * (1 + 2 * size.margin_ratio_per_side) < shape[1]
+            or any(output.sampling_authority_box != Box(0, 0, extent.width, extent.height) for output in outputs)):
+        return ()
+    short = FiniteInterval(-.5, shape[1]-.5)
+    covered = _cover_measured_intervals(placement, outputs, tuple((long, short) for long in protection.long_intervals))
+    if not covered:
+        return ()
+    axis_index = int(axis == BoundaryAxis.Y)
+    ordered = covered[::protection.direction]
+    for left, right, a, b in zip(ordered[:-1], ordered[1:],
+            protection.long_intervals[:-1], protection.long_intervals[1:], strict=True):
+        if (max(point[axis_index] for point in left.required_source_footprint) >= b.minimum-.5
+                or min(point[axis_index] for point in right.required_source_footprint) <= a.maximum+.5):
+            return ()
+    return covered

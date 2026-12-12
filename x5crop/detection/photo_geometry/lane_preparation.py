@@ -1143,6 +1143,54 @@ def prepare_template_lane(
             rejected = leading_role_stage.rejected_separator_band_ids
             if rejected:
                 separator_bands = tuple(band for band in separator_bands if band.observation_id not in rejected)
+    optical_ordinals = None
+    if (full_source_lane and output_slot_count > 1 and not material_budget.exhausted
+            and all(value is None for value in (material_compartments, guarded_ordinals, leading_role_stage,
+                native_stock_partition, terminal_stock_faces, separator_face_stage, source_material))
+            and front_transitions is not None):
+        from .native_optical_aperture_ordinals import (
+            associate_paired_optical_bands, observe_optical_aperture_ordinals, paired_terminal_stock_protections,
+            prepare_optical_ordinal_output_protection,
+        )
+        from .native_terminal_material_interface import terminal_material_photo_edge
+        from .native_film_material import NativeMaterialExteriorTrace
+
+        source_edges = {item.observation_id: item for item in resolved_sequence_edges}
+        optical_ordinals = observe_optical_aperture_ordinals(field, sequence_baseline.query, content_observations,
+            source_edges, separator_bands, front_transitions, template.gap_prior_px.maximum,
+            output_slot_count, material_budget)
+        if optical_ordinals is not None:
+            (marker,) = optical_ordinals.terminal_interfaces
+            donor = optical_ordinals.strip_terminals[0 if marker.increasing_side else 1]
+            exterior = NativeMaterialExteriorTrace(donor.plan.band_id, donor.side_increasing, donor.exterior_trace_cuts)
+            optical_material = observe_native_film_material(field, sequence_baseline, sequence_measurement_sets,
+                direct_separator_bands, resolved_sequence_edges, front_transitions, (),
+                reference_trace_px=height_authority.center, work_budget=material_budget,
+                directed_terminal=exterior)
+            derived, optical_bands = native_film_material_bands(optical_material)
+            derived_edges = {item.observation_id:item for item in derived}
+            checked = associate_paired_optical_bands(optical_ordinals,derived_edges,optical_bands,template.direction)
+            selected_ends = tuple((item, edge) for item in optical_ordinals.terminal_interfaces
+                if (edge := terminal_material_photo_edge(item, field.source_id, sequence_baseline.query,
+                    height_authority.center)) is not None)
+            window = None
+            if selected_ends and len({band.native_material_separator_position[0] for band in checked})==output_slot_count-1:
+                optical_ordinals = replace(optical_ordinals, direction=template.direction,
+                    interface_photo_edges=selected_ends,film_registration=optical_material,
+                    film_reference_trace_px=height_authority.center)
+                window = prepare_optical_ordinal_output_protection(optical_ordinals,derived_edges,checked,material_budget)
+            if window is not None:
+                optical_ordinals = replace(optical_ordinals,output_protection=window,
+                                          work=material_budget.work(material_budget.retained_bytes))
+                own = {identity for band in checked for identity in (band.left_edge_observation_id,
+                                                                     band.right_edge_observation_id)}
+                extra_edges = (*tuple(item for item in derived if item.observation_id in own),
+                    *(edge for _,edge in selected_ends))
+                separator_bands = tuple(sorted((*separator_bands,*checked),key=lambda band:str(band.observation_id)))
+                phase_source_domain = replace(phase_source_domain, terminal_stock_protections=
+                    paired_terminal_stock_protections(optical_ordinals, template.direction))
+            else:
+                optical_ordinals = None
     topology_sequence_edges = (
         placement_sequence_edges_with_material_support(
             resolved_sequence_edges,
@@ -1163,7 +1211,7 @@ def prepare_template_lane(
             observed_outer_material_boundaries,
         )
     )
-    if material_compartments is not None:
+    if material_compartments is not None or optical_ordinals is not None:
         placement_sequence_edges = (*placement_sequence_edges, *extra_edges)
         topology_sequence_edges = (*topology_sequence_edges, *extra_edges)
     contact_separator_reads = ()
@@ -1179,7 +1227,7 @@ def prepare_template_lane(
             minimum_photo_width=template.frame_width_px.minimum)
     compartment_work = material_budget.work(material_budget.retained_bytes if any(
         item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage,
-                                      separator_face_stage, terminal_stock_faces)) else 0)
+                                      separator_face_stage, terminal_stock_faces, optical_ordinals)) else 0)
     compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
     compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
     placement_sequence_edge_ids = frozenset(
@@ -1309,6 +1357,7 @@ def prepare_template_lane(
         sequence_connections=sequence_connections,
         sequence_polarity_views=polarity_views.proof,
         native_aperture_compartments=material_compartments,
+        native_optical_ordinals=optical_ordinals,
         guarded_raster_ordinals=guarded_ordinals,
         native_leading_role_stage=leading_role_stage,
         native_separator_face_stage=separator_face_stage,

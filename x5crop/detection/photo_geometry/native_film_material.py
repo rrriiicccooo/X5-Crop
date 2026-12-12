@@ -91,14 +91,22 @@ class NativeFilmMaterialSharedCore:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeMaterialExteriorTrace:
+    band_id: ObservationId
+    side_increasing: bool
+    exterior_trace_cuts: tuple[tuple[int, tuple[int, ...]], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NativeFilmMaterialRegistration:
     source_id: str
     band_id: ObservationId
-    exterior: NativeSourceExteriorSupport
+    exterior: NativeSourceExteriorSupport | NativeMaterialExteriorTrace
     references: tuple[NativeFilmMaterialReference, ...]
     views: tuple[NativeFilmMaterialView, ...]
     pairs: tuple[NativeFilmMaterialPair, ...]
     shared_cores: tuple[NativeFilmMaterialSharedCore, ...]
+    original_median_stripes: tuple[tuple[int, str], ...] = ()
 
 
 def _strict_interior_windows(shape, band, edges, transitions, radius):
@@ -134,14 +142,30 @@ def _strict_interior_samples(pixels, band, edges, transitions, radius):
         _strict_interior_windows(pixels.shape[:2], band, edges, transitions, radius), radius)
 
 
+def paired_stock_color_planes(colors):
+    """Build the exact measured RGB hull of a verified two-face stock sample."""
+    if not len(colors):
+        return ()
+    if np.all(colors == colors[0]):
+        axes = np.eye(3)
+        # Opposite half-spaces describe a measured point without introducing
+        # any additional color tolerance.
+        normals = np.vstack((axes, -axes))
+        offsets = np.concatenate((-colors[0], colors[0]))
+        return tuple(tuple(map(float, plane)) for plane in np.column_stack((normals, offsets)))
+    try:
+        return tuple(tuple(map(float, row)) for row in ConvexHull(colors).equations)
+    except (ValueError, QhullError):
+        return ()
+
+
 def _distance(rgb, planes):
     normals = planes[:, :3]
     offset = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
     return np.maximum(0.0, (rgb @ normals.T + offset).max(axis=-1))
 
 
-def _material_trace(rgb, interval, scale, planes):
-    median_rgb = np.median(rgb, axis=1)
+def _material_trace_from_medians(median_rgb, interval, scale, planes):
     distance = _distance(median_rgb, planes)
     trace = measure_trace(np.zeros(distance.size,dtype=np.uint8),interval,scale,SPEC)
     coords = trace.coordinates
@@ -225,28 +249,39 @@ def _native_positive_gap(left,right,trace_length):
 
 
 def _matches_material_exterior(edge, view, exterior):
-    exact = {trace:position for trace,position,_ in exterior.exact_front_samples}
     raw = {p.transition_id:p for p in view.broad_material_transitions}
+    if isinstance(exterior, NativeMaterialExteriorTrace):
+        positions = dict(exterior.exterior_trace_cuts)
+        # A physically possible scanner-facing face cannot become an
+        # independently verified internal separator.
+        return all(any(raw[point].physical_position_interval_px.contains(position - .5)
+                       for position in positions.get(raw[point].trace_coordinate_px, ()))
+                   for point in edge.transition_ids)
+    exact = {trace:position for trace,position,_ in exterior.exact_front_samples}
     return all(raw[point].trace_coordinate_px in exact
         and raw[point].physical_position_interval_px.contains(exact[raw[point].trace_coordinate_px])
         for point in edge.transition_ids)
 
 
+def registered_material_view_edges(view, reference_trace_px, source_length):
+    transitions = {str(p.transition_id):p for p in view.broad_material_transitions}
+    scale = view.query.boundary_axis_scale_px_per_mm
+    regions = track_broad_material_transition_regions((view,),reference_trace_px=reference_trace_px,
+                                                      boundary_axis_scale_px_per_mm=scale)
+    profile = sequence_profile_from_regions(regions,coordinate_count=source_length,transition_by_id=transitions)
+    profile = merge_sequence_edge_families(profile,transitions,reference_trace_px=reference_trace_px,
+                                           boundary_axis_scale_px_per_mm=scale)
+    edges = build_sequence_edge_observations(profile,transitions,
+        queried_trace_coordinates_px=view.query.trace_positions_px,reference_trace_px=reference_trace_px,
+        boundary_axis_scale_px_per_mm=scale,measurement_basis=BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE)
+    return tuple(edge for edge in edges if edge.polarity in view.retained_polarities and edge.qualified_anchor_roles)
+
+
 def _registered_material_pairs(views, source_distances, reference_trace_px, source_length,trace_length,exterior):
     by_query = {}
     for view in views:
-        transitions = {str(p.transition_id):p for p in view.broad_material_transitions}
-        scale = view.query.boundary_axis_scale_px_per_mm
-        regions = track_broad_material_transition_regions((view,),reference_trace_px=reference_trace_px,
-                                                         boundary_axis_scale_px_per_mm=scale)
-        profile = sequence_profile_from_regions(regions,coordinate_count=source_length,transition_by_id=transitions)
-        profile = merge_sequence_edge_families(profile,transitions,reference_trace_px=reference_trace_px,
-                                               boundary_axis_scale_px_per_mm=scale)
-        edges = build_sequence_edge_observations(profile,transitions,
-            queried_trace_coordinates_px=view.query.trace_positions_px,reference_trace_px=reference_trace_px,
-            boundary_axis_scale_px_per_mm=scale,measurement_basis=BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE)
-        by_query.setdefault(view.query.query_id,[]).extend((edge,view) for edge in edges
-            if edge.polarity in view.retained_polarities and edge.qualified_anchor_roles)
+        by_query.setdefault(view.query.query_id,[]).extend(
+            (edge,view) for edge in registered_material_view_edges(view, reference_trace_px, source_length))
     comparisons = []
     for query_id, edges in by_query.items():
         for left,left_view in edges:
@@ -316,63 +351,86 @@ def _shared_material_cores(pairs,views,references,source_medians):
 
 
 def observe_native_film_material(field, baseline, sequence_windows, bands, observations,
-                                 transitions, outer_materials, *, reference_trace_px, work_budget):
+                                 transitions, outer_materials, *, reference_trace_px, work_budget,
+                                 directed_terminal=None):
     """Use only measured exterior material, the original detector queries, and native pixels."""
     anchored = tuple(item for item in outer_materials if item.native_source_exterior is not None)
-    if len(anchored) != 1:
-        return None
-    (anchor,) = anchored
-    (band_id,) = anchor.supporting_band_observation_ids
+    if directed_terminal is None:
+        if len(anchored) != 1:
+            return None
+        (anchor,) = anchored
+        (band_id,) = anchor.supporting_band_observation_ids
+        exterior = anchor.native_source_exterior
+    else:
+        band_id = directed_terminal.band_id
+        exterior = directed_terminal
     band = next((b for b in bands if b.observation_id == band_id),None)
     if band is None:
         return None
     query = baseline.query
     pixels = (field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1,0,2))
-    scale = query.boundary_axis_scale_px_per_mm.maximum
-    trace_scale = query.trace_axis_scale_px_per_mm.maximum
-    width = SPEC.local_window_px(trace_scale)
-    narrow = (width-1)//2
-    wide = (math.ceil(SPEC.broad_material_window_mm*trace_scale)-1)//2
+    narrow, wide = film_material_radii(query)
     traces = query.trace_positions_px
     normal_length = pixels.shape[0]
     if not traces or narrow < 1 or wide < narrow or traces[0] < wide or traces[-1] + wide >= pixels.shape[1]:
         return None
     by_id = {edge.observation_id:edge for edge in observations}
-    windows = SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale)
-
     def prepare(radius, view_count):
-        native_windows = _strict_interior_windows(pixels.shape[:2], band, by_id, transitions, radius)
-        if independent_spatial_support_count(traces, tuple(item[2] for item in native_windows)) != 3:
-            return None
-        reference_rows = sum(last - first for _, _, _, first, last in native_windows)
-        if not 4 <= reference_rows <= 4 * (2 * wide + 1) * len(traces):
-            return None
-        reference_bytes = 4096 + 1024 * reference_rows
-        if not work_budget.reserve(NativeCompartmentStage.FILM_REFERENCE,
-                24 * (2 * radius + 1) * reference_rows + 64 * reference_rows**2,
-                reference_bytes + 64 * (2 * radius + 1) * reference_rows, retain=reference_bytes):
-            return None
-        cores = _sample_interior_windows(pixels, native_windows, radius)
-        rgb = np.array([value for core in cores for value in core.transverse_median_rgb],dtype=np.float64)
-        try:
-            planes = ConvexHull(rgb).equations
-        except (ValueError,QhullError):
-            return None
-        # One RGB median and distance for the original stripe, then one
-        # median and distance for each of the two shared flank arrays.
-        stripe_values = 3 * (2 * radius + 1 + sum(windows))
-        trace_sites = len(traces) * normal_length
-        signal_visits = trace_sites * (8 * stripe_values + 3 * (16 * len(planes) + 24) + 192 + 64 * view_count)
-        retained = 8192 + 4096 * len(traces) * view_count + 32 * trace_sites
-        scratch = normal_length * (512 * len(traces) + 64 * (stripe_values + len(planes)))
-        if not work_budget.reserve(NativeCompartmentStage.FILM_MATERIAL, signal_visits, scratch + retained,
-                retain=retained):
-            return None
-        measured = tuple(_material_trace(pixels[:,trace-radius:trace+radius+1],interval,scale,planes)
-                         for trace,interval in zip(traces,query.search_intervals_px,strict=True))
-        reference = NativeFilmMaterialReference(radius,cores,tuple(tuple(map(float,row)) for row in planes))
-        trace_data,distances,medians = zip(*measured,strict=True)
-        return reference,trace_data,distances,medians
+        return prepare_film_material_stripes(query, pixels.shape[:2], band, by_id, transitions, radius, wide,
+            view_count, work_budget, read_cores=lambda windows: _sample_interior_windows(pixels, windows, radius),
+            read_medians=lambda: (np.median(pixels[:,trace-radius:trace+radius+1],axis=1) for trace in traces))
+
+    return register_film_material_stripes(field.source_id, band_id, exterior, query, sequence_windows,
+        reference_trace_px, normal_length, pixels.shape[1], prepare, capture=directed_terminal is not None)
+
+
+def film_material_radii(query):
+    trace_scale = query.trace_axis_scale_px_per_mm.maximum
+    return ((SPEC.local_window_px(trace_scale)-1)//2,
+            (math.ceil(SPEC.broad_material_window_mm*trace_scale)-1)//2)
+
+
+def prepare_film_material_stripes(query, shape, band, edges, transitions, radius, wide, view_count, work,
+                                 *, read_cores, read_medians):
+    traces = query.trace_positions_px
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    windows = SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale)
+    native_windows = _strict_interior_windows(shape, band, edges, transitions, radius)
+    if independent_spatial_support_count(traces, tuple(item[2] for item in native_windows)) != 3:
+        return None
+    reference_rows = sum(last - first for _, _, _, first, last in native_windows)
+    if not 4 <= reference_rows <= 4 * (2 * wide + 1) * len(traces):
+        return None
+    reference_bytes = 4096 + 1024 * reference_rows
+    if not work.reserve(NativeCompartmentStage.FILM_REFERENCE,
+            24 * (2 * radius + 1) * reference_rows + 64 * reference_rows**2,
+            reference_bytes + 64 * (2 * radius + 1) * reference_rows, retain=reference_bytes):
+        return None
+    cores = read_cores(native_windows)
+    rgb = np.array([value for core in cores for value in core.transverse_median_rgb], dtype=np.float64)
+    try:
+        planes = ConvexHull(rgb).equations
+    except (ValueError, QhullError):
+        return None
+    normal_length = shape[0]
+    stripe_values = 3 * (2 * radius + 1 + sum(windows))
+    trace_sites = len(traces) * normal_length
+    visits = trace_sites * (8 * stripe_values + 3 * (16 * len(planes) + 24) + 192 + 64 * view_count)
+    retained = 8192 + 4096 * len(traces) * view_count + 32 * trace_sites
+    scratch = normal_length * (512 * len(traces) + 64 * (stripe_values + len(planes)))
+    if not work.reserve(NativeCompartmentStage.FILM_MATERIAL, visits, scratch + retained, retain=retained):
+        return None
+    measured = tuple(_material_trace_from_medians(median_rgb,interval,scale,planes)
+                     for median_rgb,interval in zip(read_medians(),query.search_intervals_px,strict=True))
+    reference = NativeFilmMaterialReference(radius,cores,tuple(tuple(map(float,row)) for row in planes))
+    trace_data,distances,medians = zip(*measured,strict=True)
+    return reference,trace_data,distances,medians
+
+
+def register_film_material_stripes(source_id, band_id, exterior, query, sequence_windows,
+                                   reference_trace_px, normal_length, trace_length, prepare, *, capture):
+    traces = query.trace_positions_px
+    narrow, wide = film_material_radii(query)
 
     prepared = prepare(narrow, sum(item.coverage.complete for item in sequence_windows))
     if prepared is None:
@@ -401,10 +459,11 @@ def observe_native_film_material(field, baseline, sequence_windows, bands, obser
             views += tuple(_measure_view(wide_traces,wide,original,(polarity,)) for original,polarity in supplement)
             source_distances[wide] = distances
             source_medians[wide] = medians
-    pairs = _registered_material_pairs(views,source_distances,reference_trace_px,normal_length,pixels.shape[1],
-                                       anchor.native_source_exterior)
+    pairs = _registered_material_pairs(views,source_distances,reference_trace_px,normal_length,trace_length, exterior)
     shared = _shared_material_cores(pairs,views,references,source_medians)
-    return NativeFilmMaterialRegistration(field.source_id,band_id,anchor.native_source_exterior,references,views,pairs,shared)
+    captured = tuple((radius,np.asarray(samples,dtype='<u2').tobytes().hex())
+                     for radius,samples in source_medians.items()) if capture else ()
+    return NativeFilmMaterialRegistration(source_id,band_id,exterior,references,views,pairs,shared,captured)
 
 
 def native_film_material_bands(registration):

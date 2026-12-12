@@ -34,7 +34,7 @@ from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePola
 from .native_contact_separator_validation import _replay_core_color
 
 
-def _replay_walls(proof, query, shape, reference, count, work):
+def _replay_walls(proof, query, shape, reference, count, work, *, paired_terminals=False):
     if not reserve_stock_interval_registration(shape, query, reference, work):
         raise ValueError("optical stock lost its original stripe reservation")
     kernels = optical_compartment_kernels(query)
@@ -44,7 +44,7 @@ def _replay_walls(proof, query, shape, reference, count, work):
         raise ValueError("optical stock lost a registered dark band")
     walls = []
     planes = np.asarray(reference.planes)
-    origin = proof.stock_origin
+    origin = None if paired_terminals else proof.stock_origin
     donor_wall_closed = origin is None
     for span, reads in zip(candidates, proof.stock_reads, strict=True):
         plans = optical_stock_core_plans(query, shape, span, kernels)
@@ -63,8 +63,9 @@ def _replay_walls(proof, query, shape, reference, count, work):
                 donor_wall_closed = anchored_stock_origin_wall(origin, span, plan.core_interval)
         elif len(reads) != len(plans):
             raise ValueError("optical stock skipped an original bounded core")
-    if (work.exhausted or not donor_wall_closed
-            or len(walls) != count - 1 + (proof.terminal_collar is not None)):
+    complete = (count - 1 <= len(walls) <= count + 1 if paired_terminals else
+                len(walls) == count - 1 + (proof.terminal_collar is not None))
+    if work.exhausted or not donor_wall_closed or not complete:
         raise ValueError("optical stock lost its complete source walls")
     return walls, kernels
 

@@ -129,6 +129,7 @@ class BoundaryEdgeObservation:
     raw_evidence_group_id: ObservationId | None = None
     added_regional_tone_role: BoundaryRole | None = None
     native_broad_supports: tuple[NativeBroadEdgeSupport, ...] = ()
+    native_terminal_interface_id: ObservationId | None = None
 
     def with_native_broad_supports(self, supports: tuple[NativeBroadEdgeSupport, ...]) -> BoundaryEdgeObservation:
         def protect(original, *measured):
@@ -157,6 +158,11 @@ class BoundaryEdgeObservation:
                               max(protection.maximum,dense.maximum,physical.maximum))
 
     def __post_init__(self) -> None:
+        if self.native_terminal_interface_id is not None and (
+                not isinstance(self.native_terminal_interface_id, ObservationId)
+                or self.measurement_basis != BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL
+                or self.physical_line_region is None or len(self.qualified_anchor_roles) != 1):
+            raise ValueError("native terminal interface must own a measured film edge")
         if self.raw_evidence_group_id is not None and not isinstance(self.raw_evidence_group_id, ObservationId):
             raise TypeError("native raw correlation requires its typed source group")
         protection, constraint = self.position_protection_interval_px, self.sequence_connection_constraint

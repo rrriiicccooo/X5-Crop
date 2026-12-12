@@ -131,6 +131,7 @@ from .aggregate_edge_work import (
     validate_aggregate_edge_work_stages,
 )
 from .native_compartment_work import NativeCompartmentWork
+from .native_optical_aperture_ordinals import OpticalApertureOrdinalRead, paired_terminal_stock_protections
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 
 
@@ -389,6 +390,7 @@ class RegisteredTemplateLane:
     sequence_connections: SequenceConnectionEvidence | None = field(default=None, kw_only=True)
     sequence_polarity_views: SequencePolarityProof | None = field(default=None, kw_only=True)
     native_aperture_compartments: NativeApertureCompartmentEvidence | None = field(default=None, kw_only=True)
+    native_optical_ordinals: OpticalApertureOrdinalRead | None = field(default=None, kw_only=True)
     guarded_raster_ordinals: GuardedRasterOrdinalEvidence | None = field(default=None, kw_only=True)
     native_leading_role_stage: NativeLeadingRoleStage | None = field(default=None, kw_only=True)
     native_separator_face_stage: SeparatorFaceExtensionStage | None = field(default=None, kw_only=True)
@@ -460,7 +462,8 @@ class RegisteredTemplateLane:
         front = self.native_leading_role_stage
         extension = self.native_separator_face_stage
         terminal_stock_faces = self.native_terminal_stock_faces
-        sources = sum(item is not None for item in (compartments, guarded, front, extension, terminal_stock_faces))
+        optical = self.native_optical_ordinals
+        sources = sum(item is not None for item in (compartments, guarded, front, extension, terminal_stock_faces, optical))
         if ((bool(sources) != (native_work is not None and native_work.retained_bytes > 0))
                 or sources > 1
                 or front is not None and (not isinstance(front, NativeLeadingRoleStage)
@@ -476,10 +479,18 @@ class RegisteredTemplateLane:
                     or guarded.source_id != native_work.source_id or guarded.lane_id != self.lane.domain.lane_id
                     or guarded.width_axis != self.width_axis or len(guarded.partition.compartments) != self.output_slot_count)
                 or native_work is not None and self.sequence_polarity_views is None
+                or optical is not None and (not isinstance(optical, OpticalApertureOrdinalRead)
+                    or optical.work.source_id != native_work.source_id or optical.work.lane_id != native_work.lane_id
+                    or optical.work.steps != native_work.steps[:len(optical.work.steps)]
+                    or optical.width_axis != self.width_axis or len(optical.partition.compartments) != self.output_slot_count
+                    or optical.output_protection is None or optical.film_registration is None)
                 or compartments is not None and (compartments.source_id != native_work.source_id
                     or compartments.lane_id != self.lane.domain.lane_id or compartments.width_axis != self.width_axis
                     or len(compartments.compartments) != self.output_slot_count)):
             raise ValueError("native aperture evidence lost its original source, ordinals or work")
+        terminal_edges = tuple(edge for edge in self.sequence_edges if edge.native_terminal_interface_id is not None)
+        if terminal_edges != (() if optical is None else tuple(edge for _,edge in optical.interface_photo_edges)):
+            raise ValueError("native terminal edge lost its original photo-facing proof")
         supported = certified_separator_face_extensions(extension, self.native_stock_partition)
         saved = tuple(face for band in self.separator_bands for face in band.native_face_extensions)
         if supported != saved:
@@ -973,7 +984,8 @@ class PreparedTemplateLane(RegisteredTemplateLane):
                 band.observation_id for band in self.raw_material_bands)
                 or front.rejected_separator_band_ids.intersection(band.observation_id for band in self.separator_bands)):
             raise ValueError("prepared phase reused a physically refuted separator band")
-        expected_stock = terminal_stock_output_protections(self.native_terminal_stock_faces, self.phase_input.observations)
+        expected_stock = (*terminal_stock_output_protections(self.native_terminal_stock_faces, self.phase_input.observations),
+            *paired_terminal_stock_protections(self.native_optical_ordinals, self.phase_input.template.direction))
         if (() if domain is None else domain.terminal_stock_protections) != expected_stock:
             raise ValueError("prepared phase changed its original terminal stock protection")
         refutations = {read.refutation.contact_id: read.refutation for read in self.native_contact_separator_reads

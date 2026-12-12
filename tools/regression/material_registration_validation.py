@@ -191,7 +191,7 @@ def _validate_native_broad_material(lane, registration, proof, baseline, direct_
 
 
 def validate_registered_material_evidence(lane, *, native_compartment=None, native_face_extensions=(),
-                                          refuted_band_ids=frozenset()):
+                                          refuted_band_ids=frozenset(), optical_ordinals=None):
     # Decode through the same strict typed owner used by the other report
     # replays; importing locally avoids a validator module cycle.
     from .report_validation import _read_common_proof, _validate_separator_material_states
@@ -271,7 +271,17 @@ def validate_registered_material_evidence(lane, *, native_compartment=None, nati
         intrinsic_authority_edge_ids=frozenset(intrinsic_direct_role_authority_bases(
             resolved, phase_input.sequence_measurement_sets)))
     native_edges = tuple(edge for edge in edges if edge.measurement_basis == BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL)
-    if native_outer or film_bands or native_edges:
+    if optical_ordinals is not None:
+        from x5crop.detection.photo_geometry.native_film_material import native_film_material_bands
+
+        derived,_ = native_film_material_bands(optical_ordinals.film_registration)
+        members = {identity for band in film_bands for identity in
+                   (band.left_edge_observation_id,band.right_edge_observation_id)}
+        expected = (*(edge for edge in derived if edge.observation_id in members),
+                    *(edge for _,edge in optical_ordinals.interface_photo_edges))
+        if native_outer or tuple(native_edges)!=expected:
+            raise ValueError("optical material registration changed its validated terminal or original film faces")
+    elif native_outer or film_bands or native_edges:
         if native_compartment is None:
             raise ValueError("native film material lacks its original aperture compartment evidence")
         from .native_compartment_validation import validate_native_compartment_material

@@ -16,6 +16,9 @@ from x5crop.detection.photo_geometry.native_optical_exterior import (
 from x5crop.detection.photo_geometry.native_optical_terminal_collar import (
     _TerminalCollarPlan, _terminal_scene_contacts,
 )
+from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
+from x5crop.detection.photo_geometry.native_signed_terminal_contour import observe_terminal_contour
+from x5crop.detection.photo_geometry.native_stock_front_model import StockFrontRay
 
 
 class NativeOpticalExteriorTest(unittest.TestCase):
@@ -90,6 +93,24 @@ class NativeOpticalExteriorTest(unittest.TestCase):
                 self.assertTrue(_terminal_scene_contacts(collar, self.plan, scenes, opaque, contour))
                 contour[4, 7] = False
                 self.assertFalse(_terminal_scene_contacts(collar, self.plan, scenes, opaque, contour))
+
+    def test_terminal_contour_requires_a_signed_connection_between_original_rays(self):
+        source = np.empty((64, 13, 3), dtype=np.uint16)
+        source[:28] = (1540, 0, 0)
+        source[28:] = (51000, 49000, 47500)
+        rays = tuple(StockFrontRay(ObservationId(f"native-ray:{trace}"), trace, FiniteInterval.exact(27.5))
+                     for trace in (2, 6, 10))
+        self.assertIsNotNone(observe_terminal_contour(
+            source, 0, increasing=True, original_rays=rays, kernels=(4, 8, 2)))
+        source[:, 8] = (51000, 49000, 47500)
+        self.assertIsNone(observe_terminal_contour(
+            source, 0, increasing=True, original_rays=rays, kernels=(4, 8, 2)))
+
+    def test_constant_terminal_palette_preserves_the_original_code_guard(self):
+        palette = np.repeat([[1540, 0, 0]], 14, axis=0)
+        planes = np.asarray(paired_stock_color_planes(palette))
+        observed = _distance(np.asarray([(1540, 257, 0), (1540, 258, 0)]), planes)
+        np.testing.assert_array_equal(observed, (0, 1))
 
 
 if __name__ == "__main__":

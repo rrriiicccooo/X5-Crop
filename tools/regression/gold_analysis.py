@@ -637,7 +637,7 @@ def _referenced_sequence_roles(
     return tuple(roles)
 
 
-def native_boundary_association_diagnostic(geometry, lane, *, native_compartments=None):
+def native_boundary_association_diagnostic(geometry, lane, *, native_compartments=None, native_optical_ordinals=None):
     references = []
     for item in _referenced_sequence_roles(geometry):
         zero, one = (line_axis_position(geometry, item["line"], axis="sequence", reference_trace_px=trace)
@@ -645,7 +645,7 @@ def native_boundary_association_diagnostic(geometry, lane, *, native_compartment
         references.append({"ordinal": item["ordinal"], "role": item["role"], "line_id": item["line_id"],
             "review_basis": item["line"]["review_basis"], "position_at_trace_zero_px": zero, "slope": one - zero})
     return native_association_diagnostic(lane, references, count=int(geometry["count"]), read_proof=_read_common_proof,
-                                         native_compartments=native_compartments)
+        native_compartments=native_compartments, native_optical_ordinals=native_optical_ordinals)
 
 
 def native_endpoint_connection_diagnostic(source, *, source_lane, sequence_edges, side_lines,
@@ -1724,7 +1724,8 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
             record, development_lanes[0]),
         "native_boundary_association_diagnostic": native_boundary_association_diagnostic(
             record["confirmed_geometry"], development_lanes[0],
-            native_compartments=production_lanes[0]["native_aperture_compartments"]),
+            native_compartments=production_lanes[0]["native_aperture_compartments"],
+            native_optical_ordinals=production_lanes[0]["native_optical_ordinals"]),
         "native_endpoint_connection_diagnostic": native_connections,
         "global_lattice_authority_state": (
             None if global_lattice is None else global_lattice["state"]

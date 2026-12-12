@@ -259,6 +259,41 @@ def measured_compartment_normal_intervals(exterior, spans):
     return tuple((span, item.protected_normal_interval_px) for span, item in zip(spans, bounds, strict=True))
 
 
+def observe_optical_stock_walls(source, query, reference, count, kernels, work, *, stock_origin=None):
+    narrow = 2 * SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
+    seed = _stock_interval_registration(source, query, reference, work, minimum_length=narrow)
+    if seed is None:
+        return None
+    candidates, median_codes = seed
+    if not count - 1 <= len(candidates) <= 2 * count:
+        return None
+    planes = np.asarray(reference.planes)
+    reads, walls = [], []
+    donor_wall_closed = stock_origin is None
+    for span in candidates:
+        band_reads = []
+        for core_plan in optical_stock_core_plans(query, source.shape[:2], span, kernels):
+            if not spectral_contact_core_preflight(core_plan, planes, work):
+                return None
+            held = reserve_spectral_contact_core(core_plan, work)
+            low, high = core_plan.core_interval
+            original = source[low:high]
+            classified, saved = _observe_stock_color(original, planes, work, held)
+            if classified is None:
+                return None
+            band_reads.append(OpticalStockCoreRead(np.asarray(original, dtype="<u2").tobytes().hex(), saved))
+            wall = optical_stock_wall(core_plan, original, classified, work)
+            if work.exhausted:
+                return None
+            if wall is not None:
+                walls.append(wall)
+                if not donor_wall_closed:
+                    donor_wall_closed = anchored_stock_origin_wall(stock_origin, span, core_plan.core_interval)
+                break
+        reads.append(tuple(band_reads))
+    return (median_codes, tuple(reads), walls) if donor_wall_closed else None
+
+
 def measure_optical_compartments(field, query, occupancy, reference, donor_band_id, count, work, *,
                                  polarity=None, bands=()):
     def finish(protection=None):
@@ -269,7 +304,6 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
     rgb = field.source_rgb if axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
     source = rgb.transpose(1, 0, 2)
     kernels = optical_compartment_kernels(query)
-    narrow = 2 * SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
     if (count < 2 or rgb.dtype != np.uint16 or not 0 < kernels[2] < kernels[0] < kernels[1]
             or occupancy.lane_id != query.lane_id):
         return None
@@ -283,37 +317,11 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
         reference, donor_band_id = stock_origin, stock_origin.plan.band_id
     if not reference.planes:
         return finish()
-    seed = _stock_interval_registration(source, query, reference, work, minimum_length=narrow)
-    if seed is None:
+    measured = observe_optical_stock_walls(source, query, reference, count, kernels, work, stock_origin=stock_origin)
+    if measured is None:
         return finish()
-    candidates, median_codes = seed
-    if not count - 1 <= len(candidates) <= 2 * count:
-        return finish()
-    planes = np.asarray(reference.planes)
-    reads, walls = [], []
-    donor_wall_closed = stock_origin is None
-    for span in candidates:
-        band_reads = []
-        for core_plan in optical_stock_core_plans(query, source.shape[:2], span, kernels):
-            if not spectral_contact_core_preflight(core_plan, planes, work):
-                return finish()
-            held = reserve_spectral_contact_core(core_plan, work)
-            low, high = core_plan.core_interval
-            original = source[low:high]
-            classified, saved = _observe_stock_color(original, planes, work, held)
-            if classified is None:
-                return finish()
-            band_reads.append(OpticalStockCoreRead(np.asarray(original, dtype="<u2").tobytes().hex(), saved))
-            wall = optical_stock_wall(core_plan, original, classified, work)
-            if work.exhausted:
-                return finish()
-            if wall is not None:
-                walls.append(wall)
-                if not donor_wall_closed:
-                    donor_wall_closed = anchored_stock_origin_wall(stock_origin, span, core_plan.core_interval)
-                break
-        reads.append(tuple(band_reads))
-    if not donor_wall_closed or not count - 1 <= len(walls) <= count:
+    median_codes, reads, walls = measured
+    if not count - 1 <= len(walls) <= count:
         return finish()
     plan = optical_compartment_rail_plan(source.shape[:2], axis, field.source_id, query.lane_id,
                                        donor_band_id, walls, kernels)
@@ -332,6 +340,7 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
         return finish()
     limits, exterior_rgb = terminals
     colors = []
+    planes = np.asarray(reference.planes)
     witnesses = _scene_cells(source, occupancy, (), query, planes, work_budget=work, record_colors=colors,
                              source_limits=limits)
     collar = None

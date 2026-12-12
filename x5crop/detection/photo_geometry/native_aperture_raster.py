@@ -5,7 +5,6 @@ from hashlib import sha256
 import math
 
 import numpy as np
-from scipy.spatial import ConvexHull, QhullError
 
 from ...domain import Box, FiniteInterval, ObservationId
 from ...run_local_identity import run_local_id
@@ -21,7 +20,9 @@ from .native_aperture_leader_connection import (
 from .native_aperture_terminals import measure_native_aperture_terminals, measure_native_inward_aperture_end
 from .native_compartment_work import NativeCompartmentStage
 from .native_exterior_cross_support import NATIVE_CODE
-from .native_film_material import NativeFilmMaterialReference, _sample_interior_windows, _strict_interior_windows
+from .native_film_material import (
+    NativeFilmMaterialReference, _sample_interior_windows, _strict_interior_windows, paired_stock_color_planes,
+)
 from .native_material_compartments import observe_material_compartments
 from .native_material_direct_rails import (
     NativeApertureRasterMeasurement, NativeLeaderDividerBound, NativeRasterDividerCertificate,
@@ -166,11 +167,10 @@ def _read_stock(pixels, band, edges, transitions, traces, radius, stage, budget)
         return None
     cores = _sample_interior_windows(pixels, windows, radius)
     colors = np.asarray([value for core in cores for value in core.transverse_median_rgb], dtype=float)
-    try:
-        planes = ConvexHull(colors).equations
-    except (ValueError, QhullError):
+    planes = paired_stock_color_planes(colors)
+    if not planes:
         return None
-    return NativeFilmMaterialReference(radius, cores, tuple(tuple(map(float, row)) for row in planes))
+    return NativeFilmMaterialReference(radius, cores, planes)
 
 
 def _partition_dividers(pixels, query, plans, raw_bands, edges, transitions, *, work_budget):

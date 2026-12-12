@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 import numpy as np
 from scipy.ndimage import label
-from scipy.spatial import ConvexHull, QhullError
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.evidence.content_occupancy_model import (
@@ -36,7 +35,7 @@ from x5crop.detection.photo_geometry.native_compartment_work import (
     NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentWork,
 )
 from x5crop.detection.photo_geometry.native_exterior_cross_support import NATIVE_CODE
-from x5crop.detection.photo_geometry.native_film_material import _strict_interior_windows
+from x5crop.detection.photo_geometry.native_film_material import _strict_interior_windows, paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_material_compartments import (
     observe_material_compartments, observe_material_side_bridge,
 )
@@ -76,9 +75,9 @@ def _valid_box(box, normal, transverse):
 
 
 def validate_native_compartment_work(work, evidence, lane, measurement, bounds, *, read_proof, guarded=None, leading=None,
-                                     separator_face=None, terminal_stock=None):
+                                     separator_face=None, terminal_stock=None, optical_ordinals=None):
     """Bind paid raw work to this measurement plan and installed evidence."""
-    sources = sum(item is not None for item in (evidence, guarded, leading, separator_face, terminal_stock))
+    sources = sum(item is not None for item in (evidence, guarded, leading, separator_face, terminal_stock, optical_ordinals))
     if work is None:
         if sources:
             raise ValueError("native aperture compartments have no original source work receipt")
@@ -206,7 +205,7 @@ def validate_native_compartment_summary(evidence, lane, measurement, extent):
         _validate_raster_summary(evidence, lane, traces)
 
 
-def _registered_raster_inputs(evidence, lane, read_proof):
+def _registered_raster_inputs(evidence, lane, read_proof, *, optical=False):
     polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
     source = polarity.source
     registration = lane["native_broad_registration"]
@@ -230,7 +229,10 @@ def _registered_raster_inputs(evidence, lane, read_proof):
     raw_bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane["native_raster_raw_bands"])
     original = (polarity.baseline_observations if polarity.coherent_role_projection is None
                 else polarity.coherent_role_projection)
-    _validate_raster_bands(raw_bands, bands, (original, cross_edges, broad_edges),
+    projected = tuple(replace(band,native_material_separator_position=None,native_registered_compartment_group_id=None)
+                      for band in bands if band.measurement_basis != SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL
+                      ) if optical else bands
+    _validate_raster_bands(raw_bands, projected, (original, cross_edges, broad_edges),
                            (cross_resolutions, broad_resolutions), sequence_edges, points)
     geometry = read_proof(lane["source_scan_geometry"], SourceScanGeometry)
     frame, scale = geometry.frame_spec, geometry.width_state.scale_authority
@@ -238,7 +240,7 @@ def _registered_raster_inputs(evidence, lane, read_proof):
     maximum_gap = _gap_interval_px(frame, scale, width).maximum
     return SimpleNamespace(query=query, measurements=measurements, points=points, sequence_edges=sequence_edges,
                            source_edges=source_edges, cross_edges=cross_edges, broad_edges=broad_edges,
-                           bands=bands, raw_bands=raw_bands, cross_resolutions=cross_resolutions,
+                           bands=projected, raw_bands=raw_bands, cross_resolutions=cross_resolutions,
                            broad_resolutions=broad_resolutions, maximum_gap=maximum_gap, physical_width=width,
                            polarity_source=source)
 
@@ -441,6 +443,14 @@ class _RasterWorkReplay:
     def exhausted(self):
         return self.budget.exhausted
 
+    @property
+    def remaining_bytes(self):
+        return self.budget.remaining_bytes
+
+    @property
+    def remaining_visits(self):
+        return self.budget.remaining_visits
+
     def reserve(self, stage, visits, temporary, *, retain=0):
         step = self.next
         if (step is None or not self.budget.reserve(stage, visits, temporary, retain=retain)
@@ -488,11 +498,8 @@ def _replay_stock_work(band, reference, radius, evidence, inputs, work, stage):
                    for core, window in zip(reference.cores, windows, strict=True))):
         raise ValueError("native raster stock contains a different original band or measured samples")
     colors = np.asarray([row for core in reference.cores for row in core.transverse_median_rgb], dtype=float)
-    try:
-        planes = tuple(tuple(map(float, row)) for row in ConvexHull(colors).equations)
-    except (ValueError, QhullError) as exc:
-        raise ValueError("native raster stock contains no measured color range") from exc
-    if planes != reference.planes:
+    planes = paired_stock_color_planes(colors)
+    if not planes or planes != reference.planes:
         raise ValueError("native raster changed the physical material reading")
 
 

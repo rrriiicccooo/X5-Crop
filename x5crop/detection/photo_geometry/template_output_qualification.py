@@ -267,7 +267,7 @@ def _check_native_grid_relations(fit, native_grid, *, qualified):
 def inspect_independent_output_geometry(*, phase, width, adjacency, cross_context,
         admission, native_grid, placement, outputs, budgets, gaps, native_output=None,
         source_reconciliation=None, raster_axis_coverage=None,
-        optical_compartment_protection=None, optical_original_outputs=()):
+        optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -418,7 +418,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'whole-axis output does not cover its independently established Frame intervals')
         elif optical_original_outputs:
-            from .native_compartment_output import cover_optical_compartments
+            from .native_compartment_output import cover_optical_compartments, cover_optical_ordinal_output
             from .output_model import OutputBoundaryUse
             from .template_output import template_direct_use_budget_assessment
 
@@ -439,7 +439,9 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
                     or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
                     or not (registered_cross or variable_cross)
-                    or cover_optical_compartments(placement, optical_original_outputs, optical_compartment_protection) != outputs
+                    or (cover_optical_compartments(placement, optical_original_outputs, optical_compartment_protection)
+                        if optical_ordinal_protection is None else
+                        cover_optical_ordinal_output(placement, optical_original_outputs, optical_ordinal_protection)) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'optical protection does not cover every original photo compartment and output requirement')

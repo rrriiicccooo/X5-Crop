@@ -494,7 +494,8 @@ def intrinsic_coordinate_bases_for_observation(observation, region_count):
             (
                 DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE,
                 region_count == SPATIAL_SUPPORT_REGION_COUNT
-                and observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                and (observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                     or observation.native_terminal_interface_id is not None),
             ),
             (
                 DirectRoleAuthorityBasis.AGGREGATE_UNION,
@@ -896,8 +897,9 @@ def _assess_direct_role_binding_authority(
         if (
             role_qualified
             and count == SPATIAL_SUPPORT_REGION_COUNT
-            and observation.measurement_basis
-            == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            and (observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                 or observation.native_terminal_interface_id is not None
+                 and role_index in (0, len(fit.role_bindings) - 1))
         ):
             bases[role_index].add(DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE
                 if intrinsic_role_qualified else DirectRoleAuthorityBasis.SHARED_CONTACT_EDGE)

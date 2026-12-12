@@ -10,7 +10,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from ...domain import Box, EvidenceState
-from .native_compartment_output import cover_optical_compartments
+from .native_compartment_output import (
+    OpticalOrdinalOutputProtection, cover_optical_compartments, cover_optical_ordinal_output,
+)
 from .native_compartment_work import NativeCompartmentBudget
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
@@ -129,6 +131,7 @@ class CurrentOutputEvidence:
     raster_axis_coverage: RasterAxisCoverage | None = None
     optical_attempt: OpticalCompartmentAttempt | None = None
     optical_original_outputs: tuple[OutputFootprint, ...] = ()
+    optical_ordinal_protection: OpticalOrdinalOutputProtection | None = None
     check: IndependentGeometryCheck = field(init=False)
 
     @property
@@ -138,14 +141,19 @@ class CurrentOutputEvidence:
 
     def __post_init__(self):
         optical = None if self.optical_attempt is None else self.optical_attempt.protection
-        if self.optical_original_outputs and (optical is None or self.raster_axis_coverage is not None):
+        if self.optical_original_outputs and (optical is None and self.optical_ordinal_protection is None
+                                              or self.raster_axis_coverage is not None):
             raise ValueError('optical output has no independent source protection')
+        if self.optical_ordinal_protection is not None and (
+                not self.optical_original_outputs or self.optical_attempt is not None):
+            raise ValueError('optical ordinal output must retain one original crop and measurement owner')
         checked = inspect_independent_output_geometry(phase=self.phase, width=self.width,
             adjacency=self.adjacency, cross_context=self.cross_context, admission=self.admission,
             native_grid=self.native_grid, source_reconciliation=self.source_reconciliation,
             placement=self.placement, outputs=self.outputs, budgets=self.budgets, gaps=(),
             raster_axis_coverage=self.raster_axis_coverage, optical_compartment_protection=optical,
-            optical_original_outputs=self.optical_original_outputs)
+            optical_original_outputs=self.optical_original_outputs,
+            optical_ordinal_protection=self.optical_ordinal_protection)
         object.__setattr__(self, 'check', checked)
 
 
@@ -235,6 +243,7 @@ def independent_cross_recovery_source(qualification, capture, *, source_output_c
         # attempt's original inputs, including the unfinished Cross.
         original = evidence.optical_original_outputs
         evidence = replace(evidence, outputs=original, optical_attempt=None, optical_original_outputs=(),
+            optical_ordinal_protection=None,
             budgets=tuple(template_direct_use_budget_assessment(evidence.placement, output) for output in original))
     if evidence is None or evidence.check.gap != PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE:
         return None
@@ -266,6 +275,16 @@ def qualify_optical_compartments(lane, qualification, frame_cross, field, conten
     from .template_family_membership import MembershipState
 
     evidence = qualification.evidence
+    measured = lane.native_optical_ordinals
+    if (evidence is not None and measured is not None
+            and qualification.gap == PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE
+            and lane.phase_competition.status == PhaseFitStatus.RESOLVED):
+        protection = measured.output_protection
+        outputs = cover_optical_ordinal_output(evidence.placement, evidence.outputs, protection)
+        budgets = tuple(template_direct_use_budget_assessment(evidence.placement, item) for item in outputs)
+        if outputs and all(budget.state == EvidenceState.SUPPORTED for budget in budgets):
+            return replace(qualification, evidence=replace(evidence, optical_ordinal_protection=protection,
+                optical_original_outputs=evidence.outputs, outputs=outputs, budgets=budgets))
     donor = lane.native_leading_role_stage
     read = None if donor is None else donor.interior_separator_read
     if (evidence is None or qualification.gap not in (PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE,

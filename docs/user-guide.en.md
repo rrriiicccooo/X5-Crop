@@ -178,6 +178,9 @@ still has to pass protection checks for the whole photo.
 When the photo order is confirmed and several short-axis positions remain plausible, measured separators and scan edges
 can establish the complete visible area of each photo. The fixed crop must protect that area and all uncertain pixels
 at the film end before automatic output.
+Where the film base meets a differently colored end material, X5 Crop measures the material join and the photo edge
+separately. A fixed crop that covers the full short axis can retain the entire visible height while each crop is
+checked for long-axis coverage, neighboring photo content, and remaining margin.
 The measured divider and a confirmed short edge of the same photo can establish where a partial long edge belongs.
 Each remaining short-edge interpretation and its crop margin still has to pass the crop checks.
 Reports identify the positioning set used by the current decision, distinguishing current gaps from historical results.

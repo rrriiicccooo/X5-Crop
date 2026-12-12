@@ -18,9 +18,11 @@ class TerminalStockProtection:
     inner_edge_id: ObservationId
     exterior_edge_id: ObservationId
     required_source_normal_px: FiniteInterval
+    stock_interface_edge_id: ObservationId | None = None
 
     def __post_init__(self):
-        identities = self.stock_boundary_id, self.inner_edge_id, self.exterior_edge_id
+        identities = (self.stock_boundary_id, self.inner_edge_id, self.exterior_edge_id,
+                      *(() if self.stock_interface_edge_id is None else (self.stock_interface_edge_id,)))
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis) or self.direction not in (-1, 1)
                 or self.role not in (BoundaryRole.START, BoundaryRole.END)
@@ -40,7 +42,8 @@ class TerminalStockProtection:
         return self._matches(fit, self.inner_edge_id)
 
     def rejects_selected_outer(self, fit):
-        return self._matches(fit, self.exterior_edge_id)
+        return (self._matches(fit, self.exterior_edge_id)
+                or self.stock_interface_edge_id is not None and self._matches(fit, self.stock_interface_edge_id))
 
 
 def terminal_stock_protections(owner):
