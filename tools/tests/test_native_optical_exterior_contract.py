@@ -8,6 +8,7 @@ import numpy as np
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
+from x5crop.detection.photo_geometry.native_exterior_contrast import outward_stock_contacts
 from x5crop.detection.photo_geometry.native_optical_compartments import optical_terminal_columns, optical_terminal_limits
 from x5crop.detection.photo_geometry.native_optical_exterior import (
     OpticalExteriorPlan, _signed_cuts, connected_rail_ranges, observe_optical_exterior,
@@ -105,6 +106,16 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         source[:, 8] = (51000, 49000, 47500)
         self.assertIsNone(observe_terminal_contour(
             source, 0, increasing=True, original_rays=rays, kernels=(4, 8, 2)))
+
+    def test_local_contact_search_keeps_the_complete_outward_suffix(self):
+        source = np.empty((64, 3), dtype=np.uint16)
+        source[:28] = (1540, 0, 0)
+        source[28:] = (51000, 49000, 47500)
+        for short in (4, 5):
+            np.testing.assert_array_equal(outward_stock_contacts(source, short, 8, 2, cut_limits=(28, 30)), (28,))
+            self.assertFalse(outward_stock_contacts(source, short, 8, 2, cut_limits=(29, 30)).size)
+        source[-1] = (51000, 255, 47500)
+        self.assertFalse(outward_stock_contacts(source, 4, 8, 2, cut_limits=(28, 30)).size)
 
     def test_constant_terminal_palette_preserves_the_original_code_guard(self):
         palette = np.repeat([[1540, 0, 0]], 14, axis=0)

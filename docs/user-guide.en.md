@@ -178,6 +178,8 @@ still has to pass protection checks for the whole photo.
 When the photo order is confirmed and several short-axis positions remain plausible, measured separators and scan edges
 can establish the complete visible area of each photo. The fixed crop must protect that area and all uncertain pixels
 at the film end before automatic output.
+With a short strip of visible scan background at the TIFF edge, X5 Crop can check the full-width background and the
+film-base transitions. The crop preserves the entire uncertain strip at the end.
 Where the film base meets a differently colored end material, X5 Crop measures the material join and the photo edge
 separately. A fixed crop that covers the full short axis can retain the entire visible height while each crop is
 checked for long-axis coverage, neighboring photo content, and remaining margin.

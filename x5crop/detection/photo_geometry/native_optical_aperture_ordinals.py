@@ -276,15 +276,16 @@ def _original_terminal_attachment(plan, cuts, terminal, read_window, work):
     if not first <= start < stop <= past:
         return False
     pixels = read_window(terminal)[start-first:stop-first].transpose(1, 0, 2)
+    profiles = pixels[::-1], pixels
     gap = plan.kernels[2]
     passing = []
-    for profile, rows, depth, side in zip((pixels[::-1], pixels), plan.row_counts, cuts,
+    for profile, rows, depth, side in zip(profiles, plan.row_counts, cuts,
                                         terminal.optic_rails, strict=True):
-        locations, hits = outward_stock_contact_tests(profile, *plan.kernels)
+        locations, hits = outward_stock_contact_tests(profile, *plan.kernels,
+                                                      cut_limits=(len(profile) - rows + 1, len(profile)))
         at = len(profile) - locations
-        keep = at < rows
         native = np.zeros((rows, stop - start), dtype=bool)
-        native[at[keep]] = hits[keep]
+        native[at] = hits
         components, _ = label(maximum_filter1d(native, size=2 * gap + 1, axis=0, mode="constant"),
                               structure=np.ones((3, 3), dtype=bool))
         near, far = side.outer_depths

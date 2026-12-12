@@ -19,6 +19,7 @@ from .model import (
     BoundaryAxis,
     BoundaryEvidenceState,
     BoundaryRole,
+    MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
     QueryPurpose,
     spatial_support_region_index,
 )
@@ -35,7 +36,10 @@ from .native_contact_photo_span import (
     measured_span_refutes_original_edge, measured_span_texture_regions, photo_span_has_one_aperture_width,
     replay_measured_photo_span,
 )
-from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation, SeparatorMaterialPolarity
+from .observation_types import (
+    BoundaryEdgeMeasurementBasis, BoundaryEdgeObservation, SeparatorBandMeasurementBasis,
+    SeparatorBandObservation, SeparatorMaterialPolarity,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -617,17 +621,31 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
     raw = _measurements_by_raw(measurements)
     direct = intrinsic_direct_role_authority_bases(edges,measurements)
     native = {e.observation_id:e for e in edges if e.physical_line_region is not None and e.observation_id in direct}
+    source_edges = {edge.observation_id: edge for edge in edges
+                    if edge.physical_line_region is not None
+                    and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE}
+    bracket_edges = dict(native)
     start_role, end_role = ((BoundaryRole.START,BoundaryRole.END) if direction>0
                             else (BoundaryRole.END,BoundaryRole.START))
     band_pairs = {}
     for band in bands:
-        pair = (native.get(band.left_edge_observation_id), native.get(band.right_edge_observation_id))
-        if (band.evidence_state == BoundaryEvidenceState.SUPPORT
-                and band.material_polarity==SeparatorMaterialPolarity.DARK
-                and band.material_support_region_count>=2 and all(pair)
+        if (band.evidence_state != BoundaryEvidenceState.SUPPORT
+                or band.material_polarity != SeparatorMaterialPolarity.DARK
+                or band.material_support_region_count < MINIMUM_INDEPENDENT_SUPPORT_REGIONS):
+            continue
+        ids = band.left_edge_observation_id, band.right_edge_observation_id
+        # A partial face can locate a measurement of its own registered
+        # material band. The measured belt and the texture crossing the
+        # proposed contact still have to qualify. Contact edges keep their own
+        # full intrinsic coordinate check.
+        pair = tuple(native.get(identity) or (
+            source_edges.get(identity) if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE else None)
+            for identity in ids)
+        if (all(pair)
                 and pair[0].qualified_anchor_roles==(end_role,) and pair[1].qualified_anchor_roles==(start_role,)
                 and pair[0].full_position_interval_px.maximum < pair[1].full_position_interval_px.minimum):
             band_pairs.setdefault(tuple(e.observation_id for e in pair), []).append(band)
+            bracket_edges.update((edge.observation_id, edge) for edge in pair)
     if not band_pairs:
         return (),None
     endpoint_options = {}
@@ -660,10 +678,10 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
         if edge is None:
             continue
         domain = edge.full_position_interval_px
-        prior = [native[key] for key in brackets if native[key].qualified_anchor_roles==(start_role,)
-                 and native[key].full_position_interval_px.maximum<domain.minimum]
-        following = [native[key] for key in brackets if native[key].qualified_anchor_roles==(end_role,)
-                     and native[key].full_position_interval_px.minimum>domain.maximum]
+        prior = [bracket_edges[key] for key in brackets if bracket_edges[key].qualified_anchor_roles==(start_role,)
+                 and bracket_edges[key].full_position_interval_px.maximum<domain.minimum]
+        following = [bracket_edges[key] for key in brackets if bracket_edges[key].qualified_anchor_roles==(end_role,)
+                     and bracket_edges[key].full_position_interval_px.minimum>domain.maximum]
         if not prior or not following:
             continue
         left = max(prior,key=lambda e:e.full_position_interval_px.maximum)
@@ -682,7 +700,7 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
         for member in (left,right):
             pair, band_id=brackets[member.observation_id]
             if pair not in boundary_cache:
-                first,last=(native.get(identity) for identity in pair)
+                first,last=(bracket_edges.get(identity) for identity in pair)
                 ends = (first,last)
                 points = tuple({} if e is None else _observed_points(e,raw) for e in ends)
                 outer_low, outer_high = _dark_extent(ends,points,length,scale)

@@ -7,6 +7,7 @@ import unittest
 import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
+from x5crop.detection.photo_geometry.native_aperture_terminals import NativeTerminalSceneWitness
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
@@ -35,7 +36,11 @@ from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     _exterior_trace_ranges,
     _read_terminal_stock_contact,
     choose_terminal_stock_donor,
+    clipped_terminal_exterior_confirmed,
+    clipped_terminal_exterior_palette,
+    clipped_terminal_stock_scene_contacts,
     terminal_exterior_traces_confirmed,
+    terminal_stock_suffix_reaches_outer_face,
 )
 from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 
@@ -170,6 +175,51 @@ class TerminalStockExteriorTest(unittest.TestCase):
         self.assertFalse(terminal_exterior_traces_confirmed(plan, profiles, ((color, (60000, 61000, 62001)),)))
         profiles[1, -1, 0] -= 1
         self.assertFalse(terminal_exterior_traces_confirmed(plan, profiles, ((color, color),)))
+
+    def test_clipped_exterior_checks_both_original_faces_and_three_scene_regions(self):
+        height, width = 96, 13
+        traces = (2, 6, 10)
+        scale = 64
+        palette = (63000, 64000, 65000)
+        source = np.full((height, width, 3), 26000, dtype=np.uint16)
+        source[36:73] = 1000
+        source[73:80] = 15000
+        source[80:] = palette
+        for increasing in (False, True):
+            with self.subTest(increasing=increasing):
+                def original_face(position):
+                    physical = position - .5 if increasing else height - position - .5
+                    return SimpleNamespace(rays=tuple(
+                        SimpleNamespace(trace_px=trace, position_px=FiniteInterval.exact(physical))
+                        for trace in traces))
+
+                picture = (10, 17) if increasing else (height - 17, height - 10)
+                cells = tuple(NativeTerminalSceneWitness(ObservationId(f"scene:{index}"),
+                    Box(trace - 1, picture[0], trace + 1, picture[1]), index) for index, trace in enumerate(traces))
+                plan = SimpleNamespace(increasing=increasing, source_shape=(height, width),
+                    outer_read_interval=(0, height), source_box=Box(0, 0, width, height), source_exterior=None,
+                    exterior_trace_ranges=(), short_kernel=4, inner_face=original_face(36),
+                    outer_face=original_face(73), scene_cells=cells)
+                original = source if increasing else source[::-1]
+                profiles = original[:, traces].transpose(1, 0, 2)
+                self.assertFalse(terminal_stock_suffix_reaches_outer_face(plan, profiles, scale))
+                self.assertEqual(clipped_terminal_exterior_palette(plan, profiles, scale), palette)
+                exterior = original[-4:].copy() if increasing else original[:4].copy()
+                self.assertTrue(clipped_terminal_exterior_confirmed(plan, exterior, palette))
+                exterior[-1, 0, 0] -= 1
+                self.assertFalse(clipped_terminal_exterior_confirmed(plan, exterior, palette))
+
+                material = np.all(original == 1000, axis=2)
+                exact = np.all(original == palette, axis=2)
+                contact = clipped_terminal_stock_scene_contacts(plan, material, exact, profiles, scale, palette)
+                self.assertEqual(contact.original_scene_ids, tuple(cell.content_observation_id for cell in cells))
+                wrong_outer = SimpleNamespace(**(vars(plan) | {"outer_face": original_face(74)}))
+                self.assertIsNone(clipped_terminal_stock_scene_contacts(
+                    wrong_outer, material, exact, profiles, scale, palette))
+                material[:, 4] = False
+                self.assertIsNone(clipped_terminal_stock_scene_contacts(plan, material, exact, profiles, scale, palette))
+                inward_read = SimpleNamespace(**(vars(plan) | {"outer_read_interval": (1, height - 1)}))
+                self.assertIsNone(clipped_terminal_exterior_palette(inward_read, profiles, scale))
 
 
 class SourceContactFaceTest(unittest.TestCase):

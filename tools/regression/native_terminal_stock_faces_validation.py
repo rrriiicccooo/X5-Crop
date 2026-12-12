@@ -38,7 +38,7 @@ from x5crop.detection.photo_geometry.native_aperture_raster import stock_referen
 from x5crop.detection.photo_geometry.native_compartment_work import (
     NativeCompartmentStage, NativeCompartmentStepWork, NativeCompartmentWork,
 )
-from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference
+from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference, _distance
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     guarded_color_filter_facets, guarded_color_stripes, reserve_guarded_color_boundary, reserve_guarded_color_filter,
 )
@@ -50,7 +50,9 @@ from x5crop.detection.photo_geometry.native_source_material_reference import (
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_exterior_palettes
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     NativeTerminalStockFaces, TerminalStockFaceAttempt,
-    TerminalStockFacePlan, TerminalStockFaceRead, choose_terminal_stock_donor, reserve_terminal_exterior_traces,
+    TerminalStockFacePlan, TerminalStockFaceRead, choose_terminal_stock_donor, clipped_terminal_exterior_confirmed,
+    clipped_terminal_exterior_palette, clipped_terminal_stock_scene_contacts, reserve_clipped_terminal_exterior,
+    reserve_terminal_exterior_traces,
     reserve_terminal_stock_color, reserve_terminal_stock_contact, reserve_terminal_stock_medians,
     reserve_terminal_stock_plan, reserve_terminal_stock_suffix, supplemental_terminal_stock_fits,
     terminal_exterior_traces_confirmed, terminal_stock_contact_cost, terminal_stock_donors, terminal_stock_face_plans,
@@ -225,14 +227,16 @@ def _read_mask(encoded: str, plan: TerminalStockFacePlan) -> np.ndarray:
 def _validate_read_evidence(
     plan: TerminalStockFacePlan,
     read: TerminalStockFaceRead,
-    median: np.ndarray,
+    median: np.ndarray | None,
     exact_exterior: np.ndarray | None,
     work: _RasterWorkReplay,
+    *,
+    clipped=None,
 ) -> None:
     material = _read_mask(read.material_mask_hex, plan)
     planes = np.asarray(read.reference.planes)
-    filtered = terminal_stock_filter_fits(plan, planes, work.budget)
-    reserve_terminal_stock_contact(plan, read.reference, work, filtered=filtered)
+    filtered = terminal_stock_filter_fits(plan, planes, work.budget, clipped=clipped is not None)
+    reserve_terminal_stock_contact(plan, read.reference, work, filtered=filtered, clipped=clipped is not None)
     if filtered != (read.possible_mask_hex is not None):
         raise ValueError("native terminal changed its admitted color filter")
     columns = read.numerical_boundary_columns
@@ -255,14 +259,26 @@ def _validate_read_evidence(
             reserve_guarded_color_boundary(work, length, active_width[column], facets, temporary)
     elif columns:
         raise ValueError("native terminal retained numerical-boundary tiles without a filter")
-    recomputed = terminal_stock_scene_contacts(plan, median, material, exact_exterior)
+    if clipped is None:
+        recomputed = terminal_stock_scene_contacts(plan, median, material, exact_exterior)
+    else:
+        profiles, scale, palette = clipped
+        box = plan.source_box
+        first, past = plan.outer_read_interval
+        top, bottom = max(first, box.top), min(past, box.bottom)
+        columns = [ray.trace_px - box.left for ray in plan.outer_face.rays]
+        if not np.array_equal(material[top - box.top:bottom - box.top, columns].T,
+                              _distance(profiles[:, top - first:bottom - first], planes) == 0):
+            raise ValueError("native terminal material mask disagrees with its original clipped rays")
+        recomputed = clipped_terminal_stock_scene_contacts(plan, material, exact_exterior, profiles, scale, palette)
     if recomputed != read.evidence:
         raise ValueError("native terminal proof success marker disagrees with rederived scene contacts")
 
 
-def _read_exterior_mask(attempt: TerminalStockFaceAttempt, profiles: np.ndarray) -> np.ndarray | None:
+def _read_exterior_mask(attempt: TerminalStockFaceAttempt, profiles: np.ndarray,
+                        clipped_palette=None) -> np.ndarray | None:
     plan = attempt.plan
-    if not plan.exterior_trace_ranges:
+    if not plan.exterior_trace_ranges and clipped_palette is None:
         if attempt.original_exterior_mask_hex:
             raise ValueError("native terminal retained an exterior mask without measured trace ranges")
         return None
@@ -272,7 +288,7 @@ def _read_exterior_mask(attempt: TerminalStockFaceAttempt, profiles: np.ndarray)
     top, bottom = max(first, box.top), min(past, box.bottom)
     rows = slice(top - box.top, bottom - box.top)
     columns = [ray.trace_px - box.left for ray in plan.outer_face.rays]
-    exterior_rgb = attempt.exterior_trace_palettes[0][0]
+    exterior_rgb = attempt.exterior_trace_palettes[0][0] if clipped_palette is None else clipped_palette
     if not np.array_equal(mask[rows, columns].T,
                           np.all(profiles[:, top - first:bottom - first] == exterior_rgb, axis=2)):
         raise ValueError("native terminal exterior mask disagrees with the original outer rays")
@@ -280,6 +296,10 @@ def _read_exterior_mask(attempt: TerminalStockFaceAttempt, profiles: np.ndarray)
         left, right = max(low, box.left), min(high, box.right)
         if left < right and not np.all(mask[rows, left - box.left:right - box.left]):
             raise ValueError("native terminal exterior mask disagrees with the measured exterior rectangles")
+    if clipped_palette is not None:
+        edge_rows = mask[-plan.short_kernel:] if plan.increasing else mask[:plan.short_kernel]
+        if not edge_rows.all():
+            raise ValueError("native terminal exterior mask leaves its exact full-width TIFF rows")
     return mask
 
 
@@ -299,26 +319,49 @@ def _replay_attempt(
     profiles = _decode_outer_rgb(plan, attempt.original_outer_rgb_hex)
     scale = inputs.query.boundary_axis_scale_px_per_mm.maximum
     reaches = terminal_stock_suffix_reaches_outer_face(plan, profiles, scale)
+    clipped = None
+    clipped_palette = None
     if not reaches:
-        if (attempt.original_face_medians_hex or attempt.stock_reads or attempt.exterior_trace_palettes
-                or attempt.original_exterior_mask_hex):
-            raise ValueError("native terminal retained material measurements after a failed suffix")
-        return False
+        clipped_palette = clipped_terminal_exterior_palette(plan, profiles, scale)
+        if clipped_palette is None:
+            if (attempt.original_face_medians_hex or attempt.stock_reads or attempt.exterior_trace_palettes
+                    or attempt.original_exterior_mask_hex or attempt.original_clipped_exterior_rgb_hex):
+                raise ValueError("native terminal retained material measurements after a failed suffix")
+            return False
+        reserve_clipped_terminal_exterior(plan, work)
+        width, depth = plan.source_shape[1], plan.short_kernel
+        original = np.frombuffer(_strict_hex(attempt.original_clipped_exterior_rgb_hex, byte_count=6 * width * depth,
+                            label="clipped exterior RGB"), dtype="<u2").reshape(depth, width, 3)
+        traces = [ray.trace_px for ray in plan.outer_face.rays]
+        measured = profiles[:, -depth:] if plan.increasing else profiles[:, :depth]
+        if not np.array_equal(original[:, traces].transpose(1, 0, 2), measured):
+            raise ValueError("native terminal clipped exterior changed its original ray pixels")
+        if not clipped_terminal_exterior_confirmed(plan, original, clipped_palette):
+            if (attempt.original_face_medians_hex or attempt.stock_reads or attempt.original_exterior_mask_hex
+                    or attempt.exterior_trace_palettes):
+                raise ValueError("native terminal retained material with an unverified clipped exterior")
+            return False
+        clipped = profiles, scale, clipped_palette
+    elif attempt.original_clipped_exterior_rgb_hex:
+        raise ValueError("native terminal retained a clipped exterior after the complete suffix")
 
     palettes = attempt.exterior_trace_palettes
     if (len(palettes) != len(plan.exterior_trace_ranges)
             or any(not 0 <= low <= high <= 65535 for lows, highs in palettes
                    for low, high in zip(lows, highs, strict=True))):
         raise ValueError("native terminal changed the exact exterior palette measurements")
-    reserve_terminal_exterior_traces(plan, work)
-    if not terminal_exterior_traces_confirmed(plan, profiles, palettes):
-        if attempt.original_face_medians_hex or attempt.stock_reads or attempt.original_exterior_mask_hex:
-            raise ValueError("native terminal retained material without covering its missing exterior traces")
-        return False
+    if clipped is None:
+        reserve_terminal_exterior_traces(plan, work)
+        if not terminal_exterior_traces_confirmed(plan, profiles, palettes):
+            if attempt.original_face_medians_hex or attempt.stock_reads or attempt.original_exterior_mask_hex:
+                raise ValueError("native terminal retained material without covering its missing exterior traces")
+            return False
 
-    reserve_terminal_stock_medians(plan, work)
-    median = _decode_medians(plan, attempt.original_face_medians_hex)
-    exact_exterior = _read_exterior_mask(attempt, profiles)
+    reserve_terminal_stock_medians(plan, work, clipped=clipped is not None)
+    if clipped is not None and attempt.original_face_medians_hex:
+        raise ValueError("native terminal clipped exterior did not use tile medians")
+    median = _decode_medians(plan, attempt.original_face_medians_hex) if clipped is None else None
+    exact_exterior = _read_exterior_mask(attempt, profiles, clipped_palette)
     reads = tuple(attempt.stock_reads)
     read_index = 0
     supported = False
@@ -362,7 +405,7 @@ def _replay_attempt(
             continue
         if read is None:
             raise ValueError("native terminal stock reference lacks its report read")
-        _validate_read_evidence(plan, read, median, exact_exterior, work)
+        _validate_read_evidence(plan, read, median, exact_exterior, work, clipped=clipped)
         if read.evidence is not None:
             supported = True
             break

@@ -171,21 +171,30 @@ def _material_trace_from_medians(median_rgb, interval, scale, planes):
     coords = trace.coordinates
     measured = broad_material_trace_measurement(distance,np.abs(np.diff(distance)),coords,scale,SPEC,intensity_quantum=1.)
     gap = SPEC.transition_gap_px(scale)
-    same_left = np.ones(coords.shape,dtype=np.bool_)
-    same_right = same_left.copy()
+    possible = np.flatnonzero(measured.supported & (measured.background_side != 0))
     for window_mm in (SPEC.local_window_mm,SPEC.broad_material_window_mm):
         window = math.ceil(window_mm*scale)
         if window > len(distance):
             return trace, distance, median_rgb
-        flank_medians = np.median(sliding_window_view(median_rgb,window,axis=0),axis=-1)
+        if not possible.size:
+            continue
+        windows = sliding_window_view(median_rgb, window, axis=0)
+        positions = coords[possible]
+        before_idx = np.clip(positions - gap - window, 0, len(windows) - 1)
+        after_idx = np.clip(positions + gap, 0, len(windows) - 1)
+        needed = np.zeros(len(windows), dtype=bool)
+        needed[before_idx] = needed[after_idx] = True
+        # Keep the full row layout for color-plane arithmetic. Only surviving
+        # cuts read these medians, so unreferenced windows need no partition.
+        flank_medians = np.zeros((len(windows), median_rgb.shape[1]), dtype=np.float64)
+        flank_medians[needed] = np.median(windows[needed], axis=-1, overwrite_input=True)
         flank_distances = _distance(flank_medians, planes)
-        before = flank_distances[np.clip(coords-gap-window,0,len(flank_distances)-1)]
-        after = flank_distances[np.clip(coords+gap,0,len(flank_distances)-1)]
-        same_left &= (before==0.0) & (after>NATIVE_CODE)
-        same_right &= (after==0.0) & (before>NATIVE_CODE)
-    material_side = ((same_left & (measured.background_side<0))
-                     | (same_right & (measured.background_side>0)))
-    supported = measured.supported & material_side
+        before, after = flank_distances[before_idx], flank_distances[after_idx]
+        material_left = measured.background_side[possible] < 0
+        possible = possible[np.where(material_left, (before == 0.0) & (after > NATIVE_CODE),
+                                     (after == 0.0) & (before > NATIVE_CODE))]
+    supported = np.zeros_like(measured.supported)
+    supported[possible] = True
     z = positive_mad_z(np.where(supported,measured.contrast_lower_bound,0.),minimum_scale=1.)
     return replace(trace,broad_material=replace(measured,supported=supported,contrast_z=z)), distance, median_rgb
 

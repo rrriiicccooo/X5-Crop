@@ -5,6 +5,7 @@ import math
 from types import SimpleNamespace
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, independent_spatial_support_count
@@ -136,8 +137,10 @@ def paired_inner_contact_positions(plan, edge, rgb, planes, trace, native_guard=
     direction = -1 if plan.increasing_side else 1
     positive = np.ones(len(cuts), dtype=bool)
     for width in (local, broad):
-        before = np.stack([np.median(profiles[x - gap - width:x - gap], axis=0) for x in cuts])
-        after = np.stack([np.median(profiles[x + gap:x + gap + width], axis=0) for x in cuts])
+        windows = sliding_window_view(profiles, width, axis=0)
+        left, right = cuts[0] - gap - width, cuts[0] + gap
+        before = np.median(windows[left:left + cuts.size], axis=-1)
+        after = np.median(windows[right:right + cuts.size], axis=-1)
         inward, outside = (after, before) if plan.increasing_side else (before, after)
         positive &= (_distance(inward, planes) == 0) & (_distance(outside, planes) > NATIVE_CODE)
         positive &= np.all(direction * (after - before) > NATIVE_CODE, axis=1)

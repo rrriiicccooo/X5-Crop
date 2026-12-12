@@ -373,8 +373,8 @@ def _both_rails_reach_exterior(plan, rgb, component):
         if not positions.size or not broad + gap < positions[0] < transverse // 2 <= positions[-1] < transverse - broad - gap:
             continue
         ends = transverse - int(positions[0]), int(positions[-1]) + 1
-        cuts = tuple(cut[np.abs(cut - end) <= gap] for ray, end in zip((profile[::-1], profile), ends, strict=True)
-                     for cut in (outward_stock_contacts(ray, local, broad, gap),))
+        cuts = tuple(outward_stock_contacts(ray, local, broad, gap, cut_limits=(end - gap, end + gap))
+                     for ray, end in zip((profile[::-1], profile), ends, strict=True))
         if all(item.size for item in cuts):
             rows.append((index, _exact_exterior_anchor(plan, index, profile, cuts),
                          tuple((transverse - int(cut[-1]), transverse - int(cut[0])) for cut in cuts)))
