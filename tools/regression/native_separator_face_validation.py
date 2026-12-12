@@ -8,6 +8,9 @@ from x5crop.detection.photo_geometry.native_separator_face_extension import (
     replay_separator_face_extension,
     reserve_separator_face_group,
 )
+from x5crop.detection.photo_geometry.native_stock_partition import (
+    reserve_stock_exterior_palettes, stock_exterior_palettes_supported,
+)
 
 from .native_compartment_validation import _RasterWorkReplay, _replay_stock_work
 
@@ -20,13 +23,18 @@ def replay_separator_face_stage(stage, stock, original_work, inputs, *, source_i
             or stock.source_shape != source_shape or stock.stock_reference != stage.reference):
         raise ValueError("separator face read left its original source, material or lane")
     work = _RasterWorkReplay(original_work)
-    while work.next is not None and work.next.stage != NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_PLAN:
+    while work.next is not None and work.next.stage != NativeCompartmentStage.STOCK_EXTERIOR_PALETTE:
         earlier = work.next
-        if earlier.stage in (NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_READ,
+        if earlier.stage in (NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_PLAN,
+                             NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_READ,
                              NativeCompartmentStage.STOCK_STRIPE_PLAN):
             raise ValueError("separator face began outside its original work order")
         work.reserve(earlier.stage, earlier.value_visit_bound,
                      earlier.live_byte_bound - work.budget.retained_bytes, retain=earlier.new_retained_byte_bound)
+    palettes = tuple((end.exterior.rgb_minimum, end.exterior.rgb_maximum) for end in stock.terminal_reads)
+    if (palettes != stage.exterior_palettes or not stock_exterior_palettes_supported(palettes)
+            or not reserve_stock_exterior_palettes(source_shape, query, work)):
+        raise ValueError("separator faces lost their measured stock terminal palette preflight")
     measures = tuple(item for item in inputs.measurements if item.query.purpose == QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
     prepared = plan_original_separator_faces(source_id, query, source_shape, inputs.sequence_edges,
                                              inputs.bands, measures, work)

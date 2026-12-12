@@ -612,6 +612,9 @@ def apply_registered_exterior_support(
 
         partition_reads = ()
         if native_stock_partition is not None and not from_following:
+            rebuilt = reprotected(_reused_carrier(batch, scope, target_span))
+            if rebuilt is not None:
+                return rebuilt, (), True
             planned = partition_exterior_plan(native_stock_partition, scope, target_span, source_id=source_id)
             if planned is not None and (planned.value_visit_bound <= maximum_visits
                     and planned.temporary_byte_bound <= maximum_bytes):
@@ -734,10 +737,11 @@ def apply_registered_exterior_support(
                 neighbor = batch.assessments[ordinal - 2].registration
                 joined = joined_carrier_extent_plan(dimensions, target_span, normal_span,
                     output.fixed_size.output_height_px, scope, neighbor, prior)
-                if (joined is not None and joined.value_visit_bound <= maximum_visits
-                        and joined.temporary_byte_bound <= maximum_bytes):
+                if (joined is not None
+                        and joined.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) <= maximum_visits
+                        and joined.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) <= maximum_bytes):
                     carrier = observe(ordinal, ordinal - 1, joined, prior=prior)
-                    reads = (JoinedCarrierExtentRead(ordinal, ordinal - 1, joined, carrier),)
+                    reads = (*reads, JoinedCarrierExtentRead(ordinal, ordinal - 1, joined, carrier))
                     if carrier is not None:
                         rebuilt = reprotected(carrier.extent)
                         if rebuilt is None:

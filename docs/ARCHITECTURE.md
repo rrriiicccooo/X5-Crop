@@ -3250,12 +3250,12 @@ Enclosing support 本身只证明真实 aperture 位于两条 support 之间，�
 center_offset_ratio = (gold_aperture_center - support_midpoint) / H
 ```
 
-当前 v28 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
+当前 v29 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
 winner 为 `unique_enclosing_support`、无 runner-up，且黄金 top/bottom 均为 `directly_visible` 的 source。
 观测必须精确对应原 phase best 与 Cross best 的唯一未分照片 native placement；不能选取共同输出
 成员或借用输出尺寸。后续采用 native 或共同输出不改变该原始测量资格，也不按最终批准或预算筛选。
-按相同资格登记 6 个来源（135 两源、120-66 四源），包括同照片实测闭合后取得资格的 S075。
-同源 count 先取中位数，再对 source hull 以 `0.001H` 向外量化，得到 `[-0.023H, +0.005H]`。
+按相同资格登记 7 个来源（135 三源、120-66 四源），包括同照片实测闭合后的 S075 和片带分区闭合后的 S045。
+同源 count 先取中位数，再对 source hull 以 `0.001H` 向外量化，得到 `[-0.023H, +0.006H]`。
 该先验只用于唯一已选 support，不适用于共同包络；有限 development 支持尚不证明 sealed 或未见来源泛化。Calibration
 同时绑定 development cohort SHA、eligibility revision 和精确 observation-set SHA；source 数量相同但成员、
 观测值或 detector 权限变化时同样视为 calibration drift。该 authority
@@ -3963,8 +3963,9 @@ cross-height 别名实测分隔的一侧。两条原峰族保留各自坐标和�
 片基接面只在同一照片数、方向和实际序号进入直接角色资格，可作为已核验邻接的一侧。相邻角色仍依照原
 部分高度边对检查。原角色仍有分区歧义时不得恢复。规划、掩码解码、局部连通和双尺度取样在同一原图余额内逐阶段预付。
 
-`native_separator_face_extension.py` 与 `native_stock_partition.py` 共同核验有宽材料分隔的片带。完整原
-分隔提供同源片基取样，原双侧区间限定接面读区。每面在原测线和缺失区域的原宽缓峰上独立核验双尺度有符号
+`native_separator_face_extension.py` 与 `native_stock_partition.py` 共同核验有宽材料分隔的片带。分隔补测前先
+检查片带两端实际外缘色域，预检的原 RGB 极值同时用于后续终端读取。完整原分隔提供同源片基取样，
+原双侧区间限定接面读区。每面在原测线和缺失区域的原宽缓峰上独立核验双尺度有符号
 RGB 过渡，再与完整原方向和位置区间求共同物理域。只有同一道实测片基同时落入各原走廊、两侧各自接到真实
 TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区须有两个独立实测终端、每对相邻照片各一道连接
 真实外缘的分隔，以及各照片三区域的原场景。同一片基且未连通的读区、原场景交叠与工作不足均保留为待核。

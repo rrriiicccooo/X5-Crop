@@ -67,6 +67,7 @@ class SeparatorFaceExtensionStage:
     source_shape: tuple[int, int]
     donor_band_id: ObservationId
     reference: NativeFilmMaterialReference
+    exterior_palettes: tuple[tuple[tuple[int, int, int], tuple[int, int, int]], ...]
     reads: tuple[SeparatorFaceExtensionRead, ...]
 
     def __post_init__(self):
@@ -267,12 +268,18 @@ def replay_separator_face_extension(read):
         raise ValueError("separator face changed its original stock or signed response")
 
 
-def plan_original_separator_faces(source_id, query, source_shape, sequence_edges, bands, measurements, work):
+def _separator_face_candidates(bands):
     direct = tuple(band for band in bands if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
                    and band.evidence_state == BoundaryEvidenceState.SUPPORT
                    and band.material_polarity == SeparatorMaterialPolarity.DARK)
     partial = tuple(band for band in direct if band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT - 1)
     donors = tuple(band for band in direct if band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT)
+    return partial, donors
+
+
+def plan_original_separator_faces(source_id, query, source_shape, sequence_edges, bands, measurements, work,
+                                  *, candidates=None):
+    partial, donors = _separator_face_candidates(bands) if candidates is None else candidates
     if not partial or not donors:
         return None
     raw_total = sum(len(item.transitions) + len(item.broad_material_transitions) for item in measurements)
@@ -315,9 +322,18 @@ def extend_original_separator_faces(field, query, sequence_edges, bands, measure
     """Attempt source measurements only when an original partial band can gain a region."""
     if work.exhausted or field.source_rgb.dtype != np.uint16:
         return None
+    candidates = _separator_face_candidates(bands)
+    if not all(candidates):
+        return None
     source = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
+    from .native_stock_partition import observe_stock_exterior_palettes, stock_exterior_palettes_supported
+
+    palettes = observe_stock_exterior_palettes(source, query, work)
+    if not stock_exterior_palettes_supported(palettes):
+        return None
     source_shape = source.shape[:2]
-    original = plan_original_separator_faces(field.source_id, query, source_shape, sequence_edges, bands, measurements, work)
+    original = plan_original_separator_faces(field.source_id, query, source_shape, sequence_edges, bands, measurements,
+                                             work, candidates=candidates)
     if original is None:
         return None
     donor, edges, raw, groups = original
@@ -334,7 +350,7 @@ def extend_original_separator_faces(field, query, sequence_edges, bands, measure
         mask = _pack(material)
         result.extend(_observe_separator_face_extension(plan, median, material, codes, mask) for plan in group)
     return SeparatorFaceExtensionStage(field.source_id, query.lane_id, query.query_id, source_shape,
-                                       donor.observation_id, reference, tuple(result))
+                                       donor.observation_id, reference, palettes, tuple(result))
 
 
 def certified_separator_face_extensions(stage, stock):

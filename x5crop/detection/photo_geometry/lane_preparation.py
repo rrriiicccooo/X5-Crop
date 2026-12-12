@@ -1104,7 +1104,8 @@ def prepare_template_lane(
 
             native_stock_partition = observe_native_stock_partition(field, sequence_baseline.query, content_observations,
                 sequence_measurement_sets, resolved_sequence_edges, separator_face_stage.reference,
-                template.direction, template.frame_width_px, output_slot_count, material_budget)
+                template.direction, template.frame_width_px, output_slot_count, material_budget,
+                exterior_palettes=separator_face_stage.exterior_palettes)
         extended_bands = attach_separator_face_extensions(separator_bands, separator_face_stage, native_stock_partition)
         if extended_bands == separator_bands:
             separator_face_stage = None

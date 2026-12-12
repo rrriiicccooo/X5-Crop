@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ...domain import Box, FiniteInterval, ObservationId
-from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_aperture_raster import RasterDividerPlan, _scene_cells
 from .native_compartment_work import NativeCompartmentStage
 from .native_film_material import NativeFilmMaterialReference, _distance
@@ -17,7 +17,7 @@ from .native_raster_guarded_partition import (
     guarded_scene_limits, reserve_guarded_ordinal_membership, reserve_guarded_terminal_front,
 )
 from .native_raster_raw_guards import RawDividerGuard
-from .native_source_material_reference import capture_source_exterior_rgb
+from .native_source_material_reference import capture_source_exterior_rgb, source_exterior_palette
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +64,29 @@ def _stock_trace_sampling(query, source_shape):
     if not step or normal < step or not traces or traces[0] < radius or traces[-1] + radius >= transverse:
         return None
     return radius, step, normal // step
+
+
+def reserve_stock_exterior_palettes(source_shape, query, budget):
+    normal, transverse = source_shape
+    plans = _terminal_plans(query, normal)
+    if len(plans) != 2:
+        return ()
+    perimeter_sites = sum(transverse + 2 * plan.exterior_rail_width * (plan.normal_interval[1] - plan.normal_interval[0])
+                          for plan in plans)
+    if not budget.reserve(NativeCompartmentStage.STOCK_EXTERIOR_PALETTE,
+                          4096 + 24 * perimeter_sites, 8192, retain=4096):
+        return ()
+    return plans
+
+
+def stock_exterior_palettes_supported(palettes):
+    return len(palettes) == 2 and all(
+        high - low <= NATIVE_CODE for lower, upper in palettes for low, high in zip(lower, upper, strict=True))
+
+
+def observe_stock_exterior_palettes(pixels, query, budget):
+    plans = reserve_stock_exterior_palettes(pixels.shape[:2], query, budget)
+    return tuple(source_exterior_palette(pixels, plan) for plan in plans)
 
 
 def reserve_stock_interval_registration(source_shape, query, reference, budget):
@@ -133,8 +156,9 @@ def _stock_interval_registration(pixels, query, reference, budget):
 
 
 def observe_native_stock_partition(field, query, content, measurements, original_edges,
-                                  reference, direction, frame_width, count, budget):
-    if content is None or budget.exhausted or field.source_rgb.dtype != np.uint16:
+                                  reference, direction, frame_width, count, budget, *, exterior_palettes):
+    if (content is None or budget.exhausted or field.source_rgb.dtype != np.uint16
+            or not stock_exterior_palettes_supported(exterior_palettes)):
         return None
     pixels = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
     normal, transverse = pixels.shape[:2]
@@ -148,10 +172,10 @@ def observe_native_stock_partition(field, query, content, measurements, original
     if len(terminal_plans) != 2:
         return None
     fronts = []
-    for plan in terminal_plans:
+    for plan, palette in zip(terminal_plans, exterior_palettes, strict=True):
         if not reserve_guarded_terminal_front(budget, plan, transverse, len(query.trace_positions_px), 0):
             return None
-        capture = capture_source_exterior_rgb(pixels, plan)
+        capture = capture_source_exterior_rgb(pixels, plan, palette=palette)
         front = None if capture is None else _bind_terminal_front(field.source_id, query, plan, capture,
             original_edges, measurements)
         if not isinstance(front, GuardedRasterTerminalFront):

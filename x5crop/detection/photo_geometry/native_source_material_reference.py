@@ -107,19 +107,31 @@ def _measure_reference_front(pixels, plan):
     return None if coordinates is None else (lower, upper, coordinates)
 
 
-def capture_source_exterior_rgb(pixels, plan, *, allow_measured_variation=False):
+def _oriented_terminal_read(pixels, plan):
     low, high = plan.normal_interval
     original = pixels[low:high]
-    raster = original if plan.increasing_side else original[::-1]
+    return original if plan.increasing_side else original[::-1]
+
+
+def source_exterior_palette(pixels, plan):
+    raster = _oriented_terminal_read(pixels, plan)
     rail = plan.exterior_rail_width
     perimeter = (raster[:, :rail], raster[:, -rail:], raster[-1:])
     lower = np.minimum.reduce(tuple(window.min(axis=(0, 1)) for window in perimeter))
     upper = np.maximum.reduce(tuple(window.max(axis=(0, 1)) for window in perimeter))
-    varying_channels = np.count_nonzero(upper - lower > NATIVE_CODE)
+    return tuple(map(int, lower)), tuple(map(int, upper))
+
+
+def capture_source_exterior_rgb(pixels, plan, *, allow_measured_variation=False, palette=None):
+    raster = _oriented_terminal_read(pixels, plan)
+    lower, upper = source_exterior_palette(pixels, plan) if palette is None else palette
+    varying_channels = sum(high - low > NATIVE_CODE for low, high in zip(lower, upper, strict=True))
     if varying_channels > int(allow_measured_variation):
         return None
-    exterior_color = np.all((raster >= lower) & (raster <= upper), axis=2)
-    return tuple(map(int, lower)), tuple(map(int, upper)), exterior_color
+    lower_codes = np.asarray(lower, dtype=raster.dtype)
+    upper_codes = np.asarray(upper, dtype=raster.dtype)
+    exterior_color = np.all((raster >= lower_codes) & (raster <= upper_codes), axis=2)
+    return lower, upper, exterior_color
 
 
 def source_exterior_front_coordinates(exterior_color, plan):
