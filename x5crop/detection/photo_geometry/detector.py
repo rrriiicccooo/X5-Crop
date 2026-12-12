@@ -568,7 +568,8 @@ def reconstruct_photo_geometry(
                     support_connection_evidence=support_connections, exterior_source_id=field.source_id,
                     exterior_observe=observe_frame_exterior,
                     exterior_value_visit_bound=max(0, exterior_remaining),
-                    exterior_prior_retained_bytes=exterior_retained, partial_contact_stage=contact_stage)
+                    exterior_prior_retained_bytes=exterior_retained, partial_contact_stage=contact_stage,
+                    native_stock_partition=lane.native_stock_partition)
                 common_h_output=photo_frame_output_attempt.common_output
                 common_h_authority=photo_frame_output_attempt.authority
         if global_common_size_recovery_required(lane,common_h_output,common_h_authority,

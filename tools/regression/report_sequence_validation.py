@@ -631,6 +631,7 @@ def _validate_source_frame_width_topology_assessment(value: object) -> None:
             "signed_gap_interval_px",
             "canonical_signed_gap_px",
             "state",
+            "stock_adjacency_support",
         }:
             raise ValueError("source-W topology fact schema is invalid")
         ordinal = fact["relation_ordinal"]
@@ -665,6 +666,23 @@ def _validate_source_frame_width_topology_assessment(value: object) -> None:
         )
         if fact["state"] != expected_state:
             raise ValueError("source-W topology fact state is invalid")
+        stock = fact["stock_adjacency_support"]
+        if stock is not None:
+            if not isinstance(stock, dict) or set(stock) != {
+                "source_id", "query_id", "divider_interval", "opposite_observation_ids", "original_signed_gap_interval_px",
+            }:
+                raise ValueError("source-W stock adjacency proof schema is invalid")
+            divider = stock["divider_interval"]
+            opposite = stock["opposite_observation_ids"]
+            original = stock["original_signed_gap_interval_px"]
+            if (any(not isinstance(stock[field], str) or not stock[field] for field in ("source_id", "query_id"))
+                    or not isinstance(divider, list) or len(divider) != 2
+                    or any(type(item) is not int for item in divider) or not 0 < divider[0] < divider[1]
+                    or not isinstance(opposite, list) or len(opposite) != 2
+                    or any(not isinstance(item, str) or not item for item in opposite) or opposite[0] == opposite[1]
+                    or len(inferred) != 2 or not _valid_interval(original) or original["minimum"] >= 0
+                    or interval["minimum"] != 0 or original["maximum"] != interval["maximum"]):
+                raise ValueError("source-W stock adjacency changed its complete original proof")
         ordinals.append(ordinal)
         states.append(expected_state)
     if ordinals != sorted(set(ordinals)):

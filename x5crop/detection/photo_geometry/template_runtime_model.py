@@ -35,6 +35,8 @@ from .measurement_model import (
     SequenceTransitionObservation,
 )
 from .model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole, QueryPurpose, MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+from .native_separator_face_extension import SeparatorFaceExtensionStage, certified_separator_face_extensions
+from .native_stock_partition import NativeStockPartition
 from .registered_measurement import registered_baseline_query_groups
 from .broad_material_association import BroadAssociationState, broad_family_sources_supported
 from .observation_types import (
@@ -387,6 +389,8 @@ class RegisteredTemplateLane:
     native_aperture_compartments: NativeApertureCompartmentEvidence | None = field(default=None, kw_only=True)
     guarded_raster_ordinals: GuardedRasterOrdinalEvidence | None = field(default=None, kw_only=True)
     native_leading_role_stage: NativeLeadingRoleStage | None = field(default=None, kw_only=True)
+    native_separator_face_stage: SeparatorFaceExtensionStage | None = field(default=None, kw_only=True)
+    native_stock_partition: NativeStockPartition | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.measurement_plan, TemplateMeasurementPlan):
@@ -450,11 +454,14 @@ class RegisteredTemplateLane:
         compartments = self.native_aperture_compartments
         guarded = self.guarded_raster_ordinals
         front = self.native_leading_role_stage
-        sources = sum(item is not None for item in (compartments, guarded, front))
+        extension = self.native_separator_face_stage
+        sources = sum(item is not None for item in (compartments, guarded, front, extension))
         if ((bool(sources) != (native_work is not None and native_work.retained_bytes > 0))
                 or sources > 1
                 or front is not None and (not isinstance(front, NativeLeadingRoleStage)
                     or front.source_id != native_work.source_id or front.lane_id != self.lane.domain.lane_id)
+                or extension is not None and (not isinstance(extension, SeparatorFaceExtensionStage)
+                    or extension.source_id != native_work.source_id)
                 or guarded is not None and (not isinstance(guarded, GuardedRasterOrdinalEvidence)
                     or guarded.source_id != native_work.source_id or guarded.lane_id != self.lane.domain.lane_id
                     or guarded.width_axis != self.width_axis or len(guarded.partition.compartments) != self.output_slot_count)
@@ -463,6 +470,15 @@ class RegisteredTemplateLane:
                     or compartments.lane_id != self.lane.domain.lane_id or compartments.width_axis != self.width_axis
                     or len(compartments.compartments) != self.output_slot_count)):
             raise ValueError("native aperture evidence lost its original source, ordinals or work")
+        supported = certified_separator_face_extensions(extension, self.native_stock_partition)
+        saved = tuple(face for band in self.separator_bands for face in band.native_face_extensions)
+        if supported != saved:
+            raise ValueError("separator faces changed their original measurement attachments")
+        stock = self.native_stock_partition
+        if (stock is None) != (extension is None) or stock is not None and (
+                not supported or stock.lane_id != self.lane.domain.lane_id
+                or stock.width_axis != self.width_axis or len(stock.partition.compartments) != self.output_slot_count):
+            raise ValueError("native stock partition differs from its measured source")
         if ((self.sequence_connections is None) != (self.measurement_work.sequence_connection_work is None)
                 or self.sequence_connections is not None and self.sequence_connections.work != self.measurement_work.sequence_connection_work):
             raise ValueError("registered Sequence connection lost its complete work")

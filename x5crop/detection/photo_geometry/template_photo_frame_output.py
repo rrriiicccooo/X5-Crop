@@ -267,7 +267,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         width_authority_px,height_authority_px,outer_placement,source_output_count,
         conditional_context=None,numeric_work=None,remaining_temporary_bytes=None,
         support_connection_evidence=None, exterior_source_id=None, exterior_observe=None, exterior_value_visit_bound=0,
-        exterior_prior_retained_bytes=0, partial_contact_stage=None):
+        exterior_prior_retained_bytes=0, partial_contact_stage=None, native_stock_partition=None):
     """One fixed source size; complete separate uncertainty sets for every slot."""
     if not batch.complete:
         raise ValueError('Frame common output requires the entire independent Cross batch')
@@ -457,6 +457,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     batch, placements, projections, frame_indices, outputs, size_proof=size_proof,
                     source_id=exterior_source_id, maximum_visits=exterior_value_visit_bound, maximum_bytes=maximum_bytes,
                     prior_live_bytes=exterior_live_bytes, observe=exterior_observe,
+                    native_stock_partition=native_stock_partition,
                 )
             if exterior_stage is not None:
                 plan = replace(plan, exterior_cross_retained_byte_bound=exterior_stage.retained_byte_bound,

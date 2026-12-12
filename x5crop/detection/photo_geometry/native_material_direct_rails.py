@@ -332,9 +332,17 @@ def reserve_guarded_color_boundary(budget, length, width, plane_count, reserved_
 def observe_guarded_raster_divider(pixels, plan, planes, traces, guards, *, short_kernel, long_kernel, work_budget):
     """Use a necessary stock-color filter before evaluating every surviving native pixel."""
     normal, transverse = pixels.shape[:2]
-    length = plan.past - plan.first
-    if (pixels.dtype != np.uint16 or pixels.ndim != 3 or pixels.shape[2] != 3
-            or not 0 < plan.first < plan.past < normal or length <= 2 * long_kernel
+    if not 0 < plan.first < plan.past < normal:
+        return None
+    return observe_guarded_raster_divider_crop(pixels[plan.first:plan.past], plan, planes, traces, guards,
+        short_kernel=short_kernel, long_kernel=long_kernel, work_budget=work_budget)
+
+
+def observe_guarded_raster_divider_crop(readings, plan, planes, traces, guards, *,
+                                        short_kernel, long_kernel, work_budget):
+    length, transverse = readings.shape[:2]
+    if (readings.dtype != np.uint16 or readings.ndim != 3 or readings.shape[2] != 3
+            or length != plan.past - plan.first or length <= 2 * long_kernel
             or not 0 < short_kernel <= long_kernel or not traces or not 0 <= traces[0] < traces[-1] < transverse
             or planes.ndim != 2 or planes.shape[1] != 4 or not len(planes) or not np.all(np.isfinite(planes))
             or any(not plan.first <= first < past <= plan.past or trace not in traces for trace,first,past in guards)):
@@ -349,7 +357,6 @@ def observe_guarded_raster_divider(pixels, plan, planes, traces, guards, *, shor
     roundoff = 16 * np.finfo(np.float64).eps * (np.abs(bias) + 65535 * np.abs(vectors).sum(axis=1))
     if not reserve_guarded_color_filter(work_budget, length, transverse, len(planes), len(indices)):
         return None
-    readings = pixels[plan.first:plan.past]
     possible = np.empty((length, transverse), dtype=bool)
     for low in range(0, transverse, _GUARDED_COLOR_TILE_WIDTH):
         high = min(transverse, low + _GUARDED_COLOR_TILE_WIDTH)
@@ -378,7 +385,8 @@ def observe_guarded_raster_divider(pixels, plan, planes, traces, guards, *, shor
     result = _connected_raster_stock(readings, plan, dark, traces, short_kernel, long_kernel)
     if result is not None and all(result.material[first-plan.first:past-plan.first, trace].any()
                                   for trace, first, past in guards):
-        result.guarded_color_read = GuardedRasterColorRead(_pack(possible), _pack(dark), tuple(numerical_boundary_columns))
+        result.guarded_color_read = GuardedRasterColorRead(_pack(possible), _pack(dark),
+                                                           tuple(numerical_boundary_columns))
         return result
     return None
 

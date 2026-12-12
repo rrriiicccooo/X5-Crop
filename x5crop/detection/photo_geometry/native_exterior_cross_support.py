@@ -27,6 +27,10 @@ from .native_joined_carrier_extent import (
     observe_joined_carrier_extent, validate_joined_carrier_extent,
 )
 from .native_photo_material_membership import _pack, _unpack
+from .native_partition_exterior import (
+    PartitionExteriorObservation, PartitionExteriorPlan, PartitionExteriorRead,
+    observe_partition_exterior, partition_exterior_plan, validate_partition_exterior_observation,
+)
 from .native_scoped_carrier_extent import (
     ScopedCarrierExtent, ScopedCarrierExtentPlan, ScopedCarrierExtentRead, observe_scoped_carrier_extent,
     scoped_carrier_extent_plan, validate_scoped_carrier_extent,
@@ -128,7 +132,7 @@ class ExteriorCrossStage:
     maximum_temporary_bytes: int
     prior_live_bytes: int
     reads: tuple[ExteriorCrossRead | CarrierExteriorRead | ScopedCarrierExtentRead | JoinedCarrierExtentRead
-                 | CarrierColorExtentRead, ...]
+                 | CarrierColorExtentRead | PartitionExteriorRead, ...]
     applied_frame_ordinals: tuple[int, ...]
     reused_carrier_frame_ordinals: tuple[int, ...] = ()
 
@@ -300,6 +304,8 @@ def _isolated_incompatible_pixels(mask):
 
 
 def observe_exterior_cross(pixels, plan, *, prior=None):
+    if isinstance(plan, PartitionExteriorPlan):
+        return observe_partition_exterior(pixels, plan)
     if isinstance(plan, CarrierExteriorPlan):
         return observe_carrier_extent(pixels, plan)
     if isinstance(plan, ScopedCarrierExtentPlan):
@@ -437,7 +443,11 @@ class ExteriorCrossReplay:
         if current is None or (current.frame_ordinal, current.anchor_ordinal, current.plan) != (ordinal,anchor,request):
             raise ValueError("exterior support changed its original output and raw measurement scope")
         if current.observation is not None:
-            if isinstance(request, CarrierExteriorPlan):
+            if isinstance(request, PartitionExteriorPlan):
+                if not isinstance(current.observation, PartitionExteriorObservation):
+                    raise ValueError("partition exterior replay lost its typed source observation")
+                validate_partition_exterior_observation(current.observation, request)
+            elif isinstance(request, CarrierExteriorPlan):
                 validate_carrier_extent(current.observation, request)
             elif isinstance(request, ScopedCarrierExtentPlan):
                 validate_scoped_carrier_extent(current.observation, request, prior=prior)
@@ -549,7 +559,7 @@ def _has_complete_carrier_inward_flanks(carrier):
 
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
-    earlier_reads=(), from_following=False,
+    earlier_reads=(), from_following=False, native_stock_partition=None, source_id=None,
 ):
     from .template_feasible_geometry import refine_inferred_bottom_projection
     from .template_output import (
@@ -600,6 +610,17 @@ def apply_registered_exterior_support(
                 rebuilt, = single
             return rebuilt if rebuilt.budget_supported else None
 
+        partition_reads = ()
+        if native_stock_partition is not None and not from_following:
+            planned = partition_exterior_plan(native_stock_partition, scope, target_span, source_id=source_id)
+            if planned is not None and (planned.value_visit_bound <= maximum_visits
+                    and planned.temporary_byte_bound <= maximum_bytes):
+                measured = observe(ordinal, ordinal, planned)
+                partition_reads = (PartitionExteriorRead(ordinal, ordinal, planned, measured),)
+                rebuilt = reprotected(measured)
+                if rebuilt is not None:
+                    return rebuilt, partition_reads, True
+
         def try_scoped(plan, anchor, prior, reads, reserve=None):
             strict = replace(plan, preserve_all_non_exterior=True)
             reserve_visits = 0 if reserve is None else reserve.value_visit_bound
@@ -613,6 +634,9 @@ def apply_registered_exterior_support(
                 rebuilt = reprotected(candidate)
                 if rebuilt is not None:
                     return reads, candidate, rebuilt
+            if (plan.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) > maximum_visits
+                    or plan.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) > maximum_bytes):
+                return reads, None, None
             candidate = observe(ordinal, anchor, plan, prior=prior)
             return (*reads, ScopedCarrierExtentRead(ordinal, anchor, plan, candidate)), candidate, reprotected(candidate)
 
@@ -637,7 +661,7 @@ def apply_registered_exterior_support(
             return (output, (read,), False) if rebuilt is None else (rebuilt, (read,), True)
 
         carrier = _reused_carrier(batch, scope, target_span)
-        reads = ()
+        reads = partition_reads
         if carrier is None:
             normal_span = FiniteInterval(min(normal_coordinates), max(normal_coordinates))
             adjoining = (() if not 1 < ordinal < len(batch.assessments) else
@@ -680,7 +704,9 @@ def apply_registered_exterior_support(
                 reads, carrier, rebuilt = try_scoped(fresh, ordinal, None, reads)
                 if rebuilt is not None:
                     return rebuilt, reads, True
-            elif fresh is not None:
+            elif (fresh is not None
+                    and fresh.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) <= maximum_visits
+                    and fresh.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) <= maximum_bytes):
                 carrier = observe(ordinal, ordinal, fresh)
                 reads = (*reads, CarrierExteriorRead(ordinal, ordinal, fresh, carrier))
             if (carrier is None or carrier.protected_normal_interval_px is None) and continued is not None and (
@@ -698,7 +724,8 @@ def apply_registered_exterior_support(
                 colors = observe(ordinal, ordinal, precise, prior=carrier)
                 reads = (*reads, CarrierColorExtentRead(ordinal, ordinal, precise, colors))
                 rebuilt = reprotected(carrier_color_bound(colors, precise, carrier))
-        if rebuilt is None and carrier is None and ordinal > 1 and not reads:
+        if (rebuilt is None and carrier is None and ordinal > 1
+                and (not reads or all(isinstance(item, PartitionExteriorRead) for item in reads))):
             prior = next((item.observation for item in reversed(earlier_reads)
                           if isinstance(item, (CarrierExteriorRead, JoinedCarrierExtentRead))
                           and item.frame_ordinal == ordinal - 1
@@ -773,7 +800,7 @@ def apply_registered_exterior_support(
 
 def collect_registered_exterior_support(
     batch, placements, projections, frame_indices, outputs, *, size_proof, source_id,
-    maximum_visits, maximum_bytes, prior_live_bytes, observe,
+    maximum_visits, maximum_bytes, prior_live_bytes, observe, native_stock_partition=None,
 ):
     """Share the source budget with the original reads and their exact replay."""
     source_extent = batch.frame_scopes[0].domain.source_extent
@@ -793,6 +820,7 @@ def collect_registered_exterior_support(
             observe=lambda frame, anchor, request, **evidence: observe(group[0].width_axis, frame, anchor,
                                                                          request, **evidence),
             earlier_reads=reads, from_following=from_following,
+            native_stock_partition=native_stock_partition, source_id=source_id,
         )
         outputs[ordinal - 1] = result
         reads.extend(new)

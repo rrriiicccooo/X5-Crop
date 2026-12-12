@@ -857,6 +857,7 @@ def _apply_final_lattice_contract(
     adjacency_coverage_preparation=None,
     prior_projected_counterevidence_role_indices: tuple[int, ...] = (),
     resolved_projected_role_evidence: tuple[tuple[int, ObservationId], ...] = (),
+    native_stock_partition=None,
 ) -> PhaseFitResult:
     """Require direct-role, global, and local authority for one placement."""
 
@@ -932,6 +933,8 @@ def _apply_final_lattice_contract(
         result = assess_placement_source_frame_width_topology(
             result,
             source_frame_width_authority,
+            native_stock_partition=native_stock_partition,
+            original_edges=phase_input.observations,
         )
     # The authority owner depends only on this immutable fit and the unchanged
     # inputs above. Topology may change status, but never those owned facts.

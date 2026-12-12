@@ -297,11 +297,15 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
             raise ValueError("native Frame output changed its independently reconstructed outer evidence")
     elif primary_id is not None:
         raise ValueError("native Frame output invented a canonical outer placement")
+    from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
+
+    stock = production.get("native_stock_partition")
     validate_photo_frame_output_replay(prepared, batch, attempt,
         source_geometry=recovery_source or source_geometry, source_output_count=source_output_count,
         layout=layout, outer_placement=outer,
         additional_retained_temporary_bytes=0 if qualification is None else qualification.work.retained_byte_bound,
-        verify_scoped_exterior=True)
+        verify_scoped_exterior=True,
+        native_stock_partition=None if stock is None else read_proof(stock, NativeStockPartition))
     return prepared
 
 

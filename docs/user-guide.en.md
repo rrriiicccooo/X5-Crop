@@ -345,6 +345,9 @@ uncertainty along the long edges and continues to allow for changes in direction
 When the preceding or following photo has measured top and bottom carrier edges, the program can check those same
 pixels to verify that the carrier continues across the target photo's full protected width. It checks the exterior colors
 and crop margins using the target photo's own measurements and preserves the original measured boundaries and material.
+Once the strip ends and every divider are verified in the source image, the program can check the TIFF exterior across
+the full protected width of each photo. It preserves every pixel that differs from the verified exterior color and
+every independently measured boundary in the retained interpretations.
 If the remaining budget permits measuring only one carrier edge, the program can use that edge's independent evidence
 to check the crop and retain the original protection on the opposite side.
 When a measurement window cuts off a peak group, the program checks the full observable source trace for the original

@@ -25,6 +25,9 @@ from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasu
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
+from x5crop.detection.photo_geometry.native_separator_face_extension import SeparatorFaceExtensionStage
+from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
+from x5crop.detection.photo_geometry.template_phase_model import SourceFrameWidthTopologyAssessment
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof
 from x5crop.detection.photo_geometry.template_registration import (
@@ -2566,7 +2569,8 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      CoherentCrossRoleSupport, CoherentCrossRoleWork,
                      PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput, GuardedRasterOrdinalEvidence,
                      NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork,
-                     NativeFrameContactStage, NativeLeadingRoleStage):
+                     NativeFrameContactStage, NativeLeadingRoleStage, SeparatorFaceExtensionStage, NativeStockPartition,
+                     SourceFrameWidthTopologyAssessment):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -2893,7 +2897,9 @@ def _validate_finalization(
                 if any(output.source_extent != expected_source_extent for output in phase.output_footprints):
                     raise ValueError("common phase selected output changed its TIFF source extent")
             elif common is not None and lane.get("selected_placement_id") == common["placement_id"]:
-                validate_common_h_output(common, expected_source_extent=expected_source_extent)
+                stock = lane.get("native_stock_partition")
+                validate_common_h_output(common, expected_source_extent=expected_source_extent,
+                    native_stock_partition=None if stock is None else _read_common_proof(stock, NativeStockPartition))
                 _validate_selected_output_reuse(lane)
             else:
                 for footprint in lane["output_footprints"]:
@@ -3704,9 +3710,35 @@ def _validate_geometry(
 
         leading_raw = lane.get('native_leading_role_stage')
         leading = None if leading_raw is None else _read_common_proof(leading_raw, NativeLeadingRoleStage)
+        stock_raw, face_raw = lane.get("native_stock_partition"), lane.get("native_separator_face_stage")
+        stock = None if stock_raw is None else _read_common_proof(stock_raw, NativeStockPartition)
+        face = None if face_raw is None else _read_common_proof(face_raw, SeparatorFaceExtensionStage)
+        if (stock is None) != (face is None):
+            raise ValueError("native stock partition and original faces must keep the same measurement owner")
         validate_native_compartment_work(native_work, compartments, lane, record["measurement"],
                                          measurement_plans[lane_id].pixel_bounds, read_proof=_read_common_proof,
-                                         guarded=guarded_ordinals, leading=leading)
+                                         guarded=guarded_ordinals, leading=leading, separator_face=face)
+        stock_inputs = None
+        if stock is not None:
+            from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
+            from .native_compartment_validation import _registered_raster_inputs
+            from .native_separator_face_validation import replay_separator_face_stage
+            from .native_stock_partition_validation import validate_native_stock_partition
+
+            stock_inputs = _registered_raster_inputs(stock, lane, _read_common_proof)
+            registered_content = tuple(item for item in lane["native_raster_content"] if item["lane_id"] == lane_id)
+            if len(registered_content) != 1:
+                raise ValueError("stock partition has no unique original scene input")
+            content = _read_common_proof(registered_content[0], ContentOccupancyObservationSet)
+            ordered_shape = ((expected_source_extent.width, expected_source_extent.height)
+                             if record["measurement"]["layout"] == "horizontal" else
+                             (expected_source_extent.height, expected_source_extent.width))
+            source_id = record["measurement"]["source_id"]
+            stock_work = replay_separator_face_stage(face, stock, native_work, stock_inputs,
+                source_id=source_id, lane_id=lane_id, source_shape=ordered_shape)
+            validate_native_stock_partition(stock, stock_inputs, content, native_work,
+                source_id=source_id, ordered_shape=ordered_shape, direction=lane["template_spec"]["direction"],
+                count=lane["template_spec"]["count"], work=stock_work)
         if leading is not None:
             from .leading_role_validation import validate_leading_role_summary
 
@@ -3738,7 +3770,7 @@ def _validate_geometry(
         if common is not None and common.get("exterior_cross_stage") is not None and (
                 common["exterior_cross_stage"]["source_id"] != record["measurement"]["source_id"]):
             raise ValueError("common output borrowed exterior evidence from another TIFF")
-        validate_common_h_output(common, expected_source_extent=expected_source_extent)
+        validate_common_h_output(common, expected_source_extent=expected_source_extent, native_stock_partition=stock)
         _common_authority_record(lane)
         _validate_complete_height_source(lane, holder=matched_holder)
         if common is not None:
@@ -3872,6 +3904,21 @@ def _validate_geometry(
         sequence_validation._validate_source_frame_width_topology_assessment(
             source_width_topology
         )
+        if source_width_topology is not None and any(item["stock_adjacency_support"] is not None
+                                                     for item in source_width_topology["facts"]):
+            from x5crop.detection.photo_geometry.template_frame_width import (
+                SourceFrameWidthAuthority, _assess_source_frame_width_topology,
+            )
+
+            if stock is None or not assessed:
+                raise ValueError("source W stock topology lacks its original photo and divider measurements")
+            native_roles = assessed[0]
+            proved = _read_common_proof(source_width_topology, SourceFrameWidthTopologyAssessment)
+            width = _read_common_proof(source_width, SourceFrameWidthAuthority)
+            expected = _assess_source_frame_width_topology(native_roles.fit, width, native_stock_partition=stock,
+                original_edges=stock_inputs.sequence_edges, direct_roles=native_roles.direct_role_authority)
+            if proved != expected:
+                raise ValueError("source W stock topology changed its independently associated original roles")
         if (
             (source_width["state"] == "supported")
             != isinstance(source_width_topology, dict)
@@ -5290,7 +5337,9 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 for read in raw_leading['reads'] if read['conflict_is_inside']})
             if (domain is not None and domain['interior_start_boundaries'] != read_rejected
                     or raw_leading is not None and production['native_leading_role_content']
-                    != record['development']['measurement']['content_occupancy']):
+                    != record['development']['measurement']['content_occupancy']
+                    or production.get('native_stock_partition') is not None
+                    and production.get('native_raster_content') != record['development']['measurement']['content_occupancy']):
                 raise ValueError('leading photo role changed its original phase or source content')
             from .contact_material_validation import validate_original_contact_material_inputs
             validate_original_contact_material_inputs(contact_work, lane, production, read_proof=_read_common_proof,
@@ -5546,12 +5595,15 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
                 raise ValueError("retained proposal feature provenance changed")
         cross_competition = lane["cross_competition"]
         common = lane["common_h_output"]
+        stock_raw = production_lane.get("native_stock_partition")
+        stock = None if stock_raw is None else _read_common_proof(stock_raw, NativeStockPartition)
         validate_common_h_output(
             common,
             expected_source_extent=WorkspaceExtent(**record["measurement"]["source_extent"]),
             cross_competition=cross_competition,
             cross_registration_work=lane["cross_registration_work"],
             phase_best=lane["phase_competition"]["best"],
+            native_stock_partition=stock,
         )
         prepared_native=validate_photo_frame_report(lane, production_lane, development["measurement"],
             layout=record["measurement"]["layout"],
@@ -5644,9 +5696,13 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
         )
         _validate_separator_material_states(lane["observations"]["separator_bands"])
         from .material_registration_validation import validate_registered_material_evidence
+        production_extensions = tuple(
+            extension for row in production_lane["separator_bands"]
+            for extension in _read_common_proof(row, SeparatorBandObservation).native_face_extensions)
         validate_registered_material_evidence(lane, native_compartment=(
             None if production_lane["native_aperture_compartments"] is None else
-            _read_common_proof(production_lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)))
+            _read_common_proof(production_lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)),
+            native_face_extensions=production_extensions)
         _validate_sequence_output_line_provenance(lane)
         phase = _read_common_proof(lane["phase_competition"], PhaseFitResult)
         continuity = () if phase.best is None else observe_adjacency_continuity(

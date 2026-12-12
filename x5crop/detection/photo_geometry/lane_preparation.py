@@ -1091,8 +1091,29 @@ def prepare_template_lane(
         if leading_role_stage is not None:
             phase_source_domain = replace(phase_source_domain,
                 interior_start_boundaries=leading_role_stage.interior_start_boundaries)
+    separator_face_stage = None
+    native_stock_partition = None
+    if (full_source_lane and material_compartments is None and guarded_ordinals is None
+            and leading_role_stage is None and output_slot_count > 1):
+        from .native_separator_face_extension import attach_separator_face_extensions, extend_original_separator_faces
+
+        separator_face_stage = extend_original_separator_faces(field, sequence_baseline.query,
+            resolved_sequence_edges, separator_bands, sequence_measurement_sets, material_budget)
+        if separator_face_stage is not None and any(read.extension is not None for read in separator_face_stage.reads):
+            from .native_stock_partition import observe_native_stock_partition
+
+            native_stock_partition = observe_native_stock_partition(field, sequence_baseline.query, content_observations,
+                sequence_measurement_sets, resolved_sequence_edges, separator_face_stage.reference,
+                template.direction, template.frame_width_px, output_slot_count, material_budget)
+        extended_bands = attach_separator_face_extensions(separator_bands, separator_face_stage, native_stock_partition)
+        if extended_bands == separator_bands:
+            separator_face_stage = None
+            native_stock_partition = None
+        else:
+            separator_bands = extended_bands
     compartment_work = material_budget.work(material_budget.retained_bytes if any(
-        item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage)) else 0)
+        item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage,
+                                      separator_face_stage)) else 0)
     compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
     compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
     topology_sequence_edges = (
@@ -1247,6 +1268,8 @@ def prepare_template_lane(
         native_aperture_compartments=material_compartments,
         guarded_raster_ordinals=guarded_ordinals,
         native_leading_role_stage=leading_role_stage,
+        native_separator_face_stage=separator_face_stage,
+        native_stock_partition=native_stock_partition,
     )
     template = measurement_plan.template_spec
     provisional_phase = fit_template_phase(
@@ -1551,6 +1574,7 @@ def prepare_template_lane(
         phase_candidate,
         phase_input,
         source_frame_width_authority=source_frame_width_authority,
+        native_stock_partition=native_stock_partition,
     )
     if (
         unclosed_separator_pitch_hypothesis

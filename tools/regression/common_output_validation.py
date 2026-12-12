@@ -98,21 +98,22 @@ def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceE
 def validate_common_h_output(
     value: Any, *, expected_source_extent: WorkspaceExtent,
     cross_competition: Any = None, cross_registration_work: Any = None, phase_best: Any = None,
+    native_stock_partition=None,
 ) -> None:
     """Check the supplied proof and optional development links; grant no authority."""
     if value is None:
         return
     try:
         _validate_common_h_output(value, expected_source_extent, cross_competition,
-                                  cross_registration_work, phase_best)
+                                  cross_registration_work, phase_best, native_stock_partition)
     except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as error:
         raise ValueError("common H output is malformed") from error
 
 
-def _validate_common_h_output(value, extent, cross, registration, phase) -> None:
+def _validate_common_h_output(value, extent, cross, registration, phase, native_stock_partition) -> None:
     value = _record(value, CommonHOutput)
     if value["photo_frame_cross"] is not None:
-        _validate_photo_frame_common_output(value, extent, phase)
+        _validate_photo_frame_common_output(value, extent, phase, native_stock_partition)
         return
     work = CommonHOutputWork(**_record(value["work"], CommonHOutputWork))
     placements = value["placements"]
@@ -214,7 +215,7 @@ def _validate_common_h_output(value, extent, cross, registration, phase) -> None
         _output(output, placements, ordinal, extent, typed, projections)
 
 
-def _validate_photo_frame_common_output(value, extent, phase) -> None:
+def _validate_photo_frame_common_output(value, extent, phase, native_stock_partition) -> None:
     """Project every local interpretation for its actual original slot only."""
     from .report_validation import _read_common_proof
     from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
@@ -232,7 +233,7 @@ def _validate_photo_frame_common_output(value, extent, phase) -> None:
     if typed.failure is not None:
         return
     projections = tuple(project_format_placement(placement) for placement in typed.placements)
-    exterior_members = _replay_frame_exterior_stage(typed, extent, projections)
+    exterior_members = _replay_frame_exterior_stage(typed, extent, projections, native_stock_partition)
     for ordinal, (indices, output) in enumerate(zip(
             typed.frame_member_indices, value["output_footprints"], strict=True), 1):
         _output(output, [value["placements"][index] for index in indices], ordinal, extent,
@@ -240,7 +241,7 @@ def _validate_photo_frame_common_output(value, extent, phase) -> None:
                 replayed_members=None if exterior_members is None else exterior_members[ordinal-1])
 
 
-def _replay_frame_exterior_stage(typed, extent, projections):
+def _replay_frame_exterior_stage(typed, extent, projections, native_stock_partition):
     stage = typed.exterior_cross_stage
     if stage is None:
         return None
@@ -269,6 +270,7 @@ def _replay_frame_exterior_stage(typed, extent, projections):
         size_proof=typed.native_photo_output_size_proof, source_id=stage.source_id, maximum_visits=stage.maximum_value_visits,
         maximum_bytes=stage.maximum_temporary_bytes, prior_live_bytes=stage.prior_live_bytes,
         observe=lambda _width_axis, frame, anchor, request, **evidence: replay.observe(frame, anchor, request, **evidence),
+        native_stock_partition=native_stock_partition,
     )
     replay.finish()
     if observed != stage:

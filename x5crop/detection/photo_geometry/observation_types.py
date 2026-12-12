@@ -7,6 +7,7 @@ import math
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .line_observations import PhysicalLineRegion
+from .native_stock_front_model import StockFrontRay
 from .sequence_connection_model import SequenceConnectionConstraint
 from .model import (
     BoundaryEvidenceState,
@@ -510,6 +511,29 @@ class NativeSeparatorGapBound:
             raise ValueError("native separator bound lost its exact signed material domain")
 
 
+@dataclass(frozen=True, slots=True)
+class SeparatorFaceExtension:
+    source_id: str
+    query_id: str
+    band_id: ObservationId
+    observation_id: ObservationId
+    supporting_rays: tuple[StockFrontRay, ...]
+    stock_divider_interval: tuple[int, int] | None = None
+
+    def __post_init__(self):
+        if (not self.source_id or not self.query_id
+                or not isinstance(self.band_id,ObservationId) or not isinstance(self.observation_id,ObservationId)
+                or not self.supporting_rays
+                or any(not isinstance(ray,StockFrontRay) for ray in self.supporting_rays)
+                or tuple(ray.trace_px for ray in self.supporting_rays)
+                   != tuple(sorted({ray.trace_px for ray in self.supporting_rays}))
+                or self.stock_divider_interval is not None and (
+                    len(self.stock_divider_interval) != 2
+                    or any(type(item) is not int for item in self.stock_divider_interval)
+                    or not 0 < self.stock_divider_interval[0] < self.stock_divider_interval[1])):
+            raise ValueError("separator face support lost its independent original rays")
+
+
 @dataclass(frozen=True)
 class SeparatorBandObservation:
     """Directly visible positive-width separator material.
@@ -543,8 +567,22 @@ class SeparatorBandObservation:
     native_film_material_shared_core_used: bool = False
     native_material_separator_position: tuple[int, int, int] | None = None
     native_registered_compartment_group_id: ObservationId | None = None
+    native_face_extensions: tuple[SeparatorFaceExtension, ...] = ()
 
     def __post_init__(self) -> None:
+        if (not isinstance(self.native_face_extensions,tuple)
+                or any(not isinstance(extension,SeparatorFaceExtension)
+                    or extension.band_id!=self.observation_id
+                    or extension.observation_id not in (self.left_edge_observation_id,self.right_edge_observation_id)
+                    or extension.stock_divider_interval is None
+                    for extension in self.native_face_extensions)
+                or len({extension.observation_id for extension in self.native_face_extensions})
+                    != len(self.native_face_extensions)
+                or self.native_face_extensions and (
+                    self.measurement_basis!=SeparatorBandMeasurementBasis.DIRECT_TRACE
+                    or self.material_polarity!=SeparatorMaterialPolarity.DARK
+                    or self.material_support_region_count!=SPATIAL_SUPPORT_REGION_COUNT-1)):
+            raise ValueError("separator face extension borrowed another original dark band")
         if self.native_film_material_group_id is not None and (
             not isinstance(self.native_film_material_group_id, ObservationId)
             or self.measurement_basis != SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL

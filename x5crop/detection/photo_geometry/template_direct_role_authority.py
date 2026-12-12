@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, fields, replace
 from enum import Enum
 from types import MappingProxyType
@@ -534,6 +535,27 @@ def _direct_role_authority_ledger(
         separator_bands,
         maximum_material_gap_px=fit.template.gap_prior_px.maximum,
     )
+    edge_band_count = Counter(identity for band in separator_bands
+        for identity in (band.left_edge_observation_id, band.right_edge_observation_id))
+    measured_partial_pairs = set()
+    for band in separator_bands:
+        for extension in band.native_face_extensions:
+            edge = by_id[extension.observation_id]
+            complete=tuple(sorted(set(edge.trace_coordinates_px).union(
+                ray.trace_px for ray in extension.supporting_rays)))
+            if independent_spatial_support_count(trace_lattice,complete)!=SPATIAL_SUPPORT_REGION_COUNT:
+                raise ValueError("separator face extension does not complete the original support regions")
+            region_counts[extension.observation_id] = SPATIAL_SUPPORT_REGION_COUNT
+        if not band.native_face_extensions or band.gap_interval_px.minimum <= 0:
+            continue
+        end, start = _ordered_separator_edge_pair(band, fit.template.direction)
+        # Both signed faces, the original stock corridor and distinct bodies
+        # were measured together. A wide interval stays an observed gap and
+        # can transfer only to its original, uniquely associated partial role.
+        if (edge_band_count[end] == edge_band_count[start] == 1
+                and by_id[end].qualified_anchor_roles == (BoundaryRole.END,)
+                and by_id[start].qualified_anchor_roles == (BoundaryRole.START,)):
+            measured_partial_pairs.add((end, start))
     support_resolution = resolve_separator_support(
         observations,
         role_authority_bands,
@@ -591,7 +613,7 @@ def _direct_role_authority_ledger(
             # Shared material gives each exact pair its own conditional
             # coordinates. The component's other endpoint choices stay live.
             source_wide_pairs |= frozenset(_ordered_separator_edge_pair(band,fit.template.direction) for band in members)
-    partial_height_pairs = frozenset(
+    partial_height_pairs = measured_partial_pairs | frozenset(
         ordered_pair
         for band, ordered_pair in ordered_role_authority_bands
         if band.material_support_region_count
@@ -751,7 +773,7 @@ def _direct_role_authority_ledger(
         observations_by_id=by_id,
         support_region_counts=region_counts,
         source_wide_pairs=source_wide_pairs,
-        partial_height_pairs=partial_height_pairs,
+        partial_height_pairs=frozenset(partial_height_pairs),
         reversed_normal_pair_conflicts={
             key: tuple(sorted(values))
             for key, values in reversed_normal_pair_conflict_sets.items()
@@ -918,8 +940,8 @@ def _assess_direct_role_binding_authority(
             bases[start_index].add(DirectRoleAuthorityBasis.SEPARATOR_PAIR)
 
     # A two-region material band may transfer authority from one independently
-    # authoritative side to the other side of the same normal adjacency.  The
-    # pass is deliberately non-recursive.
+    # authoritative side to the other side of a normal or independently
+    # measured adjacency. The pass is deliberately non-recursive.
     for adjacency_index in range(max(0, fit.template.count - 1)):
         end_index = 2 * adjacency_index + 1
         start_index = end_index + 1

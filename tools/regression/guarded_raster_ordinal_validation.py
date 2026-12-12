@@ -77,6 +77,38 @@ def _replay_guard_divider(saved, front, traces, width, short_kernel, long_kernel
     return first, barrier
 
 
+def _replay_guarded_terminal_scene(terminal, divider, query, content, source_shape, work):
+    normal, transverse = source_shape
+    front = terminal.front
+    interval = _terminal_content_interval(front, divider, query, content, normal)
+    if interval is None or interval != terminal.read_interval:
+        raise ValueError('guarded terminal changed its original scene window')
+    first, past = interval
+    reserve_guarded_terminal_scene(work, interval, transverse, content.occupied_cell_count)
+    body = _unpack(terminal.inward_read, (past - first, transverse))
+    if _terminal_scene(body, front, interval, query, content) != terminal.scene_witnesses:
+        raise ValueError('guarded terminal changed its connected original scene')
+
+
+def _replay_guarded_scene_cells(colors, content, terminals, query, planes, work):
+    reserve_scene_inventory(work, content.occupied_cell_count)
+    cells = _scene_candidate_cells(content, terminals, query, source_limits=guarded_scene_limits(terminals))
+    if tuple((parent, box) for box, parent, _ in colors) != cells:
+        raise ValueError('guarded ordinals changed the original content cell inventory')
+    reserve_scene_color_reads(work, cells, len(planes), record_colors=True)
+    traces = query.trace_positions_px
+    normals = planes[:, :3]
+    offsets = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
+    expected_cells = []
+    for box, parent, rgb in colors:
+        if not all(0 <= code <= 65535 and 2 * code == int(2 * code) for code in rgb):
+            raise ValueError('guarded cell color is outside native sample precision')
+        if np.max(np.asarray(rgb) @ normals.T + offsets) > 0:
+            region = spatial_support_region_index(traces, (box.left + box.right - 1) / 2)
+            expected_cells.append((box, region, parent))
+    return tuple(expected_cells)
+
+
 class _GuardedReadReplay:
     def __init__(self, work):
         self.work = work
@@ -231,31 +263,10 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     barriers = tuple(_replay_guard_divider(divider,evidence.terminal_reads,traces,transverse,
         short_kernel,long_kernel,planes,work) for divider in evidence.divider_reads)
     for terminal, divider in zip(evidence.terminal_reads,(evidence.divider_reads[0],evidence.divider_reads[-1]),strict=True):
-        front = terminal.front
-        interval = _terminal_content_interval(front,divider,query,content,normal)
-        if interval is None or interval != terminal.read_interval:
-            raise ValueError('guarded terminal changed its original scene window')
-        a,b = interval
-        reserve_guarded_terminal_scene(work, interval, transverse, content.occupied_cell_count)
-        body = _unpack(terminal.inward_read,(b-a,transverse))
-        if _terminal_scene(body,front,interval,query,content) != terminal.scene_witnesses:
-            raise ValueError('guarded terminal changed its connected original scene')
-    reserve_scene_inventory(work, content.occupied_cell_count)
-    cells = _scene_candidate_cells(content, evidence.terminal_reads, query,
-        source_limits=guarded_scene_limits(evidence.terminal_reads))
-    if tuple((parent,box) for box,parent,_ in evidence.original_cell_colors) != cells:
-        raise ValueError('guarded ordinals changed the original content cell inventory')
-    reserve_scene_color_reads(work, cells, len(planes), record_colors=True)
-    expected_cells = []
-    normals = planes[:, :3]
-    offsets = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
-    for box, parent, rgb in evidence.original_cell_colors:
-        if not all(0 <= code <= 65535 and 2*code == int(2*code) for code in rgb):
-            raise ValueError('guarded cell color is outside native sample precision')
-        if np.max(np.asarray(rgb) @ normals.T + offsets) > 0:
-            region = spatial_support_region_index(traces,(box.left+box.right-1)/2)
-            expected_cells.append((box,region,parent))
-    if tuple(expected_cells) != evidence.original_content_cells:
+        _replay_guarded_terminal_scene(terminal, divider, query, content, ordered_shape, work)
+    expected_cells = _replay_guarded_scene_cells(
+        evidence.original_cell_colors, content, evidence.terminal_reads, query, planes, work)
+    if expected_cells != evidence.original_content_cells:
         raise ValueError('guarded ordinals changed the original non-stock scene cells')
     partition = observe_material_partition(ordered_shape,barriers,traces,
         tuple((box,region) for box,region,_ in expected_cells),trace_guard_px=1,expected_photo_count=count,work_budget=work)

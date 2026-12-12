@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 import json
 import re
 
@@ -189,7 +190,7 @@ def _validate_native_broad_material(lane, registration, proof, baseline, direct_
         raise ValueError("ordinary separator changed its same-scale broad material projection")
 
 
-def validate_registered_material_evidence(lane, *, native_compartment=None):
+def validate_registered_material_evidence(lane, *, native_compartment=None, native_face_extensions=()):
     # Decode through the same strict typed owner used by the other report
     # replays; importing locally avoids a validator module cycle.
     from .report_validation import _read_common_proof, _validate_separator_material_states
@@ -247,8 +248,11 @@ def validate_registered_material_evidence(lane, *, native_compartment=None):
         aggregate_basis=SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)
     projected = (*direct, *projected_cross, *projected_broad)
     recorded = read("separator_bands", SeparatorBandObservation)
+    if tuple(extension for band in recorded for extension in band.native_face_extensions) != native_face_extensions:
+        raise ValueError("registered separator faces changed their validated source measurements")
     film_bands = tuple(band for band in recorded if band.measurement_basis == SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL)
-    registered_bands = tuple(band for band in recorded if band.measurement_basis != SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL)
+    registered_bands = tuple(replace(band, native_face_extensions=()) if band.native_face_extensions else band
+                             for band in recorded if band.measurement_basis != SeparatorBandMeasurementBasis.NATIVE_FILM_MATERIAL)
     if _derived_physical_records(projected) != _derived_physical_records(registered_bands):
         raise ValueError("registered separator material changed its original projection")
     # Registration preceded pitch/W calibration. Rebuild its fixed format

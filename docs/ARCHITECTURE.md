@@ -2703,6 +2703,12 @@ BOTTOM。保留每份实测 TOP、原 H、原长轴联立极值、照片范围�
 单列单元精测和仍存活的证据分别预留。普通报告从原固定窗口重放测量申请、连接和逐列约束；开发报告
 还复核实际追加前的预算和已登记照片。
 
+`native_partition_exterior.py` 可在同一来源已独立确认完整片带分区时，为该逐照片窗口实测两侧外部。读区
+覆盖原长轴保护范围的全部像素列，并包含与该照片相邻的已证实原分隔接点。两侧实际 TIFF 外缘须与片带两端
+和各分隔接点的原 RGB 完全一致。逐列计算从外缘起连续相等的长度，分别使用全列最短值，向外再保留一个原
+测量核。首个不同像素及原解释中已有独立测量的全部实际边界继续受保护。该证明只给固定窗口提供外部范围。
+每份 Cross 解释、原尺寸和预算均单独核验。报告用完整逐列长度、原接点、读取范围及源工作账本重放。
+
 `native_carrier_extent.py` 可为包含 enclosing 解释的同一逐照片窗口补充双侧片材外缘。读取覆盖该格
 全部原长轴保护。照片自身的独立原生长边可定位外侧测量，也可用同一已闭合相位的相邻照片原长边。
 首末格的另一长边未观测时，内侧独立边可定位单处外侧测量。两侧有符号原 RGB 过渡均须贯通原有
@@ -3957,6 +3963,15 @@ cross-height 别名实测分隔的一侧。两条原峰族保留各自坐标和�
 片基接面只在同一照片数、方向和实际序号进入直接角色资格，可作为已核验邻接的一侧。相邻角色仍依照原
 部分高度边对检查。原角色仍有分区歧义时不得恢复。规划、掩码解码、局部连通和双尺度取样在同一原图余额内逐阶段预付。
 
+`native_separator_face_extension.py` 与 `native_stock_partition.py` 共同核验有宽材料分隔的片带。完整原
+分隔提供同源片基取样，原双侧区间限定接面读区。每面在原测线和缺失区域的原宽缓峰上独立核验双尺度有符号
+RGB 过渡，再与完整原方向和位置区间求共同物理域。只有同一道实测片基同时落入各原走廊、两侧各自接到真实
+TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区须有两个独立实测终端、每对相邻照片各一道连接
+真实外缘的分隔，以及各照片三区域的原场景。同一片基且未连通的读区、原场景交叠与工作不足均保留为待核。
+当已闭合相位中的相对原角色各自落入实测相邻分区时，仅以中间实测片基确定两张照片的拓扑顺序。原始带符号
+区间、原宽高、坐标和保护范围仍完整参加输出。普通和开发报告绑定原来源、测量计划、原生角色及同一源工作
+池，复算接面、各次片基读数、连接和完整分区。
+
 低坐标端的外缘经原图复核后，`native_curved_aperture.py` 从已登记的原测线读取不透光引片及其首个明暗过渡。
 测量范围由该端原图接点、第一道已确认分隔和三个横向区的原占据观察共同确定。两个尺度的有符号过渡必须
 各自连到全套原测线。原引片的连续不透光测量需连到同一片基连通域，另一侧需连到同一画面的三个原场景格。
@@ -4836,6 +4851,8 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_joined_carrier_extent.py` | 核验相邻照片原片材的同像素接续与目标全宽外侧保护 |
 | `photo_geometry/native_carrier_color_extent.py` | 按同格实测片材及全部独立原色域核验目标全宽外部 |
 | `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
+| `photo_geometry/native_separator_face_extension.py`、`native_stock_partition.py` | 原分隔双面、同一片基到真实外缘的连接、片带终端及照片分区 |
+| `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |

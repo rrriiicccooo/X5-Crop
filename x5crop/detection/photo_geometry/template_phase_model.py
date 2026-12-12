@@ -464,6 +464,26 @@ class SourceFrameWidthTopologyFailureKind(str, Enum):
     NORMAL_ADJACENCY_CONTRADICTED = "normal_adjacency_contradicted"
 
 
+@dataclass(frozen=True, slots=True)
+class SourceStockAdjacencySupport:
+    """Two observed outer roles separated by the same native film-stock wall."""
+
+    source_id: str
+    query_id: str
+    divider_interval: tuple[int, int]
+    opposite_observation_ids: tuple[ObservationId, ObservationId]
+    original_signed_gap_interval_px: FiniteInterval
+
+    def __post_init__(self):
+        first, past = self.divider_interval
+        if (not self.source_id or not self.query_id or type(first) is not int or type(past) is not int
+                or not 0 < first < past or len(set(self.opposite_observation_ids)) != 2
+                or any(not isinstance(item, ObservationId) for item in self.opposite_observation_ids)
+                or not isinstance(self.original_signed_gap_interval_px, FiniteInterval)
+                or not self.original_signed_gap_interval_px.minimum < 0 <= self.original_signed_gap_interval_px.maximum):
+            raise ValueError("stock adjacency lost its original divider or opposing native anchors")
+
+
 @dataclass(frozen=True)
 class SourceFrameWidthTopologyFact:
     """One normal adjacency whose output ordering depends on source W."""
@@ -473,6 +493,7 @@ class SourceFrameWidthTopologyFact:
     signed_gap_interval_px: FiniteInterval
     canonical_signed_gap_px: float
     state: EvidenceState
+    stock_adjacency_support: SourceStockAdjacencySupport | None = None
 
     def __post_init__(self) -> None:
         expected_state = (
@@ -501,6 +522,11 @@ class SourceFrameWidthTopologyFact:
                 epsilon=1.0e-9,
             )
             or self.state != expected_state
+            or self.stock_adjacency_support is not None and (
+                not isinstance(self.stock_adjacency_support, SourceStockAdjacencySupport)
+                or len(self.inferred_role_indices) != 2
+                or self.signed_gap_interval_px != FiniteInterval(
+                    0.0, self.stock_adjacency_support.original_signed_gap_interval_px.maximum))
         ):
             raise ValueError("source-W topology fact is invalid")
 

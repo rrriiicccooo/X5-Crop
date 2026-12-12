@@ -548,6 +548,7 @@ def finalize_template_phase_candidate(
     phase_input: TemplatePhaseInput,
     *,
     source_frame_width_authority: SourceFrameWidthAuthority | None,
+    native_stock_partition=None,
 ) -> PhaseFitResult:
     """Apply placement-bound lattice and inference contracts to one competition."""
 
@@ -562,6 +563,7 @@ def finalize_template_phase_candidate(
             candidate.directly_observed_adjacency_ordinals
         ),
         source_frame_width_authority=source_frame_width_authority,
+        native_stock_partition=native_stock_partition,
     )
     if (
         result.status != PhaseFitStatus.UNRESOLVED
@@ -585,6 +587,7 @@ def finalize_template_phase_candidate(
             candidate.directly_observed_adjacency_ordinals
         ),
         source_frame_width_authority=source_frame_width_authority,
+        native_stock_partition=native_stock_partition,
     )
     return _refinement.assess_retained_phase_adjacencies(
         _retain_empty_terminal_diagnostic_runner(result), phase_input,

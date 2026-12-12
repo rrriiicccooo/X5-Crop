@@ -41,6 +41,7 @@ from x5crop.detection.photo_geometry.native_stock_front_stage import stock_front
 from x5crop.detection.photo_geometry.native_support_connections import (
     native_support_connections_applicable, validate_native_support_connection_replay,
 )
+from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
 from x5crop.detection.photo_geometry.template_registration import cross_membership_storage_bound
 from x5crop.run_local_identity import source_identity_scope
 
@@ -301,6 +302,7 @@ def validate_photo_frame_output_replay(
     additional_retained_temporary_bytes: int = 0,
     collection_only: bool = False,
     verify_scoped_exterior: bool = False,
+    native_stock_partition: NativeStockPartition | None = None,
 ) -> PhotoFrameCrossCollection | None:
     """Reproduce every Frame interpretation, work receipt, and fixed window.
 
@@ -313,6 +315,9 @@ def validate_photo_frame_output_replay(
     output authority, including for a complete collection. Extra retained
     bytes are supplied by the caller's independently validated earlier stage;
     they consume the unchanged source allowance.
+    ``native_stock_partition`` is the optional typed original-stock proof.  It
+    is passed unchanged to the same production output collector so replay
+    cannot substitute a template-derived exterior measurement.
     """
     try:
         if (not isinstance(saved_collection, PhotoFrameCrossCollection)
@@ -323,8 +328,22 @@ def validate_photo_frame_output_replay(
                 or type(collection_only) is not bool or collection_only and saved_attempt is not None
                 or layout not in ("horizontal", "vertical")
                 or outer_placement is not None and (not isinstance(outer_placement, FormatPlacement)
-                    or outer_placement.photo_frame_measurement_scope is not None)):
+                    or outer_placement.photo_frame_measurement_scope is not None)
+                or native_stock_partition is not None and not isinstance(native_stock_partition, NativeStockPartition)):
             raise ValueError("photo-frame output replay requires typed original source and proof roots")
+        if native_stock_partition is not None:
+            source = prepared.phase_input.source_domain.source_extent
+            expected_shape = ((source.width, source.height)
+                              if prepared.width_axis == BoundaryAxis.X
+                              else (source.height, source.width))
+            if (prepared.scoped_texture_source_id is not None
+                    and native_stock_partition.source_id != prepared.scoped_texture_source_id
+                or native_stock_partition.lane_id != prepared.lane.domain.lane_id
+                or native_stock_partition.width_axis != prepared.width_axis
+                or native_stock_partition.source_shape != expected_shape
+                or native_stock_partition.direction != prepared.phase_competition.template.direction
+                or len(native_stock_partition.partition.compartments) != prepared.output_slot_count):
+                raise ValueError("photo-frame output replay borrowed another original stock partition")
         validate_photo_frame_collection_parent(prepared, saved_collection,
             additional_retained_temporary_bytes=additional_retained_temporary_bytes)
         reserved, keys = _registered_keys(prepared, saved_collection, saved_attempt,
@@ -377,7 +396,7 @@ def validate_photo_frame_output_replay(
             frame_output_inputs = dict(phase=prepared.phase_competition, source_geometry=source_geometry,
                 lane=prepared.lane, layout=layout, width_authority_px=prepared.width_authority_px,
                 height_authority_px=prepared.height_authority_px, outer_placement=outer_placement,
-                source_output_count=source_output_count)
+                source_output_count=source_output_count, native_stock_partition=native_stock_partition)
             if verify_scoped_exterior or saved_collection.scoped_stock_front is not None:
                 polarity = getattr(prepared, 'sequence_polarity_views', None)
                 bands = prepared.phase_input.separator_bands

@@ -48,6 +48,7 @@ from .template_phase_model import (
     SourceFrameWidthTopologyAssessment,
     SourceFrameWidthTopologyFact,
     SourceFrameWidthTopologyFailureKind,
+    SourceStockAdjacencySupport,
 )
 from .template_width_components import (
     NativeFrameWidthComponent,
@@ -1161,9 +1162,41 @@ def _source_width_boundary(
     return interval, canonical, True
 
 
+def source_stock_adjacency_support(fit, ordinal, gap, stock, native_edges, direct_roles):
+    if (fit.template.count != len(stock.partition.compartments) or fit.template.direction != stock.direction
+            or direct_roles is None):
+        return None
+    facts = {fact.role_index: fact for fact in direct_roles.facts}
+    positions = {identity: (trace, position) for identity, trace, position in stock.raw_positions}
+    edges = {edge.observation_id: edge for edge in native_edges}
+    compartments = stock.partition.compartments[::stock.direction]
+    identities = []
+    for outer, part in ((2 * ordinal - 2, compartments[ordinal - 1]), (2 * ordinal + 1, compartments[ordinal])):
+        binding = fit.role_bindings[outer]
+        fact = facts.get(outer)
+        if (binding is None or binding.use != SequenceBindingUse.PHASE_ANCHOR or fact is None
+                or fact.state != EvidenceState.SUPPORTED or fact.observation_id != binding.observation_id):
+            return None
+        original = edges.get(binding.observation_id)
+        if original is None:
+            return None
+        at_trace = dict(part.original_trace_bounds)
+        rays = tuple(positions.get(identity) for identity in original.transition_ids)
+        if (not rays or any(ray is None for ray in rays)
+                or tuple(ray[0] for ray in rays) != original.trace_coordinates_px
+                or any(trace not in at_trace or not (at_trace[trace].contains(point.minimum)
+                        and at_trace[trace].contains(point.maximum)) for trace, point in rays)):
+            return None
+        identities.append(binding.observation_id)
+    dividers = tuple(item for item in stock.divider_attempts if item is not None)[::stock.direction]
+    return SourceStockAdjacencySupport(stock.source_id, stock.query_id, dividers[ordinal - 1].plan.read_interval,
+                                       tuple(identities), gap)
+
+
 def _assess_source_frame_width_topology(
     fit: SequenceFit,
     authority: SourceFrameWidthAuthority,
+    *, native_stock_partition=None, original_edges=(), direct_roles=None,
 ) -> SourceFrameWidthTopologyAssessment:
     """Require every correlated-W opposite to preserve normal adjacency.
 
@@ -1265,6 +1298,13 @@ def _assess_source_frame_width_topology(
         canonical_signed_gap = direction * (
             start_canonical - end_canonical
         )
+        stock_support = None
+        if (native_stock_partition is not None and len(inferred_indices) == 2
+                and signed_gap.minimum < 0.0 <= canonical_signed_gap):
+            stock_support = source_stock_adjacency_support(fit, relation_ordinal, signed_gap,
+                native_stock_partition, original_edges, direct_roles)
+        if stock_support is not None:
+            signed_gap = FiniteInterval(0.0, signed_gap.maximum)
         state = (
             EvidenceState.SUPPORTED
             if signed_gap.minimum >= -1.0e-9
@@ -1279,6 +1319,7 @@ def _assess_source_frame_width_topology(
                 signed_gap_interval_px=signed_gap,
                 canonical_signed_gap_px=canonical_signed_gap,
                 state=state,
+                stock_adjacency_support=stock_support,
             )
         )
     state = (
@@ -1463,6 +1504,7 @@ def apply_placement_source_frame_width(
 def assess_placement_source_frame_width_topology(
     phase: PhaseFitResult,
     authority: SourceFrameWidthAuthority,
+    *, native_stock_partition=None, original_edges=(),
 ) -> PhaseFitResult:
     """Assess only roles that correlated-W inference actually owns."""
 
@@ -1473,7 +1515,9 @@ def assess_placement_source_frame_width_topology(
         raise ValueError("supported source W requires its retained placement")
     if not authority.matches_placement(fit):
         raise ValueError("source W authority belongs to a different placement")
-    topology = _assess_source_frame_width_topology(fit, authority)
+    topology = _assess_source_frame_width_topology(fit, authority,
+        native_stock_partition=native_stock_partition if phase.status == PhaseFitStatus.RESOLVED else None,
+        original_edges=original_edges,direct_roles=phase.direct_role_binding_authority)
     if (
         topology.state != EvidenceState.SUPPORTED
         and phase.status == PhaseFitStatus.RESOLVED

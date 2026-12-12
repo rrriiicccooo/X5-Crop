@@ -1,5 +1,6 @@
 """Recheck native aperture evidence against the original report's observations."""
 
+from dataclasses import replace
 from functools import lru_cache
 from hashlib import sha256
 import math
@@ -72,9 +73,10 @@ def _valid_box(box, normal, transverse):
     return 0 <= box.left < box.right <= transverse and 0 <= box.top < box.bottom <= normal
 
 
-def validate_native_compartment_work(work, evidence, lane, measurement, bounds, *, read_proof, guarded=None, leading=None):
+def validate_native_compartment_work(work, evidence, lane, measurement, bounds, *, read_proof, guarded=None, leading=None,
+                                     separator_face=None):
     """Bind paid raw work to this measurement plan and installed evidence."""
-    sources = sum(item is not None for item in (evidence, guarded, leading))
+    sources = sum(item is not None for item in (evidence, guarded, leading, separator_face))
     if work is None:
         if sources:
             raise ValueError("native aperture compartments have no original source work receipt")
@@ -260,7 +262,7 @@ def _validate_raster_bands(raw, projected, edge_sources, resolutions, sequence_e
                     or band.continuous_support_fraction != min(left.continuous_support_fraction, right.continuous_support_fraction)
                     or left.fit_position_interval_px.center >= right.fit_position_interval_px.center
                     or band.native_film_material_group_id is not None or band.native_registered_compartment_group_id is not None
-                    or band.native_gap_bound is not None):
+                    or band.native_gap_bound is not None or band.native_face_extensions):
                 raise ValueError("native raster raw material changed its original geometry, run or signed support")
             sampled = frozenset(band.transition_ids)
             left_ids = sampled.intersection(left.transition_ids)
@@ -279,7 +281,9 @@ def _validate_raster_bands(raw, projected, edge_sources, resolutions, sequence_e
     with source_identity_scope():
         cross = resolve_aggregate_separator_support(cross, resolutions[0], sequence_edges, direct, aggregate_basis=bases[1])
         broad = resolve_aggregate_separator_support(broad, resolutions[1], sequence_edges, (*direct, *cross), aggregate_basis=bases[2])
-    if _derived_physical_records((*direct, *cross, *broad)) != _derived_physical_records(projected):
+    undecorated = tuple(replace(item, native_face_extensions=()) if item.native_face_extensions else item
+                       for item in projected)
+    if _derived_physical_records((*direct, *cross, *broad)) != _derived_physical_records(undecorated):
         raise ValueError("native raster divider plans changed the original projected material bands")
 
 

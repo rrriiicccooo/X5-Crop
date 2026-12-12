@@ -29,6 +29,10 @@ class NativeCompartmentStage(StrEnum):
     APERTURE_FRONT_SCENE = "aperture_front_scene"
     LEADING_ROLE_FRONT_PLAN = "leading_role_front_plan"
     LEADING_ROLE_FRONT_CELLS = "leading_role_front_cells"
+    SEPARATOR_FACE_EXTENSION_PLAN = "separator_face_extension_plan"
+    SEPARATOR_FACE_EXTENSION_READ = "separator_face_extension_read"
+    STOCK_STRIPE_PLAN = "stock_stripe_plan"
+    STOCK_UNCLOSED_RGB = "stock_unclosed_rgb"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +69,8 @@ class NativeCompartmentWork:
                 or self.value_visit_bound > self.available_value_visits
                 or self.source_peak_bytes > self.maximum_temporary_bytes
                 or self.steps[0].stage not in (NativeCompartmentStage.SOURCE_EXTERIOR, NativeCompartmentStage.GUARDED_PARTITION_PLAN,
-                                               NativeCompartmentStage.LEADING_ROLE_FRONT_PLAN)):
+                                               NativeCompartmentStage.LEADING_ROLE_FRONT_PLAN,
+                                               NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_PLAN)):
             raise ValueError("native aperture source work exceeded its shared reserve")
         prior = 0
         for step in self.steps:
