@@ -50,6 +50,11 @@ class SourceMaterialReference:
     exterior_rgb_max: tuple[int, int, int]
     measured_front: tuple[tuple[int, int, ObservationId], ...]
 
+    def exterior_support(self):
+        return NativeSourceExteriorSupport(self.plan.source_id, self.plan.query_id, self.plan.increasing_side,
+            self.exterior_rgb_min, self.exterior_rgb_max, self.plan.normal_interval, self.plan.exterior_rail_width,
+            self.measured_front)
+
     def outer_boundary(self, bands, edges, existing, *, direction):
         role = BoundaryRole.END if self.plan.increasing_side == (direction > 0) else BoundaryRole.START
         if any(item.role == role for item in existing):
@@ -61,12 +66,9 @@ class SourceMaterialReference:
             return None
         interior = band.left_edge_observation_id if self.plan.increasing_side else band.right_edge_observation_id
         identity = ObservationId(run_local_id('outer-material-boundary', role.value, interior, exterior))
-        native = NativeSourceExteriorSupport(self.plan.source_id, self.plan.query_id, self.plan.increasing_side,
-            self.exterior_rgb_min, self.exterior_rgb_max, self.plan.normal_interval, self.plan.exterior_rail_width,
-            self.measured_front)
         return OuterMaterialBoundaryObservation(identity, identity, role, interior, exterior,
             (band.observation_id,), (band.measurement_basis,), (band.material_polarity,), band.gap_interval_px,
-            band.material_support_region_count, True, native_source_exterior=native)
+            band.material_support_region_count, True, native_source_exterior=self.exterior_support())
 
 
 def _source_material_reference_plans(field, query, bands, edges, maximum_gap_px, raster_shape):
@@ -145,19 +147,28 @@ def source_exterior_front_coordinates(exterior_color, plan):
     return high - suffix if plan.increasing_side else low + suffix - 1
 
 
-def measure_source_material_reference(
+def reserve_source_material_reference_work(work, plans, trace_count):
+    if not plans:
+        return False
+    side_count = len({plan.increasing_side for plan, _ in plans})
+    return work.reserve(NativeCompartmentStage.SOURCE_EXTERIOR,
+        sum(plan.value_visit_bound for plan, _ in plans),
+        max(plan.temporary_byte_bound for plan, _ in plans),
+        retain=side_count * (2048 + 256 * trace_count))
+
+
+def measure_source_material_references(
     field, query, bands, edges, transitions, *, maximum_gap_px, work_budget,
 ):
-    """Find the unique full-height material band touching the actual source exterior."""
+    """Keep a unique whole-source match or the two independently matched ends."""
     raster = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
     if raster.dtype != np.uint16 or raster.ndim != 3 or raster.shape[2] != 3:
-        return None
+        return None, ()
     plans = _source_material_reference_plans(field, query, bands, edges, maximum_gap_px, raster.shape)
-    if not plans or not work_budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR,
-            sum(plan.value_visit_bound for plan, _ in plans), max(plan.temporary_byte_bound for plan, _ in plans),
-            retain=2048 + 256 * len(query.trace_positions_px)):
-        return None
-    measured = []
+    if not reserve_source_material_reference_work(work_budget, plans, len(query.trace_positions_px)):
+        return None, ()
+    measured = {}
+    match_count = 0
     side_fronts = {}
     for plan, transition_ids in plans:
         native_points = tuple(transitions.get(str(identity)) for identity in transition_ids)
@@ -177,5 +188,13 @@ def measure_source_material_reference(
                             for trace in query.trace_positions_px)
         if all(first < position < stop - 1 and by_trace[trace].physical_position_interval_px.contains(position)
                for trace, position, _ in trace_front):
-            measured.append(SourceMaterialReference(plan, lower, upper, trace_front))
-    return measured[0] if len(measured) == 1 else None
+            side = plan.increasing_side
+            match_count += 1
+            measured[side] = (None if side in measured
+                              else SourceMaterialReference(plan, lower, upper, trace_front))
+    if match_count == 1:
+        return next(iter(measured.values())), ()
+    if (match_count == 2 and len(measured) == 2
+            and measured[False].plan.separator_band_id != measured[True].plan.separator_band_id):
+        return None, (measured[False], measured[True])
+    return None, ()

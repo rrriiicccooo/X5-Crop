@@ -46,7 +46,7 @@ from .native_aperture_scene import observe_native_aperture_scenes
 from .native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from .native_film_material import observe_native_film_material, native_film_material_bands
 from .native_leading_material import observe_native_leading_material
-from .native_source_material_reference import measure_source_material_reference
+from .native_source_material_reference import measure_source_material_references
 from .output_model import ResolvedOutputSlots, SharedStripDirection
 from .profile_adapters import cross_profile_from_regions, sequence_profile_from_regions
 from .registered_measurement import measure_registered_queries
@@ -1002,8 +1002,8 @@ def prepare_template_lane(
         maximum_temporary_bytes=measurement_plan.pixel_bounds.max_peak_temporary_bytes)
     template = measurement_plan.template_spec
     full_source_lane = authority == Box(0, 0, field.source_extent.width, field.source_extent.height)
-    source_material = (None if output_slot_count < 2 or not full_source_lane else
-        measure_source_material_reference(field, sequence_baseline.query,
+    source_material, source_material_ends = ((None, ()) if output_slot_count < 2 or not full_source_lane else
+        measure_source_material_references(field, sequence_baseline.query,
         direct_separator_bands, resolved_sequence_edges, transition_by_id,
         maximum_gap_px=template.gap_prior_px.maximum, work_budget=material_budget))
     source_outer = None if source_material is None else source_material.outer_boundary(
@@ -1115,12 +1115,13 @@ def prepare_template_lane(
     terminal_stock_faces = None
     if (full_source_lane and material_compartments is None and guarded_ordinals is None
             and leading_role_stage is None and native_stock_partition is None and output_slot_count > 1
-            and observed_outer_material_boundaries and not material_budget.exhausted):
+            and (observed_outer_material_boundaries or source_material_ends) and not material_budget.exhausted):
         from .native_terminal_stock_faces import measure_native_terminal_stock_faces, terminal_stock_output_protections
 
         terminal_stock_faces = measure_native_terminal_stock_faces(field, sequence_baseline.query, resolved_sequence_edges,
             raw_material_bands, {point.transition_id: point for point in transition_by_id.values()},
-            observed_outer_material_boundaries, content_observations, direction=template.direction, work=material_budget)
+            observed_outer_material_boundaries, content_observations, direction=template.direction, work=material_budget,
+            paired_source_references=source_material_ends)
         protections = terminal_stock_output_protections(terminal_stock_faces, resolved_sequence_edges)
         if protections:
             phase_source_domain = replace(phase_source_domain, terminal_stock_protections=protections)

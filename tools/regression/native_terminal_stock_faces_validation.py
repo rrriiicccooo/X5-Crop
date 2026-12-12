@@ -32,33 +32,36 @@ from x5crop.detection.photo_geometry.measurement_model import (
     BroadMaterialTraceObservation, PhotoBoundaryMeasurementQuery,
 )
 from x5crop.detection.photo_geometry.model import (
-    BoundaryAxis, BoundaryEvidenceState,
+    BoundaryAxis,
 )
 from x5crop.detection.photo_geometry.native_compartment_work import (
     NativeCompartmentStage, NativeCompartmentStepWork, NativeCompartmentWork,
 )
 from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
-from x5crop.detection.photo_geometry.native_raster_guarded_partition import guarded_stock_donors
 from x5crop.detection.photo_geometry.native_separator_face_extension import _separator_face_candidates
+from x5crop.detection.photo_geometry.native_source_material_reference import (
+    _source_material_reference_plans,
+)
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_exterior_palettes
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     NativeTerminalStockFaces, TerminalStockFaceAttempt,
     TerminalStockFacePlan, TerminalStockFaceRead, reserve_terminal_exterior_traces,
     reserve_terminal_stock_contact, reserve_terminal_stock_medians,
-    terminal_exterior_traces_confirmed, terminal_stock_face_plans, terminal_stock_output_protections,
+    terminal_exterior_traces_confirmed, terminal_stock_donors, terminal_stock_face_plans,
+    terminal_stock_outer_roster, terminal_stock_output_protections,
     terminal_stock_reference_radii,
     terminal_stock_scene_contacts, terminal_stock_suffix_reaches_outer_face,
 )
 from x5crop.detection.photo_geometry.observation_types import (
     BoundaryEdgeObservation,
-    OuterMaterialBoundaryObservation, SeparatorBandMeasurementBasis,
-    SeparatorBandObservation, SeparatorMaterialPolarity,
+    OuterMaterialBoundaryObservation, SeparatorBandMeasurementBasis, SeparatorBandObservation,
 )
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
+from x5crop.run_local_identity import source_identity_scope
 
 from .native_compartment_validation import (
-    _RasterWorkReplay, _replay_prior_exterior_work, _replay_stock_work,
+    _RasterWorkReplay, _replay_prior_exterior_work, _replay_stock_work, _validate_source_exterior_samples,
 )
 
 
@@ -345,6 +348,42 @@ def _replay_attempt(
     return supported
 
 
+def _terminal_outer_material(stage, inputs, raw):
+    references = stage.paired_source_references
+    paired = stage.paired_source_boundaries
+    if not references and not paired:
+        return inputs.outer_material
+    if (len(references) != 2 or tuple(reference.plan.increasing_side for reference in references) != (False, True)
+            or not inputs.work.steps or inputs.work.steps[0].stage != NativeCompartmentStage.SOURCE_EXTERIOR
+            or references[0].plan.separator_band_id == references[1].plan.separator_band_id):
+        raise ValueError("native terminal did not retain two independent source ends")
+
+    direct_bands = tuple(band for band in inputs.raw_bands
+                         if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE)
+    plans = _source_material_reference_plans(SimpleNamespace(source_id=inputs.source_id),
+        inputs.query, direct_bands, inputs.sequence_edges, inputs.maximum_gap, inputs.source_shape)
+    raw_by_id = {str(identity): point for identity, point in raw.items()}
+    expected_boundaries = []
+    for reference in references:
+        matching = tuple(ids for plan, ids in plans if plan == reference.plan)
+        if len(matching) != 1:
+            raise ValueError("native terminal changed the source end read plan")
+        native = reference.exterior_support()
+        _validate_source_exterior_samples(native, matching[0], inputs.query, raw_by_id)
+        keys = tuple(("outer-material-boundary", (boundary.role.value, boundary.boundary_edge_observation_id,
+                                                  boundary.exterior_edge_observation_id), boundary.observation_id)
+            for boundary in paired if boundary.exterior_edge_observation_id == reference.plan.outer_edge_id)
+        if len(keys) > 1:
+            raise ValueError("native terminal repeated a matched source end")
+        with source_identity_scope(registered_keys=keys):
+            expected = reference.outer_boundary(direct_bands, inputs.sequence_edges, (), direction=inputs.direction)
+        if expected is not None:
+            expected_boundaries.append(expected)
+    if tuple(expected_boundaries) != paired:
+        raise ValueError("native terminal changed its matched original source ends")
+    return terminal_stock_outer_roster(inputs.outer_material, paired)
+
+
 def replay_terminal_stock_faces(
     stage: NativeTerminalStockFaces,
     inputs: TerminalStockReplayInputs,
@@ -377,23 +416,8 @@ def replay_terminal_stock_faces(
 
     raw = _normalize_raw(inputs.raw)
     edges = {edge.observation_id: edge for edge in inputs.sequence_edges}
-    exterior_ids = {
-        identity
-        for item in inputs.outer_material
-        for identity in (item.boundary_edge_observation_id, item.exterior_edge_observation_id)
-    }
-    donor_candidates = tuple(
-        band
-        for band in inputs.raw_bands
-        if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
-        and band.evidence_state == BoundaryEvidenceState.SUPPORT
-        and band.material_polarity == SeparatorMaterialPolarity.DARK
-        and all(
-            identity in edges and identity not in exterior_ids
-            for identity in (band.left_edge_observation_id, band.right_edge_observation_id)
-        )
-    )
-    donors = guarded_stock_donors(donor_candidates)
+    outer_material = _terminal_outer_material(stage, inputs, raw)
+    donors = terminal_stock_donors(outer_material, inputs.raw_bands, edges, stage.paired_source_references)
     if not donors or stage.donor_band_id != donors[0].observation_id:
         raise ValueError("native terminal changed its independently guarded stock donor")
     donor = donors[0]
@@ -406,7 +430,7 @@ def replay_terminal_stock_faces(
         inputs.source_shape,
         edges,
         raw,
-        inputs.outer_material,
+        outer_material,
         donor,
         inputs.occupancy,
         inputs.direction,
@@ -420,7 +444,7 @@ def replay_terminal_stock_faces(
     work.reserve(
         NativeCompartmentStage.TERMINAL_STOCK_PLAN,
         4096 + 256 * size + 256 * (len(inputs.sequence_edges) + len(inputs.raw_bands)
-                                    + len(inputs.outer_material)),
+                                    + len(outer_material)),
         8192 + 512 * size + 256 * len(inputs.sequence_edges),
     )
     reference_cache: dict[int, NativeFilmMaterialReference | None] = {}

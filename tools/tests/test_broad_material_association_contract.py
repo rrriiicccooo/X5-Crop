@@ -6,6 +6,7 @@ import math
 import random
 import sys
 import unittest
+from unittest.mock import patch
 
 from x5crop.domain import FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.broad_material_association import (
@@ -45,7 +46,7 @@ def _path_sets(result: BroadAssociationResult) -> set[frozenset[ObservationId]]:
 
 
 def _physical_slope_feasible(
-    points: tuple[TransitionPoint, ...],
+    points: tuple[TransitionPoint | physical_trace_association.PhysicalTracePeak, ...],
     maximum_slope: float,
 ) -> bool:
     """Independent pairwise interval-slope oracle.
@@ -70,7 +71,7 @@ def _physical_slope_feasible(
 
 
 def _oracle_maximal_sets(
-    points: tuple[TransitionPoint, ...],
+    points: tuple[TransitionPoint | physical_trace_association.PhysicalTracePeak, ...],
     queried_traces: tuple[int, ...],
     *,
     connection_px: float,
@@ -79,7 +80,7 @@ def _oracle_maximal_sets(
 ) -> set[frozenset[ObservationId]]:
     """Enumerate one-or-none raw choices, including same-trace competition."""
 
-    by_ordinal: dict[int, list[TransitionPoint]] = {}
+    by_ordinal: dict[int, list[TransitionPoint | physical_trace_association.PhysicalTracePeak]] = {}
     for point in points:
         ordinal = point.transition.trace_ordinal
         by_ordinal.setdefault(ordinal, []).append(point)
@@ -308,6 +309,47 @@ def _broad_storage_snapshot(frame, event, argument, module_name):
 
 
 class BroadMaterialAssociationContractTest(unittest.TestCase):
+    def test_native_sweep_preserves_complete_paths_and_delegates_overlap(self) -> None:
+        traces = tuple(range(10, 100, 10))
+        for missing_trace, overlap, connection in (
+            (0, False, 17.0), (len(traces) - 1, False, 17.0), (None, True, 2.0),
+        ):
+            with self.subTest(missing_trace=missing_trace, overlap=overlap):
+                options = dict(connection_px=connection, maximum_slope=0.079, maximum_missing_lattice_steps=1)
+                peaks = []
+                for index, trace in enumerate(traces):
+                    second = 31.8 if overlap and index == 1 else 46.0
+                    for offset, coordinate in enumerate((30.0, second)):
+                        if offset == 1 and index == missing_trace:
+                            continue
+                        peaks.append(physical_trace_association.PhysicalTracePeak(
+                            "native-sweep-query", ObservationId(f"transition:{len(peaks)}"),
+                            index, trace, coordinate, FiniteInterval(coordinate - 1, coordinate + 1),
+                            1, "right", spatial_support_region_index(traces, trace),
+                        ))
+                expected = _oracle_maximal_sets(tuple(peaks), traces, **options)
+                result = physical_trace_association.associate_physical_trace_peaks(
+                    tuple(reversed(peaks)), traces, reference_trace_px=traces[4], **options)
+                self.assertEqual(result.state, physical_trace_association.PhysicalAssociationState.COMPLETE)
+                self.assertEqual({frozenset(path) for path in result.paths}, expected)
+                self.assertEqual(bool(result.work.polygon_clip_count), overlap)
+
+    def test_sparse_native_component_keeps_its_original_search_budget(self) -> None:
+        traces = tuple(range(10, 100, 10))
+        peaks = tuple(physical_trace_association.PhysicalTracePeak(
+            "sparse-native-query", ObservationId(f"transition:{index}-{offset}"),
+            index, trace, coordinate, FiniteInterval(coordinate - 1, coordinate + 1),
+            1, "right", spatial_support_region_index(traces, trace),
+        ) for index, trace in enumerate(traces)
+            for offset, coordinate in enumerate((30.0, 46.0) if index in (1, 5) else (30.0,)))
+        options = dict(connection_px=17.0, maximum_slope=0.079, maximum_missing_lattice_steps=1)
+        with patch.object(physical_trace_association, "sweep_native_trace_paths",
+                          side_effect=AssertionError("sparse component spent sweep preparation")):
+            result = physical_trace_association.associate_physical_trace_peaks(
+                peaks, traces, reference_trace_px=traces[4], **options)
+        self.assertEqual(result.state, physical_trace_association.PhysicalAssociationState.COMPLETE)
+        self.assertEqual({frozenset(path) for path in result.paths}, _oracle_maximal_sets(peaks, traces, **options))
+
     def test_numeric_memo_uses_remaining_slots_only_within_the_active_component(self):
         traces = tuple(range(12))
         positions = (100.0, 100.2, 100.4, 100.6, 100.8, 101.0, 110.0)

@@ -19,6 +19,7 @@ from ...domain import FiniteInterval, ObservationId
 from .cross_height_transition_measurement import spatial_region_trace_ordinals
 from .measurement_points import TransitionPoint
 from .model import spatial_support_region_index
+from .physical_trace_interval_sweep import sweep_native_trace_paths
 from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX, _clip_line_region
 
 
@@ -587,9 +588,39 @@ def associate_physical_trace_peaks(
                             <= abs(a_trace - b.trace) * maximum_slope + connection_px + 1.0e-12):
                         parent[root(second)] = root(first)
         components: dict[int, list[int]] = {}
+        sweep_possible = (t < p <= sys.int_info.bits_per_digit
+                          and all(isinstance(point, PhysicalTracePeak) for point in ordered))
+        competing_traces = {}
+        if sweep_possible:
+            reference_peak(3 * p)
         for index in range(p):
             charge('dominance_member_check_count')
-            components.setdefault(root(index), []).append(index)
+            component_id = root(index)
+            members = components.setdefault(component_id, [])
+            # These are the same ordered input indices already visited for
+            # the component. Reject a sparse sweep before preparing bounds.
+            if sweep_possible and members and orders[members[-1]] == orders[index]:
+                competing_traces.setdefault(component_id, set()).add(orders[index])
+            members.append(index)
+        sweep_needed = any(len(traces) >= 3 and len(components[key]) > t
+                           for key, traces in competing_traces.items())
+        del competing_traces, members
+
+        if sweep_needed:
+            def note_sweep_attempt():
+                counters['extension_attempt_count'] += 1
+
+            paths = sweep_native_trace_paths(ordered, quotas, components.values(),
+                trace_count=t, reference=reference_trace_px, maximum_slope=maximum_slope,
+                magnitude=magnitude, guard=guard, slope_bounds=base_bounds[:2], linked=linked,
+                count_pair=lambda count: charge('point_pair_check_count', count),
+                charge=lambda count=1: charge('dominance_member_check_count', count),
+                reference_peak=reference_peak, reference_limit=point_reference_limit,
+                reverse_search=reverse_search, attempted_path=note_sweep_attempt)
+            if paths is not None:
+                counters['created_path_count'] = len(paths)
+                counters['peak_completed_path_count'] = len(paths)
+                return finish(paths)
 
         for component_id in components:
             component = components[component_id]

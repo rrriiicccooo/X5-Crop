@@ -21,9 +21,11 @@ from .native_film_material import NativeFilmMaterialReference, _distance
 from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import _terminal_plans, guarded_stock_donors
 from .native_separator_face_extension import _original_face
+from .native_source_material_reference import SourceMaterialReference
 from .native_terminal_stock_protection import TerminalStockProtection
 from .observation_types import (
-    BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity,
+    BoundaryEdgeMeasurementBasis, NativeSourceExteriorSupport, OuterMaterialBoundaryObservation,
+    SeparatorBandMeasurementBasis, SeparatorMaterialPolarity,
 )
 from .template_photo_support import native_sequence_projection
 
@@ -48,6 +50,7 @@ class TerminalStockFacePlan:
     long_kernel: int
     scene_cells: tuple[NativeTerminalSceneWitness, ...]
     exterior_trace_ranges: tuple[tuple[int, int], ...] = ()
+    source_exterior: NativeSourceExteriorSupport | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +86,30 @@ class TerminalStockFaceAttempt:
 class NativeTerminalStockFaces:
     donor_band_id: ObservationId
     attempts: tuple[TerminalStockFaceAttempt, ...]
+    paired_source_references: tuple[SourceMaterialReference, ...] = ()
+    paired_source_boundaries: tuple[OuterMaterialBoundaryObservation, ...] = ()
+
+
+def terminal_stock_outer_roster(outer_material, paired_source_boundaries):
+    if not paired_source_boundaries:
+        return outer_material
+    measured_ids = {boundary.observation_id for boundary in paired_source_boundaries}
+    return (*(boundary for boundary in outer_material if boundary.observation_id not in measured_ids),
+            *paired_source_boundaries)
+
+
+def terminal_stock_donors(outer_material, raw_bands, edges, references=()):
+    exterior_edges = {identity for item in outer_material for identity in (
+        item.boundary_edge_observation_id, item.exterior_edge_observation_id)}
+    exterior_bands = {reference.plan.separator_band_id for reference in references}
+    exterior_edges.update(identity for band in raw_bands if band.observation_id in exterior_bands
+        for identity in (band.left_edge_observation_id, band.right_edge_observation_id))
+    return guarded_stock_donors(tuple(band for band in raw_bands
+        if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
+        and band.evidence_state == BoundaryEvidenceState.SUPPORT
+        and band.material_polarity == SeparatorMaterialPolarity.DARK
+        and all(identity in edges and identity not in exterior_edges for identity in (
+            band.left_edge_observation_id, band.right_edge_observation_id))))
 
 
 def terminal_stock_output_protections(stage, sequence_edges):
@@ -162,8 +189,7 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
     plans = []
     for boundary in outer_material:
         if (boundary.independent_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
-                or boundary.material_polarities != (SeparatorMaterialPolarity.DARK,)
-                or boundary.native_source_exterior is not None):
+                or boundary.material_polarities != (SeparatorMaterialPolarity.DARK,)):
             continue
         inner = edges.get(boundary.boundary_edge_observation_id)
         outer = edges.get(boundary.exterior_edge_observation_id)
@@ -197,11 +223,41 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
         box, cells = measured
         plans.append(TerminalStockFacePlan(source_id, query.query_id, query.lane_id, shape, query.boundary_axis,
             direction, boundary.role, boundary.observation_id, inner_face, outer_face, increasing,
-            outer_interval, box, stride, short, long, cells, exterior_trace_ranges))
+            outer_interval, box, stride, short, long, cells, exterior_trace_ranges, boundary.native_source_exterior))
     return tuple(plan for plan in plans if sum(other.increasing == plan.increasing for other in plans) == 1)
 
 
+def _source_terminal_front_matches(plan, profiles):
+    front = plan.source_exterior
+    if front is None:
+        return True
+    if (front.source_id != plan.source_id or front.query_id != plan.query_id
+            or front.side_increasing != plan.increasing
+            or len(front.exact_front_samples) != len(plan.outer_face.rays)):
+        return False
+    first, past = plan.outer_read_interval
+    low = np.asarray(front.rgb_minimum, dtype=profiles.dtype)
+    high = np.asarray(front.rgb_maximum, dtype=profiles.dtype)
+    for profile, ray, (trace, coordinate, identity) in zip(
+            profiles, plan.outer_face.rays, front.exact_front_samples, strict=True):
+        if (ray.trace_px != trace or ray.transition_id != identity
+                or not ray.position_px.contains(coordinate)):
+            return False
+        position = coordinate - first if plan.increasing else past - 1 - coordinate
+        if not 0 < position < len(profile) - 1:
+            return False
+        oriented = profile if plan.increasing else profile[::-1]
+        exterior = oriented[position:]
+        inside = oriented[position - 1]
+        if (not (np.all(exterior >= low) and np.all(exterior <= high))
+                or np.all((inside >= low) & (inside <= high))):
+            return False
+    return True
+
+
 def terminal_stock_suffix_reaches_outer_face(plan, profiles, scale):
+    if not _source_terminal_front_matches(plan, profiles):
+        return False
     first, past = plan.outer_read_interval
     local, broad, gap = SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale), SPEC.transition_gap_px(scale)
     for profile, ray in zip(profiles, plan.outer_face.rays, strict=True):
@@ -314,22 +370,20 @@ def terminal_stock_scene_contacts(plan, median, material, exact_exterior=None):
 
 def terminal_stock_reference_radii(plan):
     radius = (plan.stride - 1) // 2
-    return (radius, 0) if radius else (0,)
+    if not radius:
+        return (0,)
+    return (0, radius) if plan.source_exterior is not None else (radius, 0)
 
 
 def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands, raw, outer_material, occupancy,
-                                        *, direction, work):
+                                        *, direction, work, paired_source_references=()):
+    paired_source_boundaries = tuple(boundary for reference in paired_source_references
+        if (boundary := reference.outer_boundary(raw_bands, sequence_edges, (), direction=direction)) is not None)
+    outer_material = terminal_stock_outer_roster(outer_material, paired_source_boundaries)
     if not outer_material or occupancy is None or work.exhausted or field.source_rgb.dtype != np.uint16:
         return None
     edges = {edge.observation_id: edge for edge in sequence_edges}
-    exterior_edges = {edge for item in outer_material for edge in (
-        item.boundary_edge_observation_id, item.exterior_edge_observation_id)}
-    donors = guarded_stock_donors(tuple(band for band in raw_bands
-        if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
-        and band.evidence_state == BoundaryEvidenceState.SUPPORT
-        and band.material_polarity == SeparatorMaterialPolarity.DARK
-        and all(identity in edges and identity not in exterior_edges for identity in (
-            band.left_edge_observation_id, band.right_edge_observation_id))))
+    donors = terminal_stock_donors(outer_material, raw_bands, edges, paired_source_references)
     if not donors:
         return None
     size = occupancy.occupied_cell_count
@@ -392,5 +446,6 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
             if evidence is not None:
                 break
         attempts.append(TerminalStockFaceAttempt(plan, rgb, saved, tuple(reads), palettes, saved_exterior))
-    return (NativeTerminalStockFaces(donor.observation_id, tuple(attempts))
+    return (NativeTerminalStockFaces(donor.observation_id, tuple(attempts),
+                                     paired_source_references, paired_source_boundaries)
             if any(attempt.supported for attempt in attempts) else None)

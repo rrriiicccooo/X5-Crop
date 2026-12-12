@@ -48,7 +48,9 @@ from x5crop.detection.photo_geometry.native_leading_material import (
     _distances, _oriented, _positive_faces, _registered_leading_plate_faces,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
-from x5crop.detection.photo_geometry.native_source_material_reference import _source_material_reference_plans
+from x5crop.detection.photo_geometry.native_source_material_reference import (
+    _source_material_reference_plans, reserve_source_material_reference_work,
+)
 from x5crop.detection.photo_geometry.observation_types import (
     AggregateEdgeResolution, BoundaryEdgeMeasurementBasis, BoundaryEdgeObservation,
     SeparatorBandMeasurementBasis, SeparatorBandObservation, SeparatorMaterialPolarity,
@@ -454,11 +456,7 @@ def _replay_prior_exterior_work(evidence, inputs, work):
     direct = tuple(band for band in inputs.raw_bands if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE)
     prior_plans = _source_material_reference_plans(
         field, query, direct, inputs.sequence_edges, inputs.maximum_gap, evidence.source_shape)
-    if prior_plans:
-        work.reserve(NativeCompartmentStage.SOURCE_EXTERIOR,
-                     sum(plan.value_visit_bound for plan, _ in prior_plans),
-                     max(plan.temporary_byte_bound for plan, _ in prior_plans),
-                     retain=2048 + 256 * len(query.trace_positions_px))
+    reserve_source_material_reference_work(work, prior_plans, len(query.trace_positions_px))
 
 
 def _replay_terminal_work(evidence, inputs, work, content):
@@ -1030,13 +1028,21 @@ def _validate_native_exterior_end(boundary, plans, query, transitions):
              and native.side_increasing == plan.increasing_side
              and native.normal_read_interval == plan.normal_interval
              and native.trace_rail_depth == plan.exterior_rail_width]
-    if (len(plans) != 1 or tuple(trace for trace, _, _ in native.exact_front_samples) != query.trace_positions_px
-            or {identity for _, _, identity in native.exact_front_samples} != set(plans[0][1])
+    if len(plans) != 1:
+        raise ValueError("native terminal exterior changed its registered TIFF read plan")
+    _validate_source_exterior_samples(native, plans[0][1], query, transitions)
+
+
+def _validate_source_exterior_samples(native, transition_ids, query, transitions):
+    first, last = native.normal_read_interval
+    if (tuple(trace for trace, _, _ in native.exact_front_samples) != query.trace_positions_px
+            or {identity for _, _, identity in native.exact_front_samples} != set(transition_ids)
             or any(high - low > NATIVE_CODE for low, high in zip(native.rgb_minimum, native.rgb_maximum, strict=True))):
         raise ValueError("native terminal exterior changed its complete registered TIFF fronts")
     for trace, position, identity in native.exact_front_samples:
         point = transitions.get(str(identity))
         if (point is None or point.trace_coordinate_px != trace
+                or not first < position < last - 1
                 or not point.physical_position_interval_px.contains(position)):
             raise ValueError("native terminal exterior changed its original trace peak")
 
