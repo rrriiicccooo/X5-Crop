@@ -1,6 +1,7 @@
 """Independent native proof that a proposed shared edge belongs to one separator face."""
 
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from itertools import groupby
 import math
 
@@ -20,10 +21,12 @@ from .native_contact_separator_model import NativeContactExteriorAnchor, NativeC
 from .native_contact_source_faces import (
     NativeContactFaceSample, observe_source_contact_face, source_contact_face_visit_bound, source_contact_scenes,
 )
+from .native_contact_spectral_faces import measure_spectral_contact_faces, spectral_contact_candidates
 from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import NativeFilmMaterialReference
 from .native_material_direct_rails import (
-    GuardedRasterColorRead, guarded_color_filter_cost, guarded_color_filter_facets, guarded_stock_color_masks,
+    GuardedRasterColorRead, evaluate_guarded_stock_color, guarded_color_filter_cost, guarded_color_filter_facets,
+    guarded_color_stripes, guarded_stock_color_masks, prepare_guarded_stock_color,
 )
 from .native_photo_material_membership import _pack
 from .native_separator_face_extension import _original_face
@@ -51,6 +54,7 @@ class NativeContactSeparatorPlan:
     measure_source_faces: bool = False
     scene_cell_bound: int = 0
     face_value_visit_bound: int = 0
+    spectral_search_depth_px: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +129,39 @@ def _scene_contact_box(occupancy, query, normal, transverse, left_faces, right_f
                                                if top <= cell.box.top and cell.box.bottom <= bottom)
 
 
+def _spectral_contact_plan(source_id, query, shape, contact, face, near, occupancy,
+                           maximum_gap, minimum_photo_width, short, long, stride, exterior_kernels):
+    traces = query.trace_positions_px
+    if tuple(ray.trace_px for ray in face.rays) != traces:
+        return None
+    low = math.floor(min(ray.position_px.minimum for ray in face.rays))
+    high = math.ceil(max(ray.position_px.maximum for ray in face.rays))
+    shallow = math.ceil(maximum_gap) + 2 * long
+    depth = math.ceil(minimum_photo_width / 2)
+    if depth < shallow:
+        return None
+    if face.polarity < 0:
+        core = high + short, high + 2 * short
+        first, past = low - shallow, high + depth
+        left, right = near, ()
+    else:
+        core = low - 2 * short, low - short
+        first, past = low - depth, high + shallow
+        left, right = (), near
+    box = Box(traces[0] // stride * stride, max(0, first),
+              (traces[-1] // stride + 1) * stride, min(shape[0], past))
+    if not box.valid() or box.right > shape[1] or not box.top < core[0] < core[1] < box.bottom:
+        return None
+    cells = _occupied_cells(occupancy, query, Box(traces[0], box.top, traces[-1], box.bottom))
+    before = {cell.spatial_region for cell in cells if cell.box.bottom <= core[0]}
+    after = {cell.spatial_region for cell in cells if cell.box.top >= core[1]}
+    if len(before) != SPATIAL_SUPPORT_REGION_COUNT or len(after) != SPATIAL_SUPPORT_REGION_COUNT:
+        return None
+    return NativeContactSeparatorPlan(source_id, query.lane_id, query.query_id, contact.observation_id, shape,
+        query.boundary_axis, face, left, right, traces, core, box, stride, short, long, exterior_kernels, cells,
+        scene_cell_bound=occupancy.occupied_cell_count, spectral_search_depth_px=depth)
+
+
 def native_contact_separator_plans(source_id, query, source_shape, contacts, edges, broad_edges, raw,
                                    occupancy, maximum_gap, minimum_photo_width=0):
     normal, transverse = source_shape
@@ -139,6 +176,7 @@ def native_contact_separator_plans(source_id, query, source_shape, contacts, edg
     exterior_kernels = (SPEC.local_window_px(trace_scale), SPEC.broad_material_window_px(trace_scale),
                         SPEC.transition_gap_px(trace_scale))
     supplemental = []
+    spectral = []
     for contact in contacts:
         shared = edges.get(contact.physical_edge_id)
         if shared is None or shared.polarity not in (-1, 1):
@@ -159,6 +197,11 @@ def native_contact_separator_plans(source_id, query, source_shape, contacts, edg
                   and 0 < -shared.polarity * (edge.canonical_position_px - shared.canonical_position_px) <= maximum_gap):
                 other.append(candidate)
         near, full_other = (_full_trace_face_group(side, traces) for side in (near, other))
+        if near and not full_other and minimum_photo_width > 0:
+            proposed = _spectral_contact_plan(source_id, query, source_shape, contact, face, near, occupancy,
+                maximum_gap, minimum_photo_width, short, long, stride, exterior_kernels)
+            if proposed is not None:
+                spectral.append(proposed)
         measure_source_faces = False
         if not full_other and minimum_photo_width > 0 and tuple(ray.trace_px for ray in face.rays) == traces:
             present = {ray.trace_px for item in other for ray in item.rays}
@@ -188,6 +231,7 @@ def native_contact_separator_plans(source_id, query, source_shape, contacts, edg
         else:
             yield plan
     yield from supplemental
+    yield from spectral
 
 
 def reserve_contact_stock_color(work, length, width, facets, stripes, held_bytes):
@@ -343,6 +387,145 @@ def _both_rails_reach_exterior(plan, rgb, component):
     return None
 
 
+def _complete_stock_core(plan, classified):
+    components, _ = label(classified)
+    roots = set.intersection(*(set(components[:, trace]) for trace in plan.original_trace_positions)) - {0}
+    return components == roots.pop() if len(roots) == 1 else None
+
+
+def spectral_separator_refutation(plan, interval, scene_ids, samples):
+    identities = []
+    for faces, readings in zip((plan.left_faces, plan.right_faces), samples, strict=True):
+        if faces:
+            identities.append(tuple(face.observation_id for face in faces))
+            continue
+        raw = tuple((item.registered_trace_px, item.measured_trace_px, item.cut_px, item.original_rgb_hex)
+                    for item in readings)
+        digest = sha256(repr((plan.source_id, plan.contact_id, raw)).encode("utf-8")).hexdigest()
+        identities.append((ObservationId(f"native-spectral-face:{digest}"),))
+    return NativeContactSeparatorRefutation(plan.source_id, plan.lane_id, plan.query_id, plan.contact_id,
+        plan.shared_face.observation_id, *identities, interval, scene_ids)
+
+
+def spectral_contact_independent_reference(plan, reference):
+    return bool(reference.cores) and all(past <= plan.source_box.top or first >= plan.source_box.bottom
+                                        for first, past in (item.coordinate_range for item in reference.cores))
+
+
+def _spectral_raster_cost(length, width, planes, *, complete):
+    facets = len(planes)
+    screening, temporary = guarded_color_filter_cost(length, width, facets, len(guarded_color_filter_facets(planes)))
+    if complete:
+        screening += 48*facets*length*width
+        temporary = max(temporary, 32*facets*length*min(width, 32))
+    return screening, temporary
+
+
+def spectral_contact_core_preflight(plan, planes, budget):
+    span, width = plan.core_interval[1] - plan.core_interval[0], plan.source_shape[1]
+    sites = span*width
+    held = 64*sites
+    retained = 4096 + 16*sites
+    color_visits, temporary = _spectral_raster_cost(span, width, planes, complete=True)
+    return (256*sites + color_visits <= budget.remaining_visits
+            and held + retained + temporary <= budget.remaining_bytes)
+
+
+def reserve_spectral_contact_core(plan, work):
+    sites = (plan.core_interval[1]-plan.core_interval[0])*plan.source_shape[1]
+    held = 64*sites
+    retained = 4096 + 16*sites
+    return held if work.reserve(NativeCompartmentStage.CONTACT_STOCK_READ,
+                                256*sites, held + retained, retain=retained) else None
+
+
+def _spectral_local_cost(plan):
+    box = plan.source_box
+    sites = box.width*box.height
+    stripe_sites = box.height*(plan.stride+1)*len(plan.original_trace_positions)
+    return 288*sites + 64*stripe_sites, 64*sites + 80*stripe_sites, (sites+1)//2 + 4096
+
+
+def spectral_contact_local_preflight(plan, planes, budget):
+    visits, held, retained = _spectral_local_cost(plan)
+    color_visits, temporary = _spectral_raster_cost(plan.source_box.height, plan.source_box.width,
+                                                    planes, complete=False)
+    return (visits + color_visits <= budget.remaining_visits
+            and held + retained + temporary <= budget.remaining_bytes)
+
+
+def reserve_spectral_contact_local(plan, work):
+    visits, held, retained = _spectral_local_cost(plan)
+    return held if work.reserve(NativeCompartmentStage.CONTACT_STOCK_READ,
+                                visits, held + retained, retain=retained) else None
+
+
+def spectral_possible_stock(plan, possible, original_core):
+    """Restrict precise reads to a superset of the independently attached stock."""
+    labels, _ = label(possible)
+    box = plan.source_box
+    first, past = (cut-box.top for cut in plan.core_interval)
+    roots = set.intersection(*(set(labels[first:past, trace-box.left][original_core[:, trace]])
+                               for trace in plan.original_trace_positions)) - {0}
+    return labels == roots.pop() if len(roots) == 1 else None
+
+
+def _observe_spectral_color(plan, window, planes, core, work, held):
+    complete = prepare_guarded_stock_color(window, planes, work_budget=work, held_bytes=held)
+    possible = complete[0]
+    target = spectral_possible_stock(plan, possible, core)
+    measured, columns = None, []
+    if target is not None:
+        stripes = guarded_color_stripes(target)
+        temporary = reserve_contact_stock_color(work, *target.shape, len(planes), stripes, held)
+        result = evaluate_guarded_stock_color(window, (target, *complete[1:]), stripes, work_budget=work,
+                                              temporary=temporary, attempted_numerical_columns=columns)
+        if result is not None:
+            _, measured, _ = result
+    return measured, GuardedRasterColorRead(_pack(possible), "" if measured is None else _pack(measured),
+                                            tuple(columns))
+
+
+def reserve_spectral_contact_samples(plan, candidates, planes, work):
+    count = sum(len(positions) for side in candidates for _, positions in side)
+    if not count:
+        return False
+    _, held, _ = _spectral_local_cost(plan)
+    retained = 8192 + 128*plan.long_kernel*len(plan.original_trace_positions)
+    return work.reserve(NativeCompartmentStage.CONTACT_STOCK_COLOR,
+                        count*(4096 + 128*plan.long_kernel + 128*len(planes)), held + retained, retain=retained)
+
+
+def _observe_spectral_separator(plan, source, reference, planes, work):
+    box = plan.source_box
+    if not spectral_contact_independent_reference(plan, reference) or not spectral_contact_core_preflight(plan, planes, work):
+        return None
+    core_held = reserve_spectral_contact_core(plan, work)
+    lo, hi = plan.core_interval
+    rails = source[lo:hi]
+    actual = np.asarray(rails, dtype="<u2").tobytes().hex()
+    core, rail_color = _observe_stock_color(rails, planes, work, core_held)
+    component = None if core is None else _complete_stock_core(plan, core)
+    rail_proof = None if component is None else _both_rails_reach_exterior(plan, rails, component)
+    local_color = None
+    samples, proof = None, None
+    if rail_proof is not None and spectral_contact_local_preflight(plan, planes, work):
+        temporary = reserve_spectral_contact_local(plan, work)
+        window = source[box.top:box.bottom, box.left:box.right]
+        classified, local_color = _observe_spectral_color(plan, window, planes, component, work, temporary)
+        bodies = None if classified is None else source_contact_scenes(plan, classified)
+        if bodies is not None:
+            stock, scenes, ids, witnesses = bodies
+            native = _same_stock_full_core(plan, stock, core)
+            if native is not None and np.array_equal(native, component):
+                candidates = spectral_contact_candidates(plan, stock, scenes, ids, plan.spectral_search_depth_px)
+                if reserve_spectral_contact_samples(plan, candidates, planes, work):
+                    samples = measure_spectral_contact_faces(plan, window, candidates, planes)
+                    if samples is not None:
+                        proof = spectral_separator_refutation(plan, rail_proof[0], witnesses, samples)
+    return NativeContactSeparatorRead(plan, reference, "", local_color, rail_color, actual, proof, samples)
+
+
 def _separator_read_cost(plan):
     box = plan.source_box
     first, past = plan.core_interval
@@ -414,9 +597,10 @@ def reserve_contact_separator_plan(work, query, contacts, sequence_edges, broad_
     edge_count = len(sequence_edges) + len(broad_edges)
     size = occupancy.occupied_cell_count
     pair_visits = len(contacts) * len(broad_edges) * len(query.trace_positions_px)
+    scene_bound = 512 * size * len(contacts)
     return work.reserve(NativeCompartmentStage.CONTACT_STOCK_PLAN,
-        4096 + 64 * point_count + 256 * (edge_count + pair_visits) + 256 * size * len(contacts),
-        8192 + 128 * point_count + 256 * edge_count + 256 * size * len(contacts), retain=4096)
+        4096 + 64 * point_count + 256 * (edge_count + pair_visits) + scene_bound,
+        8192 + 128 * point_count + 256 * edge_count + scene_bound, retain=4096)
 
 
 def observe_native_contact_separators(field, query, contacts, sequence_edges, broad_edges, measurements,
@@ -435,9 +619,18 @@ def observe_native_contact_separators(field, query, contacts, sequence_edges, br
                                            broad_edges, raw, occupancy, maximum_gap, minimum_photo_width)
     planes = np.asarray(reference.planes)
     reads = []
+    proved = set()
     for proposed in plans:
         if work.exhausted:
             break
+        if proposed.spectral_search_depth_px:
+            if proposed.contact_id not in proved:
+                reading = _observe_spectral_separator(proposed, source, reference, planes, work)
+                if reading is not None:
+                    reads.append(reading)
+                    if reading.refutation is not None:
+                        proved.add(proposed.contact_id)
+            continue
         plan = admit_contact_separator_read(work, proposed, planes, query, occupancy, minimum_photo_width)
         if plan is None:
             if proposed.measure_source_faces:
@@ -485,4 +678,6 @@ def observe_native_contact_separators(field, query, contacts, sequence_edges, br
         medians = '' if median is None else np.asarray(2 * median, dtype='<u4').tobytes().hex()
         reads.append(NativeContactSeparatorRead(plan, reference, medians, local_color, core_color, exterior_hex, proof,
                                                face_samples))
+        if proof is not None:
+            proved.add(plan.contact_id)
     return tuple(reads)

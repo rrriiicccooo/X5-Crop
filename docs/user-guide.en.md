@@ -238,7 +238,9 @@ TIFF edges. It measures the two faces of the film stock separately at each end. 
 its measured color can help check the scan exterior, stock, and actual image boundary at the other end.
 At a strip end, continuous scan background that reaches the TIFF edge can confirm that some sample lines
 fall outside the film. When a divider is missing some original trace measurements on one side, the program can measure
-both stock-to-image transitions to check whether film separates the two photos. A common crop for each photo must cover
+both stock-to-image transitions to check whether film separates the two photos. If one transition is too faint, the
+program can use verified stock color from elsewhere on the strip to check how the divider connects to both images.
+A common crop for each photo must cover
 every remaining positioning interpretation and pass the dimension,
 content protection, crop-margin, and source-wide safety checks.
 When the photo extent and supporting boundary have independent evidence, the program may also measure original

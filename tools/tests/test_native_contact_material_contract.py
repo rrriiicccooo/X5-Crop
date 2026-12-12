@@ -24,6 +24,9 @@ from x5crop.detection.photo_geometry.native_contact_material import (
 from x5crop.detection.photo_geometry.native_contact_source_faces import (
     observe_source_contact_face, source_contact_scenes, verify_source_contact_face,
 )
+from x5crop.detection.photo_geometry.native_contact_spectral_faces import (
+    measure_spectral_contact_faces, spectral_contact_candidates, verify_spectral_contact_faces,
+)
 from x5crop.detection.photo_geometry.native_photo_material_membership import (
     NativePhotoMaterialTextureWindow,
     _pack,
@@ -190,6 +193,36 @@ class SourceContactFaceTest(unittest.TestCase):
         changed = replace(samples[-1], original_rgb_hex='0' * len(samples[-1].original_rgb_hex))
         self.assertFalse(verify_source_contact_face(plan, stock, scenes, bodies[0], -1, 9, (*samples[:-1], changed)))
         self.assertFalse(verify_source_contact_face(plan, stock, scenes, bodies[1], -1, 9, samples))
+
+    def test_spectral_faces_require_both_scene_flanks_on_the_same_local_stock(self):
+        traces = tuple(range(3, 28, 4))
+        rays = tuple(SimpleNamespace(trace_px=trace, position_px=FiniteInterval.exact(9.5)) for trace in traces)
+        shared = SimpleNamespace(polarity=-1, rays=rays)
+        plan = SimpleNamespace(source_box=Box(0, 0, 31, 34), core_interval=(13, 15),
+            original_trace_positions=traces, shared_face=shared, left_faces=(shared,), right_faces=(),
+            stride=3, short_kernel=2, long_kernel=4)
+        source = np.empty((34, 31, 3), dtype=np.uint16)
+        source[:10] = (9000, 2000, 3000)
+        source[10:22] = (5000, 6000, 7000)
+        source[22:] = (9500, 1000, 3100)
+        stock = np.zeros(source.shape[:2], dtype=bool)
+        stock[10:22] = True
+        scenes = np.zeros(source.shape[:2], dtype=np.int32)
+        scenes[:10] = 1
+        scenes[22:] = 2
+        normals = np.vstack((np.eye(3), -np.eye(3)))
+        planes = np.column_stack((normals, -normals @ np.array([5000, 6000, 7000]) - 32.0))
+        sites = spectral_contact_candidates(plan, stock, scenes, (1, 2), 12)
+        measured = measure_spectral_contact_faces(plan, source, sites, planes)
+        self.assertEqual([tuple(s.cut_px for s in side) for side in measured], [(10,)*7, (22,)*7])
+        self.assertTrue(verify_spectral_contact_faces(plan, sites, planes, measured))
+        altered = replace(measured[1][0], original_rgb_hex="0" * len(measured[1][0].original_rgb_hex))
+        self.assertFalse(verify_spectral_contact_faces(plan, sites, planes, (measured[0], (altered, *measured[1][1:]))))
+
+        for trace in traces[:2]:
+            stock[18, trace-1:trace+2] = False
+        disconnected = spectral_contact_candidates(plan, stock, scenes, (1, 2), 12)
+        self.assertIsNone(measure_spectral_contact_faces(plan, source, disconnected, planes))
 
 
 if __name__ == "__main__":

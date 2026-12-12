@@ -387,7 +387,8 @@ def prepare_guarded_stock_color(readings, planes, *, work_budget, held_bytes=0):
     return possible, vectors, bias, roundoff
 
 
-def evaluate_guarded_stock_color(readings, prepared, stripes, *, work_budget, temporary):
+def evaluate_guarded_stock_color(readings, prepared, stripes, *, work_budget, temporary,
+                                 attempted_numerical_columns=None):
     """Apply the original full stock test to the surviving bounded RGB blocks."""
     possible, vectors, bias, roundoff = prepared
     if temporary is None:
@@ -402,6 +403,8 @@ def evaluate_guarded_stock_color(readings, prepared, stripes, *, work_budget, te
         accepted = scores.max(axis=-1) <= 0
         near = ~np.any(scores > roundoff, axis=-1) & np.any(scores >= -roundoff, axis=-1)
         if near.any():
+            if attempted_numerical_columns is not None:
+                attempted_numerical_columns.append(low)
             if not reserve_guarded_color_boundary(work_budget, block.shape[0], block.shape[1], len(vectors), temporary):
                 return None
             exact = (block @ vectors.T + bias).max(axis=-1) <= 0

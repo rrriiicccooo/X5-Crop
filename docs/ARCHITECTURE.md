@@ -4017,10 +4017,19 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 缺测线只在核心对应侧的原局部范围读取。狭窄核心另从整行原 RGB 核对片基及两侧真实外缘。场景读区按
 实测占据在最小照片宽度给出的范围和同一源预算内扩展。报告保留各个原像素窗，重放核心、两侧场景、测线及
 各侧双尺度 RGB 证据。该证明的权限限于具名接触解释的物理反证。
+
+对面原过渡未能闭合、共享面有全套原测线时，可用读区之外已独立测得的同源片基色域直接核验两面。先核对
+连到 TIFF 双侧的原 RGB 片基核心，再从必要色域掩码中选出唯一接到该核心的分量并核验完整色面。两侧各须
+接到独立的三区原画面。每份成对接面须经自己的原测线窄条连到同一核心。双尺度内侧原 RGB 中位数须落在
+片基色域，外侧两尺度均须超出原码值差门槛。已有共享面保留全套原测线，对面配对满足三个区域各自的多数
+及原测线缺口上限。对面读区按最小照片宽度的一半预检。相位只消费该原接触的正宽材料反证。普通和开发
+报告复验色域来源、核心与窄条连通、原 RGB 和已付费的颜色块。核心、局部筛选、实际完整色面和原接面
+分别按像素、已选色面及可采切点付费。任一阶段缺证时保留原解释。
+
 反证只作用于把同一条已登记边用于该 Contact 的解释。原解释账本和其余拓扑继续参与核验。两道独立
 分隔均实测同一种精确外缘颜色后，`native_partition_exterior.py` 可从同源接点逐列核验已闭合相位的
 短轴保护。只收紧连续连到 TIFF 外边的同色像素，保留实测边和与外缘色不同的全部原图区域。
-源池在每次局部读取前核验完整读取的最坏上界，实际颜色阶段沿用同一原图费用账本。普通和开发报告复验
+每个读取阶段先在同一原图费用账本核验工作与内存。普通和开发报告复验
 原生关联、已付费阶段和逐格固定窗口。宽高、内容保护与自动准入沿用整源合同。
 终端报告重放从该阶段实际起点继承同一源池此前已付费的预检。早期分支只有测量费用时，以原工作账本
 扣除已用预算，终端和接触证据继续按各自原图记录复算。
@@ -4920,7 +4929,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_carrier_color_extent.py` | 按同格实测片材及全部独立原色域核验目标全宽外部 |
 | `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
 | `photo_geometry/native_separator_face_extension.py`、`native_stock_partition.py` | 原分隔双面、同一片基到真实外缘的连接、片带终端及照片分区 |
-| `photo_geometry/native_terminal_stock_faces.py`、`native_contact_separator.py` | 真实末端片基的两面及原接触边的独立正宽分隔证据 |
+| `photo_geometry/native_terminal_stock_faces.py`、`native_contact_separator.py`、`native_contact_spectral_faces.py` | 真实末端片基的两面及原接触边的独立正宽分隔证据 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
