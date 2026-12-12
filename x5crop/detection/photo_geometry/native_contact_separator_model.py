@@ -38,6 +38,16 @@ class NativeOpticalRailSide:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeClippedStockRail:
+    clipped_at_increasing_side: bool
+    opposite_rail: NativeOpticalRailSide
+
+    def __post_init__(self):
+        if type(self.clipped_at_increasing_side) is not bool or not isinstance(self.opposite_rail, NativeOpticalRailSide):
+            raise ValueError("clipped stock rail requires the opposite original optical rail")
+
+
+@dataclass(frozen=True, slots=True)
 class NativeContactSeparatorRefutation:
     source_id: str
     lane_id: str
@@ -50,6 +60,7 @@ class NativeContactSeparatorRefutation:
     scene_witness_ids: tuple[tuple[ObservationId, ...], tuple[ObservationId, ...]]
     exterior_anchor: NativeContactExteriorAnchor | None = None
     optical_rail_sides: tuple[NativeOpticalRailSide, ...] = ()
+    clipped_stock_rail: NativeClippedStockRail | None = None
 
     def __post_init__(self):
         identities = (self.contact_id, self.shared_edge_id, *self.left_face_ids, *self.right_face_ids)
@@ -65,6 +76,8 @@ class NativeContactSeparatorRefutation:
                 or self.optical_rail_sides and (
                     self.exterior_anchor is not None or len(self.optical_rail_sides) != 2
                     or any(not isinstance(side, NativeOpticalRailSide) for side in self.optical_rail_sides))
+                or self.clipped_stock_rail is not None and (self.exterior_anchor is not None or self.optical_rail_sides
+                    or not isinstance(self.clipped_stock_rail, NativeClippedStockRail))
                 or len(self.scene_witness_ids) != 2
                 or any(len(side) != 3 or not all(isinstance(item, ObservationId) for item in side)
                        for side in self.scene_witness_ids)):

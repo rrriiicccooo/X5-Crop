@@ -76,10 +76,14 @@ def _replay_scenes(proof, occupancy, query, limits, planes, work):
             or not reserve_scene_color_reads(work, cells, len(planes), record_colors=True)
             or len(cells) != len(proof.original_scene_colors)):
         raise ValueError("optical stock did not retain the complete scene inventory")
+    return replay_measured_scene_cells(cells, proof.original_scene_colors, query, planes)
+
+
+def replay_measured_scene_cells(cells, colors, query, planes):
     normals = planes[:, :3]
     offsets = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
     witnesses = []
-    for (parent, box), (original, identity, rgb) in zip(cells, proof.original_scene_colors, strict=True):
+    for (parent, box), (original, identity, rgb) in zip(cells, colors, strict=True):
         if (original != box or identity != parent or len(rgb) != 3
                 or any(not 0 <= value <= 65535 or 2 * value != int(2 * value) for value in rgb)):
             raise ValueError("optical stock changed an original scene cell read")

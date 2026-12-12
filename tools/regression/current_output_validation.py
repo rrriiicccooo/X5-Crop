@@ -28,9 +28,12 @@ from x5crop.detection.photo_geometry.template_phase_admission import (
 from x5crop.detection.photo_geometry.template_registration import (
     membership_projection_coverage, local_cross_refinements_closed,
 )
-from x5crop.detection.photo_geometry.template_raster_axis_coverage import raster_axis_coverage_bounds
+from x5crop.detection.photo_geometry.template_raster_axis_coverage import (
+    raster_axis_coverage_bounds, scanner_stock_axis_input,
+)
 from x5crop.detection.photo_geometry.template_runtime_model import (
-    current_output_parent_live_temporary_bytes, template_placement_peak_temporary_bytes,
+    current_output_parent_live_temporary_bytes, photo_frame_post_gate_retained_byte_bound,
+    template_placement_peak_temporary_bytes,
 )
 from x5crop.report.read_models import typed_read_model
 
@@ -65,7 +68,8 @@ def read_current_cross_recovery_source(lane, *, source_output_count, read_proof)
 
 
 def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, source_id, read_proof,
-                                     common_phase_selected=False, optical_window=None):
+                                     common_phase_selected=False, optical_window=None, terminal_stock=None,
+                                     source_extent=None, pixel_bounds=None):
     capture, qualification = read_current_output_records(lane, read_proof=read_proof)
     source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
     if capture is not None and (
@@ -89,10 +93,21 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
             or qualification.work.peak_temporary_byte_bound > lane['peak_temporary_bytes']):
         raise ValueError('current primary geometry borrowed a different proposal or output set')
     evidence = qualification.evidence
+    stock = qualification.scanner_stock_attempt
+    if stock is not None:
+        from .native_scanner_stock_validation import validate_scanner_stock_attempt
+
+        if (capture is None or reconciliation is None or reconciliation.lane_ids != (lane['lane_id'],)
+                or lane['photo_frame_output_work'] is not None or common is not None):
+            raise ValueError('scanner stock did not use the original single-source recovery path')
+        validate_scanner_stock_attempt(stock, lane, terminal_stock, source_extent, pixel_bounds,
+            source_id=source_id, read_proof=read_proof)
     if evidence is None:
         return
     if evidence.raster_axis_coverage is not None and lane['phase_status'] != 'resolved':
         raise ValueError('whole-axis geometry requires the independently selected photo sequence')
+    if evidence.raster_axis_coverage is not None and evidence.raster_axis_coverage.scanner_stock is not None:
+        _validate_scanner_stock_original_crop(evidence)
     if evidence.optical_ordinal_protection is not None and (
             evidence.optical_ordinal_protection!=optical_window or lane['phase_status']!='resolved'):
         raise ValueError('whole short-axis output lost its original terminal and divider measurements')
@@ -146,6 +161,24 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
         raise ValueError('current primary native/Grid bounds do not reproduce their actual physical inputs')
 
 
+def _validate_scanner_stock_original_crop(evidence):
+    from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
+    from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry, joint_placement_envelope
+    from x5crop.run_local_identity import source_identity_scope
+
+    placement = evidence.placement
+    saved = evidence.raster_axis_coverage.scanner_stock
+    with source_identity_scope():
+        projection = project_format_placement(placement)
+        originals = tuple(_output_footprint_from_geometry(placement, projection, frame=frame,
+            envelope=joint_placement_envelope(placement, projection, frame.lane_ordinal),
+            source_extent=output.source_extent, authority=output.sampling_authority_box,
+            authority_profile_id=output.authority_profile_id)
+            for frame, output in zip(placement.frames, evidence.outputs, strict=True))
+    if scanner_stock_axis_input(originals, saved.measured_photo_limits, placement.width_axis) != saved:
+        raise ValueError('scanner stock changed its original long-axis crop requirements')
+
+
 def validate_current_output_context(lane, production, prepared, *, layout, read_proof):
     """Replay actual registry/fees, retaining the recorded native/Grid result."""
     for name in ('initial_cross_source_input', 'initial_cross_source_input_work_bound',
@@ -162,6 +195,23 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     reserve = prepared.measurement_plan.work_bounds.primary_output_qualification_work_units
     available = max(0, prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes
                     - current_output_parent_live_temporary_bytes(prepared))
+    scanner = qualification.scanner_stock_attempt
+    if scanner is not None:
+        from x5crop.detection.photo_geometry.template_current_output import current_source_compartment_budget
+        from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossCollection
+
+        receipt = scanner.work
+        raw_frame = production['photo_frame_cross_attempt']
+        frame = None if raw_frame is None else read_proof(raw_frame, PhotoFrameCrossCollection)
+        early_live = qualification.pre_frame_retained_byte_bound
+        expected = current_source_compartment_budget(prepared, frame, receipt.source_id,
+            retained_primary_bytes=early_live)
+        if (receipt.available_value_visits != expected.available_value_visits
+                or receipt.persistent_input_bytes != expected.persistent_input_bytes
+                or receipt.maximum_temporary_bytes != expected.maximum_temporary_bytes):
+            raise ValueError('scanner stock changed the remaining source allowance after Frame')
+        if scanner.proof.photo_limits:
+            available = max(0, available - photo_frame_post_gate_retained_byte_bound(frame, None) - receipt.retained_bytes)
     if (work.maximum_work_units != reserve or work.maximum_temporary_bytes != available
             or min(lane['work']['peak_temporary_bytes'], production['peak_temporary_bytes'])
                 < template_placement_peak_temporary_bytes(prepared, current_output_qualification=qualification)):
@@ -175,7 +225,7 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     if evidence is None:
         return
     if evidence.optical_attempt is not None:
-        from x5crop.detection.photo_geometry.template_current_output import optical_compartment_budget
+        from x5crop.detection.photo_geometry.template_current_output import current_source_compartment_budget
         from x5crop.detection.photo_geometry.template_photo_frame_collection import (
             PhotoFrameCrossCollection, PhotoFrameCrossFailureKind,
         )
@@ -183,7 +233,8 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
         receipt = evidence.optical_attempt.work
         raw_frame = production['photo_frame_cross_attempt']
         frame = None if raw_frame is None else read_proof(raw_frame, PhotoFrameCrossCollection)
-        expected = optical_compartment_budget(prepared, qualification, frame, receipt.source_id)
+        expected = current_source_compartment_budget(prepared, frame, receipt.source_id,
+            retained_primary_bytes=qualification.work.retained_byte_bound)
         if (frame is not None and frame.failure_kind != PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE
                 or receipt.available_value_visits != expected.available_value_visits
                 or receipt.persistent_input_bytes != expected.persistent_input_bytes

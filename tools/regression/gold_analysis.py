@@ -92,6 +92,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/native_stock_partition_validation.py",
     "tools/regression/native_contact_separator_validation.py",
     "tools/regression/native_optical_compartment_validation.py",
+    "tools/regression/native_scanner_stock_validation.py",
     "tools/regression/native_terminal_stock_faces_validation.py",
     "tools/regression/native_terminal_stock_report.py",
     "tools/regression/native_support_connection_validation.py",

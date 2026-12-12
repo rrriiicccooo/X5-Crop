@@ -404,14 +404,21 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
             return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
         elif raster_axis_coverage is not None:
-            from .template_raster_axis_coverage import plan_raster_axis_coverage, raster_axis_output_footprint
+            from .template_raster_axis_coverage import (
+                plan_raster_axis_coverage, plan_scanner_stock_axis_coverage, raster_axis_output_footprint,
+            )
             from .template_output import template_direct_use_budget_assessment
+            extent = raster_axis_coverage.source_extent
+            scanner_stock = raster_axis_coverage.scanner_stock
+            expected = (plan_raster_axis_coverage(placement, phase, extent) if scanner_stock is None else
+                        plan_scanner_stock_axis_coverage(placement, phase, extent, scanner_stock))
             if (direct.aperture_domain_required_role_indices
+                    or source_reconciliation is None
                     or source_reconciliation.lane_ids != (placement.lane_id,)
                     or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
                     or cross_context.competition.status != CrossFitStatus.UNRESOLVED
                     or cross_context.competition.aperture_aspect_ratio_authority.blocks_cross_resolution
-                    or plan_raster_axis_coverage(placement, phase, raster_axis_coverage.source_extent) != raster_axis_coverage
+                    or expected != raster_axis_coverage
                     or any(raster_axis_output_footprint(placement, output, raster_axis_coverage) != output
                            or template_direct_use_budget_assessment(placement, output) != budget
                            for output, budget in zip(outputs, budgets, strict=True))):

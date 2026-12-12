@@ -7,7 +7,8 @@ import numpy as np
 from scipy.ndimage import label
 
 from ...domain import Box
-from .model import NATIVE_CODE, SPATIAL_SUPPORT_REGION_COUNT
+from .broad_material_transition_measurement import broad_material_trace_support_qualified
+from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,8 @@ def _face_search_intervals(plan, trace, side, maximum_gap):
     registered_faces = plan.left_faces if side < 0 else plan.right_faces
     faces = (plan.shared_face,) if side == plan.shared_face.polarity else registered_faces
     intervals = tuple(ray.position_px for face in faces for ray in face.rays if ray.trace_px == trace)
+    if not intervals and faces != registered_faces:
+        intervals = tuple(ray.position_px for face in registered_faces for ray in face.rays if ray.trace_px == trace)
     low, high = plan.core_interval
     if intervals:
         begin = math.ceil(min(interval.minimum for interval in intervals) + .5)
@@ -102,6 +105,28 @@ def _full_native_sign(rgb, short, long, side):
     return True
 
 
+def _source_contact_face_support(plan, side, samples):
+    measured = tuple(sample.registered_trace_px for sample in samples)
+    traces = plan.original_trace_positions
+    if measured == traces:
+        return True
+    if side == plan.shared_face.polarity or not broad_material_trace_support_qualified(traces, measured):
+        return False
+    # The opposite face already has an original position on every trace.
+    # In a few isolated tiles the signed RGB contrast cannot be repeated.
+    # Keep those original positions and use only the observed sign elsewhere
+    # to corroborate the continuous stock between the two original faces.
+    registered = plan.left_faces if side < 0 else plan.right_faces
+    if {ray.trace_px for face in registered for ray in face.rays} != set(traces):
+        return False
+    present = set(measured)
+    ranks = tuple(index for index, trace in enumerate(traces) if trace in present)
+    maximum = SPEC.maximum_missing_lattice_steps
+    return (len(ranks) == len(measured) and tuple(trace for trace in traces if trace in present) == measured
+            and ranks[0] <= maximum and len(traces) - 1 - ranks[-1] <= maximum
+            and all(after - before <= maximum + 1 for before, after in zip(ranks, ranks[1:])))
+
+
 def observe_source_contact_face(plan, window, stock, scenes, scene, side, maximum_gap):
     box = plan.source_box
     short, long = plan.short_kernel, plan.long_kernel
@@ -121,15 +146,13 @@ def observe_source_contact_face(plan, window, stock, scenes, scene, side, maximu
             else:
                 continue
             break
-        else:
-            return ()
-    return tuple(samples)
+    return tuple(samples) if _source_contact_face_support(plan, side, samples) else ()
 
 
 def verify_source_contact_face(plan, stock, scenes, scene, side, maximum_gap, samples):
     box = plan.source_box
     short, long = plan.short_kernel, plan.long_kernel
-    if tuple(sample.registered_trace_px for sample in samples) != plan.original_trace_positions:
+    if not _source_contact_face_support(plan, side, samples):
         return False
     for sample in samples:
         trace, cut, coordinate = sample.registered_trace_px, sample.cut_px, sample.measured_trace_px

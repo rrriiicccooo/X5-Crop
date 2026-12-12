@@ -1,7 +1,15 @@
+from types import SimpleNamespace
 import unittest
 
-from x5crop.domain import FiniteInterval
-from x5crop.detection.photo_geometry.template_raster_axis_coverage import raster_long_window_starts
+import numpy as np
+
+from x5crop.domain import FiniteInterval, WorkspaceExtent
+from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.native_stock_raster_boundary import close_scanner_stock_barrier
+from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
+from x5crop.detection.photo_geometry.template_raster_axis_coverage import (
+    ScannerStockAxisInput, plan_scanner_stock_axis_coverage, raster_long_window_starts,
+)
 
 
 class RasterAxisCoverageContractTest(unittest.TestCase):
@@ -19,3 +27,37 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
     def test_fitting_each_slot_without_the_other_does_not_prove_a_joint_output(self):
         spans = (FiniteInterval(16.0, 39.0), FiniteInterval(44.0, 72.0))
         self.assertIsNone(raster_long_window_starts(spans, requested_width=50.0, source_length=100))
+
+    def test_adjacent_windows_can_share_only_independently_closed_stock(self):
+        fit = SimpleNamespace(template=SimpleNamespace(count=2, direction=1))
+        size = SimpleNamespace(output_width_px=60., output_height_px=100., margin_ratio_per_side=.05)
+        source = SimpleNamespace(fixed_output_size=size, height_state=SimpleNamespace(
+            extent_projection_px=lambda: FiniteInterval.exact(100.)))
+        placement = SimpleNamespace(source_scan_geometry=source, sequence_fit=fit, output_slot_count=2,
+            width_axis=BoundaryAxis.X, cross_fit=SimpleNamespace(boundary_use=OutputBoundaryUse.APERTURE_PAIR),
+            photo_frame_measurement_scope=None)
+        phase = SimpleNamespace(best=fit)
+        measured = (FiniteInterval(10., 50.), FiniteInterval(62., 102.))
+        original = (FiniteInterval(5., 52.), FiniteInterval(55., 105.))
+        extent = WorkspaceExtent(140, 100)
+        result = plan_scanner_stock_axis_coverage(placement, phase, extent, ScannerStockAxisInput(measured, original))
+        self.assertEqual(result.requested_long_start_intervals_px,
+                         (FiniteInterval(-.5, 1.), FiniteInterval(51., 55.)))
+        self.assertEqual(result.required_long_intervals_px, original)
+
+        reaches_neighbor = (FiniteInterval(5., 62.2), original[1])
+        self.assertIsNone(plan_scanner_stock_axis_coverage(
+            placement, phase, extent, ScannerStockAxisInput(measured, reaches_neighbor)))
+
+    def test_stock_must_reach_the_actual_edge_or_its_original_scanner_background(self):
+        palette = (65000, 65100, 65200)
+        rgb = np.zeros((18, 96, 3), dtype=np.uint16)
+        rgb[:, :64] = (1200, 1500, 1800)
+        rgb[:, 64:] = palette
+        stock = np.zeros(rgb.shape[:2], dtype=bool)
+        stock[:, :64] = True
+        wall = close_scanner_stock_barrier(rgb, stock, palette, (2, 4, 2))
+        self.assertTrue(wall.all())
+
+        rgb[:, -1] = (25000, 28000, 34000)
+        self.assertIsNone(close_scanner_stock_barrier(rgb, stock, palette, (2, 4, 2)))

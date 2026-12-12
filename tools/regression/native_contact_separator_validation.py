@@ -4,7 +4,8 @@ import numpy as np
 
 from x5crop.detection.photo_geometry.native_contact_separator import (
     _both_rails_reach_exterior, _complete_stock_core, _distinct_scene_faces, _same_stock_full_core,
-    admit_contact_separator_read, native_contact_separator_plans, reserve_contact_separator_plan,
+    admit_contact_separator_read, contact_separator_refutation, contact_separator_search_gap,
+    native_contact_separator_plans, reserve_contact_separator_plan,
     reserve_contact_separator_read, reserve_contact_stock_color, reserve_spectral_contact_core,
     reserve_spectral_contact_local, reserve_spectral_contact_samples, spectral_contact_core_preflight,
     spectral_contact_independent_reference, spectral_contact_local_preflight, spectral_possible_stock,
@@ -102,13 +103,7 @@ def _replay_read(read, plan, planes, work, held, maximum_gap):
     stock, scenes = joined
     original, classified = _replay_core_color(read, plan, planes, work, held)
     component = _same_stock_full_core(plan, stock, classified)
-    continuation = None if component is None else _both_rails_reach_exterior(plan, original, component)
-    if continuation is None:
-        return None
-    interval, anchor, optical = continuation
-    return NativeContactSeparatorRefutation(plan.source_id, plan.lane_id, plan.query_id, plan.contact_id,
-        plan.shared_face.observation_id, tuple(face.observation_id for face in plan.left_faces),
-        tuple(face.observation_id for face in plan.right_faces), interval, scenes, anchor, optical)
+    return contact_separator_refutation(plan, original, component, scenes)
 
 
 def _replay_spectral_color(saved, plan, planes, core, work, held):
@@ -178,7 +173,7 @@ def _replay_spectral_read(read, plan, planes, work):
 
 
 def replay_native_contact_separators(ordered_shape, query, contacts, sequence_edges, broad_edges, measurements,
-                                     occupancy, reference, maximum_gap, reads, work, *, minimum_photo_width=0):
+                                     occupancy, reference, maximum_gap, reads, work, *, minimum_photo_width=0, measured_bands=()):
     """Return only independently replayed refutations tied to original Contact IDs."""
     if not contacts or not broad_edges:
         if reads or work.next is not None:
@@ -186,15 +181,16 @@ def replay_native_contact_separators(ordered_shape, query, contacts, sequence_ed
         return {}
     parents = tuple(item for item in measurements if item.coverage.complete)
     if not reserve_contact_separator_plan(_GuardedReadReplay(work), query, contacts,
-                                          sequence_edges, broad_edges, parents, occupancy):
+                                          sequence_edges, broad_edges, parents, occupancy, band_count=len(measured_bands)):
         if reads or work.next is not None:
             raise ValueError("contact separator retained work after denied planning")
         return {}
     raw = {point.transition_id: point for parent in parents
            for point in (*parent.transitions, *parent.broad_material_transitions)}
+    edges = {edge.observation_id: edge for edge in sequence_edges}
+    maximum_gap = contact_separator_search_gap(maximum_gap, minimum_photo_width, measured_bands, edges)
     plans = native_contact_separator_plans(work.budget.source_id, query, ordered_shape, contacts,
-        {edge.observation_id: edge for edge in sequence_edges}, broad_edges, raw, occupancy, maximum_gap,
-        minimum_photo_width)
+        edges, broad_edges, raw, occupancy, maximum_gap, minimum_photo_width)
     planes = np.asarray(reference.planes)
     records = iter(reads)
     proofs = {}

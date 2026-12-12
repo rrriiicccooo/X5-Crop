@@ -59,7 +59,8 @@ def validate_terminal_stock_report(stage, lane, measurement, plan, work, *, read
     reads = tuple(read_proof(item, NativeContactSeparatorRead) for item in lane["native_contact_separator_reads"])
     refutations = replay_native_contact_separators(shape, query, original_contacts, topology, registered.broad_edges,
         source_measurements, content, reference, original.gap_prior_px.maximum, reads, steps,
-        minimum_photo_width=registered.physical_width.minimum)
+        minimum_photo_width=registered.physical_width.minimum,
+        measured_bands=tuple(item for item in raw_bands if item.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE))
     if any(contact.separator_refutation != refutations.get(contact.observation_id) for contact in contacts):
         raise ValueError("phase contacts changed their independently replayed separator evidence")
     return terminal.protections, reads

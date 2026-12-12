@@ -435,8 +435,9 @@ with insufficient evidence remain subject to review.
 When transition pixels affect the separator measurement, the program can check the interior bounded by both edges
 using the original 16-bit pixels.
 When the fixed crop height covers the entire scanned short axis, confirmed photo order and independently
-measured long-axis bounds can qualify a crop that keeps the full scan height or width. Neighboring crops
-share a pixel boundary.
+measured long-axis bounds can qualify a crop that keeps the full scan height or width. When a measured
+film-base separator reaches the TIFF edge or continuous scanner background, adjacent crops may share
+that film-base area. Each crop must stay clear of its neighboring photo.
 Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
 so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
 actual overlaps are assessed using independent overlap evidence.

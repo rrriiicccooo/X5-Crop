@@ -48,6 +48,9 @@ from x5crop.detection.photo_geometry.native_source_material_reference import (
     _source_material_reference_plans,
 )
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_exterior_palettes
+from x5crop.detection.photo_geometry.native_terminal_exterior_prefix import (
+    terminal_exterior_extent, terminal_exterior_preflight,
+)
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     NativeTerminalStockFaces, TerminalStockFaceAttempt,
     TerminalStockFacePlan, TerminalStockFaceRead, choose_terminal_stock_donor, clipped_terminal_exterior_confirmed,
@@ -60,6 +63,7 @@ from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     terminal_stock_outer_roster, terminal_stock_output_protections,
     terminal_stock_reference_radii,
     terminal_stock_scene_contacts, terminal_stock_suffix_reaches_outer_face,
+    _dense_terminal_stock_color,
 )
 from x5crop.detection.photo_geometry.observation_types import (
     AggregateEdgeResolution, BoundaryEdgeObservation,
@@ -452,6 +456,42 @@ def _terminal_outer_material(stage, inputs, raw):
     return terminal_stock_outer_roster(inputs.outer_material, paired)
 
 
+def _replay_full_exterior(attempt, query, edges, work):
+    evidence = attempt.full_exterior
+    if not attempt.supported or attempt.original_clipped_exterior_rgb_hex:
+        if evidence is not None:
+            raise ValueError("full terminal exterior requires the original stock proof")
+        return
+    plan = attempt.plan
+    profiles = _decode_outer_rgb(plan, attempt.original_outer_rgb_hex)
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    probe = terminal_exterior_preflight(plan, profiles, scale, work.budget)
+    if (probe is None) != (evidence is None):
+        raise ValueError("native terminal changed which full exteriors it could observe")
+    if probe is None:
+        return
+    interval, visits, temporary, retained = probe
+    work.reserve(NativeCompartmentStage.TERMINAL_FULL_EXTERIOR, visits, temporary, retain=retained)
+    first, past = interval
+    width = plan.source_shape[1]
+    original = np.frombuffer(_strict_hex(evidence.original_rgb_hex, byte_count=6 * (past - first) * width,
+                            label="full terminal exterior RGB"), dtype="<u2").reshape(past - first, width, 3)
+    earlier_first = plan.outer_read_interval[0]
+    traces = [ray.trace_px for ray in plan.outer_face.rays]
+    if not np.array_equal(original[:, traces].transpose(1, 0, 2), profiles[:, first - earlier_first:past - earlier_first]):
+        raise ValueError("full terminal exterior changed the original registered rays")
+    result = terminal_exterior_extent(plan, edges[plan.outer_face.observation_id], original, interval, scale)
+    if result != evidence.measured_front:
+        raise ValueError("terminal exterior changed its full-width exact scanner field")
+    if result is not None:
+        read = next(item for item in attempt.stock_reads if item.evidence is not None)
+        box = plan.source_box
+        tile = original[box.top - first:box.bottom - first, box.left:box.right]
+        material = _dense_terminal_stock_color(tile, np.asarray(read.reference.planes))
+        if not np.array_equal(material, _read_mask(read.material_mask_hex, plan)):
+            raise ValueError("full terminal exterior lost its original film-to-photo component")
+
+
 def replay_terminal_stock_faces(
     stage: NativeTerminalStockFaces,
     inputs: TerminalStockReplayInputs,
@@ -532,6 +572,9 @@ def replay_terminal_stock_faces(
         raise ValueError("native terminal stage changed its complete original plan roster")
     if not supported:
         raise ValueError("native terminal stage was retained without a rederived supported proof")
+
+    for attempt in stage.attempts:
+        _replay_full_exterior(attempt, inputs.query, edges, work)
 
     protections = terminal_stock_output_protections(stage, inputs.sequence_edges)
     if expected_protections is not None and protections != tuple(expected_protections):

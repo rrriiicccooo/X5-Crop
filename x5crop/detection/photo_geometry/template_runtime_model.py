@@ -1590,10 +1590,12 @@ def current_output_retained_byte_bound(lane, qualification=None):
     # like the four original proposal slots. Variable proof bodies are extra.
     evidence = None if qualification is None else qualification.evidence
     optical = None if evidence is None else evidence.optical_attempt
+    scanner_stock = None if qualification is None else qualification.scanner_stock_attempt
     return (4096 + 256 * lane.output_slot_count + 640
         + (0 if capture is None else capture.retained_byte_bound)
         + (0 if qualification is None else qualification.work.retained_byte_bound)
-        + (0 if optical is None else optical.work.retained_bytes))
+        + (0 if optical is None else optical.work.retained_bytes)
+        + (0 if scanner_stock is None else scanner_stock.work.retained_bytes))
 
 
 def current_output_parent_live_temporary_bytes(lane):
@@ -1612,6 +1614,7 @@ def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_
                           current_output_qualification.work.peak_temporary_byte_bound)
     evidence = None if current_output_qualification is None else current_output_qualification.evidence
     optical = None if evidence is None else evidence.optical_attempt
+    scanner_stock = None if current_output_qualification is None else current_output_qualification.scanner_stock_attempt
     current_peak = max(4096 if capture is not None else 0, qualification_peak)
     return max(template_pre_frame_peak_temporary_bytes(lane),
         0 if capture is None and current_output_qualification is None else
@@ -1619,9 +1622,11 @@ def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_
         0 if stage is None else max(stage.work.started_peak_temporary_byte_bound,
             stage.started_retained_byte_bound+template_pre_frame_live_temporary_bytes(lane)
             + (0 if current_output_qualification is None else
-               current_output_qualification.work.retained_byte_bound)),
+               current_output_qualification.pre_frame_retained_byte_bound)),
         0 if photo_frame_cross is None else photo_frame_cross.work.started_peak_temporary_byte_bound,
         0 if optical is None else optical.work.source_peak_bytes,
+        0 if scanner_stock is None else max(scanner_stock.work.source_peak_bytes,
+            scanner_stock.work.persistent_input_bytes + scanner_stock.work.retained_bytes + qualification_peak),
         0 if photo_frame_output_attempt is None else
             photo_frame_output_attempt.plan.support_connection_peak_temporary_byte_bound,
         0 if photo_frame_output_attempt is None or not (
@@ -1887,9 +1892,9 @@ class TemplateLaneReconstruction:
                 and self.work.peak_temporary_bytes < template_pre_frame_peak_temporary_bytes(self.prepared)):
             raise ValueError('Frame work dropped its preceding historical memory peak')
         if frame_batch is not None:
+            pre_frame_retained = 0 if qualification is None else qualification.pre_frame_retained_byte_bound
             validate_photo_frame_collection_parent(self.prepared,frame_batch,
-                additional_retained_temporary_bytes=(0 if qualification is None else
-                    qualification.work.retained_byte_bound))
+                additional_retained_temporary_bytes=pre_frame_retained)
             if self.work.peak_temporary_bytes < frame_batch.work.started_peak_temporary_byte_bound:
                 raise ValueError('Frame Cross work dropped its started memory peak')
             if frame_attempt is not None:
@@ -1899,8 +1904,7 @@ class TemplateLaneReconstruction:
                 support = frame_attempt.support_connection_evidence
                 if ((support is not None) != native_support_connections_applicable(self.prepared, frame_batch)
                         or support is not None and (support.budget != native_support_connection_budget(
-                            self.prepared, frame_batch, additional_retained_temporary_bytes=(
-                                0 if qualification is None else qualification.work.retained_byte_bound))
+                            self.prepared, frame_batch, additional_retained_temporary_bytes=pre_frame_retained)
                             or support.measurements != tuple(m for m in self.prepared.measurement_sets
                                 if m.query.purpose in (QueryPurpose.CROSS_BASELINE, QueryPurpose.TOP_CORRIDOR,
                                                        QueryPurpose.BOTTOM_CORRIDOR)))):

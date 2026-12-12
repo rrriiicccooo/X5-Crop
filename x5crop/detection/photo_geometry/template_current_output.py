@@ -37,7 +37,11 @@ from .template_phase_admission import (
 from .template_placement import FormatPlacement, resolved_cross_support_domains_px
 from .template_phase_model import PhaseFitStatus
 from .template_raster_axis_coverage import (
-    RasterAxisCoverage, plan_raster_axis_coverage, raster_axis_coverage_bounds, raster_axis_output_footprint,
+    RasterAxisCoverage, plan_raster_axis_coverage, plan_scanner_stock_axis_coverage,
+    raster_axis_coverage_bounds, raster_axis_output_footprint, scanner_stock_axis_input,
+)
+from .native_scanner_stock_partition import (
+    ScannerStockPartitionAttempt, certified_scanner_stock_terminal, measure_scanner_stock_partition,
 )
 from .template_output import template_direct_use_budget_assessment
 from .template_registration import membership_projection_coverage, local_cross_refinements_closed
@@ -167,10 +171,15 @@ class CurrentOutputQualification:
     precondition_detail: str | None
     work: CurrentOutputQualificationWork
     _prepared_parent: object | None = field(default=None, repr=False, compare=False)
+    scanner_stock_attempt: ScannerStockPartitionAttempt | None = None
     state: EvidenceState = field(init=False)
     geometry_state: EvidenceState = field(init=False)
     gap: PhaseMemberOutputGap | None = field(init=False)
     detail: str | None = field(init=False)
+
+    @property
+    def pre_frame_retained_byte_bound(self):
+        return self.work.retained_byte_bound if self.scanner_stock_attempt is None else 0
 
     def __post_init__(self):
         if (not self.lane_id or len(set(self.proposal_geometry_ids)) != len(self.proposal_geometry_ids)
@@ -179,6 +188,13 @@ class CurrentOutputQualification:
                 or (self.evidence is not None) != self.work.evaluated):
             raise ValueError('current output qualification lost its actual proposal or evaluated scope')
         evidence = self.evidence
+        attempt = self.scanner_stock_attempt
+        raster = None if evidence is None else evidence.raster_axis_coverage
+        measured = None if raster is None else raster.scanner_stock
+        if (attempt is not None and (not isinstance(attempt, ScannerStockPartitionAttempt)
+                or attempt.work.lane_id != self.lane_id)
+                or measured is not None and (attempt is None or attempt.proof.photo_limits != measured.measured_photo_limits)):
+            raise ValueError('complete scanner-stock coverage lost its own measured source compartment proof')
         if evidence is None:
             state, gap, detail = EvidenceState.UNAVAILABLE, self.precondition_gap, self.precondition_detail
         else:
@@ -255,18 +271,80 @@ def independent_cross_recovery_source(qualification, capture, *, source_output_c
     return capture.source_geometry
 
 
-def optical_compartment_budget(lane, qualification, frame_cross, source_id):
+def current_source_compartment_budget(lane, frame_cross, source_id, *, retained_primary_bytes):
     from .template_runtime_model import current_output_parent_live_temporary_bytes, photo_frame_post_gate_retained_byte_bound
 
     bounds = lane.measurement_plan.pixel_bounds
-    live = (current_output_parent_live_temporary_bytes(lane) + qualification.work.retained_byte_bound
+    live = (current_output_parent_live_temporary_bytes(lane) + retained_primary_bytes
             + photo_frame_post_gate_retained_byte_bound(frame_cross, None))
     visits = lane.measurement_work.pixel_query_count + lane.measurement_work.peak_source_value_visit_bound
     if frame_cross is not None:
         visits += frame_cross.work.source_value_visit_bound
-    return NativeCompartmentBudget(source_id, qualification.lane_id,
+    return NativeCompartmentBudget(source_id, lane.lane.domain.lane_id,
         available_value_visits=max(0, bounds.max_pixel_queries - visits),
         persistent_input_bytes=live, maximum_temporary_bytes=bounds.max_peak_temporary_bytes)
+
+
+def scanner_stock_partition_inputs(phase, cross, terminal_stock, polarity, placement, source_width, reconciliation):
+    if (placement is None or reconciliation is None or reconciliation.lane_ids != (placement.lane_id,)
+            or phase.status != PhaseFitStatus.RESOLVED
+            or cross.status != CrossFitStatus.UNRESOLVED
+            or cross.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE
+            or cross.aperture_aspect_ratio_authority.blocks_cross_resolution
+            or source_width is None or source_width.state != EvidenceState.SUPPORTED
+            or terminal_stock is None or polarity is None or polarity.source is None
+            or polarity.source.normalization_baseline is None
+            or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED):
+        return None
+    terminal = certified_scanner_stock_terminal(terminal_stock)
+    if terminal is None or placement.output_slot_count < 2:
+        return None
+    query = polarity.source.normalization_baseline.query
+    if terminal.plan.query_id != query.query_id or terminal.plan.width_axis != placement.width_axis:
+        return None
+    source = placement.source_scan_geometry
+    size = source.fixed_output_size
+    short_length = terminal.plan.source_shape[1]
+    if min(size.output_height_px, source.height_state.extent_projection_px().minimum *
+            (1 + 2 * size.margin_ratio_per_side)) < short_length:
+        return None
+    reference = next((item.reference for item in terminal.stock_reads if item.evidence is not None), None)
+    if reference is None:
+        return None
+    return query, terminal, reference, source_width.width_px.minimum
+
+
+def qualify_scanner_stock_partition(lane, qualification, frame_cross, field, content, proposal, placement,
+                                    reconciliation):
+    from .model import BoundaryAxis
+    from .template_runtime_model import current_output_parent_live_temporary_bytes, photo_frame_post_gate_retained_byte_bound
+
+    capture = lane.initial_cross_source_input
+    if (qualification.evidence is not None or qualification.gap != PhaseMemberOutputGap.CROSS_UNRESOLVED
+            or capture is None or placement is None or placement.source_scan_geometry != capture.source_geometry):
+        return qualification
+    inputs = scanner_stock_partition_inputs(lane.phase_competition, lane.cross_competition,
+        lane.native_terminal_stock_faces, lane.sequence_polarity_views, placement,
+        lane.source_frame_width_authority, reconciliation)
+    if inputs is None:
+        return qualification
+    query, terminal, reference, width_lower = inputs
+    pixels = field.source_rgb if placement.width_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
+    work = current_source_compartment_budget(lane, frame_cross, field.source_id,
+        retained_primary_bytes=qualification.work.retained_byte_bound)
+    measured = measure_scanner_stock_partition(pixels, query, terminal, reference, content,
+        placement.output_slot_count, width_lower, work)
+    if measured is None:
+        return qualification
+    attempt = ScannerStockPartitionAttempt(measured, work.work(work.retained_bytes))
+    if measured.photo_limits:
+        remaining = (lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+            - current_output_parent_live_temporary_bytes(lane)
+            - photo_frame_post_gate_retained_byte_bound(frame_cross, None) - attempt.work.retained_bytes)
+        return qualify_current_primary(lane, proposal, placement, reconciliation,
+            available_temporary_bytes=max(0, remaining), scanner_stock_attempt=attempt)
+    return replace(qualification, scanner_stock_attempt=attempt)
 
 
 def qualify_optical_compartments(lane, qualification, frame_cross, field, content):
@@ -312,7 +390,8 @@ def qualify_optical_compartments(lane, qualification, frame_cross, field, conten
     if polarity is None or polarity.source is None or polarity.source.normalization_baseline is None:
         return qualification
     query = polarity.source.normalization_baseline.query
-    work = optical_compartment_budget(lane, qualification, frame_cross, field.source_id)
+    work = current_source_compartment_budget(lane, frame_cross, field.source_id,
+        retained_primary_bytes=qualification.work.retained_byte_bound)
     reference = None if unresolved else read.reference
     donor_id = None if unresolved else donor.donor_band_id
     result = measure_optical_compartments(field, query, content, reference, donor_id,
@@ -373,7 +452,8 @@ def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
         planning_peak_bytes=planning_peak)
 
 
-def qualify_current_primary(lane, proposal, placement, source_reconciliation, *, available_temporary_bytes):
+def qualify_current_primary(lane, proposal, placement, source_reconciliation, *, available_temporary_bytes,
+                            scanner_stock_attempt=None):
     """Inspect the actual primary; never compose, refit or choose a candidate."""
     maximum = lane.measurement_plan.work_bounds.primary_output_qualification_work_units
     captured = lane.initial_cross_source_input
@@ -387,7 +467,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
         work = CurrentOutputQualificationWork(maximum, capture_work, planning_work_bound=planning,
             peak_temporary_byte_bound=planning_peak, maximum_temporary_bytes=available_temporary_bytes)
         return CurrentOutputQualification(lane.lane.domain.lane_id, proposed_id,
-            ids, None, gap, detail, work, _prepared_parent=lane)
+            ids, None, gap, detail, work, _prepared_parent=lane, scanner_stock_attempt=scanner_stock_attempt)
 
     if captured is None:
         return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, 'original Cross source input was not retained within the source reserve')
@@ -403,14 +483,17 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
         return unavailable(PhaseMemberOutputGap.SOURCE_WIDTH_CONFLICT, 'the actual source lane states do not share a common geometry')
     outputs = proposal.output_footprints
     budgets = proposal.direct_use_budget_assessments
+    scanner_stock = (None if scanner_stock_attempt is None else scanner_stock_axis_input(
+        outputs, scanner_stock_attempt.proof.photo_limits, placement.width_axis))
     raster_proof = None
     raster_bytes = 0
     cross = lane.cross_competition
     if cross.status != CrossFitStatus.RESOLVED:
         source_domain = lane.phase_input.source_domain
+        failure_kinds = ((CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE, CrossFailureKind.DIRECT_EVIDENCE_UNAVAILABLE)
+            if scanner_stock is None else (CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE,))
         eligible = (cross.status == CrossFitStatus.UNRESOLVED and cross.best is not None
-            and cross.failure_kind in (CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE,
-                                       CrossFailureKind.DIRECT_EVIDENCE_UNAVAILABLE)
+            and cross.failure_kind in failure_kinds
             and phase.status == PhaseFitStatus.RESOLVED and source_domain is not None
             and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
             and source_reconciliation.lane_ids == (placement.lane_id,)
@@ -423,7 +506,8 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
                 if planning + visits + capture_work <= maximum and size <= available_temporary_bytes:
                     planning += visits
                     planning_peak = size
-                    raster_proof = plan_raster_axis_coverage(placement, phase, extent)
+                    raster_proof = (plan_raster_axis_coverage(placement, phase, extent) if scanner_stock is None
+                                    else plan_scanner_stock_axis_coverage(placement, phase, extent, scanner_stock))
                     if raster_proof is not None:
                         outputs = tuple(raster_axis_output_footprint(placement, output, raster_proof)
                                         for output in outputs)
@@ -496,4 +580,4 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
         plan.work, admission_bound, grid_work, 0 if native is None else native.lp_solve_count,
         check_work, retained, peak, available_temporary_bytes, True)
     return CurrentOutputQualification(lane.lane.domain.lane_id, proposal.placement_id,
-        ids, evidence, None, None, work, _prepared_parent=lane)
+        ids, evidence, None, None, work, _prepared_parent=lane, scanner_stock_attempt=scanner_stock_attempt)

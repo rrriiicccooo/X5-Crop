@@ -1224,7 +1224,7 @@ def prepare_template_lane(
         contact_separator_reads = observe_native_contact_separators(field, sequence_baseline.query, original_contacts,
             topology_sequence_edges, broad_material_edges, sequence_measurement_sets, content_observations,
             reference, template.gap_prior_px.maximum, material_budget,
-            minimum_photo_width=template.frame_width_px.minimum)
+            minimum_photo_width=template.frame_width_px.minimum, measured_bands=direct_separator_bands)
     compartment_work = material_budget.work(material_budget.retained_bytes if any(
         item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage,
                                       separator_face_stage, terminal_stock_faces, optical_ordinals)) else 0)

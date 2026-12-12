@@ -304,7 +304,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     validate_photo_frame_output_replay(prepared, batch, attempt,
         source_geometry=recovery_source or source_geometry, source_output_count=source_output_count,
         layout=layout, outer_placement=outer,
-        additional_retained_temporary_bytes=0 if qualification is None else qualification.work.retained_byte_bound,
+        additional_retained_temporary_bytes=0 if qualification is None else qualification.pre_frame_retained_byte_bound,
         verify_scoped_exterior=True,
         native_stock_partition=None if stock is None else read_proof(stock, NativeStockPartition),
         native_contact_separator_reads=native_contact_separator_reads)

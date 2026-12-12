@@ -1,6 +1,7 @@
 """Original exterior protection for a source terminal with two measured faces."""
 
 from dataclasses import dataclass
+import math
 
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryAxis, BoundaryRole
@@ -19,6 +20,7 @@ class TerminalStockProtection:
     exterior_edge_id: ObservationId
     required_source_normal_px: FiniteInterval
     stock_interface_edge_id: ObservationId | None = None
+    terminal_exterior_px: float | None = None
 
     def __post_init__(self):
         identities = (self.stock_boundary_id, self.inner_edge_id, self.exterior_edge_id,
@@ -28,7 +30,9 @@ class TerminalStockProtection:
                 or self.role not in (BoundaryRole.START, BoundaryRole.END)
                 or len(set(identities)) != len(identities)
                 or any(not isinstance(value, ObservationId) for value in identities)
-                or not isinstance(self.required_source_normal_px, FiniteInterval)):
+                or not isinstance(self.required_source_normal_px, FiniteInterval)
+                or self.terminal_exterior_px is not None and (not math.isfinite(self.terminal_exterior_px)
+                    or not self.required_source_normal_px.contains(self.terminal_exterior_px))):
             raise ValueError("terminal stock protection lost its original side and optical faces")
 
     def at_frame(self, ordinal, frame_count):
@@ -44,6 +48,42 @@ class TerminalStockProtection:
     def rejects_selected_outer(self, fit):
         return (self._matches(fit, self.exterior_edge_id)
                 or self.stock_interface_edge_id is not None and self._matches(fit, self.stock_interface_edge_id))
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalStockRoleRefutation:
+    role_index: int
+    observation_id: ObservationId
+    terminal: TerminalStockProtection
+
+
+def terminal_stock_role_conflicts(protections, variants, *, work_limit):
+    """Use the independently closed TIFF end for stable raw role assignments."""
+    if not protections or not variants:
+        return (), 0
+    count = variants[0].template.count
+    direction = variants[0].template.direction
+    if any((fit.template.count, fit.template.direction) != (count, direction) for fit in variants):
+        return (), 0
+    spent = 0
+    for terminal in protections:
+        if terminal.direction != direction or terminal.terminal_exterior_px is None:
+            continue
+        actual = 0 if terminal.role == BoundaryRole.START else 2 * count - 1
+        for index, bound in enumerate(variants[0].role_bindings):
+            cost = 4 + len(variants)
+            if cost > work_limit - spent:
+                return (), spent
+            spent += cost
+            if bound is None:
+                continue
+            identity = bound.observation_id
+            invalid = (identity == terminal.exterior_edge_id
+                       or identity == terminal.inner_edge_id and index != actual)
+            if invalid and all(fit.role_bindings[index] is not None
+                               and fit.role_bindings[index].observation_id == identity for fit in variants[1:]):
+                return (TerminalStockRoleRefutation(index, identity, terminal),), spent
+    return (), spent
 
 
 def terminal_stock_protections(owner):

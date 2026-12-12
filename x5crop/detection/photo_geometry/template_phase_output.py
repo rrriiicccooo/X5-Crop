@@ -19,6 +19,7 @@ from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
+from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
 from .source_geometry import SourceScanGeometry
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment, assess_phase_candidate_adjacency
@@ -355,7 +356,8 @@ class PhaseMemberOutputProof:
     admission: PhaseMemberAdmissionProof | None = None
     native_photo_output: PhaseMemberNativeOutputProof | None = None
     projection_snapshot: PhaseProjectionSnapshot | None = None
-    compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation | NativeSceneRoleRefutation, ...] = ()
+    compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
+                                      | NativeSceneRoleRefutation | TerminalStockRoleRefutation, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation | NativeSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
@@ -529,6 +531,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     guarded = getattr(lane, 'guarded_raster_ordinals', None)
     ordinal_roles = compartment.ordinal_roles if compartment is not None else (
         None if guarded is None else guarded.ordinal_roles)
+    domain = lane.phase_input.source_domain
+    terminal_protections = (() if domain is None else tuple(
+        item for item in domain.terminal_stock_protections if item.terminal_exterior_px is not None))
     compartment_role_conflicts = ()
     refuted_removed_faces = ()
     restored_native_roles = ()
@@ -587,21 +592,29 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         return (phase_raw_group_resolution_work_bound(len(phase_input.observations)+3*len(phase_input.separator_bands))
                 if phase_input.separator_bands or any(item.raw_evidence_group_id is not None for item in phase_input.observations) else 0)
 
+    def check_compartment_roles(variants, observations, scale, work_limit):
+        conflicts, spent = terminal_stock_role_conflicts(terminal_protections, variants, work_limit=work_limit)
+        if conflicts or ordinal_roles is None:
+            return conflicts, spent
+        raw_edges = {edge.observation_id: edge for edge in observations}
+        transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale) // 2
+        conflicts, ordinal_work = ordinal_roles.role_conflicts(variants, raw_edges,
+            transition_guard_px=transition_guard, work_limit=work_limit - spent)
+        return conflicts, spent + ordinal_work
+
     def result():
         nonlocal compartment_role_conflicts, work
-        if (ordinal_roles is not None and not work.native_compartment_check_work_units and gaps
+        if ((ordinal_roles is not None or terminal_protections) and not work.native_compartment_check_work_units and gaps
                 and not outputs and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in gaps):
             early_variants = (member.input_fit, *(state for state in (member.projected_fit, local,
                 None if snapshot is None else snapshot.checked_fit, late_output,
                 None if propagation is None else propagation.output_fit, fit) if state is not None))
-            raw_edges = {edge.observation_id: edge for edge in lane.phase_input.observations}
             scale = lane.lane.scan_canvas.axis_scales.width_axis_px_per_mm.maximum
-            transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale) // 2
             # Check only actual mappings. A failed projection has no fit
             # with a removed role that can supply a competing interpretation.
             remaining = max(0, available_work_units-current_work_units())
-            compartment_role_conflicts, spent = ordinal_roles.role_conflicts(early_variants, raw_edges,
-                transition_guard_px=transition_guard, work_limit=remaining)
+            compartment_role_conflicts, spent = check_compartment_roles(
+                early_variants, lane.phase_input.observations, scale, remaining)
             work = replace(work, native_compartment_check_work_units=spent)
             if compartment_role_conflicts:
                 gaps.append(PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED)
@@ -909,13 +922,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if direct_role_input_preparation is not None:
         pending_work += (direct_role_input_preparation.lookup_count - native_before[0]
             + direct_role_input_preparation.preparation_count - native_before[1])
-    if ordinal_roles is not None:
+    if ordinal_roles is not None or terminal_protections:
         variants = (member.input_fit, *(state for state in (member.projected_fit, local, projected,
             None if propagation is None else propagation.output_fit, fit) if state is not None))
-        raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
-        transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scales.width_axis_px_per_mm.maximum) // 2
-        compartment_role_conflicts, spent = ordinal_roles.role_conflicts(variants, raw_edges,
-            transition_guard_px=transition_guard, work_limit=max(0, available_work_units-current_work_units()-pending_work))
+        compartment_role_conflicts, spent = check_compartment_roles(variants, phase_input.observations,
+            scales.width_axis_px_per_mm.maximum, max(0, available_work_units-current_work_units()-pending_work))
         work = replace(work, native_compartment_check_work_units=spent)
         if compartment_role_conflicts:
             gaps.append(PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED)

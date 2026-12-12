@@ -593,11 +593,14 @@ def reconstruct_photo_geometry(
                     + primary_qualification.work.retained_byte_bound)
         if (len(prepared) == 1 and common_h_output is None and global_size_recovery is None
                 and photo_frame_output_attempt is None):
-            from .template_current_output import qualify_optical_compartments
+            from .template_current_output import qualify_optical_compartments, qualify_scanner_stock_partition
 
             primary_qualification = qualify_optical_compartments(lane, primary_qualification, photo_frame_cross, field, content)
+            primary_qualification = qualify_scanner_stock_partition(lane, primary_qualification,
+                photo_frame_cross, field, content, proposal, best, source_reconciliation)
             proof = primary_qualification.evidence
-            if proof is not None and proof.optical_original_outputs:
+            if proof is not None and (proof.optical_original_outputs
+                    or primary_qualification.scanner_stock_attempt is not None and proof.raster_axis_coverage is not None):
                 proposal = replace(proposal, output_footprints=proof.outputs, direct_use_budget_assessments=proof.budgets,
                     acceptability_features=build_placement_acceptability_features(best, proof.outputs, proof.budgets))
         complete = None

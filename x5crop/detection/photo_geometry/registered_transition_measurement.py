@@ -980,10 +980,11 @@ def measured_transition_peaks(
 
 
 def measured_transition_peak_geometry(measurement: TraceMeasurement | TracePeakSignals,
-        spec: PhotoBoundaryMeasurementSpec, *, split_gradient_reversals: bool) -> tuple[TransitionPeakSelection,...]:
+        spec: PhotoBoundaryMeasurementSpec, *, split_gradient_reversals: bool,
+        _prepared_support=None) -> tuple[TransitionPeakSelection,...]:
     """Use the same selector; materialize only fields consumed by a bridge."""
     return _select_transition_peaks(measurement,spec,split_gradient_reversals=split_gradient_reversals,
-                                   peak_source_capture=None,side_statistics=False)
+                                   peak_source_capture=None,side_statistics=False,prepared_support=_prepared_support)
 
 
 def _gradient_polarity_runs(reliable, signed_gradient):
@@ -993,9 +994,11 @@ def _gradient_polarity_runs(reliable, signed_gradient):
     return tuple(np.split(reliable, splits)) if splits.size else (reliable,)
 
 
-def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_source_capture,side_statistics):
+def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_source_capture,side_statistics,
+                             prepared_support=None):
     coordinates = measurement.coordinates
-    gradient_supported, secondary, credible = transition_peak_support(measurement, spec)
+    support = transition_peak_support(measurement, spec) if prepared_support is None else prepared_support
+    gradient_supported, secondary, credible = support
     indices = np.flatnonzero(credible)
     del credible
     if indices.size == 0:
@@ -1003,9 +1006,10 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
     split_at = np.flatnonzero(np.diff(indices) > 1) + 1
     groups = (indices[first:past] for first, past in
               zip((0, *split_at), (*split_at, indices.size), strict=True))
-    gradient_supported &= measurement.signed_gradient != 0.0
+    gradient_supported = gradient_supported & (measurement.signed_gradient != 0.0)
     noise_statistics = {}
     records = []
+    unit_lattice = None
     for group in groups:
         reliable_gradient = group[gradient_supported[group]]
         polarity_runs = ()
@@ -1017,6 +1021,12 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                                     for run in polarity_runs)
         else:
             peak_candidates = (int(group[0] if group.size == 1 else group[np.argmax(secondary[group])]),)
+        group_first, group_last = int(group[0]), int(group[-1])
+        single_lobe = len(peak_candidates) == 1
+        if not single_lobe and unit_lattice is None:
+            unit_lattice = (coordinates.dtype == np.int32
+                            and int(coordinates[-1]) - int(coordinates[0]) == coordinates.size - 1
+                            and np.all(np.diff(coordinates) == 1))
         partitions = tuple(
             math.floor(
                 (
@@ -1062,18 +1072,18 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                 + PEAK_LOCALIZATION_PROMINENCE_FRACTION * prominence
             )
             physical_minimum = (
-                float(coordinates[int(group[0])])
+                float(coordinates[group_first])
                 - PIXEL_CENTER_HALF_EXTENT_PX
                 if ordinal == 0
                 else partitions[ordinal - 1]
             )
             physical_maximum = (
-                float(coordinates[int(group[-1])])
+                float(coordinates[group_last])
                 + PIXEL_CENTER_HALF_EXTENT_PX
                 if ordinal == len(peak_candidates) - 1
                 else partitions[ordinal]
             )
-            single_lobe = len(peak_candidates) == 1
+            contiguous_lobe = single_lobe or unit_lattice
             peak_polarity = (
                 1
                 if measurement.signed_gradient[peak_index] > 0.0
@@ -1094,9 +1104,9 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                     return signed < 0.0
                 return not (signed > 0.0 or signed < 0.0)
 
-            if single_lobe:
-                # A credible group is contiguous in source indices. Walk
-                # the actual lobe once, then intersect it with that group.
+            if contiguous_lobe:
+                # In ordered coordinates a partition is contiguous. Walk
+                # the observed lobe once, then clip its local contribution.
                 peak_left = peak_right = peak_index
             else:
                 assigned = group[(coordinates[group] >= physical_minimum)
@@ -1120,9 +1130,13 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                 # without changing their localization or merging identities:
                 # a below-threshold but observed tail is not missing data.
                 continue
-            if single_lobe:
-                peak_left = max(observed_left, int(group[0]))
-                peak_right = min(observed_right, int(group[-1]))
+            if contiguous_lobe:
+                peak_left = max(observed_left, group_first)
+                peak_right = min(observed_right, group_last)
+                if not single_lobe:
+                    origin = int(coordinates[0])
+                    peak_left = max(peak_left, math.ceil(physical_minimum) - origin)
+                    peak_right = min(peak_right, math.floor(physical_maximum) - origin)
             peak_minimum = (
                 float(coordinates[peak_left])
                 - PIXEL_CENTER_HALF_EXTENT_PX

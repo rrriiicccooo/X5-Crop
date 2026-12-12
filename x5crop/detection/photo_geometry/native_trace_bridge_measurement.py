@@ -28,6 +28,7 @@ from .transition_peak_source import TransitionPeakTraceSource
 
 
 _PEAK_RECORD = struct.Struct("<q6db7x")
+_PEAK_PADDING = bytes(7)
 _PEAK_HEX_SIZE = 2 * _PEAK_RECORD.size
 _LOCALIZATION_WIDTH = struct.Struct('<d')
 _PEAK_COLUMNS = np.dtype([
@@ -302,23 +303,23 @@ class NativeTraceBridgeStrip:
                 raise ValueError('bridge localization left its complete physical group')
 
 
-def _unpack_peak(encoded, ordinal, localization_widths_hex=''):
-    start = ordinal * _PEAK_HEX_SIZE
-    record = encoded[start:start + _PEAK_HEX_SIZE]
-    if record[114:] != "0" * 14:
-        raise ValueError("packed bridge peak has nonzero reserved bytes")
-    source, canonical, low, high, gradient, tone, texture, polarity = _PEAK_RECORD.unpack(bytes.fromhex(record))
-    width = (None if not localization_widths_hex else
-             _LOCALIZATION_WIDTH.unpack(bytes.fromhex(localization_widths_hex[16*ordinal:16*(ordinal+1)]))[0])
-    return NativeTraceBridgePeak(source, canonical, FiniteInterval(low, high), polarity, gradient, tone, texture,width)
-
-
 def peaks_at_row(strip: NativeTraceBridgeStrip, row: int) -> tuple[NativeTraceBridgePeak, ...]:
     """Decode one relative row only; the caller owns its <=768B/peak DTOs."""
     if not isinstance(strip, NativeTraceBridgeStrip) or type(row) is not int or not 0 <= row < strip.trace_stop_px-strip.trace_start_px:
         raise ValueError("peak decoding requires a typed strip and a valid relative row")
-    return tuple(_unpack_peak(strip.peak_records_hex, i,strip.localization_widths_hex)
-                 for i in range(strip.peak_row_offsets[row], strip.peak_row_offsets[row + 1]))
+    first, past = strip.peak_row_offsets[row:row + 2]
+    records = bytes.fromhex(strip.peak_records_hex[first * _PEAK_HEX_SIZE:past * _PEAK_HEX_SIZE])
+    widths = bytes.fromhex(strip.localization_widths_hex[16 * first:16 * past])
+    result = []
+    for index, (source, canonical, low, high, gradient, tone, texture, polarity) in enumerate(
+            _PEAK_RECORD.iter_unpack(records)):
+        end = (index + 1) * _PEAK_RECORD.size
+        if records[end - len(_PEAK_PADDING):end] != _PEAK_PADDING:
+            raise ValueError("packed bridge peak has nonzero reserved bytes")
+        width = _LOCALIZATION_WIDTH.unpack_from(widths, index * _LOCALIZATION_WIDTH.size)[0] if widths else None
+        result.append(NativeTraceBridgePeak(source, canonical, FiniteInterval(low, high), polarity,
+                                           gradient, tone, texture, width))
+    return tuple(result)
 
 
 def decode_mask(strip: NativeTraceBridgeStrip, polarity: int, *, trace_interval_px=None) -> np.ndarray:
@@ -720,8 +721,9 @@ def _source(row, plan, trace):
         float(SPEC.tone_or_texture_z_minimum), digest.hexdigest())
 
 
-def _append_peak_records(view,plan,peak_records,localization_widths):
-    for peak in measured_transition_peak_geometry(view,SPEC,split_gradient_reversals=plan.split_gradient_reversals):
+def _append_peak_records(view,plan,peak_records,localization_widths,*,prepared_support=None):
+    for peak in measured_transition_peak_geometry(view,SPEC,split_gradient_reversals=plan.split_gradient_reversals,
+                                                 _prepared_support=prepared_support):
         peak_records.extend(_PEAK_RECORD.pack(int(view.coordinates[peak.coordinate_index]), peak.canonical_coordinate,
             peak.physical_position_interval.minimum, peak.physical_position_interval.maximum,
             peak.gradient_z, peak.tone_z, peak.texture_z, peak.polarity))
@@ -755,7 +757,8 @@ def _strip(measured, block_start, start, stop, index, plan, sources, response_ca
             tail[trace-start] = (view.gradient_z >=
                 SPEC.gradient_z_minimum*PEAK_LOCALIZATION_PROMINENCE_FRACTION)
         if plan.record_peaks:
-            _append_peak_records(view,plan,peak_records,localization_widths)
+            _append_peak_records(view,plan,peak_records,localization_widths,
+                                 prepared_support=(gradient, secondary, group_support))
         row_offsets.append(len(peak_records) // _PEAK_RECORD.size)
     masks = tuple(np.packbits(mask,bitorder='little').tobytes().hex() for mask in (positive,negative,credible))
     encoded_peaks, encoded_widths = peak_records.hex(), localization_widths.hex()

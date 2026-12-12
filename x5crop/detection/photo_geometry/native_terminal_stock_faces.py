@@ -1,6 +1,6 @@
 """Verify both original faces of terminal film with same-source stock."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -26,6 +26,7 @@ from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import _terminal_plans, guarded_stock_donors
 from .native_separator_face_extension import _original_face
 from .native_source_material_reference import SourceMaterialReference
+from .native_terminal_exterior_prefix import TerminalExteriorRead, complete_terminal_exterior_read
 from .native_terminal_stock_protection import TerminalStockProtection
 from .observation_types import (
     BoundaryEdgeMeasurementBasis, NativeSourceExteriorSupport, OuterMaterialBoundaryObservation,
@@ -83,6 +84,7 @@ class TerminalStockFaceAttempt:
     exterior_trace_palettes: tuple[tuple[tuple[int, int, int], tuple[int, int, int]], ...] = ()
     original_exterior_mask_hex: str = ''
     original_clipped_exterior_rgb_hex: str = ''
+    full_exterior: TerminalExteriorRead | None = None
 
     @property
     def supported(self):
@@ -165,9 +167,10 @@ def terminal_stock_output_protections(stage, sequence_edges):
         if attempt.original_clipped_exterior_rgb_hex:
             edge = plan.source_shape[0] - .5 if plan.increasing else -.5
             hull = FiniteInterval(min(hull.minimum, edge), max(hull.maximum, edge))
+        confirmed = None if attempt.full_exterior is None else attempt.full_exterior.measured_front
         guards.append(TerminalStockProtection(plan.source_id, plan.lane_id, plan.query_id, plan.width_axis,
             plan.direction, plan.role, plan.outer_material_id, plan.inner_face.observation_id,
-            plan.outer_face.observation_id, hull))
+            plan.outer_face.observation_id, hull, terminal_exterior_px=None if confirmed is None else confirmed[1]))
     return tuple(guards)
 
 
@@ -743,6 +746,16 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
             if read.evidence is not None:
                 break
         attempts.append(TerminalStockFaceAttempt(plan, rgb, saved, tuple(reads), palettes, saved_exterior, clipped_rgb))
-    return (NativeTerminalStockFaces(donor.observation_id, tuple(attempts),
-                                     paired_source_references, paired_source_boundaries)
-            if any(attempt.supported for attempt in attempts) else None)
+    if not any(attempt.supported for attempt in attempts):
+        return None
+    for index, attempt in enumerate(attempts):
+        if not attempt.supported or attempt.original_clipped_exterior_rgb_hex:
+            continue
+        plan = attempt.plan
+        traces = [ray.trace_px for ray in plan.outer_face.rays]
+        profiles = np.frombuffer(bytes.fromhex(attempt.original_outer_rgb_hex), dtype="<u2").reshape(len(traces), -1, 3)
+        exterior = complete_terminal_exterior_read(plan, edges[plan.outer_face.observation_id],
+                                                  ordered, profiles, scale, work)
+        if exterior is not None:
+            attempts[index] = replace(attempt, full_exterior=exterior)
+    return NativeTerminalStockFaces(donor.observation_id, tuple(attempts), paired_source_references, paired_source_boundaries)

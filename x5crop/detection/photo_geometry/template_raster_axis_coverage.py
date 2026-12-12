@@ -15,13 +15,20 @@ from .template_output import _canonical_boundaries, _expansion_px, _saturation_f
 from .template_placement import FormatPlacement, PositionSource
 
 
+@dataclass(frozen=True, slots=True)
+class ScannerStockAxisInput:
+    measured_photo_limits: tuple[FiniteInterval, ...]
+    original_long_protection: tuple[FiniteInterval, ...]
+
+
 @dataclass(frozen=True)
 class RasterAxisCoverage:
-    """All visible long-axis requirements and disjoint fixed-window positions."""
+    """All visible long-axis requirements and independently bounded fixed windows."""
 
     source_extent: WorkspaceExtent
     required_long_intervals_px: tuple[FiniteInterval, ...]
     requested_long_start_intervals_px: tuple[FiniteInterval, ...]
+    scanner_stock: ScannerStockAxisInput | None = None
 
     def __post_init__(self):
         if (not isinstance(self.source_extent, WorkspaceExtent)
@@ -150,6 +157,53 @@ def raster_long_window_starts(ordered, requested_width, source_length):
             return None
         starts.append(FiniteInterval(lower, upper))
     return tuple(starts)
+
+
+def scanner_stock_axis_input(outputs, photo_limits, width_axis):
+    axis = int(width_axis == BoundaryAxis.Y)
+    return ScannerStockAxisInput(photo_limits, tuple(
+        FiniteInterval(min(point[axis] for point in output.mandatory_source_footprint),
+                       max(point[axis] for point in output.mandatory_source_footprint)) for output in outputs))
+
+
+def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
+    """Keep all original requirements and the full scanned height of every photo."""
+    source = placement.source_scan_geometry
+    size = source.fixed_output_size
+    fit = placement.sequence_fit
+    direction = fit.template.direction
+    count = placement.output_slot_count
+    short_length = source_extent.height if placement.width_axis == BoundaryAxis.X else source_extent.width
+    long_length = source_extent.width if placement.width_axis == BoundaryAxis.X else source_extent.height
+    height = source.height_state.extent_projection_px()
+    if (fit != phase.best or count != fit.template.count or not isinstance(measured, ScannerStockAxisInput)
+            or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or placement.photo_frame_measurement_scope is not None
+            or min(size.output_height_px, height.minimum * (1 + 2 * size.margin_ratio_per_side)) < short_length):
+        return None
+    visible = measured.measured_photo_limits
+    requirements = measured.original_long_protection[::direction]
+    source_maximum = long_length - .5
+    if (not len(requirements) == len(visible) == count
+            or any(not -.5 <= interval.minimum < interval.maximum <= source_maximum for interval in visible)
+            or any(a.maximum >= b.minimum for a, b in zip(visible, visible[1:]))):
+        return None
+    protected = tuple(FiniteInterval(max(-.5, min(actual.minimum, original.minimum)),
+                                    min(source_maximum, max(actual.maximum, original.maximum)))
+                      for actual, original in zip(visible, requirements, strict=True))
+    starts = []
+    width = size.output_width_px
+    for index, own in enumerate(protected):
+        # Adjacent windows may share measured stock. Their samples must stay
+        # outside each neighboring source photo, with one pixel of clearance.
+        left = -.5 if index == 0 else math.ceil(visible[index - 1].maximum + 1.)
+        right = source_maximum if index == count - 1 else math.floor(visible[index + 1].minimum - 1.)
+        lower = max(left, own.maximum - width)
+        upper = min(own.minimum, right - width)
+        if lower > upper:
+            return None
+        starts.append(FiniteInterval(lower, upper))
+    return RasterAxisCoverage(source_extent, protected[::direction], tuple(starts[::direction]), measured)
 
 
 def raster_axis_output_footprint(placement, original: OutputFootprint, proof: RasterAxisCoverage):

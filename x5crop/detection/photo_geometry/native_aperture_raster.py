@@ -347,8 +347,12 @@ def reserve_scene_color_reads(budget, cells, plane_count, *, record_colors):
 def _scene_cells(pixels, content, terminals, query, planes, *, work_budget, record_colors=None, source_limits=None):
     if not reserve_scene_inventory(work_budget, content.occupied_cell_count):
         return ()
-    traces = query.trace_positions_px
     cells = _scene_candidate_cells(content, terminals, query, source_limits=source_limits)
+    return _measure_scene_cells(pixels, cells, query.trace_positions_px, planes,
+                                work_budget=work_budget, record_colors=record_colors)
+
+
+def _measure_scene_cells(pixels, cells, traces, planes, *, work_budget, record_colors=None):
     if not reserve_scene_color_reads(work_budget, cells, len(planes), record_colors=record_colors is not None):
         return ()
     normals = planes[:, :3]
