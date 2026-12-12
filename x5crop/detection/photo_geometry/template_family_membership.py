@@ -578,6 +578,20 @@ class MembershipFitBudget:
                 raise ValueError('native membership fit preflight exceeds the shared registered-run allowance')
 
 
+def membership_fit_batch_admitted(budgets, source_raw_pool_sizes):
+    if source_raw_pool_sizes is None:
+        return all(item.admits_all for item in budgets)
+    registered = sum(item.registered_run_count for item in budgets)
+    original = sum(item.original_fit_count for item in budgets)
+    original_constrained = sum(item.original_constrained_fit_count for item in budgets)
+    added = sum(item.additional_union_count for item in budgets)
+    planned_raw = sum(size * item.additional_union_count for size, item in zip(source_raw_pool_sizes, budgets, strict=True))
+    original_raw_allowance = sum(size * (3 * item.registered_run_count - item.original_fit_count)
+                                 for size, item in zip(source_raw_pool_sizes, budgets, strict=True))
+    return (original + added <= 3 * registered and original_constrained + added <= 2 * registered
+            and planned_raw <= original_raw_allowance)
+
+
 @dataclass(frozen=True)
 class MembershipReceipt:
     state: MembershipState
@@ -587,12 +601,17 @@ class MembershipReceipt:
     initial_visit_budget: int = MAXIMUM_MEMBERSHIP_VISITS
     initial_retained_scope_prefix_bytes: int = 0
     native_fit_prefix: NativeMembershipFitPrefix | None = None
+    source_raw_pool_sizes: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         exhausted = any(scope.state == MembershipState.SEARCH_BOUND_EXCEEDED for scope in self.scopes)
         if (type(self.initial_visit_budget) is not int or not 0 <= self.initial_visit_budget <= MAXIMUM_MEMBERSHIP_VISITS
                 or type(self.initial_retained_scope_prefix_bytes) is not int
                 or self.initial_retained_scope_prefix_bytes < 0
+                or self.source_raw_pool_sizes is not None and (
+                    self.native_fit_prefix is not None or type(self.source_raw_pool_sizes) is not tuple
+                    or len(self.source_raw_pool_sizes) != 2
+                    or any(type(size) is not int or size < 0 for size in self.source_raw_pool_sizes))
                 or self.native_fit_prefix is not None
                     and not isinstance(self.native_fit_prefix, NativeMembershipFitPrefix)):
             raise ValueError('membership receipt lost its shared initial allowance')
@@ -617,7 +636,7 @@ class MembershipReceipt:
             or (not exhausted and any(item.native_fit_prefix != self.native_fit_prefix
                                       for item in self.fit_budgets))
             or (not exhausted and (self.state == MembershipState.COMPLETE)
-                != all(item.admits_all for item in self.fit_budgets))
+                != membership_fit_batch_admitted(self.fit_budgets, self.source_raw_pool_sizes))
         ):
             raise ValueError("membership augmentation lost whole-lane atomicity")
 

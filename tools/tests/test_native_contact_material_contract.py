@@ -21,6 +21,9 @@ from x5crop.detection.photo_geometry.native_contact_material import (
     _validate_dense_texture_read,
     _validate_texture_read,
 )
+from x5crop.detection.photo_geometry.native_contact_source_faces import (
+    observe_source_contact_face, source_contact_scenes, verify_source_contact_face,
+)
 from x5crop.detection.photo_geometry.native_photo_material_membership import (
     NativePhotoMaterialTextureWindow,
     _pack,
@@ -164,6 +167,29 @@ class TerminalStockExteriorTest(unittest.TestCase):
         self.assertFalse(terminal_exterior_traces_confirmed(plan, profiles, ((color, (60000, 61000, 62001)),)))
         profiles[1, -1, 0] -= 1
         self.assertFalse(terminal_exterior_traces_confirmed(plan, profiles, ((color, color),)))
+
+
+class SourceContactFaceTest(unittest.TestCase):
+    def test_missing_opposite_trace_requires_an_actual_connected_rgb_flank(self):
+        traces = (2, 7, 12)
+        left_rays = tuple(SimpleNamespace(trace_px=x, position_px=FiniteInterval(9.5, 9.5)) for x in traces[:2])
+        right_rays = tuple(SimpleNamespace(trace_px=x, position_px=FiniteInterval(19.5, 19.5)) for x in traces)
+        shared = SimpleNamespace(polarity=1, rays=right_rays)
+        witnesses = tuple(SimpleNamespace(box=Box(x - 1, top, x + 2, top + 2), spatial_region=region,
+            content_observation_id=ObservationId(f"content:{top}:{region}"))
+            for top in (3, 23) for region, x in enumerate(traces))
+        plan = SimpleNamespace(source_box=Box(0, 0, 15, 30), core_interval=(14, 16),
+            original_trace_positions=traces, shared_face=shared, left_faces=(SimpleNamespace(rays=left_rays),),
+            right_faces=(shared,), stride=3, short_kernel=2, long_kernel=4, scene_cells=witnesses)
+        source = np.full((30, 15, 3), 5000, dtype=np.uint16)
+        source[10:20] = 1000
+        stock, scenes, bodies, _ = source_contact_scenes(plan, source[:, :, 0] == 1000)
+        samples = observe_source_contact_face(plan, source, stock, scenes, bodies[0], -1, 9)
+        self.assertEqual(tuple(sample.cut_px for sample in samples), (10, 10, 10))
+        self.assertTrue(verify_source_contact_face(plan, stock, scenes, bodies[0], -1, 9, samples))
+        changed = replace(samples[-1], original_rgb_hex='0' * len(samples[-1].original_rgb_hex))
+        self.assertFalse(verify_source_contact_face(plan, stock, scenes, bodies[0], -1, 9, (*samples[:-1], changed)))
+        self.assertFalse(verify_source_contact_face(plan, stock, scenes, bodies[1], -1, 9, samples))
 
 
 if __name__ == "__main__":

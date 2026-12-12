@@ -1121,7 +1121,9 @@ def prepare_template_lane(
         terminal_stock_faces = measure_native_terminal_stock_faces(field, sequence_baseline.query, resolved_sequence_edges,
             raw_material_bands, {point.transition_id: point for point in transition_by_id.values()},
             observed_outer_material_boundaries, content_observations, direction=template.direction, work=material_budget,
-            paired_source_references=source_material_ends)
+            paired_source_references=source_material_ends, aggregate_edges=(*cross_height_edges, *broad_material_edges),
+            aggregate_resolutions=(*cross_height_edge_resolutions, *broad_material_edge_resolutions),
+            maximum_gap=template.gap_prior_px.maximum)
         protections = terminal_stock_output_protections(terminal_stock_faces, resolved_sequence_edges)
         if protections:
             phase_source_domain = replace(phase_source_domain, terminal_stock_protections=protections)
@@ -1159,7 +1161,8 @@ def prepare_template_lane(
         original_contacts = observe_contact_edges(topology_sequence_edges, separator_bands, sequence_measurement_sets)
         contact_separator_reads = observe_native_contact_separators(field, sequence_baseline.query, original_contacts,
             topology_sequence_edges, broad_material_edges, sequence_measurement_sets, content_observations,
-            reference, template.gap_prior_px.maximum, material_budget)
+            reference, template.gap_prior_px.maximum, material_budget,
+            minimum_photo_width=template.frame_width_px.minimum)
     compartment_work = material_budget.work(material_budget.retained_bytes if any(
         item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage,
                                       separator_face_stage, terminal_stock_faces)) else 0)

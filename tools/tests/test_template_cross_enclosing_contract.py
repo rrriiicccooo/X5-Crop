@@ -293,6 +293,30 @@ class TemplateCrossEnclosingContractTest(unittest.TestCase):
         self.assertEqual(result.receipt.evaluated_fit_count, 1)
         self.assertEqual(result.receipt.evaluated_fit_bound, 1)
 
+    def test_local_families_without_a_longitudinal_domain_do_not_spend_enclosing_fits(self) -> None:
+        top = replace(binding(BoundaryRole.TOP, "full-top", 100.0, role_authorized=False),
+                      trace_position_intervals_px=(FiniteInterval.exact(100.0),) * 3)
+        bottom = replace(binding(BoundaryRole.BOTTOM, "full-bottom", 350.0, role_authorized=False),
+                         trace_position_intervals_px=(FiniteInterval.exact(350.0),) * 3)
+        local = replace(binding(BoundaryRole.TOP, "local-top", 101.0, role_authorized=False, source_spanning=False),
+                        trace_position_intervals_px=(FiniteInterval.exact(101.0),) * 3,
+                        conditional_family_ids=("unresolved-local-family",))
+        inputs = aspect_input(template=template(count=3), fixed_height_px=240.0,
+                              top_bindings=(local, top), bottom_bindings=(bottom,), maximum_evaluated_fits=1)
+
+        result = fit_template_cross(inputs)
+        self.assertEqual(result.status, CrossFitStatus.RESOLVED)
+        self.assertEqual(result.best.boundary_use, OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR)
+        self.assertEqual(result.support_pair_bindings, ((top, bottom),))
+        self.assertEqual(result.receipt.fitted_observation_count, 3)
+        self.assertEqual(result.receipt.evaluated_fit_count, 1)
+
+        domains = ((FiniteInterval(0, 10), FiniteInterval(45, 55), FiniteInterval(90, 100)),)
+        bounded = fit_template_cross(replace(inputs, longitudinal_support_domain_groups_px=domains))
+        self.assertEqual(bounded.status, CrossFitStatus.BOUND_EXCEEDED)
+        self.assertEqual(bounded.support_pair_bindings, ())
+        self.assertEqual(bounded.receipt.evaluated_fit_count, 1)
+
     def test_preclosed_enclosing_pair_cannot_detach_and_recombine(self) -> None:
         result = fit_template_cross(
             aspect_input(

@@ -500,8 +500,7 @@ class TemplateCrossDomainContractTest(unittest.TestCase):
         self.assertEqual(result.status, CrossFitStatus.UNRESOLVED)
         self.assertIsNotNone(result.best)
         self.assertIsNotNone(result.runner_up)
-        # Every attempted support proof, including rejected pairs, is charged.
-        self.assertEqual(result.receipt.evaluated_fit_count, 4)
+        self.assertEqual(result.receipt.evaluated_fit_count, 2)
 
     def test_cross_grid_proposal_survives_pair_support_failure(self) -> None:
         result = fit_template_cross(
@@ -553,8 +552,7 @@ class TemplateCrossDomainContractTest(unittest.TestCase):
             (ObservationId("observation:proposal-bottom"),),
         )
         self.assertEqual(result.receipt.single_side_inference_count, 2)
-        # Every attempted support proof, including rejected pairs, is charged.
-        self.assertEqual(result.receipt.evaluated_fit_count, 3)
+        self.assertEqual(result.receipt.evaluated_fit_count, 2)
 
     def test_cross_grid_proposal_keeps_direction_counterevidence(self) -> None:
         result = fit_template_cross(

@@ -4,10 +4,11 @@ import numpy as np
 
 from x5crop.detection.photo_geometry.native_contact_separator import (
     _both_rails_reach_exterior, _distinct_scene_faces, _same_stock_full_core,
-    contact_separator_read_fits, native_contact_separator_plans, reserve_contact_separator_plan,
+    admit_contact_separator_read, native_contact_separator_plans, reserve_contact_separator_plan,
     reserve_contact_separator_read, reserve_contact_stock_color,
 )
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeContactSeparatorRefutation
+from x5crop.detection.photo_geometry.native_contact_source_faces import source_contact_scenes, verify_source_contact_face
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     guarded_color_filter_facets, guarded_color_stripes, guarded_stock_color_masks,
     reserve_guarded_color_boundary, reserve_guarded_color_filter,
@@ -31,7 +32,7 @@ def _replay_local_color(saved, shape, planes, work, held):
         raise ValueError("contact separator classification leaves its necessary original color mask")
     length, width = shape
     facets = len(planes)
-    reserve_guarded_color_filter(work, length, width, facets, len(guarded_color_filter_facets(planes)))
+    reserve_guarded_color_filter(work, length, width, facets, len(guarded_color_filter_facets(planes)), held_bytes=held)
     stripes = guarded_color_stripes(possible)
     live = reserve_contact_stock_color(work, length, width, facets, stripes, held)
     active_widths = {low: high - low for low, high, active in stripes if active.any()}
@@ -43,14 +44,33 @@ def _replay_local_color(saved, shape, planes, work, held):
     return classified
 
 
-def _replay_read(read, plan, planes, work, held):
+def _replay_read(read, plan, planes, work, held, maximum_gap):
     box = plan.source_box
-    median_codes = _original_codes(read.original_face_medians_hex, "<u4",
-                                   (box.height, box.width // plan.stride, 3))
-    if np.any(median_codes > 2 * 65535) or read.local_stock_color is None:
-        raise ValueError("contact separator omitted its original local classification and medians")
+    if read.local_stock_color is None:
+        raise ValueError("contact separator omitted its original local classification")
     local = _replay_local_color(read.local_stock_color, (box.height, box.width), planes, work, held)
-    joined = _distinct_scene_faces(plan, median_codes / 2.0, local)
+    if plan.measure_source_faces:
+        if read.original_face_medians_hex:
+            raise ValueError("contact separator stored fitted medians for original face sample evidence")
+        measured = read.source_face_samples
+        joined = None
+        if measured is not None:
+            connected = source_contact_scenes(plan, local)
+            if connected is None:
+                raise ValueError("original face samples lost their measured stock and scenes")
+            stock, scenes, scene_ids, witnesses = connected
+            if not all(verify_source_contact_face(plan, stock, scenes, scene, side, maximum_gap, samples)
+                       for side, scene, samples in zip((-1, 1), scene_ids, measured, strict=True)):
+                raise ValueError("contact separator changed an original signed face or scene connection")
+            joined = stock, witnesses
+    else:
+        if read.source_face_samples is not None:
+            raise ValueError("contact separator used original face samples outside its planned evidence")
+        median_codes = _original_codes(read.original_face_medians_hex, "<u4",
+                                       (box.height, box.width // plan.stride, 3))
+        if np.any(median_codes > 2 * 65535):
+            raise ValueError("contact separator omitted its original medians")
+        joined = _distinct_scene_faces(plan, median_codes / 2.0, local)
     if joined is None:
         if read.core_stock_color is not None or read.original_rail_rgb_hex or read.refutation is not None:
             raise ValueError("contact separator read outside its independently supported faces")
@@ -62,7 +82,7 @@ def _replay_read(read, plan, planes, work, held):
     saved = read.core_stock_color
     if saved is None:
         raise ValueError("contact separator omitted its original rail color measurement")
-    possible, classified, columns = guarded_stock_color_masks(original, planes, work_budget=work,
+    possible, classified, columns = guarded_stock_color_masks(original, planes, work_budget=work, held_bytes=held,
         reserve_raster=lambda height, width, facets, stripes:
             reserve_contact_stock_color(work, height, width, facets, stripes, held))
     shape = original.shape[:2]
@@ -81,7 +101,7 @@ def _replay_read(read, plan, planes, work, held):
 
 
 def replay_native_contact_separators(ordered_shape, query, contacts, sequence_edges, broad_edges, measurements,
-                                     occupancy, reference, maximum_gap, reads, work):
+                                     occupancy, reference, maximum_gap, reads, work, *, minimum_photo_width=0):
     """Return only independently replayed refutations tied to original Contact IDs."""
     if not contacts or not broad_edges:
         if reads or work.next is not None:
@@ -96,18 +116,22 @@ def replay_native_contact_separators(ordered_shape, query, contacts, sequence_ed
     raw = {point.transition_id: point for parent in parents
            for point in (*parent.transitions, *parent.broad_material_transitions)}
     plans = native_contact_separator_plans(work.budget.source_id, query, ordered_shape, contacts,
-        {edge.observation_id: edge for edge in sequence_edges}, broad_edges, raw, occupancy, maximum_gap)
+        {edge.observation_id: edge for edge in sequence_edges}, broad_edges, raw, occupancy, maximum_gap,
+        minimum_photo_width)
     planes = np.asarray(reference.planes)
     records = iter(reads)
     proofs = {}
-    for plan in plans:
-        if not contact_separator_read_fits(work.budget, plan, planes):
+    for proposed in plans:
+        plan = admit_contact_separator_read(work.budget, proposed, planes, query, occupancy, minimum_photo_width)
+        if plan is None:
+            if proposed.measure_source_faces:
+                continue
             break
         read = next(records, None)
         if read is None or read.plan != plan or read.reference != reference:
             raise ValueError("contact separator changed its complete original plans and stock reference")
         held = reserve_contact_separator_read(work, plan)
-        proof = _replay_read(read, plan, planes, work, held)
+        proof = _replay_read(read, plan, planes, work, held, maximum_gap)
         if read.refutation != proof:
             raise ValueError("contact separator changed its original two-scene or exterior proof")
         if proof is not None:

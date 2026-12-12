@@ -311,8 +311,8 @@ class TemplateCrossBudgetContractTest(unittest.TestCase):
             ),
         )
         self.assertEqual(result.receipt.single_side_inference_count, 0)
-        # Every attempted support proof, including rejected pairs, is charged.
-        self.assertEqual(result.receipt.evaluated_fit_count, 4)
+        # Only the two aperture fits run with these local observations.
+        self.assertEqual(result.receipt.evaluated_fit_count, 2)
 
     def test_unowned_local_pairs_refine_retained_grid_by_calibrated_height(
             self,
@@ -375,8 +375,7 @@ class TemplateCrossBudgetContractTest(unittest.TestCase):
             ),
         )
         self.assertEqual(result.receipt.single_side_inference_count, 0)
-        # Every attempted support proof, including rejected pairs, is charged.
-        self.assertEqual(result.receipt.evaluated_fit_count, 4)
+        self.assertEqual(result.receipt.evaluated_fit_count, 2)
 
     def test_outermost_top_precedes_smaller_calibrated_height_shift(self) -> None:
         result = fit_template_cross(

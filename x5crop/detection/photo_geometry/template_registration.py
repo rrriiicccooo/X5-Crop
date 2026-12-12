@@ -21,6 +21,7 @@ from .model import (
     BoundaryRole,
     MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC,
+    QueryPurpose,
 )
 from .observation_types import BasicAxisProfile, ProfileRun
 from .line_observations import (
@@ -35,7 +36,7 @@ from .physical_identity import physical_fact_id, physical_observation_id
 from .template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAnchorPolicy, MembershipAtom, MembershipFitBudget, MembershipProjectionCoverage,
     MembershipReceipt, MembershipState, MembershipTransition, NativeMembershipFitPrefix, enumerate_membership_scope,
-    new_membership_groups,
+    membership_fit_batch_admitted, new_membership_groups,
     _identity_memory_plan, _ALTERNATIVE_ANCHOR_CACHE_BYTES, membership_scratch_forecast,
 )
 from .source_geometry import SourceScanGeometry
@@ -786,6 +787,16 @@ class RegisteredCrossEvidence:
         )
         native_fit_prefix = (self.membership_receipt.native_fit_prefix
                              if isinstance(self.membership_receipt, MembershipReceipt) else None)
+        shared_allowance = (isinstance(self.membership_receipt, MembershipReceipt)
+                            and self.membership_receipt.source_raw_pool_sizes is not None)
+        if shared_allowance and self.coherent_role_work is not None and (
+                self.membership_receipt.source_raw_pool_sizes != self.coherent_role_work.raw_transition_counts
+                or self.coherent_role_work.trace_counts[0] != self.coherent_role_work.trace_counts[1]):
+            raise ValueError("shared Cross fit allowance changed the original source measurement work")
+        roles = (BoundaryRole.TOP, BoundaryRole.BOTTOM)
+        constrained_fits = tuple(len(complete_family_evaluations(tuple(
+            family for family in self.family_resolutions if family.role == role)))
+            + sum(fit.role == role for fit in self.native_path_fits) for role in roles)
         if (
             not isinstance(registered_top_run_count, int)
             or registered_top_run_count < 0
@@ -804,17 +815,11 @@ class RegisteredCrossEvidence:
                 2 * count * (count + 1)
                 for count in (registered_top_run_count, registered_bottom_run_count)
             )
-            or any(
-                len(complete_family_evaluations(tuple(
-                    family for family in self.family_resolutions if family.role == role
-                ))) + sum(fit.role == role for fit in self.native_path_fits)
-                    > 2 * count + (0 if native_fit_prefix is None
-                                    else native_fit_prefix.constrained_fit_credit(role))
-                for role, count in (
-                    (BoundaryRole.TOP, registered_top_run_count),
-                    (BoundaryRole.BOTTOM, registered_bottom_run_count),
-                )
-            )
+            or (sum(constrained_fits) > 2 * (registered_top_run_count + registered_bottom_run_count)
+                if shared_allowance else any(
+                    fits > 2 * count + (0 if native_fit_prefix is None else native_fit_prefix.constrained_fit_credit(role))
+                    for role, fits, count in zip(roles, constrained_fits,
+                        (registered_top_run_count, registered_bottom_run_count), strict=True)))
         ):
             raise ValueError("cross registration receipt is invalid")
         object.__setattr__(
@@ -1579,6 +1584,21 @@ def cross_membership_storage_bound(registered, top_measurement, bottom_measureme
         (MAXIMUM_MEMBERSHIP_VISITS+scope_count)*(96+8*largest) if scope_count else 0)
 
 
+def source_cross_fit_pool_sizes(top_measurement, bottom_measurement):
+    if not all(type(measurement) is PhotoBoundaryMeasurementSet and measurement.coverage.complete
+               for measurement in (top_measurement, bottom_measurement)):
+        return None
+    top, bottom = top_measurement.query, bottom_measurement.query
+    if (top.purpose != QueryPurpose.TOP_CORRIDOR or bottom.purpose != QueryPurpose.BOTTOM_CORRIDOR
+            or top.query_id == bottom.query_id):
+        return None
+    same_lattice = (top.lane_id == bottom.lane_id and top.boundary_axis == bottom.boundary_axis
+        and top.trace_positions_px == bottom.trace_positions_px
+        and top.boundary_axis_scale_px_per_mm == bottom.boundary_axis_scale_px_per_mm
+        and top.trace_axis_scale_px_per_mm == bottom.trace_axis_scale_px_per_mm)
+    return (len(top_measurement.transitions), len(bottom_measurement.transitions)) if same_lattice else None
+
+
 def register_cross_membership(
     registered: RegisteredCrossEvidence, *,
     top_measurement: PhotoBoundaryMeasurementSet, bottom_measurement: PhotoBoundaryMeasurementSet,
@@ -1628,6 +1648,8 @@ def register_cross_membership(
     atoms = {key: MembershipAtom(key, item.transition_ids, item.independent_support_region_count)
              for key, item in observations.items()}
     measurements = {BoundaryRole.TOP: top_measurement, BoundaryRole.BOTTOM: bottom_measurement}
+    source_pool_sizes = (source_cross_fit_pool_sizes(top_measurement, bottom_measurement)
+                         if photo_frame_scope is None and native_fit_prefix is None else None)
     raw = {role: tuple(MembershipTransition(point.transition_id, float(point.trace_coordinate_px),
                                           point.physical_position_interval_px)
                        for point in measurement.transitions)
@@ -1654,7 +1676,7 @@ def register_cross_membership(
     if any(scope.state == MembershipState.SEARCH_BOUND_EXCEEDED for scope in scopes):
         return replace(registered, membership_receipt=MembershipReceipt(
             MembershipState.SEARCH_BOUND_EXCEEDED, scope_records, (), frozen_ids,
-            maximum_membership_visits, initial_retained_scope_prefix_bytes, native_fit_prefix))
+            maximum_membership_visits, initial_retained_scope_prefix_bytes, native_fit_prefix, source_pool_sizes))
     existing = {(item.role, item.transition_ids) for item in registered.observations}
     existing.update((family.role, family.member_transition_ids) for family in registered.family_resolutions)
     groups = new_membership_groups(scope_records, atoms, existing)
@@ -1672,10 +1694,11 @@ def register_cross_membership(
         ))
     if registered.fit_attempt_count != sum(item.original_fit_count for item in budgets):
         raise ValueError("membership preflight lost original fit attempts")
-    admitted = all(item.admits_all for item in budgets)
+    admitted = membership_fit_batch_admitted(budgets, source_pool_sizes)
     receipt = MembershipReceipt(MembershipState.COMPLETE if admitted else MembershipState.FIT_BOUND_EXCEEDED,
                                 scope_records, tuple(budgets), frozen_ids,
-                                maximum_membership_visits, initial_retained_scope_prefix_bytes, native_fit_prefix)
+                                maximum_membership_visits, initial_retained_scope_prefix_bytes, native_fit_prefix,
+                                source_pool_sizes)
     if not admitted:
         return replace(registered, membership_receipt=receipt)
     cache = {}

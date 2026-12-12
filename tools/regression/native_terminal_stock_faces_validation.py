@@ -60,7 +60,7 @@ from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     terminal_stock_scene_contacts, terminal_stock_suffix_reaches_outer_face,
 )
 from x5crop.detection.photo_geometry.observation_types import (
-    BoundaryEdgeObservation,
+    AggregateEdgeResolution, BoundaryEdgeObservation,
     OuterMaterialBoundaryObservation, SeparatorBandMeasurementBasis, SeparatorBandObservation,
 )
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
@@ -95,6 +95,8 @@ class TerminalStockReplayInputs:
     direction: int
     maximum_gap: float
     work: NativeCompartmentWork
+    aggregate_edges: tuple[BoundaryEdgeObservation, ...] = ()
+    aggregate_resolutions: tuple[AggregateEdgeResolution, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,6 +323,8 @@ def _replay_attempt(
     read_index = 0
     supported = False
     edges = {edge.observation_id: edge for edge in inputs.sequence_edges}
+    for edge in inputs.aggregate_edges:
+        edges.setdefault(edge.observation_id, edge)
     raw = _normalize_raw(inputs.raw)
     evidence = SimpleNamespace(source_shape=inputs.source_shape)
     replay_inputs = SimpleNamespace(query=inputs.query, source_edges=edges, points=raw)
@@ -437,12 +441,15 @@ def replay_terminal_stock_faces(
 
     raw = _normalize_raw(inputs.raw)
     edges = {edge.observation_id: edge for edge in inputs.sequence_edges}
+    for edge in inputs.aggregate_edges:
+        edges.setdefault(edge.observation_id, edge)
     outer_material = _terminal_outer_material(stage, inputs, raw)
-    donors = terminal_stock_donors(outer_material, inputs.raw_bands, edges, stage.paired_source_references)
+    donors = terminal_stock_donors(outer_material, inputs.raw_bands, edges, stage.paired_source_references,
+        aggregate_resolutions=inputs.aggregate_resolutions, maximum_gap=inputs.maximum_gap)
     work = _RasterWorkReplay(inputs.work)
     _replay_exterior_preflights(inputs, work)
-    reserve_terminal_stock_plan(inputs.query, work, inputs.occupancy.occupied_cell_count, inputs.sequence_edges,
-                                inputs.raw_bands, outer_material, donors)
+    reserve_terminal_stock_plan(inputs.query, work, inputs.occupancy.occupied_cell_count, edges,
+                                inputs.raw_bands, outer_material, donors, len(inputs.aggregate_resolutions))
     donor = choose_terminal_stock_donor(donors, inputs.source_shape, edges, raw, inputs.query, work.budget)
     if donor is None or stage.donor_band_id != donor.observation_id:
         raise ValueError("native terminal changed its independently guarded stock donor")

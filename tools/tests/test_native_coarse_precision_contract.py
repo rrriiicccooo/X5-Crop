@@ -141,7 +141,7 @@ class NativeCoarseOwnerContractTest(unittest.TestCase):
         self.assertEqual(result.status, CrossFitStatus.UNRESOLVED)
         self.assertEqual(result.failure_kind, CrossFailureKind.NON_EQUIVALENT_FITS)
         self.assertEqual(fits.call_count, 2)
-        self.assertEqual(proofs.call_count, 2)
+        self.assertEqual(proofs.call_count, 0)
         self.assertEqual(result.receipt.evaluated_fit_count, fits.call_count + proofs.call_count)
 
     def test_aggregate_peaks_cannot_leave_or_exceed_the_single_registered_profile(self):

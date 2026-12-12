@@ -156,8 +156,7 @@ class TemplateCrossMembershipContractTest(unittest.TestCase):
         self.assertIsNotNone(result.best)
         self.assertIsNotNone(result.runner_up)
         self.assertEqual(result.receipt.compatible_pair_count, 2)
-        # Every attempted support proof, including rejected pairs, is charged.
-        self.assertEqual(result.receipt.evaluated_fit_count, 3)
+        self.assertEqual(result.receipt.evaluated_fit_count, 2)
 
     def test_equal_domain_side_tracks_remain_discrete(self) -> None:
         registered = tuple(range(0, 101, 10))

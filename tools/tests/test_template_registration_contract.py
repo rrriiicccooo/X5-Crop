@@ -22,7 +22,7 @@ from x5crop.domain import (
     PositiveInterval,
 )
 from x5crop.formats import FramePhysicalSpec
-from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
 from x5crop.detection.photo_geometry.observation_types import (
     BasicAxisProfile,
@@ -45,6 +45,7 @@ from x5crop.detection.photo_geometry.template_registration import (
     project_cross_solver_bindings,
     register_cross_evidence,
     register_template_local_cross_refinements,
+    source_cross_fit_pool_sizes,
 )
 from tools.tests.cross_fixture_support import (
     registration_bottom_measurement,
@@ -53,6 +54,20 @@ from tools.tests.cross_fixture_support import (
 
 
 class TemplateRegistrationContractTest(unittest.TestCase):
+    def test_shared_cross_fit_pool_requires_two_original_corridors(self) -> None:
+        original = make_side_measurement_set(((100.0,),) * 6)
+        top = replace(original, query=replace(original.query, purpose=QueryPurpose.TOP_CORRIDOR))
+        bottom_id = "query:bottom-corridor"
+        bottom = replace(original, query=replace(original.query, query_id=bottom_id,
+                registration_index=1, purpose=QueryPurpose.BOTTOM_CORRIDOR),
+            coverage=replace(original.coverage, query_id=bottom_id),
+            transitions=tuple(replace(item, query_id=bottom_id) for item in original.transitions))
+        aliased = replace(original, query=replace(original.query, purpose=QueryPurpose.BOTTOM_CORRIDOR))
+
+        self.assertEqual(source_cross_fit_pool_sizes(top, bottom), (6, 6))
+        self.assertIsNone(source_cross_fit_pool_sizes(original, bottom))
+        self.assertIsNone(source_cross_fit_pool_sizes(top, aliased))
+
     def test_report_coarse_broad_track_keeps_complete_raw_constraints(self) -> None:
         measurement = make_side_measurement_set(((40.0, 160.0),) * 9)
         raw = [{**typed_read_model(item),

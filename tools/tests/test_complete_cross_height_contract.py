@@ -66,7 +66,8 @@ class CompleteCrossHeightContractTest(unittest.TestCase):
 
     def test_unqualified_conditional_member_cannot_borrow_canonical_support(self):
         fit = self.cross.fit_groups[0].fit
-        cross = replace(self.cross, conditional_fit_groups=(CrossFitGroup(fit, False),))
+        receipt = replace(self.cross.receipt, evaluated_fit_count=self.cross.receipt.evaluated_fit_count + 1)
+        cross = replace(self.cross, receipt=receipt, conditional_fit_groups=(CrossFitGroup(fit, False),))
         self.assertIsNone(self.calibrate(cross=cross))
 
     def test_ratio_counterevidence_withholds_collective_height(self):

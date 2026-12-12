@@ -138,7 +138,7 @@ from x5crop.detection.photo_geometry.template_registration import (
     validate_cross_family_provenance,
     validate_membership_registration,
     cross_membership_parents,
-    membership_projection_coverage, project_cross_solver_bindings,
+    membership_projection_coverage, project_cross_solver_bindings, source_cross_fit_pool_sizes,
 )
 from x5crop.detection.photo_geometry.template_family_membership import (
     MAXIMUM_MEMBERSHIP_VISITS, MembershipAtom, MembershipTransition, enumerate_membership_scope,
@@ -1557,6 +1557,18 @@ def _validate_cross_measurement_support(
     if receipt.photo_domain_support_peak_temporary_bytes > lane.get("work", {}).get("peak_temporary_bytes", 0):
         raise ValueError("photo-local support working memory is absent from the source work receipt")
     if receipt.membership is not None:
+        raw_pools = receipt.membership.source_raw_pool_sizes
+        if raw_pools is not None:
+            cross_measurements = []
+            for purpose in (QueryPurpose.TOP_CORRIDOR, QueryPurpose.BOTTOM_CORRIDOR):
+                pair = tuple(record for record in query_records if record['query']['lane_id'] == lane['lane_id']
+                             and record['query']['purpose'] == purpose.value)
+                if len(pair) != 1:
+                    raise ValueError('shared source Cross fit budget lost an original corridor')
+                cross_measurements.append(_read_common_proof({field.name: pair[0][field.name]
+                    for field in fields(PhotoBoundaryMeasurementSet)}, PhotoBoundaryMeasurementSet))
+            if source_cross_fit_pool_sizes(*cross_measurements) != raw_pools:
+                raise ValueError('shared source Cross fit budget changed an original lattice or raw pool')
         if receipt.membership_cache_peak_temporary_bytes > lane.get("work", {}).get("peak_temporary_bytes", 0):
             raise ValueError("membership working memory is absent from the source work receipt")
         parent_by_id = {

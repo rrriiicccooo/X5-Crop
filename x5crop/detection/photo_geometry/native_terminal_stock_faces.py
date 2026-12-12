@@ -6,7 +6,7 @@ import math
 import numpy as np
 from scipy.ndimage import label
 
-from ...domain import Box, FiniteInterval, ObservationId
+from ...domain import Box, EvidenceState, FiniteInterval, ObservationId
 from .model import (
     BoundaryAxis, BoundaryEvidenceState, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
     SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count,
@@ -104,25 +104,38 @@ def terminal_stock_outer_roster(outer_material, paired_source_boundaries):
             *paired_source_boundaries)
 
 
-def terminal_stock_donors(outer_material, raw_bands, edges, references=()):
+def terminal_stock_donors(outer_material, raw_bands, edges, references=(), *, aggregate_resolutions=(), maximum_gap=0):
     exterior_edges = {identity for item in outer_material for identity in (
         item.boundary_edge_observation_id, item.exterior_edge_observation_id)}
     exterior_bands = {reference.plan.separator_band_id for reference in references}
     exterior_edges.update(identity for band in raw_bands if band.observation_id in exterior_bands
         for identity in (band.left_edge_observation_id, band.right_edge_observation_id))
-    return guarded_stock_donors(tuple(band for band in raw_bands
-        if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
-        and band.evidence_state == BoundaryEvidenceState.SUPPORT
+    original = tuple(band for band in raw_bands
+        if band.evidence_state == BoundaryEvidenceState.SUPPORT
         and band.material_polarity == SeparatorMaterialPolarity.DARK
         and all(identity in edges and identity not in exterior_edges for identity in (
-            band.left_edge_observation_id, band.right_edge_observation_id))))
+            band.left_edge_observation_id, band.right_edge_observation_id)))
+    direct = guarded_stock_donors(tuple(band for band in original
+                                      if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE))
+    direct_bases = (BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+    aliases = {item.support_observation_id: item.final_edge_observation_id for item in aggregate_resolutions
+               if item.state == EvidenceState.SUPPORTED and len(item.compatible_existing_edge_ids) == 1
+               and item.final_edge_observation_id in edges and item.final_edge_observation_id not in exterior_edges
+               and edges[item.final_edge_observation_id].measurement_basis in direct_bases}
+    aggregate = guarded_stock_donors(tuple(band for band in original
+        if band.measurement_basis in (SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
+                                     SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)
+        and 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap
+        and band.left_edge_observation_id in aliases and band.right_edge_observation_id in aliases
+        and aliases[band.left_edge_observation_id] != aliases[band.right_edge_observation_id]))
+    return (*direct, *aggregate)
 
 
-def reserve_terminal_stock_plan(query, work, size, sequence_edges, raw_bands, outer_material, donors):
+def reserve_terminal_stock_plan(query, work, size, edges, raw_bands, outer_material, donors, resolution_count=0):
     donor_rays = sum(len(band.transition_ids) + 2 * len(query.trace_positions_px) for band in donors)
     return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_PLAN,
-        4096 + 256 * size + 256 * (len(sequence_edges) + len(raw_bands) + len(outer_material) + donor_rays),
-        8192 + 512 * size + 256 * (len(sequence_edges) + donor_rays))
+        4096 + 256 * size + 256 * (len(edges) + len(raw_bands) + len(outer_material) + donor_rays + resolution_count),
+        8192 + 512 * size + 256 * (len(edges) + donor_rays + resolution_count))
 
 
 def choose_terminal_stock_donor(donors, shape, edges, raw, query, work):
@@ -495,18 +508,23 @@ def supplemental_terminal_stock_fits(plan, reference, work):
 
 
 def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands, raw, outer_material, occupancy,
-                                        *, direction, work, paired_source_references=()):
+                                        *, direction, work, paired_source_references=(), aggregate_edges=(),
+                                        aggregate_resolutions=(), maximum_gap=0):
     paired_source_boundaries = tuple(boundary for reference in paired_source_references
         if (boundary := reference.outer_boundary(raw_bands, sequence_edges, (), direction=direction)) is not None)
     outer_material = terminal_stock_outer_roster(outer_material, paired_source_boundaries)
     if not outer_material or occupancy is None or work.exhausted or field.source_rgb.dtype != np.uint16:
         return None
     edges = {edge.observation_id: edge for edge in sequence_edges}
-    donors = terminal_stock_donors(outer_material, raw_bands, edges, paired_source_references)
+    for edge in aggregate_edges:
+        edges.setdefault(edge.observation_id, edge)
+    donors = terminal_stock_donors(outer_material, raw_bands, edges, paired_source_references,
+                                 aggregate_resolutions=aggregate_resolutions, maximum_gap=maximum_gap)
     if not donors:
         return None
     size = occupancy.occupied_cell_count
-    if not reserve_terminal_stock_plan(query, work, size, sequence_edges, raw_bands, outer_material, donors):
+    if not reserve_terminal_stock_plan(query, work, size, edges, raw_bands, outer_material, donors,
+                                       len(aggregate_resolutions)):
         return None
     ordered = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
     donor = choose_terminal_stock_donor(donors, ordered.shape[:2], edges, raw, query, work)

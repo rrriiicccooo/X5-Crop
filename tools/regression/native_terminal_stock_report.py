@@ -39,7 +39,8 @@ def validate_terminal_stock_report(stage, lane, measurement, plan, work, *, read
             intrinsic_authority_edge_ids=frozenset(intrinsic_direct_role_authority_bases(edges, source_measurements)))
     terminal = replay_terminal_stock_faces(stage,
         TerminalStockReplayInputs(source_id, lane_id, query, shape, edges, raw_bands, registered.points,
-                                  outer, content, original.direction, registered.maximum_gap, work))
+            outer, content, original.direction, registered.maximum_gap, work,
+            (*registered.cross_edges, *registered.broad_edges), (*registered.cross_resolutions, *registered.broad_resolutions)))
     reference = next(read.reference for attempt in stage.attempts for read in attempt.stock_reads
                      if read.evidence is not None)
     steps = _RasterWorkReplay(work)
@@ -57,7 +58,8 @@ def validate_terminal_stock_report(stage, lane, measurement, plan, work, *, read
         original_contacts = observe_contact_edges(topology, registered.bands, source_measurements)
     reads = tuple(read_proof(item, NativeContactSeparatorRead) for item in lane["native_contact_separator_reads"])
     refutations = replay_native_contact_separators(shape, query, original_contacts, topology, registered.broad_edges,
-        source_measurements, content, reference, original.gap_prior_px.maximum, reads, steps)
+        source_measurements, content, reference, original.gap_prior_px.maximum, reads, steps,
+        minimum_photo_width=registered.physical_width.minimum)
     if any(contact.separator_refutation != refutations.get(contact.observation_id) for contact in contacts):
         raise ValueError("phase contacts changed their independently replayed separator evidence")
     return terminal.protections, reads

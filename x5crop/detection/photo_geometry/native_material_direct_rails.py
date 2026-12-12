@@ -411,8 +411,8 @@ def evaluate_guarded_stock_color(readings, prepared, stripes, *, work_budget, te
     return possible, dark, tuple(numerical_boundary_columns)
 
 
-def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster):
-    prepared = prepare_guarded_stock_color(readings, planes, work_budget=work_budget)
+def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster, held_bytes=0):
+    prepared = prepare_guarded_stock_color(readings, planes, work_budget=work_budget, held_bytes=held_bytes)
     if prepared is None:
         return None
     possible = prepared[0]

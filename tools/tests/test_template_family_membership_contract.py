@@ -844,6 +844,15 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
         self.assertFalse(replace(budget, original_family_fit_count=7,
                                  original_constrained_fit_count=9).admits_all)
 
+    def test_shared_source_fit_allowance_keeps_the_raw_scan_bound(self):
+        top = MembershipFitBudget(BoundaryRole.TOP, 10, 3, 1, 4)
+        bottom = MembershipFitBudget(BoundaryRole.BOTTOM, 10, 3, 2, 22)
+        self.assertFalse(membership.membership_fit_batch_admitted((top, bottom), None))
+        self.assertTrue(membership.membership_fit_batch_admitted((top, bottom), (10, 10)))
+        self.assertFalse(membership.membership_fit_batch_admitted((top, bottom), (1, 10)))
+        oversized = replace(bottom, additional_union_count=31)
+        self.assertFalse(membership.membership_fit_batch_admitted((top, oversized), (10, 10)))
+
     def test_same_union_preserves_distinct_members_and_parent_provenance(self):
         problem = _problem({'A': (0, 100), 'B': (40, 60)}, {'A'})
         scope = enumerate_membership_scope(**problem)

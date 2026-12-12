@@ -76,6 +76,19 @@ class SupportFitCompetition:
             raise ValueError("enclosing-support competition is invalid")
 
 
+def _can_support_enclosure(
+    binding: CrossRoleBinding, domain_groups: tuple[tuple[FiniteInterval, ...], ...],
+) -> bool:
+    if not binding.trace_position_intervals_px:
+        return False
+    if binding.effective_source_spanning_continuous:
+        return True
+    traces = binding.trace_coordinates_px
+    return (bool(domain_groups) and binding.independent_support_region_count >= SPATIAL_SUPPORT_REGION_COUNT
+            and all(traces[0] <= domains[0].minimum and traces[-1] >= domains[-1].maximum
+                    for domains in domain_groups))
+
+
 def _candidate(
     top: CrossRoleBinding,
     bottom: CrossRoleBinding,
@@ -109,7 +122,8 @@ def _candidate(
         and top.enclosing_pair_id != bottom.enclosing_pair_id
     ):
         return None
-    if not top.trace_position_intervals_px or not bottom.trace_position_intervals_px:
+    if not all(_can_support_enclosure(binding, longitudinal_support_domain_groups_px)
+               for binding in (top, bottom)):
         return None
     # Boundary use belongs to the selected pair, not permanently to either
     # raw line.  A line that can authorize an aperture may also serve as one
@@ -171,18 +185,6 @@ def _candidate(
         directly_continuous
         and independent_regions >= SPATIAL_SUPPORT_REGION_COUNT
         and projection_authority.state == EvidenceState.SUPPORTED
-        # Touching every frame is not evidence for an unobserved tail within
-        # the last frame. A non-spanning support must bracket the complete
-        # candidate extent before its measured line can become the output.
-        and all(
-            binding.effective_source_spanning_continuous
-            or all(
-                binding.trace_coordinates_px[0] <= domains[0].minimum
-                and binding.trace_coordinates_px[-1] >= domains[-1].maximum
-                for domains in longitudinal_support_domain_groups_px
-            )
-            for binding in (top, bottom)
-        )
     )
     if not source_spanning and not connected:
         return None
@@ -294,8 +296,17 @@ def fit_enclosing_support(
             "no two-sided support",
             0,
         )
-    ordered_top = tuple(sorted(top_bindings, key=lambda item: (item.full_interval_px.minimum, str(item.observation_id))))
-    ordered_bottom = tuple(sorted(bottom_bindings, key=lambda item: (item.full_interval_px.minimum, str(item.observation_id))))
+    def ordered_sides(bindings):
+        # A raw coarse side gets its final traces only after paired closure.
+        eligible = (
+            binding for binding in bindings
+            if binding.coarse_side_fact is not None
+            or _can_support_enclosure(binding, longitudinal_support_domain_groups_px)
+        )
+        return tuple(sorted(eligible, key=lambda item: (item.full_interval_px.minimum, str(item.observation_id))))
+
+    ordered_top = ordered_sides(top_bindings)
+    ordered_bottom = ordered_sides(bottom_bindings)
     starts = tuple(item.full_interval_px.minimum for item in ordered_bottom)
     prefix_max: list[float] = []
     running = -math.inf
