@@ -25,6 +25,7 @@ from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasu
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
+from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
 from x5crop.detection.photo_geometry.native_optical_aperture_ordinals import (
     OpticalApertureOrdinalRead, paired_terminal_stock_protections,
 )
@@ -2598,7 +2599,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork,
                      NativeFrameContactStage, NativeLeadingRoleStage, SeparatorFaceExtensionStage, NativeStockPartition,
                      NativeTerminalStockFaces, NativeContactSeparatorRead, OpticalApertureOrdinalRead, SingleApertureEvidence,
-                     SourceFrameWidthTopologyAssessment):
+                     SourceFrameWidthTopologyAssessment, DividerOrdinalMeasurement):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -2928,7 +2929,8 @@ def _validate_finalization(
                 stock = lane.get("native_stock_partition")
                 validate_common_h_output(common, expected_source_extent=expected_source_extent,
                     native_stock_partition=None if stock is None else _read_common_proof(stock, NativeStockPartition),
-                    native_contact_separator_reads=_read_contact_separator_reads(lane))
+                    native_contact_separator_reads=_read_contact_separator_reads(lane),
+                    divider_ordinals=_read_divider_ordinals(lane))
                 _validate_selected_output_reuse(lane)
             else:
                 for footprint in lane["output_footprints"]:
@@ -3523,11 +3525,11 @@ def _validate_independent_phase_context(
     if current_scope is not None and current_scope.source_domain is not None:
         captured = current_scope.source_domain
         if replace(captured, terminal_padding=(), interior_start_boundaries=(), terminal_stock_protections=(),
-                   complete_aperture_roles=()) != source_domain:
+                   complete_aperture_roles=(), native_ordinal_roles=None) != source_domain:
             raise ValueError("terminal source scope changed canonical lane geometry")
         source_domain = captured
     if portfolio.source_clipped_phase_retention is not None and (
-        portfolio.source_clipped_phase_retention.source_domain != source_domain
+        portfolio.source_clipped_phase_retention.source_domain != replace(source_domain, native_ordinal_roles=None)
     ):
         raise ValueError("source-clipped Review changed its registered lane domain")
     runner_index = next((item.parent_review_index for item in portfolio.reviews
@@ -3575,6 +3577,11 @@ def _validate_independent_phase_context(
 def _read_contact_separator_reads(lane):
     return tuple(_read_common_proof(row, NativeContactSeparatorRead)
                  for row in lane.get("native_contact_separator_reads", ()))
+
+
+def _read_divider_ordinals(lane):
+    value = lane.get("native_divider_ordinals")
+    return None if value is None else _read_common_proof(value, DividerOrdinalMeasurement)
 
 
 def _validate_geometry(
@@ -3726,7 +3733,7 @@ def _validate_geometry(
             raise ValueError("current phase producer identity is not uniquely registered")
         if not {"complete_phase_output", "complete_phase_live_bytes", "common_phase_selection",
                 "native_aperture_compartments", "guarded_raster_ordinals", "native_optical_ordinals",
-                "native_compartment_work"}.issubset(lane):
+                "native_compartment_work", "native_divider_work"}.issubset(lane):
             raise ValueError("source lane lost complete phase output validation")
         if (not complete_requested and lane["complete_phase_live_bytes"] is None
                 and lane["complete_phase_output"] is not None):
@@ -3768,6 +3775,10 @@ def _validate_geometry(
 
         protected_terminals, separator_reads = validate_terminal_stock_report(terminal, lane,
             record["measurement"], measurement_plans[lane_id], native_work, read_proof=_read_common_proof)
+        from .native_divider_ordinal_validation import validate_divider_ordinals_report
+
+        divider_ordinals = validate_divider_ordinals_report(
+            lane, record["measurement"], measurement_plans[lane_id], read_proof=_read_common_proof)
         aperture_roles = ()
         if single is not None:
             from .native_single_aperture_validation import validate_single_aperture
@@ -3842,7 +3853,7 @@ def _validate_geometry(
                 common["exterior_cross_stage"]["source_id"] != record["measurement"]["source_id"]):
             raise ValueError("common output borrowed exterior evidence from another TIFF")
         validate_common_h_output(common, expected_source_extent=expected_source_extent, native_stock_partition=stock,
-                                 native_contact_separator_reads=separator_reads)
+                                 native_contact_separator_reads=separator_reads, divider_ordinals=divider_ordinals)
         _common_authority_record(lane)
         _validate_complete_height_source(lane, holder=matched_holder)
         if common is not None:
@@ -5163,6 +5174,10 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         compartment_work = (None if raw_compartment_work is None else
                             _read_common_proof(raw_compartment_work, NativeCompartmentWork))
         compartment_visits = 0 if compartment_work is None else compartment_work.value_visit_bound
+        raw_divider_work = work["native_divider_work"]
+        divider_work = (None if raw_divider_work is None else
+                        _read_common_proof(raw_divider_work, NativeCompartmentWork))
+        divider_visits = 0 if divider_work is None else divider_work.value_visit_bound
         coherent_work = (None if work.get('coherent_cross_role_work') is None else
                          _read_common_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
         coherent_visits = 0 if coherent_work is None else coherent_work.value_visit_bound
@@ -5186,7 +5201,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 None,sequence_work,association_work,continuity_work,chain_retained,polarity_work,coherent_work,
                 snapshot_work,aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core_work,
                 contact_material_stage=contact_work,native_separator_rail_stage=rail_stage,
-                native_source_terminal_work=terminal_work, native_compartment_work=compartment_work)
+                native_source_terminal_work=terminal_work, native_compartment_work=compartment_work,
+                native_divider_work=divider_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
@@ -5321,6 +5337,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + rail_visits
                 + terminal_visits
                 + compartment_visits
+                + divider_visits
             )
             pre_late_peak = late_measurement_peak(
                 tuple(
@@ -5339,6 +5356,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 native_separator_rail_stage=rail_stage,
                 native_source_terminal_work=terminal_work,
                 native_compartment_work=compartment_work,
+                native_divider_work=divider_work,
             )
             expected_persistent_bytes = (
                 pre_late_peak
@@ -5376,7 +5394,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + association_visits + continuity_visits + sequence_visits + chain_visits
                 + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits + contact_visits
-                + rail_visits + terminal_visits + compartment_visits > bounds.max_pixel_queries
+                + rail_visits + terminal_visits + compartment_visits + divider_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -5391,7 +5409,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + association_visits + continuity_visits + sequence_visits + chain_visits
                 + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits + contact_visits
-                + rail_visits + terminal_visits + compartment_visits):
+                + rail_visits + terminal_visits + compartment_visits + divider_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
@@ -5406,6 +5424,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 raise ValueError("development terminal padding changed production facts")
             if production["native_compartment_work"] != raw_compartment_work:
                 raise ValueError("development native aperture work changed production facts")
+            if production["native_divider_work"] != raw_divider_work:
+                raise ValueError("development divider work changed production facts")
             raw_leading = production.get('native_leading_role_stage')
             domain = lane['phase_input'].get('source_domain')
             from x5crop.detection.photo_geometry.native_leading_role_front import NativeLeadingRoleStage
@@ -5688,12 +5708,13 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
             phase_best=lane["phase_competition"]["best"],
             native_stock_partition=stock,
             native_contact_separator_reads=separator_reads,
+            divider_ordinals=_read_divider_ordinals(production_lane),
         )
         prepared_native=validate_photo_frame_report(lane, production_lane, development["measurement"],
             layout=record["measurement"]["layout"],
             source_geometry=original_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry),
             source_output_count=production_geometry["output_slot_count"], read_proof=_read_common_proof,
-            native_contact_separator_reads=separator_reads)
+            native_contact_separator_reads=separator_reads, divider_ordinals=_read_divider_ordinals(production_lane))
         from .current_output_validation import validate_current_output_context
         validate_current_output_context(lane, production_lane, prepared_native,
             layout=record["measurement"]["layout"], read_proof=_read_common_proof)

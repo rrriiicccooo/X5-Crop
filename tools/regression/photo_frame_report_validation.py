@@ -138,7 +138,7 @@ def photo_frame_output_source(common, initial_source, *, source_output_count):
 
 
 def validate_photo_frame_report(lane, production, measurement, *, layout, source_geometry,
-                                source_output_count, read_proof, native_contact_separator_reads=()):
+                                source_output_count, read_proof, native_contact_separator_reads=(), divider_ordinals=None):
     """Reconstruct the original context before replaying all physical owners."""
     batch, attempt = read_photo_frame_output_records(
         production, source_output_count=source_output_count, read_proof=read_proof)
@@ -307,7 +307,7 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         additional_retained_temporary_bytes=0 if qualification is None else qualification.pre_frame_retained_byte_bound,
         verify_scoped_exterior=True,
         native_stock_partition=None if stock is None else read_proof(stock, NativeStockPartition),
-        native_contact_separator_reads=native_contact_separator_reads)
+        native_contact_separator_reads=native_contact_separator_reads, divider_ordinals=divider_ordinals)
     return prepared
 
 

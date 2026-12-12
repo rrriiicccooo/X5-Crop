@@ -13,11 +13,15 @@ from tempfile import TemporaryDirectory
 from typing import Any, Sequence
 
 from .report_validation import (
+    _read_common_proof,
+    _read_contact_separator_reads,
+    _read_divider_ordinals,
     validate_current_report_record,
     validate_output_footprint_authority,
     validate_report_source_extent,
 )
 from .common_output_validation import validate_common_h_output
+from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
 
 from .cohort_count import validate_cohort_counts
 from .diagnostic_contract import (
@@ -116,7 +120,11 @@ def _source_geometry_authority_is_explicit(report: dict[str, Any]) -> bool:
         for lane in report["photo_geometry"]["lanes"]:
             common = lane.get("common_h_output")
             if (common is not None and lane.get("selected_placement_id") == common["placement_id"]):
-                validate_common_h_output(common, expected_source_extent=source_extent)
+                raw_stock = lane.get("native_stock_partition")
+                stock = None if raw_stock is None else _read_common_proof(raw_stock, NativeStockPartition)
+                validate_common_h_output(common, expected_source_extent=source_extent, native_stock_partition=stock,
+                    native_contact_separator_reads=_read_contact_separator_reads(lane),
+                    divider_ordinals=_read_divider_ordinals(lane))
                 if common["failure"] is not None or lane["output_footprints"] != common["output_footprints"]:
                     return False
                 continue

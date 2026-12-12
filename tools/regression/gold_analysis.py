@@ -88,6 +88,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/native_continuity_validation.py",
     "tools/regression/native_coverage_retention_validation.py",
     "tools/regression/native_compartment_validation.py",
+    "tools/regression/native_divider_ordinal_validation.py",
     "tools/regression/native_separator_face_validation.py",
     "tools/regression/native_stock_partition_validation.py",
     "tools/regression/native_contact_separator_validation.py",
@@ -1507,6 +1508,16 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
         report = reports[0]
         try:
             validate_current_report_record(report)
+            divider_lanes = tuple(lane for lane in report["photo_geometry"]["lanes"]
+                                  if lane.get("native_divider_ordinals") is not None)
+            if divider_lanes:
+                from .native_divider_ordinal_validation import validate_divider_ordinals_source_pixels
+                from .report_validation import _validate_production_exterior_measurements, validate_report_source_extent
+
+                plans = _validate_production_exterior_measurements(report, validate_report_source_extent(report))
+                for lane in divider_lanes:
+                    validate_divider_ordinals_source_pixels(
+                        source, lane, report["measurement"], plans[lane["lane_id"]], read_proof=_read_common_proof)
             for lane in report["photo_geometry"]["lanes"]:
                 if "native_terminal_stock_faces" in lane:
                     from .native_terminal_stock_faces_validation import validate_recovered_terminal_source_pixels

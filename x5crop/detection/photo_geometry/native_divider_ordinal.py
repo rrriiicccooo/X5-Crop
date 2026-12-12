@@ -1,0 +1,250 @@
+"""Measure ordered photo compartments from two-sided original stock walls."""
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+from ...domain import Box, FiniteInterval, ObservationId
+from .model import (
+    BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
+    independent_spatial_support_count,
+)
+from .native_aperture_raster import RasterDividerPlan, _scene_cells, stock_reference_sampling
+from .native_compartment_work import NativeCompartmentStage
+from .native_contact_separator import (
+    _both_rails_reach_exterior, _complete_stock_core, _observe_stock_color,
+    reserve_spectral_contact_core, spectral_contact_core_preflight,
+)
+from .native_contact_separator_model import NativeContactExteriorAnchor
+from .native_film_material import paired_stock_color_planes
+from .native_material_compartments import NativeMaterialPartition, observe_material_partition
+from .native_material_direct_rails import GuardedRasterColorRead, observe_guarded_raster_divider_crop
+from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels, optical_stock_wall
+from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from .native_photo_material_membership import _pack
+from .native_raster_guarded_partition import (
+    guarded_direct_positions, guarded_stock_donors, reserve_guarded_ordinal_membership,
+)
+from .native_stock_partition import _stock_interval_registration
+from .observation_types import BoundaryEdgeMeasurementBasis
+from .template_photo_support import native_sequence_projection
+
+
+@dataclass(frozen=True, slots=True)
+class DividerStockReference:
+    band_id: ObservationId
+    sample_radius: int
+    normal_windows: tuple[tuple[int, int, int], ...]
+    original_rgb_hex: str
+    planes: tuple[tuple[float, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SourceDividerRead:
+    original_face_ids: tuple[ObservationId, ObservationId]
+    plan: OpticalStockCorePlan
+    original_rgb_hex: str
+    color: GuardedRasterColorRead
+    barrier_mask_hex: str
+    used_optical_rails: bool
+    exterior_anchor: NativeContactExteriorAnchor | None
+
+
+@dataclass(frozen=True)
+class DividerOrdinalMeasurement:
+    source_id: str
+    lane_id: str
+    query_id: str
+    width_axis: BoundaryAxis
+    source_shape: tuple[int, int]
+    stock: DividerStockReference
+    stripe_medians_hex: str
+    dividers: tuple[SourceDividerRead, ...]
+    original_scene_colors: tuple[tuple[Box, ObservationId, tuple[float, float, float]], ...]
+    partition: NativeMaterialPartition
+    roles: NativeOrdinalRoleEvidence
+
+    def __post_init__(self) -> None:
+        if (not self.source_id or not self.lane_id or not self.query_id
+                or not isinstance(self.width_axis, BoundaryAxis)
+                or len(self.dividers) != len(self.partition.compartments) - 1
+                or self.roles.compartments != self.partition.compartments
+                or any(read.plan.source_shape != self.source_shape for read in self.dividers)
+                or any(a.plan.core_interval[1] >= b.plan.core_interval[0]
+                       for a, b in zip(self.dividers, self.dividers[1:]))):
+            raise ValueError("divider ordinals require complete ordered original source measurements")
+
+
+def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work):
+    donors = tuple(band for band in guarded_stock_donors(raw_bands)
+                   if 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap)
+    radius = (SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) - 1) // 2
+    width = SPEC.broad_material_window_px(query.boundary_axis_scale_px_per_mm.maximum)
+    for band in donors:
+        planned = stock_reference_sampling(shape, band, edges, raw, query.trace_positions_px, radius)
+        if planned is None:
+            continue
+        windows = []
+        for _, _, trace, first, past in planned[0]:
+            length = min(width, past - first)
+            center = first + (past - first - length) // 2
+            windows.append((trace, center, center + length))
+        colors = sum((past - first) * (2 * radius + 1) for _, first, past in windows)
+        retained = 8192 + 32 * colors
+        visits = 128 * colors + 64 * colors**2 + 8192
+        temporary = retained + 65536 * colors
+        if visits > work.remaining_visits or temporary > work.remaining_bytes:
+            continue
+        if not work.reserve(NativeCompartmentStage.BARRIER_REFERENCE, visits, temporary, retain=retained):
+            return None
+        return band.observation_id, radius, tuple(windows)
+    return None
+
+
+def divider_stock_rgb(source, radius, windows):
+    return np.concatenate(tuple(source[first:past, trace - radius:trace + radius + 1].reshape(-1, 3)
+                                for trace, first, past in windows))
+
+
+def source_divider_plans(query, shape, edges, raw, maximum_gap):
+    traces = query.trace_positions_px
+    trace_domain = FiniteInterval(traces[0] - .5, traces[-1] + .5)
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    short = SPEC.transition_gap_px(scale)
+    kernels = optical_compartment_kernels(query)
+    by_query = {}
+    for edge in edges:
+        if (edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                                          BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+                or edge.physical_line_region is None or edge.full_direction_interval_degrees is None
+                or edge.polarity not in (-1, 1)
+                or independent_spatial_support_count(traces, edge.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT):
+            continue
+        rays = tuple(raw.get(identity) for identity in edge.transition_ids)
+        if not rays or any(ray is None for ray in rays) or len({ray.query_id for ray in rays}) != 1:
+            continue
+        positions = edge.full_position_interval_px
+        guard = edge.position_protection_interval_px
+        if guard is not None:
+            positions = FiniteInterval(min(positions.minimum, guard.minimum), max(positions.maximum, guard.maximum))
+        projected = native_sequence_projection(
+            positions, edge.full_direction_interval_degrees, edge.reference_trace_px,
+            edge.physical_line_region, trace_domain)
+        by_query.setdefault((rays[0].query_id, edge.polarity), []).append((edge, projected))
+    plans = []
+    for (query_id, sign), starts in by_query.items():
+        if sign != -1:
+            continue
+        for left, before in starts:
+            for right, after in by_query.get((query_id, 1), ()):
+                if not 0 < after.minimum - before.maximum <= maximum_gap:
+                    continue
+                first = math.ceil(before.maximum) + short
+                past = math.floor(after.minimum) - short + 1
+                if 0 <= first < past <= shape[0] and past - first >= 2 * short:
+                    plans.append(((left.observation_id, right.observation_id),
+                                  OpticalStockCorePlan(shape, (first, past), traces, short, kernels)))
+    return tuple(sorted(plans, key=lambda item: item[1].core_interval))
+
+
+def match_divider_stock_runs(plans, runs, maximum_gap):
+    bounded = tuple((first, past) for first, past in runs if past - first <= maximum_gap)
+    return tuple((identities, plan) for identities, plan in plans
+                 if any(first <= plan.core_interval[0] < plan.core_interval[1] <= past for first, past in bounded))
+
+
+def measure_divider_barrier(original, plan, face_ids, planes, query, work):
+    if not spectral_contact_core_preflight(plan, planes, work):
+        return None
+    held = reserve_spectral_contact_core(plan, work)
+    first, past = plan.core_interval
+    classified, color = _observe_stock_color(original, planes, work, held)
+    if classified is None:
+        return None
+    wall = optical_stock_wall(plan, original, classified, work, include_exact_rails=True)
+    if wall is not None:
+        mask = wall.material
+        anchor = wall.exact_anchor
+    else:
+        transverse = original.shape[1]
+        bounds = RasterDividerPlan(first, past, (first,) * transverse, (past,) * transverse, (), None)
+        short_axis_scale = query.trace_axis_scale_px_per_mm.maximum
+        read = observe_guarded_raster_divider_crop(
+            original, bounds, planes, plan.original_trace_positions, (),
+            short_kernel=SPEC.transition_gap_px(short_axis_scale),
+            long_kernel=SPEC.local_window_px(short_axis_scale) // 2, work_budget=work)
+        if read is None:
+            return None
+        mask = read.mask
+        anchor = None
+        sites = classified.size
+        if work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE, 4096 + 320 * sites, 8192 + 72 * sites):
+            connected = _complete_stock_core(plan, classified)
+            rails = None if connected is None else _both_rails_reach_exterior(plan, original, connected)
+            anchor = None if rails is None else rails[1]
+    record = SourceDividerRead(face_ids, plan, np.asarray(original, dtype="<u2").tobytes().hex(),
+                               color, _pack(mask), wall is not None, anchor)
+    return record, mask
+
+
+def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work):
+    pair_count = len(sequence_edges)**2
+    metadata = 8192 + 128 * len(raw) + 256 * len(raw_bands) + 96 * pair_count * len(query.trace_positions_px)
+    return work.reserve(
+        NativeCompartmentStage.STOCK_OPTICAL_PLAN, metadata, 8192 + 256 * len(sequence_edges) + 48 * pair_count)
+
+
+def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges, raw, raw_bands,
+                            measurements, template, work):
+    if (occupancy is None or template.count < 2 or field.source_rgb.dtype != np.uint16
+            or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work)):
+        return None
+    source = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
+    maximum_gap = template.gap_prior_px.maximum
+    plans = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap)
+    if len(plans) < template.count - 1:
+        return None
+    stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, raw_bands, maximum_gap, work)
+    if stock is None:
+        return None
+    donor, radius, windows = stock
+    rgb = divider_stock_rgb(source, radius, windows)
+    hull = paired_stock_color_planes(rgb.astype(float))
+    if not hull:
+        return None
+    reference = DividerStockReference(donor, radius, windows, np.asarray(rgb, dtype="<u2").tobytes().hex(), hull)
+    short = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
+    registration = _stock_interval_registration(source, query, reference, work, minimum_length=2 * short)
+    if registration is None:
+        return None
+    runs, medians = registration
+    plans = match_divider_stock_runs(plans, runs, maximum_gap)
+    if (len(plans) != template.count - 1
+            or any(a[1].core_interval[1] >= b[1].core_interval[0] for a, b in zip(plans, plans[1:]))):
+        return None
+    planes = np.asarray(reference.planes)
+    masks, records = [], []
+    for identities, plan in plans:
+        first, past = plan.core_interval
+        read = measure_divider_barrier(source[first:past], plan, identities, planes, query, work)
+        if read is None:
+            return None
+        record, mask = read
+        records.append(record)
+        masks.append((first, mask))
+    colors = []
+    cells = _scene_cells(source, occupancy, (), query, planes, work_budget=work,
+                         source_limits=(0, source.shape[0]), record_colors=colors)
+    witnesses = tuple((box, region) for box, region, _ in cells)
+    partition = observe_material_partition(source.shape[:2], tuple(masks), query.trace_positions_px, witnesses,
+        trace_guard_px=1, expected_photo_count=template.count, work_budget=work)
+    if partition is None or any(len(item.intersected_ordinals)>1 for item in partition.unassigned):
+        return None
+    positions = guarded_direct_positions(sequence_edges, measurements)
+    if not reserve_guarded_ordinal_membership(work, cells, positions):
+        return None
+    roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
+        tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
+    return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
+                                    source.shape[:2], reference, medians, tuple(records), tuple(colors), partition, roles)

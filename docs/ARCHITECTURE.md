@@ -4136,6 +4136,14 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 终端报告重放从该阶段实际起点继承同一源池此前已付费的预检。早期分支只有测量费用时，以原工作账本
 扣除已用预算，终端和接触证据继续按各自原图记录复算。
 
+常规长轴仍有多种解释时，`native_divider_ordinal.py` 可用同一原查询中成对登记的相反极性边和实测
+片基颜色，核验贯通两侧的原图分隔。实际分隔数量须与已确认的格数一致，原场景须支持每个分区。
+跨越分隔的场景使此次证明不成立，其他未归属场景留在账本中。首末分区延伸到真实 TIFF 边缘。对每个历史解释，只按原测线和
+完整方向、位置域反证不属于该照片的边。分区不直接确定宽高或裁切范围。
+两道实测分隔确认同种扫描外缘颜色时，`native_partition_exterior.py` 可逐列核验短轴外域，并保护实测
+边与无法确认属于背景的原像素。读区、分区、历史解释和付费步骤均可回放，黄金验证另从原 TIFF
+复测。实际固定窗口须通过每格内容、相邻照片和余量检查。报告 schema 为 267。
+
 真实 TIFF 末端的已采扫描背景不足以容纳完整宽核时，`native_terminal_stock_faces.py` 先核验末端全宽
 原像素及各条原测线共有的 RGB 外域。片基的原内外两面须分别接到同一个横贯读区的原色分量，外面仍核验
 完整短核、实际可采的宽核、有符号原过渡及独立外域色差。内面保留两个完整核和三个区域的原画面核验。
@@ -5067,6 +5075,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_terminal_exterior_prefix.py`、`native_scanner_stock_partition.py`、`native_stock_raster_boundary.py` | 真实扫描背景、原生片基分隔及各格可见范围的独立测量 |
 | `photo_geometry/native_single_aperture.py`、`native_terminal_fragment_contacts.py` | 同一画面连接实际分隔和扫描末端的独立长边，以及早期扫描域的完整照片反证 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
+| `photo_geometry/native_divider_ordinal.py` | 同查询原始分隔边对、片基连通分区、照片序号反证及扫描外缘接点 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |

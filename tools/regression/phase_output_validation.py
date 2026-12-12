@@ -237,7 +237,12 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
     from x5crop.detection.photo_geometry.template_projection_snapshots import (
         PhaseProjectionSnapshotPortfolio, ProjectionSnapshotCapture,
     )
-    from x5crop.detection.photo_geometry.projection_snapshot_context import projection_snapshot_plan
+    from x5crop.detection.photo_geometry.projection_snapshot_context import (
+        competing_contact_prior_peak, projection_snapshot_plan,
+    )
+    from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentStage
+    from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
+    from x5crop.detection.photo_geometry.native_ordinal_role_evidence import divider_scope_work
     from x5crop.detection.photo_geometry.template_runtime_model import (
         TemplateMeasurementWorkReceipt, combined_measurement_peak,
     )
@@ -254,10 +259,13 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
         raise ValueError('projection snapshots lost their original source work charge')
     if production.get('projection_snapshot_work') != typed_read_model(measured.projection_snapshot_work):
         raise ValueError('projection snapshot work changed between reports')
+    divider_work = measured.native_divider_work
+    raw_divider = production.get('native_divider_ordinals')
+    divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     initial = replace(measured, coarse_native_association_work=None, native_continuity_work=None,
         source_width_chain_retained_bytes=0, source_width_chain_value_visit_bound=0,
         coherent_cross_role_work=None, photo_frame_cross_role_value_visit_bound=0,
-        projection_snapshot_work=None,
+        projection_snapshot_work=None, native_divider_work=None,
         pixel_query_count=(sum(item.pixel_query_count for item in measured.coverage_receipts)
             + (0 if measured.exterior_work is None else measured.exterior_work.pixel_query_count)
             + (0 if measured.sequence_connection_work is None else measured.sequence_connection_work.pixel_query_count)),
@@ -269,18 +277,35 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             native_separator_rail_stage=measured.native_separator_rail_stage,
             native_source_terminal_work=measured.native_source_terminal_work,
             native_compartment_work=measured.native_compartment_work))
-    original_inputs = replace(inputs, global_lattice_evidence=replace(inputs.global_lattice_evidence,
-                                                                    frame_width_observation_ids=()))
+    source_domain = inputs.source_domain
+    if divider is not None:
+        if source_domain is None or source_domain.native_ordinal_roles != divider.roles:
+            raise ValueError('phase input changed its measured native divider roles')
+        source_domain = replace(source_domain, native_ordinal_roles=None)
+    original_inputs = replace(inputs, source_domain=source_domain,
+        global_lattice_evidence=replace(inputs.global_lattice_evidence, frame_width_observation_ids=()))
     bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, inputs.template.count)
-    plan = projection_snapshot_plan(original_inputs, initial, bounds)
-    if plan is None:
+    after_contact_plan = projection_snapshot_plan(original_inputs, initial, bounds)
+    if after_contact_plan is None:
         if portfolio is not None:
             raise ValueError('projection snapshot portfolio has no registered topology inputs')
         return None, {}
+    plan = after_contact_plan
+    if divider_work is not None:
+        with_divider = replace(initial, native_divider_work=divider_work,
+            peak_temporary_bytes=combined_measurement_peak(initial.coverage_receipts, initial.exterior_work,
+                initial.sequence_connection_work, sequence_polarity=initial.sequence_polarity_work,
+                aggregate_edge_work=initial.aggregate_edge_work,
+                native_separator_core_work=initial.native_separator_core_work,
+                contact_material_stage=initial.contact_material_stage,
+                native_separator_rail_stage=initial.native_separator_rail_stage,
+                native_source_terminal_work=initial.native_source_terminal_work,
+                native_compartment_work=initial.native_compartment_work, native_divider_work=divider_work))
+        plan = projection_snapshot_plan(original_inputs, with_divider, bounds)
     if portfolio is None or portfolio.plan != plan:
         raise ValueError('projection snapshot plan changed its exact original source allowance')
     contact = initial.contact_material_stage
-    initial_plan = plan
+    initial_plan = after_contact_plan
     recorded_contacts = original_inputs.contact_edge_observations
     if contact is not None:
         before_contact = replace(initial, contact_material_stage=None,
@@ -296,6 +321,7 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             replace(item, interior_refutation=None) for item in recorded_contacts))
     collector = ProjectionSnapshotCapture(initial_plan)
     contact_replayed = False
+    divider_replayed = False
 
     def replay_contact_admission(identities, overlap_edges):
         nonlocal contact_replayed
@@ -306,9 +332,33 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
                     or before.charged_value_visit_bound != contact.prior_snapshot_value_visits
                     or before.peak_retained_byte_bound != contact.prior_snapshot_peak_bytes):
                 raise ValueError('contact proof changed its canonical competitors or capture timing')
-            collector.reserve_source_measurement(plan)
+            collector.reserve_source_measurement(after_contact_plan)
             contact_replayed = True
         return recorded_contacts
+
+    def replay_native_ordinals(record_count):
+        nonlocal divider_replayed
+        before = collector.work
+        prior_peak = competing_contact_prior_peak(
+            before.plan.prior_source_peak_bytes, before.plan, before.peak_retained_byte_bound)
+        if (divider_replayed
+                or max(0, before.plan.maximum_value_visits - before.charged_value_visit_bound)
+                != divider_work.available_value_visits
+                or prior_peak != divider_work.persistent_input_bytes
+                or bounds.max_peak_temporary_bytes != divider_work.maximum_temporary_bytes):
+            raise ValueError('divider measurement changed its original competing phase allowance')
+        if divider is not None:
+            baseline, = (item for item in queries if item.query.purpose == QueryPurpose.SEQUENCE_BASELINE)
+            units, temporary = divider_scope_work(
+                record_count, len(inputs.observations), inputs.max_observations,
+                len(inputs.template.roles), len(baseline.query.trace_positions_px))
+            last = divider_work.steps[-1]
+            if (last.stage != NativeCompartmentStage.SOURCE_MEMBERSHIP or last.value_visit_bound != units
+                    or last.live_byte_bound != temporary + divider_work.retained_bytes):
+                raise ValueError('divider measurement changed its complete candidate role work')
+        collector.reserve_source_measurement(plan)
+        divider_replayed = True
+        return None if divider is None else divider.roles
     query_ids = tuple(item.query.query_id for item in original_inputs.sequence_measurement_sets)
     original_scopes = tuple(scope for scope in phase.competition_scopes
         if scope.input_context is not None
@@ -324,12 +374,14 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
         with source_identity_scope():
             replay = fit_template_phase_candidate_with_adjacency_relations(
                 original_inputs, projection_snapshot_capture=collector,
-                observe_competing_contacts=None if contact is None else replay_contact_admission)
+                observe_competing_contacts=None if contact is None else replay_contact_admission,
+                observe_native_ordinals=None if divider_work is None else replay_native_ordinals)
         replay_scopes = replay.result.competition_scopes
         if set(scope.scope_id for scope in replay_scopes) != set(scope.scope_id for scope in original_scopes):
             raise ValueError('projection snapshots changed their actual producing scope set')
     expected = collector.finish()
-    if expected != portfolio or contact is not None and not contact_replayed:
+    if (expected != portfolio or contact is not None and not contact_replayed
+            or divider_work is not None and not divider_replayed):
         raise ValueError('projection snapshots or paid work cannot replay from registered source inputs')
     return portfolio, {scope.scope_id: scope for scope in replay_scopes}
 
@@ -471,12 +523,15 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     by_query = {item.query.query_id: item for item in sequence}
     snapshots, captured_scopes = _replay_projection_snapshots(
         lane, production, inputs, phase, source_lane, queries, read_proof)
+    source_domains = (inputs.source_domain,)
+    if inputs.source_domain is not None and inputs.source_domain.native_ordinal_roles is not None:
+        source_domains += (replace(inputs.source_domain, native_ordinal_roles=None),)
     for scope in phase.competition_scopes:
         context = scope.input_context
         if (context is None or context.scale_px_per_mm != scales.width_axis_px_per_mm
                 or context.max_observations != inputs.max_observations):
             raise ValueError("complete phase producer lost its original inputs")
-        if (scope.source_domain != inputs.source_domain or scope.holder_span_px != inputs.holder_span_px
+        if (scope.source_domain not in source_domains or scope.holder_span_px != inputs.holder_span_px
                 or any(identity not in by_query for identity in context.sequence_measurement_query_ids)
                 or context.calibrated_nominal_grid_prior not in (None, inputs.calibrated_nominal_grid_prior)):
             raise ValueError("complete phase producer borrowed a foreign input domain")
@@ -627,6 +682,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             pre_source_visits += 0 if terminal is None else terminal.value_visit_bound
             compartment_work = measurement_work.native_compartment_work
             pre_source_visits += 0 if compartment_work is None else compartment_work.value_visit_bound
+            divider_work = measurement_work.native_divider_work
+            pre_source_visits += 0 if divider_work is None else divider_work.value_visit_bound
             contact = measurement_work.contact_material_stage
             pre_source_visits += 0 if contact is None else contact.value_visit_bound
             pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
@@ -647,6 +704,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 native_separator_rail_stage=rails,
                 native_source_terminal_work=terminal,
                 native_compartment_work=compartment_work,
+                native_divider_work=divider_work,
             )
             stripped_base = replace(
                 base,

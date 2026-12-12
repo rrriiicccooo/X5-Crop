@@ -8,6 +8,7 @@ from ...domain import Box, FiniteInterval, ObservationId, WorkspaceExtent
 from .axis_layout import axis_interval
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import AuthoritySide, BoundaryAxis
+from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_terminal_padding_model import NativeSourceTerminalPadding
 from .native_terminal_stock_protection import TerminalStockProtection
 from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation
@@ -27,6 +28,7 @@ class PhaseSourceDomain:
     interior_start_boundaries: tuple[ObservationId, ...] = ()
     terminal_stock_protections: tuple[TerminalStockProtection, ...] = ()
     complete_aperture_roles: tuple[ObservationId, ...] = ()
+    native_ordinal_roles: NativeOrdinalRoleEvidence | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -66,6 +68,10 @@ class PhaseSourceDomain:
                     or any(not isinstance(item, ObservationId) for item in self.complete_aperture_roles)
                     or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height))):
             raise ValueError("complete aperture roles require two distinct native edges on the original TIFF")
+        if self.native_ordinal_roles is not None and (
+                not isinstance(self.native_ordinal_roles, NativeOrdinalRoleEvidence)
+                or self.sampling_authority_box != Box(0,0,self.source_extent.width,self.source_extent.height)):
+            raise ValueError("measured native ordinals require the complete original TIFF domain")
         source_boundary_sides(self.sampling_authority_box, self.source_extent)
 
     def validate_registration(

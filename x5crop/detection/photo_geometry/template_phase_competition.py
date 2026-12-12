@@ -17,6 +17,7 @@ from .model import (
     PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     SPATIAL_SUPPORT_REGION_COUNT,
 )
+from .native_ordinal_role_evidence import ordinal_role_check_work
 from .output_model import sampling_authority_bounds
 from .observation_types import (
     BoundaryEdgeObservation,
@@ -312,6 +313,7 @@ def fit_template_phase(
     max_observations: int = 512,
     projection_snapshot_capture=None,
     observe_competing_contacts=None,
+    observe_native_ordinals=None,
 ) -> PhaseFitResult:
     """Fit `{phase, W, pitch}` without building a chain product."""
 
@@ -1260,7 +1262,8 @@ def fit_template_phase(
         canonical_projection_records, template=template,
     )
     source_clipped_retention = select_source_clipped_phase_retention(
-        projection_records, template=template, source_domain=source_domain,
+        projection_records, template=template, source_domain=(
+            None if source_domain is None else replace(source_domain, native_ordinal_roles=None)),
     )
     if not source_clipped_retention.record_scan_count:
         source_clipped_retention = None
@@ -1318,457 +1321,493 @@ def fit_template_phase(
             for original, projected, projection in canonical_projection_records
             if not crossed_front(original if projected is None else projected))
 
-    eligible_records: tuple[
-        tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None], ...
-    ] = (
-        tuple(
-            (projected, projection)
-            for _input, projected, projection in canonical_projection_records
-            if projected is not None
-            and respects_phase_anchor_authority_ceiling(projected)
-        )
-        if measurement_sets
-        else tuple(
-            (candidate, None)
-            for candidate in candidates
-            if _candidate_respects_holder(
-                candidate.fit, holder_span_px=holder_span_px,
-                holder_slack_px=width0 * 0.04,
+    def select_canonical_phase(canonical_projection_records):
+        eligible_records: tuple[
+            tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None], ...
+        ] = (
+            tuple(
+                (projected, projection)
+                for _input, projected, projection in canonical_projection_records
+                if projected is not None
+                and respects_phase_anchor_authority_ceiling(projected)
             )
-            and respects_phase_anchor_authority_ceiling(candidate)
-            and not crossed_front(candidate)
-        )
-    )
-    terminal_records = tuple(
-        (input_candidate, projection)
-        for input_candidate, projected, projection in canonical_projection_records
-        if projected is None
-    )
-    phase_anchor_authority_exceeded = any(
-        projected is not None
-        and not respects_phase_anchor_authority_ceiling(projected)
-        for _input, projected, _projection in canonical_projection_records
-    )
-
-    def record_rank(
-        record: tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None],
-    ) -> tuple[object, ...]:
-        candidate, projection = record
-        return (
-            *_candidate_model._rank(candidate),
-            (
-                3
-                if projection is None
-                or projection.basis
-                == PhaseCandidateProjectionBasis.DIRECT_BINDINGS
-                or projection.basis
-                == PhaseCandidateProjectionBasis.DIRECT_SEPARATOR_GAP
-                else 2
-                if projection.basis
-                == PhaseCandidateProjectionBasis.DIRECT_RANK_THREE
-                else 1
-                if projection.basis
-                == PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
-                else 0
-            ),
-            0 if projection is None else -len(projection.projected_out_bindings),
-            ()
-            if projection is None
+            if measurement_sets
             else tuple(
-                (item.role_index, str(item.observation_id))
-                for item in projection.projected_out_bindings
-            ),
+                (candidate, None)
+                for candidate in candidates
+                if _candidate_respects_holder(
+                    candidate.fit, holder_span_px=holder_span_px,
+                    holder_slack_px=width0 * 0.04,
+                )
+                and respects_phase_anchor_authority_ceiling(candidate)
+                and not crossed_front(candidate)
+            )
+        )
+        terminal_records = tuple(
+            (input_candidate, projection)
+            for input_candidate, projected, projection in canonical_projection_records
+            if projected is None
+        )
+        phase_anchor_authority_exceeded = any(
+            projected is not None
+            and not respects_phase_anchor_authority_ceiling(projected)
+            for _input, projected, _projection in canonical_projection_records
         )
 
-    # Equal projected geometry can still have different authority provenance.
-    # Continuous merging and selection below own any further reduction.
-    canonical_records = tuple(dict.fromkeys(eligible_records))
-    compatible = tuple(
-        record for record in canonical_records if record[0].residual_compatible
-    )
-    incompatible = tuple(
-        record for record in canonical_records if not record[0].residual_compatible
-    )
+        def record_rank(
+            record: tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None],
+        ) -> tuple[object, ...]:
+            candidate, projection = record
+            return (
+                *_candidate_model._rank(candidate),
+                (
+                    3
+                    if projection is None
+                    or projection.basis
+                    == PhaseCandidateProjectionBasis.DIRECT_BINDINGS
+                    or projection.basis
+                    == PhaseCandidateProjectionBasis.DIRECT_SEPARATOR_GAP
+                    else 2
+                    if projection.basis
+                    == PhaseCandidateProjectionBasis.DIRECT_RANK_THREE
+                    else 1
+                    if projection.basis
+                    == PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
+                    else 0
+                ),
+                0 if projection is None else -len(projection.projected_out_bindings),
+                ()
+                if projection is None
+                else tuple(
+                    (item.role_index, str(item.observation_id))
+                    for item in projection.projected_out_bindings
+                ),
+            )
 
-    ordered = tuple(sorted(compatible, key=record_rank, reverse=True))
-    best_record = ordered[0] if ordered else None
-    best = None if best_record is None else best_record[0]
-    best_projection = None if best_record is None else best_record[1]
-    runner_record: (
-        tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None] | None
-    ) = None
-    if len(ordered) > 1:
-        discrete: list[
-            tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None]
-        ] = []
-        for candidate_record in ordered[1:]:
-            assert best is not None
-            candidate = candidate_record[0]
-            if _state._same_continuous_placement(best.fit, candidate.fit):
-                best = _state._merge_continuous_placement(best, candidate)
-            else:
-                discrete.append(candidate_record)
-        runner_record = discrete[0] if discrete else None
-    runner = None if runner_record is None else runner_record[0]
-    runner_projection = None if runner_record is None else runner_record[1]
-    receipt = TemplateSearchReceipt(
-        observation_count=len(facts),
-        role_count=len(roles),
-        phase_lookup_count=len(seeds),
-        role_binding_count=len(seeds) * len(roles),
-        adjacency_relation_evaluation_count=len(relations),
-        local_refinement_lookup_count=0,
-        local_refinement_binding_count=(
-            0
-            if best is None
-            else len(best.fit.local_refinement_observation_ids)
-        ),
-        phase_hypothesis_count=len(seeds),
-        phase_offset_lookup_count=len(seeds),
-        lattice_fit_lookup_count=lattice_fit_work[0],
-        lattice_fit_evaluation_count=lattice_fit_work[1],
-        lattice_fit_reuse_count=lattice_fit_work[2],
-        lattice_fit_cache_peak_entry_count=lattice_fit_work[3],
-        direct_observation_count=len(direct),
-        inferred_role_count=(0 if best is None else len(best.fit.unbound_role_indices)),
-        peak_temporary_bytes=max(
-            seed_peak_bytes,
-            seed_peak_bytes + len(local_candidates) * len(roles) * 96
-            + lattice_fit_work[4],
-            len(seeds) * len(roles) * 32 + len(ordered) * len(roles) * 96,
-            overlap_validation_peak_bytes,
-        ) + (len(roles) * 128 if terminal_records else 0)
-        + 8 * len(canonical_projection_records) + fact_metadata_bytes,
-        candidate_direct_role_authority_evaluation_count=len(
-            candidate_authorities
-        ),
-        candidate_direct_role_authority_terminal_count=sum(
-            projected is None
-            for _input, projected, _projection in projection_records
-        ),
-        candidate_direct_role_authority_role_check_count=sum(
-            len(item.facts) for item in candidate_authorities
-        ),
-        candidate_direct_role_projection_evaluation_count=len(
-            projection_records
-        ),
-        candidate_direct_role_projection_success_count=sum(
-            projection.outcome
-            in {
-                PhaseCandidateProjectionOutcome.PROJECTED,
-                PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
-            }
-            for _input, _projected, projection in projection_records
-        ),
-        candidate_direct_role_projection_binding_count=sum(
-            len(projection.projected_out_bindings)
-            for _input, _projected, projection in projection_records
-            if projection.outcome == PhaseCandidateProjectionOutcome.PROJECTED
-        ),
-        candidate_nominal_grid_solve_count=sum(
-            projection.outcome
-            in {
-                PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
-                PhaseCandidateProjectionOutcome
-                .CALIBRATED_NOMINAL_GRID_CONFLICT,
-            }
-            for _input, _projected, projection in projection_records
-        ),
-        candidate_nominal_grid_solve_success_count=sum(
-            projection.outcome
-            == PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID
-            for _input, _projected, projection in projection_records
-        ),
-    )
-    receipt.validate_bounds()
-    if best is None:
-        if phase_anchor_authority_exceeded:
-            return finish(PhaseFitResult(
+        # Equal projected geometry can still have different authority provenance.
+        # Continuous merging and selection below own any further reduction.
+        canonical_records = tuple(dict.fromkeys(eligible_records))
+        compatible = tuple(
+            record for record in canonical_records if record[0].residual_compatible
+        )
+        incompatible = tuple(
+            record for record in canonical_records if not record[0].residual_compatible
+        )
+
+        ordered = tuple(sorted(compatible, key=record_rank, reverse=True))
+        best_record = ordered[0] if ordered else None
+        best = None if best_record is None else best_record[0]
+        best_projection = None if best_record is None else best_record[1]
+        runner_record: (
+            tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None] | None
+        ) = None
+        if len(ordered) > 1:
+            discrete: list[
+                tuple[_candidate_model._BoundFit, PhaseCandidateAuthorityProjection | None]
+            ] = []
+            for candidate_record in ordered[1:]:
+                assert best is not None
+                candidate = candidate_record[0]
+                if _state._same_continuous_placement(best.fit, candidate.fit):
+                    best = _state._merge_continuous_placement(best, candidate)
+                else:
+                    discrete.append(candidate_record)
+            runner_record = discrete[0] if discrete else None
+        runner = None if runner_record is None else runner_record[0]
+        runner_projection = None if runner_record is None else runner_record[1]
+        receipt = TemplateSearchReceipt(
+            observation_count=len(facts),
+            role_count=len(roles),
+            phase_lookup_count=len(seeds),
+            role_binding_count=len(seeds) * len(roles),
+            adjacency_relation_evaluation_count=len(relations),
+            local_refinement_lookup_count=0,
+            local_refinement_binding_count=(
+                0
+                if best is None
+                else len(best.fit.local_refinement_observation_ids)
+            ),
+            phase_hypothesis_count=len(seeds),
+            phase_offset_lookup_count=len(seeds),
+            lattice_fit_lookup_count=lattice_fit_work[0],
+            lattice_fit_evaluation_count=lattice_fit_work[1],
+            lattice_fit_reuse_count=lattice_fit_work[2],
+            lattice_fit_cache_peak_entry_count=lattice_fit_work[3],
+            direct_observation_count=len(direct),
+            inferred_role_count=(0 if best is None else len(best.fit.unbound_role_indices)),
+            peak_temporary_bytes=max(
+                seed_peak_bytes,
+                seed_peak_bytes + len(local_candidates) * len(roles) * 96
+                + lattice_fit_work[4],
+                len(seeds) * len(roles) * 32 + len(ordered) * len(roles) * 96,
+                overlap_validation_peak_bytes,
+            ) + (len(roles) * 128 if terminal_records else 0)
+            + 8 * len(canonical_projection_records) + fact_metadata_bytes,
+            candidate_direct_role_authority_evaluation_count=len(
+                candidate_authorities
+            ),
+            candidate_direct_role_authority_terminal_count=sum(
+                projected is None
+                for _input, projected, _projection in projection_records
+            ),
+            candidate_direct_role_authority_role_check_count=sum(
+                len(item.facts) for item in candidate_authorities
+            ),
+            candidate_direct_role_projection_evaluation_count=len(
+                projection_records
+            ),
+            candidate_direct_role_projection_success_count=sum(
+                projection.outcome
+                in {
+                    PhaseCandidateProjectionOutcome.PROJECTED,
+                    PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+                }
+                for _input, _projected, projection in projection_records
+            ),
+            candidate_direct_role_projection_binding_count=sum(
+                len(projection.projected_out_bindings)
+                for _input, _projected, projection in projection_records
+                if projection.outcome == PhaseCandidateProjectionOutcome.PROJECTED
+            ),
+            candidate_nominal_grid_solve_count=sum(
+                projection.outcome
+                in {
+                    PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
+                    PhaseCandidateProjectionOutcome
+                    .CALIBRATED_NOMINAL_GRID_CONFLICT,
+                }
+                for _input, _projected, projection in projection_records
+            ),
+            candidate_nominal_grid_solve_success_count=sum(
+                projection.outcome
+                == PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID
+                for _input, _projected, projection in projection_records
+            ),
+        )
+        receipt.validate_bounds()
+        if best is None:
+            if phase_anchor_authority_exceeded:
+                return PhaseFitResult(
+                    template,
+                    None,
+                    None,
+                    PhaseFitStatus.UNRESOLVED,
+                    "direct separator refit exceeded pre-refit phase-anchor authority",
+                    receipt,
+                    direct_ids,
+                    PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
+                    _native_phase_retention=native_retention,
+                    _source_clipped_phase_retention=source_clipped_retention,
+                )
+            raw_compatible = tuple(
+                sorted(
+                    (
+                        (input_candidate, projection)
+                        for input_candidate, projected, projection in canonical_projection_records
+                        if projected is None and input_candidate.residual_compatible
+                    ),
+                    key=record_rank,
+                    reverse=True,
+                )
+            )
+            if raw_compatible and measurement_sets:
+                diagnostic_best, best_projection = raw_compatible[0]
+                diagnostic_runner_record = next(
+                    (
+                        (item, projection)
+                        for pool in (
+                            raw_compatible[1:],
+                            sorted(terminal_records, key=record_rank, reverse=True),
+                        )
+                        for item, projection in pool
+                        if not _state._same_continuous_placement(
+                            diagnostic_best.fit,
+                            item.fit,
+                        )
+                    ),
+                    None,
+                )
+                diagnostic_runner = (
+                    None if diagnostic_runner_record is None
+                    else diagnostic_runner_record[0]
+                )
+                runner_projection = (
+                    None if diagnostic_runner_record is None
+                    else diagnostic_runner_record[1]
+                )
+                return PhaseFitResult(
+                    template=template,
+                    best=diagnostic_best.fit,
+                    runner_up=(
+                        None if diagnostic_runner is None else diagnostic_runner.fit
+                    ),
+                    status=PhaseFitStatus.UNRESOLVED,
+                    ambiguity_reason=best_projection.reason,
+                    receipt=replace(
+                        receipt,
+                        inferred_role_count=len(
+                            diagnostic_best.fit.unbound_role_indices
+                        ),
+                    ),
+                    registered_direct_observation_ids=direct_ids,
+                    failure_kind=_state._projection_failure_kind(
+                        best_projection.outcome
+                    ),
+                    winner_basis=None,
+                    best_phase_candidate_authority_projection=best_projection,
+                    runner_phase_candidate_authority_projection=runner_projection,
+                    _native_phase_retention=native_retention,
+                    _source_clipped_phase_retention=source_clipped_retention,
+                )
+            # A bounded, anchored fit remains useful as a pre-Gate proposal even
+            # when every complete interpretation carries direct residual
+            # counterevidence.  Keep the strongest deterministic fit and one
+            # discrete runner for diagnosis; the unresolved status and typed
+            # mismatch continue to withhold candidate and auto authority.
+            residual_counterevidence_records = tuple(
+                sorted(
+                    (*canonical_records, *terminal_records),
+                    key=record_rank,
+                    reverse=True,
+                )
+            )
+            if residual_counterevidence_records:
+                diagnostic_best, best_projection = (
+                    residual_counterevidence_records[0]
+                )
+                diagnostic_runner_record = next(
+                    (
+                        record
+                        for record in residual_counterevidence_records[1:]
+                        if not _state._same_continuous_placement(
+                            diagnostic_best.fit,
+                            record[0].fit,
+                        )
+                    ),
+                    None,
+                )
+                diagnostic_runner = (
+                    None
+                    if diagnostic_runner_record is None
+                    else diagnostic_runner_record[0]
+                )
+                runner_projection = (
+                    None
+                    if diagnostic_runner_record is None
+                    else diagnostic_runner_record[1]
+                )
+                calibrated = (
+                    diagnostic_best.fit.calibrated_nominal_grid_fit_state
+                    is not None
+                )
+                return PhaseFitResult(
+                    template=template,
+                    best=diagnostic_best.fit,
+                    runner_up=(
+                        None
+                        if diagnostic_runner is None
+                        else diagnostic_runner.fit
+                    ),
+                    status=PhaseFitStatus.UNRESOLVED,
+                    ambiguity_reason=(
+                        "all complete anchored phase fits exceed the direct "
+                        "residual compatibility contract"
+                    ),
+                    receipt=replace(
+                        receipt,
+                        inferred_role_count=len(
+                            diagnostic_best.fit.unbound_role_indices
+                        ),
+                    ),
+                    registered_direct_observation_ids=direct_ids,
+                    failure_kind=PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
+                    winner_basis=None,
+                    retained_proposal_basis=(
+                        PhaseRetainedProposalBasis
+                        .CALIBRATED_NOMINAL_GRID_WITH_RESIDUAL_COUNTEREVIDENCE
+                        if calibrated
+                        else PhaseRetainedProposalBasis
+                        .DIRECT_LATTICE_WITH_RESIDUAL_COUNTEREVIDENCE
+                    ),
+                    best_phase_candidate_authority_projection=best_projection,
+                    runner_phase_candidate_authority_projection=(
+                        runner_projection
+                    ),
+                    _native_phase_retention=native_retention,
+                    _source_clipped_phase_retention=source_clipped_retention,
+                )
+            return PhaseFitResult(
                 template,
                 None,
                 None,
                 PhaseFitStatus.UNRESOLVED,
-                "direct separator refit exceeded pre-refit phase-anchor authority",
+                "no residual-compatible direct observation matched the fixed template",
                 receipt,
                 direct_ids,
                 PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
                 _native_phase_retention=native_retention,
                 _source_clipped_phase_retention=source_clipped_retention,
-            ))
-        raw_compatible = tuple(
-            sorted(
-                (
-                    (input_candidate, projection)
-                    for input_candidate, projected, projection in canonical_projection_records
-                    if projected is None and input_candidate.residual_compatible
-                ),
-                key=record_rank,
-                reverse=True,
             )
+        contradictory_runner_record = max(
+            (
+                record
+                for record in (*incompatible, *terminal_records)
+                for item in (record[0],)
+                if (
+                    not item.residual_compatible
+                    or (
+                        record[1] is not None
+                        and record[1].outcome
+                        == PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID_CONFLICT
+                        and record[1].input_direct_role_authority.state
+                        == EvidenceState.SUPPORTED
+                        and not record[1].projected_out_bindings
+                    )
+                )
+                and item.fit.phase_support_count > best.fit.phase_support_count
+                and (
+                    not _state._same_continuous_placement(item.fit, best.fit)
+                    or not _state._intervals_overlap(
+                        FiniteInterval(
+                            item.fit.pitch_fit.pitch_interval_px.minimum,
+                            item.fit.pitch_fit.pitch_interval_px.maximum,
+                        ),
+                        FiniteInterval(
+                            best.fit.pitch_fit.pitch_interval_px.minimum,
+                            best.fit.pitch_fit.pitch_interval_px.maximum,
+                        ),
+                    )
+                )
+            ),
+            key=record_rank,
+            default=None,
         )
-        if raw_compatible and measurement_sets:
-            diagnostic_best, best_projection = raw_compatible[0]
-            diagnostic_runner_record = next(
-                (
-                    (item, projection)
-                    for pool in (
-                        raw_compatible[1:],
-                        sorted(terminal_records, key=record_rank, reverse=True),
-                    )
-                    for item, projection in pool
-                    if not _state._same_continuous_placement(
-                        diagnostic_best.fit,
-                        item.fit,
-                    )
-                ),
-                None,
-            )
-            diagnostic_runner = (
-                None if diagnostic_runner_record is None
-                else diagnostic_runner_record[0]
-            )
-            runner_projection = (
-                None if diagnostic_runner_record is None
-                else diagnostic_runner_record[1]
-            )
-            return finish(PhaseFitResult(
-                template=template,
-                best=diagnostic_best.fit,
-                runner_up=(
-                    None if diagnostic_runner is None else diagnostic_runner.fit
-                ),
-                status=PhaseFitStatus.UNRESOLVED,
-                ambiguity_reason=best_projection.reason,
-                receipt=replace(
-                    receipt,
-                    inferred_role_count=len(
-                        diagnostic_best.fit.unbound_role_indices
-                    ),
-                ),
-                registered_direct_observation_ids=direct_ids,
-                failure_kind=_state._projection_failure_kind(
-                    best_projection.outcome
-                ),
-                winner_basis=None,
-                best_phase_candidate_authority_projection=best_projection,
-                runner_phase_candidate_authority_projection=runner_projection,
-                _native_phase_retention=native_retention,
-                _source_clipped_phase_retention=source_clipped_retention,
-            ))
-        # A bounded, anchored fit remains useful as a pre-Gate proposal even
-        # when every complete interpretation carries direct residual
-        # counterevidence.  Keep the strongest deterministic fit and one
-        # discrete runner for diagnosis; the unresolved status and typed
-        # mismatch continue to withhold candidate and auto authority.
-        residual_counterevidence_records = tuple(
-            sorted(
-                (*canonical_records, *terminal_records),
-                key=record_rank,
-                reverse=True,
-            )
+        contradictory_runner = (
+            None
+            if contradictory_runner_record is None
+            else contradictory_runner_record[0]
         )
-        if residual_counterevidence_records:
-            diagnostic_best, best_projection = (
-                residual_counterevidence_records[0]
-            )
-            diagnostic_runner_record = next(
-                (
-                    record
-                    for record in residual_counterevidence_records[1:]
-                    if not _state._same_continuous_placement(
-                        diagnostic_best.fit,
-                        record[0].fit,
-                    )
-                ),
-                None,
-            )
-            diagnostic_runner = (
-                None
-                if diagnostic_runner_record is None
-                else diagnostic_runner_record[0]
-            )
-            runner_projection = (
-                None
-                if diagnostic_runner_record is None
-                else diagnostic_runner_record[1]
-            )
-            calibrated = (
-                diagnostic_best.fit.calibrated_nominal_grid_fit_state
-                is not None
-            )
-            return finish(PhaseFitResult(
-                template=template,
-                best=diagnostic_best.fit,
-                runner_up=(
-                    None
-                    if diagnostic_runner is None
-                    else diagnostic_runner.fit
-                ),
-                status=PhaseFitStatus.UNRESOLVED,
-                ambiguity_reason=(
-                    "all complete anchored phase fits exceed the direct "
-                    "residual compatibility contract"
-                ),
-                receipt=replace(
-                    receipt,
-                    inferred_role_count=len(
-                        diagnostic_best.fit.unbound_role_indices
+        if contradictory_runner is not None:
+            runner = contradictory_runner
+            runner_projection = contradictory_runner_record[1]
+            winner_basis = None
+        elif runner is None:
+            rejected_runner = (
+                max(
+                    (
+                        record
+                        for record in terminal_records
+                        for candidate in (record[0],)
+                        if not _state._same_continuous_placement(best.fit, candidate.fit)
                     ),
-                ),
-                registered_direct_observation_ids=direct_ids,
-                failure_kind=PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
-                winner_basis=None,
-                retained_proposal_basis=(
-                    PhaseRetainedProposalBasis
-                    .CALIBRATED_NOMINAL_GRID_WITH_RESIDUAL_COUNTEREVIDENCE
-                    if calibrated
-                    else PhaseRetainedProposalBasis
-                    .DIRECT_LATTICE_WITH_RESIDUAL_COUNTEREVIDENCE
-                ),
-                best_phase_candidate_authority_projection=best_projection,
-                runner_phase_candidate_authority_projection=(
-                    runner_projection
-                ),
-                _native_phase_retention=native_retention,
-                _source_clipped_phase_retention=source_clipped_retention,
-            ))
-        return finish(PhaseFitResult(
+                    key=record_rank,
+                    default=None,
+                )
+                if measurement_sets
+                else None
+            )
+            if rejected_runner is None:
+                winner_basis = PhaseWinnerBasis.ONLY_PHYSICAL_FIT
+            else:
+                runner, runner_projection = rejected_runner
+                winner_basis = PhaseWinnerBasis.UNIQUE_DIRECT_ROLE_AUTHORITY
+        else:
+            winner_basis = _clear_winner_basis(best, runner)
+        if winner_basis is not None:
+            competitor_index = _unseparated_completion_competitor(
+                best, tuple(record[0] for record in ordered),
+            )
+            if competitor_index is not None:
+                runner, runner_projection = ordered[competitor_index]
+                winner_basis = None
+        if winner_basis is not None:
+            status = PhaseFitStatus.RESOLVED
+            reason = None
+            failure_kind = None
+        else:
+            status = PhaseFitStatus.AMBIGUOUS
+            topology_ambiguous = (
+                runner is not None
+                and _state._topology_signature(best.fit)
+                != _state._topology_signature(runner.fit)
+                and bool(
+                    _state._topology_signature(best.fit)
+                    or _state._topology_signature(runner.fit)
+                )
+            )
+            reason = (
+                "multiple physically legal adjacency topologies remain"
+                if topology_ambiguous
+                else "higher-support direct evidence contradicts the selected fixed template"
+                if contradictory_runner is not None
+                else "runner-up is not clearly separated from the best template"
+            )
+            failure_kind = (
+                PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS
+                if topology_ambiguous
+                else PhaseFailureKind.DISCRETE_PHASE_AMBIGUOUS
+            )
+        terminal_diagnostic_record = max(
+            terminal_records, key=record_rank, default=None,
+        )
+        return PhaseFitResult(
             template,
-            None,
-            None,
-            PhaseFitStatus.UNRESOLVED,
-            "no residual-compatible direct observation matched the fixed template",
+            best.fit,
+            None if runner is None else runner.fit,
+            status,
+            reason,
             receipt,
             direct_ids,
-            PhaseFailureKind.FIXED_TEMPLATE_MISMATCH,
+            failure_kind,
+            winner_basis,
+            best_phase_candidate_authority_projection=best_projection,
+            runner_phase_candidate_authority_projection=runner_projection,
             _native_phase_retention=native_retention,
             _source_clipped_phase_retention=source_clipped_retention,
-        ))
-    contradictory_runner_record = max(
-        (
-            record
-            for record in (*incompatible, *terminal_records)
-            for item in (record[0],)
-            if (
-                not item.residual_compatible
-                or (
-                    record[1] is not None
-                    and record[1].outcome
-                    == PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID_CONFLICT
-                    and record[1].input_direct_role_authority.state
-                    == EvidenceState.SUPPORTED
-                    and not record[1].projected_out_bindings
+            _terminal_diagnostic=(
+                None
+                if terminal_diagnostic_record is None
+                else _TerminalPhaseDiagnostic(
+                    terminal_diagnostic_record[0].fit,
+                    terminal_diagnostic_record[1],
                 )
-            )
-            and item.fit.phase_support_count > best.fit.phase_support_count
-            and (
-                not _state._same_continuous_placement(item.fit, best.fit)
-                or not _state._intervals_overlap(
-                    FiniteInterval(
-                        item.fit.pitch_fit.pitch_interval_px.minimum,
-                        item.fit.pitch_fit.pitch_interval_px.maximum,
-                    ),
-                    FiniteInterval(
-                        best.fit.pitch_fit.pitch_interval_px.minimum,
-                        best.fit.pitch_fit.pitch_interval_px.maximum,
-                    ),
-                )
-            )
-        ),
-        key=record_rank,
-        default=None,
-    )
-    contradictory_runner = (
-        None
-        if contradictory_runner_record is None
-        else contradictory_runner_record[0]
-    )
-    if contradictory_runner is not None:
-        runner = contradictory_runner
-        runner_projection = contradictory_runner_record[1]
-        winner_basis = None
-    elif runner is None:
-        rejected_runner = (
-            max(
-                (
-                    record
-                    for record in terminal_records
-                    for candidate in (record[0],)
-                    if not _state._same_continuous_placement(best.fit, candidate.fit)
-                ),
-                key=record_rank,
-                default=None,
-            )
-            if measurement_sets
-            else None
+            ),
         )
-        if rejected_runner is None:
-            winner_basis = PhaseWinnerBasis.ONLY_PHYSICAL_FIT
-        else:
-            runner, runner_projection = rejected_runner
-            winner_basis = PhaseWinnerBasis.UNIQUE_DIRECT_ROLE_AUTHORITY
-    else:
-        winner_basis = _clear_winner_basis(best, runner)
-    if winner_basis is not None:
-        competitor_index = _unseparated_completion_competitor(
-            best, tuple(record[0] for record in ordered),
-        )
-        if competitor_index is not None:
-            runner, runner_projection = ordered[competitor_index]
-            winner_basis = None
-    if winner_basis is not None:
-        status = PhaseFitStatus.RESOLVED
-        reason = None
-        failure_kind = None
-    else:
-        status = PhaseFitStatus.AMBIGUOUS
-        topology_ambiguous = (
-            runner is not None
-            and _state._topology_signature(best.fit)
-            != _state._topology_signature(runner.fit)
-            and bool(
-                _state._topology_signature(best.fit)
-                or _state._topology_signature(runner.fit)
-            )
-        )
-        reason = (
-            "multiple physically legal adjacency topologies remain"
-            if topology_ambiguous
-            else "higher-support direct evidence contradicts the selected fixed template"
-            if contradictory_runner is not None
-            else "runner-up is not clearly separated from the best template"
-        )
-        failure_kind = (
-            PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS
-            if topology_ambiguous
-            else PhaseFailureKind.DISCRETE_PHASE_AMBIGUOUS
-        )
-    terminal_diagnostic_record = max(
-        terminal_records, key=record_rank, default=None,
-    )
-    return finish(PhaseFitResult(
-        template,
-        best.fit,
-        None if runner is None else runner.fit,
-        status,
-        reason,
-        receipt,
-        direct_ids,
-        failure_kind,
-        winner_basis,
-        best_phase_candidate_authority_projection=best_projection,
-        runner_phase_candidate_authority_projection=runner_projection,
-        _native_phase_retention=native_retention,
-        _source_clipped_phase_retention=source_clipped_retention,
-        _terminal_diagnostic=(
-            None
-            if terminal_diagnostic_record is None
-            else _TerminalPhaseDiagnostic(
-                terminal_diagnostic_record[0].fit,
-                terminal_diagnostic_record[1],
-            )
-        ),
-    ))
+
+
+    def consistent_with_native_ordinals(records, evidence):
+        if scale_px_per_mm is None or not records or not sequence_measurement_sets:
+            return records
+        scale = _candidate_model._positive(scale_px_per_mm)
+        transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale.maximum) // 2
+        traces = sequence_measurement_sets[0].query.trace_positions_px
+        work_per_record = ordinal_role_check_work(len(roles), len(traces))
+        by_id = {edge.observation_id: edge for edge in observations}
+        survivors = []
+        for original, projected, projection in records:
+            variants = (original.fit,) if projected is None else (original.fit, projected.fit)
+            conflicts, _ = evidence.role_conflicts(
+                variants, by_id, transition_guard_px=transition_guard, work_limit=work_per_record)
+            if not conflicts:
+                survivors.append((original, projected, projection))
+        return tuple(survivors)
+
+    known_ordinals = None if source_domain is None else source_domain.native_ordinal_roles
+    if known_ordinals is not None:
+        canonical_projection_records = consistent_with_native_ordinals(canonical_projection_records, known_ordinals)
+    result = select_canonical_phase(canonical_projection_records)
+    if (result.status == PhaseFitStatus.AMBIGUOUS and source_domain is not None
+            and known_ordinals is None and observe_native_ordinals is not None and sequence_measurement_sets):
+        measured = observe_native_ordinals(len(canonical_projection_records))
+        if measured is not None:
+            source_domain = replace(source_domain, native_ordinal_roles=measured)
+            survivors = consistent_with_native_ordinals(canonical_projection_records, measured)
+            if len(survivors) != len(canonical_projection_records):
+                measured_result = select_canonical_phase(survivors)
+                result = replace(measured_result, receipt=replace(measured_result.receipt,
+                    peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,
+                                             measured_result.receipt.peak_temporary_bytes)))
+    return finish(result)
 
 
 def _clear_winner_basis(

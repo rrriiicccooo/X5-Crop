@@ -576,7 +576,8 @@ def reconstruct_photo_geometry(
                     exterior_value_visit_bound=max(0, exterior_remaining),
                     exterior_prior_retained_bytes=exterior_retained, partial_contact_stage=contact_stage,
                     native_stock_partition=lane.native_stock_partition,
-                    contact_separator_reads=lane.native_contact_separator_reads)
+                    contact_separator_reads=lane.native_contact_separator_reads,
+                    divider_ordinals=lane.native_divider_ordinals)
                 common_h_output=photo_frame_output_attempt.common_output
                 common_h_authority=photo_frame_output_attempt.authority
         if global_common_size_recovery_required(lane,common_h_output,common_h_authority,

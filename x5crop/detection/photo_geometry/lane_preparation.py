@@ -1591,12 +1591,58 @@ def prepare_template_lane(
             ))
         return phase_input.contact_edge_observations
 
+    divider_ordinals = None
+
+    def observe_native_ordinals(record_count):
+        nonlocal work, divider_ordinals, phase_input
+        if (not full_source_lane or snapshot_capture is None or pitch_lattice_bound_exceeded
+                or any(item is not None for item in (material_compartments,guarded_ordinals,native_stock_partition,
+                                                     optical_ordinals,single_aperture))):
+            return None
+        from .native_divider_ordinal import measure_divider_ordinals
+        from .native_ordinal_role_evidence import divider_scope_work
+        from .projection_snapshot_context import competing_contact_prior_peak
+
+        captured = snapshot_capture.work
+        bounds = measurement_plan.pixel_bounds
+        prior_peak = competing_contact_prior_peak(captured.plan.prior_source_peak_bytes,captured.plan,
+                                                  captured.peak_retained_byte_bound)
+        budget = NativeCompartmentBudget(field.source_id,lane.domain.lane_id,
+            available_value_visits=max(0,captured.plan.maximum_value_visits-captured.charged_value_visit_bound),
+            persistent_input_bytes=prior_peak,maximum_temporary_bytes=bounds.max_peak_temporary_bytes)
+        visits, temporary = divider_scope_work(
+            record_count, len(phase_input.observations), phase_input.max_observations,
+            len(template.roles), len(sequence_baseline.query.trace_positions_px))
+        # Reserve the scope scan before allowing an independent partition to
+        # retire any of the already projected interpretations.
+        divider_ordinals = measure_divider_ordinals(field,sequence_baseline.query,content_observations,
+            topology_sequence_edges,{edge.observation_id:edge for edge in (
+                *topology_sequence_edges,*cross_height_edges,*broad_material_edges)},
+            {point.transition_id:point for parent in (sequence_baseline,*sequence_measurement_sets)
+             for point in (*parent.transitions,*parent.cross_height_transitions,*parent.broad_material_transitions)},
+            raw_material_bands,
+            sequence_measurement_sets,measurement_plan.template_spec,budget)
+        if divider_ordinals is not None and not budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, visits, temporary):
+            divider_ordinals = None
+        paid = budget.work(budget.retained_bytes if divider_ordinals is not None else 0)
+        if paid is not None:
+            work = replace(work,native_divider_work=paid,
+                peak_temporary_bytes=max(work.peak_temporary_bytes,paid.source_peak_bytes,
+                                         work.late_stage_peak_temporary_bytes+paid.retained_bytes))
+            snapshot_capture.reserve_source_measurement(projection_snapshot_plan(phase_input,work,bounds))
+        if divider_ordinals is None:
+            return None
+        evidence = divider_ordinals.roles
+        phase_input = replace(phase_input,source_domain=replace(phase_input.source_domain,native_ordinal_roles=evidence))
+        return evidence
+
     phase_candidate = (
         TemplatePhaseCandidateCompetition(base_phase, ())
         if base_phase.status == PhaseFitStatus.BOUND_EXCEEDED
         else fit_template_phase_candidate_with_adjacency_relations(
             phase_input, projection_snapshot_capture=snapshot_capture,
             observe_competing_contacts=observe_competing_contacts,
+            observe_native_ordinals=observe_native_ordinals,
         )
     )
     phase_projection_snapshots = None if snapshot_capture is None else snapshot_capture.finish()
@@ -1606,7 +1652,8 @@ def prepare_template_lane(
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, work.coherent_cross_role_work,
             snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
+            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
+            work.native_divider_work))
     if pitch_lattice_bound_exceeded:
         phase_candidate = replace(
             phase_candidate,
@@ -1667,7 +1714,8 @@ def prepare_template_lane(
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,work.projection_snapshot_work,
             work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
+            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
+            work.native_divider_work))
     selected_width_phase = apply_placement_source_frame_width(
         phase_candidate.result,
         source_frame_width_authority,
@@ -1753,7 +1801,8 @@ def prepare_template_lane(
             work.sequence_connection_work, work.coarse_native_association_work, work.native_continuity_work,
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work,
             work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
+            work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
+            work.native_divider_work))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1811,7 +1860,8 @@ def prepare_template_lane(
                        work.sequence_connection_work,association_work,work.native_continuity_work,
                        width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
                        work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-                       work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
+                       work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
+            work.native_divider_work))
     continuity = prepare_native_continuity(
         field, base_cross, registered.measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1825,12 +1875,14 @@ def prepare_template_lane(
                 work.sequence_connection_work,work.coarse_native_association_work,continuity.work,
                 width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
                 work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
-                work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work))
+                work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
+            work.native_divider_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)
     registered = replace(registered, coarse_native_associations=associations,
-                         native_continuity=continuity, measurement_work=work)
+                         native_continuity=continuity, measurement_work=work,
+                         native_divider_ordinals=divider_ordinals)
     context = prepare_template_cross_context(
         registered, base_cross, template=template, phase=phase,
         source_geometry=source_geometry,

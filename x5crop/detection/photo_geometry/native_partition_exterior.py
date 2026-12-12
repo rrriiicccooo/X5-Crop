@@ -240,14 +240,35 @@ def contact_anchored_exterior_plan(reads, scope, protected_trace, *, source_id):
     domain = scope.domain
     shape = ((domain.source_extent.width, domain.source_extent.height) if domain.width_axis.value == "x"
              else (domain.source_extent.height, domain.source_extent.width))
-    trace_length, normal_length = shape
     anchors = tuple(read.refutation.exterior_anchor for read in reads
         if read.refutation is not None and read.refutation.exterior_anchor is not None
         and (read.plan.source_id, read.plan.lane_id, read.plan.width_axis, read.plan.source_shape)
         == (source_id, scope.original_top_query.lane_id, domain.width_axis, shape))
+    return _anchored_exterior_columns(anchors,scope,protected_trace,shape)
+
+
+def divider_anchored_exterior_plan(assessment, scope, protected_trace, *, source_id):
+    """Read original exterior columns from the same independently ordered strip."""
+    from .native_divider_ordinal import DividerOrdinalMeasurement
+
+    domain = scope.domain
+    shape = ((domain.source_extent.width,domain.source_extent.height) if domain.width_axis.value == 'x'
+             else (domain.source_extent.height,domain.source_extent.width))
+    if (not isinstance(assessment,DividerOrdinalMeasurement)
+            or (assessment.source_id,assessment.lane_id,assessment.width_axis,assessment.source_shape)
+            != (source_id,scope.original_top_query.lane_id,domain.width_axis,shape)
+            or assessment.roles.direction != domain.direction
+            or len(assessment.roles.compartments) != len(domain.role_observation_ids)//2):
+        return None
+    anchors = tuple(read.exterior_anchor for read in assessment.dividers if read.exterior_anchor is not None)
+    return _anchored_exterior_columns(anchors,scope,protected_trace,shape)
+
+
+def _anchored_exterior_columns(anchors, scope, protected_trace, shape):
     if (len({anchor.trace_px for anchor in anchors}) < 2
             or len({anchor.exterior_rgb for anchor in anchors}) != 1):
         return None
+    trace_length,normal_length = shape
     first = max(0, math.floor(protected_trace.minimum + .5))
     past = min(trace_length, math.ceil(protected_trace.maximum + .5))
     if not 0 <= first < past <= trace_length:

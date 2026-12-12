@@ -179,6 +179,9 @@ stage's common window from the complete historical set. Passing some stages stil
 Where the film leader meets the image along a curve, X5 Crop can use the measured transition and the connected image
 in the first source compartment to check positioning interpretations. Unmeasured areas remain uncertain and the crop
 still has to pass protection checks for the whole photo.
+When all film-base dividers can be verified in the scan, the program can also check photo order against the image
+content in each compartment. The first and last compartments extend to the TIFF edges. Every crop must still pass
+the content protection and margin checks.
 When the photo order is confirmed and several short-axis positions remain plausible, measured separators and scan edges
 can establish the complete visible area of each photo. The fixed crop must protect that area and all uncertain pixels
 at the film end before automatic output.

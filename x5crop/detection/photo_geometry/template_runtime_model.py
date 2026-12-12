@@ -132,6 +132,7 @@ from .aggregate_edge_work import (
     validate_aggregate_edge_work_stages,
 )
 from .native_compartment_work import NativeCompartmentWork
+from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_optical_aperture_ordinals import OpticalApertureOrdinalRead, paired_terminal_stock_protections
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 
@@ -140,7 +141,8 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
                           source_width_chain_retained_bytes=0, sequence_polarity=None,
                           coherent_cross_role=None, projection_snapshot_work=None,
                           aggregate_edge_work=(), native_separator_core_work=None, contact_material_stage=None,
-                          native_separator_rail_stage=None, native_source_terminal_work=None, native_compartment_work=None):
+                          native_separator_rail_stage=None, native_source_terminal_work=None, native_compartment_work=None,
+                          native_divider_work=None):
     original = max([0 if exterior is None else exterior.peak_temporary_bytes,
                     *(item.peak_temporary_bytes for item in coverage)])
     polarity_persistent = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes
@@ -159,18 +161,20 @@ def late_measurement_peak(coverage, exterior, sequence=None, association=None, c
             + (0 if projection_snapshot_work is None else projection_snapshot_work.retained_byte_bound)
             + (0 if native_separator_rail_stage is None else native_separator_rail_stage.retained_byte_bound)
             + (0 if native_source_terminal_work is None else native_source_terminal_work.retained_byte_bound)
-            + (0 if contact_material_stage is None else contact_material_stage.retained_bytes))
+            + (0 if contact_material_stage is None else contact_material_stage.retained_bytes)
+            + (0 if native_divider_work is None else native_divider_work.retained_bytes))
 
 
 def combined_measurement_peak(coverage, exterior, sequence=None, association=None, continuity=None,
                               source_width_chain_retained_bytes=0, sequence_polarity=None,
                               coherent_cross_role=None, projection_snapshot_work=None,
                               aggregate_edge_work=(), native_separator_core_work=None, contact_material_stage=None,
-                              native_separator_rail_stage=None, native_source_terminal_work=None, native_compartment_work=None):
+                              native_separator_rail_stage=None, native_source_terminal_work=None, native_compartment_work=None,
+                              native_divider_work=None):
     late = late_measurement_peak(coverage,exterior,sequence,association,continuity,
                                source_width_chain_retained_bytes,sequence_polarity,coherent_cross_role,
                                projection_snapshot_work,aggregate_edge_work,native_separator_core_work,contact_material_stage,
-                               native_separator_rail_stage, native_source_terminal_work, native_compartment_work)
+                               native_separator_rail_stage, native_source_terminal_work, native_compartment_work, native_divider_work)
     polarity_peak = (0 if sequence_polarity is None or not sequence_polarity.peak_temporary_bytes else
                      sequence_polarity.persistent_input_bytes + sequence_polarity.peak_temporary_bytes)
     coherent_peak = (0 if coherent_cross_role is None or not coherent_cross_role.peak_temporary_byte_bound
@@ -190,7 +194,8 @@ def combined_measurement_peak(coverage, exterior, sequence=None, association=Non
                0 if native_separator_rail_stage is None else native_separator_rail_stage.source_peak_bytes,
                0 if native_source_terminal_work is None else native_source_terminal_work.source_peak_bytes,
                0 if native_compartment_work is None else native_compartment_work.source_peak_bytes,
-               0 if contact_material_stage is None else contact_material_stage.source_peak_bytes)
+               0 if contact_material_stage is None else contact_material_stage.source_peak_bytes,
+               0 if native_divider_work is None else native_divider_work.source_peak_bytes)
 
 
 @dataclass(frozen=True)
@@ -218,6 +223,7 @@ class TemplateMeasurementWorkReceipt:
     native_separator_rail_stage: NativeSeparatorRailStage | None = None
     native_source_terminal_work: NativeSourceTerminalWork | None = None
     native_compartment_work: NativeCompartmentWork | None = None
+    native_divider_work: NativeCompartmentWork | None = None
 
     @property
     def late_stage_peak_temporary_bytes(self):
@@ -225,7 +231,8 @@ class TemplateMeasurementWorkReceipt:
             self.coarse_native_association_work,self.native_continuity_work,self.source_width_chain_retained_bytes,
             self.sequence_polarity_work,self.coherent_cross_role_work,self.projection_snapshot_work,
             self.aggregate_edge_work,self.native_separator_core_work,self.contact_material_stage,
-            self.native_separator_rail_stage, self.native_source_terminal_work, self.native_compartment_work)
+            self.native_separator_rail_stage, self.native_source_terminal_work, self.native_compartment_work,
+            self.native_divider_work)
 
     @property
     def peak_source_value_visit_bound(self) -> int:
@@ -234,6 +241,7 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.native_separator_rail_stage is None else self.native_separator_rail_stage.value_visit_bound)
                 + (0 if self.native_source_terminal_work is None else self.native_source_terminal_work.value_visit_bound)
                 + (0 if self.native_compartment_work is None else self.native_compartment_work.value_visit_bound)
+                + (0 if self.native_divider_work is None else self.native_divider_work.value_visit_bound)
                 + (0 if self.contact_material_stage is None else self.contact_material_stage.value_visit_bound)
                 + sum(item.peak_source_value_visit_bound + item.native_texture_value_visit_bound
                     for item in self.coverage_receipts)
@@ -255,6 +263,7 @@ class TemplateMeasurementWorkReceipt:
                 + (0 if self.native_separator_rail_stage is None else self.native_separator_rail_stage.retained_byte_bound)
                 + (0 if self.native_source_terminal_work is None else self.native_source_terminal_work.retained_byte_bound)
                 + (0 if self.native_compartment_work is None else self.native_compartment_work.retained_bytes)
+                + (0 if self.native_divider_work is None else self.native_divider_work.retained_bytes)
                 + (0 if self.contact_material_stage is None else self.contact_material_stage.retained_bytes)
                 + sum(item.retained_bytes for item in self.coverage_receipts)
                 + (0 if self.coarse_native_association_work is None else
@@ -281,6 +290,8 @@ class TemplateMeasurementWorkReceipt:
             raise TypeError("terminal padding requires its original source work reservation")
         if self.native_compartment_work is not None and not isinstance(self.native_compartment_work, NativeCompartmentWork):
             raise TypeError("native compartments require their original source work reservation")
+        if self.native_divider_work is not None and not isinstance(self.native_divider_work, NativeCompartmentWork):
+            raise TypeError("divider ordinal measurement requires its original source work reserve")
         if self.projection_snapshot_work is not None and not isinstance(self.projection_snapshot_work, ProjectionSnapshotWork):
             raise TypeError('projection snapshots require their original source work receipt')
         if self.coherent_cross_role_work is not None and not isinstance(self.coherent_cross_role_work,CoherentCrossRoleWork):
@@ -330,7 +341,8 @@ class TemplateMeasurementWorkReceipt:
                 self.sequence_connection_work,association,self.native_continuity_work,
                 self.source_width_chain_retained_bytes,self.sequence_polarity_work,self.coherent_cross_role_work,
                 self.projection_snapshot_work,self.aggregate_edge_work,self.native_separator_core_work,self.contact_material_stage,
-                self.native_separator_rail_stage,self.native_source_terminal_work,self.native_compartment_work):
+                self.native_separator_rail_stage,self.native_source_terminal_work,self.native_compartment_work,
+                self.native_divider_work):
             raise ValueError("measurement peak receipt does not match coverage")
 
 
@@ -397,6 +409,7 @@ class RegisteredTemplateLane:
     native_leading_role_stage: NativeLeadingRoleStage | None = field(default=None, kw_only=True)
     native_separator_face_stage: SeparatorFaceExtensionStage | None = field(default=None, kw_only=True)
     native_stock_partition: NativeStockPartition | None = field(default=None, kw_only=True)
+    native_divider_ordinals: DividerOrdinalMeasurement | None = field(default=None, kw_only=True)
     native_terminal_stock_faces: NativeTerminalStockFaces | None = field(default=None, kw_only=True)
     native_contact_separator_reads: tuple[NativeContactSeparatorRead, ...] = field(default=(), kw_only=True)
 
@@ -459,6 +472,22 @@ class RegisteredTemplateLane:
                         or native_work.lane_id != self.lane.domain.lane_id):
                     raise ValueError("native aperture work changed its original source reserve")
         native_work = self.measurement_work.native_compartment_work
+        divider_work = self.measurement_work.native_divider_work
+        divider = self.native_divider_ordinals
+        if (bool(divider is not None) != (divider_work is not None and divider_work.retained_bytes > 0)
+                or divider_work is not None and (
+                    divider_work.lane_id != self.lane.domain.lane_id
+                    or divider_work.maximum_temporary_bytes != self.measurement_plan.pixel_bounds.max_peak_temporary_bytes
+                    or divider_work.available_value_visits > self.measurement_plan.pixel_bounds.max_pixel_queries)
+                or divider is not None and (
+                    not isinstance(divider, DividerOrdinalMeasurement)
+                    or (divider.source_id, divider.lane_id) != (divider_work.source_id, divider_work.lane_id)
+                    or self.sequence_polarity_views is None or self.sequence_polarity_views.source is None
+                    or self.sequence_polarity_views.source.normalization_baseline is None
+                    or divider.query_id != self.sequence_polarity_views.source.normalization_baseline.query.query_id
+                    or divider.width_axis != self.width_axis
+                    or len(divider.partition.compartments) != self.output_slot_count)):
+            raise ValueError("native divider evidence lost its original source, ordinals or work")
         compartments = self.native_aperture_compartments
         guarded = self.guarded_raster_ordinals
         front = self.native_leading_role_stage
@@ -987,6 +1016,9 @@ class PreparedTemplateLane(RegisteredTemplateLane):
         front = self.native_leading_role_stage
         expected_front_roles = () if front is None else front.interior_start_boundaries
         domain = self.phase_input.source_domain
+        divider = self.native_divider_ordinals
+        if (None if domain is None else domain.native_ordinal_roles) != (None if divider is None else divider.roles):
+            raise ValueError("prepared phase changed its measured divider ordinals")
         if (() if domain is None else domain.interior_start_boundaries) != expected_front_roles:
             raise ValueError('prepared phase changed its original leading role counterevidence')
         if front is not None and (not front.rejected_separator_band_ids.issubset(

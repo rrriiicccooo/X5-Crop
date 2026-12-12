@@ -13,7 +13,7 @@ from .native_contact_separator import (
     _both_rails_reach_exterior, _complete_stock_core, _observe_stock_color,
     reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
-from .native_contact_separator_model import NativeOpticalRailSide
+from .native_contact_separator_model import NativeContactExteriorAnchor, NativeOpticalRailSide
 from .native_material_compartments import (
     NativeMaterialPartition, observe_material_partition, observe_material_side_bridge,
 )
@@ -49,6 +49,7 @@ class _OpticalWall:
     material: np.ndarray
     support: FiniteInterval
     sides: tuple[NativeOpticalRailSide, NativeOpticalRailSide]
+    exact_anchor: NativeContactExteriorAnchor | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,16 +136,17 @@ def _bridge_column(rgb, stock, side, upper, kernels):
     return edge if bridge is not None else None
 
 
-def optical_stock_wall(plan, rgb, classified, work):
+def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False):
     sites = classified.size
     if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE, 4096 + 320 * sites,
                         8192 + 72 * sites, retain=sites):
         return None
     stock = _complete_stock_core(plan, classified)
-    witness = None if stock is None else _both_rails_reach_exterior(plan, rgb, stock)
+    witness = None if stock is None else _both_rails_reach_exterior(
+        plan,rgb,stock,include_optical_limits=include_exact_rails)
     if witness is None or not witness[2]:
         return None
-    extent, _, sides = witness
+    extent, exact_anchor, sides = witness
     maximum = tuple(min(65535, max(codes) + NATIVE_CODE)
                     for codes in zip(*(side.outward_rgb_maximum for side in sides), strict=True))
     first = plan.core_interval[0]
@@ -163,7 +165,8 @@ def optical_stock_wall(plan, rgb, classified, work):
     for _, group in groupby(enumerate(closed), key=lambda entry: entry[1] - entry[0]):
         joined = tuple(row for _, row in group)
         if len(joined) >= plan.short_kernel:
-            return _OpticalWall(first, patched, FiniteInterval(first + joined[0] - .5, first + joined[-1] + .5), sides)
+            return _OpticalWall(first, patched, FiniteInterval(first + joined[0] - .5, first + joined[-1] + .5),
+                                sides, exact_anchor)
     return None
 
 

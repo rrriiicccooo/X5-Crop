@@ -98,7 +98,7 @@ def _output(value: Any, placements: list[dict], ordinal: int, extent: WorkspaceE
 def validate_common_h_output(
     value: Any, *, expected_source_extent: WorkspaceExtent,
     cross_competition: Any = None, cross_registration_work: Any = None, phase_best: Any = None,
-    native_stock_partition=None, native_contact_separator_reads=(),
+    native_stock_partition=None, native_contact_separator_reads=(), divider_ordinals=None,
 ) -> None:
     """Check the supplied proof and optional development links; grant no authority."""
     if value is None:
@@ -106,17 +106,17 @@ def validate_common_h_output(
     try:
         _validate_common_h_output(value, expected_source_extent, cross_competition,
                                   cross_registration_work, phase_best, native_stock_partition,
-                                  native_contact_separator_reads)
+                                  native_contact_separator_reads, divider_ordinals)
     except (KeyError, TypeError, IndexError, AttributeError, OverflowError) as error:
         raise ValueError("common H output is malformed") from error
 
 
 def _validate_common_h_output(value, extent, cross, registration, phase, native_stock_partition,
-                              native_contact_separator_reads=()) -> None:
+                              native_contact_separator_reads, divider_ordinals) -> None:
     value = _record(value, CommonHOutput)
     if value["photo_frame_cross"] is not None:
         _validate_photo_frame_common_output(value, extent, phase, native_stock_partition,
-                                            native_contact_separator_reads)
+                                            native_contact_separator_reads, divider_ordinals)
         return
     work = CommonHOutputWork(**_record(value["work"], CommonHOutputWork))
     placements = value["placements"]
@@ -219,7 +219,7 @@ def _validate_common_h_output(value, extent, cross, registration, phase, native_
 
 
 def _validate_photo_frame_common_output(value, extent, phase, native_stock_partition,
-                                        native_contact_separator_reads=()) -> None:
+                                        native_contact_separator_reads, divider_ordinals) -> None:
     """Project every local interpretation for its actual original slot only."""
     from .report_validation import _read_common_proof
     from x5crop.detection.photo_geometry.native_contact_separator import NativeContactSeparatorRead
@@ -244,7 +244,7 @@ def _validate_photo_frame_common_output(value, extent, phase, native_stock_parti
         return
     projections = tuple(project_format_placement(placement) for placement in typed.placements)
     exterior_members = _replay_frame_exterior_stage(
-        typed, extent, projections, native_stock_partition, native_contact_separator_reads,
+        typed, extent, projections, native_stock_partition, native_contact_separator_reads, divider_ordinals,
     )
     for ordinal, (indices, output) in enumerate(zip(
             typed.frame_member_indices, value["output_footprints"], strict=True), 1):
@@ -254,7 +254,7 @@ def _validate_photo_frame_common_output(value, extent, phase, native_stock_parti
 
 
 def _replay_frame_exterior_stage(typed, extent, projections, native_stock_partition,
-                                 native_contact_separator_reads=()):
+                                 native_contact_separator_reads, divider_ordinals):
     stage = typed.exterior_cross_stage
     if stage is None:
         return None
@@ -285,6 +285,7 @@ def _replay_frame_exterior_stage(typed, extent, projections, native_stock_partit
         observe=lambda _width_axis, frame, anchor, request, **evidence: replay.observe(frame, anchor, request, **evidence),
         native_stock_partition=native_stock_partition,
         contact_separator_reads=native_contact_separator_reads,
+        divider_ordinals=divider_ordinals,
     )
     replay.finish()
     if observed != stage:

@@ -532,6 +532,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     ordinal_roles = compartment.ordinal_roles if compartment is not None else (
         None if guarded is None else guarded.ordinal_roles)
     domain = lane.phase_input.source_domain
+    if ordinal_roles is None and domain is not None:
+        ordinal_roles = domain.native_ordinal_roles
     terminal_protections = (() if domain is None else tuple(
         item for item in domain.terminal_stock_protections
         if item.terminal_exterior_px is not None or item.incompatible_inner is not None))

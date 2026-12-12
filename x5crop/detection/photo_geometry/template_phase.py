@@ -293,7 +293,7 @@ def retain_pre_local_phase_proposal(
 
 def fit_template_phase_candidate_with_adjacency_relations(
     phase_input: TemplatePhaseInput,
-    *, projection_snapshot_capture=None, observe_competing_contacts=None,
+    *, projection_snapshot_capture=None, observe_competing_contacts=None, observe_native_ordinals=None,
 ) -> TemplatePhaseCandidateCompetition:
     """Resolve discrete/local competition before placement-bound source W."""
 
@@ -343,7 +343,10 @@ def fit_template_phase_candidate_with_adjacency_relations(
         max_observations=max_observations,
         projection_snapshot_capture=projection_snapshot_capture,
         observe_competing_contacts=observe_competing_contacts,
+        observe_native_ordinals=observe_native_ordinals,
     )
+    if normal.competition_scopes and normal.competition_scopes[0].source_domain != phase_input.source_domain:
+        phase_input = replace(phase_input,source_domain=normal.competition_scopes[0].source_domain)
     if observe_competing_contacts is not None:
         phase_input = replace(phase_input, contact_edge_observations=observe_competing_contacts((), ()))
     if normal.status != PhaseFitStatus.RESOLVED or normal.best is None:

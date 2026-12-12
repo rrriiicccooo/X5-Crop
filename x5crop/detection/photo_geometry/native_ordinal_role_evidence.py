@@ -13,6 +13,19 @@ from .native_terminal_content import (
 from .observation_types import BoundaryEdgeMeasurementBasis
 
 
+def ordinal_role_check_work(role_count, trace_count):
+    """Bound original and projected geometry checks for one phase record."""
+    return role_count * (32 + 80 * trace_count)
+
+
+def divider_scope_work(record_count, observation_count, observation_limit, role_count, trace_count):
+    # The original pass can be followed by one adjacency-constrained pass.
+    following_records = observation_limit * max(6, role_count)
+    visits = (record_count + following_records) * ordinal_role_check_work(role_count, trace_count)
+    temporary = 8192 + 128 * observation_count + 72 * max(record_count, following_records)
+    return visits, temporary
+
+
 @dataclass(frozen=True)
 class NativeOrdinalRoleEvidence:
     direction: int

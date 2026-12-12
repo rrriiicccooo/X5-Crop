@@ -368,7 +368,7 @@ def _exact_exterior_anchor(plan, index, profile, cuts):
     return NativeContactExteriorAnchor(plan.core_interval[0] + index, tuple(map(int, profile[0])), prefix)
 
 
-def _both_rails_reach_exterior(plan, rgb, component):
+def _both_rails_reach_exterior(plan, rgb, component, *, include_optical_limits=False):
     local, broad, gap = plan.exterior_kernels
     transverse = plan.source_shape[1]
     rows = []
@@ -390,7 +390,8 @@ def _both_rails_reach_exterior(plan, rgb, component):
             anchors = tuple(anchor for _, anchor, _ in run if anchor is not None)
             same_exterior = len({anchor.exterior_rgb for anchor in anchors}) == 1
             selected = anchors[len(anchors) // 2] if same_exterior and len(anchors) >= plan.short_kernel else None
-            optical = () if selected is not None else _optical_rail_sides(rgb, run, gap)
+            optical = (() if selected is not None and not include_optical_limits
+                       else _optical_rail_sides(rgb, run, gap))
             return interval, selected, optical
     return None
 
