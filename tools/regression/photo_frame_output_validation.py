@@ -43,6 +43,7 @@ from x5crop.detection.photo_geometry.native_support_connections import (
 )
 from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
 from x5crop.detection.photo_geometry.native_contact_separator import NativeContactSeparatorRead
+from x5crop.detection.photo_geometry.native_terminal_stock_protection import terminal_stock_protections
 from x5crop.detection.photo_geometry.template_registration import cross_membership_storage_bound
 from x5crop.run_local_identity import source_identity_scope
 
@@ -402,7 +403,7 @@ def validate_photo_frame_output_replay(
                 lane=prepared.lane, layout=layout, width_authority_px=prepared.width_authority_px,
                 height_authority_px=prepared.height_authority_px, outer_placement=outer_placement,
                 source_output_count=source_output_count, native_stock_partition=native_stock_partition,
-                terminal_stock_protections=prepared.phase_input.source_domain.terminal_stock_protections,
+                terminal_stock_protections=terminal_stock_protections(prepared.phase_input.source_domain),
                 contact_separator_reads=native_contact_separator_reads)
             if verify_scoped_exterior or saved_collection.scoped_stock_front is not None:
                 polarity = getattr(prepared, 'sequence_polarity_views', None)

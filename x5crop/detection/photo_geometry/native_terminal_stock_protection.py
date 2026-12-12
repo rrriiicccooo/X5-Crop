@@ -43,5 +43,5 @@ class TerminalStockProtection:
         return self._matches(fit, self.exterior_edge_id)
 
 
-def terminal_stock_protections(domain):
-    return () if domain is None else domain.terminal_stock_protections
+def terminal_stock_protections(owner):
+    return getattr(owner, "terminal_stock_protections", ())

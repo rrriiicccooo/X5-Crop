@@ -15,6 +15,7 @@ from ...run_local_identity import run_local_id
 from ..source_core import SourceLaneEvidence
 from .boundary_geometry import boundary_line_at_state
 from .line_observations import PhysicalLineRegion, SourceCoordinateLine
+from .native_terminal_stock_protection import terminal_stock_protections
 from .template_feasible_geometry import (
     FeasiblePlacementProjection,
     JointFrameState,
@@ -533,7 +534,7 @@ def _frame_boundary_residuals(
         )
         for boundary in (frame.start, frame.end)
     }
-    terminal_extents = {item.role: item.required_source_normal_px for item in placement.terminal_stock_protections
+    terminal_extents = {item.role: item.required_source_normal_px for item in terminal_stock_protections(placement)
                         if item.at_frame(frame.lane_ordinal, placement.output_slot_count)}
     scope = getattr(placement, 'photo_frame_measurement_scope', None)
     scoped_native_spans = {} if scope is None or not orientation_slope else {

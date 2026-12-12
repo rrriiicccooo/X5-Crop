@@ -11,6 +11,7 @@ from enum import Enum
 from ...domain import EvidenceState
 from ...run_local_identity import run_local_id
 from .model import QueryPurpose
+from .native_terminal_stock_protection import terminal_stock_protections
 from .output_model import CommonOutputFootprint, OutputBoundaryUse
 from .source_geometry import SourceScanGeometry
 from .template_aspect_ratio_model import ApertureAspectRatioAuthority
@@ -375,8 +376,7 @@ class ConditionalNativeFramePreparation:
                         cross_fit=global_context.competition.best, width_axis=self.lane.width_axis,
                         height_axis=self.lane.height_axis, width_authority_px=self.lane.width_authority_px,
                         height_authority_px=self.lane.height_authority_px, template=phase.template,
-                        terminal_stock_protections=(() if self.lane.phase_input.source_domain is None else
-                            self.lane.phase_input.source_domain.terminal_stock_protections),
+                        terminal_stock_protections=terminal_stock_protections(self.lane.phase_input.source_domain),
                         placement_id=run_local_id('phase-member-native-outer-placement', scope_id, ordinal))
                 except ValueError as error:
                     failure, detail = NativePhaseOutputFailure.OUTPUT_UNAVAILABLE, str(error)
@@ -385,7 +385,7 @@ class ConditionalNativeFramePreparation:
                     source_geometry=global_context.source_scan_geometry, lane=self.lane.lane, layout=self.lane.layout,
                     width_authority_px=self.lane.width_authority_px, height_authority_px=self.lane.height_authority_px,
                     outer_placement=outer, source_output_count=self.source_output_count,
-                    terminal_stock_protections=outer.terminal_stock_protections,
+                    terminal_stock_protections=terminal_stock_protections(outer),
                     conditional_context=context, numeric_work=work,
                     remaining_temporary_bytes=maximum_temporary_bytes-context_bytes)
                 peak = work.peak_temporary_bytes + context_bytes
