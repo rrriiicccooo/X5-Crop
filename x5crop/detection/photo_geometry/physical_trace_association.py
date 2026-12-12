@@ -944,15 +944,19 @@ def associate_physical_trace_peaks(
                                 break
                             counters['extension_attempt_count'] += 1
                             filter_quota = True
-                        duplicates = next((
-                            tuple(indices) for indices in (
-                                reversed(by_trace.values()) if late_dominance else by_trace.values()
-                            ) if len(indices) > 1
-                        ), None)
+                        duplicates = None
                         forced = []
-                        if duplicates:
+                        if len(pool) != len(by_trace):
+                            # Resolve the trace with the fewest remaining peaks first.
+                            # The same groups and raw peaks remain in the complete search.
                             for indices in by_trace.values():
-                                if (len(indices) == 1 and region_counts[raw_regions[indices[0]]]
+                                count = len(indices)
+                                if count > 1:
+                                    charge('dominance_member_check_count')
+                                    if (duplicates is None or count < len(duplicates)
+                                            or late_dominance and count == len(duplicates)):
+                                        duplicates = indices
+                                elif (region_counts[raw_regions[indices[0]]]
                                         == quotas[raw_regions[indices[0]]]):
                                     charge('dominance_member_check_count')
                                     if indices[0] not in required_set:
