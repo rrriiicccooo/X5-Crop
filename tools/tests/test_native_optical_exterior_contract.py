@@ -8,8 +8,10 @@ import numpy as np
 from x5crop.domain import FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
+from x5crop.detection.photo_geometry.native_optical_compartments import optical_terminal_columns, optical_terminal_limits
 from x5crop.detection.photo_geometry.native_optical_exterior import (
-    OpticalExteriorPlan, observe_optical_exterior, optical_frame_protection, validate_optical_exterior,
+    OpticalExteriorPlan, _signed_cuts, connected_rail_ranges, observe_optical_exterior,
+    optical_frame_protection, replay_optical_signed_cuts, validate_optical_exterior,
 )
 
 
@@ -48,6 +50,28 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         self.assertIsNone(observe_optical_exterior(self.source, self.plan))
         original[63, 12] = (14000, 12000, 10000)
         self.assertIsNone(observe_optical_exterior(original, self.plan))
+
+    def test_same_rail_replay_requires_the_second_measured_anchor(self):
+        measured = ([], [])
+        masks = tuple(_signed_cuts(side, self.plan, rows, observed_medians=capture)
+            for side, rows, capture in zip((self.source, self.source[::-1]), self.plan.row_counts, measured, strict=True))
+        replayed = tuple(replay_optical_signed_cuts(groups, self.plan, rows)
+                         for groups, rows in zip(measured, self.plan.row_counts, strict=True))
+        for expected, actual in zip(masks, replayed, strict=True):
+            np.testing.assert_array_equal(expected, actual)
+        anchor = FiniteInterval(207, 211)
+        self.assertIsNotNone(connected_rail_ranges(self.plan, replayed, additional_anchors=((anchor, self.plan.rails),)))
+        displaced = (replace(self.plan.rails[0], outer_depths=(25, 25), prefix_depth=23), self.plan.rails[1])
+        self.assertIsNone(connected_rail_ranges(self.plan, replayed, additional_anchors=((anchor, displaced),)))
+
+    def test_exact_end_read_keeps_the_non_exterior_columns_in_a_terminal_tile(self):
+        contacts = (104, 536)
+        codes = optical_terminal_columns(self.source, contacts)
+        result = optical_terminal_limits(self.plan, contacts, codes)
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0], (96, 544))
+        self.source[65, 628] = (10000, 9800, 9600)
+        self.assertIsNone(optical_terminal_limits(self.plan, contacts, optical_terminal_columns(self.source, contacts)))
 
 
 if __name__ == "__main__":

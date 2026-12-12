@@ -155,12 +155,12 @@ def _trace_window(span):
     return math.floor(span.minimum + .5), math.ceil(span.maximum + .5)
 
 
-def _connected_rails(plan, masks):
+def connected_rail_ranges(plan, masks, *, additional_anchors=()):
     _, long, gap = plan.kernels
     stride = plan.cell_stride
     x = round(plan.stock_traces.center) // stride
     ranges, first_cuts = [], []
-    for cuts, rail, rows in zip(masks, plan.rails, plan.row_counts, strict=True):
+    for side, (cuts, rail, rows) in enumerate(zip(masks, plan.rails, plan.row_counts, strict=True)):
         margin = long + gap
         if cuts.shape != (rows, plan.cell_count) or cuts[:margin].any() or cuts[rows - margin + 1:].any():
             return None
@@ -171,6 +171,12 @@ def _connected_rails(plan, masks):
         if len(roots) != 1:
             return None
         attached = (shapes == roots.pop()) & cuts
+        for interval, sides in additional_anchors:
+            column = round(interval.center) // stride
+            near, far = sides[side].outer_depths
+            if (not 0 <= column < plan.cell_count
+                    or not attached[max(0, near - gap):min(rows, far + gap + 1), column].any()):
+                return None
         supported = attached.any(axis=0)
         cols = np.flatnonzero(supported)
         if (not cols.size or cols.size != cols[-1] - cols[0] + 1
@@ -182,16 +188,32 @@ def _connected_rails(plan, masks):
     left, right = zip(*ranges, strict=True)
     if max(left) - min(left) > 1 or max(right) - min(right) > 1:
         return None
+    return (min(left), max(right)), tuple(first_cuts)
+
+
+def _connected_rails(plan, masks):
+    observed = connected_rail_ranges(plan, masks)
+    if observed is None:
+        return None
+    (left, right), first_cuts = observed
+    stride = plan.cell_stride
     # Keep the whole original tile at each bend around the short side.
-    first, past = (min(left) - 1) * stride, (max(right) + 2) * stride
+    first, past = (left - 1) * stride, (right + 2) * stride
     if not 0 < first < past < plan.source_trace_length:
         return None
     if first + plan.source_trace_length - past > plan.maximum_terminal_columns:
         return None
-    return (first, past), tuple(first_cuts)
+    return (first, past), first_cuts
 
 
-def _signed_cuts(source, plan, row_count):
+def _write_signed_cuts(masks, medians, first, row_count, kernels):
+    short, long, gap = kernels
+    for column, rgb in enumerate(medians.transpose(1, 0, 2), first):
+        cuts = outward_stock_contacts(rgb[::-1], short, long, gap)
+        masks[row_count - cuts, column] = True
+
+
+def _signed_cuts(source, plan, row_count, *, observed_medians=None):
     short, long, gap = plan.kernels
     stride = plan.cell_stride
     cells = plan.cell_count
@@ -202,13 +224,30 @@ def _signed_cuts(source, plan, row_count):
         original = source[:row_count, first * stride:past * stride]
         rays = original.reshape(row_count, past - first, stride, 3)[:, :, offsets]
         median = np.median(rays, axis=2).astype(np.int32)
-        for column, rgb in enumerate(median.transpose(1, 0, 2), first):
-            cuts = outward_stock_contacts(rgb[::-1], short, long, gap)
-            masks[row_count - cuts, column] = True
+        if observed_medians is not None:
+            observed_medians.append(median.astype("<u2").tobytes().hex())
+        _write_signed_cuts(masks, median, first, row_count, (short, long, gap))
     return masks
 
 
-def _original_prefix_lengths(pixels, side, maximum, windows, reverse):
+def replay_optical_signed_cuts(groups, plan, rows):
+    masks = np.zeros((rows, plan.cell_count), dtype=bool)
+    for first, encoded in zip(range(0, plan.cell_count, 32), groups, strict=True):
+        width = min(32, plan.cell_count - first)
+        if len(encoded) != 12 * rows * width or encoded.strip('0123456789abcdef'):
+            raise ValueError("optical rails lost their original RGB medians")
+        medians = np.frombuffer(bytes.fromhex(encoded), dtype="<u2").reshape(rows, width, 3)
+        _write_signed_cuts(masks, medians, first, rows, plan.kernels)
+    return masks
+
+
+def _prefix_lengths_for_columns(outward_columns):
+    columns = np.ascontiguousarray(outward_columns.T)
+    hits = columns.argmin(axis=1)
+    return np.where(columns[np.arange(len(columns)), hits] == 0, hits, columns.shape[1])
+
+
+def _original_prefix_lengths(pixels, side, maximum, windows, reverse, *, observed_masks=None):
     minimum = side.outward_rgb_minimum
     n = side.prefix_depth
     cap = pixels[-n:] if reverse else pixels[:n]
@@ -219,9 +258,19 @@ def _original_prefix_lengths(pixels, side, maximum, windows, reverse):
             exterior = cv2.inRange(cap[:, first:past], minimum, maximum)
             if reverse:
                 exterior = exterior[::-1]
-            columns = np.ascontiguousarray(exterior.T)
-            hits = columns.argmin(axis=1)
-            lengths[first:past] = np.where(columns[np.arange(past - first), hits] == 0, hits, n)
+            if observed_masks is not None:
+                observed_masks.append(_pack(exterior))
+            lengths[first:past] = _prefix_lengths_for_columns(exterior)
+    return lengths
+
+
+def replay_optical_prefix_lengths(groups, side, plan):
+    lengths = np.zeros(plan.source_trace_length, dtype="<u4")
+    windows = ((first, min(first + 64, stop)) for start, stop in plan.protected_trace_windows
+               for first in range(start, stop, 64))
+    for (first, past), encoded in zip(windows, groups, strict=True):
+        exterior = _unpack(encoded, (side.prefix_depth, past - first))
+        lengths[first:past] = _prefix_lengths_for_columns(exterior)
     return lengths
 
 

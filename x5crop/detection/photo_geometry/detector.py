@@ -591,6 +591,15 @@ def reconstruct_photo_geometry(
                 lane,common_h_output,common_h_authority,source_output_count=resolved.output_slot_count,
                 retained_review_bytes=(0 if independent is None else independent.peak_temporary_bytes)
                     + primary_qualification.work.retained_byte_bound)
+        if (len(prepared) == 1 and common_h_output is None and global_size_recovery is None
+                and photo_frame_output_attempt is None):
+            from .template_current_output import qualify_optical_compartments
+
+            primary_qualification = qualify_optical_compartments(lane, primary_qualification, photo_frame_cross, field, content)
+            proof = primary_qualification.evidence
+            if proof is not None and proof.optical_original_outputs:
+                proposal = replace(proposal, output_footprints=proof.outputs, direct_use_budget_assessments=proof.budgets,
+                    acceptability_features=build_placement_acceptability_features(best, proof.outputs, proof.budgets))
         complete = None
         complete_live = None
         common_phase_output = None

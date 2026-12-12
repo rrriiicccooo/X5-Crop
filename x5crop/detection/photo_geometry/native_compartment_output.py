@@ -1,10 +1,10 @@
 """Bound a native photo's protection with a full-source material compartment."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from ...domain import FiniteInterval, WorkspaceExtent
+from ...domain import Box, FiniteInterval, WorkspaceExtent
 from .model import BoundaryAxis
-from ...geometry.convex import clip_convex_polygon_to_bounds
+from ...geometry.convex import clip_convex_polygon_to_bounds, convex_hull
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,3 +50,46 @@ def bound_native_compartment_output(original, canonical, *, lane_id, lane_ordina
         return None
     return NativeCompartmentOutputProtection(lane_id, lane_ordinal, width_axis, source_extent,
         native_interval, independent_aperture_positions, original, protected)
+
+
+def cover_optical_compartments(placement, outputs, protection):
+    """Cover each optically bounded compartment and the original output requirements."""
+    from .output_model import BoundaryProtectionFact
+    from .template_output import _canonical_boundaries, _expansion_px, _fixed_source_window
+
+    if protection is None or not outputs:
+        return ()
+    plan = protection.exterior.plan
+    axis = placement.width_axis
+    extent = outputs[0].source_extent
+    shape = (extent.width, extent.height) if axis == BoundaryAxis.X else (extent.height, extent.width)
+    axis_index = int(axis == BoundaryAxis.Y)
+    if (plan.width_axis != axis or protection.lane_id != placement.lane_id
+            or (plan.source_trace_length, plan.source_normal_length) != shape
+            or placement.photo_frame_measurement_scope is not None
+            or not len(outputs) == len(protection.photo_intervals) == len(placement.frames)
+            or any(output.source_extent != extent or output.native_compartment_protection is not None
+                   or output.raster_axis_long_start_px is not None
+                   or output.sampling_authority_box != Box(0, 0, extent.width, extent.height) for output in outputs)):
+        return ()
+    intervals = protection.photo_intervals
+    if placement.sequence_fit.template.direction < 0:
+        intervals = intervals[::-1]
+    rebuilt = []
+    for frame, original, (long, normal) in zip(placement.frames, outputs, intervals, strict=True):
+        if (not -.5 <= long.minimum < long.maximum <= shape[0] - .5
+                or not -.5 <= normal.minimum < normal.maximum <= shape[1] - .5
+                or any(not long.contains(point[axis_index]) for point in original.envelope.canonical_source_footprint)):
+            return ()
+        rectangle = ((left, y) if axis_index == 0 else (y, left)
+                     for left in (long.minimum, long.maximum) for y in (normal.minimum, normal.maximum))
+        mandatory = convex_hull((*original.mandatory_source_footprint, *rectangle))
+        requested, required, saturation = _fixed_source_window(placement, frame, mandatory, extent,
+                                                              original.sampling_authority_box)
+        boundaries = _canonical_boundaries(frame)
+        protections = tuple(BoundaryProtectionFact(fact.role, fact.measurement_expansion_px,
+            fact.local_boundary_residual_px, _expansion_px(boundaries[fact.role], mandatory))
+            for fact in original.boundary_protections)
+        rebuilt.append(replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
+            required_source_footprint=required, saturation_facts=saturation, boundary_protections=protections))
+    return tuple(rebuilt)

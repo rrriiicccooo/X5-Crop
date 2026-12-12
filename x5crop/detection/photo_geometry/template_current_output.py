@@ -7,9 +7,12 @@ output. Existing complete-common authorities keep those responsibilities.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ...domain import Box, EvidenceState
+from .native_compartment_output import cover_optical_compartments
+from .native_compartment_work import NativeCompartmentBudget
+from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
 from .output_model import OutputFootprint, DirectUseBudgetAssessment
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment
@@ -124,14 +127,20 @@ class CurrentOutputEvidence:
     outputs: tuple[OutputFootprint, ...]
     budgets: tuple[DirectUseBudgetAssessment, ...]
     raster_axis_coverage: RasterAxisCoverage | None = None
+    optical_attempt: OpticalCompartmentAttempt | None = None
+    optical_original_outputs: tuple[OutputFootprint, ...] = ()
     check: IndependentGeometryCheck = field(init=False)
 
     def __post_init__(self):
+        optical = None if self.optical_attempt is None else self.optical_attempt.protection
+        if self.optical_original_outputs and (optical is None or self.raster_axis_coverage is not None):
+            raise ValueError('optical output has no independent source protection')
         checked = inspect_independent_output_geometry(phase=self.phase, width=self.width,
             adjacency=self.adjacency, cross_context=self.cross_context, admission=self.admission,
             native_grid=self.native_grid, source_reconciliation=self.source_reconciliation,
             placement=self.placement, outputs=self.outputs, budgets=self.budgets, gaps=(),
-            raster_axis_coverage=self.raster_axis_coverage)
+            raster_axis_coverage=self.raster_axis_coverage, optical_compartment_protection=optical,
+            optical_original_outputs=self.optical_original_outputs)
         object.__setattr__(self, 'check', checked)
 
 
@@ -216,6 +225,12 @@ def independent_cross_recovery_source(qualification, capture, *, source_output_c
             or not isinstance(capture, InitialCrossSourceInput)):
         raise TypeError('native Cross recovery requires its actual qualification and original source input')
     evidence = qualification.evidence
+    if evidence is not None and evidence.optical_original_outputs:
+        # The pixel proof was measured after the Frame attempt. Replay that
+        # attempt's original inputs, including the unfinished Cross.
+        original = evidence.optical_original_outputs
+        evidence = replace(evidence, outputs=original, optical_attempt=None, optical_original_outputs=(),
+            budgets=tuple(template_direct_use_budget_assessment(evidence.placement, output) for output in original))
     if evidence is None or evidence.check.gap != PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE:
         return None
     if evidence.cross_context.initial_source_scan_geometry != capture.source_geometry:
@@ -224,6 +239,53 @@ def independent_cross_recovery_source(qualification, capture, *, source_output_c
             or source_output_count != evidence.placement.output_slot_count):
         return None
     return capture.source_geometry
+
+
+def optical_compartment_budget(lane, qualification, frame_cross, source_id):
+    from .template_runtime_model import current_output_parent_live_temporary_bytes, photo_frame_post_gate_retained_byte_bound
+
+    bounds = lane.measurement_plan.pixel_bounds
+    live = (current_output_parent_live_temporary_bytes(lane) + qualification.work.retained_byte_bound
+            + photo_frame_post_gate_retained_byte_bound(frame_cross, None))
+    visits = lane.measurement_work.pixel_query_count + lane.measurement_work.peak_source_value_visit_bound
+    if frame_cross is not None:
+        visits += frame_cross.work.source_value_visit_bound
+    return NativeCompartmentBudget(source_id, qualification.lane_id,
+        available_value_visits=max(0, bounds.max_pixel_queries - visits),
+        persistent_input_bytes=live, maximum_temporary_bytes=bounds.max_peak_temporary_bytes)
+
+
+def qualify_optical_compartments(lane, qualification, frame_cross, field, content):
+    """Recover a current output whose unfinished local Cross can be contained physically."""
+    from .template_photo_frame_collection import PhotoFrameCrossFailureKind
+    from .template_family_membership import MembershipState
+
+    evidence = qualification.evidence
+    donor = lane.native_leading_role_stage
+    read = None if donor is None else donor.interior_separator_read
+    if (evidence is None or qualification.gap != PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE
+            or lane.phase_competition.status != PhaseFitStatus.RESOLVED
+            or frame_cross is not None and frame_cross.failure_kind != PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE
+            or read is None or read.witness is None or read.reference is None
+            or not evidence.cross_context.membership_projection_complete
+            or evidence.cross_context.membership_state != MembershipState.COMPLETE
+            or any(state != MembershipState.COMPLETE for state in evidence.cross_context.membership_scope_states)
+            or evidence.placement.source_scan_geometry != evidence.cross_context.initial_source_scan_geometry
+            or evidence.phase.direct_role_binding_authority.aperture_domain_required_role_indices
+            or any(budget.state != EvidenceState.SUPPORTED for budget in evidence.budgets)):
+        return qualification
+    query = lane.sequence_polarity_views.source.normalization_baseline.query
+    work = optical_compartment_budget(lane, qualification, frame_cross, field.source_id)
+    result = measure_optical_compartments(field, query, content, read.reference, donor.donor_band_id,
+                                         evidence.placement.output_slot_count, work)
+    if result is None:
+        return qualification
+    outputs = cover_optical_compartments(evidence.placement, evidence.outputs, result.protection)
+    budgets = tuple(template_direct_use_budget_assessment(evidence.placement, output) for output in outputs)
+    if outputs and all(budget.state == EvidenceState.SUPPORTED for budget in budgets):
+        return replace(qualification, evidence=replace(evidence, optical_attempt=result,
+            optical_original_outputs=evidence.outputs, outputs=outputs, budgets=budgets))
+    return replace(qualification, evidence=replace(evidence, optical_attempt=result))
 
 
 def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):

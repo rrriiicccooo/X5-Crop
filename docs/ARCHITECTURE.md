@@ -3854,6 +3854,18 @@ membership 与原始局部竞争闭合分别核验，不能用某个当前窗口
 四侧预算和整张 Gate 校验实际裁切。普通及开发报告重放原 phase、实测长轴边、完整来源、窗口和
 几何父项。全套检查从当前 primary 的工作量与内存池预留，原 Cross 资源上限继续有效。
 
+照片顺序已独立选定、全源 Cross 已解析、原 membership 完整而局部补边仍有歧义时，
+`native_optical_compartments.py` 可在原 Frame 恢复后核验同一 TIFF 中各照片的可见范围。
+片基供样来自前序已独立核验的暗色分隔。长轴使用全部原始测线的 RGB 中位数登记可能的片基段，短段下限为
+两个原 gap 核。每段再核验实际原图的片基连通、双侧有符号光学接点以及从片基到扫描背景的原像素连接。
+两个光学外缘均须经过全部已核验分隔。TIFF 两端逐原列检查完整 RGB 范围，保留归属仍有疑问的边缘列。
+分隔须建立与配置张数一致的独立连通区域，每区均须有三个区域的已登记原画面内容。
+
+每张照片用连通区域的完整长轴范围和外缘的逐列短轴保护复核固定窗口。原 primary 的完整保护区域
+继续进入同一窗口。照片顺序、独立宽高、原始来源、内容检查及裁切余量沿用正式准入。原始局部补边账本
+保留仍存歧义。RGB 中位数组、片基读数、双侧接点、终端逐列 RGB 范围和扫描外缘掩码从同一晚阶段原图
+额度预留，普通及开发报告复验各项测量、完整分区和实际裁切窗口。开发报告重建原 primary 保护。报告 schema 为 259。
+
 `template_member_refutation.py` 只归约本成员已经重放的明确原生反证：唯一登记伙伴的关联冲突，或获权
 native／Grid 必要联合系统不可行、完整 gap 包络全负。原生身份、当前 fit 和原 producer 几何摘要必须
 同时绑定；反证保留实际伙伴或联合 gap fact，不只保存失败标签。缺证、跨零、未运行求解、残差、holder、
@@ -5009,6 +5021,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |
 | `photo_geometry/native_optical_exterior.py` | 已测分隔的双侧光学接点、原图外部色域及共同窗口短轴保护 |
 | `photo_geometry/native_interior_separator.py` | 独立片基和两侧原场景对暗分隔候选起始边的反证 |
+| `photo_geometry/native_optical_compartments.py` | 从原图片基分隔、双侧外缘和逐列保护建立完整照片分区 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
 | `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
 | `photo_geometry/native_frame_rails.py` | 由两条原登记分隔边限定的双尺度原图读区、逐照片采样外包及局部接面归属 |

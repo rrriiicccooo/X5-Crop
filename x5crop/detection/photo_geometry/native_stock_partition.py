@@ -103,7 +103,7 @@ def reserve_stock_interval_registration(source_shape, query, reference, budget):
         (64 * stripe_pixels + (48 + 16 * facets) * rows) * traces, temporary, retain=retained)
 
 
-def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex):
+def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex, *, minimum_length=None):
     sampling = _stock_trace_sampling(query, source_shape)
     if sampling is None:
         raise ValueError("stock stripe read has no original trace domain")
@@ -119,7 +119,8 @@ def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex
     support = np.ones(rows, dtype=bool)
     for median in original.reshape(trace_count, rows, 3):
         support &= _distance(median * .5, planes) == 0
-    minimum_length = 2 * SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)
+    if minimum_length is None:
+        minimum_length = 2 * SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)
     changes = np.flatnonzero(np.diff(support, prepend=False, append=False))
     return tuple((int(first * step), int(past * step)) for first, past in
         zip(changes[::2], changes[1::2], strict=True) if (past - first) * step >= minimum_length)
@@ -141,7 +142,7 @@ def reserve_unclosed_stock_read(budget, length, transverse):
                           retained + 12 * sites, retain=retained)
 
 
-def _stock_interval_registration(pixels, query, reference, budget):
+def _stock_interval_registration(pixels, query, reference, budget, *, minimum_length=None):
     source_shape = pixels.shape[:2]
     if not reserve_stock_interval_registration(source_shape, query, reference, budget):
         return None
@@ -152,7 +153,7 @@ def _stock_interval_registration(pixels, query, reference, budget):
         median = np.median(stripe.reshape(rows, step * (2 * radius + 1), 3), axis=1)
         medians.append(np.asarray(2 * median, dtype='<u4'))
     original = np.stack(medians).tobytes().hex()
-    return stock_candidate_runs(query, source_shape, reference, original), original
+    return stock_candidate_runs(query, source_shape, reference, original, minimum_length=minimum_length), original
 
 
 def observe_native_stock_partition(field, query, content, measurements, original_edges,

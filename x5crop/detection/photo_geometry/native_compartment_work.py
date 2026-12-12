@@ -34,6 +34,11 @@ class NativeCompartmentStage(StrEnum):
     SEPARATOR_FACE_EXTENSION_PLAN = "separator_face_extension_plan"
     SEPARATOR_FACE_EXTENSION_READ = "separator_face_extension_read"
     STOCK_STRIPE_PLAN = "stock_stripe_plan"
+    STOCK_OPTICAL_PLAN = "stock_optical_plan"
+    STOCK_OPTICAL_BRIDGE = "stock_optical_bridge"
+    STOCK_OPTICAL_RAILS = "stock_optical_rails"
+    STOCK_OPTICAL_TERMINALS = "stock_optical_terminals"
+    STOCK_OPTICAL_PREFIX = "stock_optical_prefix"
     STOCK_UNCLOSED_RGB = "stock_unclosed_rgb"
     TERMINAL_STOCK_PLAN = "terminal_stock_plan"
     TERMINAL_STOCK_SUFFIX = "terminal_stock_suffix"
@@ -82,7 +87,7 @@ class NativeCompartmentWork:
                 or self.steps[0].stage not in (NativeCompartmentStage.SOURCE_EXTERIOR, NativeCompartmentStage.GUARDED_PARTITION_PLAN,
                                                NativeCompartmentStage.LEADING_ROLE_FRONT_PLAN,
                                                NativeCompartmentStage.INTERIOR_SEPARATOR_PLAN,
-                                               NativeCompartmentStage.STOCK_EXTERIOR_PALETTE,
+                                               NativeCompartmentStage.STOCK_EXTERIOR_PALETTE, NativeCompartmentStage.STOCK_OPTICAL_PLAN,
                                                NativeCompartmentStage.TERMINAL_STOCK_PLAN,
                                                NativeCompartmentStage.CONTACT_STOCK_PLAN,
                                                NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_PLAN)):

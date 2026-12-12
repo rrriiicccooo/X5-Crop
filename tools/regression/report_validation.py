@@ -5655,7 +5655,8 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
             source_output_count=production_geometry["output_slot_count"], read_proof=_read_common_proof,
             native_contact_separator_reads=separator_reads)
         from .current_output_validation import validate_current_output_context
-        validate_current_output_context(lane, production_lane, prepared_native, read_proof=_read_common_proof)
+        validate_current_output_context(lane, production_lane, prepared_native,
+            layout=record["measurement"]["layout"], read_proof=_read_common_proof)
         from .source_native_size_validation import validate_source_native_size_context
         validate_source_native_size_context(lane,production_lane,prepared_native,
             source_output_count=production_geometry['output_slot_count'],read_proof=_read_common_proof)

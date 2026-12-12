@@ -1576,9 +1576,12 @@ def current_output_retained_byte_bound(lane, qualification=None):
     capture = getattr(lane, 'initial_cross_source_input', None)
     # Reserve the receipt and two-lane source-parent references before creation,
     # like the four original proposal slots. Variable proof bodies are extra.
+    evidence = None if qualification is None else qualification.evidence
+    optical = None if evidence is None else evidence.optical_attempt
     return (4096 + 256 * lane.output_slot_count + 640
         + (0 if capture is None else capture.retained_byte_bound)
-        + (0 if qualification is None else qualification.work.retained_byte_bound))
+        + (0 if qualification is None else qualification.work.retained_byte_bound)
+        + (0 if optical is None else optical.work.retained_bytes))
 
 
 def current_output_parent_live_temporary_bytes(lane):
@@ -1595,6 +1598,8 @@ def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_
     capture = getattr(lane, 'initial_cross_source_input', None)
     qualification_peak = (0 if current_output_qualification is None else
                           current_output_qualification.work.peak_temporary_byte_bound)
+    evidence = None if current_output_qualification is None else current_output_qualification.evidence
+    optical = None if evidence is None else evidence.optical_attempt
     current_peak = max(4096 if capture is not None else 0, qualification_peak)
     return max(template_pre_frame_peak_temporary_bytes(lane),
         0 if capture is None and current_output_qualification is None else
@@ -1604,6 +1609,7 @@ def template_placement_peak_temporary_bytes(lane, photo_frame_cross=None, photo_
             + (0 if current_output_qualification is None else
                current_output_qualification.work.retained_byte_bound)),
         0 if photo_frame_cross is None else photo_frame_cross.work.started_peak_temporary_byte_bound,
+        0 if optical is None else optical.work.source_peak_bytes,
         0 if photo_frame_output_attempt is None else
             photo_frame_output_attempt.plan.support_connection_peak_temporary_byte_bound,
         0 if photo_frame_output_attempt is None or not (

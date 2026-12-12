@@ -6,6 +6,8 @@ resource reserve. The compact verifier replays native/Grid bounds once; the
 development reader reuses those verified facts and never selects a candidate.
 """
 
+from dataclasses import replace
+
 from x5crop.domain import EvidenceState
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_current_output import (
@@ -91,6 +93,13 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
         return
     if evidence.raster_axis_coverage is not None and lane['phase_status'] != 'resolved':
         raise ValueError('whole-axis geometry requires the independently selected photo sequence')
+    if evidence.optical_attempt is not None:
+        from .native_optical_compartment_validation import validate_optical_compartment_attempt
+
+        if lane['phase_status'] != 'resolved' or not evidence.outputs:
+            raise ValueError('optical protection requires its independently selected photo sequence')
+        validate_optical_compartment_attempt(evidence.optical_attempt, lane, evidence.outputs[0].source_extent,
+                                             read_proof=read_proof)
     alignment = lane['template_alignment']
     context = evidence.cross_context
     competition = context.competition
@@ -134,7 +143,7 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
         raise ValueError('current primary native/Grid bounds do not reproduce their actual physical inputs')
 
 
-def validate_current_output_context(lane, production, prepared, *, read_proof):
+def validate_current_output_context(lane, production, prepared, *, layout, read_proof):
     """Replay actual registry/fees, retaining the recorded native/Grid result."""
     for name in ('initial_cross_source_input', 'initial_cross_source_input_work_bound',
                  'primary_output_qualification'):
@@ -162,6 +171,35 @@ def validate_current_output_context(lane, production, prepared, *, read_proof):
     evidence = qualification.evidence
     if evidence is None:
         return
+    if evidence.optical_attempt is not None:
+        from x5crop.detection.photo_geometry.template_current_output import optical_compartment_budget
+        from x5crop.detection.photo_geometry.template_photo_frame_collection import (
+            PhotoFrameCrossCollection, PhotoFrameCrossFailureKind,
+        )
+
+        receipt = evidence.optical_attempt.work
+        raw_frame = production['photo_frame_cross_attempt']
+        frame = None if raw_frame is None else read_proof(raw_frame, PhotoFrameCrossCollection)
+        expected = optical_compartment_budget(prepared, qualification, frame, receipt.source_id)
+        if (frame is not None and frame.failure_kind != PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE
+                or receipt.available_value_visits != expected.available_value_visits
+                or receipt.persistent_input_bytes != expected.persistent_input_bytes
+                or receipt.maximum_temporary_bytes != expected.maximum_temporary_bytes):
+            raise ValueError('optical protection changed its remaining source allowance')
+        if evidence.optical_original_outputs:
+            from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
+            from x5crop.detection.photo_geometry.template_output import output_footprint_from_template_placement
+            from x5crop.run_local_identity import source_identity_scope
+
+            with source_identity_scope():
+                original = project_format_placement(evidence.placement)
+                rebuilt = tuple(output_footprint_from_template_placement(evidence.placement, original,
+                    lane=prepared.lane, lane_ordinal=ordinal, layout=layout)
+                    for ordinal in range(1, evidence.placement.output_slot_count + 1))
+            rebound = tuple(replace(output, geometry_id=saved.geometry_id)
+                            for output, saved in zip(rebuilt, evidence.optical_original_outputs, strict=True))
+            if rebound != evidence.optical_original_outputs:
+                raise ValueError('optical protection changed the original placement requirements')
     phase = prepared.phase_competition
     cross = prepared.cross_competition
     inputs = prepared.cross_input
