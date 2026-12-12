@@ -225,12 +225,26 @@ def _response_rows(plan, side, tile_shape):
             & (rows >= side.search_interval_px.minimum) & (rows <= side.search_interval_px.maximum))
 
 
-def _transition_components(response, plan, side):
+def _transition_components(tiles, plan, side):
     from .native_exterior_cross_support import NATIVE_CODE, _signed_flank_contrast
 
-    center_rows = _response_rows(plan, side, response.shape)
-    contrast = _signed_flank_contrast(response, side.kernel_width)
-    components, _ = label(center_rows[:, None] & np.all(contrast >= NATIVE_CODE, axis=2))
+    center_rows = _response_rows(plan, side, tiles.shape)
+    if not center_rows.any():
+        return None
+    radius = side.kernel_width
+    if tiles.dtype == np.uint16 and 4 * 65535 * tiles.shape[0] <= 2**53:
+        # Native medians are integers or half-integers. Both prefix sums
+        # have exact differences for the same complete signed flank windows.
+        eligible = np.flatnonzero(center_rows)
+        first, past = int(eligible[0]), int(eligible[-1]) + 1
+        response = np.median(tiles[first:past + 2 * radius - 1], axis=2)
+        contrast = _signed_flank_contrast(response, radius)
+        supported = np.zeros((len(center_rows), tiles.shape[1]), dtype=bool)
+        supported[first:past] = np.all(contrast >= NATIVE_CODE, axis=2)
+    else:
+        contrast = _signed_flank_contrast(np.median(tiles, axis=2), radius)
+        supported = center_rows[:, None] & np.all(contrast >= NATIVE_CODE, axis=2)
+    components, _ = label(supported)
     common = set.intersection(*(set(components[:, cell]) for cell in plan.core_trace_cells)) - {0}
     external = set().union(*(set(components[:, cell]) for _, cell in plan.external_trace_cells))
     identities = common & external
@@ -320,7 +334,7 @@ def _measure_side(source, plan, side):
 
     stride = plan.cell_size
     tiles = source.reshape(side.row_count, -1, stride, 3)
-    transition = _transition_components(np.median(tiles, axis=2), plan, side)
+    transition = _transition_components(tiles, plan, side)
     if transition is None:
         return None
     reference = tiles[:side.reference_row_count]

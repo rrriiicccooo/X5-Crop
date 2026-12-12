@@ -76,6 +76,7 @@ def _measure_query(
     *,
     premeasured: tuple[TraceMeasurement, ...] | None = None,
     retained_temporary_bytes: int = 0,
+    prior_retained_bytes: int = 0,
     premeasurement_peak_bytes: int = 0,
     peak_source_budget_bytes: int | None = None,
     peak_source_preflight_completed: bool = True,
@@ -270,7 +271,7 @@ def _measure_query(
             state=EvidenceState.UNAVAILABLE,
             transitions=(),
             cross_height_transitions=(),
-            coverage=receipt,
+            coverage=replace(receipt, peak_temporary_bytes=receipt.peak_temporary_bytes + prior_retained_bytes),
             broad_material_transitions=(),
             peak_trace_sources=sources, peak_source_groups=groups,
         )
@@ -293,7 +294,7 @@ def _measure_query(
         state=EvidenceState.SUPPORTED,
         transitions=transitions,
         cross_height_transitions=cross_height_transitions,
-        coverage=receipt,
+        coverage=replace(receipt, peak_temporary_bytes=receipt.peak_temporary_bytes + prior_retained_bytes),
         broad_material_transitions=broad_material_transitions,
         broad_material_association=broad_material_association,
         peak_trace_sources=sources, peak_source_groups=groups,
@@ -576,8 +577,6 @@ def measure_registered_queries(
 
     def retain(result):
         nonlocal origin_retained
-        result = replace(result, coverage=replace(result.coverage,
-            peak_temporary_bytes=result.coverage.peak_temporary_bytes + origin_retained))
         origin_retained += result.coverage.retained_bytes
         results[result.query.query_id] = result
     for query in execution:
@@ -586,7 +585,7 @@ def measure_registered_queries(
         group = groups.get(query.query_id)
         if group is None:
             retain(_measure_query(field, query, spec,
-                peak_source_budget_bytes=0))
+                prior_retained_bytes=origin_retained, peak_source_budget_bytes=0))
             continue
         baseline, windows = group
         capture_sources = capture_cross_sources
@@ -639,6 +638,7 @@ def measure_registered_queries(
             retain(_measure_query(
                 field, member, spec, premeasured=premeasured[member.query_id],
                 retained_temporary_bytes=retained_bytes,
+                prior_retained_bytes=origin_retained,
                 premeasurement_peak_bytes=peak_bytes,
                 peak_source_budget_bytes=(max(0, source_limit - origin_retained - peak_bytes) if capture_sources else 0),
                 peak_source_preflight_completed=source_preflight_completed,
