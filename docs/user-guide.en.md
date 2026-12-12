@@ -39,6 +39,10 @@ does not remove, merge, or reorder blank slots. V5 has no full/partial mode.
 
 ### Automatic Approval and Review
 
+When one exposure is requested and a scan also contains a fragment, the program can verify the complete photo using
+the original film-base divider, the scanner exterior, and the visible extent beyond the divider. A crop that passes
+content protection and margin checks can be written automatically as TIFF.
+
 Boundaries found by different measurement methods are checked for a common physical line. Overlapping protection
 margins alone do not merge distinct measured boundaries. An incomplete check requires review; retained observations
 still need photo attribution, complete competition checks, and adequate output margins.

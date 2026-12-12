@@ -26,6 +26,7 @@ class PhaseSourceDomain:
     terminal_padding: tuple[NativeSourceTerminalPadding, ...] = ()
     interior_start_boundaries: tuple[ObservationId, ...] = ()
     terminal_stock_protections: tuple[TerminalStockProtection, ...] = ()
+    complete_aperture_roles: tuple[ObservationId, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -59,6 +60,12 @@ class PhaseSourceDomain:
                 or self.terminal_stock_protections and self.sampling_authority_box != Box(
                     0, 0, self.source_extent.width, self.source_extent.height)):
             raise ValueError("terminal stock protection requires its complete original source")
+        if (not isinstance(self.complete_aperture_roles, tuple)
+                or self.complete_aperture_roles and (
+                    len(self.complete_aperture_roles) != 2 or len(set(self.complete_aperture_roles)) != 2
+                    or any(not isinstance(item, ObservationId) for item in self.complete_aperture_roles)
+                    or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height))):
+            raise ValueError("complete aperture roles require two distinct native edges on the original TIFF")
         source_boundary_sides(self.sampling_authority_box, self.source_extent)
 
     def validate_registration(

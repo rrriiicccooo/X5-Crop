@@ -12,6 +12,7 @@ from collections import defaultdict
 from x5crop.domain import ObservationId
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
 from x5crop.detection.photo_geometry.native_optical_aperture_ordinals import OpticalApertureOrdinalRead
+from x5crop.detection.photo_geometry.native_single_aperture import SingleApertureEvidence
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeObservation
 from x5crop.detection.photo_geometry.model import independent_spatial_support_count
 from x5crop.detection.photo_geometry.template_direct_role_authority import intrinsic_direct_role_authority_bases
@@ -41,7 +42,7 @@ def _assignments(values, qualified):
 
 
 def native_association_diagnostic(lane, references, *, count, read_proof, native_compartments=None,
-                                  native_optical_ordinals=None):
+                                  native_optical_ordinals=None, native_single_aperture=None):
     """Audit every registered pool and original member, without a pixel query.
 
     Call only after canonical report validation. References are canonical
@@ -64,10 +65,11 @@ def native_association_diagnostic(lane, references, *, count, read_proof, native
     material_positions = ({} if native_compartments is None else {
         identity: (trace, interval) for identity, trace, interval in native_compartments["raw_position_records"]
     })
-    if native_optical_ordinals is not None:
-        optical = read_proof(native_optical_ordinals, OpticalApertureOrdinalRead)
-        material_positions.update({identity: (trace, typed_read_model(interval))
-                                   for identity, (trace, interval) in optical.positions_by_transition.items()})
+    for raw, model in ((native_optical_ordinals, OpticalApertureOrdinalRead), (native_single_aperture, SingleApertureEvidence)):
+        if raw is not None:
+            measured = read_proof(raw, model)
+            material_positions.update({identity: (trace, typed_read_model(interval))
+                for identity, (trace, interval) in measured.positions_by_transition.items()})
     intrinsic = intrinsic_direct_role_authority_bases(
         tuple(read_proof(edge, BoundaryEdgeObservation) for edge in observations["sequence_edges"]),
         tuple(read_proof(query, PhotoBoundaryMeasurementSet) for query in queries),

@@ -3854,6 +3854,18 @@ membership 与原始局部竞争闭合分别核验，不能用某个当前窗口
 四侧预算和整张 Gate 校验实际裁切。普通及开发报告重放原 phase、实测长轴边、完整来源、窗口和
 几何父项。全套检查从当前 primary 的工作量与内存池预留，原 Cross 资源上限继续有效。
 
+单 lane 覆盖整张 TIFF、用户指定一格且原 H 下界含余量可覆盖短轴时，独立实测的一组完整长边可进入相位
+竞争。原暗色分隔提供同源片基参考和贯穿短轴的实测材料墙。另一端由全部原测线及全宽 RGB 核验真实扫描外缘。
+末端片基分段时，每条原测线分别核验内外接点落在同一块片基上，所有接点须接到同一实际画面及扫描外域。
+画面在三个原空间区各有已登记内容，另一条长边须连到该画面及实测分隔。两条长边各自保留实际接点、原核
+余量与联合直线域，真实扫描外缘另进入输出保护。
+
+分隔之外的原扫描区先登记全宽同色扫描区间。具备贯穿原测线域的同源不透光材料可闭合其自身区间，
+材料两端分别以已登记的有符号原接点连接已实测的扫描区间。其余像素保持可能有画面。只有剩余各段的
+最大宽度加上原斜率及测量核保护后仍小于完整 W 下界，独立边对才进入相位。原相位成员记录及显式张数
+继续保留，W、Cross、内容、固定窗口和两级 Gate 沿正式链路核验。筹备、实测和保留对象使用同一来源
+工作账本。报告重放实际原测线、材料墙、连通掩码及边界，黄金验证另从原 TIFF 检查实测区域和掩码。
+
 当照片顺序已独立确认、全图 Cross 仅缺长轴支撑范围，且原逐照片 Frame 未产生输出时，
 `native_scanner_stock_partition.py` 可补测完整短轴保护。它要求原独立 W 已支持、H 下界含余量能覆盖
 整条短轴，并先取得真实 TIFF 末端沿全宽的同色扫描背景。另一端用同一原 RGB 逐行核验，端部
@@ -5043,6 +5055,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_separator_face_extension.py`、`native_stock_partition.py` | 原分隔双面、同一片基到真实外缘的连接、片带终端及照片分区 |
 | `photo_geometry/native_terminal_stock_faces.py`、`native_contact_separator.py`、`native_contact_spectral_faces.py` | 真实末端片基的两面及原接触边的独立正宽分隔证据 |
 | `photo_geometry/native_terminal_exterior_prefix.py`、`native_scanner_stock_partition.py`、`native_stock_raster_boundary.py` | 真实扫描背景、原生片基分隔及各格可见范围的独立测量 |
+| `photo_geometry/native_single_aperture.py`、`native_terminal_fragment_contacts.py` | 同一画面连接实际分隔和扫描末端的独立长边，以及早期扫描域的完整照片反证 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

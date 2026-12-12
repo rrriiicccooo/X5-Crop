@@ -1191,6 +1191,27 @@ def prepare_template_lane(
                     paired_terminal_stock_protections(optical_ordinals, template.direction))
             else:
                 optical_ordinals = None
+    single_aperture = None
+    if (full_source_lane and output_slot_count == 1 and not material_budget.exhausted and not material_budget.steps
+            and all(value is None for value in (material_compartments, guarded_ordinals, leading_role_stage,
+                native_stock_partition, terminal_stock_faces, separator_face_stage, optical_ordinals))):
+        from .native_single_aperture import measure_single_aperture, plan_single_aperture
+
+        raw = {point.transition_id: point for point in transition_by_id.values()}
+        shape = (field.source_extent.width, field.source_extent.height) if width_axis == BoundaryAxis.X else (
+            field.source_extent.height, field.source_extent.width)
+        plans = plan_single_aperture(field.source_id, shape, sequence_baseline.query,
+            resolved_sequence_edges, broad_material_edges,
+            broad_material_edge_resolutions, raw_material_bands, raw, content_observations, template, material_budget)
+        if plans:
+            candidates = {edge.observation_id: edge for edge in (*resolved_sequence_edges, *broad_material_edges)}
+            single_aperture = measure_single_aperture(field, sequence_baseline.query, plans, candidates,
+                {band.observation_id: band for band in raw_material_bands}, raw, template, material_budget)
+            if single_aperture is not None:
+                extra_edges = single_aperture.role_edges
+                phase_source_domain = replace(phase_source_domain,
+                    complete_aperture_roles=tuple(edge.observation_id for edge in extra_edges),
+                    terminal_stock_protections=(single_aperture.protection,))
     topology_sequence_edges = (
         placement_sequence_edges_with_material_support(
             resolved_sequence_edges,
@@ -1211,7 +1232,7 @@ def prepare_template_lane(
             observed_outer_material_boundaries,
         )
     )
-    if material_compartments is not None or optical_ordinals is not None:
+    if any(value is not None for value in (material_compartments, optical_ordinals, single_aperture)):
         placement_sequence_edges = (*placement_sequence_edges, *extra_edges)
         topology_sequence_edges = (*topology_sequence_edges, *extra_edges)
     contact_separator_reads = ()
@@ -1227,7 +1248,7 @@ def prepare_template_lane(
             minimum_photo_width=template.frame_width_px.minimum, measured_bands=direct_separator_bands)
     compartment_work = material_budget.work(material_budget.retained_bytes if any(
         item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage,
-                                      separator_face_stage, terminal_stock_faces, optical_ordinals)) else 0)
+                                      separator_face_stage, terminal_stock_faces, optical_ordinals, single_aperture)) else 0)
     compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
     compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
     placement_sequence_edge_ids = frozenset(
@@ -1363,6 +1384,7 @@ def prepare_template_lane(
         native_separator_face_stage=separator_face_stage,
         native_stock_partition=native_stock_partition,
         native_terminal_stock_faces=terminal_stock_faces,
+        native_single_aperture=single_aperture,
         native_contact_separator_reads=contact_separator_reads,
     )
     template = measurement_plan.template_spec

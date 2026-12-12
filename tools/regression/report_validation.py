@@ -31,6 +31,7 @@ from x5crop.detection.photo_geometry.native_optical_aperture_ordinals import (
 from x5crop.detection.photo_geometry.native_separator_face_extension import SeparatorFaceExtensionStage
 from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import NativeTerminalStockFaces
+from x5crop.detection.photo_geometry.native_single_aperture import SingleApertureEvidence
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import terminal_stock_protections
 from x5crop.detection.photo_geometry.native_contact_separator import NativeContactSeparatorRead
 from x5crop.detection.photo_geometry.template_phase_model import SourceFrameWidthTopologyAssessment
@@ -786,7 +787,7 @@ def _validate_enclosing_support_aperture_authority(
 
 def _validate_sequence_physical_line_regions(
     lane: dict[str, Any], queries: list[dict[str, Any]],
-    *, native_compartment=None, optical_ordinals=None,
+    *, native_compartment=None, optical_ordinals=None, single_aperture=None,
 ) -> None:
     """Rebuild joint line states from the same registered raw family."""
 
@@ -820,6 +821,8 @@ def _validate_sequence_physical_line_regions(
             raise ValueError("broad material region leaves its complete association")
         broad_region_sources.append(frozenset(ids))
     optical_positions = {} if optical_ordinals is None else optical_ordinals.positions_by_transition
+    if single_aperture is not None:
+        optical_positions.update(single_aperture.positions_by_transition)
     for field in ("sequence_edges", "cross_height_edges", "broad_material_edges"):
         for edge in lane["observations"][field]:
             if "physical_line_region" not in edge:
@@ -2594,7 +2597,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput, GuardedRasterOrdinalEvidence,
                      NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork,
                      NativeFrameContactStage, NativeLeadingRoleStage, SeparatorFaceExtensionStage, NativeStockPartition,
-                     NativeTerminalStockFaces, NativeContactSeparatorRead, OpticalApertureOrdinalRead,
+                     NativeTerminalStockFaces, NativeContactSeparatorRead, OpticalApertureOrdinalRead, SingleApertureEvidence,
                      SourceFrameWidthTopologyAssessment):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
@@ -3519,7 +3522,8 @@ def _validate_independent_phase_context(
                           if scope.scope_id == phase.current_competition_scope_id), None)
     if current_scope is not None and current_scope.source_domain is not None:
         captured = current_scope.source_domain
-        if replace(captured, terminal_padding=(), interior_start_boundaries=(), terminal_stock_protections=()) != source_domain:
+        if replace(captured, terminal_padding=(), interior_start_boundaries=(), terminal_stock_protections=(),
+                   complete_aperture_roles=()) != source_domain:
             raise ValueError("terminal source scope changed canonical lane geometry")
         source_domain = captured
     if portfolio.source_clipped_phase_retention is not None and (
@@ -3751,16 +3755,29 @@ def _validate_geometry(
         face = None if face_raw is None else _read_common_proof(face_raw, SeparatorFaceExtensionStage)
         terminal_raw = lane.get("native_terminal_stock_faces")
         terminal = None if terminal_raw is None else _read_common_proof(terminal_raw, NativeTerminalStockFaces)
+        single_raw = lane.get("native_single_aperture")
+        single = None if single_raw is None else _read_common_proof(single_raw, SingleApertureEvidence)
         if (stock is None) != (face is None):
             raise ValueError("native stock partition and original faces must keep the same measurement owner")
         validate_native_compartment_work(native_work, compartments, lane, record["measurement"],
                                          measurement_plans[lane_id].pixel_bounds, read_proof=_read_common_proof,
                                          guarded=guarded_ordinals, leading=leading, separator_face=face,
-                                         terminal_stock=terminal, optical_ordinals=optical_ordinals)
+                                         terminal_stock=terminal, optical_ordinals=optical_ordinals,
+                                         single_aperture=single)
         from .native_terminal_stock_report import validate_terminal_stock_report
 
         protected_terminals, separator_reads = validate_terminal_stock_report(terminal, lane,
             record["measurement"], measurement_plans[lane_id], native_work, read_proof=_read_common_proof)
+        aperture_roles = ()
+        if single is not None:
+            from .native_single_aperture_validation import validate_single_aperture
+
+            protection, aperture_roles = validate_single_aperture(single, lane, record["measurement"],
+                measurement_plans[lane_id], native_work, read_proof=_read_common_proof)
+            protected_terminals += (protection,)
+        if any((() if scope.source_domain is None else scope.source_domain.complete_aperture_roles)
+               != aperture_roles for scope in scopes):
+            raise ValueError("phase competition changed its independently measured complete aperture roles")
         optical_window = None
         if optical_ordinals is not None:
             from .native_optical_ordinal_validation import validate_optical_ordinals
@@ -5760,11 +5777,13 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
         )
         optical_ordinals = (None if production_lane["native_optical_ordinals"] is None else
                             _read_common_proof(production_lane["native_optical_ordinals"],OpticalApertureOrdinalRead))
+        aperture_raw = production_lane.get("native_single_aperture")
+        aperture = None if aperture_raw is None else _read_common_proof(aperture_raw, SingleApertureEvidence)
         _validate_sequence_physical_line_regions(
             lane, development["measurement"]["queries"],
             native_compartment=(None if production_lane["native_aperture_compartments"] is None else
                 _read_common_proof(production_lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)),
-            optical_ordinals=optical_ordinals,
+            optical_ordinals=optical_ordinals, single_aperture=aperture,
         )
         _validate_separator_material_states(lane["observations"]["separator_bands"])
         from .material_registration_validation import validate_registered_material_evidence
@@ -5779,7 +5798,8 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
         validate_registered_material_evidence(lane, native_compartment=(
             None if production_lane["native_aperture_compartments"] is None else
             _read_common_proof(production_lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)),
-            native_face_extensions=production_extensions, refuted_band_ids=refuted_bands, optical_ordinals=optical_ordinals)
+            native_face_extensions=production_extensions, refuted_band_ids=refuted_bands,
+            optical_ordinals=optical_ordinals, single_aperture=aperture)
         _validate_sequence_output_line_provenance(lane)
         phase = _read_common_proof(lane["phase_competition"], PhaseFitResult)
         continuity = () if phase.best is None else observe_adjacency_continuity(

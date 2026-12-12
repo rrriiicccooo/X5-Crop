@@ -93,6 +93,7 @@ COMPARATOR_SOURCE_PATHS = (
     "tools/regression/native_contact_separator_validation.py",
     "tools/regression/native_optical_compartment_validation.py",
     "tools/regression/native_scanner_stock_validation.py",
+    "tools/regression/native_single_aperture_validation.py",
     "tools/regression/native_terminal_stock_faces_validation.py",
     "tools/regression/native_terminal_stock_report.py",
     "tools/regression/native_support_connection_validation.py",
@@ -638,7 +639,8 @@ def _referenced_sequence_roles(
     return tuple(roles)
 
 
-def native_boundary_association_diagnostic(geometry, lane, *, native_compartments=None, native_optical_ordinals=None):
+def native_boundary_association_diagnostic(geometry, lane, *, native_compartments=None, native_optical_ordinals=None,
+                                           native_single_aperture=None):
     references = []
     for item in _referenced_sequence_roles(geometry):
         zero, one = (line_axis_position(geometry, item["line"], axis="sequence", reference_trace_px=trace)
@@ -646,7 +648,8 @@ def native_boundary_association_diagnostic(geometry, lane, *, native_compartment
         references.append({"ordinal": item["ordinal"], "role": item["role"], "line_id": item["line_id"],
             "review_basis": item["line"]["review_basis"], "position_at_trace_zero_px": zero, "slope": one - zero})
     return native_association_diagnostic(lane, references, count=int(geometry["count"]), read_proof=_read_common_proof,
-        native_compartments=native_compartments, native_optical_ordinals=native_optical_ordinals)
+        native_compartments=native_compartments, native_optical_ordinals=native_optical_ordinals,
+        native_single_aperture=native_single_aperture)
 
 
 def native_endpoint_connection_diagnostic(source, *, source_lane, sequence_edges, side_lines,
@@ -1504,6 +1507,11 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
         report = reports[0]
         try:
             validate_current_report_record(report)
+            for lane in report["photo_geometry"]["lanes"]:
+                if "native_single_aperture" in lane:
+                    from .native_single_aperture_validation import validate_single_aperture_source_pixels
+
+                    validate_single_aperture_source_pixels(source, lane, read_proof=_read_common_proof)
         except Exception:
             if report_directory is not None:
                 with (
@@ -1726,7 +1734,8 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
         "native_boundary_association_diagnostic": native_boundary_association_diagnostic(
             record["confirmed_geometry"], development_lanes[0],
             native_compartments=production_lanes[0]["native_aperture_compartments"],
-            native_optical_ordinals=production_lanes[0]["native_optical_ordinals"]),
+            native_optical_ordinals=production_lanes[0]["native_optical_ordinals"],
+            native_single_aperture=production_lanes[0].get("native_single_aperture")),
         "native_endpoint_connection_diagnostic": native_connections,
         "global_lattice_authority_state": (
             None if global_lattice is None else global_lattice["state"]

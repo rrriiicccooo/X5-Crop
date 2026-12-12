@@ -245,6 +245,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "guarded_raster_ordinals": lane.prepared.guarded_raster_ordinals,
                 "native_optical_ordinals": lane.prepared.native_optical_ordinals,
                 "native_compartment_work": lane.prepared.measurement_work.native_compartment_work,
+                **({"native_single_aperture": lane.prepared.native_single_aperture}
+                   if lane.prepared.native_single_aperture is not None else {}),
                 **({"native_separator_face_stage":lane.prepared.native_separator_face_stage}
                    if lane.prepared.native_separator_face_stage is not None else {}),
                 **({"native_stock_partition":lane.prepared.native_stock_partition}
@@ -259,6 +261,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                    if lane.prepared.native_stock_partition is not None or lane.prepared.guarded_raster_ordinals is not None
                    or lane.prepared.native_optical_ordinals is not None
                    or lane.prepared.native_terminal_stock_faces is not None
+                   or lane.prepared.native_single_aperture is not None
                    or lane.prepared.native_aperture_compartments is not None
                    and lane.prepared.native_aperture_compartments.raster_measurement is not None else {}),
                 **({

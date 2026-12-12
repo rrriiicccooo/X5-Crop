@@ -191,7 +191,7 @@ def _validate_native_broad_material(lane, registration, proof, baseline, direct_
 
 
 def validate_registered_material_evidence(lane, *, native_compartment=None, native_face_extensions=(),
-                                          refuted_band_ids=frozenset(), optical_ordinals=None):
+                                          refuted_band_ids=frozenset(), optical_ordinals=None, single_aperture=None):
     # Decode through the same strict typed owner used by the other report
     # replays; importing locally avoids a validator module cycle.
     from .report_validation import _read_common_proof, _validate_separator_material_states
@@ -281,6 +281,9 @@ def validate_registered_material_evidence(lane, *, native_compartment=None, nati
                     *(edge for _,edge in optical_ordinals.interface_photo_edges))
         if native_outer or tuple(native_edges)!=expected:
             raise ValueError("optical material registration changed its validated terminal or original film faces")
+    elif single_aperture is not None:
+        if native_outer or film_bands or native_edges != single_aperture.role_edges:
+            raise ValueError("complete aperture changed the validated native role edges")
     elif native_outer or film_bands or native_edges:
         if native_compartment is None:
             raise ValueError("native film material lacks its original aperture compartment evidence")

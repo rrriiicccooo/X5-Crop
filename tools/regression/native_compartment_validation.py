@@ -75,9 +75,10 @@ def _valid_box(box, normal, transverse):
 
 
 def validate_native_compartment_work(work, evidence, lane, measurement, bounds, *, read_proof, guarded=None, leading=None,
-                                     separator_face=None, terminal_stock=None, optical_ordinals=None):
+                                     separator_face=None, terminal_stock=None, optical_ordinals=None, single_aperture=None):
     """Bind paid raw work to this measurement plan and installed evidence."""
-    sources = sum(item is not None for item in (evidence, guarded, leading, separator_face, terminal_stock, optical_ordinals))
+    sources = sum(item is not None for item in (
+        evidence, guarded, leading, separator_face, terminal_stock, optical_ordinals, single_aperture))
     if work is None:
         if sources:
             raise ValueError("native aperture compartments have no original source work receipt")

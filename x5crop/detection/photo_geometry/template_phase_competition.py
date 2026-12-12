@@ -681,14 +681,25 @@ def fit_template_phase(
                 base_relations=relations,
             ):
                 register_seed(seed)
-        # Count-one templates have no pitch relation.  Their START and END seeds
-        # already close the fixed-width pair below; treating every nearby END as a
-        # second full-span origin would merge distinct physical edge alternatives
-        # into one seed identity.
+        # A single Frame has no pitch observation. Only an independently
+        # measured complete pair can add a two-role seed in this case.
         if not ordinary_topology:
             pass
         elif template.count == 1:
-            pass
+            pair = () if source_domain is None else source_domain.complete_aperture_roles
+            if pair:
+                roles_by_id = {item.observation_id: item for item in direct}
+                start, end = (roles_by_id.get(identity) for identity in pair)
+                if (start is not None and end is not None
+                        and start.qualified_anchor_roles == (BoundaryRole.START,)
+                        and end.qualified_anchor_roles == (BoundaryRole.END,)
+                        and start.evidence_group_id != end.evidence_group_id
+                        and start.intrinsic_coordinate_basis and end.intrinsic_coordinate_basis):
+                    aperture_width = template.direction * (end.coordinate_px - start.coordinate_px)
+                    pitch = aperture_width + template.gap_prior_px.center
+                    if width.contains(aperture_width) and pitch_authority.contains(pitch):
+                        register_seed(_candidate_model._PhaseSeed(
+                            start.coordinate_px, pitch, ((0, start.observation_id), (1, end.observation_id))))
         elif template.direction > 0:
             for first in direct:
                 if BoundaryRole.START not in first.qualified_anchor_roles:

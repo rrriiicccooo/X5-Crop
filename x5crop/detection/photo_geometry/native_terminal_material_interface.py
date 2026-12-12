@@ -41,6 +41,10 @@ def terminal_material_photo_edge(interface, source_id, query, reference_trace):
     observed = tuple((float(ray.trace_px), ray.photo_face_px) for ray in interface.rays)
     identity = ObservationId(physical_fact_id("native-terminal-interface",source_id,query.query_id,
                                             interface.band_id,interface.marker_edge_id))
+    return measured_terminal_photo_edge(identity, role, observed, reference_trace)
+
+
+def measured_terminal_photo_edge(identity, role, observed, reference_trace, *, polarity=None):
     cap = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     region = physical_line_region(observed, cap, reference_trace)
     if region is None:
@@ -56,7 +60,8 @@ def terminal_material_photo_edge(interface, source_id, query, reference_trace):
         position, reference_trace, canonical_position, position, position,
         tuple(ObservationId(physical_fact_id("native-stock-photo-ray",identity,role,int(trace)))
               for trace,_ in observed),
-        tuple(int(trace) for trace,_ in observed), -1 if role==BoundaryRole.END else 1, 1., 1.,
+        tuple(int(trace) for trace,_ in observed),
+        (-1 if role == BoundaryRole.END else 1) if polarity is None else polarity, 1., 1.,
         residual, math.degrees(math.atan(-canonical_slope)), direction, direction,
         BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL, qualified_anchor_roles=(role,),
         physical_line_region=region, native_terminal_interface_id=identity)
