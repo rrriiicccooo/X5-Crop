@@ -1321,13 +1321,16 @@ def _carrier_protected_footprint(placement, frame, original, evidence, *, limits
     elif (limits.minimum not in (-.5, observed.minimum)
           or limits.maximum not in (evidence.plan.source_normal_length - .5, observed.maximum)):
         raise ValueError("carrier protection changed its measured source limits")
-    trace_span = evidence.plan.protected_trace_interval_px
+    from .native_optical_exterior import OpticalFrameProtection
+
+    trace_span = (evidence.protected_trace_interval_px if isinstance(evidence, OpticalFrameProtection)
+                  else evidence.plan.protected_trace_interval_px)
     if not all(trace_span.contains(position) for position in traces):
         raise ValueError("carrier protection left its complete original photo range")
     required = carrier_required_normal_interval(placement, frame, trace_span)
     from .native_partition_exterior import PartitionExteriorObservation
 
-    if isinstance(evidence, PartitionExteriorObservation):
+    if isinstance(evidence, (PartitionExteriorObservation, OpticalFrameProtection)):
         limits = FiniteInterval(min(limits.minimum, required.minimum), max(limits.maximum, required.maximum))
     elif not limits.contains(required.minimum) or not limits.contains(required.maximum):
         limits = _carrier_observed_aperture_limits(placement, frame, evidence, limits)

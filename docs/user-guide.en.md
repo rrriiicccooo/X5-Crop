@@ -241,6 +241,8 @@ At a strip end, continuous scan background that reaches the TIFF edge can confir
 fall outside the film. When a divider is missing some original trace measurements on one side, the program can measure
 both stock-to-image transitions to check whether film separates the two photos. If one transition is too faint, the
 program can use verified stock color from elsewhere on the strip to check how the divider connects to both images.
+When the scan background varies in color, the program can trace the outer film edges from a verified divider.
+Pixels that cannot be confirmed as background stay within the protected area.
 A common crop for each photo must cover
 every remaining positioning interpretation and pass the dimension,
 content protection, crop-margin, and source-wide safety checks.

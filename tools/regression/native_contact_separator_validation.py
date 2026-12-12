@@ -105,10 +105,10 @@ def _replay_read(read, plan, planes, work, held, maximum_gap):
     continuation = None if component is None else _both_rails_reach_exterior(plan, original, component)
     if continuation is None:
         return None
-    interval, anchor = continuation
+    interval, anchor, optical = continuation
     return NativeContactSeparatorRefutation(plan.source_id, plan.lane_id, plan.query_id, plan.contact_id,
         plan.shared_face.observation_id, tuple(face.observation_id for face in plan.left_faces),
-        tuple(face.observation_id for face in plan.right_faces), interval, scenes, anchor)
+        tuple(face.observation_id for face in plan.right_faces), interval, scenes, anchor, optical)
 
 
 def _replay_spectral_color(saved, plan, planes, core, work, held):
@@ -173,7 +173,8 @@ def _replay_spectral_read(read, plan, planes, work):
         raise ValueError("contact spectrum used scene reads without both original rails and their work allowance")
     if read.source_face_samples != samples:
         raise ValueError("contact spectrum retained unregistered local spectral readings")
-    return None if samples is None else spectral_separator_refutation(plan, continuation[0], witnesses, samples)
+    return None if samples is None else spectral_separator_refutation(
+        plan, continuation[0], witnesses, samples, continuation[2])
 
 
 def replay_native_contact_separators(ordered_shape, query, contacts, sequence_edges, broad_edges, measurements,

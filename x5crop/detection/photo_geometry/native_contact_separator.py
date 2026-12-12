@@ -17,7 +17,9 @@ from .native_aperture_leader_connection import _occupied_cells
 from .native_aperture_terminals import NativeTerminalSceneWitness
 from .native_compartment_work import NativeCompartmentStage
 from .native_contact_photo_span import PhotoSpanFace, _face_ray_contacts
-from .native_contact_separator_model import NativeContactExteriorAnchor, NativeContactSeparatorRefutation
+from .native_contact_separator_model import (
+    NativeContactExteriorAnchor, NativeContactSeparatorRefutation, NativeOpticalRailSide,
+)
 from .native_contact_source_faces import (
     NativeContactFaceSample, observe_source_contact_face, source_contact_face_visit_bound, source_contact_scenes,
 )
@@ -374,17 +376,34 @@ def _both_rails_reach_exterior(plan, rgb, component):
         cuts = tuple(cut[np.abs(cut - end) <= gap] for ray, end in zip((profile[::-1], profile), ends, strict=True)
                      for cut in (outward_stock_contacts(ray, local, broad, gap),))
         if all(item.size for item in cuts):
-            rows.append((index, _exact_exterior_anchor(plan, index, profile, cuts)))
+            rows.append((index, _exact_exterior_anchor(plan, index, profile, cuts),
+                         tuple((transverse - int(cut[-1]), transverse - int(cut[0])) for cut in cuts)))
     for _, samples in groupby(enumerate(rows), key=lambda row: row[1][0] - row[0]):
         run = tuple(row for _, row in samples)
         if len(run) >= plan.short_kernel:
             first = plan.core_interval[0]
             interval = FiniteInterval(first + run[0][0] - .5, first + run[-1][0] + .5)
-            anchors = tuple(anchor for _, anchor in run if anchor is not None)
+            anchors = tuple(anchor for _, anchor, _ in run if anchor is not None)
             same_exterior = len({anchor.exterior_rgb for anchor in anchors}) == 1
             selected = anchors[len(anchors) // 2] if same_exterior and len(anchors) >= plan.short_kernel else None
-            return interval, selected
+            optical = () if selected is not None else _optical_rail_sides(rgb, run, gap)
+            return interval, selected, optical
     return None
+
+
+def _optical_rail_sides(rgb, run, guard):
+    first, past = run[0][0], run[-1][0] + 1
+    sides = []
+    for index, source in enumerate((rgb, rgb[:, ::-1])):
+        depths = tuple(cuts[index] for _, _, cuts in run)
+        near = min(lo for lo, _ in depths)
+        far = max(hi for _, hi in depths)
+        depth = near - guard
+        exterior = source[first:past, :depth]
+        minimum = tuple(map(int, exterior.min(axis=(0, 1))))
+        maximum = tuple(map(int, exterior.max(axis=(0, 1))))
+        sides.append(NativeOpticalRailSide((near, far), depth, minimum, maximum))
+    return tuple(sides)
 
 
 def _complete_stock_core(plan, classified):
@@ -393,7 +412,7 @@ def _complete_stock_core(plan, classified):
     return components == roots.pop() if len(roots) == 1 else None
 
 
-def spectral_separator_refutation(plan, interval, scene_ids, samples):
+def spectral_separator_refutation(plan, interval, scene_ids, samples, optical_rail_sides=()):
     identities = []
     for faces, readings in zip((plan.left_faces, plan.right_faces), samples, strict=True):
         if faces:
@@ -404,7 +423,7 @@ def spectral_separator_refutation(plan, interval, scene_ids, samples):
         digest = sha256(repr((plan.source_id, plan.contact_id, raw)).encode("utf-8")).hexdigest()
         identities.append((ObservationId(f"native-spectral-face:{digest}"),))
     return NativeContactSeparatorRefutation(plan.source_id, plan.lane_id, plan.query_id, plan.contact_id,
-        plan.shared_face.observation_id, *identities, interval, scene_ids)
+        plan.shared_face.observation_id, *identities, interval, scene_ids, optical_rail_sides=optical_rail_sides)
 
 
 def spectral_contact_independent_reference(plan, reference):
@@ -522,7 +541,7 @@ def _observe_spectral_separator(plan, source, reference, planes, work):
                 if reserve_spectral_contact_samples(plan, candidates, planes, work):
                     samples = measure_spectral_contact_faces(plan, window, candidates, planes)
                     if samples is not None:
-                        proof = spectral_separator_refutation(plan, rail_proof[0], witnesses, samples)
+                        proof = spectral_separator_refutation(plan, rail_proof[0], witnesses, samples, rail_proof[2])
     return NativeContactSeparatorRead(plan, reference, "", local_color, rail_color, actual, proof, samples)
 
 
@@ -671,10 +690,10 @@ def observe_native_contact_separators(field, query, contacts, sequence_edges, br
             if component is not None:
                 continuation = _both_rails_reach_exterior(plan, native_core, component)
                 if continuation is not None:
-                    interval, anchor = continuation
+                    interval, anchor, optical = continuation
                     proof = NativeContactSeparatorRefutation(plan.source_id, plan.lane_id, plan.query_id, plan.contact_id,
                         plan.shared_face.observation_id, tuple(face.observation_id for face in plan.left_faces),
-                        tuple(face.observation_id for face in plan.right_faces), interval, witnesses, anchor)
+                        tuple(face.observation_id for face in plan.right_faces), interval, witnesses, anchor, optical)
         medians = '' if median is None else np.asarray(2 * median, dtype='<u4').tobytes().hex()
         reads.append(NativeContactSeparatorRead(plan, reference, medians, local_color, core_color, exterior_hex, proof,
                                                face_samples))

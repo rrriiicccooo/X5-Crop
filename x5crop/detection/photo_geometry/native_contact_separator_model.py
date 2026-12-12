@@ -21,6 +21,23 @@ class NativeContactExteriorAnchor:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeOpticalRailSide:
+    outer_depths: tuple[int, int]
+    prefix_depth: int
+    outward_rgb_minimum: tuple[int, int, int]
+    outward_rgb_maximum: tuple[int, int, int]
+
+    def __post_init__(self):
+        near, far = self.outer_depths
+        if (type(near) is not int or type(far) is not int
+                or type(self.prefix_depth) is not int or not 0 < self.prefix_depth < near <= far
+                or len(self.outward_rgb_minimum) != 3 or len(self.outward_rgb_maximum) != 3
+                or any(type(lo) is not int or type(hi) is not int or not 0 <= lo <= hi <= 65535
+                       for lo, hi in zip(self.outward_rgb_minimum, self.outward_rgb_maximum, strict=True))):
+            raise ValueError("optical rail lost its original exterior positions or RGB floor")
+
+
+@dataclass(frozen=True, slots=True)
 class NativeContactSeparatorRefutation:
     source_id: str
     lane_id: str
@@ -32,6 +49,7 @@ class NativeContactSeparatorRefutation:
     guaranteed_stock_interval: FiniteInterval
     scene_witness_ids: tuple[tuple[ObservationId, ...], tuple[ObservationId, ...]]
     exterior_anchor: NativeContactExteriorAnchor | None = None
+    optical_rail_sides: tuple[NativeOpticalRailSide, ...] = ()
 
     def __post_init__(self):
         identities = (self.contact_id, self.shared_edge_id, *self.left_face_ids, *self.right_face_ids)
@@ -44,6 +62,9 @@ class NativeContactSeparatorRefutation:
                 or self.exterior_anchor is not None and (
                     not isinstance(self.exterior_anchor, NativeContactExteriorAnchor)
                     or not self.guaranteed_stock_interval.contains(self.exterior_anchor.trace_px))
+                or self.optical_rail_sides and (
+                    self.exterior_anchor is not None or len(self.optical_rail_sides) != 2
+                    or any(not isinstance(side, NativeOpticalRailSide) for side in self.optical_rail_sides))
                 or len(self.scene_witness_ids) != 2
                 or any(len(side) != 3 or not all(isinstance(item, ObservationId) for item in side)
                        for side in self.scene_witness_ids)):

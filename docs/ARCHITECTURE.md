@@ -2714,6 +2714,15 @@ BOTTOM。保留每份实测 TOP、原 H、原长轴联立极值、照片范围�
 测量核。首个不同像素及原解释中已有独立测量的全部实际边界继续受保护。该证明只给固定窗口提供外部范围。
 每份 Cross 解释、原尺寸和预算均单独核验。报告用完整逐列长度、原接点、读取范围及源工作账本重放。
 
+`native_optical_exterior.py` 在相位已闭合、逐照片共同窗口仍缺余量时，核验颜色会变化的扫描外缘。
+同源已确认分隔的连续片基核心提供上下两侧的原生有符号接点、外部 RGB 极值和外缘测量深度。
+按既有双尺度核对两道光学过渡，分别从原分隔接点追踪连通分量，连续覆盖全部原照片测线。
+片带两端到真实 TIFF 边的完整原像素色域须同时符合实测背景。光学过渡、末端色域和逐列 RGB 读数共用
+原输出阶段剩余的访问与内存额度。
+逐列读取限于仍缺余量的照片完整保护宽度。取首个无法归入外缘色域的原像素及原分隔连通接点中更外侧的
+界限，再向外保留原测量核。原实测 aperture 和每份解释的完整几何参与共同窗口、内容保护与裁切余量核验。
+普通和开发报告重放原分隔、两侧测线位图、连续接点、两端 RGB 极值、逐列前缀、工作账本及实际使用的窗口。
+
 `native_carrier_extent.py` 可为包含 enclosing 解释的同一逐照片窗口补充双侧片材外缘。读取覆盖该格
 全部原长轴保护。照片自身的独立原生长边可定位外侧测量，也可用同一已闭合相位的相邻照片原长边。
 首末格的另一长边未观测时，内侧独立边可定位单处外侧测量。两侧有符号原 RGB 过渡均须贯通原有
@@ -4988,6 +4997,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员、独立 W/H/Cross 资格、完整共同窗口以及独立共同输出身份；原相位竞争保持 |
 | `photo_geometry/native_aperture_compartments.py`、`native_compartment_work.py` | 原 TIFF 分隔、终端与照片分区的独立关联；完整来源工作和继续存活的测量记账 |
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |
+| `photo_geometry/native_optical_exterior.py` | 已测分隔的双侧光学接点、原图外部色域及共同窗口短轴保护 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
 | `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
 | `photo_geometry/native_frame_rails.py` | 由两条原登记分隔边限定的双尺度原图读区、逐照片采样外包及局部接面归属 |

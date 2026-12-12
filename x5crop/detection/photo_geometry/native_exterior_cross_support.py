@@ -31,6 +31,10 @@ from .native_partition_exterior import (
     PartitionExteriorObservation, PartitionExteriorPlan, PartitionExteriorRead, contact_anchored_exterior_plan,
     observe_partition_exterior, partition_exterior_plan, validate_partition_exterior_observation,
 )
+from .native_optical_exterior import (
+    OpticalExteriorPlan, OpticalExteriorRead, observe_optical_exterior, optical_exterior_plan,
+    optical_frame_protection, validate_optical_exterior,
+)
 from .native_scoped_carrier_extent import (
     ScopedCarrierExtent, ScopedCarrierExtentPlan, ScopedCarrierExtentRead, observe_scoped_carrier_extent,
     scoped_carrier_extent_plan, validate_scoped_carrier_extent,
@@ -132,7 +136,7 @@ class ExteriorCrossStage:
     maximum_temporary_bytes: int
     prior_live_bytes: int
     reads: tuple[ExteriorCrossRead | CarrierExteriorRead | ScopedCarrierExtentRead | JoinedCarrierExtentRead
-                 | CarrierColorExtentRead | PartitionExteriorRead, ...]
+                 | CarrierColorExtentRead | PartitionExteriorRead | OpticalExteriorRead, ...]
     applied_frame_ordinals: tuple[int, ...]
     reused_carrier_frame_ordinals: tuple[int, ...] = ()
 
@@ -153,6 +157,7 @@ class ExteriorCrossStage:
         return self.prior_live_bytes + max(peak, retained)
 
     def __post_init__(self):
+        optical = tuple(item for item in self.reads if isinstance(item, OpticalExteriorRead))
         if (not self.source_id or not isinstance(self.source_extent, WorkspaceExtent)
                 or not (self.reads or self.reused_carrier_frame_ordinals)
                 or not 0 <= self.value_visit_bound <= self.maximum_value_visits
@@ -160,11 +165,15 @@ class ExteriorCrossStage:
                 or len({(item.frame_ordinal, item.anchor_ordinal, item.plan)
                         for item in self.reads}) != len(self.reads)
                 or self.applied_frame_ordinals != tuple(sorted(set(self.applied_frame_ordinals)))
+                or len(optical) > 1 or optical and (
+                    optical[0] is not self.reads[-1] or optical[0].plan.source_id != self.source_id
+                    or not set(optical[0].applied_frame_ordinals).issubset(self.applied_frame_ordinals))
                 or self.reused_carrier_frame_ordinals != tuple(sorted(set(self.reused_carrier_frame_ordinals)))
                 or not set(self.reused_carrier_frame_ordinals).issubset(self.applied_frame_ordinals)
                 or any(item.frame_ordinal in self.reused_carrier_frame_ordinals for item in self.reads)
                 or any(ordinal not in self.reused_carrier_frame_ordinals
-                       and not any(item.frame_ordinal==ordinal and item.observation is not None
+                       and not any((ordinal in item.applied_frame_ordinals if isinstance(item, OpticalExteriorRead)
+                                    else item.frame_ordinal == ordinal) and item.observation is not None
                                    and (not isinstance(item, ScopedCarrierExtentRead)
                                         or item.observation.protected_normal_interval_px is not None)
                                    for item in self.reads)
@@ -304,6 +313,8 @@ def _isolated_incompatible_pixels(mask):
 
 
 def observe_exterior_cross(pixels, plan, *, prior=None):
+    if isinstance(plan, OpticalExteriorPlan):
+        return observe_optical_exterior(pixels, plan)
     if isinstance(plan, PartitionExteriorPlan):
         return observe_partition_exterior(pixels, plan)
     if isinstance(plan, CarrierExteriorPlan):
@@ -443,7 +454,9 @@ class ExteriorCrossReplay:
         if current is None or (current.frame_ordinal, current.anchor_ordinal, current.plan) != (ordinal,anchor,request):
             raise ValueError("exterior support changed its original output and raw measurement scope")
         if current.observation is not None:
-            if isinstance(request, PartitionExteriorPlan):
+            if isinstance(request, OpticalExteriorPlan):
+                validate_optical_exterior(current.observation, request)
+            elif isinstance(request, PartitionExteriorPlan):
                 if not isinstance(current.observation, PartitionExteriorObservation):
                     raise ValueError("partition exterior replay lost its typed source observation")
                 validate_partition_exterior_observation(current.observation, request)
@@ -557,13 +570,43 @@ def _has_complete_carrier_inward_flanks(carrier):
         for side, saved in ((carrier.plan.top, carrier.top), (carrier.plan.bottom, carrier.bottom)))
 
 
+def _reprotect_carrier(placements, projections, output, carrier, size_proof):
+    from .template_output import common_h_output_footprint, reprotect_with_carrier
+
+    if carrier is None or carrier.protected_normal_interval_px is None:
+        return None
+
+    def rebuild(limits):
+        try:
+            drafts = tuple(reprotect_with_carrier(item, projection, original, carrier, limits=limits)
+                           for item, projection, original in zip(placements, projections, output.members, strict=True))
+            return common_h_output_footprint(placements, drafts, projections=projections,
+                                             native_photo_output_size_proof=size_proof)
+        except ValueError:
+            return None
+
+    rebuilt = rebuild(None)
+    if rebuilt is None:
+        if isinstance(carrier.plan, CarrierExteriorPlan) and len(carrier.plan.measured_sides) == 1:
+            return None
+        bounds = carrier.protected_normal_interval_px
+        single = tuple(result for limits in (
+            FiniteInterval(bounds.minimum, carrier.plan.source_normal_length - .5),
+            FiniteInterval(-.5, bounds.maximum),
+        ) if (result := rebuild(limits)) is not None)
+        if len(single) != 1:
+            return None
+        rebuilt, = single
+    return rebuilt if rebuilt.budget_supported else None
+
+
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
     earlier_reads=(), from_following=False, native_stock_partition=None, contact_separator_reads=(), source_id=None,
 ):
     from .template_feasible_geometry import refine_inferred_bottom_projection
     from .template_output import (
-        _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope, reprotect_with_carrier,
+        _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope,
     )
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
@@ -584,31 +627,7 @@ def apply_registered_exterior_support(
             return output, (), False
 
         def reprotected(carrier):
-            if carrier is None or carrier.protected_normal_interval_px is None:
-                return None
-
-            def rebuild(limits):
-                try:
-                    drafts = tuple(reprotect_with_carrier(item, projection, original, carrier, limits=limits)
-                                   for item, projection, original in zip(placements, projections, output.members, strict=True))
-                    return common_h_output_footprint(placements, drafts, projections=projections,
-                                                     native_photo_output_size_proof=size_proof)
-                except ValueError:
-                    return None
-
-            rebuilt = rebuild(None)
-            if rebuilt is None:
-                if isinstance(carrier.plan, CarrierExteriorPlan) and len(carrier.plan.measured_sides) == 1:
-                    return None
-                bounds = carrier.protected_normal_interval_px
-                single = tuple(result for limits in (
-                    FiniteInterval(bounds.minimum, carrier.plan.source_normal_length - .5),
-                    FiniteInterval(-.5, bounds.maximum),
-                ) if (result := rebuild(limits)) is not None)
-                if len(single) != 1:
-                    return None
-                rebuilt, = single
-            return rebuilt if rebuilt.budget_supported else None
+            return _reprotect_carrier(placements, projections, output, carrier, size_proof)
 
         partition_reads = ()
         if not from_following and (native_stock_partition is not None or contact_separator_reads):
@@ -846,6 +865,53 @@ def collect_registered_exterior_support(
         for ordinal in range(len(outputs) - 1, 0, -1):
             if not outputs[ordinal - 1].budget_supported:
                 update(ordinal, from_following=True)
+    if contact_separator_reads and any(not output.budget_supported for output in outputs):
+        read = _collect_optical_exterior(batch, placements, projections, frame_indices, outputs, size_proof,
+                                        source_id, maximum_visits - spent, maximum_bytes - prior_live_bytes - retained,
+                                        contact_separator_reads, observe)
+        if read is not None:
+            reads.append(read)
+            applied.update(read.applied_frame_ordinals)
     stage = (ExteriorCrossStage(source_id, source_extent, maximum_visits, maximum_bytes, prior_live_bytes,
                                 tuple(reads), tuple(sorted(applied)), tuple(reused)) if reads or reused else None)
     return outputs, stage
+
+
+def _collect_optical_exterior(batch, placements, projections, frame_indices, outputs, size_proof,
+                              source_id, visits, memory, contact_reads, observe):
+    from .template_photo_frame_collection import PhotoFrameInterpretationScope
+
+    if batch.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE:
+        return None
+    pending = []
+    for ordinal, (indices, output, assessment) in enumerate(zip(frame_indices, outputs, batch.assessments, strict=True), 1):
+        if output.budget_supported:
+            continue
+        group = tuple(placements[index] for index in indices)
+        scope = assessment.registration.scope
+        axis = 0 if scope.domain.width_axis == BoundaryAxis.X else 1
+        coordinates = tuple(point[axis] for point in output.mandatory_source_footprint)
+        span = FiniteInterval(min(coordinates), max(coordinates))
+        if (span.width <= output.fixed_size.output_width_px
+                and any(item.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for item in group)
+                and all(item.photo_frame_measurement_scope == scope for item in group)):
+            pending.append((ordinal, scope, group, span))
+    if not pending:
+        return None
+    plan = optical_exterior_plan(batch, contact_reads, source_id, tuple(item[3] for item in pending), visits)
+    if plan is None or plan.temporary_byte_bound > memory:
+        return None
+    first = pending[0][0]
+    observation = observe(plan.width_axis, first, first, plan)
+    applied = []
+    if observation is not None:
+        for ordinal, scope, group, span in pending:
+            guard = max(SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
+                        for query in (scope.original_top_query, scope.original_bottom_query))
+            protection = optical_frame_protection(observation, span, guard)
+            projected = tuple(projections[index] for index in frame_indices[ordinal - 1])
+            recovered = _reprotect_carrier(group, projected, outputs[ordinal - 1], protection, size_proof)
+            if recovered is not None:
+                outputs[ordinal - 1] = recovered
+                applied.append(ordinal)
+    return OpticalExteriorRead(first, first, plan, observation, tuple(applied))
