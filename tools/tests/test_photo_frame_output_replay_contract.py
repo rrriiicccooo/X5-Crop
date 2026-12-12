@@ -208,6 +208,7 @@ def _fixture(*, partial=False, alternate_top=None, alternate_offsets=None, bridg
             raw_cross_observations=registration.observations,
             cross_boundary_family_resolutions=registration.family_resolutions,
             base_cross_registration=registration, photo_frame_registration_stage=None,
+            scoped_texture_source_id="source:photo-frame-replay",
             output_slot_count=3, width_axis=BoundaryAxis.X,
             width_authority_px=FiniteInterval(0.0, 500.0), height_authority_px=FiniteInterval(0.0, 300.0), lane=lane)
         outer = (None if cross.best is None else compose_format_placement(lane_id=lane.domain.lane_id,
