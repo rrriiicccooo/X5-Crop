@@ -1374,6 +1374,11 @@ def prepare_template_lane(
         or proposed_base_phase.status == PhaseFitStatus.BOUND_EXCEEDED
     ):
         base_phase = proposed_base_phase
+    elif (proposed_base_phase is None and base_phase_authority is None
+          and template is provisional_phase.template):
+        # Pitch calibration left the template and every original fitting input
+        # as they were. Carry the exact fit and account for its work once.
+        base_phase = provisional_phase
     else:
         base_phase = fit_template_phase(
             placement_sequence_edges,

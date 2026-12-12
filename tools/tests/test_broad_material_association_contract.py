@@ -168,10 +168,29 @@ def _live_broad_index_storage(frame, module_name: str, *,
         seen.add(id(groups))
         return sum(count_container(group) for group in groups)
 
+    def count_trace_map(groups):
+        if not isinstance(groups, dict) or id(groups) in seen:
+            return 0
+        seen.add(id(groups))
+        return len(groups) + sum(count_container(indices) for indices in groups.values())
+
+    def count_trace_grouping(grouping):
+        if grouping is None:
+            return 0
+        pool, by_trace, lowers, uppers = grouping
+        return (count_container(pool) + count_trace_map(by_trace)
+                + count_quota_endpoints(lowers) + count_quota_endpoints(uppers))
+
     cursor = frame
     while cursor:
         if _association_frame_matches(cursor, module_name):
             values = cursor.f_locals
+            prepared = values.get("prepared")
+            if prepared:
+                ranges, grouping = prepared[0]
+                slots += count_ranges(ranges) + count_trace_grouping(grouping)
+            slots += count_trace_grouping(values.get("trace_groups"))
+            slots += count_trace_grouping(values.get("groups") if cursor.f_code.co_name == "visit" else None)
             if cursor.f_code.co_name == "visit":
                 entry_count = values.get("entry_count")
                 scratch_references = values.get("scratch_references")
@@ -190,11 +209,7 @@ def _live_broad_index_storage(frame, module_name: str, *,
                 slots += count_ranges(values.get("pool"))
                 slots += count_ranges(values.get("source_pool"))
                 slots += count_updated(values.get("updated"))
-                groups = values.get("by_trace")
-                if isinstance(groups, dict) and id(groups) not in seen:
-                    seen.add(id(groups))
-                    slots += len(groups)
-                    slots += sum(count_container(value) for value in groups.values())
+                slots += count_trace_map(values.get("by_trace"))
                 slots += count_bounds(values.get("bounds"))
                 slots += count_quota_endpoints(values.get("lowers"))
                 slots += count_quota_endpoints(values.get("uppers"))
@@ -306,14 +321,22 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
         peak_cache_count = 0
         components = set()
         packed_mask_seen = False
+        prepared_count = 0
 
-        def observe(frame, event, _argument):
-            nonlocal peak_cache_count, packed_mask_seen
+        def observe(frame, event, argument):
+            nonlocal peak_cache_count, packed_mask_seen, prepared_count
             if not _association_frame_matches(frame, module_name):
                 return None
             if frame.f_code.co_name == 'propagate':
-                if event == 'return' and isinstance(frame.f_locals.get('packed'), bytearray):
-                    packed_mask_seen = True
+                if event == 'return':
+                    packed_mask_seen |= isinstance(frame.f_locals.get('packed'), bytearray)
+                    prepared = frame.f_locals['prepared']
+                    if prepared:
+                        (owner, (pool, by_trace, _, _)), = prepared
+                        self.assertIs(owner, argument[1])
+                        self.assertEqual(pool, list(owner))
+                        self.assertEqual(list(itertools.chain.from_iterable(by_trace.values())), pool)
+                        prepared_count += 1
                 return observe
             if event == 'call' and frame.f_code.co_name in ('visit', 'pair_bounds'):
                 parent = frame
@@ -346,6 +369,7 @@ class BroadMaterialAssociationContractTest(unittest.TestCase):
             for path in paths))
         self.assertGreater(peak_cache_count, p)
         self.assertTrue(packed_mask_seen)
+        self.assertGreater(prepared_count, 0)
         self.assertGreaterEqual(len(components), 2)
         self.assertLessEqual(result.work.charged_work, 5*p*p)
 

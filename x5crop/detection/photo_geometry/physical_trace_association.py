@@ -22,6 +22,12 @@ from .model import spatial_support_region_index
 from .robust_line_fit import LINE_REGION_ARITHMETIC_EPSILON_PX, _clip_line_region
 
 
+_SET_BIT_OFFSETS = tuple(
+    tuple(offset for offset in range(8) if value & (1 << offset))
+    for value in range(256)
+)
+
+
 class PhysicalAssociationState(str, Enum):
     COMPLETE = "complete"
     BOUND_EXCEEDED = "bound_exceeded"
@@ -282,8 +288,8 @@ def associate_physical_trace_peaks(
     completed_references = 0
     frame_references = 0
     # Each raw has one component-local rank. Keep the same P-entry input
-    # table across components so completed one-word masks can reuse the bit
-    # values already prepared and charged during search.
+    # table across components so completed single-limb masks can reuse the
+    # bit values already prepared and charged during search.
     ranks = {}
     # This expands arithmetic only for an impossibility certificate. Final
     # feasibility still uses the unchanged closed-set polygon clipper.
@@ -706,7 +712,43 @@ def associate_physical_trace_peaks(
                         result.append(index)
                 return result
 
-            def propagate(mask, pool, ranges, required, bounds, additions,
+            def trace_grouping(bounds, compile_quota):
+                """Collect ordered survivors and each trace's necessary slope hull."""
+                pool, by_trace = [], {}
+                lowers, uppers = (([], [], []), ([], [], [])) if compile_quota else (None, None)
+                last_trace = None
+                indices = None
+                region = trace_lower = trace_upper = None
+
+                def close_trace_group():
+                    limit = len(regions[region]) - quotas[region] + 1
+                    insert_endpoint(lowers[region], trace_lower, limit, bounds[0], True)
+                    insert_endpoint(uppers[region], trace_upper, limit, bounds[1])
+
+                def group_trace_member(index, interval):
+                    nonlocal last_trace, indices, region, trace_lower, trace_upper
+                    order = orders[index]
+                    if order != last_trace:
+                        if compile_quota:
+                            if last_trace is not None:
+                                close_trace_group()
+                            region = raw_regions[index]
+                            trace_lower, trace_upper = interval
+                        last_trace = order
+                        indices = by_trace[order] = []
+                    elif compile_quota:
+                        trace_lower = min(trace_lower, interval[0])
+                        trace_upper = max(trace_upper, interval[1])
+                    indices.append(index)
+                    pool.append(index)
+
+                def finish_trace_groups():
+                    if compile_quota and last_trace is not None:
+                        close_trace_group()
+
+                return (pool, by_trace, lowers, uppers), group_trace_member, finish_trace_groups
+
+            def propagate(mask, pool, ranges, required, bounds, additions, prepared,
                           omitted=None, selected=None):
                 # The branch already supplies every requested addition to
                 # add_required. Repeating an existing required raw is harmless:
@@ -716,55 +758,82 @@ def associate_physical_trace_peaks(
                 # set, so the next visit can consume the dictionary directly.
                 # A surviving pairwise range never certifies a common line;
                 # final physical feasibility stays with physical_conflict().
-                required_set = required
-                result = {}
-                result_mask = mask
-                rebuild_mask = False
-                selected_order = orders[selected] if selected is not None else None
-                for index in pool:
-                    charge('dominance_member_check_count')
-                    if (index == omitted
-                            or orders[index] == selected_order and index != selected):
-                        continue
-                    if index in required_set:
-                        result[index] = bounds[:2]
-                    else:
-                        old = ranges[index] if ranges is not None else base_bounds[:2]
-                        lo, hi = max(old[0], bounds[0]), min(old[1], bounds[1])
-                        for prior in additions:
-                            if prior == index:
-                                continue
-                            if orders[prior] == orders[index]:
-                                lo, hi = 1.0, 0.0
-                                break
-                            pair_lo, pair_hi = pair_bounds(prior, index)
-                            lo, hi = max(lo, pair_lo), min(hi, pair_hi)
-                            if lo > hi:
-                                break
-                        if lo > hi:
-                            if cache_bits:
-                                reference_peak(4 * mask_references)
-                                words()
-                                result_mask ^= bit(index)
-                            else:
-                                rebuild_mask = True
+                nonlocal frame_references
+                prepared.clear()
+                # The propagation result and the caller's current pool can
+                # both be live. Reserve the additional ordered indices,
+                # trace groups, endpoint buffers and running hull before
+                # preparing the successor's quota check.
+                grouping_slots = 3 * len(pool) + 2 * t + 2
+                if (not late_dominance or unique_traces
+                        or completed_references + frame_references + 3 * len(physical_cache)
+                        + grouping_slots + 4 * mask_references > point_reference_limit):
+                    grouping_slots = 0
+                frame_references += grouping_slots
+                try:
+                    trace_groups = add_group = finish_groups = None
+                    if grouping_slots:
+                        reference_peak()
+                        trace_groups, add_group, finish_groups = trace_grouping(bounds, True)
+                    required_set = required
+                    result = {}
+                    result_mask = mask
+                    rebuild_mask = False
+                    selected_order = orders[selected] if selected is not None else None
+                    for index in pool:
+                        charge('dominance_member_check_count')
+                        if (index == omitted
+                                or orders[index] == selected_order and index != selected):
                             continue
-                        result[index] = (lo, hi)
-                if rebuild_mask:
-                    # Pack the same surviving keys once, after all pair work.
-                    # Reserve the live masks, packed bytes and conversion.
-                    reference_peak(4 * mask_references)
-                    words(2)
-                    charge('dominance_member_check_count', len(result))
-                    packed = bytearray((q + 7) // 8)
-                    for index in result:
-                        rank = ranks[index]
-                        packed[rank // 8] |= 1 << (rank % 8)
-                    result_mask = int.from_bytes(packed, 'little')
-                return result_mask, result
+                        if index in required_set:
+                            interval = bounds[:2]
+                        else:
+                            old = ranges[index] if ranges is not None else base_bounds[:2]
+                            lo, hi = max(old[0], bounds[0]), min(old[1], bounds[1])
+                            for prior in additions:
+                                if prior == index:
+                                    continue
+                                if orders[prior] == orders[index]:
+                                    lo, hi = 1.0, 0.0
+                                    break
+                                pair_lo, pair_hi = pair_bounds(prior, index)
+                                lo, hi = max(lo, pair_lo), min(hi, pair_hi)
+                                if lo > hi:
+                                    break
+                            if lo > hi:
+                                if cache_bits:
+                                    reference_peak(4 * mask_references)
+                                    words()
+                                    result_mask ^= bit(index)
+                                else:
+                                    rebuild_mask = True
+                                continue
+                            interval = (lo, hi)
+                        result[index] = interval
+                        if add_group is not None:
+                            add_group(index, interval)
+                    if rebuild_mask:
+                        # Pack the same surviving keys once, after all pair work.
+                        # Reserve the live masks, packed bytes and conversion.
+                        reference_peak(4 * mask_references)
+                        words(2)
+                        charge('dominance_member_check_count', len(result))
+                        packed = bytearray((q + 7) // 8)
+                        for index in result:
+                            rank = ranks[index]
+                            packed[rank // 8] |= 1 << (rank % 8)
+                        result_mask = int.from_bytes(packed, 'little')
+                    if finish_groups is not None:
+                        finish_groups()
+                        prepared.append((result, trace_groups))
+                    return result_mask, result
+                finally:
+                    frame_references -= grouping_slots
 
-            def visit(mask, required, bounds, depth, ranges):
+            def visit(mask, required, bounds, depth, ranges, prepared=None):
                 nonlocal completed_references, frame_references
+                if prepared is None:
+                    prepared = []
                 # The entry mask is the largest live search pool for this
                 # frame. Tail updates only remove candidates, while the
                 # parent frame's suspended buffers are accounted separately
@@ -800,7 +869,7 @@ def associate_physical_trace_peaks(
                                   + len(required) + range_references)
                     frame_references += references - active_references
                     try:
-                        visit(child_mask, child_required, child_bounds, depth + 1, child_ranges)
+                        visit(child_mask, child_required, child_bounds, depth + 1, child_ranges, prepared)
                     finally:
                         frame_references += active_references - references
                         references = active_references
@@ -849,7 +918,7 @@ def associate_physical_trace_peaks(
                             updated = add_required(required, bounds, (dominance_forced,), ranges)
                             if updated is None:
                                 return
-                            mask, ranges = propagate(mask, pool, ranges, *updated, (dominance_forced,))
+                            mask, ranges = propagate(mask, pool, ranges, *updated, (dominance_forced,), prepared)
                             frame_references -= references
                             required, bounds = updated
                             references = scratch_references + 2 * mask_references + len(required) + 3 * len(ranges)
@@ -864,53 +933,44 @@ def associate_physical_trace_peaks(
                             # pass. A tightened quota is filtered in the next
                             # grouping pass, rather than scanning and then
                             # rebuilding the same surviving raw universe.
-                            source_pool = pool if filter_quota else ranges
-                            by_trace: dict[int, list[int]] = {}
                             compile_quota = bool(required) and quota_needed
-                            lowers, uppers = (([], [], []), ([], [], [])) if compile_quota else (None, None)
-                            last_trace = None
-                            trace_lower = trace_upper = None
                             removed_by_quota = False
-                            pool = []
-                            for index in source_pool:
-                                charge('dominance_member_check_count')
-                                if filter_quota:
-                                    lo, hi = ranges[index]
-                                    lo, hi = max(lo, bounds[0]), min(hi, bounds[1])
-                                    if lo > hi:
-                                        charge('dominance_member_check_count')
-                                        if index in required_set:
-                                            return
-                                        reference_peak(4 * mask_references)
-                                        words()
-                                        mask ^= bit(index)
-                                        charge('dominance_member_check_count')
-                                        del ranges[index]
-                                        removed_by_quota = True
-                                        dominance_still_valid = False
-                                        continue
-                                    ranges[index] = (lo, hi)
-                                pool.append(index)
-                                by_trace.setdefault(orders[index], []).append(index)
-                                if compile_quota:
-                                    if orders[index] != last_trace:
-                                        if last_trace is not None:
-                                            limit = len(regions[region]) - quotas[region] + 1
-                                            insert_endpoint(lowers[region], trace_lower, limit, bounds[0], True)
-                                            insert_endpoint(uppers[region], trace_upper, limit, bounds[1])
-                                        last_trace = orders[index]
-                                        region = raw_regions[index]
-                                        trace_lower, trace_upper = ranges[index]
-                                    else:
-                                        trace_lower = min(trace_lower, ranges[index][0])
-                                        trace_upper = max(trace_upper, ranges[index][1])
-                            source_pool = None
-                            lo = hi = None
-                            if compile_quota and last_trace is not None:
-                                limit = len(regions[region]) - quotas[region] + 1
-                                insert_endpoint(lowers[region], trace_lower, limit, bounds[0], True)
-                                insert_endpoint(uppers[region], trace_upper, limit, bounds[1])
-                            trace_lower = trace_upper = None
+                            if prepared:
+                                # Consume only the just-propagated branch.
+                                # The shared handoff is empty while exploring
+                                # descendants and when a quota needs filtering.
+                                owner, groups = prepared.pop()
+                                if owner is not ranges or not compile_quota or filter_quota:
+                                    raise ValueError("trace grouping disagrees with propagated ranges")
+                                pool, by_trace, lowers, uppers = groups
+                                owner = groups = None
+                            else:
+                                source_pool = pool if filter_quota else ranges
+                                pool = by_trace = None
+                                trace_groups, add_group, finish_groups = trace_grouping(bounds, compile_quota)
+                                for index in source_pool:
+                                    charge('dominance_member_check_count')
+                                    if filter_quota:
+                                        lo, hi = ranges[index]
+                                        lo, hi = max(lo, bounds[0]), min(hi, bounds[1])
+                                        if lo > hi:
+                                            charge('dominance_member_check_count')
+                                            if index in required_set:
+                                                return
+                                            reference_peak(4 * mask_references)
+                                            words()
+                                            mask ^= bit(index)
+                                            charge('dominance_member_check_count')
+                                            del ranges[index]
+                                            removed_by_quota = True
+                                            dominance_still_valid = False
+                                            continue
+                                        ranges[index] = (lo, hi)
+                                    add_group(index, ranges[index] if compile_quota else None)
+                                finish_groups()
+                                pool, by_trace, lowers, uppers = trace_groups
+                                source_pool = trace_groups = add_group = finish_groups = None
+                                lo = hi = None
                             if removed_by_quota:
                                 frame_references -= references
                                 references = (scratch_references + 2 * mask_references
@@ -965,7 +1025,7 @@ def associate_physical_trace_peaks(
                             updated = add_required(required, bounds, forced, ranges)
                             if updated is None:
                                 return
-                            mask, ranges = propagate(mask, pool, ranges, *updated, forced)
+                            mask, ranges = propagate(mask, pool, ranges, *updated, forced, prepared)
                             frame_references -= references
                             required, bounds = updated
                             references = scratch_references + 2 * mask_references + len(required) + 3 * len(ranges)
@@ -1018,7 +1078,7 @@ def associate_physical_trace_peaks(
                                 words()
                                 counters['extension_attempt_count'] += 1
                                 child_mask, child_ranges = propagate(
-                                    base | bit(index), pool, ranges, *updated, (index,), selected=index)
+                                    base | bit(index), pool, ranges, *updated, (index,), prepared, selected=index)
                                 descend(child_mask, *updated, child_ranges, len(duplicates))
                                 child_mask = 0
                                 child_ranges = None
@@ -1136,7 +1196,7 @@ def associate_physical_trace_peaks(
                             words()
                             counters['extension_attempt_count'] += 1
                             child_mask, child_ranges = propagate(
-                                mask ^ bit(index), pool, ranges, *updated, optional[rank + 1:], index)
+                                mask ^ bit(index), pool, ranges, *updated, optional[rank + 1:], prepared, index)
                             descend(child_mask, *updated, child_ranges, len(optional))
                             child_mask = 0
                             child_ranges = None
@@ -1147,6 +1207,7 @@ def associate_physical_trace_peaks(
                         del ranges[optional[-1]]
                         counters['extension_attempt_count'] += 1
                 finally:
+                    prepared.clear()
                     frame_references -= references
 
             # DAG viability is an initial conservative upper set. Later
@@ -1210,31 +1271,35 @@ def associate_physical_trace_peaks(
         # Every qualified path has at most one raw per registered trace.
         # Use this scalar upper bound only when it fits the unchanged pool;
         # otherwise retain the exact charged count before materialization.
+        output_scratch = max(t, (p + 63) // 64)
         output_references = len(completed) * t
-        if completed_references + frame_references + 3 * len(physical_cache) + output_references + t > 2 * p * t + 2 * t:
+        if completed_references + frame_references + output_references + output_scratch > point_reference_limit:
             output_references = 0
             for component, mask in completed:
                 charge('dominance_member_check_count', (
                     len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit)
                 output_references += mask.bit_count()
-        reference_peak(output_references + t)
+        reference_peak(output_references + output_scratch)
         paths = []
         for component, mask in completed:
             selected = []
-            if _mask_numeric_slots(len(component)) == 1:
-                output_limbs = (len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
+            output_limbs = (len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit
+            if output_limbs == 1:
                 for index in component:
-                    charge('dominance_member_check_count', output_limbs)
+                    charge('dominance_member_check_count')
                     if mask & ranks[index]:
                         selected.append(ordered[index].transition.transition_id)
             else:
-                charge('dominance_member_check_count', (
-                    len(component) + sys.int_info.bits_per_digit - 1) // sys.int_info.bits_per_digit)
+                # Decode only the selected ranks of a multi-limb mask. Each
+                # byte lookup and each returned raw index pays its own visit.
+                charge('dominance_member_check_count', output_limbs)
                 data = mask.to_bytes((len(component) + 7) // 8, 'little')
-                byte_bits = (1, 2, 4, 8, 16, 32, 64, 128)
-                for rank, index in enumerate(component):
-                    charge('dominance_member_check_count')
-                    if data[rank // 8] & byte_bits[rank % 8]:
+                charge('dominance_member_check_count', len(data))
+                for byte_rank, byte in enumerate(data):
+                    offsets = _SET_BIT_OFFSETS[byte]
+                    charge('dominance_member_check_count', len(offsets))
+                    for offset in offsets:
+                        index = component[byte_rank * 8 + offset]
                         selected.append(ordered[index].transition.transition_id)
                 data = None
             # Component ranks already follow search trace order; a path has
