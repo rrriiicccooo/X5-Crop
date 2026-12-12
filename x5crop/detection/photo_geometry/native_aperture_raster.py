@@ -139,14 +139,30 @@ def _divider_plans(pixels, query, terminals, sequence_edges, bands, original_ban
     return tuple(sorted(planned, key=lambda item: item.first)), tuple(attempts)
 
 
-def _read_stock(pixels, band, edges, transitions, traces, radius, stage, budget):
-    windows = _strict_interior_windows(pixels.shape[:2], band, edges, transitions, radius)
+def stock_reference_sampling(shape, band, edges, transitions, traces, radius):
+    windows = _strict_interior_windows(shape, band, edges, transitions, radius)
     if independent_spatial_support_count(traces, tuple(row[2] for row in windows)) != SPATIAL_SUPPORT_REGION_COUNT:
         return None
     count = sum(last - first for _, _, _, first, last in windows)
     retained = 4096 + 1024 * count
-    if not budget.reserve(stage, 24 * (2 * radius + 1) * count + 64 * count**2,
-                          retained + 64 * (2 * radius + 1) * count, retain=retained):
+    area = (2 * radius + 1) * count
+    return windows, 24 * area + 64 * count**2, retained + 64 * area, retained
+
+
+def stock_reference_fits(shape, band, edges, transitions, traces, radius, budget):
+    planned = stock_reference_sampling(shape, band, edges, transitions, traces, radius)
+    if planned is None:
+        return False
+    _, visits, temporary, _ = planned
+    return visits <= budget.remaining_visits and temporary <= budget.remaining_bytes
+
+
+def _read_stock(pixels, band, edges, transitions, traces, radius, stage, budget):
+    planned = stock_reference_sampling(pixels.shape[:2], band, edges, transitions, traces, radius)
+    if planned is None:
+        return None
+    windows, visits, temporary, retained = planned
+    if not budget.reserve(stage, visits, temporary, retain=retained):
         return None
     cores = _sample_interior_windows(pixels, windows, radius)
     colors = np.asarray([value for core in cores for value in core.transverse_median_rgb], dtype=float)

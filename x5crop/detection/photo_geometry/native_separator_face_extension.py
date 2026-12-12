@@ -14,7 +14,7 @@ from .model import (
     BoundaryAxis, BoundaryEvidenceState, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
     SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count, spatial_support_region_index,
 )
-from .native_aperture_raster import _read_stock
+from .native_aperture_raster import _read_stock, stock_reference_fits
 from .native_compartment_work import NativeCompartmentStage
 from .native_contact_photo_span import PhotoSpanFace, _face_component_pairs, _signed_front_labels
 from .native_film_material import NativeFilmMaterialReference, _distance
@@ -278,7 +278,7 @@ def _separator_face_candidates(bands):
 
 
 def plan_original_separator_faces(source_id, query, source_shape, sequence_edges, bands, measurements, work,
-                                  *, candidates=None):
+                                  *, candidates=None, donor_budget=None):
     partial, donors = _separator_face_candidates(bands) if candidates is None else candidates
     if not partial or not donors:
         return None
@@ -304,18 +304,25 @@ def plan_original_separator_faces(source_id, query, source_shape, sequence_edges
         joint = Box(min(plan.source_box.left for plan in planned), min(plan.source_box.top for plan in planned),
                     max(plan.source_box.right for plan in planned), max(plan.source_box.bottom for plan in planned))
         groups.append(tuple(replace(plan, source_box=joint) for plan in planned))
-    donor = min(donors, key=lambda band: (-band.material_contrast_interval.minimum, str(band.observation_id)))
-    return donor, edges, raw, tuple(groups)
+    balance = work if donor_budget is None else donor_budget
+    ordered = sorted(donors, key=lambda band: (-band.material_contrast_interval.minimum, str(band.observation_id)))
+    donor = next((band for band in ordered if stock_reference_fits(source_shape, band, edges, raw,
+                  query.trace_positions_px, 0, balance)), None)
+    return None if donor is None else (donor, edges, raw, tuple(groups))
 
 
-def reserve_separator_face_group(group, reference, work):
+def separator_face_group_cost(group, reference):
     plan = group[0]
     columns = min(plan.source_box.width, 32)
     facets = len(reference.planes)
     storage = 4096 + (plan.sites + 3) // 4 + 24 * plan.source_box.height * plan.tile_count
     temporary = 80 * plan.sites + 64 * plan.source_box.height * columns * facets + storage
-    return work.reserve(NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_READ,
-                        (192 + 64 * len(group) + 16 * facets) * plan.sites, temporary, retain=storage)
+    return (192 + 64 * len(group) + 16 * facets) * plan.sites, temporary, storage
+
+
+def reserve_separator_face_group(group, reference, work):
+    visits, temporary, retained = separator_face_group_cost(group, reference)
+    return work.reserve(NativeCompartmentStage.SEPARATOR_FACE_EXTENSION_READ, visits, temporary, retain=retained)
 
 
 def extend_original_separator_faces(field, query, sequence_edges, bands, measurements, work):
@@ -341,6 +348,13 @@ def extend_original_separator_faces(field, query, sequence_edges, bands, measure
                             NativeCompartmentStage.BARRIER_REFERENCE, work)
     if reference is None:
         return None
+    visits = retained = 0
+    for group in groups:
+        step_visits, temporary, storage = separator_face_group_cost(group, reference)
+        visits += step_visits
+        if visits > work.remaining_visits or retained + temporary > work.remaining_bytes:
+            return None
+        retained += storage
     result = []
     for group in groups:
         if not reserve_separator_face_group(group, reference, work):

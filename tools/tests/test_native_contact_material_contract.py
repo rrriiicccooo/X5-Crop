@@ -6,7 +6,12 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference
+from x5crop.detection.photo_geometry.native_material_direct_rails import (
+    guarded_color_filter_cost, guarded_color_filter_facets,
+)
 from x5crop.detection.photo_geometry.native_contact_material import (
     NativeContactDenseTextureObservation,
     NativeContactDenseTexturePlan,
@@ -22,6 +27,8 @@ from x5crop.detection.photo_geometry.native_photo_material_membership import (
 )
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     _exterior_trace_ranges,
+    _read_terminal_stock_contact,
+    choose_terminal_stock_donor,
     terminal_exterior_traces_confirmed,
 )
 from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
@@ -99,6 +106,51 @@ class DenseContactMaterialTest(unittest.TestCase):
 
 
 class TerminalStockExteriorTest(unittest.TestCase):
+    def test_expensive_stock_candidates_leave_the_balance_for_a_registered_donor(self):
+        traces = (2, 5, 8)
+        raw, edges = {}, {}
+        for name, coordinate in (("left", 10), ("long", 350), ("short", 22)):
+            ids = tuple(ObservationId(f"raw:{name}:{trace}") for trace in traces)
+            edges[name] = SimpleNamespace(transition_ids=ids)
+            raw.update({identity: SimpleNamespace(transition_id=identity, trace_coordinate_px=trace,
+                physical_position_interval_px=FiniteInterval(coordinate - .5, coordinate + .5))
+                        for identity, trace in zip(ids, traces, strict=True)})
+        long, short = (SimpleNamespace(left_edge_observation_id="left", right_edge_observation_id=name,
+            transition_ids=edges["left"].transition_ids + edges[name].transition_ids) for name in ("long", "short"))
+        query = SimpleNamespace(trace_positions_px=traces)
+        work = NativeCompartmentBudget("source", "lane", available_value_visits=1000000,
+                                       persistent_input_bytes=0, maximum_temporary_bytes=32 * 1024**2)
+        self.assertIs(choose_terminal_stock_donor((long, short), (400, 11), edges, raw, query, work), short)
+        self.assertEqual(work.remaining_visits, 1000000)
+        self.assertFalse(work.exhausted)
+
+    def test_stock_filter_keeps_exact_dense_mask_with_and_without_replay_allowance(self):
+        height, width = 64, 65
+        source = np.full((height, width, 3), 2500, dtype=np.uint16)
+        source[10:15] = 1010
+        source[11, 7, 0] = 1257  # On an original facet after native quantization.
+        planes = ((1., 0., 0., -1000.), (-1., 0., 0., 990.), (0., 1., 0., -1000.),
+                  (0., -1., 0., 990.), (0., 0., 1., -1000.), (0., 0., -1., 990.)) * 3
+        reference = NativeFilmMaterialReference(0, (), planes)
+        plan = SimpleNamespace(source_box=Box(0, 0, width, height), exterior_trace_ranges=(), increasing=False)
+        exterior = np.zeros(source.shape[:2], dtype=bool)
+        expected = _pack(np.broadcast_to((10 <= np.arange(height)[:, None]) & (np.arange(height)[:, None] < 15),
+                                         source.shape[:2]))
+        dense_visits = (256 + 16 * len(planes)) * height * width
+        filter_visits, _ = guarded_color_filter_cost(height, width, len(planes),
+            len(guarded_color_filter_facets(np.asarray(planes))))
+        for visits, filtered, columns in ((dense_visits, False, ()),
+                                          (dense_visits + filter_visits, True, ()),
+                                          (3 * dense_visits, True, (0,))):
+            with self.subTest(visits=visits):
+                work = NativeCompartmentBudget("source", "lane", available_value_visits=visits,
+                                              persistent_input_bytes=0, maximum_temporary_bytes=16 * 1024**2)
+                read = _read_terminal_stock_contact(plan, reference, source, None, exterior, work)
+                self.assertEqual(read.material_mask_hex, expected)
+                self.assertEqual(read.possible_mask_hex is not None, filtered)
+                self.assertEqual(read.numerical_boundary_columns, columns)
+                self.assertFalse(work.exhausted)
+
     def test_only_missing_traces_at_the_transverse_edges_can_belong_to_exterior(self):
         traces = (2, 5, 8, 11, 14)
         self.assertEqual(_exterior_trace_ranges(traces, (5, 8, 11), 16), ((0, 3), (14, 16)))

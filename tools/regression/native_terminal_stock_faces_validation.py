@@ -34,10 +34,14 @@ from x5crop.detection.photo_geometry.measurement_model import (
 from x5crop.detection.photo_geometry.model import (
     BoundaryAxis,
 )
+from x5crop.detection.photo_geometry.native_aperture_raster import stock_reference_fits
 from x5crop.detection.photo_geometry.native_compartment_work import (
     NativeCompartmentStage, NativeCompartmentStepWork, NativeCompartmentWork,
 )
 from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference
+from x5crop.detection.photo_geometry.native_material_direct_rails import (
+    guarded_color_filter_facets, guarded_color_stripes, reserve_guarded_color_boundary, reserve_guarded_color_filter,
+)
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.native_separator_face_extension import _separator_face_candidates
 from x5crop.detection.photo_geometry.native_source_material_reference import (
@@ -46,9 +50,11 @@ from x5crop.detection.photo_geometry.native_source_material_reference import (
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_exterior_palettes
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     NativeTerminalStockFaces, TerminalStockFaceAttempt,
-    TerminalStockFacePlan, TerminalStockFaceRead, reserve_terminal_exterior_traces,
-    reserve_terminal_stock_contact, reserve_terminal_stock_medians,
-    terminal_exterior_traces_confirmed, terminal_stock_donors, terminal_stock_face_plans,
+    TerminalStockFacePlan, TerminalStockFaceRead, choose_terminal_stock_donor, reserve_terminal_exterior_traces,
+    reserve_terminal_stock_color, reserve_terminal_stock_contact, reserve_terminal_stock_medians,
+    reserve_terminal_stock_plan, reserve_terminal_stock_suffix, supplemental_terminal_stock_fits,
+    terminal_exterior_traces_confirmed, terminal_stock_contact_cost, terminal_stock_donors, terminal_stock_face_plans,
+    terminal_stock_filter_fits,
     terminal_stock_outer_roster, terminal_stock_output_protections,
     terminal_stock_reference_radii,
     terminal_stock_scene_contacts, terminal_stock_suffix_reaches_outer_face,
@@ -164,7 +170,8 @@ def _replay_exterior_preflights(inputs: TerminalStockReplayInputs, work: _Raster
         )
     owned = (NativeCompartmentStage.TERMINAL_STOCK_SUFFIX, NativeCompartmentStage.TERMINAL_STOCK_EXTERIOR_TRACES,
              NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
-             NativeCompartmentStage.TERMINAL_STOCK_CONTACT, NativeCompartmentStage.CONTACT_STOCK_PLAN,
+             NativeCompartmentStage.TERMINAL_STOCK_CONTACT, NativeCompartmentStage.TERMINAL_STOCK_COLOR,
+             NativeCompartmentStage.CONTACT_STOCK_PLAN,
              NativeCompartmentStage.CONTACT_STOCK_READ, NativeCompartmentStage.CONTACT_STOCK_COLOR)
     while work.next is not None and work.next.stage != NativeCompartmentStage.TERMINAL_STOCK_PLAN:
         paid = work.next
@@ -218,8 +225,34 @@ def _validate_read_evidence(
     read: TerminalStockFaceRead,
     median: np.ndarray,
     exact_exterior: np.ndarray | None,
+    work: _RasterWorkReplay,
 ) -> None:
     material = _read_mask(read.material_mask_hex, plan)
+    planes = np.asarray(read.reference.planes)
+    filtered = terminal_stock_filter_fits(plan, planes, work.budget)
+    reserve_terminal_stock_contact(plan, read.reference, work, filtered=filtered)
+    if filtered != (read.possible_mask_hex is not None):
+        raise ValueError("native terminal changed its admitted color filter")
+    columns = read.numerical_boundary_columns
+    if filtered:
+        length, width = material.shape
+        facets = len(planes)
+        _, held, _, _ = terminal_stock_contact_cost(plan, facets, filtered=True)
+        reserve_guarded_color_filter(work, length, width, facets, len(guarded_color_filter_facets(planes)),
+                                     held_bytes=held)
+        possible = _read_mask(read.possible_mask_hex, plan)
+        if np.any(material & ~possible):
+            raise ValueError("native terminal classification leaves its necessary original color mask")
+        stripes = guarded_color_stripes(possible)
+        sparse, temporary = reserve_terminal_stock_color(plan, facets, stripes, work.budget.remaining_visits, work)
+        active_width = {first: past - first for first, past, active in stripes if active.any()}
+        if (columns != tuple(sorted(set(columns))) or any(column not in active_width for column in columns)
+                or columns and not sparse):
+            raise ValueError("native terminal changed its paid numerical-boundary tiles")
+        for column in columns:
+            reserve_guarded_color_boundary(work, length, active_width[column], facets, temporary)
+    elif columns:
+        raise ValueError("native terminal retained numerical-boundary tiles without a filter")
     recomputed = terminal_stock_scene_contacts(plan, median, material, exact_exterior)
     if recomputed != read.evidence:
         raise ValueError("native terminal proof success marker disagrees with rederived scene contacts")
@@ -255,19 +288,12 @@ def _replay_attempt(
     work: _RasterWorkReplay,
     reference_cache: dict[int, NativeFilmMaterialReference | None],
     donor: SeparatorBandObservation,
+    radii: tuple[int, ...],
 ) -> bool:
     if attempt.plan != expected:
         raise ValueError("native terminal attempt changed its independently derived plan")
     plan = expected
-    first, past = plan.outer_read_interval
-    sites = (past - first) * len(plan.outer_face.rays)
-    retained = 4096 + 12 * sites
-    work.reserve(
-        NativeCompartmentStage.TERMINAL_STOCK_SUFFIX,
-        128 * sites,
-        retained + 128 * sites,
-        retain=retained,
-    )
+    reserve_terminal_stock_suffix(plan, work)
     profiles = _decode_outer_rgb(plan, attempt.original_outer_rgb_hex)
     scale = inputs.query.boundary_axis_scale_px_per_mm.maximum
     reaches = terminal_stock_suffix_reaches_outer_face(plan, profiles, scale)
@@ -291,7 +317,6 @@ def _replay_attempt(
     reserve_terminal_stock_medians(plan, work)
     median = _decode_medians(plan, attempt.original_face_medians_hex)
     exact_exterior = _read_exterior_mask(attempt, profiles)
-    radii = terminal_stock_reference_radii(plan)
     reads = tuple(attempt.stock_reads)
     read_index = 0
     supported = False
@@ -310,15 +335,12 @@ def _replay_attempt(
                 reference_cache[radius] = read.reference
             else:
                 reference_cache[radius] = None
-            _replay_stock_work(
-                donor,
-                reference_cache[radius],
-                radius,
-                evidence,
-                replay_inputs,
-                work,
-                NativeCompartmentStage.BARRIER_REFERENCE,
-            )
+            if stock_reference_fits(inputs.source_shape, donor, edges, raw, inputs.query.trace_positions_px,
+                                    radius, work.budget):
+                _replay_stock_work(donor, reference_cache[radius], radius, evidence, replay_inputs,
+                                   work, NativeCompartmentStage.BARRIER_REFERENCE)
+            elif reference_cache[radius] is not None:
+                raise ValueError("native terminal retained an unaffordable stock reference")
         else:
             reference = reference_cache[radius]
             if reference is not None:
@@ -334,10 +356,9 @@ def _replay_attempt(
         reference = reference_cache[radius]
         if reference is None:
             continue
-        reserve_terminal_stock_contact(plan, reference, work)
         if read is None:
             raise ValueError("native terminal stock reference lacks its report read")
-        _validate_read_evidence(plan, read, median, exact_exterior)
+        _validate_read_evidence(plan, read, median, exact_exterior, work)
         if read.evidence is not None:
             supported = True
             break
@@ -418,13 +439,15 @@ def replay_terminal_stock_faces(
     edges = {edge.observation_id: edge for edge in inputs.sequence_edges}
     outer_material = _terminal_outer_material(stage, inputs, raw)
     donors = terminal_stock_donors(outer_material, inputs.raw_bands, edges, stage.paired_source_references)
-    if not donors or stage.donor_band_id != donors[0].observation_id:
+    work = _RasterWorkReplay(inputs.work)
+    _replay_exterior_preflights(inputs, work)
+    reserve_terminal_stock_plan(inputs.query, work, inputs.occupancy.occupied_cell_count, inputs.sequence_edges,
+                                inputs.raw_bands, outer_material, donors)
+    donor = choose_terminal_stock_donor(donors, inputs.source_shape, edges, raw, inputs.query, work.budget)
+    if donor is None or stage.donor_band_id != donor.observation_id:
         raise ValueError("native terminal changed its independently guarded stock donor")
-    donor = donors[0]
-    if stage.donor_band_id not in {band.observation_id for band in inputs.raw_bands}:
-        raise ValueError("native terminal donor left the original raw band ledger")
 
-    expected_plans = terminal_stock_face_plans(
+    expected_plans, supplemental = terminal_stock_face_plans(
         inputs.source_id,
         inputs.query,
         inputs.source_shape,
@@ -434,23 +457,29 @@ def replay_terminal_stock_faces(
         donor,
         inputs.occupancy,
         inputs.direction,
+        paired_source_references=stage.paired_source_references,
+        raw_bands=inputs.raw_bands,
     )
-    if tuple(attempt.plan for attempt in stage.attempts) != expected_plans:
-        raise ValueError("native terminal stage changed its complete original plan roster")
 
-    work = _RasterWorkReplay(inputs.work)
-    _replay_exterior_preflights(inputs, work)
-    size = inputs.occupancy.occupied_cell_count
-    work.reserve(
-        NativeCompartmentStage.TERMINAL_STOCK_PLAN,
-        4096 + 256 * size + 256 * (len(inputs.sequence_edges) + len(inputs.raw_bands)
-                                    + len(outer_material)),
-        8192 + 512 * size + 256 * len(inputs.sequence_edges),
-    )
     reference_cache: dict[int, NativeFilmMaterialReference | None] = {}
     supported = 0
-    for attempt, plan in zip(stage.attempts, expected_plans, strict=True):
-        supported += _replay_attempt(attempt, plan, inputs, work, reference_cache, donor)
+    donor_reference = None
+    attempts = iter(stage.attempts)
+    for plan in (*expected_plans, *supplemental):
+        radii = terminal_stock_reference_radii(plan)
+        if plan in supplemental:
+            if donor_reference is None or not supplemental_terminal_stock_fits(plan, donor_reference, work.budget):
+                continue
+            radii = (donor_reference.radius_px,)
+        attempt = next(attempts, None)
+        if attempt is None:
+            raise ValueError("native terminal stage omitted an admitted original plan")
+        if _replay_attempt(attempt, plan, inputs, work, reference_cache, donor, radii):
+            supported += 1
+            if donor_reference is None:
+                donor_reference = next(read.reference for read in attempt.stock_reads if read.evidence is not None)
+    if next(attempts, None) is not None:
+        raise ValueError("native terminal stage changed its complete original plan roster")
     if not supported:
         raise ValueError("native terminal stage was retained without a rederived supported proof")
 

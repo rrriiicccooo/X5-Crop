@@ -302,9 +302,9 @@ def guarded_color_filter_cost(length, width, plane_count, filter_count):
     return 4096 + (16 + 16 * filter_count) * sites, fixed + sites + 24 * length * tile * filter_count
 
 
-def reserve_guarded_color_filter(budget, length, width, plane_count, filter_count):
-    return budget.reserve(NativeCompartmentStage.BARRIER_COLOR_FILTER,
-                          *guarded_color_filter_cost(length, width, plane_count, filter_count))
+def reserve_guarded_color_filter(budget, length, width, plane_count, filter_count, *, held_bytes=0):
+    visits, temporary = guarded_color_filter_cost(length, width, plane_count, filter_count)
+    return budget.reserve(NativeCompartmentStage.BARRIER_COLOR_FILTER, visits, held_bytes + temporary)
 
 
 def guarded_color_stripes(possible):
@@ -365,8 +365,8 @@ def observe_guarded_raster_divider_crop(readings, plan, planes, traces, guards, 
     return None
 
 
-def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster):
-    """Apply the original full stock test to the surviving bounded RGB blocks."""
+def prepare_guarded_stock_color(readings, planes, *, work_budget, held_bytes=0):
+    """Screen native RGB with necessary facets of the complete stock-color test."""
     length, transverse = readings.shape[:2]
     vectors = planes[:, :3]
     bias = planes[:, 3] - NATIVE_CODE * np.abs(vectors).sum(axis=1)
@@ -376,15 +376,20 @@ def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster):
     # RGB uint16 conversion is exact. Charge a wide guard around the result of
     # the three products, their additions and the final addition of the bias.
     roundoff = 16 * np.finfo(np.float64).eps * (np.abs(bias) + 65535 * np.abs(vectors).sum(axis=1))
-    if not reserve_guarded_color_filter(work_budget, length, transverse, len(planes), len(indices)):
+    if not reserve_guarded_color_filter(work_budget, length, transverse, len(planes), len(indices),
+                                        held_bytes=held_bytes):
         return None
     possible = np.empty((length, transverse), dtype=bool)
     for low in range(0, transverse, _GUARDED_COLOR_TILE_WIDTH):
         high = min(transverse, low + _GUARDED_COLOR_TILE_WIDTH)
         possible[:, low:high] = np.all(
             readings[:, low:high] @ selected.T + selected_bias <= roundoff[indices], axis=-1)
-    stripes = guarded_color_stripes(possible)
-    temporary = reserve_raster(length, transverse, len(planes), stripes)
+    return possible, vectors, bias, roundoff
+
+
+def evaluate_guarded_stock_color(readings, prepared, stripes, *, work_budget, temporary):
+    """Apply the original full stock test to the surviving bounded RGB blocks."""
+    possible, vectors, bias, roundoff = prepared
     if temporary is None:
         return None
     dark = np.zeros_like(possible)
@@ -397,13 +402,23 @@ def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster):
         accepted = scores.max(axis=-1) <= 0
         near = ~np.any(scores > roundoff, axis=-1) & np.any(scores >= -roundoff, axis=-1)
         if near.any():
-            if not reserve_guarded_color_boundary(work_budget, block.shape[0], block.shape[1], len(planes), temporary):
+            if not reserve_guarded_color_boundary(work_budget, block.shape[0], block.shape[1], len(vectors), temporary):
                 return None
             exact = (block @ vectors.T + bias).max(axis=-1) <= 0
             accepted[near] = exact[active][near]
             numerical_boundary_columns.append(low)
         dark[active, low:high] = accepted & possible[active, low:high]
     return possible, dark, tuple(numerical_boundary_columns)
+
+
+def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster):
+    prepared = prepare_guarded_stock_color(readings, planes, work_budget=work_budget)
+    if prepared is None:
+        return None
+    possible = prepared[0]
+    stripes = guarded_color_stripes(possible)
+    return evaluate_guarded_stock_color(readings, prepared, stripes, work_budget=work_budget,
+        temporary=reserve_raster(*possible.shape, len(planes), stripes))
 
 
 def extend_measured_material_at_traces(pixels, divider, edges, planes, traces, *, radius, work_budget):

@@ -37,7 +37,7 @@ def replay_separator_face_stage(stage, stock, original_work, inputs, *, source_i
         raise ValueError("separator faces lost their measured stock terminal palette preflight")
     measures = tuple(item for item in inputs.measurements if item.query.purpose == QueryPurpose.SEQUENCE_ANCHOR_WINDOW)
     prepared = plan_original_separator_faces(source_id, query, source_shape, inputs.sequence_edges,
-                                             inputs.bands, measures, work)
+                                             inputs.bands, measures, work, donor_budget=work.budget)
     if prepared is None:
         raise ValueError("separator face lost its admitted complete raw plan")
     donor, _, _, groups = prepared
