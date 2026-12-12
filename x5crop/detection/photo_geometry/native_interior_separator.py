@@ -137,10 +137,16 @@ def interior_separator_bands(bands, edges):
         and band.left_edge_observation_id in edges and band.right_edge_observation_id in edges)
 
 
-def reserve_interior_separator_plan(work, edges, bands, raw, trace_count):
-    metadata = 4096 + 256 * (len(edges) + len(bands) + len(raw))
-    return work.reserve(NativeCompartmentStage.INTERIOR_SEPARATOR_PLAN,
-        metadata + 256 * (trace_count + len(bands)) * (len(bands) + 1), 2 * metadata)
+def reserve_interior_separator_plan(work, edges, bands, trace_count):
+    # The immutable transition index already exists. Only the enrolled band
+    # faces and the donor windows use it, through their original references.
+    references = sum(len(band.transition_ids)
+                     + len(edges[band.left_edge_observation_id].transition_ids)
+                     + len(edges[band.right_edge_observation_id].transition_ids) for band in bands)
+    count = len(bands)
+    metadata = 4096 + 256 * (len(edges) + count + references)
+    visits = metadata + 64 * (references + count * (trace_count + 1)) * (count + 1)
+    return work.reserve(NativeCompartmentStage.INTERIOR_SEPARATOR_PLAN, visits, 2 * metadata)
 
 
 def interior_separator_donor(plan, query, edges, bands, raw, work):
@@ -161,15 +167,26 @@ def select_interior_separator_plan(shape, query, edges, original, raw, work):
     return None
 
 
+def _cell_precedes_start(plan, cell):
+    if cell.top < plan.core_interval[1]:
+        return False
+    bounds = (plan.start_region.project(at) for at in (cell.left - .5, cell.right - .5))
+    return cell.bottom - .5 < min(interval.minimum for interval in bounds)
+
+
 def interior_separator_occupied_cells(plan, query, occupancy, work):
     box = plan.source_box
     count = occupancy.occupied_cell_count
-    if not work.reserve(NativeCompartmentStage.LEADING_ROLE_FRONT_CELLS, 4096 + 128 * count, 8192 + 512 * count,
-                        retain=4096 + 256 * count):
+    visits = 4096 + (128 + 64 * len(plan.start_region.vertices)) * count
+    if not work.reserve(NativeCompartmentStage.LEADING_ROLE_FRONT_CELLS, visits, 8192 + 512 * count):
         return None
     coverage = Box(plan.original_trace_positions[0], box.top, plan.original_trace_positions[-1] + 1, box.bottom)
     cells = _occupied_cells(occupancy, query, coverage)
-    return cells if len({cell.spatial_region for cell in cells}) == SPATIAL_SUPPORT_REGION_COUNT else None
+    if (len({cell.spatial_region for cell in cells}) != SPATIAL_SUPPORT_REGION_COUNT
+            or not any(_cell_precedes_start(plan, witness.box) for witness in cells)):
+        return None
+    retained = 4096 + 256 * len(cells)
+    return cells if work.reserve(NativeCompartmentStage.LEADING_ROLE_FRONT_CELLS, 0, retained, retain=retained) else None
 
 
 def interior_start_witness(plan, core, exterior, local):
@@ -185,10 +202,7 @@ def interior_start_witness(plan, core, exterior, local):
     bounds = plan.source_box
     for witness in plan.scene_cells:
         cell = witness.box
-        if cell.top < plan.core_interval[1]:
-            continue
-        projected = tuple(plan.start_region.project(at) for at in (cell.left - .5, cell.right - .5))
-        if cell.bottom - .5 >= min(interval.minimum for interval in projected):
+        if not _cell_precedes_start(plan, cell):
             continue
         component = scenes[cell.top-bounds.top:cell.bottom-bounds.top, cell.left-bounds.left:cell.right-bounds.left]
         if np.all(component == later):
@@ -206,22 +220,23 @@ def observe_interior_separator(field, query, sequence_edges, bands, raw, occupan
     original = interior_separator_bands(bands, edges)
     if not any(band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT - 1 for band in original):
         return None
-    if not reserve_interior_separator_plan(work, edges, original, raw, len(query.trace_positions_px)):
+    if not reserve_interior_separator_plan(work, edges, original, len(query.trace_positions_px)):
         return None
     selected = select_interior_separator_plan(pixels.shape[:2], query, edges, original, raw, work)
     if selected is None:
         return None
     plan, donor = selected
+    cells = interior_separator_occupied_cells(plan, query, occupancy, work)
+    if cells is None:
+        return None
+    plan = replace(plan, scene_cells=cells)
     reference = _read_stock(pixels, donor, edges, raw, query.trace_positions_px, 0,
                             NativeCompartmentStage.BARRIER_REFERENCE, work)
     core_codes = ""
     core_work = local_work = witness = None
     if reference is not None:
         planes = np.asarray(reference.planes)
-        cells = (interior_separator_occupied_cells(plan, query, occupancy, work)
-                 if spectral_contact_core_preflight(plan, planes, work) else None)
-        if cells is not None and spectral_contact_core_preflight(plan, planes, work):
-            plan = replace(plan, scene_cells=cells)
+        if spectral_contact_core_preflight(plan, planes, work):
             held = reserve_spectral_contact_core(plan, work)
             lo, hi = plan.core_interval
             original_core = pixels[lo:hi]

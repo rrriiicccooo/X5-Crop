@@ -45,7 +45,7 @@ def _validate_interior_separator(stage, native_work, lane, query, dimensions, ed
     raw = tuple(read_proof(band, SeparatorBandObservation) for band in lane['native_leading_role_raw_bands'])
     eligible = interior_separator_bands(raw, edges)
     work = _replay_earlier_work(native_work, NativeCompartmentStage.INTERIOR_SEPARATOR_PLAN)
-    if not reserve_interior_separator_plan(work, edges, eligible, points, len(query.trace_positions_px)):
+    if not reserve_interior_separator_plan(work, edges, eligible, len(query.trace_positions_px)):
         raise ValueError("interior separator exceeded the original source reserve")
     selected = select_interior_separator_plan(dimensions, query, edges, eligible, points, work)
     if selected is None:
@@ -54,6 +54,10 @@ def _validate_interior_separator(stage, native_work, lane, query, dimensions, ed
     if donor.observation_id != stage.donor_band_id or len(stage.reads) != 1:
         raise ValueError("interior separator changed its original independent donor")
     read = stage.interior_separator_read
+    cells = interior_separator_occupied_cells(plan, query, content, work)
+    if cells is None:
+        raise ValueError("interior separator has no original scene before the proposed start")
+    plan = replace(plan, scene_cells=cells)
     inputs = SimpleNamespace(query=query, source_edges=edges, points=points)
     _replay_stock_work(donor, read.reference, 0, SimpleNamespace(source_shape=dimensions), inputs, work,
                        NativeCompartmentStage.BARRIER_REFERENCE)
@@ -61,10 +65,7 @@ def _validate_interior_separator(stage, native_work, lane, query, dimensions, ed
     local_started = core_started = False
     if read.reference is not None:
         planes = np.asarray(read.reference.planes)
-        cells = (interior_separator_occupied_cells(plan, query, content, work)
-                 if spectral_contact_core_preflight(plan, planes, work) else None)
-        if cells is not None and spectral_contact_core_preflight(plan, planes, work):
-            plan = replace(plan, scene_cells=cells)
+        if spectral_contact_core_preflight(plan, planes, work):
             core_started = True
             held = reserve_spectral_contact_core(plan, work)
             rgb, classified = _replay_core_color(read, plan, planes, work, held)

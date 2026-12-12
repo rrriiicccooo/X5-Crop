@@ -1079,6 +1079,7 @@ def prepare_template_lane(
             original_sequence, direction=template.direction, maximum_gap=template.gap_prior_px.maximum,
             count=output_slot_count, budget=material_budget)
     leading_role_stage = None
+    front_transitions = None
     if (material_compartments is None and guarded_ordinals is None and full_source_lane
             and polarity_views.proof.source is not None):
         from .native_leading_role_front import measure_leading_role_front
@@ -1129,14 +1130,11 @@ def prepare_template_lane(
             phase_source_domain = replace(phase_source_domain, terminal_stock_protections=protections)
         else:
             terminal_stock_faces = None
-    if (full_source_lane and template.direction == 1 and output_slot_count > 1
-            and material_compartments is None and guarded_ordinals is None and leading_role_stage is None
-            and native_stock_partition is None and terminal_stock_faces is None
-            and polarity_views.proof.source is not None and not material_budget.exhausted):
+    if (front_transitions is not None and template.direction == 1 and output_slot_count > 1
+            and leading_role_stage is None and native_stock_partition is None and terminal_stock_faces is None
+            and not material_budget.exhausted):
         from .native_interior_separator import observe_interior_separator
 
-        front_transitions = {point.transition_id: point for parent in polarity_views.proof.source.measurements
-                             if parent.coverage.complete for point in parent.transitions}
         leading_role_stage = observe_interior_separator(field, sequence_baseline.query,
             direct_sequence_edges, direct_separator_bands, front_transitions, content_observations, material_budget)
         if leading_role_stage is not None:
