@@ -8,7 +8,8 @@ import unittest
 import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
-from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
+from x5crop.detection.photo_geometry.model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from x5crop.detection.photo_geometry.native_aperture_raster import _registered_width_face_plans
 from x5crop.detection.photo_geometry.native_aperture_terminals import TerminalReadPlan
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
@@ -24,6 +25,9 @@ from x5crop.detection.photo_geometry.native_material_compartments import (
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     NativeRasterDividerCertificate, NativeRasterPlanAttempt, extend_measured_material_at_traces,
     observe_guarded_raster_divider, observe_material_raster_divider,
+)
+from x5crop.detection.photo_geometry.native_material_face_connection import (
+    NativeMaterialFaceSample, _read_guarded_optical_face, verify_guarded_optical_face,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import _bind_terminal_front
@@ -84,6 +88,36 @@ class NativeRasterDividerContractTest(unittest.TestCase):
 
         pixels[50:78, 95:102] = 18000
         self.assertIsNone(self._measure(pixels))
+
+    def test_guarded_optical_face_replays_the_neighboring_source_column(self):
+        pixels = np.full((120, 17, 3), 24000, dtype=np.uint16)
+        pixels[50:87, 9:12] = 1000
+        material = np.zeros(pixels.shape[:2], dtype=bool)
+        material[50:87, 9:12] = True
+        guard = SimpleNamespace(first=40, material=material[40:90])
+        query = SimpleNamespace(boundary_axis_scale_px_per_mm=PositiveInterval(86.0, 86.0))
+        gap = SPEC.transition_gap_px(86.0)
+        windows = SPEC.local_window_px(86.0), SPEC.broad_material_window_px(86.0)
+        references = ((1, self._STOCK_BOUNDS), (2, self._STOCK_BOUNDS))
+        raw_position = FiniteInterval(48.5, 50.5)
+        region = PhysicalLineRegion(8.0, ((49.5, 0.0),))
+        observed, contrast, captured = _read_guarded_optical_face(
+            pixels, guard, 8, raw_position, region, references, gap, windows, increasing_side_dark=True)
+        self.assertEqual((captured.source_column, captured.cut), (9, 50))
+        self.assertEqual(observed, FiniteInterval(48.5, 50.5))
+        reference_records = tuple(SimpleNamespace(radius_px=radius, planes=planes) for radius, planes in references)
+        sample = NativeMaterialFaceSample(8, (ObservationId("source:peak"),), observed, contrast, captured)
+
+        def verified(candidate, candidate_guard=guard, candidate_region=region):
+            return verify_guarded_optical_face(candidate, candidate_guard, raw_position, candidate_region,
+                                               reference_records, query, increasing_side_dark=True)
+
+        self.assertTrue(verified(sample))
+        self.assertFalse(verified(replace(sample, optical_read=replace(captured, source_column=10))))
+        self.assertFalse(verified(replace(sample, optical_read=replace(
+            captured, original_rgb_hex="0" * len(captured.original_rgb_hex)))))
+        self.assertFalse(verified(sample, SimpleNamespace(first=40, material=np.zeros_like(guard.material))))
+        self.assertFalse(verified(sample, candidate_region=PhysicalLineRegion(8.0, ((46.0, 0.0),))))
 
     def test_guarded_color_filter_preserves_dense_membership_and_original_guards(self):
         pixels = self._pixels()

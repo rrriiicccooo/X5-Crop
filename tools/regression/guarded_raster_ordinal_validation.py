@@ -27,7 +27,9 @@ from x5crop.detection.photo_geometry.native_material_direct_rails import (
     guarded_color_filter_facets, guarded_color_stripes, reserve_guarded_color_boundary,
     reserve_guarded_color_filter, reserve_guarded_color_raster,
 )
-from x5crop.detection.photo_geometry.native_material_face_connection import observe_native_material_face_connection
+from x5crop.detection.photo_geometry.native_material_face_connection import (
+    observe_native_material_face_connection, verify_guarded_optical_face,
+)
 from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
     _bind_terminal_front, _ordered_guards, _original_pairs, _raw_aliases,
@@ -183,14 +185,26 @@ def _validate_guarded_faces(evidence, inputs, donor, resolutions, work):
                         original, broad = edges[plan.original_edge_id], edges[plan.broad_edge_id]
                         paid = replay.planned(_planned_stage(observe_native_material_face_connection,
                             pixels, None, identity, original, broad, raw, read.references, query,
-                            increasing_side_dark=plan.increasing_side_dark))
+                            increasing_side_dark=plan.increasing_side_dark, guarded_divider=parent))
                         link = next(links, missing)
                         if link is missing:
                             raise ValueError("guarded material face omitted an attempted raw read")
-                        if link is not None and (not paid or (link.original_edge_id, link.material_edge_id,
+                        if link is None:
+                            continue
+                        optical_reads = sum(item.optical_read is not None for item in link.samples)
+                        if optical_reads and (optical_reads > SPEC.maximum_missing_lattice_steps
+                                or tuple(item.trace for item in link.samples) != traces):
+                            raise ValueError("guarded optical samples require the complete original rays")
+
+                        def verify_optical(sample, position, region):
+                            return verify_guarded_optical_face(sample, parent, position, region,
+                                read.references, query, increasing_side_dark=plan.increasing_side_dark)
+
+                        if (not paid or (link.original_edge_id, link.material_edge_id,
                                 link.increasing_side_dark, link.material_group_id) !=
                                 (plan.original_edge_id, plan.broad_edge_id, plan.increasing_side_dark, identity)
-                                or _face_region(link, edges, positions, traces) != link.shared_native_region):
+                                or _face_region(link, edges, positions, traces,
+                                                verify_optical=verify_optical) != link.shared_native_region):
                             raise ValueError("guarded material face changed its paid original signed RGB association")
                 if next(links, missing) is not missing:
                     raise ValueError("guarded material face added an observation outside its attempted plan")

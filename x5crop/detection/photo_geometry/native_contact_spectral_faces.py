@@ -57,13 +57,19 @@ def _attached_cuts(plan, sites, scene, side, search_depth_px):
 
 
 def _spectral_transition(rgb, short, long, planes, side):
+    return spectral_face_contrast(rgb, short, long, planes, side) is not None
+
+
+def spectral_face_contrast(rgb, short, long, planes, side):
+    contrast = float("inf")
     for kernel in (short, long):
         left, right = np.median(rgb[long-kernel:long], axis=0), np.median(rgb[long:long+kernel], axis=0)
         stock, photo = (right, left) if side < 0 else (left, right)
         distance = _distance(np.stack((stock, photo)), planes)
         if distance[0] != 0.0 or distance[1] <= NATIVE_CODE:
-            return False
-    return True
+            return None
+        contrast = min(contrast, float(distance[1]))
+    return contrast
 
 
 def spectral_contact_candidates(plan, stock, scenes, scene_ids, search_depth_px):

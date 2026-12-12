@@ -816,7 +816,7 @@ def _validate_raster_summary(evidence, lane, traces, *, content=None, read_proof
     return inputs
 
 
-def _face_region(link, edges, positions, traces):
+def _face_region(link, edges, positions, traces, *, verify_optical=None):
     original = edges.get(link.original_edge_id)
     material = edges.get(link.material_edge_id)
     if original is None or material is None:
@@ -833,11 +833,15 @@ def _face_region(link, edges, positions, traces):
     region = _original_face_intersection(original, material)
     for sample in link.samples:
         ids = tuple(family[sample.trace] for family in (originals, peers) if sample.trace in family)
-        low = math.ceil(max(positions[identity][1].minimum for identity in ids))
-        high = math.floor(min(positions[identity][1].maximum for identity in ids))
+        minimum = max(positions[identity][1].minimum for identity in ids)
+        maximum = min(positions[identity][1].maximum for identity in ids)
+        low, high = math.ceil(minimum), math.floor(maximum)
         if (region is None or sample.source_transition_ids != ids or low > high
                 or not _contains(FiniteInterval(low - 0.5, high + 0.5), sample.observed_center_px)
                 or sample.minimum_signed_material_contrast_codes < NATIVE_CODE):
+            return None
+        if (sample.optical_read is not None and (verify_optical is None
+                or not verify_optical(sample, FiniteInterval(minimum, maximum), region))):
             return None
         slopes = [vertex[1] for vertex in region.vertices]
         ray = physical_line_region_in_slopes(((float(sample.trace), sample.observed_center_px),),

@@ -20,11 +20,19 @@ from .template_photo_support import native_sequence_projection
 
 
 @dataclass(frozen=True, slots=True)
+class GuardedOpticalFaceRead:
+    source_column: int
+    cut: int
+    original_rgb_hex: str
+
+
+@dataclass(frozen=True, slots=True)
 class NativeMaterialFaceSample:
     trace: int
     source_transition_ids: tuple[ObservationId, ...]
     observed_center_px: FiniteInterval
     minimum_signed_material_contrast_codes: float
+    optical_read: GuardedOpticalFaceRead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,8 +138,75 @@ def _observed_face(pixel_view, material_core, trace, positions, references, wind
             min(hits[center] for center in centers for hits in measured.values()))
 
 
+def _guarded_optical_site(guard, trace, position, region, read, *, increasing_side_dark, short):
+    column, cut = read.source_column, read.cut
+    if (abs(column-trace) > 1 or not 0 <= column < guard.material.shape[1]
+            or not position.contains(cut-.5)):
+        return False
+    reachable = region.project(float(column))
+    row = cut - guard.first
+    if (max(reachable.minimum, cut-1.0) > min(reachable.maximum, float(cut))
+            or not short <= row <= len(guard.material)-short):
+        return False
+    before, after = guard.material[row-short:row, column], guard.material[row:row+short, column]
+    stock, photo = (after, before) if increasing_side_dark else (before, after)
+    return stock.all() and not photo.any()
+
+
+def _guarded_optical_contrast(read, references, short, long, increasing_side_dark):
+    from .native_contact_spectral_faces import spectral_face_contrast
+
+    if (len(read.original_rgb_hex) != 24*long or read.original_rgb_hex.strip("0123456789abcdef")):
+        return None
+    rgb = np.frombuffer(bytes.fromhex(read.original_rgb_hex), dtype="<u2").reshape(2*long, 3)
+    side = -1 if increasing_side_dark else 1
+    measured = tuple(spectral_face_contrast(rgb, short, long, planes, side) for _, planes in references)
+    return None if any(value is None for value in measured) else min(measured)
+
+
+def _guarded_optical_interval(position):
+    first, last = math.ceil(position.minimum), math.floor(position.maximum)
+    return FiniteInterval(first-.5, last+.5) if first <= last else None
+
+
+def verify_guarded_optical_face(sample, guard, position, region, references, query, *, increasing_side_dark):
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    short, long = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)//2
+    read = sample.optical_read
+    color_references = tuple((item.radius_px, np.asarray(item.planes)) for item in references)
+    return (read is not None and _guarded_optical_interval(position) == sample.observed_center_px
+            and _guarded_optical_site(guard, sample.trace, position, region, read,
+                                      increasing_side_dark=increasing_side_dark, short=short)
+            and _guarded_optical_contrast(read, color_references,
+                                         short, long, increasing_side_dark) == sample.minimum_signed_material_contrast_codes)
+
+
+def _read_guarded_optical_face(pixels, guard, trace, position, region, references, gap, windows,
+                               *, increasing_side_dark):
+    """Check a neighboring source column inside the original guarded divider."""
+    original_interval = _guarded_optical_interval(position)
+    long = windows[0]//2
+    if original_interval is None or gap >= long:
+        return None
+    for cut in range(math.ceil(position.minimum+.5), math.floor(position.maximum+.5)+1):
+        if not long <= cut <= len(pixels)-long:
+            continue
+        for column in (trace, trace-1, trace+1):
+            site = GuardedOpticalFaceRead(column, cut, "")
+            if not _guarded_optical_site(guard, trace, position, region, site,
+                                         increasing_side_dark=increasing_side_dark, short=gap):
+                continue
+            rgb = np.asarray(pixels[cut-long:cut+long, column], dtype="<u2").tobytes().hex()
+            read = replace(site, original_rgb_hex=rgb)
+            contrast = _guarded_optical_contrast(read, references, gap, long, increasing_side_dark)
+            if contrast is not None:
+                return original_interval, contrast, read
+    return None
+
+
 def observe_native_material_face_connection(pixels, barrier, group_id, original, material_edge, transitions,
-                                            references, query, *, increasing_side_dark, work_budget):
+                                            references, query, *, increasing_side_dark, work_budget,
+                                            guarded_divider=None):
     """Measure a full common raw line without replacing either original family."""
     region = _original_face_intersection(original, material_edge)
     if region is None or len(references) < 2:
@@ -161,12 +236,28 @@ def observe_native_material_face_connection(pixels, barrier, group_id, original,
     retained = 4096 + 512 * len(ranges)
     samples = 1 + max(math.ceil(interval.width) for _, _, interval in ranges) + 2 * (max(windows) + gap)
     reserve = retained + 64 * samples * sum(2 * radius + 1 + len(planes) for radius, planes in color_references)
+    optical_limit = (SPEC.maximum_missing_lattice_steps if guarded_divider is not None
+                     and traces == query.trace_positions_px else 0)
+    if optical_limit:
+        facet_count = sum(len(planes) for _, planes in color_references)
+        visits += optical_limit * 3 * samples * (4096 + 128*windows[0] + 128*facet_count)
+        optical_storage = optical_limit * (1024 + 24*windows[0])
+        retained += optical_storage
+        reserve += optical_storage + 256*windows[0]
     if not work_budget.reserve(NativeCompartmentStage.MATERIAL_FACE_SAMPLE, visits, reserve, retain=retained):
         return None
     results = []
     for trace, raw, interval in ranges:
         fit = _observed_face(pixels, barrier, trace, interval, color_references, windows, gap,
                             increasing_side_dark=increasing_side_dark)
+        optical_read = None
+        if fit is None and optical_limit:
+            optical_limit -= 1
+            optical = _read_guarded_optical_face(pixels, guarded_divider, trace, interval, region,
+                color_references, gap, windows, increasing_side_dark=increasing_side_dark)
+            if optical is not None:
+                observed, contrast, optical_read = optical
+                fit = observed, contrast
         if fit is None:
             return None
         observed, contrast = fit
@@ -175,7 +266,8 @@ def observe_native_material_face_connection(pixels, barrier, group_id, original,
         region = None if ray is None else intersect_physical_line_regions(region, ray)
         if region is None:
             return None
-        results.append(NativeMaterialFaceSample(trace, tuple(point.transition_id for point in raw), observed, contrast))
+        results.append(NativeMaterialFaceSample(trace, tuple(point.transition_id for point in raw),
+                                                observed, contrast, optical_read))
     return NativeMaterialFaceConnection(group_id, original.observation_id, material_edge.observation_id,
         increasing_side_dark, region, tuple(results))
 

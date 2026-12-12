@@ -69,8 +69,9 @@ When all four long edges of two adjacent slots are independently qualified and t
 measured, they can also establish a correlated common width while retaining the full observed variation. Shared material
 does not add independent evidence or resolve photo order or placement competition.
 Separator checks retain the full measurement uncertainty of both boundaries. For separator material already identified
-in the scan, the program can recheck both edges along the same scan lines. Manual review is required when the gap
-remains uncertain.
+in the scan, the program can recheck both edges along the same scan lines. If a local average obscures a transition,
+the program can check whether neighboring original pixels connect that transition to the same film base. An uncertain
+gap still goes to manual review.
 Common-height checks across individual photos retain each boundary's complete native uncertainty and correlated ranges.
 Physical conflicts, missing evidence, or insufficient output margins still require manual review.
 Measured strong boundary points within each photo also undergo a complete association check, retaining the original

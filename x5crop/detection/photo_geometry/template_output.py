@@ -91,10 +91,16 @@ def _state_footprint(
     *,
     apply_residual: bool = False,
     residuals: dict[BoundaryRole, float] | None = None,
+    line_at_state=None,
 ) -> ConvexPolygon:
     """Materialize one feasible state's four boundary intersections."""
 
-    boundaries = _canonical_boundaries(frame)
+    if line_at_state is None:
+        boundaries = _canonical_boundaries(frame)
+
+        def line_at_state(role, position, slope):
+            return boundary_line_at_state(boundaries[role], position_px=position, enclosing_support_slope=slope)
+
     points: list[tuple[float, float]] = []
     if apply_residual:
         if residuals is None:
@@ -123,11 +129,8 @@ def _state_footprint(
         ),
     }
     lines = {
-        role: boundary_line_at_state(
-            boundaries[role], position_px=positions[role],
-            enclosing_support_slope=(state.enclosing_support_slope
-                if role in (BoundaryRole.TOP, BoundaryRole.BOTTOM) else None),
-        )
+        role: line_at_state(role, positions[role], state.enclosing_support_slope
+                            if role in (BoundaryRole.TOP, BoundaryRole.BOTTOM) else None)
         for role in _ROLES
     }
     for cross_role, sequence_role in (
@@ -160,6 +163,21 @@ def _footprint(
         _frame_boundary_residuals(placement, frame, states, source_extent=source_extent)
         if apply_residual else (None,) * len(states)
     )
+    boundaries = _canonical_boundaries(frame)
+    last_lines = {}
+
+    def line_at_state(role, position, slope):
+        # Adjacent states can share a line. Keep the exact post-protection
+        # operands, including the sign of zero, for this frame and pass.
+        key = (float(position).hex() if position == 0.0 else position,
+               float(slope).hex() if slope == 0.0 else slope)
+        previous = last_lines.get(role)
+        if previous is not None and previous[0] == key:
+            return previous[1]
+        line = boundary_line_at_state(boundaries[role], position_px=position, enclosing_support_slope=slope)
+        last_lines[role] = key, line
+        return line
+
     return convex_hull(
         tuple(
             point
@@ -170,6 +188,7 @@ def _footprint(
                 state,
                 apply_residual=apply_residual,
                 residuals=state_residuals,
+                line_at_state=line_at_state,
             )
         )
     )

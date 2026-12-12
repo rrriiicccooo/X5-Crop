@@ -152,7 +152,6 @@ def observe_guarded_material_faces(pixels, query, dividers, donor, stock_referen
             parent, families = inputs
             core = extend_measured_material_at_traces(pixels, parent, families, planes,
                 traces, radius=radii[0], work_budget=budget)
-            del parent
             observations = []
             if core is not None:
                 group = guarded_face_identity(query, divider)
@@ -161,7 +160,7 @@ def observe_guarded_material_faces(pixels, query, dividers, donor, stock_referen
                         break
                     observation = observe_native_material_face_connection(pixels, core, group,
                         edges[plan.original_edge_id], edges[plan.broad_edge_id], raw, references, query,
-                        increasing_side_dark=plan.increasing_side_dark, work_budget=budget)
+                        increasing_side_dark=plan.increasing_side_dark, work_budget=budget, guarded_divider=parent)
                     observations.append(observation)
             attempts.append(GuardedDividerFaceAttempt(ordinal, core is not None, tuple(observations)))
     return GuardedMaterialFaceRead(plans, references, tuple(attempts))
