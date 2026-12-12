@@ -7,6 +7,8 @@ from functools import lru_cache
 from typing import Any
 
 from ..detection.gate_checks import GateCheck
+from ..detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
+from ..detection.photo_geometry.template_measurement_plan_model import MAX_REGISTERED_QUERIES
 from ..domain import FiniteInterval, ObservationId, PositiveInterval
 
 
@@ -56,6 +58,7 @@ def _convert_read_model(
     # One call-local bounded template memo. Public projections copy on hits;
     # the private write-only snapshot can retain the same converted template.
     memo: OrderedDict[int, tuple[object, dict[str, Any]]] = OrderedDict()
+    registered_measurements: dict[int, tuple[object, dict[str, Any]]] = {}
     opaque_containers: set[int] = set()
     marker_seen = False
 
@@ -105,13 +108,22 @@ def _convert_read_model(
             if item_type is watched_model:
                 marker_seen = True
             key = id(item)
+            registered = share_frozen_templates and item_type is PhotoBoundaryMeasurementSet
+            if registered:
+                previous = registered_measurements.get(key)
+                if previous is not None and previous[0] is item:
+                    return previous[1]
             previous = memo.get(key)
             if previous is not None and previous[0] is item:
                 memo.move_to_end(key)
                 return previous[1] if share_frozen_templates else copy_tree(previous[1])
             result = {name: child if type(child := getattr(item, name)) in _SCALAR_TYPES else convert(child)
                       for name in names}
-            if frozen:
+            if registered and len(registered_measurements) < MAX_REGISTERED_QUERIES:
+                # A second proof may reference this complete measurement
+                # after thousands of descendant transitions evict the LRU.
+                registered_measurements[key] = item, result
+            elif frozen:
                 memo[key] = item, result
                 if len(memo) > 4096:
                     memo.popitem(last=False)

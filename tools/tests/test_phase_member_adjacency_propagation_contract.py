@@ -295,7 +295,9 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
             proof.adjacency_propagation.projection)
         self.assertEqual(final.call_args.kwargs["prior_projected_counterevidence_role_indices"], (5,))
         registered = (len(phase_input.observations) + len(phase_input.separator_bands)
-            + sum(len(item.transitions) for item in phase_input.sequence_measurement_sets)
+            + len(phase_input.outer_material_boundaries) + len(phase_input.contact_edge_observations)
+            + len(phase_input.overlap_edge_pair_observations)
+            + sum(1 + 2 * len(item.query.trace_positions_px) for item in phase_input.sequence_measurement_sets)
             + len(fit.role_bindings))
         chain = proof.source_frame_width_authority.connected_native_evidence
         self.assertEqual(proof.work.registered_fact_check_bound,

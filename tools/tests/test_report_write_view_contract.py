@@ -9,8 +9,12 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from tools.tests.template_test_support import phase_sequence_measurement
+from x5crop.app_info import REPORT_JSONL_NAME
 from x5crop.domain import FiniteInterval, PositiveInterval
+from x5crop.report import outputs
 from x5crop.report.outputs import append_report_jsonl
 from x5crop.report.read_models import _report_write_view, typed_read_model
 
@@ -216,6 +220,17 @@ class ReportWriteViewContractTest(unittest.TestCase):
         self.assertEqual(value_reads.count(-2), 1)
         self.assertIsNot(_report_write_view(target), _report_write_view(target))
 
+    def test_private_view_reuses_complete_measurement_after_ordinary_lru_eviction(self):
+        measurement = phase_sequence_measurement("registered-query", FiniteInterval(0.0, 90.0))
+        nodes = tuple(_PickleNode(index, {}) for index in range(4096))
+        source = (measurement, nodes, measurement)
+
+        private = _report_write_view(source)
+        public = typed_read_model(source)
+        self.assertIs(private[0], private[2])
+        self.assertIsNot(public[0], public[2])
+        self.assertEqual(_json_text(private), _json_text(public))
+
     def test_shared_frozen_dag_is_pickleable_and_json_value_equivalent(self):
         node = _PickleNode(7, {"说明": "共享事实", "values": [1, 2]})
         view = _report_write_view({"left": node, "right": node})
@@ -235,6 +250,63 @@ class ReportWriteViewContractTest(unittest.TestCase):
                 "left": view["left"],
                 "right": view["right"],
             })
+
+    def test_production_jsonl_reuses_only_identical_registered_measurements(self):
+        facts = {"\"边界\n": ["原图", math.nan, math.inf, -math.inf]}
+        shared = _PickleNode(7, facts)
+        same_value = _PickleNode(7, facts)
+        result = _report_write_view({
+            "photo_geometry": {"lanes": [{
+                "sequence_connections": {"measurements": [shared, same_value]},
+                "sequence_polarity_views": {"source": {
+                    "measurements": [shared],
+                    "original_regions": [1],
+                    "normalization_baseline": shared,
+                }},
+                "contact_material_stage": {
+                    "measurements": [shared],
+                    "normal_baseline": shared,
+                },
+            }, {"contact_material_stage": None}]},
+            "outside_measurement_paths": shared,
+        })
+        measurements = result["photo_geometry"]["lanes"][0]["sequence_connections"]["measurements"]
+        expected = (_json_text(result) + os.linesep).encode("utf-8")
+
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            with (patch.object(outputs, "append_summary_csv"),
+                  patch.object(outputs._REPORT_JSON, "encode", wraps=outputs._REPORT_JSON.encode) as encoder):
+                outputs.write_report_outputs_for_result(result, directory)
+            self.assertEqual((directory / REPORT_JSONL_NAME).read_bytes(), expected)
+            encoded = [call.args[0] for call in encoder.call_args_list]
+            self.assertEqual(sum(node is measurements[0] for node in encoded), 2)
+            self.assertEqual(sum(node is measurements[1] for node in encoded), 1)
+            self.assertIs(result["outside_measurement_paths"], measurements[0])
+            self.assertIsNot(measurements[0], measurements[1])
+            self.assertEqual((_json_text(result) + os.linesep).encode("utf-8"), expected)
+
+            public_path = directory / "public.jsonl"
+            with patch.object(outputs, "_encode_shared_measurements") as optimized:
+                append_report_jsonl(public_path, result)
+                optimized.assert_not_called()
+            self.assertEqual(public_path.read_bytes(), expected)
+
+    def test_optimized_jsonl_does_not_append_before_every_chunk_encodes(self):
+        measurement = {"value": "边界"}
+        result = {"photo_geometry": {"lanes": [{
+            "sequence_connections": {"measurements": [measurement, measurement]},
+        }]}}
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "report.jsonl"
+            outputs._append_report_write_view_jsonl(path, result)
+            before = path.read_bytes()
+            for value, error in ((object(), TypeError), ("\ud800", UnicodeEncodeError)):
+                with self.subTest(error=error.__name__):
+                    result["last"] = value
+                    with self.assertRaises(error):
+                        outputs._append_report_write_view_jsonl(path, result)
+                    self.assertEqual(path.read_bytes(), before)
 
     def test_non_encodable_opaque_and_recursive_records_leave_existing_jsonl_unchanged(self):
         with TemporaryDirectory() as temporary:

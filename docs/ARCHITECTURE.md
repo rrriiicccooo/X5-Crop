@@ -3243,12 +3243,12 @@ Enclosing support 本身只证明真实 aperture 位于两条 support 之间，�
 center_offset_ratio = (gold_aperture_center - support_midpoint) / H
 ```
 
-当前 v27 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
+当前 v28 calibration 按完整 development cohort 纳入原 phase 已 resolved、Cross 原竞争独立 resolved、
 winner 为 `unique_enclosing_support`、无 runner-up，且黄金 top/bottom 均为 `directly_visible` 的 source。
 观测必须精确对应原 phase best 与 Cross best 的唯一未分照片 native placement；不能选取共同输出
 成员或借用输出尺寸。后续采用 native 或共同输出不改变该原始测量资格，也不按最终批准或预算筛选。
-按相同资格登记 5 个来源（135 两源、120-66 三源），包括原生边关联闭合后取得资格的 S023。
-同源 count 先取中位数，再对 source hull 以 `0.001H` 向外量化，得到 `[-0.023H, +0.001H]`。
+按相同资格登记 6 个来源（135 两源、120-66 四源），包括同照片实测闭合后取得资格的 S075。
+同源 count 先取中位数，再对 source hull 以 `0.001H` 向外量化，得到 `[-0.023H, +0.005H]`。
 该先验只用于唯一已选 support，不适用于共同包络；有限 development 支持尚不证明 sealed 或未见来源泛化。Calibration
 同时绑定 development cohort SHA、eligibility revision 和精确 observation-set SHA；source 数量相同但成员、
 观测值或 detector 权限变化时同样视为 calibration drift。该 authority
@@ -4312,6 +4312,9 @@ H／partial／native-size 沿用原 forecast；compose、projection、原生保�
 预算不足在对应 body 前停止，保留收费和失败，不暴露部分成功输出；所有费用仍进入原六百万历史工作池。
 单独记录 role lookup/binding、已登记事实检查逻辑上界、邻接／trace 检查、Cross 新增 local fit/event、
 数值 fit、projection extreme、output/budget。六个 pass 的独立验证合计上限为 `6 × 1,000,000` 逻辑工作单位。
+成员的 `registered_fact_check_bound` 每遍按本人原生边、分隔带、外侧材料、Contact、Overlap、角色、
+查询数及两倍原查询测线行数预留。两遍覆盖测线与归属区间，早期快照使用其原登记查询子集。
+原峰读取及局部 Cross 查询由实行测量的阶段计费。报告 schema 243 重放实际成员的费用和剩余额度。
 晚期 projection 与关系传播分别按当前剩余额度预留 `4R(H + S + R) + 128` 的逻辑工作上界，H／S 为原 edge／separator 数；
 每阶段每成员最多调用一次固定映射 projection，最多一次 direct fit 或一次 nominal Grid solve。实际调用及 Grid
 求解成功在原求解入口计数，不能从最终 projection verdict 推断；可行求解仍可能被身份守卫拒绝。
@@ -4737,6 +4740,9 @@ mapping／sequence 优先级和不透明对象行为保持。
 两种视图使用同一转换分支、4096 LRU 与类型元数据缓存，不跨 source／调用保留值；不同字段的相同冻结
 事实只复用当次模板。Worker 仍在 `REPORT_BUILD` 完成树转换，不把原始事实图延迟交给 writer。
 JSON 字段、值、非有限数的既有编码行为、完整诊断、CSV 读取与失败时不追加半行的事务合同保持。
+私有写出视图另在每次转换按原查询登记上限保留最多 64 份完整原测量的转换结果。JSONL 写出只在
+长轴连接、极性和接触片材的原登记测量位置核对对象身份。共享测量正文各编码一次，字段仍各自写完整
+UTF-8 正文。其余子树继续由标准编码器处理，所有内容编码成功后追加整条记录。
 `FiniteInterval`／`PositiveInterval` 的固定 minimum／maximum 值直接构建独立叶子 dict，不占模型模板
 名额；非标量端点仍走原转换，子类继续按其全部公开字段转换。
 精确 `ObservationId` 类型沿用原 opaque 字符串语义，直接保留原对象，减少每个标识重复进行通用类型判断；

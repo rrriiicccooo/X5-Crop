@@ -305,12 +305,28 @@ def _source_width_work_bound_exceeded(width):
     }
 
 
+def _registered_fact_work_bound(fit, phase_input):
+    queries = phase_input.sequence_measurement_sets
+    query_rows = sum(len(item.query.trace_positions_px) for item in queries)
+    # The original transitions belong to the measurement owner. These
+    # checks consume registered observations and the query lattice and
+    # ownership rows.
+    return (
+        len(phase_input.observations) + len(phase_input.separator_bands)
+        + len(phase_input.outer_material_boundaries)
+        + len(phase_input.contact_edge_observations)
+        + len(phase_input.overlap_edge_pair_observations)
+        + len(fit.role_bindings) + len(queries) + 2 * query_rows
+    )
+
+
 def _pre_cross_work_reserve(fit, phase_input):
     roles = len(fit.role_bindings)
     adjacent = fit.template.count - 1
-    registered = (len(phase_input.observations) + len(phase_input.separator_bands)
-        + sum(len(item.transitions) for item in phase_input.sequence_measurement_sets) + roles)
-    traces = len({trace for item in phase_input.sequence_measurement_sets for trace in item.query.trace_positions_px})
+    registered = _registered_fact_work_bound(fit, phase_input)
+    queries = phase_input.sequence_measurement_sets
+    # TemplatePhaseInput requires one shared trace lattice.
+    traces = len(queries[0].query.trace_positions_px) if queries else 0
     # Four authority/fact passes, native input scan, two adjacency scans,
     # four coverage passes (lookup + preparation), each final trace, and
     # eight raw-input lookups/preparations, three projection provenance
@@ -674,9 +690,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 direct_role_input_preparation=direct_role_input_preparation,
                 adjacency_coverage_preparation=coverage_preparation)
             work = replace(work, phase_authority_check_bound=1,
-                registered_fact_check_bound=lookup_bound + len(phase_input.observations)
-                    + len(phase_input.separator_bands) + sum(len(item.transitions) for item in queries)
-                    + len(fit.role_bindings),
+                registered_fact_check_bound=lookup_bound + _registered_fact_work_bound(fit, phase_input),
                 adjacency_relation_check_count=adjacency.adjacency_check_count,
                 adjacency_trace_check_count=adjacency.coverage_trace_check_count)
             if adjacency.state == EvidenceState.CONTRADICTED:
@@ -726,8 +740,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         local_width_interval_index_work_bound=refined.width_interval_index_work_bound,
         peak_temporary_bytes=max(work.peak_temporary_bytes, refined.width_interval_peak_temporary_bytes,
                                  refined.raw_group_peak_temporary_bytes))
-    registered_fact_bound = (len(phase_input.observations) + len(phase_input.separator_bands)
-        + sum(len(item.transitions) for item in phase_input.sequence_measurement_sets) + len(fit.role_bindings))
+    registered_fact_bound = _registered_fact_work_bound(fit, phase_input)
     terminal_limit = None if compartment is None else compartment.terminal_grid_limit(local, phase_input.outer_material_boundaries)
     if terminal_limit is not None and (terminal_limit.direction * (local.model_role_positions_px[-1] - terminal_limit.limit_px) <= 0
             or assess_phase_member_admission(member.input_fit, local, holder_span_px=scope.holder_span_px,
