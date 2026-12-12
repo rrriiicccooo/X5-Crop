@@ -119,6 +119,14 @@ class _GuardedReadReplay:
     def exhausted(self):
         return self.work.budget.exhausted
 
+    @property
+    def remaining_visits(self):
+        return self.work.budget.remaining_visits
+
+    @property
+    def remaining_bytes(self):
+        return self.work.budget.remaining_bytes
+
     def reserve(self, stage, visits, temporary, *, retain=0):
         budget = self.work.budget
         if visits > budget.remaining_visits or temporary > budget.remaining_bytes:

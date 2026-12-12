@@ -55,6 +55,7 @@ class NativeCompartmentStage(StrEnum):
     CONTACT_STOCK_PLAN = "contact_stock_plan"
     CONTACT_STOCK_READ = "contact_stock_read"
     CONTACT_STOCK_COLOR = "contact_stock_color"
+    CONTACT_CLIPPED_RAIL = "contact_clipped_rail"
     SCANNER_STOCK_OPPOSITE_END = "scanner_stock_opposite_end"
     SCANNER_STOCK_WALLS = "scanner_stock_walls"
 

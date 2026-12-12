@@ -153,7 +153,7 @@ def scanner_stock_scene_cells(content, query, spans, limits):
 def measure_scanner_stock_partition(pixels, query, terminal, reference, occupancy, count, width_lower, work):
     """Close a complete measured roster after the independent terminal proves scanner RGB."""
     plan = terminal.plan
-    if pixels.dtype != np.uint16 or pixels.shape != (*plan.source_shape, 3):
+    if occupancy is None or pixels.dtype != np.uint16 or pixels.shape != (*plan.source_shape, 3):
         return None
     opposite_window = scanner_stock_opposite_end(query, plan)
     if opposite_window is None or not reserve_scanner_stock_opposite_end(work, opposite_window, pixels.shape[1]):

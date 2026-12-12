@@ -4,14 +4,12 @@ import numpy as np
 
 from x5crop.detection.photo_geometry.native_contact_separator import (
     _both_rails_reach_exterior, _complete_stock_core, _distinct_scene_faces, _same_stock_full_core,
-    admit_contact_separator_read, contact_separator_refutation, contact_separator_search_gap,
-    native_contact_separator_plans, reserve_contact_separator_plan,
+    admit_contact_separator_read, contact_separator_refutation, reserve_contact_separator_plan,
     reserve_contact_separator_read, reserve_contact_stock_color, reserve_spectral_contact_core,
     reserve_spectral_contact_local, reserve_spectral_contact_samples, spectral_contact_core_preflight,
     spectral_contact_independent_reference, spectral_contact_local_preflight, spectral_possible_stock,
-    spectral_separator_refutation,
+    scheduled_contact_separator_plans, spectral_separator_refutation,
 )
-from x5crop.detection.photo_geometry.native_contact_separator_model import NativeContactSeparatorRefutation
 from x5crop.detection.photo_geometry.native_contact_source_faces import source_contact_scenes, verify_source_contact_face
 from x5crop.detection.photo_geometry.native_contact_spectral_faces import (
     spectral_contact_candidates, verify_spectral_contact_faces,
@@ -103,7 +101,7 @@ def _replay_read(read, plan, planes, work, held, maximum_gap):
     stock, scenes = joined
     original, classified = _replay_core_color(read, plan, planes, work, held)
     component = _same_stock_full_core(plan, stock, classified)
-    return contact_separator_refutation(plan, original, component, scenes)
+    return contact_separator_refutation(plan, original, component, scenes, work, held)
 
 
 def _replay_spectral_color(saved, plan, planes, core, work, held):
@@ -180,21 +178,22 @@ def replay_native_contact_separators(ordered_shape, query, contacts, sequence_ed
             raise ValueError("contact separator retained work without an original scope")
         return {}
     parents = tuple(item for item in measurements if item.coverage.complete)
-    if not reserve_contact_separator_plan(_GuardedReadReplay(work), query, contacts,
-                                          sequence_edges, broad_edges, parents, occupancy, band_count=len(measured_bands)):
+    planned_work = _GuardedReadReplay(work)
+    if not reserve_contact_separator_plan(planned_work, query, contacts, sequence_edges, broad_edges, parents,
+                                          occupancy, band_count=len(measured_bands)):
         if reads or work.next is not None:
             raise ValueError("contact separator retained work after denied planning")
         return {}
     raw = {point.transition_id: point for parent in parents
            for point in (*parent.transitions, *parent.broad_material_transitions)}
     edges = {edge.observation_id: edge for edge in sequence_edges}
-    maximum_gap = contact_separator_search_gap(maximum_gap, minimum_photo_width, measured_bands, edges)
-    plans = native_contact_separator_plans(work.budget.source_id, query, ordered_shape, contacts,
-        edges, broad_edges, raw, occupancy, maximum_gap, minimum_photo_width)
     planes = np.asarray(reference.planes)
     records = iter(reads)
     proofs = {}
-    for proposed in plans:
+    plans = scheduled_contact_separator_plans(work.budget.source_id, query, ordered_shape, contacts,
+        sequence_edges, broad_edges, parents, raw, edges, occupancy, maximum_gap, minimum_photo_width,
+        measured_bands, planned_work, proofs)
+    for proposed, read_gap in plans:
         if work.budget.exhausted:
             break
         if proposed.spectral_search_depth_px:
@@ -219,7 +218,7 @@ def replay_native_contact_separators(ordered_shape, query, contacts, sequence_ed
         if read is None or read.plan != plan or read.reference != reference:
             raise ValueError("contact separator changed its complete original plans and stock reference")
         held = reserve_contact_separator_read(work, plan)
-        proof = _replay_read(read, plan, planes, work, held, maximum_gap)
+        proof = _replay_read(read, plan, planes, work, held, read_gap)
         if read.refutation != proof:
             raise ValueError("contact separator changed its original two-scene or exterior proof")
         if proof is not None:
