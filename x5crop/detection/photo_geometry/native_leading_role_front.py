@@ -15,6 +15,7 @@ from .native_aperture_raster import _read_stock
 from .native_compartment_work import NativeCompartmentStage
 from .native_contact_photo_span import PhotoSpanFace, _signed_front_labels
 from .native_film_material import NativeFilmMaterialReference, _distance
+from .native_interior_separator import InteriorSeparatorRead
 from .native_photo_material_membership import _pack, _unpack
 from .native_raster_guarded_partition import guarded_stock_donors
 from .native_stock_front_model import StockFrontRay
@@ -60,18 +61,33 @@ class NativeLeadingRoleStage:
     source_extent: WorkspaceExtent
     query_id: str
     donor_band_id: ObservationId
-    reads: tuple[LeadingFrontRead, ...]
+    reads: tuple[LeadingFrontRead | InteriorSeparatorRead, ...]
 
     def __post_init__(self):
         if (not self.source_id or not self.lane_id or not isinstance(self.source_extent, WorkspaceExtent)
                 or not self.query_id or not self.donor_band_id or not self.reads
-                or any(not isinstance(read, LeadingFrontRead) for read in self.reads)
+                or any(not isinstance(read, (LeadingFrontRead, InteriorSeparatorRead)) for read in self.reads)
+                or len(self.reads) != 1 and any(isinstance(read, InteriorSeparatorRead) for read in self.reads)
                 or len({read.plan for read in self.reads}) != len(self.reads)):
             raise ValueError('leading role proof lost its complete source read order')
 
     @property
     def interior_start_boundaries(self):
-        return tuple(sorted({read.plan.conflicting_edge_id for read in self.reads if read.conflict_is_inside}, key=str))
+        identities = {read.plan.conflicting_edge_id for read in self.reads
+                      if isinstance(read, LeadingFrontRead) and read.conflict_is_inside}
+        identities.update(read.plan.rejected_start_id for read in self.reads
+                          if isinstance(read, InteriorSeparatorRead) and read.witness is not None)
+        return tuple(sorted(identities, key=str))
+
+    @property
+    def rejected_separator_band_ids(self):
+        return frozenset(read.plan.band_id for read in self.reads
+                         if isinstance(read, InteriorSeparatorRead) and read.witness is not None)
+
+    @property
+    def interior_separator_read(self):
+        read = self.reads[0]
+        return read if isinstance(read, InteriorSeparatorRead) else None
 
 
 def leading_front_groups(edges, traces):

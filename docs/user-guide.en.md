@@ -243,6 +243,7 @@ both stock-to-image transitions to check whether film separates the two photos. 
 program can use verified stock color from elsewhere on the strip to check how the divider connects to both images.
 When the scan background varies in color, the program can trace the outer film edges from a verified divider.
 Pixels that cannot be confirmed as background stay within the protected area.
+Verified film stock and original image content from both neighboring photos can also rule out a proposed starting edge inside an image.
 A common crop for each photo must cover
 every remaining positioning interpretation and pass the dimension,
 content protection, crop-margin, and source-wide safety checks.

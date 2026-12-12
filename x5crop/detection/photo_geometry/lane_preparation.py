@@ -1129,6 +1129,22 @@ def prepare_template_lane(
             phase_source_domain = replace(phase_source_domain, terminal_stock_protections=protections)
         else:
             terminal_stock_faces = None
+    if (full_source_lane and template.direction == 1 and output_slot_count > 1
+            and material_compartments is None and guarded_ordinals is None and leading_role_stage is None
+            and native_stock_partition is None and terminal_stock_faces is None
+            and polarity_views.proof.source is not None and not material_budget.exhausted):
+        from .native_interior_separator import observe_interior_separator
+
+        front_transitions = {point.transition_id: point for parent in polarity_views.proof.source.measurements
+                             if parent.coverage.complete for point in parent.transitions}
+        leading_role_stage = observe_interior_separator(field, sequence_baseline.query,
+            direct_sequence_edges, direct_separator_bands, front_transitions, content_observations, material_budget)
+        if leading_role_stage is not None:
+            phase_source_domain = replace(phase_source_domain,
+                interior_start_boundaries=leading_role_stage.interior_start_boundaries)
+            rejected = leading_role_stage.rejected_separator_band_ids
+            if rejected:
+                separator_bands = tuple(band for band in separator_bands if band.observation_id not in rejected)
     topology_sequence_edges = (
         placement_sequence_edges_with_material_support(
             resolved_sequence_edges,

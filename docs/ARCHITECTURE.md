@@ -4048,6 +4048,13 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 终端报告重放从该阶段实际起点继承同一源池此前已付费的预检。早期分支只有测量费用时，以原工作账本
 扣除已用预算，终端和接触证据继续按各自原图记录复算。
 
+`native_interior_separator.py` 复核原暗色分隔里的候选照片起始边。前一照片的原结束边须覆盖三个区域，
+后一照片的原候选起始边及两边的配对材料读数须覆盖两个区域。独立原暗带供样后，当前片基核心须连到
+真实 TIFF 双侧，局部读区须重现同一核心，并分别接到两个各含三地区原场景的分量。
+后一画面的完整原内容单元位于候选起始边全部原方向及位置的外侧时，该原边的 START 用法和对应分隔的
+邻接会被反证。原材料账本保留全部观察，当前相位在已核验的邻接中重算。普通和开发报告从原供样、核心、
+局部掩码和场景重放反证，并核对同一源工作账本。裁切资格继续由各轴的独立证据、完整保护及整源检查决定。
+
 低坐标端的外缘经原图复核后，`native_curved_aperture.py` 从已登记的原测线读取不透光引片及其首个明暗过渡。
 测量范围由该端原图接点、第一道已确认分隔和三个横向区的原占据观察共同确定。两个尺度的有符号过渡必须
 各自连到全套原测线。原引片的连续不透光测量需连到同一片基连通域，另一侧需连到同一画面的三个原场景格。
@@ -4998,6 +5005,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_aperture_compartments.py`、`native_compartment_work.py` | 原 TIFF 分隔、终端与照片分区的独立关联；完整来源工作和继续存活的测量记账 |
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |
 | `photo_geometry/native_optical_exterior.py` | 已测分隔的双侧光学接点、原图外部色域及共同窗口短轴保护 |
+| `photo_geometry/native_interior_separator.py` | 独立片基和两侧原场景对暗分隔候选起始边的反证 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
 | `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
 | `photo_geometry/native_frame_rails.py` | 由两条原登记分隔边限定的双尺度原图读区、逐照片采样外包及局部接面归属 |

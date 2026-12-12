@@ -29,6 +29,7 @@ class NativeCompartmentStage(StrEnum):
     APERTURE_FRONT_SCENE = "aperture_front_scene"
     LEADING_ROLE_FRONT_PLAN = "leading_role_front_plan"
     LEADING_ROLE_FRONT_CELLS = "leading_role_front_cells"
+    INTERIOR_SEPARATOR_PLAN = "interior_separator_plan"
     STOCK_EXTERIOR_PALETTE = "stock_exterior_palette"
     SEPARATOR_FACE_EXTENSION_PLAN = "separator_face_extension_plan"
     SEPARATOR_FACE_EXTENSION_READ = "separator_face_extension_read"
@@ -80,6 +81,7 @@ class NativeCompartmentWork:
                 or self.source_peak_bytes > self.maximum_temporary_bytes
                 or self.steps[0].stage not in (NativeCompartmentStage.SOURCE_EXTERIOR, NativeCompartmentStage.GUARDED_PARTITION_PLAN,
                                                NativeCompartmentStage.LEADING_ROLE_FRONT_PLAN,
+                                               NativeCompartmentStage.INTERIOR_SEPARATOR_PLAN,
                                                NativeCompartmentStage.STOCK_EXTERIOR_PALETTE,
                                                NativeCompartmentStage.TERMINAL_STOCK_PLAN,
                                                NativeCompartmentStage.CONTACT_STOCK_PLAN,

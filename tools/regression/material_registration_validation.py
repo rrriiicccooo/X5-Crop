@@ -190,7 +190,8 @@ def _validate_native_broad_material(lane, registration, proof, baseline, direct_
         raise ValueError("ordinary separator changed its same-scale broad material projection")
 
 
-def validate_registered_material_evidence(lane, *, native_compartment=None, native_face_extensions=()):
+def validate_registered_material_evidence(lane, *, native_compartment=None, native_face_extensions=(),
+                                          refuted_band_ids=frozenset()):
     # Decode through the same strict typed owner used by the other report
     # replays; importing locally avoids a validator module cycle.
     from .report_validation import _read_common_proof, _validate_separator_material_states
@@ -247,6 +248,9 @@ def validate_registered_material_evidence(lane, *, native_compartment=None, nati
         broad_resolutions, resolved, (*direct, *projected_cross),
         aggregate_basis=SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)
     projected = (*direct, *projected_cross, *projected_broad)
+    if not refuted_band_ids.issubset(band.observation_id for band in projected):
+        raise ValueError("separator refutation lost its original material band")
+    projected = tuple(band for band in projected if band.observation_id not in refuted_band_ids)
     recorded = read("separator_bands", SeparatorBandObservation)
     if tuple(extension for band in recorded for extension in band.native_face_extensions) != native_face_extensions:
         raise ValueError("registered separator faces changed their validated source measurements")

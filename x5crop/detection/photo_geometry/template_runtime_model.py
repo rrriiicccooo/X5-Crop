@@ -969,6 +969,10 @@ class PreparedTemplateLane(RegisteredTemplateLane):
         domain = self.phase_input.source_domain
         if (() if domain is None else domain.interior_start_boundaries) != expected_front_roles:
             raise ValueError('prepared phase changed its original leading role counterevidence')
+        if front is not None and (not front.rejected_separator_band_ids.issubset(
+                band.observation_id for band in self.raw_material_bands)
+                or front.rejected_separator_band_ids.intersection(band.observation_id for band in self.separator_bands)):
+            raise ValueError("prepared phase reused a physically refuted separator band")
         expected_stock = terminal_stock_output_protections(self.native_terminal_stock_faces, self.phase_input.observations)
         if (() if domain is None else domain.terminal_stock_protections) != expected_stock:
             raise ValueError("prepared phase changed its original terminal stock protection")

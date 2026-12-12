@@ -5370,11 +5370,15 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 raise ValueError("development native aperture work changed production facts")
             raw_leading = production.get('native_leading_role_stage')
             domain = lane['phase_input'].get('source_domain')
-            read_rejected = [] if raw_leading is None else sorted({read['plan']['conflicting_edge_id']
-                for read in raw_leading['reads'] if read['conflict_is_inside']})
+            from x5crop.detection.photo_geometry.native_leading_role_front import NativeLeadingRoleStage
+
+            leading = None if raw_leading is None else _read_common_proof(raw_leading, NativeLeadingRoleStage)
+            read_rejected = [] if leading is None else list(leading.interior_start_boundaries)
             if (domain is not None and domain['interior_start_boundaries'] != read_rejected
                     or raw_leading is not None and production['native_leading_role_content']
                     != record['development']['measurement']['content_occupancy']
+                    or leading is not None and leading.interior_separator_read is not None
+                    and production.get('native_leading_role_raw_bands') != lane['observations']['raw_material_bands']
                     or (production.get('native_stock_partition') is not None
                         or production.get('native_terminal_stock_faces') is not None)
                     and production.get('native_raster_content') != record['development']['measurement']['content_occupancy']):
@@ -5737,13 +5741,18 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
         )
         _validate_separator_material_states(lane["observations"]["separator_bands"])
         from .material_registration_validation import validate_registered_material_evidence
+        from x5crop.detection.photo_geometry.native_leading_role_front import NativeLeadingRoleStage
+
+        leading = production_lane.get("native_leading_role_stage")
+        refuted_bands = (frozenset() if leading is None else
+                         _read_common_proof(leading, NativeLeadingRoleStage).rejected_separator_band_ids)
         production_extensions = tuple(
             extension for row in production_lane["separator_bands"]
             for extension in _read_common_proof(row, SeparatorBandObservation).native_face_extensions)
         validate_registered_material_evidence(lane, native_compartment=(
             None if production_lane["native_aperture_compartments"] is None else
             _read_common_proof(production_lane["native_aperture_compartments"], NativeApertureCompartmentEvidence)),
-            native_face_extensions=production_extensions)
+            native_face_extensions=production_extensions, refuted_band_ids=refuted_bands)
         _validate_sequence_output_line_provenance(lane)
         phase = _read_common_proof(lane["phase_competition"], PhaseFitResult)
         continuity = () if phase.best is None else observe_adjacency_continuity(
