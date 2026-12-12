@@ -127,7 +127,8 @@ class CurrentOutputReportingContractTest(unittest.TestCase):
             'initial_cross_source_input_work_bound', 'primary_output_qualification')}
         development['work'] = {'primary_output_qualification_work': None}
         with self.assertRaisesRegex(ValueError, 'complete work receipt'):
-            validate_current_output_context(development, self.lane, None, read_proof=_read_common_proof)
+            validate_current_output_context(development, self.lane, None, layout="horizontal",
+                                            read_proof=_read_common_proof)
 
     def test_unavailable_provisional_output_remains_review_only(self):
         prepared, proposal, placement, reconciliation = _prepared_lane(self.fixture, initial_input=None)
