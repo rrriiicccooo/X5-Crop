@@ -4,7 +4,27 @@ from dataclasses import dataclass
 import math
 
 from ...domain import FiniteInterval, ObservationId
+from .line_observations import PhysicalLineRegion
 from .model import BoundaryAxis, BoundaryRole
+from .robust_line_fit import intersect_physical_line_regions
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalFaceConflict:
+    original_edge_id: ObservationId
+    original_region: PhysicalLineRegion
+    measured_region: PhysicalLineRegion
+
+    def __post_init__(self):
+        if (not isinstance(self.original_edge_id,ObservationId)
+                or intersect_physical_line_regions(self.original_region,self.measured_region) is not None):
+            raise ValueError("terminal face conflict requires disjoint original and measured line regions")
+
+    def matches(self, binding):
+        return (binding is not None and binding.observation_id == self.original_edge_id
+                and binding.line_evidence is not None
+                and binding.line_evidence.physical_line_region == self.original_region
+                and binding.line_evidence.physical_position_offset_px == FiniteInterval.exact(0.0))
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,10 +41,15 @@ class TerminalStockProtection:
     required_source_normal_px: FiniteInterval
     stock_interface_edge_id: ObservationId | None = None
     terminal_exterior_px: float | None = None
+    incompatible_inner: TerminalFaceConflict | None = None
 
     def __post_init__(self):
+        if self.incompatible_inner is not None and not isinstance(self.incompatible_inner,TerminalFaceConflict):
+            raise ValueError("terminal protection requires the original typed coordinate conflict")
+        conflict_edge = None if self.incompatible_inner is None else self.incompatible_inner.original_edge_id
         identities = (self.stock_boundary_id, self.inner_edge_id, self.exterior_edge_id,
-                      *(() if self.stock_interface_edge_id is None else (self.stock_interface_edge_id,)))
+                      *(item for item in (self.stock_interface_edge_id,conflict_edge)
+                        if item is not None))
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis) or self.direction not in (-1, 1)
                 or self.role not in (BoundaryRole.START, BoundaryRole.END)
@@ -49,6 +74,11 @@ class TerminalStockProtection:
         return (self._matches(fit, self.exterior_edge_id)
                 or self.stock_interface_edge_id is not None and self._matches(fit, self.stock_interface_edge_id))
 
+    def rejects_incompatible_inner(self, fit):
+        binding = fit.role_bindings[0 if self.role == BoundaryRole.START else -1]
+        return (fit.template.direction == self.direction and self.incompatible_inner is not None
+                and self.incompatible_inner.matches(binding))
+
 
 @dataclass(frozen=True, slots=True)
 class TerminalStockRoleRefutation:
@@ -67,9 +97,18 @@ def terminal_stock_role_conflicts(protections, variants, *, work_limit):
         return (), 0
     spent = 0
     for terminal in protections:
-        if terminal.direction != direction or terminal.terminal_exterior_px is None:
+        if terminal.direction != direction:
             continue
         actual = 0 if terminal.role == BoundaryRole.START else 2 * count - 1
+        if terminal.incompatible_inner is not None:
+            cost = 4 + len(variants)
+            if cost > work_limit - spent:
+                return (), spent
+            spent += cost
+            if all(terminal.rejects_incompatible_inner(fit) for fit in variants):
+                return (TerminalStockRoleRefutation(actual,terminal.incompatible_inner.original_edge_id,terminal),), spent
+        if terminal.terminal_exterior_px is None:
+            continue
         for index, bound in enumerate(variants[0].role_bindings):
             cost = 4 + len(variants)
             if cost > work_limit - spent:

@@ -7,6 +7,7 @@ import unittest
 import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_aperture_terminals import NativeTerminalSceneWitness
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference
@@ -41,6 +42,9 @@ from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     clipped_terminal_stock_scene_contacts,
     terminal_exterior_traces_confirmed,
     terminal_stock_suffix_reaches_outer_face,
+)
+from x5crop.detection.photo_geometry.native_terminal_stock_protection import (
+    TerminalFaceConflict, TerminalStockProtection, terminal_stock_role_conflicts,
 )
 from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 
@@ -117,6 +121,30 @@ class DenseContactMaterialTest(unittest.TestCase):
 
 
 class TerminalStockExteriorTest(unittest.TestCase):
+    def test_remeasured_face_only_refutes_the_same_conflicting_terminal_binding(self):
+        traces = (0, 20)
+        original, measured = (physical_line_region(tuple((y, FiniteInterval(x, x + 1)) for y in traces),
+                                                   .05, 10) for x in (60, 66))
+        old_id = ObservationId("original-face")
+        replacement = TerminalFaceConflict(old_id, original, measured)
+        terminal = TerminalStockProtection("source", "lane", "query", BoundaryAxis.X, 1, BoundaryRole.END,
+            ObservationId("stock"), ObservationId("photo-face"), ObservationId("scanner-face"),
+            FiniteInterval(70, 81), incompatible_inner=replacement)
+        template = SimpleNamespace(count=2, direction=1)
+        bound = SimpleNamespace(observation_id=old_id, line_evidence=SimpleNamespace(
+            physical_line_region=original, physical_position_offset_px=FiniteInterval.exact(0)))
+        wrong = SimpleNamespace(template=template, role_bindings=(None, None, None, bound))
+        reversed_roles = SimpleNamespace(template=template, role_bindings=(None, bound, None, None))
+        ambiguous = SimpleNamespace(template=template, role_bindings=(None, None, None, None))
+        self.assertTrue(terminal.rejects_incompatible_inner(wrong))
+        self.assertFalse(terminal.rejects_incompatible_inner(reversed_roles))
+        conflicts, _ = terminal_stock_role_conflicts((terminal,), (wrong, wrong), work_limit=20)
+        self.assertEqual(tuple((item.role_index, item.observation_id) for item in conflicts), ((3, old_id),))
+        self.assertFalse(terminal_stock_role_conflicts((terminal,), (wrong, ambiguous), work_limit=20)[0])
+        self.assertFalse(terminal_stock_role_conflicts((terminal,), (wrong,), work_limit=4)[0])
+        with self.assertRaisesRegex(ValueError, "disjoint"):
+            TerminalFaceConflict(old_id, original, original)
+
     def test_expensive_stock_candidates_leave_the_balance_for_a_registered_donor(self):
         traces = (2, 5, 8)
         raw, edges = {}, {}
@@ -143,7 +171,8 @@ class TerminalStockExteriorTest(unittest.TestCase):
         planes = ((1., 0., 0., -1000.), (-1., 0., 0., 990.), (0., 1., 0., -1000.),
                   (0., -1., 0., 990.), (0., 0., 1., -1000.), (0., 0., -1., 990.)) * 3
         reference = NativeFilmMaterialReference(0, (), planes)
-        plan = SimpleNamespace(source_box=Box(0, 0, width, height), exterior_trace_ranges=(), increasing=False)
+        plan = SimpleNamespace(source_box=Box(0, 0, width, height), exterior_trace_ranges=(),
+                               increasing=False, recovery=None)
         exterior = np.zeros(source.shape[:2], dtype=bool)
         expected = _pack(np.broadcast_to((10 <= np.arange(height)[:, None]) & (np.arange(height)[:, None] < 15),
                                          source.shape[:2]))

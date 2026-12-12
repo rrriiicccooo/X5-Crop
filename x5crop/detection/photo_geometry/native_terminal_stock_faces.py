@@ -16,6 +16,7 @@ from .native_aperture_raster import _read_stock, stock_reference_fits
 from .native_aperture_terminals import NativeTerminalSceneWitness
 from .native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from .native_contact_photo_span import PhotoSpanFace, _face_component_pairs, _face_ray_contacts
+from .native_contact_source_faces import NativeContactFaceSample, _full_native_sign
 from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import NativeFilmMaterialReference, _distance
 from .native_material_direct_rails import (
@@ -27,12 +28,17 @@ from .native_raster_guarded_partition import _terminal_plans, guarded_stock_dono
 from .native_separator_face_extension import _original_face
 from .native_source_material_reference import SourceMaterialReference
 from .native_terminal_exterior_prefix import TerminalExteriorRead, complete_terminal_exterior_read
-from .native_terminal_stock_protection import TerminalStockProtection
+from .native_terminal_face_registration import (
+    TerminalSignedFaceRegistration, index_terminal_face_recovery_rays,
+    recover_registered_terminal_face, terminal_face_recovery_count,
+)
+from .native_terminal_stock_protection import TerminalFaceConflict, TerminalStockProtection
 from .observation_types import (
     BoundaryEdgeMeasurementBasis, NativeSourceExteriorSupport, OuterMaterialBoundaryObservation,
     SeparatorBandMeasurementBasis, SeparatorMaterialPolarity,
 )
 from .template_photo_support import native_sequence_projection
+from .robust_line_fit import intersect_physical_line_regions, physical_line_region
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +62,7 @@ class TerminalStockFacePlan:
     scene_cells: tuple[NativeTerminalSceneWitness, ...]
     exterior_trace_ranges: tuple[tuple[int, int], ...] = ()
     source_exterior: NativeSourceExteriorSupport | None = None
+    recovery: TerminalSignedFaceRegistration | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +71,7 @@ class TerminalStockFaceEvidence:
     scene_components: tuple[int, ...]
     exterior_component: int
     original_scene_ids: tuple[ObservationId, ...]
+    measured_inner_contacts: tuple[tuple[int, FiniteInterval], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +81,7 @@ class TerminalStockFaceRead:
     evidence: TerminalStockFaceEvidence | None
     possible_mask_hex: str | None = None
     numerical_boundary_columns: tuple[int, ...] = ()
+    recovered_original_sample: NativeContactFaceSample | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,11 +143,14 @@ def terminal_stock_donors(outer_material, raw_bands, edges, references=(), *, ag
     return (*direct, *aggregate)
 
 
-def reserve_terminal_stock_plan(query, work, size, edges, raw_bands, outer_material, donors, resolution_count=0):
+def reserve_terminal_stock_plan(query, work, size, edges, raw_bands, outer_material, donors, resolution_count=0,
+                                raw_count=0):
     donor_rays = sum(len(band.transition_ids) + 2 * len(query.trace_positions_px) for band in donors)
     return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_PLAN,
-        4096 + 256 * size + 256 * (len(edges) + len(raw_bands) + len(outer_material) + donor_rays + resolution_count),
-        8192 + 512 * size + 256 * (len(edges) + donor_rays + resolution_count))
+        4096 + 256 * size + 256 * (len(edges) + len(raw_bands) + len(outer_material) + donor_rays + resolution_count)
+        + 256 * raw_count + (len(outer_material) * (768 * len(raw_bands)
+            + 16384 * len(query.trace_positions_px) ** 2) if raw_count else 0),
+        8192 + 512 * size + 256 * (len(edges) + donor_rays + resolution_count) + 128 * raw_count)
 
 
 def choose_terminal_stock_donor(donors, shape, edges, raw, query, work):
@@ -168,9 +180,19 @@ def terminal_stock_output_protections(stage, sequence_edges):
             edge = plan.source_shape[0] - .5 if plan.increasing else -.5
             hull = FiniteInterval(min(hull.minimum, edge), max(hull.maximum, edge))
         confirmed = None if attempt.full_exterior is None else attempt.full_exterior.measured_front
+        conflict = None
+        if plan.recovery is not None:
+            read = next(item for item in attempt.stock_reads if item.evidence is not None)
+            if read.recovered_original_sample is None:
+                continue
+            region = recovered_terminal_photo_region(plan,read.evidence)
+            if region is None:
+                continue
+            conflict = TerminalFaceConflict(plan.recovery.original_edge_id,plan.recovery.original_region,region)
         guards.append(TerminalStockProtection(plan.source_id, plan.lane_id, plan.query_id, plan.width_axis,
             plan.direction, plan.role, plan.outer_material_id, plan.inner_face.observation_id,
-            plan.outer_face.observation_id, hull, terminal_exterior_px=None if confirmed is None else confirmed[1]))
+            plan.outer_face.observation_id, hull, terminal_exterior_px=None if confirmed is None else confirmed[1],
+            incompatible_inner=conflict))
     return tuple(guards)
 
 
@@ -210,7 +232,7 @@ def _exterior_trace_ranges(traces, observed, transverse):
 
 
 def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_material, donor, occupancy, direction,
-                             *, paired_source_references=(), raw_bands=()):
+                             *, paired_source_references=(), raw_bands=(), recovery_measurements=()):
     normal, transverse = shape
     traces = query.trace_positions_px
     stride = SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum)
@@ -244,9 +266,10 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
             supplemental.append((role, band.observation_id, inner_id, reference.plan.outer_edge_id,
                                  reference.exterior_support()))
     plans = []
+    signed_rays = index_terminal_face_recovery_rays(recovery_measurements)
     for role, identity, inner_id, outer_id, source_exterior in (*primary, *supplemental):
         inner, outer = edges.get(inner_id), edges.get(outer_id)
-        if any(edge is None or edge.measurement_basis not in direct for edge in (inner, outer)):
+        if inner is None or outer is None or outer.measurement_basis not in direct:
             continue
         increasing = (role == BoundaryRole.END) == (direction > 0)
         sign = 1 if increasing else -1
@@ -257,7 +280,14 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
         exterior_trace_ranges = _exterior_trace_ranges(traces, outer.trace_coordinates_px, transverse)
         if exterior_trace_ranges is None:
             continue
-        inner_face, outer_face = (_original_face(edge, raw) for edge in (inner, outer))
+        outer_face = _original_face(outer, raw)
+        recovered = None
+        if inner.measurement_basis in direct:
+            inner_face = _original_face(inner, raw)
+        else:
+            recovered = recover_registered_terminal_face(query,inner,outer,edges,raw,raw_bands,signed_rays,
+                                                         increasing=increasing)
+            inner_face = None if recovered is None else recovered[0]
         if inner_face is None or outer_face is None:
             continue
         outer_interval = aperture_plans[int(increasing)].normal_interval
@@ -276,7 +306,7 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
         box, cells = measured
         plans.append(TerminalStockFacePlan(source_id, query.query_id, query.lane_id, shape, query.boundary_axis,
             direction, role, identity, inner_face, outer_face, increasing, outer_interval, box, stride, short, long,
-            cells, exterior_trace_ranges, source_exterior))
+            cells, exterior_trace_ranges, source_exterior, None if recovered is None else recovered[1]))
     planned_primary = tuple(plan for plan in plans if plan.outer_material_id in primary_ids)
     primary_roles = {plan.role for plan in planned_primary}
     return (tuple(plan for plan in planned_primary if sum(other.role == plan.role for other in planned_primary) == 1),
@@ -476,7 +506,58 @@ def _read_terminal_stock_contact(plan, reference, window, median, exact_exterior
         evidence = terminal_stock_scene_contacts(plan, median, classified, exact_exterior)
     else:
         evidence = clipped_terminal_stock_scene_contacts(plan, classified, exact_exterior, *clipped)
-    return TerminalStockFaceRead(reference, _pack(classified), evidence, possible_hex, columns)
+    sample = None
+    if evidence is not None and plan.recovery is not None:
+        sample = _read_recovered_terminal_ray(plan, evidence, window)
+        if sample is None:
+            evidence = None
+    return TerminalStockFaceRead(reference, _pack(classified), evidence, possible_hex, columns, sample)
+
+
+def _read_recovered_terminal_ray(plan, evidence, window):
+    coordinates = recovered_terminal_cut_window(plan,evidence)
+    if coordinates is None:
+        return None
+    trace, interval = coordinates
+    box = plan.source_box
+    short, long = plan.short_kernel, plan.long_kernel
+    for cut in range(math.ceil(interval.minimum + .5), math.floor(interval.maximum + .5) + 1):
+        normal, cross = cut - box.top, trace - box.left
+        if not (long <= normal <= box.height - long and 0 <= cross < box.width):
+            continue
+        rgb = window[normal-long:normal+long,cross]
+        if _full_native_sign(rgb,short,long,plan.inner_face.polarity):
+            return NativeContactFaceSample(trace,trace,cut,np.asarray(rgb,dtype='<u2').tobytes().hex())
+    return None
+
+
+def recovered_terminal_photo_region(plan, evidence):
+    """Retain the complete associated original face within its established owner."""
+    recovery = plan.recovery
+    observed = evidence.measured_inner_contacts
+    if tuple(trace for trace, _ in observed) != tuple(ray.trace_px for ray in plan.inner_face.rays):
+        return None
+    cap = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    reference = recovery.aggregate_region.reference_trace_px
+    measured = physical_line_region(observed, cap, reference)
+    if (measured is None or intersect_physical_line_regions(measured,recovery.aggregate_region) != measured
+            or intersect_physical_line_regions(measured,recovery.original_region) is not None):
+        return None
+    return measured
+
+
+def recovered_terminal_cut_window(plan, evidence):
+    """The connected measured face must fit the retained owner and exclude the incorrect ray."""
+    measured = recovered_terminal_photo_region(plan,evidence)
+    if measured is None:
+        return None
+    recovery = plan.recovery
+    trace = recovery.replacement_ray.trace_px
+    interval = measured.project(trace)
+    original = recovery.original_ray.position_px
+    if not (interval.maximum < original.minimum or original.maximum < interval.minimum):
+        return None
+    return trace,interval
 
 
 def terminal_stock_scene_contacts(plan, median, material, exact_exterior=None):
@@ -512,7 +593,13 @@ def terminal_stock_scene_contacts(plan, median, material, exact_exterior=None):
         if not all(adjacent):
             return None
         attachments = ((terminal_stock, tuple(sorted(set.union(*adjacent)))),)
-    return _terminal_scene_evidence(plan, scenes, exterior, attachments)
+    evidence = _terminal_scene_evidence(plan, scenes, exterior, attachments)
+    if plan.recovery is None or evidence is None:
+        return evidence
+    if exact_exterior is not None or len(evidence.scene_components) != 1:
+        return None
+    contacts = inner.get((evidence.stock_component,evidence.scene_components[0]),())
+    return replace(evidence,measured_inner_contacts=contacts) if contacts else None
 
 
 def _terminal_scene_evidence(plan, scenes, exterior, attachments):
@@ -650,7 +737,7 @@ def supplemental_terminal_stock_fits(plan, reference, work):
 
 def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands, raw, outer_material, occupancy,
                                         *, direction, work, paired_source_references=(), aggregate_edges=(),
-                                        aggregate_resolutions=(), maximum_gap=0):
+                                        aggregate_resolutions=(), maximum_gap=0, recovery_measurements=()):
     paired_source_boundaries = tuple(boundary for reference in paired_source_references
         if (boundary := reference.outer_boundary(raw_bands, sequence_edges, (), direction=direction)) is not None)
     outer_material = terminal_stock_outer_roster(outer_material, paired_source_boundaries)
@@ -664,8 +751,9 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
     if not donors:
         return None
     size = occupancy.occupied_cell_count
+    recovery_count = terminal_face_recovery_count(outer_material,edges,recovery_measurements,raw_bands)
     if not reserve_terminal_stock_plan(query, work, size, edges, raw_bands, outer_material, donors,
-                                       len(aggregate_resolutions)):
+                                       len(aggregate_resolutions), recovery_count):
         return None
     ordered = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
     donor = choose_terminal_stock_donor(donors, ordered.shape[:2], edges, raw, query, work)
@@ -673,7 +761,7 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
         return None
     plans, supplemental = terminal_stock_face_plans(field.source_id, query, ordered.shape[:2], edges, raw,
         outer_material, donor, occupancy, direction, paired_source_references=paired_source_references,
-        raw_bands=raw_bands)
+        raw_bands=raw_bands, recovery_measurements=recovery_measurements if recovery_count else ())
     scale = query.boundary_axis_scale_px_per_mm.maximum
     attempts = []
     references = {}

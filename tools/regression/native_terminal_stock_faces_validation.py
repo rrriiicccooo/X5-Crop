@@ -29,7 +29,7 @@ import numpy as np
 from x5crop.domain import ObservationId
 from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.detection.photo_geometry.measurement_model import (
-    BroadMaterialTraceObservation, PhotoBoundaryMeasurementQuery,
+    BroadMaterialTraceObservation, PhotoBoundaryMeasurementQuery, PhotoBoundaryMeasurementSet,
 )
 from x5crop.detection.photo_geometry.model import (
     BoundaryAxis,
@@ -38,6 +38,7 @@ from x5crop.detection.photo_geometry.native_aperture_raster import stock_referen
 from x5crop.detection.photo_geometry.native_compartment_work import (
     NativeCompartmentStage, NativeCompartmentStepWork, NativeCompartmentWork,
 )
+from x5crop.detection.photo_geometry.native_contact_source_faces import _full_native_sign
 from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference, _distance
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     guarded_color_filter_facets, guarded_color_stripes, reserve_guarded_color_boundary, reserve_guarded_color_filter,
@@ -51,6 +52,7 @@ from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock
 from x5crop.detection.photo_geometry.native_terminal_exterior_prefix import (
     terminal_exterior_extent, terminal_exterior_preflight,
 )
+from x5crop.detection.photo_geometry.native_terminal_face_registration import terminal_face_recovery_count
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     NativeTerminalStockFaces, TerminalStockFaceAttempt,
     TerminalStockFacePlan, TerminalStockFaceRead, choose_terminal_stock_donor, clipped_terminal_exterior_confirmed,
@@ -63,13 +65,14 @@ from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     terminal_stock_outer_roster, terminal_stock_output_protections,
     terminal_stock_reference_radii,
     terminal_stock_scene_contacts, terminal_stock_suffix_reaches_outer_face,
-    _dense_terminal_stock_color,
+    recovered_terminal_cut_window, _dense_terminal_stock_color, _read_recovered_terminal_ray,
 )
 from x5crop.detection.photo_geometry.observation_types import (
     AggregateEdgeResolution, BoundaryEdgeObservation,
     OuterMaterialBoundaryObservation, SeparatorBandMeasurementBasis, SeparatorBandObservation,
 )
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
+from x5crop.io.tiff import read_tiff
 from x5crop.run_local_identity import source_identity_scope
 
 from .native_compartment_validation import (
@@ -103,6 +106,7 @@ class TerminalStockReplayInputs:
     work: NativeCompartmentWork
     aggregate_edges: tuple[BoundaryEdgeObservation, ...] = ()
     aggregate_resolutions: tuple[AggregateEdgeResolution, ...] = ()
+    recovery_measurements: tuple[PhotoBoundaryMeasurementSet, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,6 +279,24 @@ def _validate_read_evidence(
                               _distance(profiles[:, top - first:bottom - first], planes) == 0):
             raise ValueError("native terminal material mask disagrees with its original clipped rays")
         recomputed = clipped_terminal_stock_scene_contacts(plan, material, exact_exterior, profiles, scale, palette)
+    if plan.recovery is not None and recomputed is not None:
+        sample = read.recovered_original_sample
+        if sample is not None:
+            coordinates = recovered_terminal_cut_window(plan,recomputed)
+            if coordinates is None:
+                raise ValueError("native terminal recovery lost its conflicting original and remeasured positions")
+            trace, interval = coordinates
+            raw = _strict_hex(sample.original_rgb_hex, byte_count=12 * plan.long_kernel, label="signed recovery RGB")
+            if (sample.registered_trace_px != trace or sample.measured_trace_px != trace
+                    or not interval.contains(sample.cut_px - .5)
+                    or not plan.source_box.top + plan.long_kernel <= sample.cut_px <= plan.source_box.bottom - plan.long_kernel
+                    or not _full_native_sign(np.frombuffer(raw,dtype='<u2').reshape(-1,3),
+                                             plan.short_kernel,plan.long_kernel,plan.inner_face.polarity)):
+                raise ValueError("native terminal recovery lost its literal signed raw contact")
+        else:
+            recomputed = None
+    elif read.recovered_original_sample is not None:
+        raise ValueError("native terminal signed recovery requires the admitted connected scene")
     if recomputed != read.evidence:
         raise ValueError("native terminal proof success marker disagrees with rederived scene contacts")
 
@@ -531,8 +553,10 @@ def replay_terminal_stock_faces(
         aggregate_resolutions=inputs.aggregate_resolutions, maximum_gap=inputs.maximum_gap)
     work = _RasterWorkReplay(inputs.work)
     _replay_exterior_preflights(inputs, work)
+    recovery_count = terminal_face_recovery_count(outer_material,edges,inputs.recovery_measurements,inputs.raw_bands)
     reserve_terminal_stock_plan(inputs.query, work, inputs.occupancy.occupied_cell_count, edges,
-                                inputs.raw_bands, outer_material, donors, len(inputs.aggregate_resolutions))
+                                inputs.raw_bands, outer_material, donors, len(inputs.aggregate_resolutions),
+                                recovery_count)
     donor = choose_terminal_stock_donor(donors, inputs.source_shape, edges, raw, inputs.query, work.budget)
     if donor is None or stage.donor_band_id != donor.observation_id:
         raise ValueError("native terminal changed its independently guarded stock donor")
@@ -549,6 +573,7 @@ def replay_terminal_stock_faces(
         inputs.direction,
         paired_source_references=stage.paired_source_references,
         raw_bands=inputs.raw_bands,
+        recovery_measurements=inputs.recovery_measurements if recovery_count else (),
     )
 
     reference_cache: dict[int, NativeFilmMaterialReference | None] = {}
@@ -590,6 +615,52 @@ def replay_terminal_stock_faces(
         remaining_work=tuple(inputs.work.steps[work.index:]),
         verified_supported_attempts=supported,
     )
+
+
+def validate_recovered_terminal_source_pixels(source, lane, *, read_proof):
+    payload = lane.get("native_terminal_stock_faces")
+    if not payload or not any(item["plan"]["recovery"] is not None for item in payload["attempts"]):
+        return
+    stage = read_proof(payload,NativeTerminalStockFaces)
+    pixels, _, _ = read_tiff(source)
+    for attempt in stage.attempts:
+        plan = attempt.plan
+        if plan.recovery is None:
+            continue
+        ordered = pixels if plan.width_axis == BoundaryAxis.Y else pixels.transpose(1,0,2)
+        first, past = plan.outer_read_interval
+        traces = tuple(ray.trace_px for ray in plan.outer_face.rays)
+        outer = ordered[first:past,traces].transpose(1,0,2)
+        if not np.array_equal(outer,_decode_outer_rgb(plan,attempt.original_outer_rgb_hex)):
+            raise ValueError("recovered terminal exterior differs from the original TIFF")
+        box = plan.source_box
+        window = ordered[box.top:box.bottom,box.left:box.right]
+        if plan.source_shape != ordered.shape[:2] or not attempt.original_face_medians_hex:
+            if any(item.recovered_original_sample is not None for item in attempt.stock_reads):
+                raise ValueError("recovered terminal source has no exact original scene read")
+            continue
+        median = np.median(window.reshape(box.height,box.width//plan.stride,plan.stride,3),axis=2)
+        if not np.array_equal(median,_decode_medians(plan,attempt.original_face_medians_hex)):
+            raise ValueError("recovered terminal scene medians differ from the original TIFF")
+        for stock_read in attempt.stock_reads:
+            if stock_read.recovered_original_sample is None:
+                continue
+            reference = stock_read.reference
+            radius = reference.radius_px
+            for core in reference.cores:
+                low, high = core.coordinate_range
+                trace = core.trace
+                measured = np.median(ordered[low:high,trace-radius:trace+radius+1],axis=1)
+                if not np.array_equal(measured,core.transverse_median_rgb):
+                    raise ValueError("recovered terminal stock donor differs from the original TIFF")
+            material = _dense_terminal_stock_color(window,np.asarray(reference.planes))
+            if not np.array_equal(material,_read_mask(stock_read.material_mask_hex,plan)):
+                raise ValueError("recovered terminal material differs from the original TIFF")
+            evidence = terminal_stock_scene_contacts(plan,median,material)
+            if (evidence != stock_read.evidence
+                    or _read_recovered_terminal_ray(plan,evidence,window) != stock_read.recovered_original_sample):
+                raise ValueError("recovered terminal contact differs from the original TIFF")
+
 
 __all__ = [
     "TerminalStockReplayInputs",

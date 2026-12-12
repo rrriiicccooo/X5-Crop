@@ -40,7 +40,8 @@ def validate_terminal_stock_report(stage, lane, measurement, plan, work, *, read
     terminal = replay_terminal_stock_faces(stage,
         TerminalStockReplayInputs(source_id, lane_id, query, shape, edges, raw_bands, registered.points,
             outer, content, original.direction, registered.maximum_gap, work,
-            (*registered.cross_edges, *registered.broad_edges), (*registered.cross_resolutions, *registered.broad_resolutions)))
+            (*registered.cross_edges, *registered.broad_edges), (*registered.cross_resolutions, *registered.broad_resolutions),
+            source_measurements))
     reference = next(read.reference for attempt in stage.attempts for read in attempt.stock_reads
                      if read.evidence is not None)
     steps = _RasterWorkReplay(work)

@@ -1307,7 +1307,8 @@ def fit_template_phase(
 
     def crossed_front(candidate):
         return candidate is not None and (
-            any(item.rejects_selected_outer(candidate.fit) for item in terminal_stock)
+            any(item.rejects_selected_outer(candidate.fit) or item.rejects_incompatible_inner(candidate.fit)
+                for item in terminal_stock)
             or bool(interior_starts) and any(binding is not None and binding.observation_id in interior_starts
                 and role.role == BoundaryRole.START for role, binding in zip(
                     candidate.fit.template.roles, candidate.fit.role_bindings, strict=True)))
