@@ -36,6 +36,7 @@ class NativeCompartmentStage(StrEnum):
     STOCK_UNCLOSED_RGB = "stock_unclosed_rgb"
     TERMINAL_STOCK_PLAN = "terminal_stock_plan"
     TERMINAL_STOCK_SUFFIX = "terminal_stock_suffix"
+    TERMINAL_STOCK_EXTERIOR_TRACES = "terminal_stock_exterior_traces"
     TERMINAL_STOCK_MEDIANS = "terminal_stock_medians"
     TERMINAL_STOCK_CONTACT = "terminal_stock_contact"
     CONTACT_STOCK_PLAN = "contact_stock_plan"

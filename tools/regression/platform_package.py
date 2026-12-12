@@ -11,12 +11,28 @@ from tempfile import TemporaryDirectory
 from typing import Sequence
 import zipfile
 
+from .file_identity import sha256_file
+from .performance_identity import load_performance_sources
 from .platform_io import load_platform_sources
 from .platform_receipt import PROJECT_ROOT, clean_commit
-from .file_identity import sha256_file
 
 
 DEFAULT_OUTPUT_ROOT = PROJECT_ROOT / "build" / "v5-intel-validation"
+
+
+def _required_sources() -> list[dict[str, str]]:
+    manifest: dict[str, dict[str, str]] = {}
+    for source in (*load_platform_sources(verify_files=False),
+                   *load_performance_sources(verify_source_files=False)):
+        relative = source.source_path.relative_to(PROJECT_ROOT).as_posix()
+        entry = manifest.setdefault(relative, {
+            "sample_id": source.sample_id,
+            "source_relative_path": relative,
+            "source_sha256": source.source_sha256,
+        })
+        if entry["source_sha256"] != source.source_sha256:
+            raise ValueError(f"Intel validation cohorts disagree on the source SHA: {relative}")
+    return [manifest[relative] for relative in sorted(manifest)]
 
 
 def build_intel_validation_package(output_root: Path) -> Path:
@@ -51,22 +67,12 @@ def build_intel_validation_package(output_root: Path) -> Path:
         (root / "X5_Crop_Intel_expected_commit.txt").write_text(
             commit + "\n", encoding="utf-8"
         )
-        sources = load_platform_sources(verify_files=False)
         (root / "required-sources.json").write_text(
             json.dumps(
                 {
                     "schema": "x5crop_intel_required_sources_v1",
                     "git_commit": commit,
-                    "sources": [
-                        {
-                            "sample_id": source.sample_id,
-                            "source_relative_path": source.source_path.relative_to(
-                                PROJECT_ROOT
-                            ).as_posix(),
-                            "source_sha256": source.source_sha256,
-                        }
-                        for source in sources
-                    ],
+                    "sources": _required_sources(),
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -78,8 +84,8 @@ def build_intel_validation_package(output_root: Path) -> Path:
             (
                 "X5 Crop V5 Intel macOS 开发验证包（不是 RC 或用户发布包）\n\n"
                 "1. 在本目录执行：git clone X5-Crop-V5.bundle X5-Crop\n"
-                "2. 按 required-sources.json 把六张 SHA 匹配的 TIFF 放入 "
-                "X5-Crop/Test/ 对应路径。\n"
+                "2. 按 required-sources.json 将平台 I/O 与正式测速需要的全部 TIFF 放入 "
+                "X5-Crop/ 的对应路径，逐一核对 SHA。\n"
                 "3. 双击 X5_Crop_Intel_validate.command。\n"
                 "4. 命令只接受 x86_64、干净工作树和 expected commit，并转调唯一 "
                 "tools/verify platform。\n\n"

@@ -15,7 +15,7 @@ from .model import (
 from .native_aperture_leader_connection import _occupied_cells
 from .native_aperture_terminals import NativeTerminalSceneWitness
 from .native_compartment_work import NativeCompartmentStage
-from .native_contact_photo_span import PhotoSpanFace, _face_component_pairs
+from .native_contact_photo_span import PhotoSpanFace, _face_ray_contacts
 from .native_contact_separator_model import NativeContactExteriorAnchor, NativeContactSeparatorRefutation
 from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import NativeFilmMaterialReference
@@ -186,36 +186,80 @@ def _observe_stock_color(window, planes, work, held_bytes):
     return classified, GuardedRasterColorRead(_pack(possible), _pack(classified), boundary_columns)
 
 
+def _stock_side_scenes(plan, faces, median, stock, scenes):
+    by_stock = []
+    for face in faces:
+        supported = tuple((trace, pairs) for trace, pairs in _face_ray_contacts(plan, face, median, stock, scenes)
+                          if pairs)
+        if len(face.rays) - len(supported) > SPEC.maximum_missing_lattice_steps:
+            return {}
+        traces = tuple(trace for trace, _ in supported)
+        if independent_spatial_support_count(plan.original_trace_positions, traces) != SPATIAL_SUPPORT_REGION_COUNT:
+            return {}
+        indices = tuple(plan.original_trace_positions.index(trace) for trace in traces)
+        if any(right - left > SPEC.maximum_missing_lattice_steps + 1
+               for left, right in zip(indices, indices[1:])):
+            return {}
+        roots = set.intersection(*({root for root, _ in pairs} for _, pairs in supported))
+        by_stock.append({root: {scene for _, pairs in supported for film, scene in pairs if film == root}
+                         for root in roots})
+    return {root: set.union(*(item[root] for item in by_stock))
+            for root in set.intersection(*(set(item) for item in by_stock))}
+
+
+def _scene_witness_ids(components, coverage):
+    regions = {}
+    for component in sorted(components):
+        for region, identity in coverage.get(component, {}).items():
+            regions.setdefault(region, identity)
+    if len(regions) != SPATIAL_SUPPORT_REGION_COUNT:
+        return ()
+    return tuple(regions[region] for region in range(SPATIAL_SUPPORT_REGION_COUNT))
+
+
 def _distinct_scene_faces(plan, median, material):
     stock, _ = label(material)
     scenes, _ = label(~material)
-    shared = _face_component_pairs(plan, plan.shared_face, median, stock, scenes)
-    left, right = (set.intersection(*(set(_face_component_pairs(plan, face, median, stock, scenes))
-                                     for face in faces)) for faces in (plan.left_faces, plan.right_faces))
+    candidate_left, candidate_right = (_stock_side_scenes(plan, faces, median, stock, scenes)
+                                       for faces in (plan.left_faces, plan.right_faces))
+    roots = candidate_left.keys() & candidate_right.keys()
+    if len(roots) != 1:
+        return None
+    root, = roots
+    original_stock = stock == root
+    # The independently attached stock component separates the two scenes.
+    # Isolated pixels of the same color still belong to the visible image.
+    scenes, _ = label(~original_stock)
+    stock = np.where(original_stock, root, 0)
+    shared = tuple(pairs for _, pairs in _face_ray_contacts(plan, plan.shared_face, median, stock, scenes))
+    left, right = (_stock_side_scenes(plan, faces, median, stock, scenes)
+                   for faces in (plan.left_faces, plan.right_faces))
     box = plan.source_box
-    coverage = {}
+    before, after = left.get(root, set()), right.get(root, set())
+    if before & after:
+        return None
+    shared_scenes = before if plan.shared_face.polarity < 0 else after
+    if not all(any((root, scene) in pairs for scene in shared_scenes) for pairs in shared):
+        return None
+    before_coverage, after_coverage = {}, {}
+    first, past = plan.core_interval
     for witness in plan.scene_cells:
         cell = witness.box
         view = scenes[cell.top - box.top:cell.bottom - box.top, cell.left - box.left:cell.right - box.left]
         component = int(view[0, 0])
         if component and np.all(view == component):
-            coverage.setdefault(component, {}).setdefault(witness.spatial_region, witness.content_observation_id)
-    pairs = []
-    for root, before in left:
-        if len(coverage.get(before, {})) != SPATIAL_SUPPORT_REGION_COUNT:
-            continue
-        for film, after in right:
-            if film != root or before == after or len(coverage.get(after, {})) != SPATIAL_SUPPORT_REGION_COUNT:
+            if cell.bottom <= first:
+                coverage = before_coverage
+            elif cell.top >= past:
+                coverage = after_coverage
+            else:
                 continue
-            shared_scene = before if plan.shared_face.polarity < 0 else after
-            if (root, shared_scene) in shared:
-                pairs.append((root, before, after))
-    if len(pairs) != 1:
+            coverage.setdefault(component, {}).setdefault(witness.spatial_region, witness.content_observation_id)
+    before_ids = _scene_witness_ids(before, before_coverage)
+    after_ids = _scene_witness_ids(after, after_coverage)
+    if not before_ids or not after_ids or set(before_ids) & set(after_ids):
         return None
-    (root, before, after), = pairs
-    scenes = tuple(tuple(coverage[key][region] for region in range(SPATIAL_SUPPORT_REGION_COUNT))
-                   for key in (before, after))
-    return stock == root, scenes
+    return original_stock, (before_ids, after_ids)
 
 
 def _same_stock_full_core(plan, local, core):
@@ -272,7 +316,8 @@ def _both_rails_reach_exterior(plan, rgb, component):
             interval = FiniteInterval(first + run[0][0] - .5, first + run[-1][0] + .5)
             anchors = tuple(anchor for _, anchor in run if anchor is not None)
             same_exterior = len({anchor.exterior_rgb for anchor in anchors}) == 1
-            return interval, (anchors[len(anchors) // 2] if same_exterior and len(anchors) >= plan.short_kernel else None)
+            selected = anchors[len(anchors) // 2] if same_exterior and len(anchors) >= plan.short_kernel else None
+            return interval, selected
     return None
 
 
@@ -283,7 +328,8 @@ def _separator_read_cost(plan):
     sites = exterior_sites + box.width * box.height
     retained = 4096 + 12 * exterior_sites + (sites + 1) // 2 + 24 * box.height * (box.width // plan.stride)
     held_bytes = 64 * sites
-    return 256 * (sites + exterior_sites), held_bytes, retained
+    # Local visits also cover the second scene labeling against the attached stock.
+    return 256 * (sites + exterior_sites) + 32 * box.width * box.height, held_bytes, retained
 
 
 def contact_separator_read_fits(work, plan, planes):

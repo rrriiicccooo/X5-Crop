@@ -20,6 +20,10 @@ from x5crop.detection.photo_geometry.native_photo_material_membership import (
     NativePhotoMaterialTextureWindow,
     _pack,
 )
+from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
+    _exterior_trace_ranges,
+    terminal_exterior_traces_confirmed,
+)
 from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 
 
@@ -92,6 +96,22 @@ class DenseContactMaterialTest(unittest.TestCase):
         pixels[:, 23:238] = random.integers(15000, 63000, (170, 215, 3), dtype=np.uint16)
         pixels[94:107] = 2000
         self.assertEqual(_observe_dense_texture(pixels, self.plan, self.edge, self.traces), ())
+
+
+class TerminalStockExteriorTest(unittest.TestCase):
+    def test_only_missing_traces_at_the_transverse_edges_can_belong_to_exterior(self):
+        traces = (2, 5, 8, 11, 14)
+        self.assertEqual(_exterior_trace_ranges(traces, (5, 8, 11), 16), ((0, 3), (14, 16)))
+        self.assertIsNone(_exterior_trace_ranges(traces, (2, 5, 11, 14), 16))
+
+    def test_exterior_measurement_must_match_each_original_ray_exactly(self):
+        plan = SimpleNamespace(increasing=True, exterior_trace_ranges=((0, 3),))
+        color = (60000, 61000, 62000)
+        profiles = np.tile(np.array(color, dtype=np.uint16), (3, 2, 1))
+        self.assertTrue(terminal_exterior_traces_confirmed(plan, profiles, ((color, color),)))
+        self.assertFalse(terminal_exterior_traces_confirmed(plan, profiles, ((color, (60000, 61000, 62001)),)))
+        profiles[1, -1, 0] -= 1
+        self.assertFalse(terminal_exterior_traces_confirmed(plan, profiles, ((color, color),)))
 
 
 if __name__ == "__main__":

@@ -44,8 +44,10 @@ from x5crop.detection.photo_geometry.native_separator_face_extension import _sep
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_exterior_palettes
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
     NativeTerminalStockFaces, TerminalStockFaceAttempt,
-    TerminalStockFacePlan, TerminalStockFaceRead, terminal_stock_face_plans,
-    terminal_stock_output_protections, terminal_stock_reference_radii,
+    TerminalStockFacePlan, TerminalStockFaceRead, reserve_terminal_exterior_traces,
+    reserve_terminal_stock_contact, reserve_terminal_stock_medians,
+    terminal_exterior_traces_confirmed, terminal_stock_face_plans, terminal_stock_output_protections,
+    terminal_stock_reference_radii,
     terminal_stock_scene_contacts, terminal_stock_suffix_reaches_outer_face,
 )
 from x5crop.detection.photo_geometry.observation_types import (
@@ -157,7 +159,8 @@ def _replay_exterior_preflights(inputs: TerminalStockReplayInputs, work: _Raster
         _replay_prior_exterior_work(
             SimpleNamespace(source_id=inputs.source_id, source_shape=inputs.source_shape), inputs, work,
         )
-    owned = (NativeCompartmentStage.TERMINAL_STOCK_SUFFIX, NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
+    owned = (NativeCompartmentStage.TERMINAL_STOCK_SUFFIX, NativeCompartmentStage.TERMINAL_STOCK_EXTERIOR_TRACES,
+             NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
              NativeCompartmentStage.TERMINAL_STOCK_CONTACT, NativeCompartmentStage.CONTACT_STOCK_PLAN,
              NativeCompartmentStage.CONTACT_STOCK_READ, NativeCompartmentStage.CONTACT_STOCK_COLOR)
     while work.next is not None and work.next.stage != NativeCompartmentStage.TERMINAL_STOCK_PLAN:
@@ -211,11 +214,35 @@ def _validate_read_evidence(
     plan: TerminalStockFacePlan,
     read: TerminalStockFaceRead,
     median: np.ndarray,
+    exact_exterior: np.ndarray | None,
 ) -> None:
     material = _read_mask(read.material_mask_hex, plan)
-    recomputed = terminal_stock_scene_contacts(plan, median, material)
+    recomputed = terminal_stock_scene_contacts(plan, median, material, exact_exterior)
     if recomputed != read.evidence:
         raise ValueError("native terminal proof success marker disagrees with rederived scene contacts")
+
+
+def _read_exterior_mask(attempt: TerminalStockFaceAttempt, profiles: np.ndarray) -> np.ndarray | None:
+    plan = attempt.plan
+    if not plan.exterior_trace_ranges:
+        if attempt.original_exterior_mask_hex:
+            raise ValueError("native terminal retained an exterior mask without measured trace ranges")
+        return None
+    box = plan.source_box
+    mask = _read_mask(attempt.original_exterior_mask_hex, plan)
+    first, past = plan.outer_read_interval
+    top, bottom = max(first, box.top), min(past, box.bottom)
+    rows = slice(top - box.top, bottom - box.top)
+    columns = [ray.trace_px - box.left for ray in plan.outer_face.rays]
+    exterior_rgb = attempt.exterior_trace_palettes[0][0]
+    if not np.array_equal(mask[rows, columns].T,
+                          np.all(profiles[:, top - first:bottom - first] == exterior_rgb, axis=2)):
+        raise ValueError("native terminal exterior mask disagrees with the original outer rays")
+    for low, high in plan.exterior_trace_ranges:
+        left, right = max(low, box.left), min(high, box.right)
+        if left < right and not np.all(mask[rows, left - box.left:right - box.left]):
+            raise ValueError("native terminal exterior mask disagrees with the measured exterior rectangles")
+    return mask
 
 
 def _replay_attempt(
@@ -242,20 +269,25 @@ def _replay_attempt(
     scale = inputs.query.boundary_axis_scale_px_per_mm.maximum
     reaches = terminal_stock_suffix_reaches_outer_face(plan, profiles, scale)
     if not reaches:
-        if attempt.original_face_medians_hex or attempt.stock_reads:
-            raise ValueError("native terminal retained a median or stock read after a failed suffix")
+        if (attempt.original_face_medians_hex or attempt.stock_reads or attempt.exterior_trace_palettes
+                or attempt.original_exterior_mask_hex):
+            raise ValueError("native terminal retained material measurements after a failed suffix")
         return False
 
-    box = plan.source_box
-    sites = box.width * box.height
-    retained = 4096 + 24 * box.height * (box.width // plan.stride)
-    work.reserve(
-        NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
-        128 * sites,
-        retained + 32 * sites,
-        retain=retained,
-    )
+    palettes = attempt.exterior_trace_palettes
+    if (len(palettes) != len(plan.exterior_trace_ranges)
+            or any(not 0 <= low <= high <= 65535 for lows, highs in palettes
+                   for low, high in zip(lows, highs, strict=True))):
+        raise ValueError("native terminal changed the exact exterior palette measurements")
+    reserve_terminal_exterior_traces(plan, work)
+    if not terminal_exterior_traces_confirmed(plan, profiles, palettes):
+        if attempt.original_face_medians_hex or attempt.stock_reads or attempt.original_exterior_mask_hex:
+            raise ValueError("native terminal retained material without covering its missing exterior traces")
+        return False
+
+    reserve_terminal_stock_medians(plan, work)
     median = _decode_medians(plan, attempt.original_face_medians_hex)
+    exact_exterior = _read_exterior_mask(attempt, profiles)
     radii = terminal_stock_reference_radii(plan)
     reads = tuple(attempt.stock_reads)
     read_index = 0
@@ -299,18 +331,10 @@ def _replay_attempt(
         reference = reference_cache[radius]
         if reference is None:
             continue
-        facets = len(reference.planes)
-        retained = 4096 + (sites + 3) // 4
-        temporary = retained + 64 * sites + 32 * facets * box.height * min(32, box.width)
-        work.reserve(
-            NativeCompartmentStage.TERMINAL_STOCK_CONTACT,
-            (256 + 16 * facets) * sites,
-            temporary,
-            retain=retained,
-        )
+        reserve_terminal_stock_contact(plan, reference, work)
         if read is None:
             raise ValueError("native terminal stock reference lacks its report read")
-        _validate_read_evidence(plan, read, median)
+        _validate_read_evidence(plan, read, median, exact_exterior)
         if read.evidence is not None:
             supported = True
             break

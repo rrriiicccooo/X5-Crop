@@ -234,7 +234,8 @@ An independently measured long edge and width can establish a photo's interior. 
 texture can show that a proposed short edge crosses the image. Multiple measured transitions on the same film carrier
 can also bound the visible area that the crop must protect.
 The program can establish photo order when the original scan shows both strip ends and each divider's connection to the
-TIFF edges. A common crop for each photo must cover every remaining positioning interpretation and pass the dimension,
+TIFF edges. At a strip end, continuous scan background that reaches the TIFF edge can confirm that some sample lines
+fall outside the film. A common crop for each photo must cover every remaining positioning interpretation and pass the dimension,
 content protection, crop-margin, and source-wide safety checks.
 When the photo extent and supporting boundary have independent evidence, the program may also measure original
 pixels near the boundary's endpoints to check continuity and reduce positional uncertainty. New measurements of

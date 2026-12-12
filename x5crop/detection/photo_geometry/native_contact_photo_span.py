@@ -345,11 +345,10 @@ def _signed_front_labels(plan, median, polarity, face):
     return normal, label(signed)[0]
 
 
-def _face_component_pairs(plan, face, median, stock, photo):
+def _face_ray_contacts(plan, face, median, stock, photo):
     normal, signed = _signed_front_labels(plan, median, face.polarity, face)
     first, top = plan.source_box.left, plan.source_box.top
     gap = plan.short_kernel
-    common = None
     for ray in face.rays:
         x = ray.trace_px - first
         cell = x // plan.stride
@@ -367,9 +366,15 @@ def _face_component_pairs(plan, face, median, stock, photo):
                 for film in set(stock[stock_rows, column]) - {0}:
                     for body in set(photo[image_rows, column]) - {0}:
                         available.setdefault((int(film), int(body)), []).extend((float(real[0]), float(real[-1])))
+        yield ray.trace_px, available
+
+
+def _face_component_pairs(plan, face, median, stock, photo):
+    common = None
+    for trace, available in _face_ray_contacts(plan, face, median, stock, photo):
         if common is None:
             common = {pair: () for pair in available}
-        common = {pair: (*others, (ray.trace_px, FiniteInterval(min(available[pair]), max(available[pair]))))
+        common = {pair: (*others, (trace, FiniteInterval(min(available[pair]), max(available[pair]))))
                   for pair, others in common.items() if pair in available}
         if not common:
             return {}

@@ -15,7 +15,7 @@ from .native_aperture_leader_connection import _occupied_cells
 from .native_aperture_raster import _read_stock
 from .native_aperture_terminals import NativeTerminalSceneWitness
 from .native_compartment_work import NativeCompartmentStage
-from .native_contact_photo_span import PhotoSpanFace, _face_component_pairs
+from .native_contact_photo_span import PhotoSpanFace, _face_component_pairs, _face_ray_contacts
 from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import NativeFilmMaterialReference, _distance
 from .native_photo_material_membership import _pack
@@ -47,12 +47,13 @@ class TerminalStockFacePlan:
     short_kernel: int
     long_kernel: int
     scene_cells: tuple[NativeTerminalSceneWitness, ...]
+    exterior_trace_ranges: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class TerminalStockFaceEvidence:
     stock_component: int
-    scene_component: int
+    scene_components: tuple[int, ...]
     exterior_component: int
     original_scene_ids: tuple[ObservationId, ...]
 
@@ -70,6 +71,8 @@ class TerminalStockFaceAttempt:
     original_outer_rgb_hex: str
     original_face_medians_hex: str
     stock_reads: tuple[TerminalStockFaceRead, ...]
+    exterior_trace_palettes: tuple[tuple[tuple[int, int, int], tuple[int, int, int]], ...] = ()
+    original_exterior_mask_hex: str = ''
 
     @property
     def supported(self):
@@ -126,6 +129,21 @@ def _scene_guided_terminal_box(occupancy, query, bounds, terminal_limit, increas
     return Box(left, top, right, bottom), tuple(cell for cell in cells if top <= cell.box.top and cell.box.bottom <= bottom)
 
 
+def _exterior_trace_ranges(traces, observed, transverse):
+    observed_set = frozenset(observed)
+    if not observed_set or not observed_set.issubset(traces):
+        return None
+    first, last = observed[0], observed[-1]
+    if any(first < trace < last and trace not in observed_set for trace in traces):
+        return None
+    ranges = []
+    if traces[0] < first:
+        ranges.append((0, max(trace for trace in traces if trace < first) + 1))
+    if last < traces[-1]:
+        ranges.append((min(trace for trace in traces if trace > last), transverse))
+    return tuple(ranges)
+
+
 def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_material, donor, occupancy, direction):
     normal, transverse = shape
     traces = query.trace_positions_px
@@ -154,8 +172,11 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
         increasing = (boundary.role == BoundaryRole.END) == (direction > 0)
         sign = 1 if increasing else -1
         if ((inner.polarity, outer.polarity) != (-sign, sign)
-                or outer.trace_coordinates_px != traces
+                or independent_spatial_support_count(traces, outer.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT
                 or independent_spatial_support_count(traces, inner.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT):
+            continue
+        exterior_trace_ranges = _exterior_trace_ranges(traces, outer.trace_coordinates_px, transverse)
+        if exterior_trace_ranges is None:
             continue
         inner_face, outer_face = (_original_face(edge, raw) for edge in (inner, outer))
         if inner_face is None or outer_face is None:
@@ -176,7 +197,7 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
         box, cells = measured
         plans.append(TerminalStockFacePlan(source_id, query.query_id, query.lane_id, shape, query.boundary_axis,
             direction, boundary.role, boundary.observation_id, inner_face, outer_face, increasing,
-            outer_interval, box, stride, short, long, cells))
+            outer_interval, box, stride, short, long, cells, exterior_trace_ranges))
     return tuple(plan for plan in plans if sum(other.increasing == plan.increasing for other in plans) == 1)
 
 
@@ -192,15 +213,79 @@ def terminal_stock_suffix_reaches_outer_face(plan, profiles, scale):
     return True
 
 
-def terminal_stock_scene_contacts(plan, median, material):
+def reserve_terminal_exterior_traces(plan, work):
+    if not plan.exterior_trace_ranges:
+        return True
+    first, past = plan.outer_read_interval
+    sites = (past - first) * sum(high - low for low, high in plan.exterior_trace_ranges)
+    return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_EXTERIOR_TRACES,
+                        64 * sites, 8192 + 24 * sites, retain=4096)
+
+
+def terminal_exterior_traces_confirmed(plan, profiles, palettes):
+    if len(palettes) != len(plan.exterior_trace_ranges):
+        return False
+    if not palettes:
+        return True
+    limits = profiles[:, -1 if plan.increasing else 0]
+    exterior = tuple(map(int, limits[0]))
+    return np.all(limits == limits[0]) and all(low == high == exterior for low, high in palettes)
+
+
+def reserve_terminal_stock_medians(plan, work):
+    box = plan.source_box
+    sites = box.width * box.height
+    retain = 4096 + 24 * box.height * (box.width // plan.stride)
+    if plan.exterior_trace_ranges:
+        retain += (sites + 3) // 4
+    visits = (144 if plan.exterior_trace_ranges else 128) * sites
+    return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
+                        visits, retain + 32 * sites, retain=retain)
+
+
+def reserve_terminal_stock_contact(plan, reference, work):
+    box = plan.source_box
+    sites = box.width * box.height
+    facets = len(reference.planes)
+    retained = 4096 + (sites + 3) // 4
+    temporary = retained + 64 * sites + 32 * facets * box.height * min(32, box.width)
+    visits = (256 + 16 * facets + (32 if plan.exterior_trace_ranges else 0)) * sites
+    return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_CONTACT, visits, temporary, retain=retained)
+
+
+def terminal_stock_scene_contacts(plan, median, material, exact_exterior=None):
     stock = label(material)[0]
-    scenes = label(~material)[0]
-    actual_exterior = scenes[-1 if plan.increasing else 0]
+    exterior_row = -1 if plan.increasing else 0
+    if exact_exterior is None:
+        scenes = label(~material)[0]
+        actual_exterior = scenes[exterior_row]
+    else:
+        exterior_labels = label(exact_exterior & ~material)[0]
+        actual_exterior = exterior_labels[exterior_row]
     exterior = int(actual_exterior[0])
     if not exterior or not np.all(actual_exterior == exterior):
         return None
-    inner = _face_component_pairs(plan, plan.inner_face, median, stock, scenes)
-    outer = _face_component_pairs(plan, plan.outer_face, median, stock, scenes)
+    if exact_exterior is None:
+        outer = _face_component_pairs(plan, plan.outer_face, median, stock, scenes)
+        inner = _face_component_pairs(plan, plan.inner_face, median, stock, scenes)
+        attachments = ((film, (scene,)) for film, outside in outer if outside == exterior
+                       for root, scene in inner if root == film)
+    else:
+        verified = exterior_labels == exterior
+        faces = _face_component_pairs(plan, plan.outer_face, median, stock, verified)
+        if len(faces) != 1:
+            return None
+        (terminal_stock, _), = faces
+        # Other pixels can share the donor color inside a photograph. Keep
+        # them in the scene unless they belong to this measured terminal.
+        scenes, count = label((stock != terminal_stock) & ~verified)
+        exterior = count + 1
+        scenes[verified] = exterior
+        adjacent = tuple({scene for film, scene in contacts if film == terminal_stock}
+                         for _, contacts in _face_ray_contacts(plan, plan.inner_face, median, stock, scenes))
+        if not all(adjacent):
+            return None
+        attachments = ((terminal_stock, tuple(sorted(set.union(*adjacent)))),)
     box = plan.source_box
     witnessed = {}
     for witness in plan.scene_cells:
@@ -209,13 +294,22 @@ def terminal_stock_scene_contacts(plan, median, material):
         component = int(view[0, 0])
         if component and component != exterior and np.all(view == component):
             witnessed.setdefault(component, {}).setdefault(witness.spatial_region, witness.content_observation_id)
-    attached = [(film, scene) for film, scene in inner if (film, exterior) in outer
-                and len(witnessed.get(scene, {})) == SPATIAL_SUPPORT_REGION_COUNT]
+    attached = []
+    for film, parts in attachments:
+        if exterior in parts:
+            continue
+        witnesses = {}
+        for part in parts:
+            for region, identity in witnessed.get(part, {}).items():
+                witnesses.setdefault(region, (part, identity))
+        if len(witnesses) == SPATIAL_SUPPORT_REGION_COUNT:
+            attached.append((film, witnesses))
     if len(attached) != 1:
         return None
-    film, scene = attached[0]
-    return TerminalStockFaceEvidence(film, scene, exterior,
-        tuple(witnessed[scene][region] for region in range(SPATIAL_SUPPORT_REGION_COUNT)))
+    film, witnesses = attached[0]
+    parts = tuple(sorted({part for part, _ in witnesses.values()}))
+    return TerminalStockFaceEvidence(film, parts, exterior,
+        tuple(witnesses[region][1] for region in range(SPATIAL_SUPPORT_REGION_COUNT)))
 
 
 def terminal_stock_reference_radii(plan):
@@ -263,15 +357,22 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
         if not terminal_stock_suffix_reaches_outer_face(plan, rays, scale):
             attempts.append(TerminalStockFaceAttempt(plan, rgb, '', ()))
             continue
+        if not reserve_terminal_exterior_traces(plan, work):
+            return None
+        palettes = tuple((tuple(map(int, ordered[first:past, low:high].min(axis=(0, 1)))),
+                          tuple(map(int, ordered[first:past, low:high].max(axis=(0, 1)))))
+                         for low, high in plan.exterior_trace_ranges)
+        if not terminal_exterior_traces_confirmed(plan, rays, palettes):
+            attempts.append(TerminalStockFaceAttempt(plan, rgb, '', (), palettes))
+            continue
         box = plan.source_box
-        sites = box.width * box.height
-        retained = 4096 + 24 * box.height * (box.width // plan.stride)
-        if not work.reserve(NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
-                            128 * sites, retained + 32 * sites, retain=retained):
+        if not reserve_terminal_stock_medians(plan, work):
             return None
         window = ordered[box.top:box.bottom, box.left:box.right]
         median = np.median(window.reshape(box.height, box.width // plan.stride, plan.stride, 3), axis=2)
         saved = np.asarray(2 * median, dtype='<u4').tobytes().hex()
+        exact_exterior = None if not palettes else np.all(window == palettes[0][0], axis=2)
+        saved_exterior = '' if exact_exterior is None else _pack(exact_exterior)
         reads = []
         for radius in terminal_stock_reference_radii(plan):
             if radius not in references:
@@ -280,20 +381,16 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
             reference = references[radius]
             if reference is None:
                 continue
-            facets = len(reference.planes)
-            retained = 4096 + (sites + 3) // 4
-            temporary = retained + 64 * sites + 32 * facets * box.height * min(32, box.width)
-            if not work.reserve(NativeCompartmentStage.TERMINAL_STOCK_CONTACT,
-                               (256 + 16 * facets) * sites, temporary, retain=retained):
+            if not reserve_terminal_stock_contact(plan, reference, work):
                 return None
             classified = np.empty(window.shape[:2], dtype=bool)
             planes = np.asarray(reference.planes)
             for start in range(0, box.width, 32):
                 classified[:, start:start + 32] = _distance(window[:, start:start + 32], planes) == 0
-            evidence = terminal_stock_scene_contacts(plan, median, classified)
+            evidence = terminal_stock_scene_contacts(plan, median, classified, exact_exterior)
             reads.append(TerminalStockFaceRead(reference, _pack(classified), evidence))
             if evidence is not None:
                 break
-        attempts.append(TerminalStockFaceAttempt(plan, rgb, saved, tuple(reads)))
+        attempts.append(TerminalStockFaceAttempt(plan, rgb, saved, tuple(reads), palettes, saved_exterior))
     return (NativeTerminalStockFaces(donor.observation_id, tuple(attempts))
             if any(attempt.supported for attempt in attempts) else None)
