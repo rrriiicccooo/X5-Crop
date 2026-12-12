@@ -65,6 +65,10 @@ _ROLES = (
     BoundaryRole.BOTTOM,
 )
 
+# Allow 1 KiB per entry for the exact key, value, and dictionary storage.
+_SUPPORT_DEPARTURE_CACHE_ENTRIES = 512
+SUPPORT_DEPARTURE_CACHE_BYTES = 1024 * _SUPPORT_DEPARTURE_CACHE_ENTRIES
+
 
 def _frame(placement: FormatPlacement, lane_ordinal: int) -> TemplateFrame:
     if not isinstance(placement, FormatPlacement):
@@ -462,7 +466,7 @@ def _frame_boundary_residuals(
     placement: FormatPlacement,
     frame: TemplateFrame,
     states: tuple[JointFrameState, ...],
-    *, source_extent: WorkspaceExtent | None = None,
+    *, source_extent: WorkspaceExtent | None = None, reuse_support_departures: bool = False,
 ) -> tuple[dict[BoundaryRole, float], ...]:
     """Close protective spans without another geometry solver.
 
@@ -504,6 +508,33 @@ def _frame_boundary_residuals(
                 for role in (BoundaryRole.TOP, BoundaryRole.BOTTOM)}
     connections = {role: placement.support_connection_for(binding.observation_id)
                    for role, binding in bindings.items()}
+    cross_departures = {} if reuse_support_departures else None
+    direction_departures = {} if reuse_support_departures else None
+
+    def cross_departure(role, state, slope):
+        if cross_departures is None:
+            return _support_cross_outward_departure_px(placement, frame, state, role, sequence_span)
+        position = state.top_at_lane_reference_px if role == BoundaryRole.TOP else state.bottom_at_lane_reference_px
+        key = (role, float(position).hex(), slope.hex())
+        cached = cross_departures.get(key)
+        if cached is not None:
+            return cached
+        value = _support_cross_outward_departure_px(placement, frame, state, role, sequence_span)
+        if len(cross_departures) + len(direction_departures) < _SUPPORT_DEPARTURE_CACHE_ENTRIES:
+            cross_departures[key] = value
+        return value
+
+    def direction_departure(role, binding, slope, support):
+        if direction_departures is None:
+            return _support_direction_departure_px(binding, slope, support, connection=connections[role])
+        key = (role, slope.hex(), float(support.minimum).hex(), float(support.maximum).hex())
+        cached = direction_departures.get(key)
+        if cached is not None:
+            return cached
+        value = _support_direction_departure_px(binding, slope, support, connection=connections[role])
+        if len(cross_departures) + len(direction_departures) < _SUPPORT_DEPARTURE_CACHE_ENTRIES:
+            direction_departures[key] = value
+        return value
     aperture_extents: dict[tuple[BoundaryRole, FiniteInterval], tuple[float, ...]] = {}
 
     def aperture_extent(role: BoundaryRole, support: FiniteInterval) -> tuple[float, ...]:
@@ -605,9 +636,8 @@ def _frame_boundary_residuals(
             sources[role] = source_position
             if enclosing:
                 state_slope = float(state.enclosing_support_slope)
-                departure = _support_cross_outward_departure_px(placement, frame, state, role, sequence_span)
-                extrapolation = _support_direction_departure_px(binding, state_slope, sequence_span,
-                                                                 connection=connections[role])
+                departure = cross_departure(role, state, state_slope)
+                extrapolation = direction_departure(role, binding, state_slope, sequence_span)
                 signed_departures[role] = departure
                 base[role] += departure + extrapolation
                 observed = _support_observed_direction(binding)
@@ -672,9 +702,8 @@ def _frame_boundary_residuals(
                 # intercept protection; in-domain slope is never added twice.
                 expanded_support = FiniteInterval(sequence_span.minimum - dx, sequence_span.maximum + dx)
                 for role, binding in bindings.items():
-                    expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + _support_direction_departure_px(
-                        binding, float(state.enclosing_support_slope), expanded_support,
-                        connection=connections[role],
+                    expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + direction_departure(
+                        role, binding, float(state.enclosing_support_slope), expanded_support,
                     )
             expansions.append(expansion)
         endpoints = tuple(
@@ -700,8 +729,9 @@ def _frame_boundary_residuals(
                     signed[role] = max(signed[role], departure)
                     base[role] = PIXEL_CENTER_EXTENT_PX + max(0.0, signed[role])
                     if enclosing:
-                        base[role] += _support_direction_departure_px(binding, float(state.enclosing_support_slope),
-                            sequence_span, connection=connections[role])
+                        base[role] += direction_departure(
+                            role, binding, float(state.enclosing_support_slope), sequence_span,
+                        )
         if not added:
             raw_positions = {} if enclosing else {
                 role: tuple(value for index in admitted[role]
@@ -725,9 +755,8 @@ def _frame_boundary_residuals(
                         # This span depends only on the sequence state. With
                         # shared raw, the full sequence x support vertex product
                         # still bounds continuous states in every hull direction.
-                        expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + _support_direction_departure_px(
-                            binding, float(state.enclosing_support_slope), support,
-                            connection=connections[role],
+                        expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + direction_departure(
+                            role, binding, float(state.enclosing_support_slope), support,
                         )
                     else:
                         positions = aperture_extent(role, support) + raw_positions[role]
@@ -1036,6 +1065,7 @@ def _output_footprint_from_template_placement(
     lane_ordinal: int,
     layout: str,
     native_compartment_limits: tuple[FiniteInterval, tuple[FiniteInterval, ...]] | None = None,
+    reuse_support_departures: bool = False,
 ) -> OutputFootprint:
     frame = _frame(placement, lane_ordinal)
     if not isinstance(lane, SourceLaneEvidence):
@@ -1046,7 +1076,8 @@ def _output_footprint_from_template_placement(
     source_extent = _source_canvas_extent(lane, layout)
     return _output_footprint_from_geometry(placement, projection, frame=frame, envelope=envelope,
         source_extent=source_extent, authority=_source_lane_authority(lane, layout),
-        authority_profile_id=lane.domain.authority_profile_id, native_compartment_limits=native_compartment_limits)
+        authority_profile_id=lane.domain.authority_profile_id, native_compartment_limits=native_compartment_limits,
+        reuse_support_departures=reuse_support_departures)
 
 
 def _output_footprint_from_geometry(
@@ -1060,12 +1091,13 @@ def _output_footprint_from_geometry(
     authority_profile_id: str,
     exterior_bottom_support=None,
     native_compartment_limits=None,
+    reuse_support_departures: bool = False,
 ) -> OutputFootprint:
     """Same output kernel for real source input and exact report replay."""
     lane_ordinal = frame.lane_ordinal
     parameter_footprint = envelope.feasible_source_footprint
     protected = _frame_boundary_residuals(placement, frame, projection.states_for_frame(lane_ordinal),
-                                          source_extent=source_extent)
+                                          source_extent=source_extent, reuse_support_departures=reuse_support_departures)
     if exterior_bottom_support is not None:
         trace_span = exterior_bottom_support.plan.protected_trace_interval_px
         line = frame.bottom.line

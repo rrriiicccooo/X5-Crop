@@ -22,7 +22,7 @@ from .template_family_membership import MembershipState
 from .template_feasible_geometry import project_format_placement
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import (
-    common_h_output_footprint, common_direct_use_budget_assessment,
+    SUPPORT_DEPARTURE_CACHE_BYTES, common_h_output_footprint, common_direct_use_budget_assessment,
     output_footprint_from_template_placement,
 )
 from .template_enclosing_support_aperture import not_applicable_enclosing_support_aperture_authority
@@ -174,6 +174,7 @@ class CommonHOutputWork:
     native_output_size_pair_evaluation_count: int = 0
     support_connection_retained_byte_bound: int = 0
     support_connection_peak_temporary_byte_bound: int = 0
+    support_departure_cache_byte_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (self.member_count,self.reused_projection_count,self.projection_count,
@@ -185,9 +186,11 @@ class CommonHOutputWork:
             self.native_output_size_measurement_visit_bound,self.native_output_size_measurement_retained_byte_bound,
             self.native_output_size_pair_evaluation_count,
             self.support_connection_retained_byte_bound,self.support_connection_peak_temporary_byte_bound,
+            self.support_departure_cache_byte_bound,
             *self.frame_member_counts)
         if any(type(value) is not int or value < 0 for value in values) or (
             not 1 <= self.member_count <= MAX_CROSS_PAIRS
+            or self.support_departure_cache_byte_bound not in (0, SUPPORT_DEPARTURE_CACHE_BYTES)
             or self.reused_projection_count + self.projection_count > self.member_count
             or self.peak_temporary_byte_bound<self.retained_byte_bound
             or bool(self.native_height_measurement_visit_bound) != bool(self.native_height_measurement_retained_byte_bound)
@@ -337,7 +340,8 @@ class CommonHOutput:
                     or self.work.peak_temporary_byte_bound != max(self.work.support_connection_peak_temporary_byte_bound,
                         0 if exterior is None else exterior.source_peak_byte_bound,
                         batch.work.peak_temporary_byte_bound+retained+member_storage
-                            +self.work.support_connection_retained_byte_bound)
+                            +self.work.support_connection_retained_byte_bound+self.work.support_departure_cache_byte_bound)
+                    or self.work.support_departure_cache_byte_bound and not self.enclosing_member_indices
                     or self.work.peak_temporary_byte_bound > batch.budget.maximum_temporary_bytes):
                 raise ValueError('Frame common output changed its admitted complete storage plan')
             outer=self.outer_placement
@@ -357,6 +361,7 @@ class CommonHOutput:
                 or self.work.native_output_size_pair_evaluation_count
                 or self.work.support_connection_retained_byte_bound
                 or self.work.support_connection_peak_temporary_byte_bound
+                or self.work.support_departure_cache_byte_bound
                 or len(ids)<=1 or any(p.photo_frame_measurement_scope is not None for p in self.placements)):
             raise ValueError('global common H output cannot consume Frame-scoped placement evidence')
         if not frame_mode and self.native_photo_output_size_proof is not None:

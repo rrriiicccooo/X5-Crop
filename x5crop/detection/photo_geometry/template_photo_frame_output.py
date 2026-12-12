@@ -19,7 +19,9 @@ from .template_feasible_geometry import (
     FrameSequenceProjection, project_format_placement, support_connections_share_feasible_direction,
 )
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
-from .template_output import common_h_output_footprint,output_footprint_from_template_placement
+from .template_output import (
+    SUPPORT_DEPARTURE_CACHE_BYTES, _output_footprint_from_template_placement, common_h_output_footprint,
+)
 from .native_support_connections import NativeSupportConnectionEvidence, remaining_exterior_value_visits
 from .native_frame_contact_stage import NativeFrameContactStage
 from .template_photo_frame_height import (
@@ -143,12 +145,14 @@ class PhotoFrameOutputPlan:
     support_connection_peak_temporary_byte_bound: int = 0
     exterior_cross_retained_byte_bound: int = 0
     exterior_cross_peak_temporary_byte_bound: int = 0
+    support_departure_cache_byte_bound: int = 0
 
     def __post_init__(self):
         if (any(type(value) is not int or value<0 for value in vars(self).values())
                 or not 1<=self.member_count<=MAX_CROSS_PAIRS or not 1<=self.frame_count<=self.member_count
                 or self.source_frame_count<self.frame_count
                 or self.maximum_temporary_bytes<=0
+                or self.support_departure_cache_byte_bound not in (0, SUPPORT_DEPARTURE_CACHE_BYTES)
                 or bool(self.native_height_measurement_visit_bound) != bool(self.native_height_measurement_retained_byte_bound)
                 or bool(self.native_partial_projection_visit_bound) != bool(self.native_partial_projection_retained_byte_bound)
                 or bool(self.native_output_size_measurement_visit_bound) != bool(self.native_output_size_measurement_retained_byte_bound)
@@ -172,7 +176,7 @@ class PhotoFrameOutputPlan:
     def peak_temporary_byte_bound(self):
         return max(self.support_connection_peak_temporary_byte_bound, self.exterior_cross_peak_temporary_byte_bound,
             self.prior_peak_temporary_bytes+self.retained_byte_bound+self.member_storage_bound
-                +self.support_connection_retained_byte_bound)
+                +self.support_connection_retained_byte_bound+self.support_departure_cache_byte_bound)
 
     @property
     def admitted(self):
@@ -238,6 +242,7 @@ class PhotoFrameOutputAttempt:
                 or common.work.native_output_size_measurement_retained_byte_bound != self.plan.native_output_size_measurement_retained_byte_bound
                 or common.work.support_connection_retained_byte_bound != self.plan.support_connection_retained_byte_bound
                 or common.work.support_connection_peak_temporary_byte_bound != self.plan.support_connection_peak_temporary_byte_bound
+                or common.work.support_departure_cache_byte_bound != self.plan.support_departure_cache_byte_bound
                 or self.authority.placement_id!=common.placement_id or self.authority.failure!=self.failure):
             raise ValueError('Frame output attempt changed its planned complete output or authority')
         if common is not None:
@@ -333,6 +338,12 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         return PhotoFrameOutputAttempt(plan,False,None,None,failure_fact(GateGap.PRODUCER_BOUND_EXCEEDED,
             detail='complete native photo output exceeds the existing source memory allowance'),
             support_connection_evidence=support_connection_evidence, partial_contact_stage=partial_contact_stage)
+    if enclosing:
+        cached_plan = replace(plan, support_departure_cache_byte_bound=SUPPORT_DEPARTURE_CACHE_BYTES)
+        if (cached_plan.admitted
+                and (numeric_work is None or numeric_work.maximum_temporary_bytes is None
+                     or cached_plan.peak_temporary_byte_bound <= numeric_work.maximum_temporary_bytes)):
+            plan = cached_plan
     if numeric_work is not None:
         from .template_photo_frame_output_work import (
             photo_frame_compose_work_bound,photo_frame_projection_work_bound,native_photo_output_work_bound,
@@ -437,8 +448,9 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                 if numeric_work is not None:
                     numeric_work.charge(native_photo_output_work_bound(placement,projection,ordinal), 'materialization')
                     numeric_work.output_count += 1
-                native.append(output_footprint_from_template_placement(placement,projection,lane=lane,
-                    lane_ordinal=ordinal,layout=layout))
+                native.append(_output_footprint_from_template_placement(placement,projection,lane=lane,
+                    lane_ordinal=ordinal,layout=layout,
+                    reuse_support_departures=bool(plan.support_departure_cache_byte_bound)))
             del frame_sequence
             for ordinal, indices in enumerate(frame_indices, 1):
                 common_count+=1
@@ -483,7 +495,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             0 if calibration is None else calibration.member_height_evaluation_count,partial_count,
             height_bounds[0] if height_started else 0,height_bounds[1] if height_started else 0,*partial_bounds,
             *size_bounds,size_pair_count,plan.support_connection_retained_byte_bound,
-            plan.support_connection_peak_temporary_byte_bound),
+            plan.support_connection_peak_temporary_byte_bound,plan.support_departure_cache_byte_bound),
         frame_member_indices=tuple(frame_indices),photo_frame_cross=batch,
         native_photo_height_calibration=calibration,outer_placement=outer_placement,
         enclosing_member_indices=tuple(enclosing_indices),native_photo_output_size_proof=size_proof,
