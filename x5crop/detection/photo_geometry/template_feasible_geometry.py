@@ -757,8 +757,28 @@ def _shared_slope_polygon_vertices(
     return states, 4 * len(slopes)
 
 
+class FrameSequenceProjection:
+    """Share one original long-axis system among a Frame batch's members."""
+
+    def __init__(self, placement: FormatPlacement):
+        self.sequence = placement.sequence_fit
+        self.authority = placement.global_lattice_authority
+        self.system, self.roles = _sequence_system(placement)
+        self.last_index = None
+        self.last_solutions = None
+
+    def project_pair(self, index: int) -> tuple[tuple[tuple[float, float], ...], int]:
+        if index != self.last_index:
+            self.last_solutions = None
+            self.last_solutions = _project_pair_vertices(self.system, self.roles[2 * index],
+                                                        self.roles[2 * index + 1])
+            self.last_index = index
+        assert self.last_solutions is not None
+        return self.last_solutions
+
+
 def project_format_placement(
-    placement: FormatPlacement,
+    placement: FormatPlacement, *, frame_sequence: FrameSequenceProjection | None = None,
 ) -> FeasiblePlacementProjection:
     """Project one placement into bounded same-state frame geometry."""
 
@@ -775,7 +795,11 @@ def project_format_placement(
         if authority is None
         else tuple(item.constraint_id for item in authority.constraints)
     )
-    sequence_system, roles = _sequence_system(placement)
+    if frame_sequence is not None and (frame_sequence.sequence is not placement.sequence_fit
+                                       or frame_sequence.authority is not authority):
+        frame_sequence = None
+    if frame_sequence is None:
+        sequence_system, roles = _sequence_system(placement)
     enclosing = placement.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
     if not enclosing:
         cross_vertices, evaluation_count = _aperture_cross_vertices(placement)
@@ -796,7 +820,9 @@ def project_format_placement(
     for ordinal in projected_ordinals:
         sequence_index = ordinal - 1
         direct_solutions = _direct_sequence_solutions(placement, sequence_index)
-        if direct_solutions is None:
+        if direct_solutions is None and frame_sequence is not None:
+            sequence_solutions, evaluations = frame_sequence.project_pair(sequence_index)
+        elif direct_solutions is None:
             sequence_solutions, evaluations = _project_pair_vertices(
                 sequence_system,
                 roles[2 * sequence_index],

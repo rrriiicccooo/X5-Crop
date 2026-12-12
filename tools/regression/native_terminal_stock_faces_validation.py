@@ -157,10 +157,22 @@ def _replay_exterior_preflights(inputs: TerminalStockReplayInputs, work: _Raster
         _replay_prior_exterior_work(
             SimpleNamespace(source_id=inputs.source_id, source_shape=inputs.source_shape), inputs, work,
         )
-    if work.next is not None and work.next.stage == NativeCompartmentStage.STOCK_EXTERIOR_PALETTE:
-        if (not all(_separator_face_candidates(inputs.raw_bands))
-                or not reserve_stock_exterior_palettes(inputs.source_shape, inputs.query, work)):
-            raise ValueError("native terminal work changed the original exterior palette preflight")
+    owned = (NativeCompartmentStage.TERMINAL_STOCK_SUFFIX, NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
+             NativeCompartmentStage.TERMINAL_STOCK_CONTACT, NativeCompartmentStage.CONTACT_STOCK_PLAN,
+             NativeCompartmentStage.CONTACT_STOCK_READ, NativeCompartmentStage.CONTACT_STOCK_COLOR)
+    while work.next is not None and work.next.stage != NativeCompartmentStage.TERMINAL_STOCK_PLAN:
+        paid = work.next
+        if paid.stage in owned:
+            raise ValueError("terminal stock reads began outside their original work order")
+        if paid.stage == NativeCompartmentStage.STOCK_EXTERIOR_PALETTE:
+            if (not all(_separator_face_candidates(inputs.raw_bands))
+                    or not reserve_stock_exterior_palettes(inputs.source_shape, inputs.query, work)):
+                raise ValueError("native terminal work changed the original exterior palette preflight")
+        else:
+            # Earlier producers installed no evidence on this lane. Their
+            # recorded charges still reduce this measurement's allowance.
+            work.reserve(paid.stage, paid.value_visit_bound,
+                         paid.live_byte_bound - work.budget.retained_bytes, retain=paid.new_retained_byte_bound)
 
 
 def _decode_outer_rgb(plan: TerminalStockFacePlan, encoded: str) -> np.ndarray:

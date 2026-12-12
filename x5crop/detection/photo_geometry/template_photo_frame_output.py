@@ -15,7 +15,9 @@ from .template_common_output import (
 from .output_model import OutputBoundaryUse
 from .template_cross_model import CrossFit
 from .template_direct_role_authority import DirectRoleAuthorityBasis
-from .template_feasible_geometry import project_format_placement, support_connections_share_feasible_direction
+from .template_feasible_geometry import (
+    FrameSequenceProjection, project_format_placement, support_connections_share_feasible_direction,
+)
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import common_h_output_footprint,output_footprint_from_template_placement
 from .native_support_connections import NativeSupportConnectionEvidence, remaining_exterior_value_visits
@@ -421,12 +423,13 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     if failure is None:
         try:
             placements = retain_compatible_frame_support(placements, member_ordinals)
+            frame_sequence = FrameSequenceProjection(placements[0])
             for placement,ordinal in zip(placements,member_ordinals,strict=True):
                 projection_count+=1
                 if numeric_work is not None:
                     numeric_work.charge(photo_frame_projection_work_bound(placement), 'materialization')
                     numeric_work.projection_count += 1
-                projection=project_format_placement(placement)
+                projection=project_format_placement(placement, frame_sequence=frame_sequence)
                 if numeric_work is not None:
                     numeric_work.projection_extreme_count += projection.extreme_evaluation_count
                 projections.append(projection)
@@ -436,6 +439,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     numeric_work.output_count += 1
                 native.append(output_footprint_from_template_placement(placement,projection,lane=lane,
                     lane_ordinal=ordinal,layout=layout))
+            del frame_sequence
             for ordinal, indices in enumerate(frame_indices, 1):
                 common_count+=1
                 if numeric_work is not None:
