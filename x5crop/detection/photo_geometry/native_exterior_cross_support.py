@@ -28,7 +28,7 @@ from .native_joined_carrier_extent import (
 )
 from .native_photo_material_membership import _pack, _unpack
 from .native_partition_exterior import (
-    PartitionExteriorObservation, PartitionExteriorPlan, PartitionExteriorRead,
+    PartitionExteriorObservation, PartitionExteriorPlan, PartitionExteriorRead, contact_anchored_exterior_plan,
     observe_partition_exterior, partition_exterior_plan, validate_partition_exterior_observation,
 )
 from .native_scoped_carrier_extent import (
@@ -559,7 +559,7 @@ def _has_complete_carrier_inward_flanks(carrier):
 
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
-    earlier_reads=(), from_following=False, native_stock_partition=None, source_id=None,
+    earlier_reads=(), from_following=False, native_stock_partition=None, contact_separator_reads=(), source_id=None,
 ):
     from .template_feasible_geometry import refine_inferred_bottom_projection
     from .template_output import (
@@ -611,11 +611,14 @@ def apply_registered_exterior_support(
             return rebuilt if rebuilt.budget_supported else None
 
         partition_reads = ()
-        if native_stock_partition is not None and not from_following:
-            rebuilt = reprotected(_reused_carrier(batch, scope, target_span))
-            if rebuilt is not None:
-                return rebuilt, (), True
-            planned = partition_exterior_plan(native_stock_partition, scope, target_span, source_id=source_id)
+        if not from_following and (native_stock_partition is not None or contact_separator_reads):
+            if native_stock_partition is not None:
+                rebuilt = reprotected(_reused_carrier(batch, scope, target_span))
+                if rebuilt is not None:
+                    return rebuilt, (), True
+                planned = partition_exterior_plan(native_stock_partition, scope, target_span, source_id=source_id)
+            else:
+                planned = contact_anchored_exterior_plan(contact_separator_reads, scope, target_span, source_id=source_id)
             if planned is not None and (planned.value_visit_bound <= maximum_visits
                     and planned.temporary_byte_bound <= maximum_bytes):
                 measured = observe(ordinal, ordinal, planned)
@@ -805,6 +808,7 @@ def apply_registered_exterior_support(
 def collect_registered_exterior_support(
     batch, placements, projections, frame_indices, outputs, *, size_proof, source_id,
     maximum_visits, maximum_bytes, prior_live_bytes, observe, native_stock_partition=None,
+    contact_separator_reads=(),
 ):
     """Share the source budget with the original reads and their exact replay."""
     source_extent = batch.frame_scopes[0].domain.source_extent
@@ -824,7 +828,8 @@ def collect_registered_exterior_support(
             observe=lambda frame, anchor, request, **evidence: observe(group[0].width_axis, frame, anchor,
                                                                          request, **evidence),
             earlier_reads=reads, from_following=from_following,
-            native_stock_partition=native_stock_partition, source_id=source_id,
+            native_stock_partition=native_stock_partition, contact_separator_reads=contact_separator_reads,
+            source_id=source_id,
         )
         outputs[ordinal - 1] = result
         reads.extend(new)

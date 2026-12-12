@@ -1112,11 +1112,20 @@ def prepare_template_lane(
             native_stock_partition = None
         else:
             separator_bands = extended_bands
-    compartment_work = material_budget.work(material_budget.retained_bytes if any(
-        item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage,
-                                      separator_face_stage)) else 0)
-    compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
-    compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
+    terminal_stock_faces = None
+    if (full_source_lane and material_compartments is None and guarded_ordinals is None
+            and leading_role_stage is None and native_stock_partition is None and output_slot_count > 1
+            and observed_outer_material_boundaries and not material_budget.exhausted):
+        from .native_terminal_stock_faces import measure_native_terminal_stock_faces, terminal_stock_output_protections
+
+        terminal_stock_faces = measure_native_terminal_stock_faces(field, sequence_baseline.query, resolved_sequence_edges,
+            raw_material_bands, {point.transition_id: point for point in transition_by_id.values()},
+            observed_outer_material_boundaries, content_observations, direction=template.direction, work=material_budget)
+        protections = terminal_stock_output_protections(terminal_stock_faces, resolved_sequence_edges)
+        if protections:
+            phase_source_domain = replace(phase_source_domain, terminal_stock_protections=protections)
+        else:
+            terminal_stock_faces = None
     topology_sequence_edges = (
         placement_sequence_edges_with_material_support(
             resolved_sequence_edges,
@@ -1140,6 +1149,21 @@ def prepare_template_lane(
     if material_compartments is not None:
         placement_sequence_edges = (*placement_sequence_edges, *extra_edges)
         topology_sequence_edges = (*topology_sequence_edges, *extra_edges)
+    contact_separator_reads = ()
+    if terminal_stock_faces is not None and not material_budget.exhausted:
+        from .native_contact_separator import observe_native_contact_separators
+
+        reference = next((read.reference for attempt in terminal_stock_faces.attempts for read in attempt.stock_reads
+                          if read.evidence is not None), None)
+        original_contacts = observe_contact_edges(topology_sequence_edges, separator_bands, sequence_measurement_sets)
+        contact_separator_reads = observe_native_contact_separators(field, sequence_baseline.query, original_contacts,
+            topology_sequence_edges, broad_material_edges, sequence_measurement_sets, content_observations,
+            reference, template.gap_prior_px.maximum, material_budget)
+    compartment_work = material_budget.work(material_budget.retained_bytes if any(
+        item is not None for item in (material_compartments, guarded_ordinals, leading_role_stage,
+                                      separator_face_stage, terminal_stock_faces)) else 0)
+    compartment_values = 0 if compartment_work is None else compartment_work.value_visit_bound
+    compartment_bytes = 0 if compartment_work is None else compartment_work.retained_bytes
     placement_sequence_edge_ids = frozenset(
         item.observation_id for item in placement_sequence_edges
     )
@@ -1271,6 +1295,8 @@ def prepare_template_lane(
         native_leading_role_stage=leading_role_stage,
         native_separator_face_stage=separator_face_stage,
         native_stock_partition=native_stock_partition,
+        native_terminal_stock_faces=terminal_stock_faces,
+        native_contact_separator_reads=contact_separator_reads,
     )
     template = measurement_plan.template_spec
     provisional_phase = fit_template_phase(
@@ -1396,6 +1422,11 @@ def prepare_template_lane(
         separator_bands,
         sequence_measurement_sets,
     )
+    if contact_separator_reads:
+        refutations = {read.refutation.contact_id: read.refutation for read in contact_separator_reads
+                       if read.refutation is not None}
+        contact_edge_observations = tuple(replace(item, separator_refutation=refutations.get(item.observation_id))
+                                          for item in contact_edge_observations)
     overlap_edge_pair_observations = observe_overlap_edge_pairs(
         topology_sequence_edges,
         separator_bands,

@@ -1254,8 +1254,11 @@ def fit_template_phase(
     if not source_clipped_retention.record_scan_count:
         source_clipped_retention = None
 
-    physically_refuted_contacts = {item.observation_id for item in contact_edges if item.interior_refutation is not None}
-    if physically_refuted_contacts:
+    physically_refuted_contacts = {item.observation_id for item in contact_edges
+        if item.interior_refutation is not None}
+    stock_refuted_contacts = {item.observation_id for item in contact_edges
+        if item.separator_refutation is not None}
+    if physically_refuted_contacts or stock_refuted_contacts:
         from .native_contact_photo_span import ContactPhotoSpanRefutation
 
         single_photo_overlaps = {item.physical_edge_id: item.interior_refutation.measured_photo_edges
@@ -1274,8 +1277,13 @@ def fit_template_phase(
             return bound_candidate is not None and any(
                 disproved_relation(relation) for relation in bound_candidate.fit.adjacency_relations)
 
+        def shares_measured_separator(candidate):
+            return any(isinstance(item, ContactRelation) and item.contact_observation_id in stock_refuted_contacts
+                       for item in candidate.fit.adjacency_relations)
+
         canonical_projection_records = tuple(record for record in canonical_projection_records
-            if not uses_refuted_contact(record[0]) and not uses_refuted_contact(record[1]))
+            if not uses_refuted_contact(record[0]) and not uses_refuted_contact(record[1])
+            and not shares_measured_separator(record[1] or record[0]))
 
     def respects_phase_anchor_authority_ceiling(
         candidate: _candidate_model._BoundFit,
@@ -1284,14 +1292,16 @@ def fit_template_phase(
             candidate.fit, effective_phase_anchor_authority_ceiling)
 
     interior_starts = frozenset() if source_domain is None else frozenset(source_domain.interior_start_boundaries)
+    terminal_stock = () if source_domain is None else source_domain.terminal_stock_protections
 
     def crossed_front(candidate):
-        return bool(interior_starts) and candidate is not None and any(
-            binding is not None and binding.observation_id in interior_starts
-            and role.role == BoundaryRole.START for role, binding in zip(
-                candidate.fit.template.roles, candidate.fit.role_bindings, strict=True))
+        return candidate is not None and (
+            any(item.rejects_selected_outer(candidate.fit) for item in terminal_stock)
+            or bool(interior_starts) and any(binding is not None and binding.observation_id in interior_starts
+                and role.role == BoundaryRole.START for role, binding in zip(
+                    candidate.fit.template.roles, candidate.fit.role_bindings, strict=True)))
 
-    if interior_starts:
+    if interior_starts or terminal_stock:
         canonical_projection_records = tuple((original, projected, projection)
             for original, projected, projection in canonical_projection_records
             if not crossed_front(original if projected is None else projected))

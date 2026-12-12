@@ -138,7 +138,7 @@ def photo_frame_output_source(common, initial_source, *, source_output_count):
 
 
 def validate_photo_frame_report(lane, production, measurement, *, layout, source_geometry,
-                                source_output_count, read_proof):
+                                source_output_count, read_proof, native_contact_separator_reads=()):
     """Reconstruct the original context before replaying all physical owners."""
     batch, attempt = read_photo_frame_output_records(
         production, source_output_count=source_output_count, read_proof=read_proof)
@@ -283,7 +283,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
                     source_scan_geometry=source_geometry, sequence_fit=phase.best,
                     global_lattice_authority=lattice, cross_fit=prepared.cross_competition.best,
                     width_axis=width_axis, height_axis=height_axis, width_authority_px=width,
-                    height_authority_px=height, template=phase.template)
+                    height_authority_px=height, template=phase.template,
+                    terminal_stock_protections=prepared.phase_input.source_domain.terminal_stock_protections)
         except ValueError:
             outer = None
     primary_id = lane["placement_proposal"]["placement_id"]
@@ -305,7 +306,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         layout=layout, outer_placement=outer,
         additional_retained_temporary_bytes=0 if qualification is None else qualification.work.retained_byte_bound,
         verify_scoped_exterior=True,
-        native_stock_partition=None if stock is None else read_proof(stock, NativeStockPartition))
+        native_stock_partition=None if stock is None else read_proof(stock, NativeStockPartition),
+        native_contact_separator_reads=native_contact_separator_reads)
     return prepared
 
 

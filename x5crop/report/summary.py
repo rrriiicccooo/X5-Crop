@@ -248,11 +248,15 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                    if lane.prepared.native_separator_face_stage is not None else {}),
                 **({"native_stock_partition":lane.prepared.native_stock_partition}
                    if lane.prepared.native_stock_partition is not None else {}),
+                **({"native_terminal_stock_faces": lane.prepared.native_terminal_stock_faces,
+                    "native_contact_separator_reads": lane.prepared.native_contact_separator_reads}
+                   if lane.prepared.native_terminal_stock_faces is not None else {}),
                 **({
                     "native_raster_raw_bands": lane.prepared.raw_material_bands,
                     "native_raster_content": core.content_occupancy,
                 }
                    if lane.prepared.native_stock_partition is not None or lane.prepared.guarded_raster_ordinals is not None
+                   or lane.prepared.native_terminal_stock_faces is not None
                    or lane.prepared.native_aperture_compartments is not None
                    and lane.prepared.native_aperture_compartments.raster_measurement is not None else {}),
                 **({

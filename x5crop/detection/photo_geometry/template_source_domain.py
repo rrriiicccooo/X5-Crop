@@ -9,6 +9,7 @@ from .axis_layout import axis_interval
 from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import AuthoritySide, BoundaryAxis
 from .native_terminal_padding_model import NativeSourceTerminalPadding
+from .native_terminal_stock_protection import TerminalStockProtection
 from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation
 from .output_model import sampling_authority_bounds, source_boundary_sides
 from .template_model import SequenceFit
@@ -24,6 +25,7 @@ class PhaseSourceDomain:
     width_axis: BoundaryAxis
     terminal_padding: tuple[NativeSourceTerminalPadding, ...] = ()
     interior_start_boundaries: tuple[ObservationId, ...] = ()
+    terminal_stock_protections: tuple[TerminalStockProtection, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -50,6 +52,13 @@ class PhaseSourceDomain:
                 or self.interior_start_boundaries and self.sampling_authority_box != Box(
                     0, 0, self.source_extent.width, self.source_extent.height)):
             raise ValueError('leading photo role counterevidence requires its complete original source')
+        if (any(not isinstance(item, TerminalStockProtection)
+                or item.lane_id != self.lane_id or item.width_axis != self.width_axis
+                for item in self.terminal_stock_protections)
+                or len({item.role for item in self.terminal_stock_protections}) != len(self.terminal_stock_protections)
+                or self.terminal_stock_protections and self.sampling_authority_box != Box(
+                    0, 0, self.source_extent.width, self.source_extent.height)):
+            raise ValueError("terminal stock protection requires its complete original source")
         source_boundary_sides(self.sampling_authority_box, self.source_extent)
 
     def validate_registration(

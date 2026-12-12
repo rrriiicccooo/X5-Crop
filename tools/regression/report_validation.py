@@ -27,6 +27,9 @@ from x5crop.detection.photo_geometry.native_raster_guarded_partition import Guar
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
 from x5crop.detection.photo_geometry.native_separator_face_extension import SeparatorFaceExtensionStage
 from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
+from x5crop.detection.photo_geometry.native_terminal_stock_faces import NativeTerminalStockFaces
+from x5crop.detection.photo_geometry.native_terminal_stock_protection import terminal_stock_protections
+from x5crop.detection.photo_geometry.native_contact_separator import NativeContactSeparatorRead
 from x5crop.detection.photo_geometry.template_phase_model import SourceFrameWidthTopologyAssessment
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.template_phase_output import CompletePhaseOutputProof
@@ -2570,6 +2573,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      PhaseProjectionSnapshotPortfolio, ProjectionSnapshotWork, SeparatorPitchInput, GuardedRasterOrdinalEvidence,
                      NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork,
                      NativeFrameContactStage, NativeLeadingRoleStage, SeparatorFaceExtensionStage, NativeStockPartition,
+                     NativeTerminalStockFaces, NativeContactSeparatorRead,
                      SourceFrameWidthTopologyAssessment):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
@@ -2899,7 +2903,8 @@ def _validate_finalization(
             elif common is not None and lane.get("selected_placement_id") == common["placement_id"]:
                 stock = lane.get("native_stock_partition")
                 validate_common_h_output(common, expected_source_extent=expected_source_extent,
-                    native_stock_partition=None if stock is None else _read_common_proof(stock, NativeStockPartition))
+                    native_stock_partition=None if stock is None else _read_common_proof(stock, NativeStockPartition),
+                    native_contact_separator_reads=_read_contact_separator_reads(lane))
                 _validate_selected_output_reuse(lane)
             else:
                 for footprint in lane["output_footprints"]:
@@ -3032,6 +3037,7 @@ def _validate_independent_phase_attempt(
         width_authority_px=placement.width_authority_px,
         height_authority_px=placement.height_authority_px,
         template=diagnostic.fit.template, placement_id=placement.placement_id,
+        terminal_stock_protections=terminal_stock_protections(source_domain),
     )
     replay = replace(replay, enclosing_support_aperture_authority=replace(
         replay.enclosing_support_aperture_authority,
@@ -3125,6 +3131,7 @@ def _validate_independent_phase_compose_failure(review, lane_id, source_domain):
             width_authority_px=axis_interval(box, width_axis),
             height_authority_px=axis_interval(box, height_axis),
             template=review.phase_diagnostic.fit.template, placement_id="review-compose-failure-replay",
+            terminal_stock_protections=terminal_stock_protections(source_domain),
         )
     except ValueError as error:
         if str(error) != review.failure.detail:
@@ -3491,7 +3498,7 @@ def _validate_independent_phase_context(
                           if scope.scope_id == phase.current_competition_scope_id), None)
     if current_scope is not None and current_scope.source_domain is not None:
         captured = current_scope.source_domain
-        if replace(captured, terminal_padding=(), interior_start_boundaries=()) != source_domain:
+        if replace(captured, terminal_padding=(), interior_start_boundaries=(), terminal_stock_protections=()) != source_domain:
             raise ValueError("terminal source scope changed canonical lane geometry")
         source_domain = captured
     if portfolio.source_clipped_phase_retention is not None and (
@@ -3538,6 +3545,11 @@ def _validate_independent_phase_context(
     for refit in portfolio.intrinsic_refits:
         if build_intrinsic_phase_refit(phase_input, refit.original_diagnostic) != refit:
             raise ValueError("intrinsic phase Review refit or work is not reproducible")
+
+
+def _read_contact_separator_reads(lane):
+    return tuple(_read_common_proof(row, NativeContactSeparatorRead)
+                 for row in lane.get("native_contact_separator_reads", ()))
 
 
 def _validate_geometry(
@@ -3713,11 +3725,21 @@ def _validate_geometry(
         stock_raw, face_raw = lane.get("native_stock_partition"), lane.get("native_separator_face_stage")
         stock = None if stock_raw is None else _read_common_proof(stock_raw, NativeStockPartition)
         face = None if face_raw is None else _read_common_proof(face_raw, SeparatorFaceExtensionStage)
+        terminal_raw = lane.get("native_terminal_stock_faces")
+        terminal = None if terminal_raw is None else _read_common_proof(terminal_raw, NativeTerminalStockFaces)
         if (stock is None) != (face is None):
             raise ValueError("native stock partition and original faces must keep the same measurement owner")
         validate_native_compartment_work(native_work, compartments, lane, record["measurement"],
                                          measurement_plans[lane_id].pixel_bounds, read_proof=_read_common_proof,
-                                         guarded=guarded_ordinals, leading=leading, separator_face=face)
+                                         guarded=guarded_ordinals, leading=leading, separator_face=face,
+                                         terminal_stock=terminal)
+        from .native_terminal_stock_report import validate_terminal_stock_report
+
+        protected_terminals, separator_reads = validate_terminal_stock_report(terminal, lane,
+            record["measurement"], measurement_plans[lane_id], native_work, read_proof=_read_common_proof)
+        if any((() if scope.source_domain is None else scope.source_domain.terminal_stock_protections)
+               != protected_terminals for scope in scopes):
+            raise ValueError("phase competition lost its independently measured terminal protection")
         stock_inputs = None
         if stock is not None:
             from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
@@ -3761,7 +3783,8 @@ def _validate_geometry(
         assessed = tuple(_read_common_proof(item, PhaseCandidateAdjacencyAssessment) for item in assessments)
         if any(item.fit.template.template_id != lane.get("template_id") for item in assessed) or (
             assessed and lane.get("phase_status") == PhaseFitStatus.RESOLVED.value
-            and assessed[0].state == EvidenceState.CONTRADICTED
+            and (assessed[0].state == EvidenceState.CONTRADICTED
+                 or any(item.rejects_selected_outer(assessed[0].fit) for item in protected_terminals))
         ):
             raise ValueError("source lane contradicts its final native adjacency evidence")
         if "common_h_output" not in lane:
@@ -3770,7 +3793,8 @@ def _validate_geometry(
         if common is not None and common.get("exterior_cross_stage") is not None and (
                 common["exterior_cross_stage"]["source_id"] != record["measurement"]["source_id"]):
             raise ValueError("common output borrowed exterior evidence from another TIFF")
-        validate_common_h_output(common, expected_source_extent=expected_source_extent, native_stock_partition=stock)
+        validate_common_h_output(common, expected_source_extent=expected_source_extent, native_stock_partition=stock,
+                                 native_contact_separator_reads=separator_reads)
         _common_authority_record(lane)
         _validate_complete_height_source(lane, holder=matched_holder)
         if common is not None:
@@ -4159,7 +4183,8 @@ def _validate_geometry(
                 "contact relation leaves the registered contact observations"
             )
         if phase_status == PhaseFitStatus.RESOLVED.value and any(
-            item["interior_refutation"] is not None and item["observation_id"] in contact_relations
+            (item["interior_refutation"] is not None or item["separator_refutation"] is not None)
+            and item["observation_id"] in contact_relations
             for item in lane["contact_edge_observations"]
         ):
             raise ValueError("resolved placement used a physically refuted shared edge")
@@ -5338,7 +5363,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             if (domain is not None and domain['interior_start_boundaries'] != read_rejected
                     or raw_leading is not None and production['native_leading_role_content']
                     != record['development']['measurement']['content_occupancy']
-                    or production.get('native_stock_partition') is not None
+                    or (production.get('native_stock_partition') is not None
+                        or production.get('native_terminal_stock_faces') is not None)
                     and production.get('native_raster_content') != record['development']['measurement']['content_occupancy']):
                 raise ValueError('leading photo role changed its original phase or source content')
             from .contact_material_validation import validate_original_contact_material_inputs
@@ -5597,6 +5623,7 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
         common = lane["common_h_output"]
         stock_raw = production_lane.get("native_stock_partition")
         stock = None if stock_raw is None else _read_common_proof(stock_raw, NativeStockPartition)
+        separator_reads = _read_contact_separator_reads(production_lane)
         validate_common_h_output(
             common,
             expected_source_extent=WorkspaceExtent(**record["measurement"]["source_extent"]),
@@ -5604,11 +5631,13 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
             cross_registration_work=lane["cross_registration_work"],
             phase_best=lane["phase_competition"]["best"],
             native_stock_partition=stock,
+            native_contact_separator_reads=separator_reads,
         )
         prepared_native=validate_photo_frame_report(lane, production_lane, development["measurement"],
             layout=record["measurement"]["layout"],
             source_geometry=original_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry),
-            source_output_count=production_geometry["output_slot_count"], read_proof=_read_common_proof)
+            source_output_count=production_geometry["output_slot_count"], read_proof=_read_common_proof,
+            native_contact_separator_reads=separator_reads)
         from .current_output_validation import validate_current_output_context
         validate_current_output_context(lane, production_lane, prepared_native, read_proof=_read_common_proof)
         from .source_native_size_validation import validate_source_native_size_context

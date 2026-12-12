@@ -42,6 +42,7 @@ from x5crop.detection.photo_geometry.native_support_connections import (
     native_support_connections_applicable, validate_native_support_connection_replay,
 )
 from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
+from x5crop.detection.photo_geometry.native_contact_separator import NativeContactSeparatorRead
 from x5crop.detection.photo_geometry.template_registration import cross_membership_storage_bound
 from x5crop.run_local_identity import source_identity_scope
 
@@ -303,6 +304,7 @@ def validate_photo_frame_output_replay(
     collection_only: bool = False,
     verify_scoped_exterior: bool = False,
     native_stock_partition: NativeStockPartition | None = None,
+    native_contact_separator_reads: tuple[NativeContactSeparatorRead, ...] = (),
 ) -> PhotoFrameCrossCollection | None:
     """Reproduce every Frame interpretation, work receipt, and fixed window.
 
@@ -329,7 +331,10 @@ def validate_photo_frame_output_replay(
                 or layout not in ("horizontal", "vertical")
                 or outer_placement is not None and (not isinstance(outer_placement, FormatPlacement)
                     or outer_placement.photo_frame_measurement_scope is not None)
-                or native_stock_partition is not None and not isinstance(native_stock_partition, NativeStockPartition)):
+                or native_stock_partition is not None and not isinstance(native_stock_partition, NativeStockPartition)
+                or type(native_contact_separator_reads) is not tuple
+                or any(not isinstance(item, NativeContactSeparatorRead)
+                       for item in native_contact_separator_reads)):
             raise ValueError("photo-frame output replay requires typed original source and proof roots")
         if native_stock_partition is not None:
             source = prepared.phase_input.source_domain.source_extent
@@ -396,7 +401,9 @@ def validate_photo_frame_output_replay(
             frame_output_inputs = dict(phase=prepared.phase_competition, source_geometry=source_geometry,
                 lane=prepared.lane, layout=layout, width_authority_px=prepared.width_authority_px,
                 height_authority_px=prepared.height_authority_px, outer_placement=outer_placement,
-                source_output_count=source_output_count, native_stock_partition=native_stock_partition)
+                source_output_count=source_output_count, native_stock_partition=native_stock_partition,
+                terminal_stock_protections=prepared.phase_input.source_domain.terminal_stock_protections,
+                contact_separator_reads=native_contact_separator_reads)
             if verify_scoped_exterior or saved_collection.scoped_stock_front is not None:
                 polarity = getattr(prepared, 'sequence_polarity_views', None)
                 bands = prepared.phase_input.separator_bands

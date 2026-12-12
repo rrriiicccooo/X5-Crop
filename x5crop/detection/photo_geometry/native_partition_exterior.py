@@ -235,6 +235,34 @@ def partition_exterior_plan(partition, scope, protected_trace, *, source_id=None
         return None
 
 
+def contact_anchored_exterior_plan(reads, scope, protected_trace, *, source_id):
+    """Read complete original exterior columns tied to independently measured stock rails."""
+    domain = scope.domain
+    shape = ((domain.source_extent.width, domain.source_extent.height) if domain.width_axis.value == "x"
+             else (domain.source_extent.height, domain.source_extent.width))
+    trace_length, normal_length = shape
+    anchors = tuple(read.refutation.exterior_anchor for read in reads
+        if read.refutation is not None and read.refutation.exterior_anchor is not None
+        and (read.plan.source_id, read.plan.lane_id, read.plan.width_axis, read.plan.source_shape)
+        == (source_id, scope.original_top_query.lane_id, domain.width_axis, shape))
+    if (len({anchor.trace_px for anchor in anchors}) < 2
+            or len({anchor.exterior_rgb for anchor in anchors}) != 1):
+        return None
+    first = max(0, math.floor(protected_trace.minimum + .5))
+    past = min(trace_length, math.ceil(protected_trace.maximum + .5))
+    if not 0 <= first < past <= trace_length:
+        return None
+    anchor = min(anchors, key=lambda item: (abs(item.trace_px - protected_trace.center), item.trace_px))
+    guard = SPEC.transition_gap_px(scope.original_top_query.boundary_axis_scale_px_per_mm.maximum)
+    first, past = min(first, anchor.trace_px), max(past, anchor.trace_px + 1)
+    sides = tuple(PartitionExteriorSide(length + guard + 1, ((anchor.trace_px, length),))
+                  for length in anchor.prefix_lengths)
+    try:
+        return PartitionExteriorPlan(normal_length, (first, past), protected_trace, anchor.exterior_rgb, guard, sides)
+    except ValueError:
+        return None
+
+
 def replay_partition_exterior(plan, prefixes):
     protected = _protected_interval_from_prefixes(plan, prefixes)
     return (None if protected is None else

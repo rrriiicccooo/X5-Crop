@@ -1099,6 +1099,8 @@ def _build_independent_phase_review(
                     width_authority_px=lane.width_authority_px,
                     height_authority_px=lane.height_authority_px,
                     template=fit.template,
+                    terminal_stock_protections=(() if lane.phase_input.source_domain is None else
+                        lane.phase_input.source_domain.terminal_stock_protections),
                     placement_id=(run_local_id(
                         "independent-cross-runner-review-placement",
                         lane.lane.domain.lane_id,

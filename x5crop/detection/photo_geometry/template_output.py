@@ -533,6 +533,8 @@ def _frame_boundary_residuals(
         )
         for boundary in (frame.start, frame.end)
     }
+    terminal_extents = {item.role: item.required_source_normal_px for item in placement.terminal_stock_protections
+                        if item.at_frame(frame.lane_ordinal, placement.output_slot_count)}
     scope = getattr(placement, 'photo_frame_measurement_scope', None)
     scoped_native_spans = {} if scope is None or not orientation_slope else {
         native.observation.observation_id: FiniteInterval(traces[0] - .5, traces[-1] + .5)
@@ -584,6 +586,9 @@ def _frame_boundary_residuals(
                 # the direct parent's state once, instead of combining an
                 # independent full-W shift with an already shifted state.
                 departure = max(departure,raw_departure)
+            if boundary.role in terminal_extents:
+                departure = max(departure, _sequence_outward_departure(
+                    boundary.role, terminal_extents[boundary.role], position, direction))
             if boundary.role in scoped_extrapolations:
                 for observed in scoped_extrapolations[boundary.role]:
                     departure = max(departure, _sequence_outward_departure(boundary.role, observed, position, direction))

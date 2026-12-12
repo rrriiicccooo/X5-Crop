@@ -1,11 +1,13 @@
 """Contract checks for exact original-stock partition exterior replay."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
 from x5crop.domain import FiniteInterval, WorkspaceExtent
+from x5crop.detection.photo_geometry.native_contact_separator import _exact_exterior_anchor
 from x5crop.detection.photo_geometry.native_exterior_cross_support import (
     ExteriorCrossReplay, ExteriorCrossStage,
 )
@@ -51,6 +53,16 @@ class PartitionExteriorReplayTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(observation, protected_normal_interval_px=FiniteInterval(1, 18))
 
+    def test_exact_exterior_stops_outward_of_the_measured_stock(self):
+        plan = SimpleNamespace(core_interval=(50, 60), exterior_kernels=(2, 4, 1))
+        ray = np.full((20, 3), self.color, dtype=np.uint16)
+        ray[4:15] = (90, 90, 90)
+        signed = (np.asarray([14]), np.asarray([13]))
+        anchor = _exact_exterior_anchor(plan, 2, ray, signed)
+        self.assertEqual((anchor.trace_px, anchor.exterior_rgb, anchor.prefix_lengths),
+                         (52, self.color, (4, 5)))
+        self.assertIsNone(_exact_exterior_anchor(plan, 2, ray, (np.asarray([17]), signed[1])))
+        self.assertIsNone(_exact_exterior_anchor(plan, 2, ray, (np.asarray([11]), signed[1])))
 
 if __name__ == "__main__":
     unittest.main()

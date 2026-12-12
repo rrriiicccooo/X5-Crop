@@ -17,6 +17,7 @@ from .interval_math import (
 )
 from .model import BoundaryAxis, BoundaryRole, PositionSource
 from .native_support_connection_model import NativeSupportConnectionConstraint
+from .native_terminal_stock_protection import TerminalStockProtection
 from .output_model import FrameBoundaryGeometry, OutputBoundaryUse
 from .source_geometry import SourceScanGeometry
 from .template_cross_model import CrossFit
@@ -161,6 +162,7 @@ class FormatPlacement:
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
     native_support_connections: tuple[NativeSupportConnectionConstraint, ...] = ()
     native_support_protections: tuple[NativeSupportConnectionConstraint, ...] = ()
+    terminal_stock_protections: tuple[TerminalStockProtection, ...] = ()
 
     def __post_init__(self) -> None:
         template = self.sequence_fit.template
@@ -241,6 +243,11 @@ class FormatPlacement:
                 item.physical_line_region
         if any(not item.interior_intervals_px for item in self.native_support_protections):
             raise ValueError('retained interior protection requires a completed original native segment')
+        if (any(not isinstance(item, TerminalStockProtection) or item.lane_id != self.lane_id
+                or item.width_axis != self.width_axis or not item.matches_selected_inner(self.sequence_fit)
+                for item in self.terminal_stock_protections)
+                or len({item.role for item in self.terminal_stock_protections}) != len(self.terminal_stock_protections)):
+            raise ValueError("placement terminal protection borrowed another source role")
         for frame in self.frames:
             for boundary in (frame.top, frame.bottom, frame.start, frame.end):
                 if boundary.line.source_axis_long != self.width_axis:
@@ -769,6 +776,7 @@ def compose_format_placement(
     placement_id: str | None = None,
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None,
     native_support_connections: tuple[NativeSupportConnectionConstraint, ...] = (),
+    terminal_stock_protections: tuple[TerminalStockProtection, ...] = (),
 ) -> FormatPlacement:
     """Compose fixed-size frames once from one sequence/cross fit pair."""
     if not lane_id or not isinstance(frame_spec, FramePhysicalSpec):
@@ -933,6 +941,8 @@ def compose_format_placement(
             for frame in frames
         ),
     )
+    terminal_stock_protections = tuple(item for item in terminal_stock_protections
+                                       if item.matches_selected_inner(sequence_fit))
     identity = placement_id or run_local_id(
         "template-placement",
         lane_id,
@@ -941,6 +951,7 @@ def compose_format_placement(
         realized_geometry_identity,
         *(() if not native_support_connections else
           (tuple(item.connection_id for item in native_support_connections),)),
+        *(() if not terminal_stock_protections else (terminal_stock_protections,)),
     )
     return FormatPlacement(
         placement_id=identity,
@@ -953,6 +964,7 @@ def compose_format_placement(
         cross_fit=cross_fit,
         photo_frame_measurement_scope=photo_frame_measurement_scope,
         native_support_connections=native_support_connections,
+        terminal_stock_protections=terminal_stock_protections,
         width_axis=width_axis,
         height_axis=height_axis,
         width_authority_px=width_authority_px,

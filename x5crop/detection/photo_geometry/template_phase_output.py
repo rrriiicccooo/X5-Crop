@@ -1049,6 +1049,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             width_axis=lane.width_axis, height_axis=lane.height_axis,
             width_authority_px=lane.width_authority_px, height_authority_px=lane.height_authority_px,
             template=fit.template,
+            terminal_stock_protections=(() if scope.source_domain is None else scope.source_domain.terminal_stock_protections),
             placement_id=run_local_id("phase-member-output", scope.scope_id, member.record_ordinal))
         if placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED:
             gaps.append(PhaseMemberOutputGap.ENCLOSING_APERTURE_CONFLICT)

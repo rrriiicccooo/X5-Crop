@@ -114,6 +114,11 @@ def plan_raster_axis_coverage(placement: FormatPlacement, phase, source_extent: 
         if left.maximum >= right.minimum:
             return None
         extent = FiniteInterval(left.minimum - 0.5, right.maximum + 0.5)
+        for guard in placement.terminal_stock_protections:
+            if guard.at_frame(frame.lane_ordinal, placement.output_slot_count):
+                outer = guard.required_source_normal_px
+                extent = FiniteInterval(min(extent.minimum, outer.minimum - .5),
+                                        max(extent.maximum, outer.maximum + .5))
         if extent.minimum < -0.5 or extent.maximum > long_length - 0.5:
             return None
         extents.append(extent)

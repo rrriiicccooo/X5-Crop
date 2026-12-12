@@ -3973,6 +3973,18 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 区间、原宽高、坐标和保护范围仍完整参加输出。普通和开发报告绑定原来源、测量计划、原生角色及同一源工作
 池，复算接面、各次片基读数、连接和完整分区。
 
+当完整片带分区仍未闭合，`native_terminal_stock_faces.py` 可核验原末端片基的内外两面。外侧沿原测线
+读取到真实 TIFF 边界，层内连接同一片基，内侧连接三个独立空间区的原场景。片基颜色只取自同一来源已登记
+的内部分隔。已证外面排除该面作为首张 START 或末张 END 的解释，实际输出仍保护该面的完整原生外包。
+
+`native_contact_separator.py` 以原查询内的两面及完整横向测线核验局部正宽片基。同一材料分量须跨越
+所有原测线，在相同一段连续厚度内接到 TIFF 两侧，且原片基的两面分别连接三个空间区内的不同场景。
+反证只作用于把同一条已登记边用于该 Contact 的解释。原解释账本和其余拓扑继续参与核验。两道独立
+分隔均实测同一种精确外缘颜色后，`native_partition_exterior.py` 可从同源接点逐列核验已闭合相位的
+短轴保护。只收紧连续连到 TIFF 外边的同色像素，保留实测边和与外缘色不同的全部原图区域。
+源池在每次局部读取前核验完整读取的最坏上界，实际颜色阶段沿用同一原图费用账本。普通和开发报告复验
+原生关联、已付费阶段和逐格固定窗口。宽高、内容保护与自动准入沿用整源合同。
+
 低坐标端的外缘经原图复核后，`native_curved_aperture.py` 从已登记的原测线读取不透光引片及其首个明暗过渡。
 测量范围由该端原图接点、第一道已确认分隔和三个横向区的原占据观察共同确定。两个尺度的有符号过渡必须
 各自连到全套原测线。原引片的连续不透光测量需连到同一片基连通域，另一侧需连到同一画面的三个原场景格。
@@ -4853,6 +4865,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_carrier_color_extent.py` | 按同格实测片材及全部独立原色域核验目标全宽外部 |
 | `photo_geometry/native_exterior_cross_support.py` | 核验从已独立确认照片外侧贯通待测区的原 RGB 过渡，为保留解释的推断 BOTTOM 提供完整外侧界限 |
 | `photo_geometry/native_separator_face_extension.py`、`native_stock_partition.py` | 原分隔双面、同一片基到真实外缘的连接、片带终端及照片分区 |
+| `photo_geometry/native_terminal_stock_faces.py`、`native_contact_separator.py` | 真实末端片基的两面及原接触边的独立正宽分隔证据 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

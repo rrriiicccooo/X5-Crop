@@ -1,0 +1,416 @@
+"""Replay the ordinary-report terminal stock proof.
+
+This module is intentionally a report-side replay.  It does not run the TIFF
+detector again and it never treats ``evidence`` as an authority by itself.  A
+caller supplies the typed source ledger (query, edges, raw transition rows,
+raw material bands, outer-material roster, occupancy and the complete native
+work receipt).  The report stage supplies the exact terminal ray RGB, tile
+medians, material masks and film references that were paid for by the original
+run.  The replay then derives the plans again, consumes the same work steps,
+and recomputes terminal connected-component evidence from the stored median
+and mask.
+
+The ordinary report does not retain a full RGB crop for the material mask.
+Consequently this module proves the mask's canonical shape, padding, connected
+component and terminal topology, but does not claim to independently
+reclassify every RGB pixel.  A release caller must keep that limitation in its
+qualification policy (or provide an additional full-crop mask check).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from types import SimpleNamespace
+from typing import Mapping
+
+import numpy as np
+
+from x5crop.domain import ObservationId
+from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
+from x5crop.detection.photo_geometry.measurement_model import (
+    BroadMaterialTraceObservation, PhotoBoundaryMeasurementQuery,
+)
+from x5crop.detection.photo_geometry.model import (
+    BoundaryAxis, BoundaryEvidenceState,
+)
+from x5crop.detection.photo_geometry.native_compartment_work import (
+    NativeCompartmentStage, NativeCompartmentStepWork, NativeCompartmentWork,
+)
+from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference
+from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
+from x5crop.detection.photo_geometry.native_raster_guarded_partition import guarded_stock_donors
+from x5crop.detection.photo_geometry.native_separator_face_extension import _separator_face_candidates
+from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_exterior_palettes
+from x5crop.detection.photo_geometry.native_terminal_stock_faces import (
+    NativeTerminalStockFaces, TerminalStockFaceAttempt,
+    TerminalStockFacePlan, TerminalStockFaceRead, terminal_stock_face_plans,
+    terminal_stock_output_protections, terminal_stock_reference_radii,
+    terminal_stock_scene_contacts, terminal_stock_suffix_reaches_outer_face,
+)
+from x5crop.detection.photo_geometry.observation_types import (
+    BoundaryEdgeObservation,
+    OuterMaterialBoundaryObservation, SeparatorBandMeasurementBasis,
+    SeparatorBandObservation, SeparatorMaterialPolarity,
+)
+from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
+
+from .native_compartment_validation import (
+    _RasterWorkReplay, _replay_prior_exterior_work, _replay_stock_work,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalStockReplayInputs:
+    """Typed, independently registered inputs required by the replay.
+
+    ``source_shape`` is the canonical ordered shape used by the terminal
+    stage, i.e. ``(normal, transverse)`` rather than the TIFF's Y/X shape.
+    ``raw`` is the complete transition ledger used to rebuild both original
+    faces and strict film-material windows.  Its keys may be either
+    ``ObservationId`` or their string representation; the replay normalizes
+    both to the same immutable lookup.
+    """
+
+    source_id: str
+    lane_id: str
+    query: PhotoBoundaryMeasurementQuery
+    source_shape: tuple[int, int]
+    sequence_edges: tuple[BoundaryEdgeObservation, ...]
+    raw_bands: tuple[SeparatorBandObservation, ...]
+    raw: Mapping[ObservationId | str, BroadMaterialTraceObservation]
+    outer_material: tuple[OuterMaterialBoundaryObservation, ...]
+    occupancy: ContentOccupancyObservationSet
+    direction: int
+    maximum_gap: float
+    work: NativeCompartmentWork
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalStockReplayResult:
+    """Verified typed result and the exact portion of the shared work ledger."""
+
+    source_id: str
+    lane_id: str
+    query_id: str
+    stage: NativeTerminalStockFaces
+    protections: tuple[TerminalStockProtection, ...]
+    consumed_work: tuple[NativeCompartmentStepWork, ...]
+    next_work: NativeCompartmentStepWork | None
+    remaining_work: tuple[NativeCompartmentStepWork, ...]
+    verified_supported_attempts: int
+    mask_topology_recomputed: bool = True
+    independent_pixel_mask_recomputed: bool = False
+
+
+def _strict_hex(value: object, *, byte_count: int, label: str) -> bytes:
+    if type(value) is not str or value.lower() != value or len(value) != 2 * byte_count:
+        raise ValueError(f"native terminal {label} is not the canonical original byte span")
+    try:
+        return bytes.fromhex(value)
+    except ValueError as error:
+        raise ValueError(f"native terminal {label} is not hexadecimal") from error
+
+
+def _normalize_raw(raw: Mapping[ObservationId | str, BroadMaterialTraceObservation]):
+    if not isinstance(raw, Mapping):
+        raise ValueError("native terminal transition ledger is not a mapping")
+    normalized = {}
+    for identity, point in raw.items():
+        if not isinstance(identity, (str, ObservationId)):
+            raise ValueError("native terminal transition identity is not typed")
+        key = ObservationId(str(identity))
+        if key in normalized and normalized[key] != point:
+            raise ValueError("native terminal transition ledger has duplicate identities")
+        normalized[key] = point
+    return normalized
+
+
+def _validate_inputs(inputs: TerminalStockReplayInputs) -> None:
+    if not isinstance(inputs, TerminalStockReplayInputs):
+        raise TypeError("terminal stock replay requires TerminalStockReplayInputs")
+    if (not inputs.source_id or not inputs.lane_id or not inputs.query.query_id
+            or inputs.query.lane_id != inputs.lane_id
+            or type(inputs.direction) is not int or inputs.direction not in (-1, 1)
+            or len(inputs.source_shape) != 2
+            or any(type(value) is not int or value <= 0 for value in inputs.source_shape)
+            or not math.isfinite(float(inputs.maximum_gap))
+            or inputs.maximum_gap < 0.0
+            or not isinstance(inputs.work, NativeCompartmentWork)
+            or inputs.work.source_id != inputs.source_id
+            or inputs.work.lane_id != inputs.lane_id):
+        raise ValueError("native terminal replay inputs lost their source, lane, axis or work binding")
+    if inputs.query.boundary_axis not in (BoundaryAxis.X, BoundaryAxis.Y):
+        raise ValueError("native terminal replay query has no registered boundary axis")
+    if len({edge.observation_id for edge in inputs.sequence_edges}) != len(inputs.sequence_edges):
+        raise ValueError("native terminal replay sequence edges are not unique")
+    if len({band.observation_id for band in inputs.raw_bands}) != len(inputs.raw_bands):
+        raise ValueError("native terminal replay raw bands are not unique")
+    if len({item.observation_id for item in inputs.outer_material}) != len(inputs.outer_material):
+        raise ValueError("native terminal replay outer-material roster is not unique")
+    if not isinstance(inputs.occupancy, ContentOccupancyObservationSet):
+        raise ValueError("native terminal replay has no typed registered occupancy")
+
+
+def _replay_exterior_preflights(inputs: TerminalStockReplayInputs, work: _RasterWorkReplay) -> None:
+    if work.next is not None and work.next.stage == NativeCompartmentStage.SOURCE_EXTERIOR:
+        _replay_prior_exterior_work(
+            SimpleNamespace(source_id=inputs.source_id, source_shape=inputs.source_shape), inputs, work,
+        )
+    if work.next is not None and work.next.stage == NativeCompartmentStage.STOCK_EXTERIOR_PALETTE:
+        if (not all(_separator_face_candidates(inputs.raw_bands))
+                or not reserve_stock_exterior_palettes(inputs.source_shape, inputs.query, work)):
+            raise ValueError("native terminal work changed the original exterior palette preflight")
+
+
+def _decode_outer_rgb(plan: TerminalStockFacePlan, encoded: str) -> np.ndarray:
+    first, past = plan.outer_read_interval
+    values = len(plan.outer_face.rays) * (past - first) * 3
+    raw = _strict_hex(encoded, byte_count=2 * values, label="outer RGB")
+    try:
+        return np.frombuffer(raw, dtype="<u2").reshape(len(plan.outer_face.rays), past - first, 3)
+    except ValueError as error:
+        raise ValueError("native terminal outer RGB has an invalid ray shape") from error
+
+
+def _decode_medians(plan: TerminalStockFacePlan, encoded: str) -> np.ndarray:
+    box = plan.source_box
+    tiles = box.width // plan.stride
+    values = box.height * tiles * 3
+    raw = _strict_hex(encoded, byte_count=4 * values, label="tile medians")
+    codes = np.frombuffer(raw, dtype="<u4")
+    if np.any(codes > 131070):
+        raise ValueError("native terminal tile medians changed their uint16 precision")
+    return codes.reshape(box.height, tiles, 3) * 0.5
+
+
+def _read_mask(encoded: str, plan: TerminalStockFacePlan) -> np.ndarray:
+    shape = (plan.source_box.height, plan.source_box.width)
+    try:
+        mask = _unpack(encoded, shape)
+    except (TypeError, ValueError) as error:
+        raise ValueError("native terminal material mask is malformed") from error
+    if _pack(mask) != encoded:
+        raise ValueError("native terminal material mask is not canonical")
+    return mask
+
+
+def _validate_read_evidence(
+    plan: TerminalStockFacePlan,
+    read: TerminalStockFaceRead,
+    median: np.ndarray,
+) -> None:
+    material = _read_mask(read.material_mask_hex, plan)
+    recomputed = terminal_stock_scene_contacts(plan, median, material)
+    if recomputed != read.evidence:
+        raise ValueError("native terminal proof success marker disagrees with rederived scene contacts")
+
+
+def _replay_attempt(
+    attempt: TerminalStockFaceAttempt,
+    expected: TerminalStockFacePlan,
+    inputs: TerminalStockReplayInputs,
+    work: _RasterWorkReplay,
+    reference_cache: dict[int, NativeFilmMaterialReference | None],
+    donor: SeparatorBandObservation,
+) -> bool:
+    if attempt.plan != expected:
+        raise ValueError("native terminal attempt changed its independently derived plan")
+    plan = expected
+    first, past = plan.outer_read_interval
+    sites = (past - first) * len(plan.outer_face.rays)
+    retained = 4096 + 12 * sites
+    work.reserve(
+        NativeCompartmentStage.TERMINAL_STOCK_SUFFIX,
+        128 * sites,
+        retained + 128 * sites,
+        retain=retained,
+    )
+    profiles = _decode_outer_rgb(plan, attempt.original_outer_rgb_hex)
+    scale = inputs.query.boundary_axis_scale_px_per_mm.maximum
+    reaches = terminal_stock_suffix_reaches_outer_face(plan, profiles, scale)
+    if not reaches:
+        if attempt.original_face_medians_hex or attempt.stock_reads:
+            raise ValueError("native terminal retained a median or stock read after a failed suffix")
+        return False
+
+    box = plan.source_box
+    sites = box.width * box.height
+    retained = 4096 + 24 * box.height * (box.width // plan.stride)
+    work.reserve(
+        NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
+        128 * sites,
+        retained + 32 * sites,
+        retain=retained,
+    )
+    median = _decode_medians(plan, attempt.original_face_medians_hex)
+    radii = terminal_stock_reference_radii(plan)
+    reads = tuple(attempt.stock_reads)
+    read_index = 0
+    supported = False
+    edges = {edge.observation_id: edge for edge in inputs.sequence_edges}
+    raw = _normalize_raw(inputs.raw)
+    evidence = SimpleNamespace(source_shape=inputs.source_shape)
+    replay_inputs = SimpleNamespace(query=inputs.query, source_edges=edges, points=raw)
+    for radius in radii:
+        read = None
+        if radius not in reference_cache:
+            # A failed _read_stock attempt has no report payload.  Its absence
+            # is meaningful and is replayed as reference=None below.
+            if read_index < len(reads) and reads[read_index].reference.radius_px == radius:
+                read = reads[read_index]
+                read_index += 1
+                reference_cache[radius] = read.reference
+            else:
+                reference_cache[radius] = None
+            _replay_stock_work(
+                donor,
+                reference_cache[radius],
+                radius,
+                evidence,
+                replay_inputs,
+                work,
+                NativeCompartmentStage.BARRIER_REFERENCE,
+            )
+        else:
+            reference = reference_cache[radius]
+            if reference is not None:
+                if read_index >= len(reads) or reads[read_index].reference.radius_px != radius:
+                    raise ValueError("native terminal omitted a cached stock read payload")
+                read = reads[read_index]
+                read_index += 1
+                if read.reference != reference:
+                    raise ValueError("native terminal changed a shared stock reference")
+            elif read_index < len(reads) and reads[read_index].reference.radius_px == radius:
+                raise ValueError("native terminal recorded a read for a failed cached stock reference")
+
+        reference = reference_cache[radius]
+        if reference is None:
+            continue
+        facets = len(reference.planes)
+        retained = 4096 + (sites + 3) // 4
+        temporary = retained + 64 * sites + 32 * facets * box.height * min(32, box.width)
+        work.reserve(
+            NativeCompartmentStage.TERMINAL_STOCK_CONTACT,
+            (256 + 16 * facets) * sites,
+            temporary,
+            retain=retained,
+        )
+        if read is None:
+            raise ValueError("native terminal stock reference lacks its report read")
+        _validate_read_evidence(plan, read, median)
+        if read.evidence is not None:
+            supported = True
+            break
+    if read_index != len(reads):
+        raise ValueError("native terminal retained an unconsumed stock read")
+    if supported and read_index < len(reads):
+        raise ValueError("native terminal continued reading after a supported proof")
+    return supported
+
+
+def replay_terminal_stock_faces(
+    stage: NativeTerminalStockFaces,
+    inputs: TerminalStockReplayInputs,
+    *,
+    expected_protections: tuple[TerminalStockProtection, ...] | None = None,
+) -> TerminalStockReplayResult:
+    """Replay one ordinary-report terminal stock stage.
+
+    The returned ``protections`` are freshly constructed typed
+    ``TerminalStockProtection`` values.  ``consumed_work`` stops immediately
+    before the next unrelated stage (normally ``CONTACT_STOCK_PLAN``), so a
+    caller can pass the same cursor to the next validator without dropping
+    paid failed attempts.
+    """
+    _validate_inputs(inputs)
+    if not isinstance(stage, NativeTerminalStockFaces):
+        raise TypeError("native terminal replay requires a typed terminal stock stage")
+    if not stage.attempts or not isinstance(stage.donor_band_id, ObservationId):
+        raise ValueError("native terminal stage has no complete donor or attempts")
+    if any(
+        attempt.plan.source_id != inputs.source_id
+        or attempt.plan.lane_id != inputs.lane_id
+        or attempt.plan.query_id != inputs.query.query_id
+        or attempt.plan.source_shape != inputs.source_shape
+        or attempt.plan.width_axis != inputs.query.boundary_axis
+        or attempt.plan.direction != inputs.direction
+        for attempt in stage.attempts
+    ):
+        raise ValueError("native terminal stage changed its source, lane, query or axis binding")
+
+    raw = _normalize_raw(inputs.raw)
+    edges = {edge.observation_id: edge for edge in inputs.sequence_edges}
+    exterior_ids = {
+        identity
+        for item in inputs.outer_material
+        for identity in (item.boundary_edge_observation_id, item.exterior_edge_observation_id)
+    }
+    donor_candidates = tuple(
+        band
+        for band in inputs.raw_bands
+        if band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
+        and band.evidence_state == BoundaryEvidenceState.SUPPORT
+        and band.material_polarity == SeparatorMaterialPolarity.DARK
+        and all(
+            identity in edges and identity not in exterior_ids
+            for identity in (band.left_edge_observation_id, band.right_edge_observation_id)
+        )
+    )
+    donors = guarded_stock_donors(donor_candidates)
+    if not donors or stage.donor_band_id != donors[0].observation_id:
+        raise ValueError("native terminal changed its independently guarded stock donor")
+    donor = donors[0]
+    if stage.donor_band_id not in {band.observation_id for band in inputs.raw_bands}:
+        raise ValueError("native terminal donor left the original raw band ledger")
+
+    expected_plans = terminal_stock_face_plans(
+        inputs.source_id,
+        inputs.query,
+        inputs.source_shape,
+        edges,
+        raw,
+        inputs.outer_material,
+        donor,
+        inputs.occupancy,
+        inputs.direction,
+    )
+    if tuple(attempt.plan for attempt in stage.attempts) != expected_plans:
+        raise ValueError("native terminal stage changed its complete original plan roster")
+
+    work = _RasterWorkReplay(inputs.work)
+    _replay_exterior_preflights(inputs, work)
+    size = inputs.occupancy.occupied_cell_count
+    work.reserve(
+        NativeCompartmentStage.TERMINAL_STOCK_PLAN,
+        4096 + 256 * size + 256 * (len(inputs.sequence_edges) + len(inputs.raw_bands)
+                                    + len(inputs.outer_material)),
+        8192 + 512 * size + 256 * len(inputs.sequence_edges),
+    )
+    reference_cache: dict[int, NativeFilmMaterialReference | None] = {}
+    supported = 0
+    for attempt, plan in zip(stage.attempts, expected_plans, strict=True):
+        supported += _replay_attempt(attempt, plan, inputs, work, reference_cache, donor)
+    if not supported:
+        raise ValueError("native terminal stage was retained without a rederived supported proof")
+
+    protections = terminal_stock_output_protections(stage, inputs.sequence_edges)
+    if expected_protections is not None and protections != tuple(expected_protections):
+        raise ValueError("native terminal output protections changed after typed replay")
+    return TerminalStockReplayResult(
+        source_id=inputs.source_id,
+        lane_id=inputs.lane_id,
+        query_id=inputs.query.query_id,
+        stage=stage,
+        protections=protections,
+        consumed_work=tuple(inputs.work.steps[:work.index]),
+        next_work=work.next,
+        remaining_work=tuple(inputs.work.steps[work.index:]),
+        verified_supported_attempts=supported,
+    )
+
+__all__ = [
+    "TerminalStockReplayInputs",
+    "TerminalStockReplayResult",
+    "replay_terminal_stock_faces",
+]

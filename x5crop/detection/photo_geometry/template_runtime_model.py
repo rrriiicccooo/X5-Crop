@@ -37,6 +37,8 @@ from .measurement_model import (
 from .model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole, QueryPurpose, MINIMUM_INDEPENDENT_SUPPORT_REGIONS
 from .native_separator_face_extension import SeparatorFaceExtensionStage, certified_separator_face_extensions
 from .native_stock_partition import NativeStockPartition
+from .native_terminal_stock_faces import NativeTerminalStockFaces, terminal_stock_output_protections
+from .native_contact_separator import NativeContactSeparatorRead
 from .registered_measurement import registered_baseline_query_groups
 from .broad_material_association import BroadAssociationState, broad_family_sources_supported
 from .observation_types import (
@@ -391,6 +393,8 @@ class RegisteredTemplateLane:
     native_leading_role_stage: NativeLeadingRoleStage | None = field(default=None, kw_only=True)
     native_separator_face_stage: SeparatorFaceExtensionStage | None = field(default=None, kw_only=True)
     native_stock_partition: NativeStockPartition | None = field(default=None, kw_only=True)
+    native_terminal_stock_faces: NativeTerminalStockFaces | None = field(default=None, kw_only=True)
+    native_contact_separator_reads: tuple[NativeContactSeparatorRead, ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.measurement_plan, TemplateMeasurementPlan):
@@ -455,13 +459,19 @@ class RegisteredTemplateLane:
         guarded = self.guarded_raster_ordinals
         front = self.native_leading_role_stage
         extension = self.native_separator_face_stage
-        sources = sum(item is not None for item in (compartments, guarded, front, extension))
+        terminal_stock_faces = self.native_terminal_stock_faces
+        sources = sum(item is not None for item in (compartments, guarded, front, extension, terminal_stock_faces))
         if ((bool(sources) != (native_work is not None and native_work.retained_bytes > 0))
                 or sources > 1
                 or front is not None and (not isinstance(front, NativeLeadingRoleStage)
                     or front.source_id != native_work.source_id or front.lane_id != self.lane.domain.lane_id)
                 or extension is not None and (not isinstance(extension, SeparatorFaceExtensionStage)
                     or extension.source_id != native_work.source_id)
+                or terminal_stock_faces is not None and not isinstance(terminal_stock_faces, NativeTerminalStockFaces)
+                or any(not isinstance(read, NativeContactSeparatorRead)
+                       or terminal_stock_faces is None or read.plan.source_id != native_work.source_id
+                       or read.plan.lane_id != self.lane.domain.lane_id or read.plan.width_axis != self.width_axis
+                       for read in self.native_contact_separator_reads)
                 or guarded is not None and (not isinstance(guarded, GuardedRasterOrdinalEvidence)
                     or guarded.source_id != native_work.source_id or guarded.lane_id != self.lane.domain.lane_id
                     or guarded.width_axis != self.width_axis or len(guarded.partition.compartments) != self.output_slot_count)
@@ -959,6 +969,14 @@ class PreparedTemplateLane(RegisteredTemplateLane):
         domain = self.phase_input.source_domain
         if (() if domain is None else domain.interior_start_boundaries) != expected_front_roles:
             raise ValueError('prepared phase changed its original leading role counterevidence')
+        expected_stock = terminal_stock_output_protections(self.native_terminal_stock_faces, self.phase_input.observations)
+        if (() if domain is None else domain.terminal_stock_protections) != expected_stock:
+            raise ValueError("prepared phase changed its original terminal stock protection")
+        refutations = {read.refutation.contact_id: read.refutation for read in self.native_contact_separator_reads
+                       if read.refutation is not None}
+        if any(item.separator_refutation != refutations.get(item.observation_id)
+               for item in self.phase_input.contact_edge_observations):
+            raise ValueError("prepared phase changed its measured positive separator refutations")
         snapshots = self.phase_projection_snapshots
         if ((None if snapshots is None else snapshots.work) != self.measurement_work.projection_snapshot_work
                 or snapshots is not None and not isinstance(snapshots, PhaseProjectionSnapshotPortfolio)):

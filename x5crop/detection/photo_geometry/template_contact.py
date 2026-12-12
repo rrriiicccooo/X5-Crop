@@ -18,6 +18,7 @@ from .measurement_model import PhotoBoundaryMeasurementSet
 from .model import BoundaryEvidenceState, BoundaryRole
 from .native_contact_material import NativeContactInteriorProof
 from .native_contact_photo_span import ContactPhotoSpanRefutation
+from .native_contact_separator_model import NativeContactSeparatorRefutation
 from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation
 from .physical_identity import physical_observation_id
 from .template_direct_role_authority import (
@@ -43,6 +44,7 @@ class ContactEdgeObservation:
     authority_bases: tuple[ContactEdgeAuthorityBasis, ...]
     qualified_anchor_roles: tuple[BoundaryRole, ...]
     interior_refutation: NativeContactInteriorProof | ContactPhotoSpanRefutation | None = None
+    separator_refutation: NativeContactSeparatorRefutation | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -66,6 +68,10 @@ class ContactEdgeObservation:
             or self.interior_refutation is not None and (
                 not isinstance(self.interior_refutation, (NativeContactInteriorProof, ContactPhotoSpanRefutation))
                 or self.interior_refutation.shared_edge_id != self.physical_edge_id)
+            or self.separator_refutation is not None and (
+                not isinstance(self.separator_refutation, NativeContactSeparatorRefutation)
+                or self.separator_refutation.contact_id != self.observation_id
+                or self.separator_refutation.shared_edge_id != self.physical_edge_id)
         ):
             raise ValueError("contact edge observation is invalid")
 

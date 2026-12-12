@@ -134,6 +134,8 @@ def _compose(
 ) -> FormatPlacement | None:
     if sequence_fit is None or cross_fit is None:
         return None
+    from .native_terminal_stock_protection import terminal_stock_protections
+
     try:
         return compose_format_placement(
             lane_id=prepared.lane.domain.lane_id,
@@ -147,6 +149,7 @@ def _compose(
             width_authority_px=prepared.width_authority_px,
             height_authority_px=prepared.height_authority_px,
             template=prepared.template_spec,
+            terminal_stock_protections=terminal_stock_protections(prepared.phase_input.source_domain),
         )
     except ValueError:
         return None
@@ -527,10 +530,13 @@ def reconstruct_photo_geometry(
             from .native_photo_exterior_stage import apply_scoped_photo_exterior
             photo_frame_cross = apply_scoped_photo_exterior(photo_frame_cross, lane.measurement_sets, field, content)
             if photo_frame_cross is not None and photo_frame_cross.complete:
+                from .native_terminal_stock_protection import terminal_stock_protections
+
                 frame_output_inputs = dict(phase=lane.phase_competition, source_geometry=cross_recovery_source or geometry,
                     lane=lane.lane, layout=layout, width_authority_px=lane.width_authority_px,
                     height_authority_px=lane.height_authority_px, outer_placement=best,
-                    source_output_count=resolved.output_slot_count)
+                    source_output_count=resolved.output_slot_count,
+                    terminal_stock_protections=terminal_stock_protections(lane.phase_input.source_domain))
                 from .native_stock_front_stage import (
                     SourceStockFrontMeasurement, build_scoped_stock_front, stock_front_applicable, stock_front_width_limits,
                 )
@@ -569,7 +575,8 @@ def reconstruct_photo_geometry(
                     exterior_observe=observe_frame_exterior,
                     exterior_value_visit_bound=max(0, exterior_remaining),
                     exterior_prior_retained_bytes=exterior_retained, partial_contact_stage=contact_stage,
-                    native_stock_partition=lane.native_stock_partition)
+                    native_stock_partition=lane.native_stock_partition,
+                    contact_separator_reads=lane.native_contact_separator_reads)
                 common_h_output=photo_frame_output_attempt.common_output
                 common_h_authority=photo_frame_output_attempt.authority
         if global_common_size_recovery_required(lane,common_h_output,common_h_authority,
