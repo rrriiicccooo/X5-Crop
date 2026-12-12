@@ -490,6 +490,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "measurement_work": typed_read_model(measurement_work),
             "base_cross_registration": typed_read_model(base),
             "cross_input": typed_read_model(cross_input),
+            "phase_input": {"source_domain": None},
             "phase_competition": typed_read_model(phase),
             "search": {"coarse_strip_support": typed_read_model(coarse),
                        "sequence_profile": typed_read_model(polarity.sequence_profile),
