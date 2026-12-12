@@ -66,7 +66,7 @@ class NativeTextureBatchContractTest(unittest.TestCase):
                 self.assertEqual(tuple(item.query for item in actual), queries)
         np.testing.assert_array_equal(field.source_rgb, before)
 
-    def test_tiles_visit_only_original_rgb_rectangles_and_bound_the_live_row_count(self):
+    def test_complete_union_is_measured_once_inside_original_rgb_rectangles(self):
         field = _field()
         for axis in BoundaryAxis:
             queries = _queries(field, axis)
@@ -92,8 +92,8 @@ class NativeTextureBatchContractTest(unittest.TestCase):
                     'x5crop.detection.photo_geometry.native_texture_batch.paired_native_texture_profiles', observe):
                 actual = measure_native_texture_batch(field, plan)
             self.assertEqual(len(actual), len(queries))
-            self.assertTrue(reads)
-            self.assertLess(len(reads), sum(query.observable for query in queries))
+            self.assertEqual(reads, [(run.axis_stop - run.axis_start, run.trace_width, 3)
+                                     for run in plan.runs])
 
     def test_touching_rectangles_do_not_measure_an_unregistered_crossing_pair(self):
         field = _field()

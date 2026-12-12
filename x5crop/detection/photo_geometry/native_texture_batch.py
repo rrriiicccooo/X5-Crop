@@ -205,6 +205,17 @@ def _query_profile(tiles, run, start, stop, *, coherent=False):
     return result
 
 
+def _measure_tile(field, run, exemplar, start, stop):
+    trace_start = exemplar.trace_coordinate_px - exemplar.trace_radius_px
+    trace_stop = exemplar.trace_coordinate_px + exemplar.trace_radius_px + 1
+    rgb = (field.source_rgb[trace_start:trace_stop, start:stop].transpose(1, 0, 2)
+           if exemplar.boundary_axis == BoundaryAxis.X else
+           field.source_rgb[start:stop, trace_start:trace_stop])
+    if run.coherent_enabled:
+        return paired_native_texture_profiles(rgb, run.gap_px)
+    return native_texture_profile(rgb), None
+
+
 def measure_native_texture_batch(
     field: PhotoBoundaryMeasurementField, plan: NativeTextureBatchPlan,
 ) -> tuple[NativeBackgroundTexture, ...]:
@@ -221,45 +232,60 @@ def measure_native_texture_batch(
     for run in plan.runs:
         tiles: dict[int, tuple[np.ndarray, np.ndarray | None]] = {}
         exemplar = plan.queries[run.query_indices[0]]
-        trace_start = exemplar.trace_coordinate_px - exemplar.trace_radius_px
-        trace_stop = exemplar.trace_coordinate_px + exemplar.trace_radius_px + 1
+        height = run.axis_stop - run.axis_start
+        whole = run.maximum_height >= height
+        raw_union = coherent_union = None
+        if whole:
+            raw_union, coherent_union = _measure_tile(field, run, exemplar, run.axis_start, run.axis_stop)
+            if raw_union.shape != (height - 1,) or (run.coherent_enabled and (
+                    coherent_union is None or coherent_union.shape != (height - run.kernel_px,))):
+                raise ValueError("native texture omitted part of the original union profile")
         for index in run.query_indices:
             query = plan.queries[index]
             start, stop = _axis_bounds(query)
-            first = (start - run.axis_start) // run.tile_values
-            last = (stop - 2 - run.axis_start) // run.tile_values
-            for expired in tuple(tiles):
-                if expired < first:
-                    del tiles[expired]
-            for tile_index in range(first, last + 1):
-                tile_start = run.axis_start + tile_index * run.tile_values
-                tile_stop = min(tile_start + run.maximum_height, run.axis_stop)
-                if tile_index not in tiles:
-                    rgb = (field.source_rgb[trace_start:trace_stop, tile_start:tile_stop].transpose(1, 0, 2)
-                           if exemplar.boundary_axis == BoundaryAxis.X else
-                           field.source_rgb[tile_start:tile_stop, trace_start:trace_stop])
-                    tiles[tile_index] = (paired_native_texture_profiles(rgb, run.gap_px)
-                        if run.coherent_enabled else (native_texture_profile(rgb), None))
-            profile = _query_profile(tiles, run, start, stop)
-            center = query.window_px + query.gap_px + 1
-            left = profile[center - query.gap_px - query.window_px:center - query.gap_px]
-            right = profile[center + query.gap_px:center + query.gap_px + query.window_px]
             coherent_profile = None
+            if whole:
+                # The first tile owns the entire measured union, including
+                # raw differences in the overlapping kernel tail.
+                lower, upper = start - run.axis_start, stop - run.axis_start
+                profile = raw_union[lower:upper - 1]
+                if query.coherent_observable:
+                    coherent_profile = coherent_union[lower:upper - run.kernel_px]
+            else:
+                first = (start - run.axis_start) // run.tile_values
+                last = (stop - 2 - run.axis_start) // run.tile_values
+                for expired in tuple(tiles):
+                    if expired < first:
+                        del tiles[expired]
+                for tile_index in range(first, last + 1):
+                    if tile_index not in tiles:
+                        tile_start = run.axis_start + tile_index * run.tile_values
+                        tile_stop = min(tile_start + run.maximum_height, run.axis_stop)
+                        tiles[tile_index] = _measure_tile(field, run, exemplar, tile_start, tile_stop)
+                profile = _query_profile(tiles, run, start, stop)
+                if query.coherent_observable:
+                    coherent_profile = _query_profile(tiles, run, start, stop, coherent=True)
+            center = query.window_px + query.gap_px + 1
+            left_start, right_start = center - query.gap_px - query.window_px, center + query.gap_px
+            left = profile[left_start:left_start + query.window_px]
+            right = profile[right_start:right_start + query.window_px]
             coherent_left = coherent_right = None
-            if query.coherent_observable:
-                coherent_profile = _query_profile(tiles, run, start, stop, coherent=True)
-                side_values = query.window_px-2*query.gap_px
-                left_start, right_start = center-query.gap_px-query.window_px, center+query.gap_px
-                coherent_left = float(coherent_profile[left_start:left_start+side_values].mean())
-                coherent_right = float(coherent_profile[right_start:right_start+side_values].mean())
+            # NumPy mean uses the same add reduction and division for these
+            # complete, one-dimensional float64 windows.
+            if coherent_profile is not None:
+                side_values = query.window_px - 2 * query.gap_px
+                coherent_left = float(np.add.reduce(coherent_profile[left_start:left_start + side_values])) / side_values
+                coherent_right = float(np.add.reduce(coherent_profile[right_start:right_start + side_values])) / side_values
             results[index] = NativeBackgroundTexture(
-                query, EvidenceState.SUPPORTED, float(left.mean()), float(right.mean()),
+                query, EvidenceState.SUPPORTED, float(np.add.reduce(left)) / query.window_px,
+                float(np.add.reduce(right)) / query.window_px,
                 EvidenceState.SUPPORTED if query.coherent_observable else EvidenceState.UNAVAILABLE,
                 coherent_left, coherent_right, NATIVE_COHERENT_TEXTURE_REVISION)
             # Query views must not keep expired tiles alive during the next
             # numerical kernel. Only the two explicit cache slots survive.
             del profile, left, right, coherent_profile
         tiles.clear()
+        del raw_union, coherent_union
     if any(result is None for result in results):
         raise ValueError("native texture batch omitted an original kernel")
     return tuple(results)

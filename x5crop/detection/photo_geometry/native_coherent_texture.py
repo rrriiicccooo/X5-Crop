@@ -25,6 +25,7 @@ from .native_texture_profile import (
 
 
 FIXED_FRACTION_BITS = 27
+MIN_GRID_ALIGNED_FLOAT32_LUMA = 2.0 ** (23 - FIXED_FRACTION_BITS)
 MAX_FIXED = (1 << 16) * (1 << FIXED_FRACTION_BITS)
 """Largest fixed-point luma value allowed by the registered uint16 domain."""
 
@@ -130,6 +131,11 @@ def _luma_to_fixed(luma: np.ndarray) -> np.ndarray:
     exactly representable at this scale. Range and precision are checked
     instead of silently rounding a changed input.
     """
+    # At and above this lower bound the float32 ULP is a multiple of
+    # 2**-27. The extrema then establish finiteness, range and alignment.
+    if (luma.dtype == np.float32 and luma.min() >= MIN_GRID_ALIGNED_FLOAT32_LUMA
+            and luma.max() <= 1 << 16):
+        return np.ldexp(luma, FIXED_FRACTION_BITS).astype(np.int64)
     scaled = np.empty(luma.shape, dtype=np.float64)
     np.ldexp(luma, FIXED_FRACTION_BITS, out=scaled)
     minimum = float(scaled.min())
@@ -258,10 +264,8 @@ def _coherent_value_terms(height: int, trace_width: int, gap_px: int) -> dict[st
             "total": 0,
         }
     _check_integer_prefix_domain(height, trace_width, kernel)
-    # Each term charges reads and writes of every materialized array.  The
-    # Keep the original 17-visit allowance for fixed conversion. Scalar
-    # min/max finiteness and exact scaled-integer equality replace redundant
-    # full-array checks; this optimization does not refund source work.
+    # Charge the original 17-visit allowance for fixed conversion, including
+    # windows whose extrema establish exact float32 alignment.
     fixed_conversion = 17 * height * trace_width
     trace_window_width = coherent_trace_width
     trace_cumulative = 2 * height * trace_width
