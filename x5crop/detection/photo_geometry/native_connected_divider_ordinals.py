@@ -37,7 +37,7 @@ from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_raster_guarded_partition import (
-    _original_pairs, _raw_aliases, guarded_direct_positions, guarded_planning_bounds,
+    _ordered_guards, _original_pairs, _raw_aliases, guarded_direct_positions, guarded_planning_bounds,
     guarded_stock_donors, reserve_guarded_ordinal_membership,
 )
 from .native_raster_raw_guards import RawDividerGuard, plan_raw_divider_guards
@@ -234,9 +234,8 @@ def _guarded_stock_origin(shape, query, edges, raw, measurements, bands, resolut
     guards = plan_raw_divider_guards(tuple(edges.values()), full, raw, traces,
         source_limits=(width, shape[0] - width), direction=template.direction, maximum_gap=maximum_gap,
         local_pairs=local, aliases=_raw_aliases(resolutions))
-    if (len(guards) != template.count - 1
-            or any(tuple(trace for trace, _, _ in item.trace_guards) != traces for item in guards)
-            or any(a.read_interval[1] >= b.read_interval[0] for a, b in zip(guards, guards[1:]))):
+    if (len(guards) != template.count - 1 or not _ordered_guards(guards)
+            or any(tuple(trace for trace, _, _ in item.trace_guards) != traces for item in guards)):
         return None
     stripe_intervals = tuple((math.ceil(first / step), past // step)
                              for first, past in (guard.read_interval for guard in guards))

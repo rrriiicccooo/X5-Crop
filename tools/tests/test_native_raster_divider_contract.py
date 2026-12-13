@@ -107,6 +107,32 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         self.assertIsNone(measure_partition_scene_inventory(
             pixels, shape, (wall,), content, query, self._STOCK_BOUNDS, template, self._budget()))
 
+    def test_blank_centre_finishes_only_the_missing_region_without_repeated_reads(self):
+        shape = (104, 40)
+        pixels = np.full((*shape, 3), 5000, dtype=np.uint16)
+        query = SimpleNamespace(boundary_axis=BoundaryAxis.Y, trace_positions_px=(3, 8, 14, 19, 25, 31, 36))
+        template = SimpleNamespace(count=2)
+        wall = (50, np.ones((4, shape[1]), dtype=bool))
+        cells = tuple(Box(x, y, x+1, y+1) for y in (8, 20, 21, 24, 33, 70, 75, 80, 85)
+                      for x in (8, 19, 30))
+        content = SimpleNamespace(occupied_cell_count=len(cells), observations=(
+            SimpleNamespace(observation_id=ObservationId("content:source"), source_cells=cells),))
+        pixels[10:50, 19] = 1000
+        args = shape, (wall,), content, query, self._STOCK_BOUNDS, template
+        proof = measure_partition_scene_inventory(pixels, *args, self._budget())
+        saved, _, _ = proof
+        measured = saved.measured_indices
+        self.assertEqual(len(measured), len(set(measured)))
+        first_centre = {i for i, box in enumerate(cells) if box.top < 50 and box.left == 19}
+        self.assertEqual(set(measured), first_centre | {bank[0] for bank in saved.representative_indices})
+        self.assertEqual(proof, measure_partition_scene_inventory(
+            None, *args, self._budget(), replay=saved, replay_colors=replay_measured_scene_cells))
+        with self.assertRaises(ValueError):
+            measure_partition_scene_inventory(None, *args, self._budget(),
+                replay=replace(saved, measured_indices=measured[:-1]), replay_colors=replay_measured_scene_cells)
+        pixels[8, 19] = 1000
+        self.assertIsNone(measure_partition_scene_inventory(pixels, *args, self._budget()))
+
     def _budget(self):
         return NativeCompartmentBudget(
             "source:test", "lane:test",

@@ -10,21 +10,19 @@ from x5crop.detection.photo_geometry.aggregate_edge_support import placement_seq
 from x5crop.detection.photo_geometry.model import (
     BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
 )
-from x5crop.detection.photo_geometry.native_aperture_raster import (
-    _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory, stock_reference_sampling,
-)
+from x5crop.detection.photo_geometry.native_aperture_raster import stock_reference_sampling
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import (
     _read_rgb as read_optical_rgb, clipped_optical_terminal_plan, measure_clipped_optical_compartments,
 )
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentWork
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
-    DividerOrdinalMeasurement, divider_stock_trace_intervals, match_divider_stock_runs,
+    DividerOrdinalMeasurement, divider_stock_limits, divider_stock_trace_intervals, match_divider_stock_runs,
     measure_divider_barrier, measure_divider_ordinals,
     plan_divider_stock, reserve_divider_ordinal_plan, source_divider_plans,
 )
 from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_divider_width import guarded_wall_id, guarded_width_evidence
-from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
+from x5crop.detection.photo_geometry.native_partition_scene_inventory import measure_partition_scene_inventory
 from x5crop.detection.photo_geometry.native_material_direct_rails import extend_measured_material_at_traces
 from x5crop.detection.photo_geometry.native_material_face_connection import observe_native_material_face_connection
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
@@ -61,13 +59,6 @@ def _read_source_inputs(lane, measurement, *, read_proof):
     shape = ((extent['width'],extent['height']) if data.query.boundary_axis==BoundaryAxis.X
              else (extent['height'],extent['width']))
     return data,original,edges,sources,occupancy,shape
-
-
-def _replay_scene_colors(proof, shape, occupancy, query, planes, work):
-    reserve_scene_inventory(work,occupancy.occupied_cell_count)
-    expected = _scene_candidate_cells(occupancy,(),query,source_limits=(0,shape[0]))
-    reserve_scene_color_reads(work,expected,len(planes),record_colors=True)
-    return replay_measured_scene_cells(expected,proof.original_scene_colors,query,planes)
 
 
 def _replay_paid_face(work, link, paid_core, pixels, query, group, increasing, direct, peer, edges, raw, references):
@@ -258,24 +249,27 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     short=SPEC.transition_gap_px(data.query.boundary_axis_scale_px_per_mm.maximum)
     runs=stock_candidate_runs(data.query,shape,stock,proof.stripe_medians_hex,minimum_length=2*short,
                              row_intervals=intervals)
-    plans = match_divider_stock_runs(source_plans, runs, template.gap_prior_px.maximum)
-    if (len(plans)!=template.count-1 or plans!=tuple((read.original_face_ids,read.plan) for read in proof.dividers)):
+    local = SPEC.local_window_px(data.query.boundary_axis_scale_px_per_mm.maximum)
+    plans = match_divider_stock_runs(source_plans, runs, template.gap_prior_px.maximum, local)
+    if (len(plans)!=template.count-1 or plans!=tuple((read.original_face_pairs,read.plan) for read in proof.dividers)):
         raise ValueError('divider ordinal proof changed its original ordered read zones')
     masks=[]
     planes=np.asarray(stock.planes)
+    limits = divider_stock_limits(budget, plans, shape[1], rgb.reshape(-1, 3), planes)
     for recorded in proof.dividers:
         first,past=recorded.plan.core_interval
         original_rgb=_raw_rgb(recorded.original_rgb_hex,(past-first,shape[1]))
-        read=measure_divider_barrier(original_rgb,recorded.plan,recorded.original_face_ids,planes,data.query,budget)
+        read = measure_divider_barrier(original_rgb, recorded.plan, recorded.original_face_pairs, planes,
+                                       data.query, budget, limits, verify_stock_mask=_verify_wall_mask)
         if read is None or read[0]!=recorded:
             raise ValueError('divider proof changed a literal original rail or material bridge')
         masks.append((first,read[1]))
-    cells=_replay_scene_colors(proof,shape,occupancy,data.query,planes,budget)
-    witnesses=tuple((box,region) for box,region,_ in cells)
-    partition=observe_material_partition(shape,tuple(masks),data.query.trace_positions_px,witnesses,trace_guard_px=1,
-        expected_photo_count=template.count,work_budget=budget)
-    if (partition!=proof.partition or any(len(item.intersected_ordinals)>1 for item in partition.unassigned)):
+    scene_read = measure_partition_scene_inventory(None, shape, tuple(masks), occupancy, data.query, planes,
+        template, budget, replay=proof.paired_scenes, replay_colors=replay_measured_scene_cells)
+    if scene_read is None or scene_read[2] != proof.partition:
         raise ValueError('divider proof changed its measured compartment or original scene association')
+    _, cells, partition = scene_read
+    witnesses=tuple((box,region) for box,region,_ in cells)
     positions=guarded_direct_positions(edges,original)
     reserve_guarded_ordinal_membership(budget,cells,positions)
     roles=NativeOrdinalRoleEvidence(template.direction,partition.compartments,witnesses,

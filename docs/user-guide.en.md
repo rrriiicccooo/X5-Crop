@@ -202,6 +202,9 @@ still has to pass protection checks for the whole photo.
 When all film-base dividers can be verified in the scan, the program can also check photo order against the image
 content in each compartment. The first and last compartments extend to the TIFF edges. Every crop must still pass
 the content protection and margin checks.
+When several edge pairs point to the same gap, X5 Crop checks the area they share for a continuous strip of film
+base. If the central samples show only blank film, it checks the remaining locations in that region. The entire
+scan stays in Review if the program cannot confirm which photo the boundaries belong to.
 When the photo order is confirmed and several short-axis positions remain plausible, measured separators and scan edges
 can establish the complete visible area of each photo. The fixed crop must protect that area and all uncertain pixels
 at the film end before automatic output.

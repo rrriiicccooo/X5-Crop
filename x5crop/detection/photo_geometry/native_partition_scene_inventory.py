@@ -107,9 +107,31 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
                           for index in bank[1:]}))
     if extra:
         observed += original_read(extra)
-    if not observed or len(colors) != len(first) + len(extra):
+    if len(colors) != len(first) + len(extra):
         return None
     indices = (*first, *extra)
+    # A long strip of blank stock can cover the centre of an entire
+    # compartment. Finish only the unsupported photo/region pairs, without
+    # moving their borders, re-reading a cell or choosing a template.
+    verified.update((parent, box) for box, _, parent in observed)
+    if any(cells[index] in verified for index in ambiguous):
+        return None
+    missing = {divmod(i, SPATIAL_SUPPORT_REGION_COUNT) for i, bank in enumerate(representatives)
+               if not any(cells[index] in verified for index in bank)}
+    if missing:
+        visits = 4096 + 64 * len(cells)
+        memory = 4096 + 96 * len(cells)
+        if not work.reserve(NativeCompartmentStage.APERTURE_SCENES, visits, memory, retain=16 * len(cells)):
+            return None
+        measured = set(indices)
+        remaining = tuple(index for i, part in enumerate(geometry.compartments) for index in part.witness_indices
+                          if index not in measured and (i, footprints[index][1]) in missing)
+        if not remaining:
+            return None
+        observed += original_read(remaining)
+        indices += remaining
+        if len(colors) != len(indices):
+            return None
     partition = _retain_measured_scenes(geometry, cells, indices, observed, work)
     if partition is None:
         return None
