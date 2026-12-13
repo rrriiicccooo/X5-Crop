@@ -64,7 +64,8 @@ def _replay_walls(proof, query, shape, reference, count, work, *, paired_termina
         elif len(reads) != len(plans):
             raise ValueError("optical stock skipped an original bounded core")
     complete = (count - 1 <= len(walls) <= count + 1 if paired_terminals else
-                len(walls) == count - 1 + (proof.terminal_collar is not None))
+                len(walls) == count - 1 + (proof.terminal_collar is not None
+                    or proof.topology is not None and proof.topology.front is not None))
     if work.exhausted or not donor_wall_closed or not complete:
         raise ValueError("optical stock lost its complete source walls")
     return walls, kernels
@@ -93,7 +94,7 @@ def replay_measured_scene_cells(cells, colors, query, planes):
     return tuple(witnesses)
 
 
-def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, read_proof):
+def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, read_proof, topology_roles=None):
     receipt, proof = attempt.work, attempt.protection
     signed = any(step.stage == NativeCompartmentStage.STOCK_OPTICAL_ORIGIN_PLAN for step in receipt.steps)
     polarity = read_proof(lane['sequence_polarity_views'], SequencePolarityProof)
@@ -113,6 +114,9 @@ def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, re
         donor_id, reference = donor.donor_band_id, read.reference
     if proof is None:
         return
+    topology = proof.topology
+    if (topology is None) != (topology_roles is None) or topology is not None and not signed:
+        raise ValueError("optical stock lost its signed topology owner")
     query = polarity.source.normalization_baseline.query
     axis = query.boundary_axis
     shape = (extent.width, extent.height) if axis == BoundaryAxis.X else (extent.height, extent.width)
@@ -124,14 +128,21 @@ def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, re
     if signed:
         reference = proof.stock_origin
         bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane['separator_bands'])
-        if reference is None or not replay_optical_stock_origin(reference, shape, query, polarity, bands, work):
+        if topology is not None:
+            from x5crop.detection.photo_geometry.native_optical_stock_origin import replay_signed_stock_origins
+
+            batch = replay_signed_stock_origins(topology.origins, shape, query, polarity, bands, work)
+            if batch.origin is None or batch.origin != reference:
+                raise ValueError("optical stock lost its unique signed donor")
+        elif reference is None or not replay_optical_stock_origin(reference, shape, query, polarity, bands, work):
             raise ValueError("optical stock changed its independently signed donor")
         donor_id = reference.plan.band_id
     if (reference is None or (proof.stock_origin is not None) != signed
             or (proof.source_id, proof.lane_id, proof.query_id, proof.donor_band_id) != (
                 source_id, lane['lane_id'], query.query_id, donor_id)):
         raise ValueError("optical stock changed its original source, query or donor")
-    content = lane.get('native_leading_role_content', lane.get('native_optical_content', ()))
+    content = (lane['native_raster_content'] if topology is not None else
+               lane.get('native_leading_role_content', lane.get('native_optical_content', ())))
     occupancy, = tuple(read_proof(row, ContentOccupancyObservationSet) for row in content
                        if row['lane_id'] == proof.lane_id)
     walls, kernels = _replay_walls(proof, query, shape, reference, count, work)
@@ -150,6 +161,14 @@ def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, re
     limits, exterior_rgb = terminals
     scenes = _replay_scenes(proof, occupancy, query, limits, np.asarray(reference.planes), work)
     collar = proof.terminal_collar
+    if topology is not None and topology.front is not None:
+        from x5crop.detection.photo_geometry.native_signed_stock_front import measure_signed_stock_front
+
+        front = measure_signed_stock_front(None, plan, walls, limits, scenes, query, polarity,
+            np.asarray(reference.planes), work, replay=topology.front)
+        if front is None:
+            raise ValueError("optical stock lost its terminal connection to the measured wall")
+        walls = walls[:-1] if front.increasing_side else walls[1:]
     if collar is not None:
         if not replay_optical_terminal_collar(collar, plan, walls, masks, contacts, limits, scenes, query,
                                              polarity, work):
@@ -158,7 +177,8 @@ def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, re
     partition = observe_material_partition(shape, tuple((wall.first, wall.material) for wall in walls),
         query.trace_positions_px, tuple((box, region) for box, region, _ in scenes),
         trace_guard_px=1, expected_photo_count=count, work_budget=work)
-    if partition is None or partition != proof.partition:
+    if (partition is None or partition != proof.partition
+            or any(len(item.intersected_ordinals) > 1 for item in partition.unassigned)):
         raise ValueError("optical stock changed the original connected photo compartments")
     plan, spans = optical_compartment_intervals(plan, partition, limits)
     if not reserve_optical_compartment_prefixes(plan, work):
@@ -167,6 +187,51 @@ def validate_optical_compartment_attempt(attempt, lane, extent, *, source_id, re
                      for blocks, side in zip(proof.exterior_prefix_masks, plan.rails, strict=True))
     exterior = OpticalExteriorObservation(plan, tuple(_pack(mask) for mask in masks),
         tuple(cut.tobytes().hex() for cut in cuts), tuple(prefix.tobytes().hex() for prefix in prefixes), exterior_rgb)
-    if (exterior != proof.exterior or measured_compartment_normal_intervals(exterior, spans) != proof.photo_intervals
+    if topology is not None:
+        from x5crop.detection.photo_geometry.native_optical_topology import measure_optical_topology
+
+        rebuilt = measure_optical_topology(None, batch, topology.front, walls, exterior, spans, scenes, cuts,
+            polarity, bands, topology_roles.fit, topology_roles.direct_role_authority, work, replay=topology)
+        if rebuilt is None:
+            raise ValueError("optical stock lost its measured role and connected scene proof")
+        intervals = tuple(zip(spans, rebuilt.columns.normal_intervals, strict=True))
+    else:
+        intervals = measured_compartment_normal_intervals(exterior, spans)
+    if (exterior != proof.exterior or intervals != proof.photo_intervals
             or work.work(work.retained_bytes) != receipt):
         raise ValueError("optical stock changed its measured protection or paid source work")
+
+
+def read_optical_topology(lane, read_proof):
+    from x5crop.detection.photo_geometry.native_optical_compartments import NativeOpticalCompartmentProtection
+
+    raw = lane.get("optical_stock_topology")
+    return None if raw is None else read_proof(raw, NativeOpticalCompartmentProtection)
+
+
+def validate_optical_topology_source_pixels(source, lane, *, read_proof):
+    """Repeat the complete original observation including unsuccessful donor searches."""
+    from types import SimpleNamespace
+    from x5crop.io.tiff import read_tiff
+    from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
+    from x5crop.detection.photo_geometry.native_optical_compartments import (
+        OpticalCompartmentAttempt, measure_optical_compartments,
+    )
+    from x5crop.detection.photo_geometry.template_adjacency_topology import PhaseCandidateAdjacencyAssessment
+
+    proof = read_optical_topology(lane, read_proof)
+    work = read_proof(lane["optical_topology_work"], NativeCompartmentWork)
+    roles = read_proof(lane["retained_adjacency_assessments"][0], PhaseCandidateAdjacencyAssessment)
+    phase = SimpleNamespace(best=roles.fit, direct_role_binding_authority=roles.direct_role_authority)
+    polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
+    bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane["separator_bands"])
+    occupancy, = tuple(read_proof(row, ContentOccupancyObservationSet) for row in lane["native_raster_content"]
+                       if row["lane_id"] == work.lane_id)
+    rgb, _, _ = read_tiff(source)
+    budget = NativeCompartmentBudget(work.source_id, work.lane_id, available_value_visits=work.available_value_visits,
+        persistent_input_bytes=work.persistent_input_bytes, maximum_temporary_bytes=work.maximum_temporary_bytes)
+    measured = measure_optical_compartments(SimpleNamespace(source_id=work.source_id, source_rgb=rgb),
+        polarity.source.normalization_baseline.query, occupancy, None, None, phase.best.template.count, budget,
+        polarity=polarity, bands=bands, topology_phase=phase)
+    if measured != OpticalCompartmentAttempt(work, proof):
+        raise ValueError("signed stock topology or its paid measurement differs from the original TIFF")

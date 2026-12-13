@@ -55,6 +55,39 @@ class OpticalStockOriginRead:
     planes: tuple[tuple[float, ...], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class SignedStockOriginBatch:
+    """The complete, bounded signed-origin search for one source."""
+
+    plans: tuple[OpticalStockOriginPlan, ...]
+    twice_median_rgb_hexes: tuple[str, ...]
+    signed_end_results: tuple[bool, ...]
+    origin: OpticalStockOriginRead | None
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.plans, tuple)
+                or not isinstance(self.twice_median_rgb_hexes, tuple)
+                or not isinstance(self.signed_end_results, tuple)
+                or len(self.plans) != len(self.twice_median_rgb_hexes)
+                or len(self.plans) != len(self.signed_end_results)
+                or any(not isinstance(plan, OpticalStockOriginPlan) for plan in self.plans)
+                or any(type(result) is not bool for result in self.signed_end_results)
+                or len(set(self.plans)) != len(self.plans)
+                or any(not isinstance(encoded, str) for encoded in self.twice_median_rgb_hexes)):
+            raise ValueError("signed stock origin lost its complete candidate ledger")
+        for plan, encoded in zip(self.plans, self.twice_median_rgb_hexes, strict=True):
+            expected = 24 * plan.coordinate_count * plan.tile_count
+            if (len(encoded) != expected or encoded.strip("0123456789abcdef")
+                    or len(encoded) % 2):
+                raise ValueError("signed stock origin lost a complete median read")
+        passing = tuple(index for index, result in enumerate(self.signed_end_results) if result)
+        if self.origin is not None:
+            if (not isinstance(self.origin, OpticalStockOriginRead)
+                    or len(passing) != 1 or self.origin.plan != self.plans[passing[0]]
+                    or self.origin.twice_median_rgb_hex != self.twice_median_rgb_hexes[passing[0]]):
+                raise ValueError("signed stock origin selected a non-unique or unrecorded plan")
+
+
 def anchored_stock_origin_wall(origin, band_interval, core_interval):
     low, high = origin.plan.sample_interval
     first, past = band_interval
@@ -139,28 +172,157 @@ def stock_origin_planes(samples):
         return ()
 
 
+def _signed_origin_source_medians(source, plan):
+    """Read one plan's complete original RGB stripe and return its receipt bytes."""
+    if (not isinstance(source, np.ndarray) or source.ndim != 3 or source.shape[2] != 3
+            or source.dtype != np.uint16):
+        return None
+    trace_first, trace_past = plan.trace_interval
+    coordinate_first, coordinate_past = plan.coordinate_interval
+    if (trace_first < 0 or trace_first >= trace_past or trace_past > source.shape[0]
+            or coordinate_first < 0 or coordinate_first >= coordinate_past
+            or coordinate_past > source.shape[1]
+            or (trace_past - trace_first) != plan.tile_count * plan.stride
+            or (coordinate_past - coordinate_first) != plan.coordinate_count):
+        return None
+    raw = source[trace_first:trace_past, coordinate_first:coordinate_past]
+    try:
+        values = raw.reshape(plan.tile_count, plan.stride, plan.coordinate_count, 3)
+    except ValueError:
+        return None
+    medians = np.median(values, axis=1).transpose(1, 0, 2)
+    return np.asarray(2 * medians, dtype="<u4").tobytes().hex()
+
+
+def _signed_origin_source_sample(source, plan):
+    if (not isinstance(source, np.ndarray) or source.ndim != 3 or source.shape[2] != 3
+            or source.dtype != np.uint16):
+        return None
+    start, stop = plan.sample_interval
+    if not 0 <= start < stop <= source.shape[1]:
+        return None
+    short = plan.kernels[0]
+    rays = tuple(trace + delta for trace in plan.traces for delta in (-short, 0, short))
+    if not rays or min(rays) < 0 or max(rays) >= source.shape[0]:
+        return None
+    try:
+        samples = source[np.asarray(rays), start:stop].reshape(-1, 3)
+    except (IndexError, ValueError):
+        return None
+    return np.asarray(samples, dtype="<u2").tobytes().hex()
+
+
+def _signed_origin_decode_medians(plan, encoded):
+    expected = 24 * plan.coordinate_count * plan.tile_count
+    if (not isinstance(encoded, str) or len(encoded) != expected
+            or encoded.strip("0123456789abcdef") or len(encoded) % 2):
+        return None
+    values = np.frombuffer(bytes.fromhex(encoded), dtype="<u4")
+    if values.size != plan.coordinate_count * plan.tile_count * 3 or np.any(values > 2 * 65535):
+        return None
+    return values.reshape(plan.coordinate_count, plan.tile_count, 3)
+
+
+def _signed_origin_decode_samples(plan, encoded):
+    expected = 12 * plan.sample_count
+    if (not isinstance(encoded, str) or len(encoded) != expected
+            or encoded.strip("0123456789abcdef") or len(encoded) % 2):
+        return None
+    values = np.frombuffer(bytes.fromhex(encoded), dtype="<u2")
+    if values.size != plan.sample_count * 3:
+        return None
+    return values.reshape(plan.sample_count, 3)
+
+
+def measure_signed_stock_origins(source, query, polarity, bands, work):
+    """Measure every candidate origin before permitting a unique donor."""
+    if (not isinstance(source, np.ndarray) or source.ndim != 3
+            or source.shape[2] != 3 or source.dtype != np.uint16):
+        return None
+    plans = optical_stock_origin_plans((source.shape[1], source.shape[0]), query, polarity, bands, work)
+    if not plans:
+        return None
+    reservations = tuple(reserve_optical_stock_origin(plan, work) for plan in plans)
+    if not all(reservations):
+        return None
+    return _read_signed_batch(source, plans)
+
+
+def _read_signed_batch(source, plans):
+    medians = tuple(_signed_origin_source_medians(source, plan) for plan in plans)
+    if any(encoded is None for encoded in medians):
+        return None
+    medians = tuple(encoded for encoded in medians if encoded is not None)
+    signed = tuple(
+        bool(stock_origin_has_signed_end(plan, _signed_origin_decode_medians(plan, encoded) * .5))
+        for plan, encoded in zip(plans, medians, strict=True)
+    )
+    passing = tuple(index for index, result in enumerate(signed) if result)
+    origin = None
+    if len(passing) == 1:
+        index = passing[0]
+        sample_hex = _signed_origin_source_sample(source, plans[index])
+        samples = None if sample_hex is None else _signed_origin_decode_samples(plans[index], sample_hex)
+        planes = None if samples is None else stock_origin_planes(samples)
+        if sample_hex is not None and samples is not None and planes:
+            origin = OpticalStockOriginRead(plans[index], medians[index], sample_hex, planes)
+    return SignedStockOriginBatch(plans, medians, signed, origin)
+
+
+def replay_signed_stock_origins(batch, shape, query, polarity, bands, work):
+    """Replay all recorded signed-origin candidates without trusting origin."""
+    if not isinstance(batch, SignedStockOriginBatch):
+        raise ValueError("signed stock origin replay requires a typed batch")
+    plans = optical_stock_origin_plans(shape, query, polarity, bands, work)
+    if plans != batch.plans:
+        raise ValueError("signed stock origin changed its complete candidate order")
+    reservations = tuple(reserve_optical_stock_origin(plan, work) for plan in plans)
+    if not all(reservations):
+        raise ValueError("signed stock origin exceeded its complete candidate allowance")
+    decoded = tuple(_signed_origin_decode_medians(plan, encoded)
+                    for plan, encoded in zip(plans, batch.twice_median_rgb_hexes, strict=True))
+    if any(values is None for values in decoded):
+        raise ValueError("signed stock origin replay lost a complete median read")
+    signed = tuple(
+        bool(stock_origin_has_signed_end(plan, values * .5))
+        for plan, values in zip(plans, decoded, strict=True)
+    )
+    if signed != batch.signed_end_results:
+        raise ValueError("signed stock origin changed its signed candidate results")
+    passing = tuple(index for index, result in enumerate(signed) if result)
+    origin = None
+    if len(passing) == 1:
+        index = passing[0]
+        saved = batch.origin
+        if (saved is None or saved.plan != plans[index]
+                or saved.twice_median_rgb_hex != batch.twice_median_rgb_hexes[index]):
+            raise ValueError("signed stock origin changed its unique recorded winner")
+        samples = _signed_origin_decode_samples(plans[index], saved.sample_rgb_hex)
+        if samples is None or not saved.planes or stock_origin_planes(samples) != saved.planes:
+            raise ValueError("signed stock origin changed its original sample hull")
+        origin = OpticalStockOriginRead(plans[index], batch.twice_median_rgb_hexes[index],
+                                        saved.sample_rgb_hex, saved.planes)
+    elif batch.origin is not None:
+        raise ValueError("signed stock origin retained authority without a unique winner")
+    return SignedStockOriginBatch(plans, batch.twice_median_rgb_hexes, signed, origin)
+
+
+def validate_signed_stock_origin_pixels(source, batch):
+    """Replay every candidate from the original TIFF and raise on any drift."""
+    if not isinstance(batch, SignedStockOriginBatch):
+        raise ValueError("signed stock origin validation requires a typed batch")
+    if _read_signed_batch(source, batch.plans) != batch:
+        raise ValueError("signed stock origin changed the original readings or selected donor")
+
+
 def observe_optical_stock_origin(source, query, polarity, bands, work):
     plans = optical_stock_origin_plans((source.shape[1], source.shape[0]), query, polarity, bands, work)
     if len(plans) != 1:
         return None
-    plan, = plans
-    if not reserve_optical_stock_origin(plan, work):
+    if not reserve_optical_stock_origin(plans[0], work):
         return None
-    low, high = plan.trace_interval
-    first, past = plan.coordinate_interval
-    raw_values = source[low:high, first:past].reshape(plan.tile_count, plan.stride, plan.coordinate_count, 3)
-    medians = np.median(raw_values, axis=1).transpose(1, 0, 2)
-    if not stock_origin_has_signed_end(plan, medians):
-        return None
-    start, stop = plan.sample_interval
-    short = plan.kernels[0]
-    rays = tuple(trace + delta for trace in plan.traces for delta in (-short, 0, short))
-    samples = source[np.asarray(rays), start:stop].reshape(-1, 3)
-    planes = stock_origin_planes(samples)
-    if not planes:
-        return None
-    return OpticalStockOriginRead(plan, np.asarray(2 * medians, dtype="<u4").tobytes().hex(),
-                                  np.asarray(samples, dtype="<u2").tobytes().hex(), planes)
+    batch = _read_signed_batch(source, plans)
+    return None if batch is None else batch.origin
 
 
 def replay_optical_stock_origin(read, shape, query, polarity, bands, work):

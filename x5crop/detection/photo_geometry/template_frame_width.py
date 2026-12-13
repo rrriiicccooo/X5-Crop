@@ -1188,8 +1188,10 @@ def source_stock_adjacency_support(fit, ordinal, gap, stock, native_edges, direc
                         and at_trace[trace].contains(point.maximum)) for trace, point in rays)):
             return None
         identities.append(binding.observation_id)
-    dividers = tuple(item for item in stock.divider_attempts if item is not None)[::stock.direction]
-    return SourceStockAdjacencySupport(stock.source_id, stock.query_id, dividers[ordinal - 1].plan.read_interval,
+    from .native_optical_topology import OpticalStockPartition
+    intervals = (stock.divider_intervals if isinstance(stock, OpticalStockPartition) else
+                 tuple(item.plan.read_interval for item in stock.divider_attempts if item is not None))
+    return SourceStockAdjacencySupport(stock.source_id, stock.query_id, intervals[::stock.direction][ordinal - 1],
                                        tuple(identities), gap)
 
 
@@ -1504,7 +1506,7 @@ def apply_placement_source_frame_width(
 def assess_placement_source_frame_width_topology(
     phase: PhaseFitResult,
     authority: SourceFrameWidthAuthority,
-    *, native_stock_partition=None, original_edges=(),
+    *, native_stock_partition=None, original_edges=(), observe_stock=None,
 ) -> PhaseFitResult:
     """Assess only roles that correlated-W inference actually owns."""
 
@@ -1518,6 +1520,17 @@ def assess_placement_source_frame_width_topology(
     topology = _assess_source_frame_width_topology(fit, authority,
         native_stock_partition=native_stock_partition if phase.status == PhaseFitStatus.RESOLVED else None,
         original_edges=original_edges,direct_roles=phase.direct_role_binding_authority)
+    if (observe_stock is not None and native_stock_partition is None
+            and phase.status == PhaseFitStatus.RESOLVED and topology.state == EvidenceState.UNAVAILABLE
+            and all(fact.state == EvidenceState.SUPPORTED or (
+                len(fact.inferred_role_indices) == 2 and fact.canonical_signed_gap_px >= 0
+                and fact.signed_gap_interval_px.minimum < 0 <= fact.signed_gap_interval_px.maximum)
+                for fact in topology.facts)):
+        stock = observe_stock(phase)
+        if stock is not None:
+            topology = _assess_source_frame_width_topology(fit, authority,
+                native_stock_partition=stock, original_edges=original_edges,
+                direct_roles=phase.direct_role_binding_authority)
     if (
         topology.state != EvidenceState.SUPPORTED
         and phase.status == PhaseFitStatus.RESOLVED

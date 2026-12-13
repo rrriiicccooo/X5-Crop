@@ -22,7 +22,7 @@ from .template_adjacency_coverage import AdjacencyObservationCoverage
 from .template_adjacency_topology import AdjacencyContinuityObservation
 from .template_outer_frame_authority import OuterFrameObservationAuthority
 from .template_nominal_grid_model import CalibratedNominalGridEvidence
-from .template_phase_model import GlobalLatticeAuthority
+from .template_phase_model import GlobalLatticeAuthority, SourceFrameWidthTopologyAssessment
 from .template_aspect_ratio_model import ApertureAspectRatioAuthority
 from .template_cross_model import CrossFailureKind, CrossFit, CrossFitStatus, CrossSearchReceipt
 from .template_family_membership import MembershipState
@@ -290,12 +290,31 @@ def _check_native_grid_relations(fit, native_grid, *, qualified):
     return count
 
 
+def signed_stock_cross_supported(topology, width, context):
+    """Require the unchanged independent W and a complete direct aperture competition."""
+    competition = context.competition
+    return (isinstance(topology, SourceFrameWidthTopologyAssessment)
+        and width is not None and width.state == EvidenceState.SUPPORTED
+        and topology.source_frame_width_authority_id == width.authority_id
+        and topology.state == EvidenceState.SUPPORTED
+        and any(fact.stock_adjacency_support is not None for fact in topology.facts)
+        and competition.status == CrossFitStatus.UNRESOLVED
+        and competition.failure_kind == CrossFailureKind.NON_EQUIVALENT_FITS
+        and not competition.aperture_aspect_ratio_authority.blocks_cross_resolution
+        and competition.best is not None and competition.best.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+        and competition.runner_up is not None and competition.runner_up.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+        and context.membership_projection_complete and context.local_refinements_closed
+        and context.membership_state == MembershipState.COMPLETE
+        and all(state == MembershipState.COMPLETE for state in context.membership_scope_states))
+
+
 def inspect_independent_output_geometry(*, phase, width, adjacency, cross_context,
         admission, native_grid, placement, outputs, budgets, gaps, native_output=None,
         source_reconciliation=None, raster_axis_coverage=None,
         optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None,
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
         resolved_guarded_optical_intervals=(),
+        optical_adjacency=None,
         guarded_scene_aperture_faces=()):
     """Validate frozen evidence for one unchanged interpretation.
 
@@ -502,13 +521,15 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
             from .template_output import template_direct_use_budget_assessment
 
             competition = cross_context.competition
+            signed = signed_stock_cross_supported(optical_adjacency, width, cross_context)
             if (bool(direct.aperture_domain_required_role_indices) != guarded_scene_aperture_supports(
                         fit, direct, guarded_scene_aperture_faces)
                     or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
                     or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
                     or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
                     or competition.status != CrossFitStatus.UNRESOLVED
-                    or competition.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE
+                    or not signed and (optical_adjacency is not None
+                        or competition.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE)
                     or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
                     or _cover_measured_intervals(placement, optical_original_outputs, resolved_guarded_optical_intervals) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):

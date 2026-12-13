@@ -341,7 +341,7 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
     initial = replace(measured, coarse_native_association_work=None, native_continuity_work=None,
         source_width_chain_retained_bytes=0, source_width_chain_value_visit_bound=0,
         coherent_cross_role_work=None, photo_frame_cross_role_value_visit_bound=0,
-        projection_snapshot_work=None, native_divider_work=None,
+        projection_snapshot_work=None, native_divider_work=None, optical_topology_work=None,
         pixel_query_count=(sum(item.pixel_query_count for item in measured.coverage_receipts)
             + (0 if measured.exterior_work is None else measured.exterior_work.pixel_query_count)
             + (0 if measured.sequence_connection_work is None else measured.sequence_connection_work.pixel_query_count)),
@@ -760,6 +760,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             pre_source_visits += 0 if compartment_work is None else compartment_work.value_visit_bound
             divider_work = measurement_work.native_divider_work
             pre_source_visits += 0 if divider_work is None else divider_work.value_visit_bound
+            optical_work = measurement_work.optical_topology_work
+            pre_source_visits += 0 if optical_work is None else optical_work.value_visit_bound
             contact = measurement_work.contact_material_stage
             pre_source_visits += 0 if contact is None else contact.value_visit_bound
             pre_source_visits += (0 if measurement_work.projection_snapshot_work is None else
@@ -781,6 +783,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                 native_source_terminal_work=terminal,
                 native_compartment_work=compartment_work,
                 native_divider_work=divider_work,
+                optical_topology_work=optical_work,
             )
             stripped_base = replace(
                 base,
@@ -846,12 +849,15 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     from x5crop.detection.photo_geometry.native_trace_continuity import NativeTraceContinuityEvidence
     from .current_output_validation import read_current_output_records
     capture, qualification = read_current_output_records(production, read_proof=read_proof)
+    from .native_optical_compartment_validation import read_optical_topology
+
     prepared = SimpleNamespace(lane=source_lane, layout=layout, phase_input=inputs,
         phase_projection_snapshots=snapshots,
         cross_input=cross_input,
         native_aperture_compartments=compartments,
         guarded_raster_ordinals=guarded,
         native_divider_ordinals=divider,
+        optical_stock_topology=read_optical_topology(production, read_proof),
         initial_cross_source_input=capture, output_slot_count=phase.template.count,
         source_frame_width_authority=read_proof(lane['source_frame_width_authority'],SourceFrameWidthAuthority),
         sequence_edges=inputs.observations,

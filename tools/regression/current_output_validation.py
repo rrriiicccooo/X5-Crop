@@ -122,9 +122,19 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
             raise ValueError('optical windows borrowed another original source compartment measurement')
         _validate_measured_optical_crop(evidence)
     if evidence.guarded_optical_intervals:
-        expected = resolved_guarded_optical_intervals(divider_ordinals, evidence.phase,
-            evidence.cross_context.competition, evidence.placement, reconciliation, phase_resolved=lane['phase_status'] == 'resolved')
-        if (divider_ordinals is None or divider_ordinals.source_id != source_id or source_extent is None
+        from .native_optical_compartment_validation import read_optical_topology
+        from x5crop.detection.photo_geometry.template_phase_model import SourceFrameWidthTopologyAssessment
+
+        guarded = divider_ordinals
+        if evidence.optical_adjacency is not None:
+            guarded = read_optical_topology(lane, read_proof)
+            if (divider_ordinals is not None or evidence.optical_adjacency != read_proof(
+                    lane["source_frame_width_topology_assessment"], SourceFrameWidthTopologyAssessment)):
+                raise ValueError("signed optical output changed its source adjacency")
+        expected = resolved_guarded_optical_intervals(guarded, evidence.phase,
+            evidence.cross_context.competition, evidence.placement, reconciliation,
+            phase_resolved=lane['phase_status'] == 'resolved', optical_adjacency=evidence.optical_adjacency)
+        if (guarded is None or guarded.source_id != source_id or source_extent is None
                 or (evidence.guarded_optical_intervals, evidence.guarded_scene_aperture_faces) != expected
                 or any(output.source_extent != source_extent or output.sampling_authority_box
                        != Box(0, 0, source_extent.width, source_extent.height) for output in evidence.outputs)):

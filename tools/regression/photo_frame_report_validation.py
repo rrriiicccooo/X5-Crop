@@ -241,7 +241,12 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         item['state'] != EvidenceState.SUPPORTED.value for item in proposal['direct_use_budget_assessments']))
     recovery_source = read_current_cross_recovery_source(production,
         source_output_count=source_output_count, read_proof=read_proof)
-    required_collection = photo_frame_collection_required(
+    from x5crop.detection.photo_geometry.template_current_output import signed_stock_windows_complete
+    from .current_output_validation import read_current_output_records
+
+    _, current = read_current_output_records(production, read_proof=read_proof)
+    required_collection = not signed_stock_windows_complete(current, phase, prepared.cross_competition,
+        source_output_count=source_output_count) and photo_frame_collection_required(
         phase, prepared.cross_competition, native_budget_failed=native_budget_failed,
         native_cross_incomplete=recovery_source is not None)
     if batch is None:

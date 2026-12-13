@@ -70,12 +70,16 @@ class NativeOpticalCompartmentProtection:
     photo_intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
     stock_origin: OpticalStockOriginRead | None = None
     terminal_collar: OpticalTerminalCollarRead | None = None
+    topology: "OpticalStockTopology | None" = None
 
     def __post_init__(self):
         plan = self.exterior.plan
         if (not self.query_id or (self.source_id, self.lane_id, self.donor_band_id)
                 != (plan.source_id, plan.lane_id, plan.contact_id)
                 or self.stock_origin is not None and self.stock_origin.plan.band_id != self.donor_band_id
+                or self.topology is not None and (self.stock_origin != self.topology.origins.origin
+                    or self.terminal_collar is not None
+                    or self.topology.columns.normal_intervals != tuple(normal for _, normal in self.photo_intervals))
                 or len(self.partition.compartments) != len(self.photo_intervals)
                 or len(self.stock_reads) < len(self.photo_intervals) - 1
                 or any(not 1 <= len(reads) <= 3 for reads in self.stock_reads)
@@ -332,7 +336,7 @@ def observe_optical_stock_walls(source, query, reference, count, kernels, work, 
 
 
 def measure_optical_compartments(field, query, occupancy, reference, donor_band_id, count, work, *,
-                                 polarity=None, bands=()):
+                                 polarity=None, bands=(), topology_phase=None):
     def finish(protection=None):
         receipt = work.work(0 if protection is None else work.retained_bytes)
         return None if receipt is None else OpticalCompartmentAttempt(receipt, protection)
@@ -346,8 +350,17 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
         return None
     if not reserve_optical_compartment_plan(query, count, work):
         return None
-    stock_origin = None
-    if reference is None:
+    stock_origin = origins = front = None
+    if topology_phase is not None:
+        from .native_optical_stock_origin import measure_signed_stock_origins
+        if reference is not None or donor_band_id is not None:
+            raise ValueError("optical adjacency cannot borrow a stock donor")
+        origins = measure_signed_stock_origins(rgb, query, polarity, bands, work)
+        if origins is None or origins.origin is None:
+            return finish()
+        stock_origin = reference = origins.origin
+        donor_band_id = reference.plan.band_id
+    elif reference is None:
         stock_origin = observe_optical_stock_origin(rgb, query, polarity, bands, work)
         if stock_origin is None:
             return finish()
@@ -381,7 +394,13 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
     witnesses = _scene_cells(source, occupancy, (), query, planes, work_budget=work, record_colors=colors,
                              source_limits=limits)
     collar = None
-    if len(walls) == count:
+    if len(walls) == count and origins is not None:
+        from .native_signed_stock_front import measure_signed_stock_front
+        front = measure_signed_stock_front(source, plan, walls, limits, witnesses, query, polarity, planes, work)
+        if front is None:
+            return finish()
+        walls = walls[:-1] if front.increasing_side else walls[1:]
+    elif len(walls) == count:
         collar = measure_optical_terminal_collar(source, plan, walls, masks, contacts, limits, witnesses, query,
                                                  polarity, work)
         if collar is None:
@@ -403,9 +422,19 @@ def measure_optical_compartments(field, query, occupancy, reference, donor_band_
         for reverse, side, original in zip((False, True), plan.rails, prefix_masks, strict=True))
     exterior = OpticalExteriorObservation(plan, tuple(_pack(mask) for mask in masks),
         tuple(cut.tobytes().hex() for cut in cuts), tuple(prefix.tobytes().hex() for prefix in prefixes), exterior_rgb)
-    intervals = measured_compartment_normal_intervals(exterior, spans)
+    topology = None
+    if origins is not None:
+        from .native_optical_topology import measure_optical_topology
+
+        topology = measure_optical_topology(source, origins, front, walls, exterior, spans, witnesses, cuts,
+            polarity, bands, topology_phase.best, topology_phase.direct_role_binding_authority, work)
+        if topology is None:
+            return finish()
+        intervals = tuple(zip(spans, topology.columns.normal_intervals, strict=True))
+    else:
+        intervals = measured_compartment_normal_intervals(exterior, spans)
     if intervals is None:
         return finish()
     return finish(NativeOpticalCompartmentProtection(field.source_id, query.lane_id, query.query_id, donor_band_id,
         median_codes, tuple(reads), tuple(map(tuple, medians)), terminal_codes, tuple(colors), partition,
-        exterior, tuple(map(tuple, prefix_masks)), intervals, stock_origin, collar))
+        exterior, tuple(map(tuple, prefix_masks)), intervals, stock_origin, collar, topology))

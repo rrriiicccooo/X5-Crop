@@ -3927,6 +3927,35 @@ TIFF 两端逐原列检查完整 RGB 范围，保留归属仍有疑问的边缘�
 从同一晚阶段原图额度预留。普通及开发报告复验各项测量、完整分区和实际裁切窗口。开发报告重建原 primary
 保护。报告 schema 为 260。
 
+已独立选定长轴解释、共同 W 受支持、且剩余邻接缺口均为两条推导边的间距跨零时，可在最终邻接核验中
+测量一次原图片基。原间距代表值须非负。全部合格供样计划先预付，再逐一核验原始双尺度有符号终点。
+只有唯一通过且供样色域完整时继续。每条实测片基墙须接到同一对扫描外缘，形成与配置张数一致的
+连通分区。每个邻接的两条相反外边须有独立直接权限，原测线上每个接点的整个位置区间均须落在
+本人分区。保留原跨零区间、两边身份和对应实测墙，仅排除负间距。该测量不改变相位排名及 W、H。
+
+额外一道有色端墙须紧邻真实扫描末端。原始直接边覆盖全部测线，逐线在原误差内接到同一片基连通体，
+相邻测线之间的每列均有连续有符号轮廓，墙外没有已登记场景。端墙保留在原扫描外缘证明及端格保护内。
+仅部分高度可见的分隔边，须在同一原暗带上找到实测伴边和中间的贯通墙。自本格靠墙一端起取实测
+分区的三分之一，要求唯一连通画面在三个原空间区都包含完整占据格。按原位置和最大斜率误差核验每个
+原接点的上下两侧均接到该画面内部。原始角色、测线、接点、片基与原图读区均进入回放。
+
+逐列背景前缀短于本格最浅连通接点减一个宽核时，按侧和原列去重补读。原列的双尺度有符号切点须
+与同一外缘分量在同一格同一深度相交，并核验全部外向像素。可确认深度不超过原格最浅接点或最浅
+相交深度减原 gap，取较小者。最终外缘仍保留原 gap。未连到扫描轨的端部只保留原逐列依据。
+
+当单 lane 覆盖整源、原短轴竞争仅有不同直接 aperture 配对、完整成员投影和局部精修均闭合、
+两轴初始尺寸保持时，逐格保护上述完整实测分区和原 mandatory 的并集。保留原 Cross 歧义和已有
+完整共同 H 的优先级。所有固定窗口独立通过资格及余量核验后，无需再启动逐格恢复。缺证时保留
+原恢复流程。内容、逐边余量与两级 Gate 继续检查实际窗口。
+
+原图工作由 `optical_topology_work` 在 W 之后、Cross 角色检查之前按源余额预付，失败也记录已用额度。
+除原片基及外缘额度外，端部读区面积 A、片基判定面积 B、色面数 F 预留
+`8192 + 512A + (64 + 16F)B` 次访问。局部画面面积 C、测线数 R、宽核 K 预留
+`8192 + 192C + R(256 + 96K(K+1))` 次。外缘连通掩码 M、长轴长度 L、窗口列数 N 预留
+`8192 + 64M + 128(L+N)` 次，实际补读像素 D 另预留 `8192 + (256 + 16K)D` 次。
+原 RGB 按每像素 12 字节十六进制保留，计入后续阶段存活量。普通报告重放完整原测量和裁切，
+开发报告复核阶段余额及原始关联，黄金验证另从原 TIFF 重测。报告 schema 为 288。
+
 `native_optical_aperture_ordinals.py` 可闭合片基接到异色端材的片带。两端各以原暗带、原测线极性和
 双尺度过渡核验同一片基接到扫描外缘。端材与内部分隔的原 RGB 色面分别测量。程序只在端材呈现独立的
 较暗通道时补测，要求原测线上的普通片基连续接到同一条横贯画幅的材料分隔。`native_terminal_material_interface.py`
@@ -5424,6 +5453,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |
 | `photo_geometry/native_stock_color_index.py` | 以原片基全部色域平面的最不利端点证明可复用的 RGB 整数区间 |
 | `photo_geometry/native_optical_exterior.py` | 已测分隔的双侧光学接点、原图外部色域及共同窗口短轴保护 |
+| `photo_geometry/native_optical_topology.py`、`native_signed_stock_front.py`、`native_optical_column_proof.py` | 实测墙与推导边的邻接、原片基端面、局部画面归属及逐列扫描外缘复核 |
 | `photo_geometry/native_interior_separator.py` | 独立片基和两侧原场景对暗分隔候选起始边的反证 |
 | `photo_geometry/native_optical_compartments.py`、`native_optical_stock_origin.py`、`native_optical_terminal_collar.py` | 从原图独立片基供样、分隔、原片带端部与双侧外缘建立逐照片完整保护 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |

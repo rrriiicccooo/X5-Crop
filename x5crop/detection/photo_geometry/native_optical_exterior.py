@@ -155,7 +155,7 @@ def _trace_window(span):
     return math.floor(span.minimum + .5), math.ceil(span.maximum + .5)
 
 
-def connected_rail_ranges(plan, masks, *, additional_anchors=()):
+def connected_rail_ranges(plan, masks, *, additional_anchors=(), components=None):
     _, long, gap = plan.kernels
     stride = plan.cell_stride
     x = round(plan.stock_traces.center) // stride
@@ -184,6 +184,8 @@ def connected_rail_ranges(plan, masks, *, additional_anchors=()):
                         <= plan.required_photo_traces.maximum < (cols[-1] + 1) * stride)):
             return None
         ranges.append((int(cols[0]), int(cols[-1])))
+        if components is not None:
+            components.append(attached)
         first_cuts.append(np.where(supported, attached.argmax(axis=0), rows).astype("<u4"))
     left, right = zip(*ranges, strict=True)
     if max(left) - min(left) > 1 or max(right) - min(right) > 1:

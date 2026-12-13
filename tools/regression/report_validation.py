@@ -2420,9 +2420,11 @@ def _validate_gate(record: dict[str, Any], stage: str) -> None:
 
 @lru_cache(maxsize=None)
 def _common_proof_field_types(model: type) -> dict[str, Any]:
+    from x5crop.detection.photo_geometry.native_optical_topology import OpticalStockTopology
     from x5crop.detection.photo_geometry.template_common_source_size import CommonSourceSizeProof
     from x5crop.detection.photo_geometry.template_photo_frame_output_size import NativePhotoFrameOutputSizeProof, NativeSourceOutputSizeProof, NativeCommonOutputSizeProof
     return get_type_hints(model, localns={"BroadAssociationResult": BroadAssociationResult,
+                                        "OpticalStockTopology": OpticalStockTopology,
                                         "PhaseCompetitionScope": PhaseCompetitionScope,
                                         "CommonSourceSizeProof": CommonSourceSizeProof,
                                         "NativePhotoFrameOutputSizeProof": NativePhotoFrameOutputSizeProof,
@@ -2535,6 +2537,7 @@ def _common_proof_reader(kind):
 
 def _read_common_proof(value: Any, model: type) -> Any:
     """Rehydrate only explicitly allowed current evidence roots for pure owners."""
+    from x5crop.detection.photo_geometry.native_optical_compartments import NativeOpticalCompartmentProtection
     from x5crop.detection.photo_geometry.coarse_native_association_model import (
         CoarseNativeAssociationWork, CoarseNativeLineAssociation,
     )
@@ -2599,7 +2602,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      NativeContactMaterialStage, ContactEdgeObservation, NativeSeparatorRailStage, NativeSourceTerminalWork,
                      NativeFrameContactStage, NativeLeadingRoleStage, SeparatorFaceExtensionStage, NativeStockPartition,
                      NativeTerminalStockFaces, NativeContactSeparatorRead, OpticalApertureOrdinalRead, SingleApertureEvidence,
-                     SourceFrameWidthTopologyAssessment, DividerOrdinalMeasurement):
+                     SourceFrameWidthTopologyAssessment, DividerOrdinalMeasurement, NativeOpticalCompartmentProtection):
         raise ValueError("unsupported common-output proof root")
     cache = _PROOF_READ_CACHE.get()
     key = (id(value), model)
@@ -3733,7 +3736,7 @@ def _validate_geometry(
             raise ValueError("current phase producer identity is not uniquely registered")
         if not {"complete_phase_output", "complete_phase_live_bytes", "common_phase_selection",
                 "native_aperture_compartments", "guarded_raster_ordinals", "native_optical_ordinals",
-                "native_compartment_work", "native_divider_work"}.issubset(lane):
+                "native_compartment_work", "native_divider_work", "optical_topology_work"}.issubset(lane):
             raise ValueError("source lane lost complete phase output validation")
         if (not complete_requested and lane["complete_phase_live_bytes"] is None
                 and lane["complete_phase_output"] is not None):
@@ -3849,6 +3852,25 @@ def _validate_geometry(
         if not isinstance(assessments, list) or len(assessments) > 2:
             raise ValueError("source lane lost its final retained adjacency assessments")
         assessed = tuple(_read_common_proof(item, PhaseCandidateAdjacencyAssessment) for item in assessments)
+        from .native_optical_compartment_validation import read_optical_topology, validate_optical_compartment_attempt
+        from x5crop.detection.photo_geometry.native_optical_compartments import OpticalCompartmentAttempt
+
+        optical = read_optical_topology(lane, _read_common_proof)
+        optical_work = (None if lane["optical_topology_work"] is None else
+                        _read_common_proof(lane["optical_topology_work"], NativeCompartmentWork))
+        bounds = measurement_plans[lane_id].pixel_bounds
+        if (optical is not None and (not assessed or optical.topology is None or optical_work is None)
+                or optical_work is not None and (optical_work.source_id != record["measurement"]["source_id"]
+                    or optical_work.lane_id != lane_id or optical_work.source_peak_bytes > lane["peak_temporary_bytes"]
+                    or optical_work.available_value_visits > bounds.max_pixel_queries
+                    or optical_work.maximum_temporary_bytes != bounds.max_peak_temporary_bytes
+                    or any(item is not None for item in (stock, guarded_ordinals, compartments, optical_ordinals, single,
+                                                         lane.get("native_divider_ordinals"))))):
+            raise ValueError("optical stock topology lost its own measurement allowance or source owner")
+        if optical_work is not None:
+            validate_optical_compartment_attempt(OpticalCompartmentAttempt(optical_work, optical), lane,
+                expected_source_extent, source_id=record["measurement"]["source_id"], read_proof=_read_common_proof,
+                topology_roles=None if optical is None else assessed[0])
         if any(item.fit.template.template_id != lane.get("template_id") for item in assessed) or (
             assessed and lane.get("phase_status") == PhaseFitStatus.RESOLVED.value
             and (assessed[0].state == EvidenceState.CONTRADICTED
@@ -4014,13 +4036,21 @@ def _validate_geometry(
                 SourceFrameWidthAuthority, _assess_source_frame_width_topology,
             )
 
-            if stock is None or not assessed:
+            if (stock is None and optical is None) or not assessed:
                 raise ValueError("source W stock topology lacks its original photo and divider measurements")
             native_roles = assessed[0]
             proved = _read_common_proof(source_width_topology, SourceFrameWidthTopologyAssessment)
             width = _read_common_proof(source_width, SourceFrameWidthAuthority)
-            expected = _assess_source_frame_width_topology(native_roles.fit, width, native_stock_partition=stock,
-                original_edges=stock_inputs.sequence_edges, direct_roles=native_roles.direct_role_authority)
+            if optical is not None:
+                from x5crop.detection.photo_geometry.native_optical_topology import optical_role_inputs, optical_stock_partition
+                from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityProof
+
+                original, _ = optical_role_inputs(_read_common_proof(lane["sequence_polarity_views"], SequencePolarityProof))
+                partition = optical_stock_partition(optical, native_roles.fit.template.direction)
+            else:
+                original, partition = stock_inputs.sequence_edges, stock
+            expected = _assess_source_frame_width_topology(native_roles.fit, width, native_stock_partition=partition,
+                original_edges=original, direct_roles=native_roles.direct_role_authority)
             if proved != expected:
                 raise ValueError("source W stock topology changed its independently associated original roles")
         if (
@@ -5197,6 +5227,10 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
         divider_work = (None if raw_divider_work is None else
                         _read_common_proof(raw_divider_work, NativeCompartmentWork))
         divider_visits = 0 if divider_work is None else divider_work.value_visit_bound
+        raw_optical_work = work["optical_topology_work"]
+        optical_work = (None if raw_optical_work is None else
+                        _read_common_proof(raw_optical_work, NativeCompartmentWork))
+        optical_visits = 0 if optical_work is None else optical_work.value_visit_bound
         coherent_work = (None if work.get('coherent_cross_role_work') is None else
                          _read_common_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
         coherent_visits = 0 if coherent_work is None else coherent_work.value_visit_bound
@@ -5221,7 +5255,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 snapshot_work,aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core_work,
                 contact_material_stage=contact_work,native_separator_rail_stage=rail_stage,
                 native_source_terminal_work=terminal_work, native_compartment_work=compartment_work,
-                native_divider_work=divider_work)
+                native_divider_work=divider_work, optical_topology_work=optical_work)
         ):
             raise ValueError("normalization baseline work lost its lane ledger")
         bounds, _ = _bounds_for_lane(exterior[lane_id].query.work_box, len(queries)+1, lane["template_spec"]["count"])
@@ -5357,6 +5391,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + terminal_visits
                 + compartment_visits
                 + divider_visits
+                + optical_visits
             )
             pre_late_peak = late_measurement_peak(
                 tuple(
@@ -5376,6 +5411,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 native_source_terminal_work=terminal_work,
                 native_compartment_work=compartment_work,
                 native_divider_work=divider_work,
+                optical_topology_work=optical_work,
             )
             expected_persistent_bytes = (
                 pre_late_peak
@@ -5390,6 +5426,10 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
             expected_value_visits = max(
                 0, bounds.max_pixel_queries - pre_pixel_queries - pre_source_visits
             )
+            if optical_work is not None and (
+                    optical_work.available_value_visits != expected_value_visits + optical_visits
+                    or optical_work.persistent_input_bytes + optical_work.retained_bytes != expected_persistent_bytes):
+                raise ValueError("optical topology changed the source reserve before coherent Cross measurement")
             if (
                 coherent_work.maximum_value_visits != expected_value_visits
                 or coherent_work.maximum_temporary_bytes
@@ -5413,7 +5453,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + association_visits + continuity_visits + sequence_visits + chain_visits
                 + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits + contact_visits
-                + rail_visits + terminal_visits + compartment_visits + divider_visits > bounds.max_pixel_queries
+                + rail_visits + terminal_visits + compartment_visits + divider_visits + optical_visits > bounds.max_pixel_queries
             or work["peak_temporary_bytes"] > bounds.max_peak_temporary_bytes
         ):
             raise ValueError("combined sparse/exterior measurement exceeds the compiled lane budget")
@@ -5428,7 +5468,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 + association_visits + continuity_visits + sequence_visits + chain_visits
                 + polarity_visits + core_visits + coherent_visits + frame_coherent_visits
                 + aggregate_edge_value_visit_bound(aggregate_edge_work) + snapshot_visits + contact_visits
-                + rail_visits + terminal_visits + compartment_visits + divider_visits):
+                + rail_visits + terminal_visits + compartment_visits + divider_visits + optical_visits):
             raise ValueError("lane source work changed its complete coverage/association ledger")
         if "base_cross_registration" in lane:
             from .peak_source_validation import validate_development_peak_associations
@@ -5445,6 +5485,8 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                 raise ValueError("development native aperture work changed production facts")
             if production["native_divider_work"] != raw_divider_work:
                 raise ValueError("development divider work changed production facts")
+            if production["optical_topology_work"] != raw_optical_work:
+                raise ValueError("development optical stock work changed production facts")
             raw_leading = production.get('native_leading_role_stage')
             domain = lane['phase_input'].get('source_domain')
             from x5crop.detection.photo_geometry.native_leading_role_front import NativeLeadingRoleStage
@@ -5459,6 +5501,7 @@ def _validate_registered_normalization(record: dict[str, Any]) -> None:
                     or leading is not None and leading.interior_separator_read is not None
                     and production.get('native_leading_role_raw_bands') != lane['observations']['raw_material_bands']
                     or (production.get('native_stock_partition') is not None
+                        or production.get('optical_stock_topology') is not None
                         or production.get('native_terminal_stock_faces') is not None)
                     and production.get('native_raster_content') != record['development']['measurement']['content_occupancy']):
                 raise ValueError('leading photo role changed its original phase or source content')

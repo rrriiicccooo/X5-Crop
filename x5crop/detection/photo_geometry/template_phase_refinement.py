@@ -865,6 +865,7 @@ def _apply_final_lattice_contract(
     prior_projected_counterevidence_role_indices: tuple[int, ...] = (),
     resolved_projected_role_evidence: tuple[tuple[int, ObservationId], ...] = (),
     native_stock_partition=None,
+    observe_stock=None,
 ) -> PhaseFitResult:
     """Require direct-role, global, and local authority for one placement."""
 
@@ -941,6 +942,7 @@ def _apply_final_lattice_contract(
             result,
             source_frame_width_authority,
             native_stock_partition=native_stock_partition,
+            observe_stock=observe_stock,
             original_edges=phase_input.observations,
         )
     # The authority owner depends only on this immutable fit and the unchanged

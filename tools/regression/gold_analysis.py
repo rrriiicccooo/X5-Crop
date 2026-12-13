@@ -1528,6 +1528,10 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
                     validate_guarded_source_pixels(
                         source, lane, report["measurement"], extent, plans[lane["lane_id"]], read_proof=_read_common_proof)
             for lane in report["photo_geometry"]["lanes"]:
+                if lane.get("optical_stock_topology") is not None:
+                    from .native_optical_compartment_validation import validate_optical_topology_source_pixels
+
+                    validate_optical_topology_source_pixels(source, lane, read_proof=_read_common_proof)
                 if "native_terminal_stock_faces" in lane:
                     from .native_terminal_stock_faces_validation import validate_recovered_terminal_source_pixels
 

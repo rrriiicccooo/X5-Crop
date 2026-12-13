@@ -53,6 +53,9 @@ keep the fixed margins under every remaining interpretation.
 When only one side of a film-base divider is registered, the program can measure its color in the original TIFF and
 verify photo order by checking that the dividers reach the same scanner edges. Automatic TIFF output still requires
 each crop to pass the boundary, content protection, and margin checks.
+When two photos are close together, their estimated edges may overlap. The program can check for a continuous
+divider across the strip and verify the image on each side against the scan edges. It can write the full set of
+TIFFs automatically once every fixed crop preserves the whole photo and passes the margin checks.
 When photo order is confirmed and more than one short-axis interpretation remains, the program can verify scanner
 background column by column from the measured dividers. It writes fixed-size TIFF crops when every window protects
 each viable photo extent and passes the content protection and margin checks.

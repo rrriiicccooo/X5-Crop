@@ -32,6 +32,7 @@ from .template_native_grid_association import (
     native_grid_relation_ordinals, native_grid_work_bound, native_grid_bytes_bound,
 )
 from .template_output_qualification import (
+    signed_stock_cross_supported,
     PhaseOutputGeometryFacts, PhaseMemberOutputGap, PhaseMemberCrossContext,
     PhaseMemberCrossInput, PhaseMemberCrossCompetition, IndependentGeometryCheck,
     inspect_independent_output_geometry, output_qualification_work_bound,
@@ -42,7 +43,7 @@ from .template_phase_admission import (
     admission_proof_work_bound, admission_proof_bytes_bound,
 )
 from .template_placement import FormatPlacement, resolved_cross_support_domains_px
-from .template_phase_model import PhaseFitStatus
+from .template_phase_model import PhaseFitStatus, SourceFrameWidthTopologyAssessment
 from .template_raster_axis_coverage import (
     RasterAxisCoverage, plan_raster_axis_coverage, plan_scanner_stock_axis_coverage,
     raster_axis_coverage_bounds, raster_axis_output_footprint, scanner_stock_axis_input,
@@ -173,6 +174,7 @@ class CurrentOutputEvidence:
     scoped_optical_attempt: ScopedOpticalAttempt | None = None
     guarded_optical_intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
     guarded_scene_aperture_faces: tuple[GuardedSceneApertureFace, ...] = ()
+    optical_adjacency: SourceFrameWidthTopologyAssessment | None = None
     check: IndependentGeometryCheck = field(init=False)
 
     @property
@@ -194,7 +196,7 @@ class CurrentOutputEvidence:
                 or self.optical_ordinal_protection is not None or measured is not None or self.raster_axis_coverage is not None
                 or scoped.work.lane_id != self.placement.lane_id or len(scoped.scope_ids) != self.placement.output_slot_count):
             raise ValueError('scoped optical output changed its source, scope, or original protection owner')
-        if (self.guarded_scene_aperture_faces and not self.guarded_optical_intervals
+        if ((self.guarded_scene_aperture_faces or self.optical_adjacency is not None) and not self.guarded_optical_intervals
                 or self.guarded_optical_intervals and (
                     len(self.guarded_optical_intervals) != self.placement.output_slot_count
                     or any(item is not None for item in (optical, measured, scoped, self.optical_ordinal_protection,
@@ -216,7 +218,7 @@ class CurrentOutputEvidence:
             optical_original_outputs=self.optical_original_outputs,
             optical_ordinal_protection=self.optical_ordinal_protection, measured_optical_windows=measured,
             scoped_optical_coverage=scoped_coverage, resolved_guarded_optical_intervals=self.guarded_optical_intervals,
-            guarded_scene_aperture_faces=self.guarded_scene_aperture_faces)
+            guarded_scene_aperture_faces=self.guarded_scene_aperture_faces, optical_adjacency=self.optical_adjacency)
         object.__setattr__(self, 'check', checked)
 
 
@@ -294,6 +296,22 @@ class _MembershipPlan:
     context_bytes: int
     detail: str | None = None
     planning_peak_bytes: int = 0
+
+
+def signed_stock_windows_complete(qualification, phase, cross, *, source_output_count):
+    """Only a fully protected current source can finish before optional Frame recovery."""
+    if (qualification is None or qualification.state != EvidenceState.SUPPORTED
+            or phase.status != PhaseFitStatus.RESOLVED or cross.status != CrossFitStatus.UNRESOLVED
+            or cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS):
+        return False
+    evidence = qualification.evidence
+    return (evidence is not None and evidence.optical_adjacency is not None
+        and evidence.optical_adjacency == phase.source_frame_width_topology_assessment
+        and evidence.phase == PhaseOutputGeometryFacts.from_phase(phase)
+        and evidence.placement.cross_fit == cross.best and evidence.cross_context.competition.runner_up == cross.runner_up
+        and evidence.covers_unresolved_cross and len(evidence.guarded_optical_intervals) == source_output_count
+        and len(evidence.outputs) == source_output_count and len(evidence.optical_original_outputs) == source_output_count
+        and evidence.source_reconciliation.lane_ids == (qualification.lane_id,))
 
 
 def independent_cross_recovery_source(qualification, capture, *, source_output_count):
@@ -569,27 +587,54 @@ def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
         planning_peak_bytes=planning_peak)
 
 
-def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_reconciliation, *, phase_resolved):
+def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_reconciliation, *,
+                                       phase_resolved, optical_adjacency=None):
     """Bind the selected long-axis roles to their own complete measured photos."""
-    if (guarded is None or not guarded.guarded_aperture_ready
+    from .native_optical_compartments import NativeOpticalCompartmentProtection
+
+    if (guarded is None
             or not phase_resolved or phase.best != placement.sequence_fit
             or cross.status != CrossFitStatus.UNRESOLVED
-            or cross.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE
             or cross.best != placement.cross_fit
             or cross.aperture_aspect_ratio_authority.blocks_cross_resolution
             or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
-            or guarded.lane_id != placement.lane_id or guarded.width_axis != placement.width_axis
-            or guarded.roles.direction != phase.best.template.direction
+            or guarded.lane_id != placement.lane_id
             or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
             or placement.photo_frame_measurement_scope is not None
             or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED
             or phase.direct_role_binding_authority is None):
         return (), ()
-    optical = guarded.connected_optical
-    intervals = optical.whole_photo_coverage.intervals
+    direction = phase.best.template.direction
+    if isinstance(guarded, NativeOpticalCompartmentProtection):
+        topology = guarded.topology
+        if (topology is None or guarded.exterior.plan.width_axis != placement.width_axis
+                or cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
+                or cross.runner_up is None or cross.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                or optical_adjacency is None or optical_adjacency.state != EvidenceState.SUPPORTED):
+            return (), ()
+        supports = [(fact.relation_ordinal, fact.stock_adjacency_support)
+                    for fact in optical_adjacency.facts if fact.stock_adjacency_support is not None]
+        walls = topology.divider_intervals[::direction]
+        if not supports or any(not 1 <= ordinal <= len(walls)
+                or (item.source_id, item.query_id, item.divider_interval)
+                != (guarded.source_id, guarded.query_id, walls[ordinal - 1]) for ordinal, item in supports):
+            return (), ()
+        front = topology.front
+        if front is not None:
+            terminal = phase.best.role_bindings[-1 if front.increasing_side == (direction > 0) else 0]
+            if terminal is None or terminal.observation_id != front.source_edge_id:
+                return (), ()
+        intervals, reads = guarded.photo_intervals, topology.aperture_reads
+    else:
+        if (not guarded.guarded_aperture_ready or optical_adjacency is not None
+                or guarded.width_axis != placement.width_axis or guarded.roles.direction != direction
+                or cross.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE):
+            return (), ()
+        optical = guarded.connected_optical
+        intervals, reads = optical.whole_photo_coverage.intervals, optical.scene_apertures
     if len(intervals) != placement.output_slot_count:
         return (), ()
-    ordered = intervals[::guarded.roles.direction]
+    ordered = intervals[::direction]
     for index, (long, _) in enumerate(ordered):
         for binding in phase.best.role_bindings[2 * index:2 * index + 2]:
             if binding is None:
@@ -601,7 +646,7 @@ def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_
                 return (), ()
     direct = phase.direct_role_binding_authority
     faces = tuple(row.face for role in direct.aperture_domain_required_role_indices
-                  for row in optical.scene_apertures if row.face is not None
+                  for row in reads if row.face is not None
                   and row.face.edge_id == phase.best.role_bindings[role].observation_id)
     if direct.aperture_domain_required_role_indices and not guarded_scene_aperture_supports(phase.best, direct, faces):
         return (), ()
@@ -651,6 +696,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     raster_bytes = 0
     cross = lane.cross_competition
     guarded_intervals = guarded_faces = ()
+    optical_adjacency = None
     if cross.status != CrossFitStatus.RESOLVED:
         source_domain = lane.phase_input.source_domain
         failure_kinds = ((CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE, CrossFailureKind.DIRECT_EVIDENCE_UNAVAILABLE)
@@ -695,6 +741,15 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
                     and all(output.source_extent == extent and output.sampling_authority_box == box for output in outputs)):
                 guarded_intervals, guarded_faces = resolved_guarded_optical_intervals(divider,
                     phase, cross, placement, source_reconciliation, phase_resolved=phase.status == PhaseFitStatus.RESOLVED)
+        stock = getattr(lane, 'optical_stock_topology', None)
+        if (physical_cross_candidate and stock is not None and divider is None
+                and raster_proof is None and scanner_stock_attempt is None):
+            extent = source_domain.source_extent
+            box = Box(0, 0, extent.width, extent.height)
+            if all(output.source_extent == extent and output.sampling_authority_box == box for output in outputs):
+                optical_adjacency = phase.source_frame_width_topology_assessment
+                guarded_intervals, guarded_faces = resolved_guarded_optical_intervals(stock, phase, cross, placement,
+                    source_reconciliation, phase_resolved=True, optical_adjacency=optical_adjacency)
         if raster_proof is None and not physical_cross_candidate and not guarded_intervals:
             return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')
     groups = lane.cross_input.longitudinal_support_domain_groups_px
@@ -750,7 +805,8 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     evidence = CurrentOutputEvidence(geometry, lane.source_frame_width_authority, adjacency,
         context, admission, native, source_reconciliation, placement,
         outputs, budgets, raster_proof)
-    if guarded_intervals and evidence.check.gap == PhaseMemberOutputGap.CROSS_UNRESOLVED:
+    if (guarded_intervals and evidence.check.gap == PhaseMemberOutputGap.CROSS_UNRESOLVED
+            and (optical_adjacency is None or signed_stock_cross_supported(optical_adjacency, evidence.width, context))):
         from .native_compartment_output import _cover_measured_intervals
 
         visits, size = guarded_current_window_bounds(outputs)
@@ -760,7 +816,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
             peak += size
             covered = _cover_measured_intervals(placement, outputs, guarded_intervals)
             evidence = replace(evidence, guarded_optical_intervals=guarded_intervals,
-                               guarded_scene_aperture_faces=guarded_faces)
+                               guarded_scene_aperture_faces=guarded_faces, optical_adjacency=optical_adjacency)
             if covered:
                 assessed = tuple(template_direct_use_budget_assessment(placement, output) for output in covered)
                 if all(budget.state == EvidenceState.SUPPORTED for budget in assessed):

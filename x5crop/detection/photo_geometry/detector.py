@@ -540,7 +540,11 @@ def reconstruct_photo_geometry(
             lane.initial_cross_source_input, source_output_count=resolved.output_slot_count)
         # Recover unfinished Cross/window evidence under the original phase.
         # A remaining phase ambiguity alone does not require another Cross.
-        if (members is None and photo_frame_collection_required(
+        from .template_current_output import signed_stock_windows_complete
+
+        if (members is None and not signed_stock_windows_complete(primary_qualification,
+                lane.phase_competition, lane.cross_competition, source_output_count=resolved.output_slot_count)
+                and photo_frame_collection_required(
                 lane.phase_competition, lane.cross_competition, native_budget_failed=resolved_budget_failure,
                 native_cross_incomplete=cross_recovery_source is not None)
                 and lane.phase_input.source_domain is not None):

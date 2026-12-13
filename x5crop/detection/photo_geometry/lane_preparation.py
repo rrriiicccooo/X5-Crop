@@ -1751,11 +1751,49 @@ def prepare_template_lane(
             ),
         ),
     )
+    optical_stock = None
+
+    def account_phase_history(result):
+        if base_phase.status != PhaseFitStatus.BOUND_EXCEEDED:
+            result = account_prior_phase_fit(result, base_phase)
+        if base_phase is not provisional_phase:
+            result = account_prior_phase_fit(result, provisional_phase)
+        return result
+
+    def observe_stock(selected):
+        nonlocal optical_stock, work
+        if (not full_source_lane or unclosed_separator_pitch_hypothesis or output_slot_count < 2
+                or polarity_views.proof.source is None or content_observations is None
+                or any(item is not None for item in (material_compartments, guarded_ordinals, native_stock_partition,
+                    optical_ordinals, single_aperture, divider_ordinals, work.optical_topology_work))):
+            return None
+        from .native_optical_compartments import measure_optical_compartments
+        from .native_optical_topology import optical_stock_partition
+
+        bounds = measurement_plan.pixel_bounds
+        reserve = NativeCompartmentBudget(field.source_id, sequence_baseline.query.lane_id,
+            available_value_visits=max(0, bounds.max_pixel_queries
+                - work.pixel_query_count - work.peak_source_value_visit_bound),
+            persistent_input_bytes=(work.late_stage_peak_temporary_bytes
+                + account_phase_history(selected).receipt.peak_temporary_bytes + cross_registration_retained_byte_bound(cross)
+                + cross_membership_storage_bound(cross, top_measurement, bottom_measurement)),
+            maximum_temporary_bytes=bounds.max_peak_temporary_bytes)
+        attempt = measure_optical_compartments(field, sequence_baseline.query, content_observations,
+            None, None, output_slot_count, reserve, polarity=polarity_views.proof, bands=separator_bands,
+            topology_phase=selected)
+        if attempt is None:
+            return None
+        work = replace(work, optical_topology_work=attempt.work,
+                       peak_temporary_bytes=max(work.peak_temporary_bytes, attempt.work.source_peak_bytes))
+        optical_stock = attempt.protection
+        return optical_stock_partition(optical_stock, selected.best.template.direction)
+
     phase = finalize_template_phase_candidate(
         phase_candidate,
         phase_input,
         source_frame_width_authority=source_frame_width_authority,
         native_stock_partition=native_stock_partition,
+        observe_stock=observe_stock,
     )
     if (
         unclosed_separator_pitch_hypothesis
@@ -1779,10 +1817,7 @@ def prepare_template_lane(
             ),
             winner_basis=None,
         )
-    if base_phase.status != PhaseFitStatus.BOUND_EXCEEDED:
-        phase = account_prior_phase_fit(phase, base_phase)
-    if base_phase is not provisional_phase:
-        phase = account_prior_phase_fit(phase, provisional_phase)
+    phase = account_phase_history(phase)
     phase = replace(
         phase,
         receipt=replace(
@@ -1809,7 +1844,7 @@ def prepare_template_lane(
             work.source_width_chain_retained_bytes, work.sequence_polarity_work, cross.coherent_role_work,
             work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
             work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
-            work.native_divider_work))
+            work.native_divider_work, work.optical_topology_work))
     frame_registration = None
     limits = measurement_plan.cross_bounds
     if (photo_frame_interpretation_scope(phase) is not None
@@ -1868,7 +1903,7 @@ def prepare_template_lane(
                        width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
                        work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
                        work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
-            work.native_divider_work))
+                       work.native_divider_work, work.optical_topology_work))
     continuity = prepare_native_continuity(
         field, base_cross, measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
@@ -1883,13 +1918,13 @@ def prepare_template_lane(
                 width_chain_bytes,work.sequence_polarity_work,work.coherent_cross_role_work,
                 work.projection_snapshot_work,work.aggregate_edge_work,work.native_separator_core_work,work.contact_material_stage,
                 work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
-            work.native_divider_work))
+                work.native_divider_work, work.optical_topology_work))
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)
     registered = RegisteredTemplateLane(**registered_inputs, coarse_native_associations=associations,
                                         native_continuity=continuity, measurement_work=work,
-                                        native_divider_ordinals=divider_ordinals)
+                                        native_divider_ordinals=divider_ordinals, optical_stock_topology=optical_stock)
     context = prepare_template_cross_context(
         registered, base_cross, template=template, phase=phase,
         source_geometry=source_geometry,
