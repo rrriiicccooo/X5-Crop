@@ -46,6 +46,10 @@ content protection and margin checks can be written automatically as TIFF.
 When an opaque leader reaches the edge of the scan, the program can verify the extent of each photo using the original
 dividers, scanner edges along both sides, and background at the opposite end. The fixed crops can be written automatically
 as TIFF when every photo passes the content protection and margin checks.
+Once photo order is confirmed, the program can rule out a proposed edge if every possible position and angle
+would cut into the photo in three independently measured regions. The crop must still protect the picture and
+keep the fixed margins under every remaining interpretation.
+
 When only one side of a film-base divider is registered, the program can measure its color in the original TIFF and
 verify photo order by checking that the dividers reach the same scanner edges. Automatic TIFF output still requires
 each crop to pass the boundary, content protection, and margin checks.

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools.regression.phase_output_validation import assert_replayed_facts
+from tools.regression.phase_output_validation import assert_replayed_facts, validate_guarded_model_scene_sources
 from tools.tests import test_template_phase_membership_contract as membership_fixture
 from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import placement_sequence, placement_template
@@ -23,7 +23,10 @@ from x5crop.detection.photo_geometry.template_phase_output import (
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
     GuardedModelSceneWitness, GuardedUnboundRoleRefutation, _angular_envelope, _projected_cell,
+    refute_guarded_bound_roles,
 )
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
+from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_raster_raw_guards import (
     RawDividerGuard, guarded_divider_hits_original_intervals,
@@ -35,6 +38,78 @@ from x5crop.formats import FramePhysicalSpec
 
 
 class CompletePhaseOutputContractTest(unittest.TestCase):
+    def test_registered_line_conflict_covers_every_peak_variant_and_original_scene(self):
+        identity = ObservationId("boundary-edge:1")
+        peaks = tuple(ObservationId(f"photo-transition:{n}") for n in range(3))
+        raw = tuple(zip(peaks, (1, 9, 20), (FiniteInterval(19., 20.),) * 3, strict=True))
+        rays = tuple(GuardedSceneRay(1, trace, ObservationId(f"cell:{region}"),
+            Box(trace, 40, trace+3, 43), region, "", True) for region, trace in enumerate((3, 11, 18)))
+        interval = FiniteInterval(18., 22.)
+        angle = FiniteInterval(-1., 1.)
+        region = SimpleNamespace(vertices=((18., -.01), (22., .01)), reference_trace_px=10.)
+        edge = SimpleNamespace(observation_id=identity, reference_trace_px=10., full_position_interval_px=interval,
+            full_direction_interval_degrees=angle, transition_ids=peaks, trace_coordinates_px=(1, 9, 20),
+            measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE, sequence_connection_constraint=None,
+            physical_line_region=region, position_protection_interval_px=None)
+        line = SimpleNamespace(observation_id=identity, reference_trace_px=10., fit_direction_interval_degrees=angle,
+            physical_position_offset_px=FiniteInterval.exact(0.), physical_line_region=region,
+            sequence_connection_constraint=None)
+        binding = SimpleNamespace(observation_id=identity, full_position_interval_px=interval, line_evidence=line)
+
+        def run(*, positions=raw, readings=rays, alternate=binding, direction=1, limit=100000, model=interval):
+            roles = NativeOrdinalRoleEvidence(direction, (), (), (), positions, original_scene_rays=readings)
+            guarded = SimpleNamespace(direction=direction, partition=SimpleNamespace(compartments=(1,)),
+                original_scene_rays=readings, ordinal_roles=roles, source_shape=(80, 24), width_evidence=None)
+            template = SimpleNamespace(count=1, direction=direction)
+            fits = tuple(SimpleNamespace(template=template, role_bindings=(None, b)[::direction],
+                model_full_role_intervals_px=(interval, bounds)[::direction])
+                for b, bounds in ((binding, interval), (alternate, model)))
+            conflict, spent = refute_guarded_bound_roles(guarded, fits, {identity: edge},
+                transition_guard_px=4, work_limit=limit)
+            self.assertLessEqual(spent, limit)
+            return conflict, spent, guarded, fits[0]
+
+        fact, cost, guarded, original = run()
+        self.assertEqual((fact.role_index, fact.transition_ids, fact.variant_count), (1, peaks, 2))
+        self.assertEqual(run(direction=-1)[0].role_index, 0)
+        self.assertIsNone(run(limit=cost - 1)[0])
+        self.assertIsNone(run(readings=(*rays[:2], replace(rays[2], separate_from_stock=False)))[0])
+        self.assertIsNone(run(positions=raw[:-1])[0])
+        self.assertIsNone(run(positions=(*raw[:-1], (peaks[2], 20, FiniteInterval(19., 39.))))[0])
+        self.assertIsNone(run(model=FiniteInterval(18., 39.))[0])
+        self.assertIsNone(run(alternate=None)[0])
+        with patch.object(binding, "line_evidence", SimpleNamespace(**{**vars(line),
+                "physical_position_offset_px": FiniteInterval(0., 15.)})):
+            self.assertIsNone(run()[0])
+        with patch.object(edge, "sequence_connection_constraint", object()):
+            self.assertIsNone(run()[0])
+        with patch.object(edge, "full_direction_interval_degrees", FiniteInterval(-60., 60.)):
+            self.assertIsNone(run()[0])
+        with self.assertRaises(ValueError):
+            replace(fact, witnesses=fact.witnesses[:2])
+        with self.assertRaises(ValueError):
+            replace(fact, transition_ids=peaks + peaks)
+
+        scope = SimpleNamespace(scope_id="scope", members=(SimpleNamespace(record_ordinal=2, input_fit=original),))
+        member = SimpleNamespace(scope_id="scope", record_ordinal=2, compartment_role_conflicts=(fact,))
+        proof = SimpleNamespace(scopes=(scope,), members=(member,))
+        guarded.confirmed_divider_faces = {}
+        from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+        scale = 50.
+        guard = spec.local_window_px(scale) // 2
+        fact = replace(fact, guard_px=guard)
+        member.compartment_role_conflicts = (fact,)
+        arguments = dict(width_scale=scale, original_edges=({"observation_id": str(identity)},),
+                         read_proof=lambda row, cls: edge)
+        validate_guarded_model_scene_sources(proof, guarded, **arguments)
+        member.compartment_role_conflicts = (replace(fact, transition_ids=peaks[::-1]),)
+        with self.assertRaises(ValueError):
+            validate_guarded_model_scene_sources(proof, guarded, **arguments)
+        clipped = replace(fact.witnesses[1], projected_role_px=interval)
+        member.compartment_role_conflicts = (replace(fact, witnesses=(fact.witnesses[0], clipped, fact.witnesses[2])),)
+        with self.assertRaises(ValueError):
+            validate_guarded_model_scene_sources(proof, guarded, **arguments)
+
     def test_divider_alternatives_preserve_the_space_between_original_windows(self):
         guard = RawDividerGuard((), (), (10, 25), ((0, 10, 25), (1, 12, 20)),
             ((0, 10, 13), (0, 20, 25), (1, 12, 20)))

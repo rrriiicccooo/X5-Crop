@@ -3775,9 +3775,11 @@ def _validate_geometry(
         if complete is not None:
             from .phase_output_validation import validate_guarded_model_scene_sources
 
-            validate_guarded_model_scene_sources(complete, guarded_ordinals, width_scale=(
-                None if guarded_ordinals is None else lane["sequence_polarity_views"]["source"]
-                ["normalization_baseline"]["query"]["boundary_axis_scale_px_per_mm"]["maximum"]))
+            views = None if guarded_ordinals is None else lane["sequence_polarity_views"]
+            validate_guarded_model_scene_sources(complete, guarded_ordinals, read_proof=_read_common_proof,
+                original_edges=(() if views is None else views["baseline_observations"]),
+                width_scale=(None if views is None else views["source"]["normalization_baseline"]
+                             ["query"]["boundary_axis_scale_px_per_mm"]["maximum"]))
         from .native_terminal_stock_report import validate_terminal_stock_report
 
         protected_terminals, separator_reads = validate_terminal_stock_report(terminal, lane,

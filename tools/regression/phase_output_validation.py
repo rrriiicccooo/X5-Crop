@@ -11,10 +11,14 @@ from x5crop.detection.source_core import SourceLaneEvidence
 from x5crop.detection.photo_geometry.axis_layout import axis_interval
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, QueryPurpose
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
-from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile, SeparatorBandObservation
+from x5crop.detection.photo_geometry.observation_types import (
+    BasicAxisProfile, BoundaryEdgeMeasurementBasis, BoundaryEdgeObservation, SeparatorBandObservation,
+)
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
 from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
-from x5crop.detection.photo_geometry.native_guarded_lattice_scene import GuardedUnboundRoleRefutation
+from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
+    GuardedBoundRoleRefutation, GuardedUnboundRoleRefutation, guarded_bound_role_witnesses,
+)
 from x5crop.detection.photo_geometry.native_material_compartments import NativeCompartmentRoleRefutation
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
@@ -64,7 +68,7 @@ _ALLOCATED_PREFIXES = frozenset({
 })
 
 
-def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None):
+def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, original_edges=(), read_proof=None):
     if guarded is not None:
         from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
 
@@ -86,24 +90,44 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None):
                         or not (native.maximum < expected.minimum or expected.maximum < native.minimum)):
                     raise ValueError("guarded role conflict changed its measured wall or original trace")
     claims = tuple((member, conflict) for member in proof.members for conflict in member.compartment_role_conflicts
-                   if isinstance(conflict, GuardedUnboundRoleRefutation))
+                   if isinstance(conflict, (GuardedUnboundRoleRefutation, GuardedBoundRoleRefutation)))
     if not claims:
         return
-    if guarded is None or guarded.width_evidence is None:
-        raise ValueError("guarded unbound role conflicts require the original independent source")
+    if guarded is None:
+        raise ValueError("guarded role conflicts require the original independent source")
     native_rays = frozenset(guarded.original_scene_rays)
     original_members = {(scope.scope_id, member.record_ordinal): member
                         for scope in proof.scopes for member in scope.members}
     count = len(guarded.partition.compartments)
+    wanted = {str(conflict.observation_id) for _, conflict in claims if isinstance(conflict, GuardedBoundRoleRefutation)}
+    edges = {row["observation_id"]: read_proof(row, BoundaryEdgeObservation)
+             for row in original_edges if row["observation_id"] in wanted}
     for member, conflict in claims:
         source = original_members[member.scope_id, member.record_ordinal]
         index = conflict.role_index // 2
         ordinal = index + 1 if guarded.direction > 0 else count - index
-        bindings = source.input_fit.role_bindings[2*index:2*index+2]
-        if (bindings != (None, None) or conflict.direction != guarded.direction
-                or not set(source.input_fit.bound_observation_ids).issubset(conflict.anchor_ids)
+        if (not 0 <= index < count or conflict.direction != guarded.direction
                 or any(item.scene not in native_rays or item.scene.ordinal != ordinal for item in conflict.witnesses)):
-            raise ValueError("guarded unbound role conflict changed its original member or original scene rays")
+            raise ValueError("guarded role conflict changed its original member or original scene rays")
+        if isinstance(conflict, GuardedBoundRoleRefutation):
+            binding = source.input_fit.role_bindings[conflict.role_index]
+            edge = edges.get(str(conflict.observation_id))
+            if (width_scale is None or conflict.guard_px != spec.local_window_px(width_scale) // 2
+                    or binding is None or binding.observation_id != conflict.observation_id
+                    or binding.line_evidence is None or binding.line_evidence.sequence_connection_constraint is not None
+                    or edge is None or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                    or edge.full_direction_interval_degrees is None or edge.physical_line_region is None
+                    or edge.sequence_connection_constraint is not None or edge.transition_ids != conflict.transition_ids):
+                raise ValueError("guarded bound role lost its original edge, peaks or guard")
+            minimum = guarded_bound_role_witnesses(guarded, conflict.role_index, (source.input_fit,), edge,
+                tuple(item.scene for item in conflict.witnesses), conflict.guard_px)
+            if (not minimum or any(stated.projected_role_px.minimum > raw.projected_role_px.minimum
+                    or stated.projected_role_px.maximum < raw.projected_role_px.maximum
+                    for stated, raw in zip(conflict.witnesses, minimum, strict=True))):
+                raise ValueError("guarded bound role narrowed the original physical domain")
+        elif (guarded.width_evidence is None or source.input_fit.role_bindings[2*index:2*index+2] != (None, None)
+                or not set(source.input_fit.bound_observation_ids).issubset(conflict.anchor_ids)):
+            raise ValueError("guarded unbound role conflict changed its original anchors or independent width")
 
 
 def read_common_phase_selection(lane, *, read_proof):

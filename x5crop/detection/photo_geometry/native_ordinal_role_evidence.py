@@ -56,11 +56,23 @@ class NativeOrdinalRoleEvidence:
         return {identity: (trace, position) for identity, trace, position in self.raw_position_records}
 
     @cached_property
-    def scene_rays_by_ordinal(self):
+    def _scene_ray_index(self):
         grouped = {}
+        limits = {}
         for row in self.original_scene_rays:
             grouped.setdefault(row.ordinal, []).append(row)
-        return grouped
+            if row.separate_from_stock:
+                first, last = limits.get(row.ordinal, (row.cell.bottom, row.cell.top))
+                limits[row.ordinal] = min(first, row.cell.bottom), max(last, row.cell.top)
+        return grouped, limits
+
+    @property
+    def scene_rays_by_ordinal(self):
+        return self._scene_ray_index[0]
+
+    @property
+    def scene_ray_frontiers(self):
+        return self._scene_ray_index[1]
 
     def raw_positions_for(self, edge):
         return {trace: position for identity in edge.transition_ids

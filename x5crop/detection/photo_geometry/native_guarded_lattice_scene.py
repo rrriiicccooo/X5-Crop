@@ -1,4 +1,4 @@
-"""Refute an unbound model side with independent original scene rays."""
+"""Check historical roles against independently measured original scene rays."""
 
 from dataclasses import dataclass
 import math
@@ -6,6 +6,7 @@ import math
 from ...domain import FiniteInterval, ObservationId
 from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT
 from .native_guarded_scene_rays import GuardedSceneRay
+from .observation_types import BoundaryEdgeMeasurementBasis
 from .template_model import SequenceBindingUse
 
 
@@ -35,6 +36,31 @@ class GuardedUnboundRoleRefutation:
                 or any(not item.scene.separate_from_stock or not _side_excludes_scene(
                     increasing, item.scene, item.projected_role_px, self.guard_px) for item in self.witnesses)):
             raise ValueError("unbound lattice refutation requires the complete original three-region scene witness")
+
+
+@dataclass(frozen=True, slots=True)
+class GuardedBoundRoleRefutation:
+    role_index: int
+    direction: int
+    guard_px: int
+    observation_id: ObservationId
+    transition_ids: tuple[ObservationId, ...]
+    variant_count: int
+    witnesses: tuple[GuardedModelSceneWitness, ...]
+
+    def __post_init__(self):
+        increasing = bool(self.role_index % 2) == (self.direction > 0)
+        if (self.role_index < 0 or self.direction not in (-1, 1) or self.guard_px <= 0
+                or self.variant_count <= 0 or not isinstance(self.observation_id, ObservationId)
+                or not self.transition_ids or len(set(self.transition_ids)) != len(self.transition_ids)
+                or any(not isinstance(identity, ObservationId) for identity in self.transition_ids)
+                or tuple(item.scene.region for item in self.witnesses) != tuple(range(SPATIAL_SUPPORT_REGION_COUNT))
+                or len({item.scene.ordinal for item in self.witnesses}) != 1
+                or len({item.scene.scene_parent_id for item in self.witnesses}) != SPATIAL_SUPPORT_REGION_COUNT
+                or len({item.scene.trace for item in self.witnesses}) != SPATIAL_SUPPORT_REGION_COUNT
+                or any(not item.scene.separate_from_stock or not _side_excludes_scene(
+                    increasing, item.scene, item.projected_role_px, self.guard_px) for item in self.witnesses)):
+            raise ValueError("bound role requires native transitions and three original scene witnesses")
 
 
 def _side_excludes_scene(increasing, scene, interval, guard):
@@ -109,6 +135,99 @@ def _projected_cell(envelope, slope, scene):
     low_minus, low_plus, high_minus, high_plus = envelope
     return FiniteInterval(min(low_minus + left, low_plus - right),
                           max(high_minus + right, high_plus - left))
+
+
+def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
+    """Enclose every raw peak, correlated line, binding and model, in the original image."""
+    raw = guarded.ordinal_roles.positions_by_transition
+    if (not edge.transition_ids or any(identity not in raw for identity in edge.transition_ids)
+            or len(set(edge.transition_ids)) != len(edge.transition_ids)
+            or {raw[t][0] for t in edge.transition_ids} != set(edge.trace_coordinates_px)):
+        return ()
+    options = [raw[identity] for identity in edge.transition_ids]
+    options.append((edge.reference_trace_px, edge.full_position_interval_px))
+    if edge.position_protection_interval_px is not None:
+        options.append((edge.reference_trace_px, edge.position_protection_interval_px))
+    positions, slopes = zip(*edge.physical_line_region.vertices, strict=True)
+    options.append((edge.reference_trace_px, FiniteInterval(min(positions), max(positions))))
+    angle = max(SPEC.maximum_measurable_line_angle_degrees, abs(edge.full_direction_interval_degrees.minimum),
+                abs(edge.full_direction_interval_degrees.maximum))
+    offset_lo = offset_hi = 0.
+    for fit in variants:
+        binding = fit.role_bindings[index]
+        if binding is None or binding.observation_id != edge.observation_id:
+            return ()
+        line = binding.line_evidence
+        if (line is None or line.observation_id != edge.observation_id
+                or line.reference_trace_px != edge.reference_trace_px or line.sequence_connection_constraint is not None
+                or line.physical_line_region != edge.physical_line_region):
+            return ()
+        angle = max(angle, abs(line.fit_direction_interval_degrees.minimum),
+                    abs(line.fit_direction_interval_degrees.maximum))
+        offset_lo = min(offset_lo, line.physical_position_offset_px.minimum)
+        offset_hi = max(offset_hi, line.physical_position_offset_px.maximum)
+        options.append((line.reference_trace_px, binding.full_position_interval_px))
+        for reference in (edge.reference_trace_px, (guarded.source_shape[1] - 1) * .5):
+            options.append((reference, fit.model_full_role_intervals_px[index]))
+    if angle >= 90:
+        return ()
+    slope = max(math.tan(math.radians(angle)), *map(abs, slopes))
+    envelope = _angular_envelope(options, slope)
+    increasing = bool(index % 2) == (guarded.direction > 0)
+    selected = {}
+    for scene in rays:
+        if scene.region in selected or not scene.separate_from_stock:
+            continue
+        projected = _projected_cell(envelope, slope, scene)
+        projected = FiniteInterval(projected.minimum + offset_lo, projected.maximum + offset_hi)
+        if _side_excludes_scene(increasing, scene, projected, guard):
+            selected[scene.region] = GuardedModelSceneWitness(scene, projected)
+    if (len(selected) != SPATIAL_SUPPORT_REGION_COUNT
+            or len({item.scene.scene_parent_id for item in selected.values()}) != SPATIAL_SUPPORT_REGION_COUNT
+            or len({item.scene.trace for item in selected.values()}) != SPATIAL_SUPPORT_REGION_COUNT):
+        return ()
+    return tuple(selected[i] for i in sorted(selected))
+
+
+def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px, work_limit):
+    if not variants or not guarded.original_scene_rays:
+        return None, 0
+    spent = 4 * len(variants)
+    if spent > work_limit:
+        return None, 0
+    count = len(guarded.partition.compartments)
+    if any(fit.template.direction != guarded.direction or fit.template.count != count for fit in variants):
+        return None, spent
+    roles = guarded.ordinal_roles
+    for index, binding in enumerate(variants[0].role_bindings):
+        if spent + 8 > work_limit:
+            break
+        spent += 8
+        if binding is None:
+            continue
+        ordinal = index // 2 + 1 if guarded.direction > 0 else count - index // 2
+        edge = edges.get(binding.observation_id)
+        frontier = roles.scene_ray_frontiers.get(ordinal)
+        if (frontier is None or edge is None or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                or edge.full_direction_interval_degrees is None or edge.sequence_connection_constraint is not None
+                or edge.physical_line_region is None):
+            continue
+        increasing = bool(index % 2) == (guarded.direction > 0)
+        base = edge.full_position_interval_px
+        if (base.maximum + transition_guard_px >= frontier[1] - .5 if increasing
+                else base.minimum - transition_guard_px <= frontier[0] - .5):
+            continue
+        rays = roles.scene_rays_by_ordinal[ordinal]
+        cost = 32 * (len(rays) + len(edge.transition_ids) + len(edge.trace_coordinates_px)
+                     + (1 + len(variants)) * (12 + len(edge.physical_line_region.vertices)))
+        if cost > work_limit - spent:
+            break
+        spent += cost
+        witnesses = guarded_bound_role_witnesses(guarded, index, variants, edge, rays, transition_guard_px)
+        if witnesses:
+            return GuardedBoundRoleRefutation(index, guarded.direction, transition_guard_px,
+                edge.observation_id, edge.transition_ids, len(variants), witnesses), spent
+    return None, spent
 
 
 def refute_authorized_guarded_model_roles(guarded, variants, edges, *, transition_guard_px, work_limit):

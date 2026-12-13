@@ -22,7 +22,10 @@ from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from .native_guarded_divider_band import install_guarded_stock_band, missing_guarded_band_role
 from .native_guarded_divider_width import guarded_width_role_faces
-from .native_guarded_lattice_scene import GuardedUnboundRoleRefutation, refute_authorized_guarded_model_roles
+from .native_guarded_lattice_scene import (
+    GuardedBoundRoleRefutation, GuardedUnboundRoleRefutation,
+    refute_authorized_guarded_model_roles, refute_guarded_bound_roles,
+)
 from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
@@ -316,6 +319,8 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.physical_refutation is None else 256 + role_count * 32)
         + sum(1024 + 64 * len(item.anchor_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedUnboundRoleRefutation))
+        + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
+              if isinstance(item, GuardedBoundRoleRefutation))
         + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
 
 
@@ -396,7 +401,8 @@ class PhaseMemberOutputProof:
     projection_snapshot: PhaseProjectionSnapshot | None = None
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
-                                      | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation, ...] = ()
+                                      | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
+                                      | GuardedBoundRoleRefutation, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -686,7 +692,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             return conflicts, spent
         conflict, model_work = refute_authorized_guarded_model_roles(guarded, variants, raw_edges,
             transition_guard_px=transition_guard, work_limit=work_limit - spent)
-        return (() if conflict is None else (conflict,)), spent + model_work
+        spent += model_work
+        if conflict is None and compartment is None:
+            conflict, extra = refute_guarded_bound_roles(guarded, variants, raw_edges,
+                transition_guard_px=transition_guard, work_limit=work_limit - spent)
+            spent += extra
+        return (() if conflict is None else (conflict,)), spent
 
     def result():
         nonlocal compartment_role_conflicts, work
