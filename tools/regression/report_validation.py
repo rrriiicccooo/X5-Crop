@@ -2577,7 +2577,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      SourceScanGeometry, HolderFillAssessment, FormatPlacement, ExteriorRegionMeasurement,
                      TemplateCrossInput, CoarseStripSupport, PhotoBoundaryMeasurementSet, CrossRegistrationWorkReceipt,
                      IndependentPhaseReview, IndependentPhaseReviewPortfolio, MatchedHolder, TemplatePhaseInput,
-                     TemplateSpec, PhotoBoundaryCoverageReceipt,
+                     TemplateSpec, PhaseSourceDomain, PhotoBoundaryCoverageReceipt,
                      SeparatorBandObservation, NativeSeparatorCoreWork, BoundaryEdgeObservation, AggregateEdgeResolution,
                      AggregateEdgeWork, AggregateEdgeWorkFailure,
                      BroadMaterialTraceObservation, BroadAssociationResult,
@@ -4757,8 +4757,11 @@ def _validate_retained_adjacency_assessments(lane, production_lane, query_record
     overlaps = tuple(_read_common_proof(item, OverlapEdgePairObservation) for item in observations["overlap_edge_pair_observations"])
     outer = tuple(_read_common_proof(item, OuterMaterialBoundaryObservation)
                   for item in observations["outer_material_boundaries"])
+    domain = lane["phase_input"]["source_domain"]
+    source_domain = None if domain is None else _read_common_proof(domain, PhaseSourceDomain)
     expected = tuple(assess_phase_candidate_adjacency(
         fit, edges, bands, measurements, overlaps,
+        source_domain=source_domain,
         outer_material_boundaries=outer,
         authorized_source_frame_width_px=(source_w.width_px
             if source_w.state == EvidenceState.SUPPORTED and source_w.matches_placement(fit) else None),
@@ -5886,6 +5889,7 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
             optical_ordinals=optical_ordinals, single_aperture=aperture)
         _validate_sequence_output_line_provenance(lane)
         phase = _read_common_proof(lane["phase_competition"], PhaseFitResult)
+        domain = lane["phase_input"]["source_domain"]
         continuity = () if phase.best is None else observe_adjacency_continuity(
             phase.best,
             tuple(_read_common_proof(edge, BoundaryEdgeObservation)
@@ -5896,6 +5900,7 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
             tuple(_read_common_proof(pair, OverlapEdgePairObservation)
                   for pair in lane["observations"]["overlap_edge_pair_observations"]),
             direct_role_authority=phase.direct_role_binding_authority,
+            source_domain=None if domain is None else _read_common_proof(domain, PhaseSourceDomain),
         )
         replayed = typed_read_model(continuity)
         recorded = production_lane["template_alignment"]["adjacency_continuity_observations"]

@@ -413,6 +413,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
         initial_coverage,
         phase_input.overlap_edge_pair_observations,
         direct_role_authority=normal.direct_role_binding_authority,
+        source_domain=phase_input.source_domain,
     )
 
     analysis = derive_adjacency_relations(

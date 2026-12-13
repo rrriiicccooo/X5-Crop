@@ -1,5 +1,6 @@
 """Replay bounded original divider measurements and their source ordinals."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 import math
 
@@ -26,7 +27,11 @@ from x5crop.detection.photo_geometry.native_partition_scene_inventory import mea
 from x5crop.detection.photo_geometry.native_material_direct_rails import extend_measured_material_at_traces
 from x5crop.detection.photo_geometry.native_material_face_connection import observe_native_material_face_connection
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
-from x5crop.detection.photo_geometry.native_connected_divider_ordinals import measure_connected_divider_ordinals
+from x5crop.detection.photo_geometry.native_connected_divider_ordinals import (
+    GuardedDividerEvidenceWork, measure_connected_divider_ordinals,
+)
+from x5crop.detection.photo_geometry.native_overlap_partner import measure_overlap_exclusions
+from x5crop.detection.photo_geometry.template_overlap import OverlapEdgePairObservation
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import NativeTerminalStockFaces
@@ -185,6 +190,10 @@ def _original_terminal_stock(lane, read_proof):
     return None if value is None else read_proof(value, NativeTerminalStockFaces)
 
 
+def _original_overlaps(lane, read_proof):
+    return tuple(read_proof(item, OverlapEdgePairObservation) for item in lane['overlap_edge_pair_observations'])
+
+
 def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     raw=lane.get('native_divider_ordinals')
     work_value=lane['native_divider_work']
@@ -274,6 +283,9 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     reserve_guarded_ordinal_membership(budget,cells,positions)
     roles=NativeOrdinalRoleEvidence(template.direction,partition.compartments,witnesses,
         tuple(parent for _,_,parent in cells),positions,allow_scene_role_refutation=False)
+    exclusions = measure_overlap_exclusions(_original_overlaps(lane, read_proof), edges, proof.dividers, roles,
+        data.query, shape[1], GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)))
+    roles = replace(roles, overlap_partner_exclusions=exclusions)
     if roles!=proof.roles:
         raise ValueError('divider proof changed the registered original role evidence')
     return _finish_replay(proof, budget, work_data, lane, read_proof)
@@ -292,6 +304,7 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
     measured=measure_divider_ordinals(SimpleNamespace(source_id=work.source_id,source_rgb=rgb),data.query,occupancy,
         edges,all_edges,data.points,data.raw_bands,original,compiled.template_spec,budget,
         resolutions=(*data.cross_resolutions, *data.broad_resolutions), scope_work=_remaining_scope_work(work),
+        overlap_pairs=_original_overlaps(lane, read_proof),
         terminal_stock=_original_terminal_stock(lane, read_proof), cross_traces=compiled.projected_queries.cross_trace_positions_px)
     if measured!=proof or tuple(budget.steps)!=work.steps[:-1]:
         raise ValueError('divider ordinals do not reproduce from the original TIFF')

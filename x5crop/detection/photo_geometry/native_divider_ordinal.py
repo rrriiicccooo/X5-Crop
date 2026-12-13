@@ -31,7 +31,10 @@ from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import (
     guarded_direct_positions, guarded_stock_donors, reserve_guarded_ordinal_membership,
 )
-from .native_connected_divider_ordinals import ConnectedDividerOrdinalRead, measure_connected_divider_ordinals
+from .native_connected_divider_ordinals import (
+    ConnectedDividerOrdinalRead, GuardedDividerEvidenceWork, measure_connected_divider_ordinals,
+)
+from .native_overlap_partner import measure_overlap_exclusions
 from .native_stock_color_index import reserve_wall_stock_index, stock_blue_limits
 from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling
 from .observation_types import BoundaryEdgeMeasurementBasis
@@ -323,7 +326,7 @@ def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work):
 
 def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges, raw, raw_bands,
                             measurements, template, work, *, resolutions=(), scope_work=(0, 0), terminal_stock=None,
-                            cross_traces=()):
+                            cross_traces=(), overlap_pairs=()):
     if (occupancy is None or template.count < 2 or field.source_rgb.dtype != np.uint16
             or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work)):
         return None
@@ -396,6 +399,9 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         return None
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
         tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
+    exclusions = measure_overlap_exclusions(overlap_pairs, sequence_edges, records, roles, query, source.shape[1],
+                                            GuardedDividerEvidenceWork(work, *scope_work))
+    roles = replace(roles, overlap_partner_exclusions=exclusions)
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
                                     paired_scenes=scenes)

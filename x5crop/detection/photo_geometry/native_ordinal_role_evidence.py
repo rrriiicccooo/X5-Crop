@@ -11,6 +11,7 @@ from .native_guarded_scene_rays import (
 from .native_material_compartments import (
     NativeCompartmentRoleRefutation, NativeMaterialCompartment, refute_material_compartment_role,
 )
+from .native_overlap_partner import NativeOverlapPartnerExclusion
 from .native_terminal_content import (
     NativeSceneRoleRefutation, NativeTerminalContent, project_role_at_cell, raw_role_projection_regions,
     refute_terminal_role,
@@ -44,6 +45,11 @@ class NativeOrdinalRoleEvidence:
     verified_terminal_scenes: tuple[tuple[int, Box, ObservationId], ...] = ()
     complete_optical_compartments: bool = False
     original_scene_rays: tuple[GuardedSceneRay, ...] = ()
+    overlap_partner_exclusions: tuple[NativeOverlapPartnerExclusion, ...] = ()
+
+    @cached_property
+    def excluded_overlap_keys(self):
+        return frozenset(proof.key for proof in self.overlap_partner_exclusions)
 
     @property
     def optical_grid_limits(self):

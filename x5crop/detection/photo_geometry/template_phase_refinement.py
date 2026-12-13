@@ -106,6 +106,7 @@ def assess_retained_phase_adjacencies(
         assess_phase_candidate_adjacency(
             fit, phase_input.observations, phase_input.separator_bands,
             phase_input.sequence_measurement_sets, phase_input.overlap_edge_pair_observations,
+            source_domain=phase_input.source_domain,
             outer_material_boundaries=phase_input.outer_material_boundaries,
             authorized_source_frame_width_px=(
                 source_frame_width_authority.width_px
@@ -762,6 +763,7 @@ def _attach_selected_candidate_authorities(
             coverage,
             phase_input.overlap_edge_pair_observations,
             direct_role_authority=direct_role_authority,
+            source_domain=phase_input.source_domain,
         )
     )
     outer_authority = (

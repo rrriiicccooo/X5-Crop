@@ -1936,14 +1936,29 @@ Overlap observation。
 
 普通正 gap 的 Grid 只有一侧已绑定时，也核验该端点的唯一已登记 overlap 伙伴：伙伴尚未绑定其它
 role、两端原角色正确、native 完整区间位于同一完整查询走廊内，且原登记 signed gap 严格为负时，
-它是该 ordinal 的关联反证。单边缺失不能把它登记为 `no_counterevidence_observed`；continuity 保留
+它是该 ordinal 的关联反证。只有下述独立原图分区可以排除这个尚未绑定的条件角色。仅凭单边缺失不能把
+它登记为 `no_counterevidence_observed`。没有独立反证时，continuity 保留
 `unbound_registered_overlap`、原 overlap identity 与负 gap，并保持 unresolved。候选投影在既有
 Grid 求解后、压缩 best/runner 前拒绝这份普通解释，使用原 `calibrated_nominal_grid_conflict`；已经
 生成的 overlap 解释继续独立竞争，不合并、不绑定伙伴、不改变 rank，也不覆盖其材料冲突或 Gate。
 多伙伴、伙伴已绑定别处、原角色不符、走廊不完整或 native 区间超出走廊时，不使用此项关联反证。
-每份 Grid 至多检查一次现有 coverage ledger，无新像素查询、求解、seed 或 fit pass；N_seed、R、Q、T
+每份 Grid 至多检查一次现有 coverage ledger，不增加求解、seed 或 fit pass。N_seed、R、Q、T
 分别为候选、角色、原查询及 trace 数，工作上界为 `O(N_seed × (H + R × T × Q log Q))`，单次临时 coverage
 与 identity 索引按实际项数计入原 phase peak receipt；全部候选仍受原 `H × max(6,R)` 上限约束。
+
+投影只受未绑定重叠伙伴阻断时，先保留原投影和对应关系，完成原接触测量，再从同一预算发起一次
+原图分区测量。整个投影池和后续一次相邻约束竞争使用同一份原图证据，不重复拟合或复测分区。
+在筛选和排名前统一核验这些伙伴。未获反证的冲突仍保存原失败投影，依赖该投影的终端准入同时失效。
+延后处理的候选索引、引用及关联项计入 phase 峰值。完整竞争、保留项、局部补边和报告复算同一条件角色。
+
+只有全部成对登记分隔均贯通、两侧扫描轨有精确接点且每格画面均已核实时，才可反证未绑定的原生伙伴。
+`native_overlap_partner.py` 要求直接边具备完整原峰、测线、位置与角度和物理直线域。有别名、联合连接、
+聚合或额外材料支持时，保留原冲突。将全部原峰、完整位置和保护区间的并集沿短轴全幅投影，方向至少覆盖
+正负最大可测角度，同时保留联合直线域的完整投影。目标照片的全部可达范围向两侧各增加半个局部核。
+仅在两个闭区间严格不交时，按原重叠对、已绑定边、未绑定伙伴及确切角色登记反证。片带反向时一起反转
+分区次序。已绑定的重叠解释、同一原边的其他角色和正材料冲突仍独立核验，不补边，不增加坐标或宽度权限。
+登记按原边、峰、直线域顶点、重叠对和相邻数预付，先留足完整竞争的角色核验工作。普通报告复算反证及
+竞争集合，黄金验证另从原 TIFF 复读分隔。报告 schema 为 290。
 
 同一关联检查还核验普通 adjacency 遗漏的正材料伙伴。必须是原组件中唯一获权的三区域 separator
 pair，只有一侧已绑定，另一侧未绑定别处；两端原生完整区间均位于同一完整查询走廊内。该候选还须
@@ -5437,6 +5452,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_lattice_authority.py` | `(phase, W, pitch)` 的全部 retained direct 约束矩阵、native coordinate interval 与独立 rank 闭合证明；只证明全局未知量是否闭合，不消费、选择或重登记 canonical source W |
 | `photo_geometry/template_adjacency_coverage.py` | selected adjacency 合法走廊到既有 query/trace/coordinate 的覆盖证明 |
 | `photo_geometry/template_adjacency_topology.py` | 每份解释自身的 continuity ledger、Contact/Overlap 与唯一注册伙伴的条件 ordinal 关联证明；不读取像素、补 phase anchor 或重新选择 placement |
+| `photo_geometry/native_overlap_partner.py` | 原图分区对未绑定重叠伙伴的完整位置投影、照片角色反证和工作量 |
 | `photo_geometry/template_outer_frame_authority.py` | 带 Grid 推断时首尾输出 Frame 的直接长轴角色证明 |
 | `photo_geometry/template_alignment_diagnostic.py` | theoretical-vs-observed residual 的只读诊断 |
 | `photo_geometry/interval_math.py`、`template_cross*.py`、`template_cross_support.py` | 共享 interval 运算、source H 校准、局部 top/bottom 方向闭合、typed producer bound 与 enclosing support；`template_cross_longitudinal.py` 独占完整长轴投影 authority，`template_cross_review.py` 仅拥有单侧 Review recipe 与统计 H 分类 |

@@ -1628,6 +1628,7 @@ def prepare_template_lane(
             sequence_measurement_sets,measurement_plan.template_spec,budget,
             resolutions=(*cross_height_edge_resolutions, *broad_material_edge_resolutions),
             scope_work=(visits, temporary), terminal_stock=terminal_stock_faces,
+            overlap_pairs=phase_input.overlap_edge_pair_observations,
             cross_traces=measurement_plan.projected_queries.cross_trace_positions_px)
         if divider_ordinals is not None and not budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, visits, temporary):
             divider_ordinals = None

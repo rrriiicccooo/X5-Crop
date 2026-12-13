@@ -343,6 +343,23 @@ def _bands_by_pair(
     }
 
 
+def overlap_partner_excluded(source_domain, fit, ordinal, pair):
+    """The same edge may still be a partner at a different photo ordinal."""
+    roles = None if source_domain is None else source_domain.native_ordinal_roles
+    if (roles is None or roles.direction != fit.template.direction
+            or len(roles.compartments) != fit.template.count or not 1 <= ordinal < fit.template.count):
+        return False
+    end, start = pair.supporting_observation_ids
+    end_bound, start_bound = fit.binding_observation_ids[2 * ordinal - 1:2 * ordinal + 1]
+    if end_bound == end and start_bound is None:
+        key = pair.observation_id, end, start, 2 * ordinal
+    elif start_bound == start and end_bound is None:
+        key = pair.observation_id, start, end, 2 * ordinal - 1
+    else:
+        return False
+    return key in roles.excluded_overlap_keys
+
+
 def unbound_registered_adjacency_counterevidence(
     fit: SequenceFit,
     sequence_edges: tuple[BoundaryEdgeObservation, ...],
@@ -352,6 +369,7 @@ def unbound_registered_adjacency_counterevidence(
     separator_bands: tuple[SeparatorBandObservation, ...] = (),
     separator_support: SeparatorSupportResolution | None = None,
     direct_role_authority: DirectRoleBindingAuthority | None = None,
+    source_domain=None,
 ) -> tuple[tuple[int, OverlapEdgePairObservation | SeparatorBandObservation], ...]:
     """Associate a unique registered partner with an already bound endpoint.
 
@@ -445,6 +463,8 @@ def unbound_registered_adjacency_counterevidence(
                     or BoundaryRole.START not in start.qualified_anchor_roles
                     or _signed_gap_interval(end, start, fit.template.direction) != pair.signed_gap_interval_px):
                 continue
+            if overlap_partner_excluded(source_domain, fit, ordinal, pair):
+                continue
         else:
             if _signed_gap_interval(end, start, fit.template.direction).minimum <= _NUMERIC_EPSILON_PX:
                 continue
@@ -484,6 +504,7 @@ def observe_adjacency_continuity(
     overlap_edge_pairs: tuple[OverlapEdgePairObservation, ...] = (),
     *,
     direct_role_authority: DirectRoleBindingAuthority | None = None,
+    source_domain=None,
 ) -> tuple[AdjacencyContinuityObservation, ...]:
     """Map a selected fit using registered edge, overlap, and coverage indexes."""
 
@@ -517,6 +538,7 @@ def observe_adjacency_continuity(
         unbound_registered_adjacency_counterevidence(
             fit, sequence_edges, coverage, overlap_edge_pairs,
             separator_bands=separator_bands, direct_role_authority=direct_role_authority,
+            source_domain=source_domain,
         )
     )
     for item in coverage:
@@ -1113,6 +1135,7 @@ def assess_phase_candidate_adjacency(
     authorized_source_frame_width_px: FiniteInterval | None = None,
     direct_role_input_preparation=None,
     adjacency_coverage_preparation=None,
+    source_domain=None,
 ) -> PhaseCandidateAdjacencyAssessment:
     """Replay only registered facts; no fit, pixel query or candidate selection."""
 
@@ -1130,6 +1153,7 @@ def assess_phase_candidate_adjacency(
     continuity = observe_adjacency_continuity(
         fit, sequence_edges, separator_bands, coverage, overlap_edge_pairs,
         direct_role_authority=direct,
+        source_domain=source_domain,
     )
     by_id = {edge.observation_id: edge for edge in sequence_edges}
     overlaps = {pair.observation_id: pair for pair in overlap_edge_pairs}

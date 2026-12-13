@@ -40,7 +40,9 @@ from .template_model import (
     ordered_template_roles,
 )
 from .template_adjacency_coverage import assess_adjacency_observation_coverage
-from .template_adjacency_topology import unbound_registered_adjacency_counterevidence
+from .template_adjacency_topology import (
+    overlap_partner_excluded, unbound_registered_adjacency_counterevidence,
+)
 from .template_direct_role_authority import assess_direct_role_binding_authorities
 from .template_phase_model import (
     PhaseCandidateAuthorityProjection,
@@ -1113,6 +1115,21 @@ def fit_template_phase(
 
     relation_bands = tuple(separator_bands) if separator_center_source_ids else phase_separator_bands
     overlap_validation_peak_bytes = 0
+    pending_overlaps = {}
+
+    def reject_conflicts(index, record, conflicts):
+        candidate, projected, projection = record
+        if projection_snapshot_capture is not None:
+            projection_snapshot_capture.capture(index, candidate.fit, projected.fit, projection)
+        return candidate, None, replace(
+            projection,
+            outcome=(PhaseCandidateProjectionOutcome.ADJACENCY_MATERIAL_CONFLICT
+                     if any(isinstance(pair, SeparatorBandObservation) for _, pair in conflicts)
+                     else PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID_CONFLICT),
+            basis=None,
+            reason=("phase mapping conflicts with unique registered adjacency partners: "
+                    + ", ".join(f"adjacency {ordinal}={pair.observation_id}" for ordinal, pair in conflicts)),
+        )
 
     def project_record(
         index: int,
@@ -1177,28 +1194,15 @@ def fit_template_phase(
                 separator_bands=tuple(phase_separator_bands),
                 separator_support=separator_support.resolution,
                 direct_role_authority=projection.input_direct_role_authority,
+                source_domain=source_domain,
             )
             if conflicts:
-                if projection_snapshot_capture is not None:
-                    projection_snapshot_capture.capture(index, candidate.fit, projected.fit, projection)
-                projected = None
-                projection = replace(
-                    projection,
-                    outcome=(
-                        PhaseCandidateProjectionOutcome.ADJACENCY_MATERIAL_CONFLICT
-                        if any(isinstance(pair, SeparatorBandObservation) for _, pair in conflicts)
-                        else PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID_CONFLICT
-                    ),
-                    basis=None,
-                    reason=(
-                        "phase mapping conflicts with unique "
-                        "registered adjacency partners: "
-                        + ", ".join(
-                            f"adjacency {ordinal}={pair.observation_id}"
-                            for ordinal, pair in conflicts
-                        )
-                    ),
-                )
+                if (source_domain is not None and ordinals is None
+                        and sequence_measurement_sets and scale_px_per_mm is not None
+                        and all(isinstance(pair, OverlapEdgePairObservation) for _, pair in conflicts)):
+                    pending_overlaps[index] = conflicts
+                else:
+                    return reject_conflicts(index, (candidate, projected, projection), conflicts)
         return candidate, projected, projection
 
     projection_records: tuple[
@@ -1238,15 +1242,14 @@ def fit_template_phase(
         padded_terminal_admissions[index] = proof
         return True
 
-    canonical_projection_records = tuple(
-        record for index, record in enumerate(projection_records) if fits_canonical_domain(index, record)
-    )
+    canonical_indices = tuple(index for index, record in enumerate(projection_records)
+                              if fits_canonical_domain(index, record))
     if observe_competing_contacts is not None:
         contact_for_edge = {contact.physical_edge_id: contact.observation_id for contact in contact_edges}
         contact_probe_relations = (
             relation
-            for original, projected, _ in canonical_projection_records
-            for candidate in (original, projected)
+            for index in canonical_indices
+            for candidate in projection_records[index][:2]
             if candidate is not None
             for relation in candidate.fit.adjacency_relations
         )
@@ -1260,6 +1263,30 @@ def fit_template_phase(
         competing_contacts.update(contact_for_edge[edge_id] for edge_id in competing_overlap_edges)
         contact_edges = observe_competing_contacts(tuple(sorted(competing_contacts)),
                                                    tuple(sorted(competing_overlap_edges)))
+    if pending_overlaps:
+        # Provisional projections participate in contact measurement. Settle
+        # unique unbound partners once, before any candidate is eliminated
+        # or ranked. A newly measured partition must reach this scope too.
+        measured = None if observe_native_ordinals is None else observe_native_ordinals(len(projection_records))
+        observe_native_ordinals = None
+        if measured is not None:
+            source_domain = replace(source_domain, native_ordinal_roles=measured)
+        revised = list(projection_records)
+        rejected_padding = set()
+        for index, conflicts in pending_overlaps.items():
+            fit = revised[index][1].fit
+            remaining = tuple((ordinal, pair) for ordinal, pair in conflicts
+                              if not overlap_partner_excluded(source_domain, fit, ordinal, pair))
+            if remaining:
+                revised[index] = reject_conflicts(index, revised[index], remaining)
+                if padded_terminal_admissions.pop(index, None) is not None:
+                    rejected_padding.add(index)
+        projection_records = tuple(revised)
+        if rejected_padding:
+            canonical_indices = tuple(i for i in canonical_indices if i not in rejected_padding)
+        overlap_validation_peak_bytes += 8192 + 96 * len(projection_records) + sum(
+            256 + 96 * len(conflicts) for conflicts in pending_overlaps.values())
+    canonical_projection_records = tuple(projection_records[index] for index in canonical_indices)
     native_retention = select_native_phase_retention(
         canonical_projection_records, template=template,
     )
