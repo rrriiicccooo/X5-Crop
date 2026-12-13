@@ -19,7 +19,7 @@ from x5crop.detection.photo_geometry.native_guarded_exterior import (
     GuardedMeasuredTerminalFront, guarded_exterior_edge_plans, guarded_exterior_read, reserve_guarded_exterior_read,
 )
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
-    guarded_face_core_inputs, guarded_face_identity, guarded_material_face_plans,
+    guarded_face_core_inputs, guarded_face_identity, guarded_material_face_plans, measure_guarded_raster_width,
 )
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
@@ -145,7 +145,7 @@ def _validate_guarded_faces(evidence, inputs, donor, resolutions, work):
     edges, raw, query = inputs.source_edges, inputs.points, inputs.query
     plans = guarded_material_face_plans(evidence.divider_reads, edges, resolutions, evidence.direction, budget=replay,
         allow_cross_material=any(isinstance(terminal.front, GuardedMeasuredTerminalFront)
-                                 for terminal in evidence.terminal_reads))
+                                 for terminal in evidence.terminal_reads), traces=query.trace_positions_px)
     read = evidence.face_read
     if not plans:
         if read is not None:
@@ -299,6 +299,10 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
         raise ValueError('guarded source ordinals changed the complete original role peak coordinates')
     reserve_guarded_ordinal_membership(work, expected_cells, positions)
     _validate_guarded_faces(evidence, inputs, donors[-1], resolutions, work)
+    width = measure_guarded_raster_width(source_id, query, evidence.divider_reads, evidence.face_read,
+        inputs.source_edges, direction, inputs.physical_width, _GuardedReadReplay(work))
+    if evidence.width_evidence != width:
+        raise ValueError('guarded source widths changed their complete original faces and material groups')
     if isinstance(fronts[0], GuardedMeasuredTerminalFront):
         validate_curved_aperture_attempt(evidence.leading_aperture, query, evidence.terminal_reads[0],
             evidence.divider_reads[0], content, transverse, work=_GuardedReadReplay(work))

@@ -246,6 +246,14 @@ def coherent_cross_role_planning_bound(observation_count, binding_count):
     return 256 + 128 * (observation_count + binding_count + 2)
 
 
+def _can_add_coherent_role(observation, binding, trace_count):
+    # Every original lattice row is in the denominator. Even unanimous
+    # votes on these traces cannot form a strict majority below this bound.
+    return (not binding.role_authorized and not binding.conditional_family_ids
+            and observation.physical_line_region is not None
+            and trace_count >= 3 and 2*len(observation.trace_coordinates_px) > trace_count)
+
+
 def coherent_cross_role_resource_bounds(observations, bindings, measurements):
     """Length-only forecast; the caller must first pay the planning pass."""
     raw_counts = tuple(len(item.transitions) for item in measurements)
@@ -256,9 +264,13 @@ def coherent_cross_role_resource_bounds(observations, bindings, measurements):
         raise ValueError('coherent Cross registration contains an unregistered side')
     references = tuple(sum(len(item.transition_ids) for item in group) for group in groups)
     observation_counts = tuple(map(len, groups))
+    by_id = {item.observation_id: item for item in bindings}
+    eligible = tuple(tuple(item for item in group if item.observation_id in by_id
+                       and _can_add_coherent_role(item, by_id[item.observation_id], trace_count))
+                     for group, trace_count in zip(groups, trace_counts, strict=True))
     projection = (2 * sum(coherent_role_projection_bounds(group, raw_count, trace_count)[0]
                          for group, raw_count, trace_count in zip(
-                             groups, raw_counts, trace_counts, strict=True))
+                             eligible, raw_counts, trace_counts, strict=True) if group)
                   + 1024 * sum(raw_counts) + 256 * len(bindings))
     retained = (2048 + 4224 * len(observations) + 1024 * sum(references)
                 + 512 * sum(count * traces for count, traces in zip(
@@ -317,8 +329,11 @@ def project_coherent_cross_roles(observations, bindings, measurements, *,
     by_id = {item.observation_id: item for item in observations}
     if len(by_id) != len(observations) or any(binding.observation_id not in by_id for binding in bindings):
         raise ValueError('coherent Cross projection changed its original line identities')
+    eligible = {binding.observation_id for binding in bindings if _can_add_coherent_role(
+        by_id[binding.observation_id], binding, trace_counts[roles.index(binding.role)])}
+    active_roles = {binding.role for binding in bindings if binding.observation_id in eligible}
     prepared = tuple(PreparedCoherentTraceLattice.from_traces(item.query.trace_positions_px)
-                     if len(item.query.trace_positions_px) >= 3 else None for item in measurements)
+                     if role in active_roles else None for role, item in zip(roles, measurements, strict=True))
     raw = tuple({point.transition_id: point
                  for point in measurement.transitions} for measurement in measurements)
     if any(len(index) != count for index, count in zip(raw, raw_counts, strict=True)):
@@ -330,8 +345,7 @@ def project_coherent_cross_roles(observations, bindings, measurements, *,
         side = roles.index(binding.role)
         observation = by_id[binding.observation_id]
         proof = None
-        if (not binding.role_authorized and not binding.conditional_family_ids
-                and binding.coherent_role_support is None and prepared[side] is not None):
+        if binding.observation_id in eligible and binding.coherent_role_support is None:
             proof = build_coherent_cross_role_support(observation, measurements[side].query,
                 tuple(raw[side].get(identity) for identity in observation.transition_ids), prepared[side])
         if proof is None:

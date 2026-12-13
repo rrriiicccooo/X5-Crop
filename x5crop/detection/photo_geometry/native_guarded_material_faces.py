@@ -11,10 +11,11 @@ from ...domain import ObservationId
 from .model import BoundaryRole
 from .native_compartment_work import NativeCompartmentStage
 from .native_film_material import NativeFilmMaterialReference
+from .native_guarded_divider_width import _registered_face
 from .native_material_direct_rails import extend_measured_material_at_traces
 from .native_material_face_connection import NativeMaterialFaceConnection, observe_native_material_face_connection
 from .native_photo_material_membership import _unpack
-from .observation_types import BoundaryEdgeMeasurementBasis
+from .observation_types import AggregateEdgeResolutionKind, BoundaryEdgeMeasurementBasis
 from .physical_identity import physical_fact_id
 
 
@@ -77,24 +78,78 @@ def guarded_face_identity(query, divider):
     return ObservationId(physical_fact_id("guarded-raster-material", query.query_id, divider.plan))
 
 
-def guarded_material_face_plans(dividers, edges, resolutions, direction, *, budget, allow_cross_material=False):
-    """Measure only a unique original alias on the same closed material guard."""
+def measure_guarded_raster_width(source_id, query, dividers, read, edges, direction, physical_width, budget):
+    """Measure photos between four physical walls using their complete same-face reads."""
+    if read is None or len(dividers) < 4:
+        return None
+    from .native_aperture_compartments import _source_width_pairs
+    from .template_frame_width import NativeCompartmentWidthEvidence
+
+    traces = query.trace_positions_px
+    plans = len(read.plans)
+    visits = 4096 + 256 * (plans + 1) ** 2 * (len(traces) + 1)
+    storage = 4096 + 256 * plans
+    if not budget.reserve(NativeCompartmentStage.MATERIAL_FACE_WIDTH, visits,
+                          storage + 512 * plans * (len(traces) + 1), retain=storage):
+        return None
+    roles = read.roles(len(dividers) + 1, direction)
+    material_by_role = {}
+    raw_by_material = {}
+    for plan, face in read.connected_faces:
+        role = plan.role_index(len(dividers) + 1, direction)
+        identity = plan.original_edge_id
+        if (tuple(sample.trace for sample in face.samples) != traces
+                or (role, identity) not in roles):
+            continue
+        material = face.material_group_id
+        material_by_role.setdefault(role, {})[identity] = material
+        raw_by_material.setdefault(material, set()).update(
+            identity for sample in face.samples for identity in sample.source_transition_ids)
+    groups = tuple(raw_by_material.values())
+    if any(not group.isdisjoint(peer) for index, group in enumerate(groups) for peer in groups[index + 1:]):
+        return None
+    pairs = _source_width_pairs(tuple((material_by_role.get(2 * ordinal, {}),
+                                      material_by_role.get(2 * ordinal + 1, {}))
+                                     for ordinal in range(1, len(dividers))),
+                                edges, direction, physical_width)
+    if not pairs:
+        return None
+    materials = tuple(sorted({identity for pair in pairs for identity in pair.evidence_group_ids}, key=str))
+    return NativeCompartmentWidthEvidence(source_id, query.lane_id, materials, pairs)
+
+
+def guarded_material_face_plans(dividers, edges, resolutions, direction, *, budget, allow_cross_material=False, traces=()):
+    """Measure a fixed original material face, including contained raw aliases."""
     if not resolutions:
         return ()
-    count = len(resolutions) + sum(len(guard.plan.left_ids) + len(guard.plan.right_ids) for guard in dividers)
+    side_count = sum(len(guard.plan.left_ids) + len(guard.plan.right_ids) for guard in dividers)
+    count = len(resolutions) + side_count
     storage = 4096 + 512 * count
-    if not budget.reserve(NativeCompartmentStage.MATERIAL_FACE_PLAN, 256 * count, storage, retain=storage):
+    alias_inputs = sum(len(row.compatible_existing_edge_ids) for row in resolutions
+                       if traces and len(row.compatible_existing_edge_ids) > 1
+                       and row.kind == AggregateEdgeResolutionKind.AMBIGUOUS_EXISTING_MATCH)
+    extra = 64 * side_count * len(traces) + 128 * alias_inputs if alias_inputs else 0
+    if not budget.reserve(NativeCompartmentStage.MATERIAL_FACE_PLAN, 256 * count + extra,
+                          storage + 256 * alias_inputs, retain=storage):
         return ()
     direct = (BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
     parents = {item.support_observation_id: item.final_edge_observation_id for item in resolutions
                if item.final_edge_observation_id is not None
                and item.compatible_existing_edge_ids == (item.final_edge_observation_id,)}
+    by_alias = {row.support_observation_id: row for row in resolutions
+                if traces and len(row.compatible_existing_edge_ids) > 1
+                and row.kind == AggregateEdgeResolutionKind.AMBIGUOUS_EXISTING_MATCH}
     results = []
     for ordinal, divider in enumerate(dividers, 1):
         for increasing, side in ((True, divider.plan.left_ids), (False, divider.plan.right_ids)):
             role = BoundaryRole.END if increasing == (direction > 0) else BoundaryRole.START
             polarity = -1 if increasing else 1
             own = frozenset(side)
+            if any(identity in by_alias for identity in side):
+                selected = _registered_face(side, role, polarity, edges, by_alias, traces)
+                if selected is not None:
+                    original, peer = selected
+                    results.append(GuardedMaterialFacePlan(ordinal, increasing, original.observation_id, peer.observation_id))
             for peer_id in side:
                 parent = parents.get(peer_id)
                 if parent not in own:
@@ -135,7 +190,7 @@ def observe_guarded_material_faces(pixels, query, dividers, donor, stock_referen
     from .native_aperture_raster import _read_face_references
 
     plans = guarded_material_face_plans(dividers, edges, resolutions, direction, budget=budget,
-                                        allow_cross_material=allow_cross_material)
+                                        allow_cross_material=allow_cross_material, traces=query.trace_positions_px)
     if not plans:
         return None
     radii, references = _read_face_references(pixels, query, donor, edges, raw, budget)

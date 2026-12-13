@@ -11,6 +11,14 @@ ContinuousBox = tuple[float, float, float, float]
 
 
 def signed_area(polygon: ConvexPolygon) -> float:
+    if len(polygon) == 4:
+        first, second, third, fourth = polygon
+        return 0.5 * sum((
+            first[0] * second[1] - second[0] * first[1],
+            second[0] * third[1] - third[0] * second[1],
+            third[0] * fourth[1] - fourth[0] * third[1],
+            fourth[0] * first[1] - first[0] * fourth[1],
+        ))
     return 0.5 * sum(
         left[0] * right[1] - right[0] * left[1]
         for left, right in zip(
@@ -21,6 +29,22 @@ def signed_area(polygon: ConvexPolygon) -> float:
     )
 
 
+def _turn(origin: Point, left: Point, right: Point) -> float:
+    return (
+        (left[0] - origin[0]) * (right[1] - origin[1])
+        - (left[1] - origin[1]) * (right[0] - origin[0])
+    )
+
+
+def _four_point_chain(first, second, third, last):
+    """Run the same monotone-chain turns over four ordered points."""
+    if _turn(first, second, third) <= 0.0:
+        return (first,) if _turn(first, third, last) <= 0.0 else (first, third)
+    if _turn(second, third, last) <= 0.0:
+        return (first,) if _turn(first, second, last) <= 0.0 else (first, second)
+    return first, second, third
+
+
 def convex_hull(points: tuple[Point, ...]) -> ConvexPolygon:
     """Return the counter-clockwise Andrew monotone-chain hull."""
 
@@ -28,23 +52,21 @@ def convex_hull(points: tuple[Point, ...]) -> ConvexPolygon:
     if len(ordered) < 3 or any(not (math.isfinite(x) and math.isfinite(y)) for x, y in ordered):
         raise ValueError("convex hull requires at least three finite points")
 
-    def cross(origin: Point, left: Point, right: Point) -> float:
-        return (
-            (left[0] - origin[0]) * (right[1] - origin[1])
-            - (left[1] - origin[1]) * (right[0] - origin[0])
-        )
-
-    lower: list[Point] = []
-    for point in ordered:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0.0:
-            lower.pop()
-        lower.append(point)
-    upper: list[Point] = []
-    for point in reversed(ordered):
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0.0:
-            upper.pop()
-        upper.append(point)
-    hull = tuple(lower[:-1] + upper[:-1])
+    if len(ordered) == 4:
+        first, second, third, last = ordered
+        hull = _four_point_chain(first, second, third, last) + _four_point_chain(last, third, second, first)
+    else:
+        lower: list[Point] = []
+        for point in ordered:
+            while len(lower) >= 2 and _turn(lower[-2], lower[-1], point) <= 0.0:
+                lower.pop()
+            lower.append(point)
+        upper: list[Point] = []
+        for point in reversed(ordered):
+            while len(upper) >= 2 and _turn(upper[-2], upper[-1], point) <= 0.0:
+                upper.pop()
+            upper.append(point)
+        hull = tuple(lower[:-1] + upper[:-1])
     if len(hull) < 3 or signed_area(hull) <= 0.0:
         raise ValueError("convex hull is degenerate")
     return hull

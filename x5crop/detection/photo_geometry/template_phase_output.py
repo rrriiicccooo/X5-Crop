@@ -1682,6 +1682,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     active = tuple(proof for proof in proofs if proof.physical_refutation is None)
     compartment = getattr(lane, 'native_aperture_compartments', None)
     compartment_width = None if compartment is None else compartment.width_evidence
+    guarded = getattr(lane, 'guarded_raster_ordinals', None)
+    if compartment_width is None and guarded is not None:
+        compartment_width = guarded.width_evidence
     divider = getattr(lane, 'native_divider_ordinals', None)
     if compartment_width is None and divider is not None:
         compartment_width = divider.width_evidence

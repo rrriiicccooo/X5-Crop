@@ -16,7 +16,9 @@ from .native_compartment_work import NativeCompartmentStage
 from .native_curved_aperture import CurvedApertureAttempt, observe_curved_aperture
 from .native_film_material import NativeFilmMaterialReference
 from .native_guarded_exterior import GuardedMeasuredTerminalFront, GuardedSourceExterior, observe_guarded_exterior_read
-from .native_guarded_material_faces import GuardedMaterialFaceRead, observe_guarded_material_faces
+from .native_guarded_material_faces import (
+    GuardedMaterialFaceRead, measure_guarded_raster_width, observe_guarded_material_faces,
+)
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
 from .native_material_direct_rails import GuardedRasterColorRead, NativeMaterialRasterJoin, observe_guarded_raster_divider
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
@@ -26,6 +28,7 @@ from .native_raster_raw_guards import (
 )
 from .native_source_material_reference import capture_source_exterior_rgb, source_exterior_front_coordinates
 from .observation_types import NativeSourceExteriorSupport
+from .template_frame_width import NativeCompartmentWidthEvidence
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +100,7 @@ class GuardedRasterOrdinalEvidence:
     original_direct_positions: tuple[tuple[ObservationId, int, FiniteInterval], ...]
     face_read: GuardedMaterialFaceRead | None = None
     leading_aperture: CurvedApertureAttempt | None = None
+    width_evidence: NativeCompartmentWidthEvidence | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
@@ -110,6 +114,10 @@ class GuardedRasterOrdinalEvidence:
                 or self.leading_aperture is not None and not isinstance(self.terminal_reads[0].front,
                                                                        GuardedMeasuredTerminalFront)
                 or any(end.exterior.source_id != self.source_id for end in self.terminal_reads)
+                or self.width_evidence is not None and (
+                    self.face_read is None
+                    or not isinstance(self.width_evidence, NativeCompartmentWidthEvidence)
+                    or (self.width_evidence.source_id, self.width_evidence.lane_id) != (self.source_id, self.lane_id))
                 or sorted((*labels, *unassigned)) != list(range(len(self.original_content_cells)))
                 or tuple(part.ordinal for part in parts) != tuple(range(1, len(parts) + 1))):
             raise ValueError('guarded source ordinals lost a registered original witness or divider')
@@ -374,7 +382,7 @@ def reserve_guarded_ordinal_membership(budget, cells, positions):
 
 
 def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_bands, cross_edges, broad_edges,
-        resolutions, measurements, *, direction, maximum_gap, count, budget):
+        resolutions, measurements, *, direction, maximum_gap, count, budget, physical_width):
     """Close photographed regions before attributing a role to a candidate."""
     if content is None or count < 2 or field.source_rgb.dtype != np.uint16:
         return None
@@ -465,7 +473,9 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     face_read = observe_guarded_material_faces(pixels, query, tuple(certificates), donor, reference, edges, raw,
         resolutions, direction=direction, budget=budget, allow_cross_material=any(
             isinstance(front, GuardedMeasuredTerminalFront) for front in fronts))
+    width = measure_guarded_raster_width(source_id, query, tuple(certificates), face_read,
+                                        edges, direction, physical_width, budget)
     aperture = (observe_curved_aperture(pixels, query, terminals[0], certificates[0], content, work=budget)
                 if isinstance(terminals[0].front, GuardedMeasuredTerminalFront) else None)
     return GuardedRasterOrdinalEvidence(source_id, query.lane_id, query.boundary_axis, pixels.shape[:2], terminals,
-        tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read, aperture)
+        tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read, aperture, width)

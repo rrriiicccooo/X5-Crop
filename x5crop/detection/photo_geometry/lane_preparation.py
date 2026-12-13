@@ -1078,7 +1078,7 @@ def prepare_template_lane(
             field, sequence_baseline.query, content_observations, resolved_sequence_edges, raw_material_bands,
             cross_height_edges, broad_material_edges, (*cross_height_edge_resolutions, *broad_material_edge_resolutions),
             original_sequence, direction=template.direction, maximum_gap=template.gap_prior_px.maximum,
-            count=output_slot_count, budget=material_budget)
+            count=output_slot_count, budget=material_budget, physical_width=template.frame_width_px)
     leading_role_stage = None
     front_transitions = None
     if (material_compartments is None and guarded_ordinals is None and full_source_lane
