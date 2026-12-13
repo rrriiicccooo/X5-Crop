@@ -873,13 +873,16 @@ def measure_trace_rows(
     gradient_z = (positive_mad_z_uint8_rows(gradient.astype(np.uint8), minimum_scale=quantum)
         if values_u8.dtype == np.uint8 and gradient.shape[1] >= UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS
         else positive_mad_z_rows(gradient, minimum_scale=quantum))
+    registered_differences = values_u8.dtype == np.uint8 and intensity_quantum is None
     tone_z = positive_mad_z_rows(
         tone,
         minimum_scale=quantum,
+        registered_differences=registered_differences,
     )
     texture_z = positive_mad_z_rows(
         texture,
         minimum_scale=quantum,
+        registered_differences=registered_differences,
     )
     temporary_bytes = _trace_rows_temporary_bytes(
         values,

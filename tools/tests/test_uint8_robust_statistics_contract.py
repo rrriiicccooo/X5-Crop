@@ -50,6 +50,28 @@ class Uint8RobustStatisticsContractTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 positive_mad_z_uint8_rows(values.astype(np.uint8), minimum_scale=minimum)
 
+    def test_registered_difference_buckets_keep_exact_floating_values_and_scale(self):
+        rng = np.random.default_rng(2653)
+        for columns in (2047, 2048, 2049, 8200):
+            different = rng.integers(0, 512, size=(7, columns)) / 32.0
+            different[0] /= 64.0
+            different[1] += 64.0
+            different[2, ::2] = 0.0
+            different[2, 1::2] = 1.0
+            different[3] = 0.0
+            different[4] = 1.0 / 32.0
+            different[5, ::2] = 1.0 / 1.4826
+            different[5, 1::2] = 0.0
+            different[::2, ::2] = np.nextafter(different[::2, ::2], np.inf)
+            different[1, 1::2] = np.nextafter(different[1, 1::2], 0.0)
+            data = different[:, ::-1]
+            data.setflags(write=False)
+            for minimum in (0.0, 0.125, 1.0, 5.0):
+                with self.subTest(columns=columns, minimum=minimum):
+                    actual = positive_mad_z_rows(data, minimum_scale=minimum, registered_differences=True)
+                    expected = positive_mad_z_rows(data, minimum_scale=minimum)
+                    np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+
     def test_histogram_constant_and_row_scratch_fit_the_existing_four_workspaces(self):
         # Input cast + result, one row's bincount conversion, <=16 KiB of
         # 256/511-bin integer arrays and <=128 bytes of reductions per row.

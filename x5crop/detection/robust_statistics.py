@@ -18,6 +18,11 @@ REGISTERED_UINT8_QUANTIZATION_STEP = 1.0
 # Eight complete code alphabets cover the fixed histogram scratch within the
 # existing four float64 median/MAD workspaces, even for a single row.
 UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS = 8 * 256
+_REGISTERED_DIFFERENCE_BIN_COUNT = 512
+_REGISTERED_DIFFERENCE_BINS_PER_CODE = 32
+_REGISTERED_DIFFERENCE_LAST_BIN = (
+    (_REGISTERED_DIFFERENCE_BIN_COUNT - 1) / _REGISTERED_DIFFERENCE_BINS_PER_CODE
+)
 
 
 def positive_mad_z(
@@ -53,6 +58,7 @@ def positive_mad_z_rows(
     values: np.ndarray,
     *,
     minimum_scale: float = 0.0,
+    registered_differences: bool = False,
 ) -> np.ndarray:
     """Return one positive robust z-score normalization per matrix row.
 
@@ -62,6 +68,9 @@ def positive_mad_z_rows(
     row reduction vectorized makes a batch of native traces avoid a Python call
     per trace while using the same median/MAD constants as
     :func:`positive_mad_z`.
+
+    Registered tone and texture differences may use bounded rank buckets.
+    The selected middle values still come from the original float64 row.
     """
 
     if not math.isfinite(minimum_scale) or minimum_scale < 0.0:
@@ -78,17 +87,65 @@ def positive_mad_z_rows(
     # Neither partition changes the caller's measurements or normalization
     # domain, and no extra median copy remains live beside this workspace.
     result = np.array(numeric, dtype=np.float64, copy=True, order="C")
-    center = np.median(result, axis=1, overwrite_input=True)
+    use_buckets = registered_differences and numeric.shape[1] >= UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS
+    if use_buckets:
+        center = _registered_difference_row_medians(result)
+    else:
+        center = np.median(result, axis=1, overwrite_input=True)
     np.subtract(numeric, center[:, None], out=result)
     np.abs(result, out=result)
-    mad = np.median(result, axis=1, overwrite_input=True)
+    if use_buckets:
+        threshold = minimum_scale / NORMAL_MAD_SCALE
+        if threshold * NORMAL_MAD_SCALE > minimum_scale:
+            threshold = math.nextafter(threshold, 0.0)
+        # A strict majority bounds both middle ranks. Limit the shortcut to
+        # values whose two-term mean cannot overflow in the original median.
+        pinned = (np.count_nonzero(result <= threshold, axis=1) > result.shape[1] // 2
+                  if threshold <= np.finfo(np.float64).max / 2.0 else None)
+        mad = _registered_difference_row_medians(result, pinned=pinned)
+    else:
+        mad = np.median(result, axis=1, overwrite_input=True)
     scale = np.maximum(minimum_scale, NORMAL_MAD_SCALE * mad)
     valid = scale > np.finfo(np.float64).eps
     np.subtract(numeric, center[:, None], out=result)
-    result[~valid] = 0.0
-    np.divide(result, scale[:, None], out=result, where=valid[:, None])
+    if valid.all():
+        np.divide(result, scale[:, None], out=result)
+    else:
+        result[~valid] = 0.0
+        np.divide(result, scale[:, None], out=result, where=valid[:, None])
     np.maximum(result, 0.0, out=result)
     return result
+
+
+def _registered_difference_row_medians(values, *, pinned=None):
+    """Use every value to locate the middle ranks, then select original floats."""
+    _, columns = values.shape
+    lower_rank, upper_rank = (columns - 1) // 2, columns // 2
+    medians = np.zeros(values.shape[0], dtype=np.float64)
+    rows = range(len(values)) if pinned is None else np.flatnonzero(~pinned)
+    for index in rows:
+        row = values[index]
+        # Saturating indices are monotone. Select the actual float64 ranks
+        # within the chosen bucket, including either saturated tail.
+        workspace = np.empty(columns, dtype=np.float64)
+        np.clip(row, 0.0, _REGISTERED_DIFFERENCE_LAST_BIN, out=workspace)
+        np.multiply(workspace, _REGISTERED_DIFFERENCE_BINS_PER_CODE, out=workspace)
+        indices = workspace.astype(np.intp)
+        del workspace
+        counts = np.bincount(indices, minlength=_REGISTERED_DIFFERENCE_BIN_COUNT)
+        np.cumsum(counts, out=counts)
+        first, last = np.searchsorted(counts, (lower_rank, upper_rank), side="right")
+        if first != last:
+            medians[index] = np.median(row, overwrite_input=True)
+        else:
+            prior = int(counts[first - 1]) if first else 0
+            lower, upper = lower_rank - prior, upper_rank - prior
+            selected = row[indices == first]
+            selected.partition((lower, upper))
+            medians[index] = np.mean(selected[lower:upper + 1])
+            del selected
+        del indices, counts
+    return medians
 
 
 def positive_mad_z_uint8_rows(values: np.ndarray, *, minimum_scale: float = 0.0) -> np.ndarray:
@@ -126,7 +183,10 @@ def positive_mad_z_uint8_rows(values: np.ndarray, *, minimum_scale: float = 0.0)
     valid = scale > np.finfo(np.float64).eps
     result = np.array(values, dtype=np.float64, copy=True, order='C')
     np.subtract(result, center[:, None], out=result)
-    result[~valid] = 0.0
-    np.divide(result, scale[:, None], out=result, where=valid[:, None])
+    if valid.all():
+        np.divide(result, scale[:, None], out=result)
+    else:
+        result[~valid] = 0.0
+        np.divide(result, scale[:, None], out=result, where=valid[:, None])
     np.maximum(result, 0.0, out=result)
     return result
