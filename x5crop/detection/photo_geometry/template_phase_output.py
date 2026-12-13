@@ -20,6 +20,7 @@ from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
+from .native_guarded_opposite_face import refute_guarded_opposite_face
 from .native_guarded_divider_band import install_guarded_stock_band, missing_guarded_band_role
 from .native_guarded_divider_width import guarded_width_role_faces
 from .native_guarded_lattice_scene import (
@@ -695,6 +696,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         spent += model_work
         if conflict is None and compartment is None:
             conflict, extra = refute_guarded_bound_roles(guarded, variants, raw_edges,
+                transition_guard_px=transition_guard, work_limit=work_limit - spent)
+            spent += extra
+        if conflict is None and compartment is None:
+            conflict, extra = refute_guarded_opposite_face(guarded, variants, raw_edges,
                 transition_guard_px=transition_guard, work_limit=work_limit - spent)
             spent += extra
         return (() if conflict is None else (conflict,)), spent

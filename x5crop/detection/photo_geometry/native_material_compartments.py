@@ -40,6 +40,15 @@ class NativeCompartmentRoleRefutation:
     native_position: FiniteInterval
     possible_photo_position: FiniteInterval
     confirmed_face_observation_id: ObservationId | None = None
+    opposite_face_id: ObservationId | None = None
+
+    def __post_init__(self):
+        if self.opposite_face_id is not None and (
+                not isinstance(self.opposite_face_id, ObservationId) or self.opposite_face_id == self.observation_id
+                or self.confirmed_face_observation_id is not None
+                or not (self.native_position.maximum < self.possible_photo_position.minimum
+                        or self.native_position.minimum > self.possible_photo_position.maximum)):
+            raise ValueError("opposite stock face requires a distinct peer and strictly disjoint domains")
 
 
 def _connection_measurements_at_trace(connection, trace) -> tuple[FiniteInterval, ...]:

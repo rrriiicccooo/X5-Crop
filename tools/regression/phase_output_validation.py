@@ -68,7 +68,33 @@ _ALLOCATED_PREFIXES = frozenset({
 })
 
 
+def _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof):
+    from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+    from x5crop.detection.photo_geometry.native_guarded_opposite_face import refute_guarded_opposite_face
+
+    claims = [(member, conflict) for member in proof.members for conflict in member.compartment_role_conflicts
+              if isinstance(conflict, NativeCompartmentRoleRefutation) and conflict.opposite_face_id is not None]
+    if not claims:
+        return
+    if guarded is None or width_scale is None:
+        raise ValueError("opposite face requires the original stock partition and source scale")
+    wanted = {str(conflict.observation_id) for _, conflict in claims}
+    edges = {row["observation_id"]: read_proof(row, BoundaryEdgeObservation)
+             for row in original_edges if row["observation_id"] in wanted}
+    sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
+    for member, conflict in claims:
+        parent = sources[member.scope_id, member.record_ordinal]
+        fits = tuple(fit for fit in (parent.input_fit, parent.projected_fit, member.local_fit,
+            None if member.phase_assessment is None else member.phase_assessment.best) if fit is not None)
+        expected, _ = refute_guarded_opposite_face(guarded, fits, {conflict.observation_id:
+            edges.get(str(conflict.observation_id))}, transition_guard_px=spec.local_window_px(width_scale) // 2,
+            work_limit=member.work.native_compartment_check_work_units)
+        if expected != conflict:
+            raise ValueError("opposite face lost its original peak, orientation, geometry or trace separation")
+
+
 def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, original_edges=(), read_proof=None):
+    _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof)
     if guarded is not None:
         from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
 

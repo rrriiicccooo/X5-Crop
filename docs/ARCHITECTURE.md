@@ -4127,6 +4127,14 @@ cross-height 别名实测分隔的一侧。原分隔的直接边和唯一登记�
 成员被投影移除的原绑定，保持局部用途和完整区间，继续执行该成员各项资格核验。外缘复核后独立确认的
 片基接面只在同一照片数、方向和实际序号进入直接角色资格，可作为已核验邻接的一侧。相邻角色仍依照原
 部分高度边对检查。原角色仍有分区歧义时不得恢复。规划、掩码解码、局部连通和双尺度取样在同一原图余额内逐阶段预付。
+分隔只登记一侧时，若另一张照片使用了同一原边，先核对直接边及独立别名在整组原测线上实测的
+片基方向和归属。各历史变体必须保留相同直接边、完整位置区间、联合直线域和零位移。原边缺测、带有
+连接修正或分隔另一侧也有登记时，沿用既有检查。对每条测线的完整像素单元保留原边全部位置和实测方向
+的组合、原生联合直线域、保护区间、原峰、双尺度接点及其联合域。只有相邻两条原测线都在同侧严格离开
+按局部半窗扩张的目标照片分区，才排除把该原边用作分隔另一面这一解释。未测方向仍用原方向上限保护。
+这项检查只在原分区及场景反证尚未成立时执行。按分区、计划、变体、测线和直线域顶点数在成员余额内
+预付，余额不足保留竞争。报告 schema 292 的 `opposite_face_id` 记录该接面的独立别名，回读时按原峰、
+两侧登记、原解释和实测分区复算。其余成员、独立尺寸、短轴和实际窗口继续核验。
 受守护分隔内的 broad 别名对应多条原直接边时，全部别名必须属于同一原峰证据组、同一接面极性和角色。
 其中一条的原峰集合须严格包含其余原峰，且完整位置域覆盖其余区间。保留所有原边身份，以包含边和 broad
 别名在原分隔上通过逐条双尺度及连通核验。两张照片的四道分隔分别具备完整原测线接面，且没有跨分隔原峰
@@ -5503,6 +5511,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_interior_separator.py` | 独立片基和两侧原场景对暗分隔候选起始边的反证 |
 | `photo_geometry/native_optical_compartments.py`、`native_optical_stock_origin.py`、`native_optical_terminal_collar.py` | 从原图独立片基供样、分隔、原片带端部与双侧外缘建立逐照片完整保护 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
+| `photo_geometry/native_guarded_opposite_face.py` | 单侧分隔与相邻照片反向绑定的原测线反证 |
 | `photo_geometry/native_connected_stock_face.py` | 复测单面分隔的连续接点、独立原始光谱和全测线物理直线域 |
 | `photo_geometry/native_guarded_source_protection.py` | 已独立界定的逐格原场景、扫描前沿和全部同侧登记接面的完整原图保护 |
 | `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
