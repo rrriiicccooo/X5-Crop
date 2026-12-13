@@ -320,6 +320,11 @@ def guarded_color_stripes(possible, *, interior=None):
                  for high in (min(width, low + _GUARDED_COLOR_TILE_WIDTH),))
 
 
+def active_stock_sites(stripes):
+    return sum(int(np.count_nonzero(rows)) * ((high - low) if rows.ndim == 1 else 1)
+               for low, high, rows in stripes)
+
+
 def reserve_guarded_color_raster(budget, length, width, plane_count, long_kernel, stripes):
     sites = length * width
     tile = min(width, _GUARDED_COLOR_TILE_WIDTH)
@@ -327,8 +332,7 @@ def reserve_guarded_color_raster(budget, length, width, plane_count, long_kernel
     rail = 2 * (long_kernel + 1)
     join = 2 * 128 * (width // 2 + 2 * long_kernel + 1)
     temporary = 26 * sites + 24 * length * tile * plane_count + fixed + join
-    active = sum(int(np.count_nonzero(rows)) * ((high - low) if rows.ndim == 1 else 1)
-                 for low, high, rows in stripes)
+    active = active_stock_sites(stripes)
     admitted = budget.reserve(NativeCompartmentStage.BARRIERS,
         256 * sites + 16 * plane_count * active + 128 * rail * long_kernel * length,
         temporary, retain=2 * sites + join)
@@ -359,23 +363,12 @@ def observe_guarded_raster_divider_crop(readings, plan, planes, traces, guards, 
             or planes.ndim != 2 or planes.shape[1] != 4 or not len(planes) or not np.all(np.isfinite(planes))
             or any(not plan.first <= first < past <= plan.past or trace not in traces for trace,first,past in guards)):
         return None
-    prepared = prepare_guarded_stock_color(readings, planes, work_budget=work_budget)
-    if prepared is None:
-        return None
-    interior = None
-    if stock_limits is not None:
-        from .native_stock_color_index import reserve_stock_interior, stock_interior
-        if not reserve_stock_interior(work_budget, length * transverse):
-            return None
-        interior = stock_interior(readings, stock_limits) & prepared[0]
-    stripes = guarded_color_stripes(prepared[0], interior=interior)
-    masks = evaluate_guarded_stock_color(readings, prepared, stripes, work_budget=work_budget,
-        temporary=reserve_guarded_color_raster(work_budget, length, transverse, len(planes), long_kernel, stripes))
+    masks = guarded_stock_color_masks(readings, planes, work_budget=work_budget, stock_limits=stock_limits,
+        reserve_raster=lambda rows, columns, facets, stripes:
+            reserve_guarded_color_raster(work_budget, rows, columns, facets, long_kernel, stripes))
     if masks is None:
         return None
-    possible, dark, numerical_boundary_columns = masks
-    if interior is not None:
-        dark |= interior
+    possible, dark, numerical_boundary_columns, interior = masks
     result = _connected_raster_stock(readings, plan, dark, traces, short_kernel, long_kernel)
     if result is not None and all(result.material[first-plan.first:past-plan.first, trace].any()
                                   for trace, first, past in guards):
@@ -435,14 +428,26 @@ def evaluate_guarded_stock_color(readings, prepared, stripes, *, work_budget, te
     return possible, dark, tuple(numerical_boundary_columns)
 
 
-def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster, held_bytes=0):
+def guarded_stock_color_masks(readings, planes, *, work_budget, reserve_raster, held_bytes=0, stock_limits=None):
     prepared = prepare_guarded_stock_color(readings, planes, work_budget=work_budget, held_bytes=held_bytes)
     if prepared is None:
         return None
     possible = prepared[0]
-    stripes = guarded_color_stripes(possible)
-    return evaluate_guarded_stock_color(readings, prepared, stripes, work_budget=work_budget,
+    interior = None
+    if stock_limits is not None:
+        from .native_stock_color_index import reserve_stock_interior, stock_interior
+        if not reserve_stock_interior(work_budget, possible.size, held_bytes=held_bytes):
+            return None
+        interior = stock_interior(readings, stock_limits) & possible
+    stripes = guarded_color_stripes(possible, interior=interior)
+    masks = evaluate_guarded_stock_color(readings, prepared, stripes, work_budget=work_budget,
         temporary=reserve_raster(*possible.shape, len(planes), stripes))
+    if masks is None:
+        return None
+    possible, dark, columns = masks
+    if interior is not None:
+        dark |= interior
+    return possible, dark, columns, interior
 
 
 def extend_measured_material_at_traces(pixels, divider, edges, planes, traces, *, radius, work_budget):

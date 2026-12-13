@@ -241,20 +241,21 @@ def native_contact_separator_plans(source_id, query, source_shape, contacts, edg
 
 
 def reserve_contact_stock_color(work, length, width, facets, stripes, held_bytes):
-    sites = sum(int(np.count_nonzero(rows)) * (high - low) for low, high, rows in stripes)
+    from .native_material_direct_rails import active_stock_sites
+    sites = active_stock_sites(stripes)
     temporary = held_bytes + 32 * facets * length * min(width, 32)
     if not work.reserve(NativeCompartmentStage.CONTACT_STOCK_COLOR, 16 * facets * sites, temporary):
         return None
     return temporary
 
 
-def _observe_stock_color(window, planes, work, held_bytes):
-    masks = guarded_stock_color_masks(window, planes, work_budget=work,
+def _observe_stock_color(window, planes, work, held_bytes, *, stock_limits=None):
+    masks = guarded_stock_color_masks(window, planes, work_budget=work, stock_limits=stock_limits,
         reserve_raster=lambda length, width, facets, stripes:
             reserve_contact_stock_color(work, length, width, facets, stripes, held_bytes), held_bytes=held_bytes)
     if masks is None:
         return None, None
-    possible, classified, boundary_columns = masks
+    possible, classified, boundary_columns, _ = masks
     return classified, GuardedRasterColorRead(_pack(possible), _pack(classified), boundary_columns)
 
 

@@ -144,14 +144,18 @@ def measure_guarded_divider_width(source, walls, donor, query, template, plans, 
     radii, references = _read_face_references(source, query, donor, edges, raw, work)
     if any(item is None for item in references) or radii[0] >= radii[1]:
         return GuardedDividerWidthRead(references, (), None)
+    faces = measure_registered_wall_faces(source, walls, query, plans, raw, planes, references, work)
+    return GuardedDividerWidthRead(references, faces,
+        guarded_width_evidence(work.source_id, query, template, plans, faces, edges))
+
+
+def measure_registered_wall_faces(source, walls, query, plans, raw, planes, references, work):
     faces = []
     for index, increasing, direct, peer in plans:
         core = extend_measured_material_at_traces(source, walls[index], (direct, peer), planes,
-            query.trace_positions_px, radius=radii[0], work_budget=work)
+            query.trace_positions_px, radius=references[0].radius_px, work_budget=work)
         face = None if core is None else observe_native_material_face_connection(source, core,
             guarded_wall_id(query, index), direct, peer, raw, references, query,
             increasing_side_dark=increasing, work_budget=work)
         faces.append(face)
-    faces = tuple(faces)
-    return GuardedDividerWidthRead(references, faces,
-        guarded_width_evidence(work.source_id, query, template, plans, faces, edges))
+    return tuple(faces)

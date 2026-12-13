@@ -22,7 +22,7 @@ from x5crop.detection.photo_geometry.native_divider_ordinal import (
     measure_divider_barrier, measure_divider_ordinals,
     plan_divider_stock, reserve_divider_ordinal_plan, source_divider_plans,
 )
-from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
+from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_divider_width import guarded_wall_id, guarded_width_evidence
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_material_direct_rails import extend_measured_material_at_traces
@@ -117,17 +117,22 @@ def _replay_guarded_width(read, shape, walls, donor, query, template, plans, edg
         if read.faces or read.evidence is not None:
             raise ValueError('guarded divider width lacks two independent material scales')
         return read
+    _replay_wall_faces(read, shape, walls, query, plans, edges, raw, planes, work)
+    if read.evidence != guarded_width_evidence(work.source_id, query, template, plans, read.faces, edges):
+        raise ValueError('guarded divider width changed its independent source envelope')
+    return read
+
+
+def _replay_wall_faces(read, shape, walls, query, plans, edges, raw, planes, work):
     if len(plans) != len(read.faces):
         raise ValueError('guarded divider width omitted a planned raw face')
     pixels = SimpleNamespace(shape=shape)
     traces = query.trace_positions_px
     for (index, increasing, direct, peer), link in zip(plans, read.faces, strict=True):
         group = guarded_wall_id(query, index)
-        paid = _replay_paid_core(work, pixels, walls[index], (direct, peer), planes, traces, radii[0])
+        paid = _replay_paid_core(work, pixels, walls[index], (direct, peer), planes, traces, read.references[0].radius_px)
         _replay_paid_face(work, link, paid, pixels, query, group, increasing, direct, peer, edges, raw, read.references)
-    if read.evidence != guarded_width_evidence(work.source_id, query, template, plans, read.faces, edges):
-        raise ValueError('guarded divider width changed its independent source envelope')
-    return read
+    return read.faces
 
 
 def _replay_guarded_band(read, shape, walls, query, donor, plans, width, edges, raw, planes, work):
@@ -174,6 +179,14 @@ def _remaining_scope_work(work_data):
     if final.stage != NativeCompartmentStage.SOURCE_MEMBERSHIP or final.new_retained_byte_bound:
         raise ValueError('divider proof has no paid source role check')
     return final.value_visit_bound, final.live_byte_bound - work_data.retained_bytes
+
+
+def _verify_wall_mask(rgb, hull, classified):
+    """Validate every indexed and residual pixel against all original facets."""
+    for first in range(0, rgb.shape[1], 32):
+        stripe = slice(first, first + 32)
+        if not np.array_equal(classified[:, stripe], _distance(rgb[:, stripe], hull) == 0):
+            raise ValueError('original wall stock index changed a full-facet classification')
 
 
 def _original_terminal_stock(lane, read_proof):
@@ -227,7 +240,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
             replay=connected, replay_scene_colors=replay_measured_scene_cells,
             original_scene_colors=proof.original_scene_colors, replay_width=_replay_guarded_width,
             scope_work=_remaining_scope_work(work_data), terminal_stock=_original_terminal_stock(lane, read_proof),
-            cross_traces=compiled.projected_queries.cross_trace_positions_px, replay_band=_replay_guarded_band)
+            cross_traces=compiled.projected_queries.cross_trace_positions_px, replay_band=_replay_guarded_band,
+            replay_wall_faces=_replay_wall_faces, verify_stock_mask=_verify_wall_mask)
         if measured != (connected, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)

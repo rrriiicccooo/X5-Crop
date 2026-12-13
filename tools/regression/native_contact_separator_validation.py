@@ -55,7 +55,7 @@ def _replay_core_color(read, plan, planes, work, held):
     saved = read.core_stock_color
     if saved is None:
         raise ValueError("contact separator omitted its original rail color measurement")
-    possible, classified, columns = guarded_stock_color_masks(original, planes, work_budget=work, held_bytes=held,
+    possible, classified, columns, _ = guarded_stock_color_masks(original, planes, work_budget=work, held_bytes=held,
         reserve_raster=lambda height, width, facets, stripes:
             reserve_contact_stock_color(work, height, width, facets, stripes, held))
     shape = original.shape[:2]

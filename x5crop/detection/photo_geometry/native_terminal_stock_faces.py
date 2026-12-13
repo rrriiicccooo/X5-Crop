@@ -72,6 +72,8 @@ class TerminalStockFaceEvidence:
     exterior_component: int
     original_scene_ids: tuple[ObservationId, ...]
     measured_inner_contacts: tuple[tuple[int, FiniteInterval], ...] = ()
+    attached_inner_contacts: tuple[tuple[int, FiniteInterval], ...] = ()
+    attached_scene_boxes: tuple[Box, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,7 +433,8 @@ def reserve_terminal_stock_medians(plan, work, *, clipped=False):
 def terminal_stock_contact_cost(plan, facets, *, filtered, clipped=False):
     box = plan.source_box
     sites = box.width * box.height
-    retained = 4096 + (1 + int(filtered)) * ((sites + 3) // 4)
+    retained = (4096 + (1 + int(filtered)) * ((sites + 3) // 4)
+                + 256 * (len(plan.inner_face.rays) + SPATIAL_SUPPORT_REGION_COUNT))
     live = 64 * sites
     color_temporary = 32 * facets * box.height * min(32, box.width)
     contact_visits = (256 + (32 if plan.exterior_trace_ranges else 0)) * sites
@@ -594,7 +597,12 @@ def terminal_stock_scene_contacts(plan, median, material, exact_exterior=None):
             return None
         attachments = ((terminal_stock, tuple(sorted(set.union(*adjacent)))),)
     evidence = _terminal_scene_evidence(plan, scenes, exterior, attachments)
-    if plan.recovery is None or evidence is None:
+    if evidence is None:
+        return None
+    if plan.recovery is None:
+        if exact_exterior is None and len(evidence.scene_components) == 1:
+            contacts = inner.get((evidence.stock_component, evidence.scene_components[0]), ())
+            return replace(evidence, attached_inner_contacts=contacts)
         return evidence
     if exact_exterior is not None or len(evidence.scene_components) != 1:
         return None
@@ -610,23 +618,24 @@ def _terminal_scene_evidence(plan, scenes, exterior, attachments):
         view = scenes[cell.top - box.top:cell.bottom - box.top, cell.left - box.left:cell.right - box.left]
         component = int(view[0, 0])
         if component and component != exterior and np.all(view == component):
-            witnessed.setdefault(component, {}).setdefault(witness.spatial_region, witness.content_observation_id)
+            witnessed.setdefault(component, {}).setdefault(witness.spatial_region, witness)
     attached = []
     for film, parts in attachments:
         if exterior in parts:
             continue
         witnesses = {}
         for part in parts:
-            for region, identity in witnessed.get(part, {}).items():
-                witnesses.setdefault(region, (part, identity))
+            for region, witness in witnessed.get(part, {}).items():
+                witnesses.setdefault(region, (part, witness))
         if len(witnesses) == SPATIAL_SUPPORT_REGION_COUNT:
             attached.append((film, witnesses))
     if len(attached) != 1:
         return None
     film, witnesses = attached[0]
     parts = tuple(sorted({part for part, _ in witnesses.values()}))
-    return TerminalStockFaceEvidence(film, parts, exterior,
-        tuple(witnesses[region][1] for region in range(SPATIAL_SUPPORT_REGION_COUNT)))
+    cells = tuple(witnesses[region][1] for region in range(SPATIAL_SUPPORT_REGION_COUNT))
+    return TerminalStockFaceEvidence(film, parts, exterior, tuple(cell.content_observation_id for cell in cells),
+                                    attached_scene_boxes=tuple(cell.box for cell in cells))
 
 
 def _clipped_terminal_stock_root(plan, oriented_stock):

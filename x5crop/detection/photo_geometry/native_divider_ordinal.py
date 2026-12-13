@@ -73,7 +73,8 @@ class DividerOrdinalMeasurement:
 
     @property
     def width_evidence(self):
-        width = None if self.connected_optical is None else self.connected_optical.width
+        optical = self.connected_optical
+        width = None if optical is None else optical.width or optical.terminal_width
         return None if width is None else width.evidence
 
     @property
@@ -98,7 +99,8 @@ class DividerOrdinalMeasurement:
                 or (len(self.dividers) if optical is None else len(optical.divider_rgb_hex))
                     != len(self.partition.compartments) - 1
                 or optical is not None and (self.dividers or self.stripe_medians_hex or self.roles.allow_scene_role_refutation)
-                or self.connected_optical is not None and (self.roles.verified_terminal_scenes
+                or self.connected_optical is not None and (self.roles.verified_terminal_scenes and (
+                    self.connected_optical.terminal_width is None or self.width_evidence is None)
                     or self.connected_optical.bounded_scene_read is not None and self.original_scene_colors
                     or self.connected_optical.raw_guards
                     and len(self.connected_optical.raw_guards) != len(self.connected_optical.divider_rgb_hex))
@@ -112,19 +114,20 @@ class DividerOrdinalMeasurement:
                 or any(a.plan.core_interval[1] >= b.plan.core_interval[0]
                        for a, b in zip(self.dividers, self.dividers[1:]))):
             raise ValueError("divider ordinals require complete ordered original source measurements")
+        width = self.width_evidence
+        if width is not None and (width.source_id, width.lane_id) != (self.source_id, self.lane_id):
+            raise ValueError('source divider width lost its original source or lane')
         if self.connected_optical is not None and self.connected_optical.connected_rails is not None:
             rails = self.connected_optical.connected_rails.plan
             if ((rails.source_id, rails.lane_id, rails.width_axis) != (self.source_id, self.lane_id, self.width_axis)
                     or (rails.source_trace_length, rails.source_normal_length) != self.source_shape
                     or rails.contact_id != self.connected_optical.stock.observation_id or rails.protected_trace_windows):
                 raise ValueError('source divider rails lost their original source or stock wall')
-            width = self.width_evidence
             if ((self.connected_optical.width is not None or self.connected_optical.interior_scenes is not None
                     or self.connected_optical.terminals is not None or self.connected_optical.aperture_rim_height is not None
                     or self.connected_optical.qualified_stock_band is not None or self.connected_optical.whole_photo_coverage is not None)
                     and not self.connected_optical.raw_guards
-                    or self.connected_optical.scene_apertures and not self.guarded_aperture_ready
-                    or width is not None and (width.source_id, width.lane_id) != (self.source_id, self.lane_id)):
+                    or self.connected_optical.scene_apertures and not self.guarded_aperture_ready):
                 raise ValueError('source divider evidence lost its original stock walls or lane')
 
 

@@ -14,12 +14,23 @@ def reserve_stock_index(work, guards, transverse, reference):
     sites = transverse * sum(guard.read_interval[1] - guard.read_interval[0] for guard in guards)
     plane_count = len(reference.planes)
     samples = sum(len(core.transverse_median_rgb) for core in reference.cores)
-    planning = 4096 + 64 * (samples + len(reference.cores) + len(guards))
+    return _reserve_index(work, sites, samples, len(reference.cores) + len(guards), plane_count,
+                          lambda: stock_index_box(reference))
+
+
+def reserve_wall_stock_index(work, intervals, transverse, samples, planes):
+    sites = transverse * sum(last-first for first, last in intervals)
+    return _reserve_index(work, sites, len(samples), len(intervals), len(planes),
+                          lambda: _color_box(samples[:, :2].astype(np.int32)))
+
+
+def _reserve_index(work, sites, samples, records, plane_count, make_box):
+    planning = 4096 + 64 * (samples + records)
     if (not samples or sites < _KEY_COUNT or planning > work.remaining_visits
             or 2 * planning > work.remaining_bytes):
         return None
     work.reserve(NativeCompartmentStage.BARRIER_COLOR_INDEX_PLAN, planning, 2 * planning)
-    box = stock_index_box(reference)
+    box = make_box()
     keys = (box[1] - box[0]) * (box[3] - box[2])
     visits = _KEY_COUNT * 8 + keys * (64 + 64 * plane_count)
     retained = 8192 + 16 * _KEY_COUNT
@@ -38,6 +49,10 @@ def stock_index_box(reference):
     # undecided and takes the same full facet test as a boundary pixel.
     colors = np.asarray([item[:2] for core in reference.cores for item in core.transverse_median_rgb],
                         dtype=np.int32)
+    return _color_box(colors)
+
+
+def _color_box(colors):
     first = np.maximum(0, colors.min(axis=0) - NATIVE_CODE) // 256
     past = np.minimum(65535, colors.max(axis=0) + NATIVE_CODE) // 256 + 1
     return tuple(map(int, (first[0], past[0], first[1], past[1])))
@@ -81,9 +96,9 @@ def stock_blue_limits(planes, box):
     return low.ravel(), high.ravel()
 
 
-def reserve_stock_interior(work, sites):
+def reserve_stock_interior(work, sites, *, held_bytes=0):
     return work.reserve(NativeCompartmentStage.BARRIER_COLOR_INTERIOR,
-                        4096 + 64 * sites, 8192 + 40 * sites, retain=(sites + 3) // 4)
+                        4096 + 64 * sites, held_bytes + 8192 + 40 * sites, retain=(sites + 3) // 4)
 
 
 def stock_interior(pixels, limits):

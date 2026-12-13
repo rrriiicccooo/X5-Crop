@@ -1757,7 +1757,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     if compartment_width is None and divider is not None:
         compartment_width = divider.width_evidence
     optical = None if divider is None else divider.connected_optical
-    rim = None if optical is None else optical.aperture_rim_height
+    rim = None if optical is None else optical.aperture_rim_height or optical.terminal_height
     if (rim is None or rim.measured_height_px is None) and guarded is not None:
         rim = guarded.aperture_rim_height
     compartment_height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(

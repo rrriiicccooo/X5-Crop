@@ -493,6 +493,8 @@ residual, direction, score, or an insufficient budget cannot change its size.
 The program prefers positions that preserve the whole photo and keep neighboring photos out of the crop. When the
 source establishes the extent of each photo and the available gap is too narrow, the fixed margin may include
 part of a neighboring photo. The crop still protects the whole visible target photo.
+When the scan clearly shows both strip ends and the internal dividers, the program can check photo width
+using the first and last frames. Unresolved top or bottom edges or uncertain frame identity keep the entire scan in review.
 When the original scan independently establishes the photo order and each photo's extent, several interpretations
 can share one fixed crop. Every remaining combination of boundaries must preserve the entire target photo and pass
 its margin checks before the TIFFs can be exported automatically.

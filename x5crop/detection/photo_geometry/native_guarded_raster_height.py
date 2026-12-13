@@ -92,6 +92,41 @@ def _rail_contact(pixels, height, kernels, join, encoded):
     return encoded, NativeOpticalRailSide((near, far), prefix, minimum, maximum)
 
 
+def _connected_exterior_departures(patch, rails, kernels):
+    """A full-width exact scanner strip, directly attached to the original TIFF exterior."""
+    short, broad, gap = kernels
+    exterior = rails[0].outward_rgb_minimum
+    if any(rail.outward_rgb_minimum != exterior or rail.outward_rgb_maximum != exterior for rail in rails):
+        return ()
+    same = np.all(patch == exterior, axis=2)
+    if not same[0].all() or same.all(axis=0).any():
+        return ()
+    # The last uninterrupted column from the TIFF end must terminate
+    # in an unbroken transverse strip. Every column must leave together.
+    depth = int((~same).argmax(axis=0).max())
+    if (not broad+gap <= depth <= len(patch)-broad-2*gap or not same[depth-2*gap-1:depth].all()
+            or same[depth:depth+gap+1].any()):
+        return ()
+    # The entire transition from exact exterior to a signed step must
+    # remain in the original gap. Preserve every full-column contact.
+    def supported(cut):
+        step = np.subtract(patch[cut-1], patch[cut], dtype=np.int32)
+        if not np.all(np.any(step > NATIVE_CODE, axis=1)):
+            return False
+        inside = patch[cut+gap:cut+gap+short]
+        if not np.all(np.subtract(exterior, inside.max(axis=0), dtype=np.int32) > NATIVE_CODE):
+            return False
+        for length in (short, broad):
+            outside = patch[cut-gap-length:cut-gap].sum(axis=0, dtype=np.int64)
+            film = patch[cut+gap:cut+gap+length].sum(axis=0, dtype=np.int64)
+            if not np.all(outside-film > length*NATIVE_CODE):
+                return False
+        return True
+
+    reads = tuple(cut for cut in range(depth, depth+gap+1) if supported(cut))
+    return reads if reads and reads[-1]-reads[0]+1 == len(reads) else ()
+
+
 def _dense_missing_cell(pixels, side, proof, plan, first, cuts, work, replay):
     from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 
@@ -133,6 +168,10 @@ def _dense_missing_cell(pixels, side, proof, plan, first, cuts, work, replay):
     contacts = [outward_stock_contacts(ordered[::-1, i].astype(np.int32), short, broad, gap)
                 for i in middle]
     cuts[rows - np.intersect1d(*contacts), column] = True
+    if not cuts[:, column].any() and work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RAILS,
+            4096 + 64*sites + 32*stride*(gap+1)*(short+broad), keep + 128*sites + 64*rows*count):
+        for cut in _connected_exterior_departures(patch, plan.rails, plan.kernels):
+            cuts[cut, column] = True
     return proof, cuts
 
 
@@ -154,6 +193,12 @@ def _local_rail(pixels, guarded, before, after, side, kernels, work, replay):
     span = FiniteInterval(low, high)
     plan = OpticalExteriorPlan(guarded.source_id, guarded.lane_id, guarded.width_axis, guarded.stock_band_id,
         height, length, span, span, (), kernels, rails, 0)
+    return measured_rail_span(pixels, plan, low, high, side, work, replay, encoded)
+
+
+def measured_rail_span(pixels, plan, low, high, side, work, replay, encoded):
+    """Connect both independently signed endpoints through all intervening scan cells."""
+    height, kernels, rails = plan.source_normal_length, plan.kernels, plan.rails
     rows = max(plan.row_counts)
     stride = plan.cell_stride
     first, past = low // stride, high // stride + 1
@@ -394,7 +439,6 @@ def _delineated_photos(face_read, pairs, count):
 
 def measure_guarded_raster_height(pixels, guarded, query, cross_traces, template, work, *, replay=None):
     """Plan both rims of an independently delineated photo."""
-    from .native_aperture_rim import _paired_rim_height
     from .native_optical_compartments import optical_compartment_kernels
 
     if guarded.face_read is None:
@@ -416,22 +460,36 @@ def measure_guarded_raster_height(pixels, guarded, query, cross_traces, template
                           and tuple(sample.trace for sample in face.samples) == query.trace_positions_px}
         supported.update(ordinal for ordinal in range(2, len(dividers) + 1)
                          if (ordinal - 1, False) in complete_faces and (ordinal, True) in complete_faces)
-    references = tuple((reference.radius_px, np.asarray(reference.planes)) for reference in refs)
     kernels = optical_compartment_kernels(query)
+
+    def read_side(before, after, side, previous):
+        return _local_rail(pixels, guarded, before, after, side, kernels, work, previous)
+
+    scopes = []
+    for ordinal in sorted(supported):
+        before, after = dividers[ordinal-2:ordinal]
+        scopes.append((ordinal, before.plan.read_interval[1], after.plan.read_interval[0], before, after))
+    return measure_signed_rim_scopes(pixels, query, cross_traces, template, work, scopes, read_side,
+                                     refs, guarded.stock_reference.planes, kernels, replay)
+
+
+def measure_signed_rim_scopes(pixels, query, cross_traces, template, work, scopes, read_side,
+                              refs, stock_planes, kernels, replay):
+    from .native_aperture_rim import _paired_rim_height
+
+    references = tuple((reference.radius_px, np.asarray(reference.planes)) for reference in refs)
     _, broad, gap = kernels
     halo = 2*(broad+gap) + references[-1][0]
     attempts = []
-    for ordinal in sorted(supported):
-        before, after = dividers[ordinal-2:ordinal]
-        low, high = before.plan.read_interval[1] + halo, after.plan.read_interval[0] - halo
+    for ordinal, start, stop, before, after in scopes:
+        low, high = start + halo, stop - halo
         traces = tuple(trace for trace in cross_traces if low <= trace <= high)
         if len(traces) < 2*SPEC.maximum_missing_lattice_steps + 3:
             continue
         if replay is not None and len(attempts) >= len(replay.attempts):
             raise ValueError("guarded source height lost a measured short-axis scope")
         saved = None if replay is None else replay.attempts[len(attempts)]
-        reads = tuple(_local_rail(pixels, guarded, before, after, side, kernels, work,
-                                  None if saved is None else saved.rails[side]) for side in (0, 1))
+        reads = tuple(read_side(before, after, side, None if saved is None else saved.rails[side]) for side in (0, 1))
         records, rails = tuple(zip(*reads, strict=True))
         rays = extra = ()
         connections = []
@@ -465,7 +523,7 @@ def measure_guarded_raster_height(pixels, guarded, query, cross_traces, template
                     repaired = {}
                     for x, side, r in missing:
                         link = _connected_rim_contact(x, bool(side), r, rails[side], references,
-                                                      np.asarray(guarded.stock_reference.planes), work)
+                                                      np.asarray(stock_planes), work)
                         if link is None:
                             break
                         connections.append(link)

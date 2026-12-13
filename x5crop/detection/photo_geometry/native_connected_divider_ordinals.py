@@ -25,6 +25,7 @@ from .native_guarded_divider_scenes import GuardedDividerSceneRead, measure_guar
 from .native_guarded_divider_width import (
     GuardedDividerWidthRead, measure_guarded_divider_width, plan_guarded_divider_width,
 )
+from .native_guarded_raster_height import GuardedRasterHeightRead
 from .native_guarded_optical_coverage import GuardedOpticalCoverage, measure_guarded_optical_coverage
 from .native_guarded_scene_aperture import GuardedSceneApertureRead, measure_guarded_scene_apertures
 from .native_material_compartments import observe_material_partition
@@ -75,8 +76,14 @@ class ConnectedDividerOrdinalRead:
     bounded_scene_read: NativePartitionSceneRead | None = None
     ordered_literal_origins: tuple[ObservationId, ...] = ()
     exact_exterior_anchors: tuple[NativeContactExteriorAnchor, ...] = ()
+    terminal_width: GuardedDividerWidthRead | None = None
+    terminal_height: GuardedRasterHeightRead | None = None
 
     def __post_init__(self):
+        if self.terminal_height is not None and (self.terminal_width is None or self.terminal_width.evidence is None):
+            raise ValueError('terminal height needs independent measured end photos')
+        if self.terminal_width is not None and self.bounded_scene_read is None:
+            raise ValueError('terminal width needs an independent bounded stock partition')
         if ((self.connected_rails is None) != (self.bounded_scene_read is not None)
                 or bool(self.ordered_literal_origins) != (self.bounded_scene_read is not None)
                 or self.ordered_literal_origins and self.ordered_literal_origins[0] != self.stock.observation_id):
@@ -97,6 +104,10 @@ class GuardedDividerEvidenceWork:
     parent: object
     scope_visits: int
     scope_temporary_bytes: int
+
+    @property
+    def exhausted(self):
+        return self.parent.exhausted
 
     @property
     def source_id(self):
@@ -252,7 +263,8 @@ def _guarded_stock_origin(shape, query, edges, raw, measurements, bands, resolut
 def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, raw, measurements,
                                        template, work, *, all_edges, bands, resolutions, scope_work=(0, 0), replay=None,
                                        replay_scene_colors=None, original_scene_colors=(), replay_width=None,
-                                       terminal_stock=None, cross_traces=(), replay_band=None):
+                                       terminal_stock=None, cross_traces=(), replay_band=None, replay_wall_faces=None,
+                                       verify_stock_mask=None):
     scale = query.boundary_axis_scale_px_per_mm.maximum
     local = SPEC.local_window_px(scale)
     short = SPEC.transition_gap_px(scale)
@@ -334,6 +346,12 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
 
     hull = np.asarray(planes)
     walls, divider_rgbs = [], []
+    stock_limits = None
+    if literal_origins:
+        from .native_stock_color_index import reserve_wall_stock_index, stock_blue_limits
+        box = reserve_wall_stock_index(work, cores, shape[1], stock_colors, hull)
+        if box is not None:
+            stock_limits = stock_blue_limits(hull, box)
     attached_origins = 0
     for index, ((first, past), (low, high)) in enumerate(zip(spans, cores, strict=True)):
         core = OpticalStockCorePlan(shape, (low, high), query.trace_positions_px, short, kernels)
@@ -341,7 +359,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         held = reserve_spectral_contact_core(core, work)
         rgb = source[low:high] if replay is None else _read_rgb(replay.divider_rgb_hex[index], (high - low, shape[1]))
-        classified, _ = _observe_stock_color(rgb, hull, work, held)
+        classified, _ = _observe_stock_color(rgb, hull, work, held, stock_limits=stock_limits)
+        if stock_limits is not None and classified is not None and verify_stock_mask is not None:
+            verify_stock_mask(rgb, hull, classified)
         raw_windows = () if not guards else guards[index].trace_guards
         if guards and index == donor_index:
             raw_windows += windows
@@ -369,11 +389,23 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         positions = guarded_direct_positions(edges, measurements)
         if not reserve_guarded_ordinal_membership(additional, cells, positions):
             return None
+        from .native_terminal_partition_size import (
+            measure_terminal_partition_width, measure_terminal_partition_height, terminal_photo_witnesses,
+        )
+
+        end_width = measure_terminal_partition_width(source, shape, query, template, occupancy, scene_read,
+            terminal_stock, walls, cores, divider_rgbs, bands, all_edges, raw, resolutions, hull, additional,
+            saved=None if replay is None else replay.terminal_width, replay_faces=replay_wall_faces)
+        end_height = measure_terminal_partition_height(source, shape, query, template, cross_traces,
+            terminal_stock, walls, end_width, all_edges, hull, additional,
+            replay=None if replay is None else replay.terminal_height)
         roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
             tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
-            allow_scene_role_refutation=False)
+            allow_scene_role_refutation=False,
+            verified_terminal_scenes=terminal_photo_witnesses(end_width, terminal_stock, template.count))
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins,
+            terminal_width=end_width, terminal_height=end_height,
             exact_exterior_anchors=tuple(wall.exact_anchor for wall in walls if wall.exact_anchor is not None))
         return read, (), partition, roles
 
