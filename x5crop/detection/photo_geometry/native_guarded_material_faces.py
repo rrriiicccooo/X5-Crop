@@ -62,12 +62,13 @@ class GuardedMaterialFaceRead:
         return frozenset((plan.role_index(count, direction), plan.original_edge_id)
             for plan, _ in self.connected_faces if len(positions[plan.original_edge_id]) == 1)
 
-    def role_face_ids(self, count, direction):
+    def role_face_ids(self, count, direction, *, complete_traces=()):
         own_roles = self.roles(count, direction)
         faces = {}
         for plan, observation in self.connected_faces:
             key = (plan.role_index(count, direction), plan.original_edge_id)
-            if key in own_roles:
+            if key in own_roles and (not complete_traces or
+                                     tuple(sample.trace for sample in observation.samples) == complete_traces):
                 identity = ObservationId(physical_fact_id("guarded-material-face", observation.material_group_id,
                     plan.original_edge_id, plan.broad_edge_id, plan.increasing_side_dark))
                 faces.setdefault(key, set()).add(identity)

@@ -12,32 +12,11 @@ from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
 from .native_contact_spectral_faces import spectral_face_contrast
+from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import _distance
+from .native_rim_types import NativeApertureRimContact, NativeRimRead, NativeRimRayPair
 from .native_scoped_optical_coverage import _literal_prefix
 from .robust_line_fit import physical_line_region
-
-
-@dataclass(frozen=True, slots=True)
-class NativeApertureRimContact:
-    position_px: FiniteInterval
-    material_run: tuple[int, int]
-    unclassified_rows: tuple[tuple[int, int], ...]
-    minimum_signed_contrast: float
-
-
-@dataclass(frozen=True, slots=True)
-class NativeRimRead:
-    original_column_hex: str
-    original_patch_hex: str
-    contact: NativeApertureRimContact | None
-    budget_limited: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class NativeRimRayPair:
-    trace: int
-    top: NativeRimRead
-    bottom: NativeRimRead
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,18 +38,43 @@ class _RimConnectionWorkBound(Exception):
     pass
 
 
+def native_rim_rgb_profiles(patch, references):
+    center = patch.shape[1] // 2
+    return tuple(np.median(patch[:, center-radius:center+radius+1], axis=1) for radius, _ in references)
+
+
 def native_aperture_rim_interval(column, patch, first, anchor, references, kernels, *, increasing, normal_length,
                                   work=None):
     """Keep the original stock/scene transition and any unclassified stock rows."""
-    local, _, gap = kernels
-    short, long = gap, local
     step = _literal_prefix(column[::-1], anchor, kernels)
     if step is None:
         return None
-    radius = patch.shape[1] // 2
-    profiles = tuple(np.median(patch[:, radius-j:radius+j+1], axis=1) for j, _ in references)
-    stock = np.logical_and.reduce(tuple(_distance(values, planes) == 0.0
-                                       for values, (_, planes) in zip(profiles, references, strict=True)))
+    profiles = native_rim_rgb_profiles(patch, references)
+    stock = _rim_material(profiles, references)
+
+    def component_labels():
+        sites = patch.shape[0] * patch.shape[1]
+        facets = sum(len(planes) for _, planes in references)
+        if work is not None and not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_CONNECTION,
+                (96 + 32*facets) * sites, (96 + 16*max(len(planes) for _, planes in references)) * sites):
+            raise _RimConnectionWorkBound
+        evidence = _rim_material((patch,) * len(references), references)
+        return label(evidence, structure=np.ones((3, 3), dtype=np.uint8))[0]
+
+    return _read_rim_contact(first, step, profiles, stock, patch.shape[1] // 2, references, kernels,
+                             component_labels, increasing, normal_length)
+
+
+def _rim_material(values, references):
+    return np.logical_and.reduce(tuple(_distance(rgb, planes) == 0.0
+                                       for rgb, (_, planes) in zip(values, references, strict=True)))
+
+
+def _read_rim_contact(first, step, profiles, stock, radius, references, kernels, component_labels,
+                      increasing, normal_length, *, shared_spectral=None, offset=0, scanner_floor=None,
+                      original_ray=None):
+    local, _, gap = kernels
+    short, long = gap, local
     runs = tuple((int(lo), int(hi)) for lo, hi in np.flatnonzero(np.diff(np.r_[False, stock, False])).reshape(-1, 2)
                  if hi - lo >= short)
     if not runs:
@@ -84,14 +88,7 @@ def native_aperture_rim_interval(column, patch, first, anchor, references, kerne
         if new_low - high > gap:
             break
         if joined is None:
-            sites = patch.shape[0] * patch.shape[1]
-            facets = sum(len(planes) for _, planes in references)
-            if work is not None and not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_CONNECTION,
-                    (96 + 32*facets) * sites, (96 + 16*max(len(planes) for _, planes in references)) * sites):
-                raise _RimConnectionWorkBound
-            evidence = np.logical_and.reduce(tuple(_distance(patch, planes) == 0.0
-                                                   for _, planes in references))
-            joined, _ = label(evidence, structure=np.ones((3, 3), dtype=np.uint8))
+            joined = component_labels()
         # Only actual RGB pixels can connect the two sides of the run. The
         # unclassified median rows stay in the original uncertainty ledger.
         before = set(joined[high-short:high, radius-gap:radius+gap+1].ravel()) - {0}
@@ -103,19 +100,83 @@ def native_aperture_rim_interval(column, patch, first, anchor, references, kerne
         high = new_high
 
     cuts, contrast = [], []
-    for at in range(max(long, low+short, high-gap), min(len(patch)-long, high+gap)+1):
+    for at in range(max(long, low+short, high-gap), min(len(stock)-long, high+gap)+1):
         if not stock[at-short:at].all() or stock[at:at+short].any():
             continue
-        strengths = tuple(spectral_face_contrast(profile[at-long:at+long], short, long, planes, 1)
-                          for profile, (_, planes) in zip(profiles, references, strict=True))
-        if all(value is not None for value in strengths):
+        key = offset + at
+        if shared_spectral is None or key not in shared_spectral:
+            strengths = tuple(spectral_face_contrast(profile[at-long:at+long], short, long, planes, 1)
+                              for profile, (_, planes) in zip(profiles, references, strict=True))
+            strength = min(strengths) if all(value is not None for value in strengths) else None
+            if strength is not None and scanner_floor is not None and any(
+                    not np.all(np.median(profile[at:at+window], axis=0) < scanner_floor)
+                    for profile in (*profiles, original_ray) for window in (short, long)):
+                strength = None
+            if shared_spectral is not None:
+                shared_spectral[key] = strength
+        else:
+            strength = shared_spectral[key]
+        if strength is not None:
             cuts.append(first+at)
-            contrast.append(min(strengths))
+            contrast.append(strength)
     if not cuts or cuts[-1] - cuts[0] + 1 != len(cuts):
         return None
     minimum, maximum = (normal_length-cuts[-1]-1.0, normal_length-cuts[0]) if increasing else (cuts[0]-1.0, cuts[-1])
     return NativeApertureRimContact(FiniteInterval(minimum, maximum), (first+low, first+high),
                                      tuple(unclassified), min(contrast))
+
+
+def compare_native_rim_anchors(column, patch, first, anchors, references, kernels, *, increasing,
+                               normal_length, scanner_floor, work):
+    """Reuse each literal RGB read while preserving every anchor's optical window."""
+    short, long, gap = kernels
+    rows = len(column)
+    radius = patch.shape[1] // 2
+    overlap = min(rows - first, len(patch))
+    if overlap <= 0 or not np.array_equal(column[first:first+overlap], patch[:overlap, radius]):
+        return None
+    centers = rows - np.asarray(anchors)
+    signed = outward_stock_contacts(column[::-1], short, long, gap,
+                                   cut_limits=(int(centers.min()) - gap, int(centers.max()) + gap))
+    later = signed.searchsorted(centers + gap, side='right') - 1
+    if not len(signed) or np.any(later < 0) or np.any(signed[later] < centers - gap):
+        return None
+    prefixes = tuple(map(int, np.minimum(anchors, rows - signed[later] - gap)))
+    profiles = native_rim_rgb_profiles(patch, references)
+    stock = _rim_material(profiles, references)
+    spectral = {}
+    material = None
+    previous = None
+    profile_bytes = 4096 + 96 * len(patch) * len(references)
+
+    def component_labels(lo, hi):
+        nonlocal material
+        if material is None:
+            sites = patch.shape[0] * patch.shape[1]
+            facets = sum(len(planes) for _, planes in references)
+            if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_CONNECTION,
+                    (88 + 32*facets) * sites,
+                    profile_bytes + (88 + 16*max(len(planes) for _, planes in references)) * sites):
+                raise _RimConnectionWorkBound
+            material = _rim_material((patch,) * len(references), references)
+        sites = (hi - lo) * patch.shape[1]
+        if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_CONNECTION, 16 * sites,
+                            profile_bytes + material.nbytes + 16 * sites):
+            raise _RimConnectionWorkBound
+        return label(material[lo:hi], structure=np.ones((3, 3), dtype=np.uint8))[0]
+
+    for anchor, step in zip(anchors, prefixes, strict=True):
+        low, high = max(0, anchor - short - 2*gap), min(normal_length, anchor + 3*short)
+        lo, hi = low-first, high-first
+        contact = _read_rim_contact(low, step, tuple(profile[lo:hi] for profile in profiles),
+            stock[lo:hi], radius, references, kernels, lambda: component_labels(lo, hi), increasing,
+            normal_length, shared_spectral=spectral, offset=lo, scanner_floor=scanner_floor,
+            original_ray=patch[lo:hi, radius])
+        if contact is None or previous is not None and previous != contact:
+            return None
+        if previous is None:
+            previous = contact
+    return previous
 
 
 def _measure_rim_ray(source, x, anchor, rows, references, plan, work, *, increasing, replay):
@@ -151,24 +212,24 @@ def _measure_rim_ray(source, x, anchor, rows, references, plan, work, *, increas
     return NativeRimRead(column_hex, patch_hex, contact)
 
 
-def _paired_rim_height(rays, traces, template, plan):
+def _paired_rim_height(rays, traces, template, plan, *, require_unpaired_consistency=False):
     paired = tuple(ray for ray in rays if ray.top.contact is not None and ray.bottom.contact is not None)
     positions = tuple(ray.trace for ray in paired)
     if (len(traces) - len(positions) > SPEC.maximum_missing_lattice_steps
             or not broad_material_trace_support_qualified(traces, positions)):
         return None
-    return _fit_rim_height(paired, traces, template, plan)
+    return _fit_rim_height(rays if require_unpaired_consistency else paired, traces, template, plan)
 
 
-def _fit_rim_height(paired, traces, template, plan):
-    positions = tuple(ray.trace for ray in paired)
+def _fit_rim_height(rays, traces, template, plan):
+    positions = tuple(ray.trace for ray in rays if ray.top.contact is not None and ray.bottom.contact is not None)
     gap = plan.kernels[2]
     reference = (positions[0] + positions[-1]) * .5
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     lines = []
     for use_bottom in (False, True):
-        intervals = tuple((float(ray.trace), (ray.bottom if use_bottom else ray.top).contact.position_px)
-                          for ray in paired)
+        measured = tuple((float(ray.trace), (ray.bottom if use_bottom else ray.top).contact) for ray in rays)
+        intervals = tuple((trace, contact.position_px) for trace, contact in measured if contact is not None)
         fitted = tuple((trace, FiniteInterval(interval.minimum-gap, interval.maximum+gap))
                        for trace, interval in intervals)
         line = physical_line_region(fitted, slope, reference)

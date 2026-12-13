@@ -1510,14 +1510,22 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
             validate_current_report_record(report)
             divider_lanes = tuple(lane for lane in report["photo_geometry"]["lanes"]
                                   if lane.get("native_divider_ordinals") is not None)
-            if divider_lanes:
+            guarded_lanes = tuple(lane for lane in report["photo_geometry"]["lanes"]
+                                  if (guarded := lane.get("guarded_raster_ordinals")) is not None
+                                  and (guarded["original_scene_rays"] or guarded["aperture_rim_height"] is not None))
+            if divider_lanes or guarded_lanes:
+                from .guarded_raster_ordinal_validation import validate_guarded_source_pixels
                 from .native_divider_ordinal_validation import validate_divider_ordinals_source_pixels
                 from .report_validation import _validate_production_exterior_measurements, validate_report_source_extent
 
-                plans = _validate_production_exterior_measurements(report, validate_report_source_extent(report))
+                extent = validate_report_source_extent(report)
+                plans = _validate_production_exterior_measurements(report, extent)
                 for lane in divider_lanes:
                     validate_divider_ordinals_source_pixels(
                         source, lane, report["measurement"], plans[lane["lane_id"]], read_proof=_read_common_proof)
+                for lane in guarded_lanes:
+                    validate_guarded_source_pixels(
+                        source, lane, report["measurement"], extent, plans[lane["lane_id"]], read_proof=_read_common_proof)
             for lane in report["photo_geometry"]["lanes"]:
                 if "native_terminal_stock_faces" in lane:
                     from .native_terminal_stock_faces_validation import validate_recovered_terminal_source_pixels

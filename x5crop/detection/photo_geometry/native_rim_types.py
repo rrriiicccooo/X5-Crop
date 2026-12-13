@@ -1,0 +1,28 @@
+"""Recorded literal source reads shared by the aperture measurement owners."""
+
+from dataclasses import dataclass
+
+from ...domain import FiniteInterval
+
+
+@dataclass(frozen=True, slots=True)
+class NativeApertureRimContact:
+    position_px: FiniteInterval
+    material_run: tuple[int, int]
+    unclassified_rows: tuple[tuple[int, int], ...]
+    minimum_signed_contrast: float
+
+
+@dataclass(frozen=True, slots=True)
+class NativeRimRead:
+    original_column_hex: str
+    original_patch_hex: str
+    contact: NativeApertureRimContact | None
+    budget_limited: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class NativeRimRayPair:
+    trace: int
+    top: NativeRimRead
+    bottom: NativeRimRead

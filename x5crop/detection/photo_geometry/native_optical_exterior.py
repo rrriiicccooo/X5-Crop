@@ -213,15 +213,16 @@ def _write_signed_cuts(masks, medians, first, row_count, kernels):
         masks[row_count - cuts, column] = True
 
 
-def _signed_cuts(source, plan, row_count, *, observed_medians=None):
+def _signed_cuts(source, plan, row_count, *, observed_medians=None, cell_interval=None):
     short, long, gap = plan.kernels
     stride = plan.cell_stride
-    cells = plan.cell_count
+    first_cell, past_cell = (0, plan.cell_count) if cell_interval is None else cell_interval
+    cells = past_cell - first_cell
     masks = np.zeros((row_count, cells), dtype=bool)
     offsets = np.arange(1, 4) * stride // 4
     for first in range(0, cells, 32):
         past = min(first + 32, cells)
-        original = source[:row_count, first * stride:past * stride]
+        original = source[:row_count, (first + first_cell) * stride:(past + first_cell) * stride]
         rays = original.reshape(row_count, past - first, stride, 3)[:, :, offsets]
         median = np.median(rays, axis=2).astype(np.int32)
         if observed_medians is not None:
@@ -230,10 +231,11 @@ def _signed_cuts(source, plan, row_count, *, observed_medians=None):
     return masks
 
 
-def replay_optical_signed_cuts(groups, plan, rows):
-    masks = np.zeros((rows, plan.cell_count), dtype=bool)
-    for first, encoded in zip(range(0, plan.cell_count, 32), groups, strict=True):
-        width = min(32, plan.cell_count - first)
+def replay_optical_signed_cuts(groups, plan, rows, *, cell_count=None):
+    cells = plan.cell_count if cell_count is None else cell_count
+    masks = np.zeros((rows, cells), dtype=bool)
+    for first, encoded in zip(range(0, cells, 32), groups, strict=True):
+        width = min(32, cells - first)
         if len(encoded) != 12 * rows * width or encoded.strip('0123456789abcdef'):
             raise ValueError("optical rails lost their original RGB medians")
         medians = np.frombuffer(bytes.fromhex(encoded), dtype="<u2").reshape(rows, width, 3)

@@ -22,6 +22,9 @@ from x5crop.detection.photo_geometry.native_guarded_exterior import (
 from x5crop.detection.photo_geometry.native_connected_divider_ordinals import GuardedDividerEvidenceWork
 from x5crop.detection.photo_geometry.native_guarded_divider_width import _registered_face
 from x5crop.detection.photo_geometry.native_guarded_scene_aperture import _scene_reaches
+from x5crop.detection.photo_geometry.native_guarded_scene_rays import (
+    GuardedSceneRay, _read_scene_ray, refute_same_trace_scene_role, refuted_same_trace_compartment_sites,
+)
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     GuardedDividerFaceAttempt, GuardedMaterialFaceRead, guarded_material_face_plans,
 )
@@ -389,6 +392,9 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         read = GuardedMaterialFaceRead(measured_plans, (None, None), (GuardedDividerFaceAttempt(1, True, (observed,)),))
         self.assertEqual(set(read.role_face_ids(2, 1)), {(2, original_id)})
         self.assertEqual(set(read.role_face_ids(2, -1)), {(1, original_id)})
+        observed.samples = (SimpleNamespace(trace=5), SimpleNamespace(trace=10))
+        self.assertEqual(set(read.role_face_ids(2, 1, complete_traces=(5, 10))), {(2, original_id)})
+        self.assertEqual(read.role_face_ids(2, 1, complete_traces=(5, 10, 15)), {})
         self.assertEqual(guarded_material_face_plans((face,), edges, (resolution,), direction=1, budget=
             NativeCompartmentBudget("source:test", "lane:test", available_value_visits=0,
                                     persistent_input_bytes=0, maximum_temporary_bytes=0)), ())
@@ -399,3 +405,34 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         broad.polarity = -1
         self.assertEqual(guarded_material_face_plans((face,), edges, (resolution,), direction=1,
                                                      budget=self._budget()), ())
+
+    def test_guarded_scene_refutation_requires_actual_overlying_rays_in_all_regions(self):
+        edge = ObservationId("edge:literal")
+        traces = (10, 40, 70)
+        originals = {trace: ((ObservationId(f"raw:{trace}"),), FiniteInterval(20, 25)) for trace in traces}
+        readings = tuple(GuardedSceneRay(1, trace, ObservationId(f"scene:{region}"),
+                                         Box(trace, 42, trace + 3, 60), region, "", True)
+                         for region, trace in enumerate(traces))
+        fact = refute_same_trace_scene_role(1, edge, 1, readings, originals, 4)
+        self.assertEqual(tuple(item.scene.trace for item in fact.conflicts), traces)
+        self.assertIsNone(refute_same_trace_scene_role(0, edge, 1, readings, originals, 4))
+        only_two = (*readings[:2], replace(readings[-1], separate_from_stock=False))
+        self.assertIsNone(refute_same_trace_scene_role(1, edge, 1, only_two, originals, 4))
+        moved = {**originals, traces[-1] - 1: originals[traces[-1]]}
+        del moved[traces[-1]]
+        self.assertIsNone(refute_same_trace_scene_role(1, edge, 1, readings, moved, 4))
+
+        part = tuple((trace, FiniteInterval(42, 100)) for trace in traces)
+        self.assertEqual(refuted_same_trace_compartment_sites(part, originals, 4),
+                         (traces[0], FiniteInterval(20, 25), FiniteInterval(38, 104)))
+        self.assertIsNone(refuted_same_trace_compartment_sites(part, moved, 4))
+
+    def test_guarded_scene_ray_does_not_treat_scanner_background_as_photo(self):
+        stock_planes = (np.array([[1.0, 0.0, 0.0, -1000.0]]),) * 3
+        floor = np.array([62000, 62000, 62000])
+        photo = np.full((18, 3), 12000, dtype=np.uint16)
+        scanner = np.full((18, 3), 64000, dtype=np.uint16)
+        self.assertTrue(_read_scene_ray(photo, stock_planes, floor, 4, 9))
+        self.assertFalse(_read_scene_ray(scanner, stock_planes, floor, 4, 9))
+        photo[9] = scanner[9]
+        self.assertFalse(_read_scene_ray(photo, stock_planes, floor, 4, 9))

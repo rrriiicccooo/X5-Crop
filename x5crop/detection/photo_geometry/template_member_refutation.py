@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...domain import EvidenceState
+from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_terminal_stock_protection import TerminalStockRoleRefutation
@@ -25,13 +26,15 @@ class PhaseMemberPhysicalRefutation:
     registered_partner_conflicts: tuple[RegisteredAdjacencyRoleAssociation, ...]
     native_grid_conflicts: tuple[NativeGridGapFact, ...]
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
-                                      | NativeSceneRoleRefutation | TerminalStockRoleRefutation, ...] = ()
+                                      | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
+                                      | TerminalStockRoleRefutation, ...] = ()
 
     def __post_init__(self) -> None:
         if (not (self.registered_partner_conflicts or self.native_grid_conflicts or self.compartment_role_conflicts)
                 or len(set(self.compartment_role_conflicts)) != len(self.compartment_role_conflicts)
                 or any(not isinstance(fact, (NativeCompartmentRoleRefutation, NativeTerminalRoleRefutation,
-                                             NativeSceneRoleRefutation, TerminalStockRoleRefutation))
+                                             NativeSceneRoleRefutation, NativeSameTraceSceneRoleRefutation,
+                                             TerminalStockRoleRefutation))
                        for fact in self.compartment_role_conflicts)
                 or len(set(self.registered_partner_conflicts)) != len(self.registered_partner_conflicts)
                 or len(set(self.native_grid_conflicts)) != len(self.native_grid_conflicts)
@@ -49,7 +52,8 @@ def phase_member_physical_refutation(
     adjacency: PhaseCandidateAdjacencyAssessment | None,
     native_grid: NativeGridAssociationProof | None,
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
-                                      | NativeSceneRoleRefutation | TerminalStockRoleRefutation, ...] = (),
+                                      | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
+                                      | TerminalStockRoleRefutation, ...] = (),
 ) -> PhaseMemberPhysicalRefutation | None:
     """Consume the member's own already evaluated physical owners, once.
 

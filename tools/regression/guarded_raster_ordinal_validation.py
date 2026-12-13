@@ -8,7 +8,7 @@ import numpy as np
 from scipy.ndimage import label
 
 from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
-from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
+from x5crop.detection.photo_geometry.model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
 from x5crop.detection.photo_geometry.native_aperture_raster import (
     _material_bands, _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
 )
@@ -21,6 +21,8 @@ from x5crop.detection.photo_geometry.native_guarded_exterior import (
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     guarded_face_core_inputs, guarded_face_identity, guarded_material_face_plans, measure_guarded_raster_width,
 )
+from x5crop.detection.photo_geometry.native_guarded_raster_height import measure_guarded_raster_height
+from x5crop.detection.photo_geometry.native_guarded_scene_rays import measure_guarded_scene_rays
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     extend_measured_material_at_traces,
@@ -32,7 +34,7 @@ from x5crop.detection.photo_geometry.native_material_face_connection import (
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
-    _bind_terminal_front, _ordered_guards, _original_pairs, _raw_aliases,
+    GuardedRasterOrdinalEvidence, _bind_terminal_front, _ordered_guards, _original_pairs, _raw_aliases,
     _terminal_content_interval, _terminal_plans, _terminal_scene,
     guarded_direct_positions, guarded_dividers_between_fronts, guarded_exterior_reconciliation_needed,
     guarded_interior_donors, guarded_planning_bounds, guarded_scene_limits, guarded_stock_donors, reconcile_guarded_dividers,
@@ -220,7 +222,8 @@ def _validate_guarded_faces(evidence, inputs, donor, resolutions, work):
         raise ValueError("guarded material faces added an unmeasured divider")
 
 
-def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, source_id, ordered_shape, direction, count):
+def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, source_id, ordered_shape, compiled,
+                                   direction, count, rim_source=None):
     query, measurements = inputs.query, inputs.measurements
     edges, raw = tuple(inputs.source_edges.values()), inputs.points
     resolutions = (*inputs.cross_resolutions, *inputs.broad_resolutions)
@@ -306,11 +309,21 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     if isinstance(fronts[0], GuardedMeasuredTerminalFront):
         validate_curved_aperture_attempt(evidence.leading_aperture, query, evidence.terminal_reads[0],
             evidence.divider_reads[0], content, transverse, work=_GuardedReadReplay(work))
+    scene_rays = measure_guarded_scene_rays(None, query, evidence.partition, expected_cells,
+        evidence.stock_reference, evidence.face_read, evidence.terminal_reads, evidence.divider_reads,
+        _GuardedReadReplay(work), replay=evidence.original_scene_rays)
+    if scene_rays != evidence.original_scene_rays:
+        raise ValueError('guarded source ordinals changed their original scene rays')
+    height = measure_guarded_raster_height(rim_source, evidence, query,
+        compiled.projected_queries.cross_trace_positions_px, compiled.template_spec, _GuardedReadReplay(work),
+        replay=None if rim_source is not None else evidence.aperture_rim_height)
+    if height != evidence.aperture_rim_height:
+        raise ValueError('guarded source ordinals changed their independent height')
     if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
         raise ValueError('guarded source ordinals lost or repeated an original source stage')
 
 
-def validate_guarded_raster_summary(evidence, work, lane, measurement, extent, *, read_proof):
+def validate_guarded_raster_summary(evidence, work, lane, measurement, extent, compiled, *, read_proof, rim_source=None):
     inputs = _registered_raster_inputs(evidence, lane, read_proof)
     raw_content = lane.get('native_raster_content')
     if not isinstance(raw_content, list) or any(not isinstance(row, dict) for row in raw_content):
@@ -323,4 +336,29 @@ def validate_guarded_raster_summary(evidence, work, lane, measurement, extent, *
                      else (extent.height, extent.width))
     spec = lane['template_spec']
     validate_guarded_raster_ordinal(evidence, inputs, content, work, source_id=measurement['source_id'],
-        ordered_shape=ordered_shape, direction=spec['direction'], count=spec['count'])
+        ordered_shape=ordered_shape, compiled=compiled, direction=spec['direction'], count=spec['count'],
+        rim_source=rim_source)
+
+
+def validate_guarded_source_pixels(source, lane, measurement, extent, compiled, *, read_proof):
+    from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
+    from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
+    from x5crop.io.tiff import read_tiff
+
+    evidence = read_proof(lane["guarded_raster_ordinals"], GuardedRasterOrdinalEvidence)
+    pixels, _, _ = read_tiff(source)
+    if evidence.width_axis == BoundaryAxis.X:
+        pixels = pixels.transpose(1, 0, 2)
+    if pixels.shape[:2] != evidence.source_shape:
+        raise ValueError("guarded original scene rays left the source extent")
+    colors = {(box, parent): color for box, parent, color in evidence.original_cell_colors}
+    for ray in evidence.original_scene_rays:
+        box = ray.cell
+        actual = pixels[box.top:box.bottom, box.left:box.right]
+        if (_rgb_bytes(pixels[box.top:box.bottom, ray.trace]) != ray.original_rgb_hex
+                or colors.get((box, ray.scene_parent_id)) != tuple(np.median(actual.reshape(-1, 3), axis=0))):
+            raise ValueError("guarded scene ray did not replay the original TIFF pixels")
+    if evidence.aperture_rim_height is not None:
+        work = read_proof(lane["native_compartment_work"], NativeCompartmentWork)
+        validate_guarded_raster_summary(evidence, work, lane, measurement, extent, compiled,
+            read_proof=read_proof, rim_source=pixels.transpose(1, 0, 2))

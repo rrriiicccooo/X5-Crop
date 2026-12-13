@@ -16,6 +16,7 @@ from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _opa
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_exterior_contrast import outward_stock_contacts
+from x5crop.detection.photo_geometry.native_guarded_raster_height import _verify_overlapping_rail_medians
 from x5crop.detection.photo_geometry.native_guarded_scene_aperture import _scene_reaches, _scene_root
 from x5crop.detection.photo_geometry.native_optical_compartments import (
     OpticalStockCorePlan, optical_stock_wall, optical_terminal_columns, optical_terminal_limits,
@@ -73,6 +74,31 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         self.assertIsNone(_physical_cell_rim_height(original, incomplete, template, self.plan))
         self.assertIsNone(original[2].top.contact)
         self.assertIsNone(original[8].bottom.contact)
+
+    def test_rim_height_checks_a_measured_side_even_when_its_opposite_is_missing(self):
+        def contact(position):
+            return NativeRimRead('', '', NativeApertureRimContact(
+                FiniteInterval(position - .1, position + .1), (0, 1), (), 256.0))
+
+        traces = tuple(range(40, 141, 10))
+        rays = tuple(NativeRimRayPair(trace, contact(40), contact(70)) for trace in traces)
+        only_top = replace(rays[2], bottom=NativeRimRead('', '', None))
+        template = SimpleNamespace(frame_height_px=FiniteInterval(25, 35))
+        self.assertIsNotNone(_paired_rim_height((*rays[:2], only_top, *rays[3:]), traces, template, self.plan,
+                                               require_unpaired_consistency=True))
+        inconsistent = replace(only_top, top=contact(56))
+        self.assertIsNone(_paired_rim_height((*rays[:2], inconsistent, *rays[3:]), traces, template, self.plan,
+                                            require_unpaired_consistency=True))
+
+    def test_guarded_rim_rejects_a_rail_median_outside_shared_original_values(self):
+        patch = np.full((3, 7, 3), 12000, dtype="<u2")
+        patch[0, 4] = 13000
+        medians = np.full((5, 2, 3), 12500, dtype="<u2")
+        medians[3:5, 0] = 12000
+        _verify_overlapping_rail_medians(patch, 2, 7, self.plan, 5, 0, 2, (medians.tobytes().hex(),))
+        medians[2, 0, 0] = 11999
+        with self.assertRaises(ValueError):
+            _verify_overlapping_rail_medians(patch, 2, 7, self.plan, 5, 0, 2, (medians.tobytes().hex(),))
 
     def test_wide_aperture_scene_search_rejects_disconnected_pixels_on_both_sides(self):
         box = Box(0, 0, 120, 250)

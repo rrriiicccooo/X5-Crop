@@ -19,6 +19,8 @@ from .native_guarded_exterior import GuardedMeasuredTerminalFront, GuardedSource
 from .native_guarded_material_faces import (
     GuardedMaterialFaceRead, measure_guarded_raster_width, observe_guarded_material_faces,
 )
+from .native_guarded_raster_height import GuardedRasterHeightRead, measure_guarded_raster_height
+from .native_guarded_scene_rays import GuardedSceneRay, measure_guarded_scene_rays
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
 from .native_material_direct_rails import GuardedRasterColorRead, NativeMaterialRasterJoin, observe_guarded_raster_divider
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
@@ -101,6 +103,8 @@ class GuardedRasterOrdinalEvidence:
     face_read: GuardedMaterialFaceRead | None = None
     leading_aperture: CurvedApertureAttempt | None = None
     width_evidence: NativeCompartmentWidthEvidence | None = None
+    original_scene_rays: tuple[GuardedSceneRay, ...] = ()
+    aperture_rim_height: GuardedRasterHeightRead | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
@@ -118,6 +122,7 @@ class GuardedRasterOrdinalEvidence:
                     self.face_read is None
                     or not isinstance(self.width_evidence, NativeCompartmentWidthEvidence)
                     or (self.width_evidence.source_id, self.width_evidence.lane_id) != (self.source_id, self.lane_id))
+                or self.aperture_rim_height is not None and self.width_evidence is None
                 or sorted((*labels, *unassigned)) != list(range(len(self.original_content_cells)))
                 or tuple(part.ordinal for part in parts) != tuple(range(1, len(parts) + 1))):
             raise ValueError('guarded source ordinals lost a registered original witness or divider')
@@ -136,7 +141,8 @@ class GuardedRasterOrdinalEvidence:
             allow_scene_role_refutation=all(isinstance(end.front, GuardedRasterTerminalFront)
                                             for end in self.terminal_reads),
             verified_terminal_scenes=(() if aperture is None else tuple(
-                (1, item.box, item.content_observation_id) for item in aperture.scene_witnesses)))
+                (1, item.box, item.content_observation_id) for item in aperture.scene_witnesses)),
+            original_scene_rays=self.original_scene_rays)
 
 
     @cached_property
@@ -146,9 +152,11 @@ class GuardedRasterOrdinalEvidence:
 
     @cached_property
     def material_face_role_ids(self):
-        if self.face_read is None or all(isinstance(end.front, GuardedRasterTerminalFront) for end in self.terminal_reads):
+        if self.face_read is None:
             return {}
-        return self.face_read.role_face_ids(len(self.partition.compartments), self.direction)
+        ordinary_fronts = all(isinstance(end.front, GuardedRasterTerminalFront) for end in self.terminal_reads)
+        traces = tuple(trace for trace, _ in self.partition.compartments[0].original_trace_bounds) if ordinary_fronts else ()
+        return self.face_read.role_face_ids(len(self.partition.compartments), self.direction, complete_traces=traces)
 
 
 def guarded_direct_positions(sequence_edges, measurements):
@@ -382,8 +390,9 @@ def reserve_guarded_ordinal_membership(budget, cells, positions):
 
 
 def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_bands, cross_edges, broad_edges,
-        resolutions, measurements, *, direction, maximum_gap, count, budget, physical_width):
+        resolutions, measurements, *, template, cross_traces, budget):
     """Close photographed regions before attributing a role to a candidate."""
+    count, direction, maximum_gap = template.count, template.direction, template.gap_prior_px.maximum
     if content is None or count < 2 or field.source_rgb.dtype != np.uint16:
         return None
     pixels = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
@@ -473,9 +482,14 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     face_read = observe_guarded_material_faces(pixels, query, tuple(certificates), donor, reference, edges, raw,
         resolutions, direction=direction, budget=budget, allow_cross_material=any(
             isinstance(front, GuardedMeasuredTerminalFront) for front in fronts))
-    width = measure_guarded_raster_width(source_id, query, tuple(certificates), face_read,
-                                        edges, direction, physical_width, budget)
+    width = measure_guarded_raster_width(source_id, query, tuple(certificates),
+        face_read, edges, direction, template.frame_width_px, budget)
     aperture = (observe_curved_aperture(pixels, query, terminals[0], certificates[0], content, work=budget)
                 if isinstance(terminals[0].front, GuardedMeasuredTerminalFront) else None)
-    return GuardedRasterOrdinalEvidence(source_id, query.lane_id, query.boundary_axis, pixels.shape[:2], terminals,
-        tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read, aperture, width)
+    scene_rays = measure_guarded_scene_rays(pixels, query, proof, cells, reference, face_read, terminals,
+                                           tuple(certificates), budget)
+    evidence = GuardedRasterOrdinalEvidence(source_id, query.lane_id, query.boundary_axis, pixels.shape[:2], terminals,
+        tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read, aperture,
+        width, scene_rays)
+    rim = measure_guarded_raster_height(pixels.transpose(1, 0, 2), evidence, query, cross_traces, template, budget)
+    return evidence if rim is None else replace(evidence, aperture_rim_height=rim)

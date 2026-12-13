@@ -1,0 +1,177 @@
+"""Verify where a registered source ray passes through a measured photo."""
+
+from bisect import bisect_left
+from dataclasses import dataclass
+
+import numpy as np
+
+from ...domain import Box, FiniteInterval, ObservationId
+from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
+from .native_compartment_work import NativeCompartmentStage
+from .native_film_material import _distance
+
+
+@dataclass(frozen=True, slots=True)
+class GuardedSceneRay:
+    ordinal: int
+    trace: int
+    scene_parent_id: ObservationId
+    cell: Box
+    region: int
+    original_rgb_hex: str
+    separate_from_stock: bool
+
+
+@dataclass(frozen=True, slots=True)
+class NativeSameTraceSceneConflict:
+    scene: GuardedSceneRay
+    transition_ids: tuple[ObservationId, ...]
+    native_position_px: FiniteInterval
+
+
+@dataclass(frozen=True, slots=True)
+class NativeSameTraceSceneRoleRefutation:
+    role_index: int
+    observation_id: ObservationId
+    conflicts: tuple[NativeSameTraceSceneConflict, ...]
+
+    def __post_init__(self):
+        if (self.role_index < 0 or not isinstance(self.observation_id, ObservationId)
+                or tuple(item.scene.region for item in self.conflicts) != (0, 1, 2)
+                or any(not item.scene.separate_from_stock or not item.transition_ids for item in self.conflicts)):
+            raise ValueError("same-ray role refutation requires three independent original scene reads")
+
+
+def _plan_scene_rays(compartments, cells, traces):
+    rows = []
+    for part in compartments:
+        by_trace = {}
+        for index in part.witness_indices:
+            box, _, parent = cells[index]
+            for trace in traces[bisect_left(traces, box.left):bisect_left(traces, box.right)]:
+                near, far = by_trace.setdefault(trace, [None, None])
+                if near is None or box.bottom < near[0].bottom:
+                    by_trace[trace][0] = box, parent
+                if far is None or box.top > far[0].top:
+                    by_trace[trace][1] = box, parent
+        for trace, pair in sorted(by_trace.items()):
+            region = spatial_support_region_index(traces, trace)
+            rows.extend((part.ordinal, trace, parent, box, region) for box, parent in dict.fromkeys(pair))
+    return tuple(rows)
+
+
+def _read_scene_ray(rgb, planes, exterior_floor, short, long):
+    if len(rgb) < long or not np.all(rgb < exterior_floor):
+        return False
+    if any(np.min(_distance(rgb, hull)) <= NATIVE_CODE for hull in planes):
+        return False
+    for width in (short, long):
+        windows = np.lib.stride_tricks.sliding_window_view(rgb, width, axis=0)
+        medians = np.median(windows, axis=-1)
+        if any(np.min(_distance(medians, hull)) <= NATIVE_CODE for hull in planes):
+            return False
+    return True
+
+
+def measure_guarded_scene_rays(pixels, query, partition, cells, stock, faces, terminals, dividers, work, *, replay=None):
+    """Measure fixed inside cells with actual RGB on the original trace itself."""
+    from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+
+    if faces is None or any(reference is None for reference in faces.references):
+        return ()
+    traces = query.trace_positions_px
+    if not traces:
+        return ()
+    parts = partition.compartments
+    planning = 4096 + 128 * (len(cells) * (len(traces) + 1) + len(parts) * len(traces))
+    scratch = 4096 + 512 * len(parts) * len(traces)
+    stage = NativeCompartmentStage.GUARDED_SCENE_RAYS
+    if (planning > work.remaining_visits or scratch > work.remaining_bytes
+            or not work.reserve(stage, planning, scratch)):
+        return ()
+    plan = _plan_scene_rays(parts, cells, traces)
+    if not plan:
+        return ()
+    references = (stock, *faces.references)
+    facets = sum(len(reference.planes) for reference in references)
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    short, long = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)//2
+    lengths = tuple(box.height for _, _, _, box, _ in plan)
+    keep = 4096 + 512 * len(plan) + 12 * sum(lengths)
+    visits = 8192 + (208 + 96 * facets + 64 * long) * sum(lengths)
+    memory = scratch + keep + (256 + 32 * facets + 32 * long) * max(lengths)
+    if visits > work.remaining_visits or memory > work.remaining_bytes or not work.reserve(stage, visits, memory, retain=keep):
+        return ()
+    readings = []
+    planes = tuple(np.asarray(reference.planes) for reference in references)
+    exterior = (*(terminal.exterior.rgb_minimum for terminal in terminals),
+                *(join.exterior_rgb_minimum for divider in dividers for join in divider.joins))
+    exterior_floor = np.min(np.asarray(exterior, dtype=np.int32), axis=0) - NATIVE_CODE
+    saved = (None,) * len(plan) if pixels is not None else replay
+    for (ordinal, trace, parent, box, region), row in zip(plan, saved, strict=True):
+        if pixels is None:
+            rgb = _read_rgb(row.original_rgb_hex, (box.height,))
+            encoded = row.original_rgb_hex
+        else:
+            rgb = pixels[box.top:box.bottom, trace]
+            encoded = _rgb_bytes(rgb)
+        readings.append(GuardedSceneRay(ordinal, trace, parent, box, region, encoded,
+                                       _read_scene_ray(rgb, planes, exterior_floor, short, long)))
+    result = tuple(readings)
+    if pixels is None and result != replay:
+        raise ValueError("guarded original scene replay changed its paid RGB rays")
+    return result
+
+
+def original_role_intervals(edge, original_positions, variants):
+    """Retain literal original ray positions plus the complete recorded role ranges."""
+    original = {}
+    for identity in edge.transition_ids:
+        if (point := original_positions.get(identity)) is not None and point[0] in edge.trace_coordinates_px:
+            original.setdefault(point[0], []).append((identity, point[1]))
+    retained = (edge.effective_full_position_interval_px, *(binding.full_position_interval_px for binding in variants))
+    if edge.position_protection_interval_px is not None:
+        retained += (edge.position_protection_interval_px,)
+    low, high = min(row.minimum for row in retained), max(row.maximum for row in retained)
+    return {trace: (tuple(identity for identity, _ in atoms),
+                    FiniteInterval(min(low, *(position.minimum for _, position in atoms)),
+                                   max(high, *(position.maximum for _, position in atoms))))
+            for trace, atoms in original.items()}
+
+
+def refute_same_trace_scene_role(role_index, identity, direction, readings, original, guard):
+    """A literal raw observation cannot bound its photo inside certified scene pixels."""
+    source_increasing = bool(role_index % 2) == (direction > 0)
+    extremes = {}
+    for scene in readings:
+        if scene.separate_from_stock and scene.region not in extremes and (row := original.get(scene.trace)):
+            transitions, native = row
+            if (native.maximum + guard < scene.cell.top - .5 if source_increasing
+                    else native.minimum - guard > scene.cell.bottom - .5):
+                extremes[scene.region] = NativeSameTraceSceneConflict(scene, transitions, native)
+    if len(extremes) == 3:
+        return NativeSameTraceSceneRoleRefutation(role_index, identity, tuple(extremes[i] for i in range(3)))
+    return None
+
+
+def refuted_same_trace_compartment_sites(bounds, original, guard):
+    """Use the actual compartment slice where the native ray was measured."""
+    traces = tuple(trace for trace, _ in bounds)
+    sides = (set(), set())
+    conflicts = [None, None]
+    for trace, part in bounds:
+        row = original.get(trace)
+        if row is None:
+            continue
+        _, native = row
+        possible = FiniteInterval(part.minimum - guard, part.maximum + guard)
+        if native.maximum < possible.minimum:
+            side = 0
+        elif possible.maximum < native.minimum:
+            side = 1
+        else:
+            continue
+        sides[side].add(spatial_support_region_index(traces, trace))
+        if conflicts[side] is None:
+            conflicts[side] = trace, native, possible
+    return next((fact for fact, regions in zip(conflicts, sides, strict=True) if len(regions) == 3), None)

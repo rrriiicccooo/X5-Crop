@@ -3833,7 +3833,7 @@ def _validate_geometry(
             from .guarded_raster_ordinal_validation import validate_guarded_raster_summary
 
             validate_guarded_raster_summary(guarded_ordinals, native_work, lane, record["measurement"],
-                                            expected_source_extent, read_proof=_read_common_proof)
+                                            expected_source_extent, measurement_plans[lane_id], read_proof=_read_common_proof)
         if compartments is not None:
             validate_native_compartment_summary(compartments, lane, record["measurement"], expected_source_extent)
         assessments = lane.get("retained_adjacency_assessments")

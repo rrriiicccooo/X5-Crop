@@ -80,6 +80,7 @@ from .template_phase_admission import (
     PhaseMemberAdmissionProof, assess_phase_member_admission,
     admission_proof_work_bound, admission_proof_bytes_bound,
 )
+from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
 from .template_projection_snapshots import PhaseProjectionSnapshot
 from .template_registration import LOCAL_CROSS_REFINEMENT_CACHE_BYTES, LocalCrossRefinementCache
@@ -389,8 +390,10 @@ class PhaseMemberOutputProof:
     native_photo_output: PhaseMemberNativeOutputProof | None = None
     projection_snapshot: PhaseProjectionSnapshot | None = None
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
-                                      | NativeSceneRoleRefutation | TerminalStockRoleRefutation, ...] = ()
-    refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation | NativeSceneRoleRefutation, ...] = ()
+                                      | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
+                                      | TerminalStockRoleRefutation, ...] = ()
+    refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
+                                | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
     stock_band_completion: PhaseMemberStockBandCompletion | None = None
     optical_original_outputs: tuple[OutputFootprint, ...] = ()
@@ -1690,6 +1693,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         compartment_width = divider.width_evidence
     optical = None if divider is None else divider.connected_optical
     rim = None if optical is None else optical.aperture_rim_height
+    if (rim is None or rim.measured_height_px is None) and guarded is not None:
+        rim = guarded.aperture_rim_height
     compartment_height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
 
