@@ -928,8 +928,12 @@ def _group_local_noise(
     values: np.ndarray, group: np.ndarray, statistics: _GroupNoiseStatistics, *, contiguous: bool = False,
 ) -> float:
     """Exactly reproduce the outside-group median; groups contain unique indices."""
-    group_values = values[group[0]:group[-1] + 1] if contiguous else values[group]
     outside_count = values.size - group.size
+    # Even removing only zero-valued points would leave both middle ranks
+    # at zero. This bound therefore needs no per-group value read.
+    if outside_count and statistics.finite and statistics.zero_count - group.size > outside_count // 2:
+        return 0.0
+    group_values = values[group[0]:group[-1] + 1] if contiguous else values[group]
     if outside_count:
         outside_zeros = statistics.zero_count - (group.size - int(np.count_nonzero(group_values)))
         # A strict majority pins both middle order statistics to zero. Equality
@@ -990,13 +994,17 @@ def measured_transition_peak_geometry(measurement: TraceMeasurement | TracePeakS
 def _gradient_polarity_runs(reliable, signed_gradient):
     if reliable.size < 2:
         return (reliable,) if reliable.size else ()
-    splits = np.flatnonzero(np.diff(signed_gradient[reliable] > 0.0)) + 1
-    return tuple(np.split(reliable, splits)) if splits.size else (reliable,)
+    sign = signed_gradient[reliable] > 0.0
+    splits = np.flatnonzero(sign[1:] != sign[:-1]) + 1
+    if not splits.size:
+        return (reliable,)
+    return tuple(reliable[first:past] for first, past in zip((0, *splits), (*splits, reliable.size), strict=True))
 
 
 def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_source_capture,side_statistics,
                              prepared_support=None):
     coordinates = measurement.coordinates
+    signed_gradient = measurement.signed_gradient
     support = transition_peak_support(measurement, spec) if prepared_support is None else prepared_support
     gradient_supported, secondary, credible = support
     indices = np.flatnonzero(credible)
@@ -1006,15 +1014,18 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
     split_at = np.flatnonzero(np.diff(indices) > 1) + 1
     groups = (indices[first:past] for first, past in
               zip((0, *split_at), (*split_at, indices.size), strict=True))
-    gradient_supported = gradient_supported & (measurement.signed_gradient != 0.0)
+    gradient_supported = gradient_supported & (signed_gradient != 0.0)
     noise_statistics = {}
     records = []
     unit_lattice = None
     for group in groups:
-        reliable_gradient = group[gradient_supported[group]]
+        if group.size == 1:
+            reliable_gradient = group if gradient_supported[group[0]] else group[:0]
+        else:
+            reliable_gradient = group[gradient_supported[group]]
         polarity_runs = ()
         if reliable_gradient.size:
-            polarity_runs = (_gradient_polarity_runs(reliable_gradient, measurement.signed_gradient)
+            polarity_runs = (_gradient_polarity_runs(reliable_gradient, signed_gradient)
                              if split_gradient_reversals else (reliable_gradient,))
         if polarity_runs:
             peak_candidates = tuple(int(run[0] if run.size == 1 else run[np.argmax(measurement.gradient_z[run])])
@@ -1052,13 +1063,13 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
         if peak_source_capture is not None and measurement.peak_source is not None and peak_source_capture.complete:
             if peak_source_capture.reserve_group(int(group.size), int(reliable_gradient.size), len(peak_candidates)):
                 natural_runs = (polarity_runs if split_gradient_reversals else
-                                _gradient_polarity_runs(reliable_gradient, measurement.signed_gradient))
+                                _gradient_polarity_runs(reliable_gradient, signed_gradient))
                 source_group = TransitionPeakGroupSource(
                     source=measurement.peak_source,
                     measurement_domain_px=(int(coordinates[0]), int(coordinates[-1])),
                     credible_group_domain_px=(int(coordinates[group[0]]), int(coordinates[group[-1]])),
                     reliable_gradient_partitions=tuple((
-                        1 if measurement.signed_gradient[run[0]] > 0 else -1,
+                        1 if signed_gradient[run[0]] > 0 else -1,
                         tuple(map(int, coordinates[run]))) for run in natural_runs),
                     candidate_peak_coordinates_px=tuple(int(coordinates[index]) for index in peak_candidates),
                     selection_basis="gradient" if polarity_runs else "secondary",
@@ -1084,20 +1095,15 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                 else partitions[ordinal]
             )
             contiguous_lobe = single_lobe or unit_lattice
-            peak_polarity = (
-                1
-                if measurement.signed_gradient[peak_index] > 0.0
-                else -1
-                if measurement.signed_gradient[peak_index] < 0.0
-                else 0
-            )
+            peak_gradient = signed_gradient[peak_index]
+            peak_polarity = 1 if peak_gradient > 0.0 else -1 if peak_gradient < 0.0 else 0
 
             def same_peak(candidate: int) -> bool:
                 if not localization[candidate] >= half_height:
                     return False
                 if not polarity_runs:
                     return True
-                signed = measurement.signed_gradient[candidate]
+                signed = signed_gradient[candidate]
                 if peak_polarity > 0:
                     return signed > 0.0
                 if peak_polarity < 0:

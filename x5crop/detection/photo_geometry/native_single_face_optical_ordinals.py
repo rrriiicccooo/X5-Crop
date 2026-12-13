@@ -25,7 +25,10 @@ from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
 from .native_separator_face_extension import _original_face
-from .native_stock_partition import _stock_interval_registration, reserve_stock_interval_registration, stock_candidate_runs
+from .native_stock_partition import (
+    _stock_interval_registration, _stock_trace_sampling, reserve_stock_interval_registration,
+    stock_candidate_runs, stock_divider_core_interval,
+)
 from .observation_types import BoundaryEdgeMeasurementBasis
 
 
@@ -92,6 +95,35 @@ def _seed_attached(face, windows, span, wall, classified, local):
     )
 
 
+def _interior_stripe_intervals(query, shape, width):
+    sampling = _stock_trace_sampling(query, shape)
+    if sampling is None:
+        return ()
+    _, step, row_count = sampling
+    # Measure one full bin before and after the eligible span to distinguish
+    # a closed run from the visible tail of an overlong run.
+    first = max(0, math.floor(width / step) - 1)
+    past = min(row_count, math.ceil((shape[0] - width) / step) + 1)
+    return ((first, past),) if first < past else ()
+
+
+def _optical_core_intervals(query, spans, short, windows):
+    seed_first = min(first for _, first, _ in windows)
+    seed_past = max(past for _, _, past in windows)
+    has_origin = False
+    cores = []
+    for first, past in spans:
+        low, high = first + short, past - short
+        core_first, core_past = stock_divider_core_interval(query, (low, high))
+        if low <= seed_first < seed_past <= high:
+            has_origin = True
+            size = max(core_past - core_first, seed_past - seed_first)
+            core_first = max(low, seed_past - size, min(core_first, seed_first, high - size))
+            core_past = core_first + size
+        cores.append((core_first, core_past))
+    return tuple(cores) if has_origin else ()
+
+
 def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges, raw, measurements,
                                          template, work, *, replay=None, replay_scene_colors=None,
                                          original_scene_colors=()):
@@ -99,6 +131,9 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
     local = SPEC.local_window_px(scale)
     short = SPEC.transition_gap_px(scale)
     width = template.frame_width_px.minimum
+    stripe_intervals = _interior_stripe_intervals(query, shape, width)
+    if not stripe_intervals:
+        return None
     origin = _stock_face(shape, query, edges, raw, width, local)
     if origin is None:
         return None
@@ -121,26 +156,30 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
     stock = SingleFaceStockRead(face.observation_id, windows, _rgb_bytes(colors), planes)
     minimum_length = 2 * SPEC.broad_material_window_px(scale)
     if replay is None:
-        registered = _stock_interval_registration(source, query, stock, work, minimum_length=minimum_length)
+        registered = _stock_interval_registration(source, query, stock, work, minimum_length=minimum_length,
+                                                  row_intervals=stripe_intervals)
         if registered is None:
             return None
         runs, stripe_medians = registered
     else:
         stripe_medians = replay.stripe_medians_hex
-        if not reserve_stock_interval_registration(shape, query, stock, work):
+        if not reserve_stock_interval_registration(shape, query, stock, work, row_intervals=stripe_intervals):
             return None
-        runs = stock_candidate_runs(query, shape, stock, stripe_medians, minimum_length=minimum_length)
+        runs = stock_candidate_runs(query, shape, stock, stripe_medians, minimum_length=minimum_length,
+                                    row_intervals=stripe_intervals)
     spans = tuple((first, past) for first, past in runs
                   if width <= first < past <= shape[0] - width and past - first <= template.gap_prior_px.maximum)
     if len(spans) != template.count - 1 or replay is not None and len(replay.divider_rgb_hex) != len(spans):
+        return None
+    cores = _optical_core_intervals(query, spans, short, windows)
+    if not cores:
         return None
 
     hull = np.asarray(planes)
     kernels = optical_compartment_kernels(query)
     walls, divider_rgbs = [], []
     attached_origins = 0
-    for index, (first, past) in enumerate(spans):
-        low, high = first + short, past - short
+    for index, ((first, past), (low, high)) in enumerate(zip(spans, cores, strict=True)):
         core = OpticalStockCorePlan(shape, (low, high), query.trace_positions_px, short, kernels)
         if not spectral_contact_core_preflight(core, hull, work):
             return None

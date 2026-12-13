@@ -8,8 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import math
 from operator import attrgetter
-
-import numpy as np
+from statistics import median
 
 from ...domain import EvidenceState, FiniteInterval, PositiveInterval
 from .measurement_points import TransitionPoint
@@ -643,12 +642,9 @@ def _track_transition_regions(
             )
             signature = tuple(map(str, transition_ids))
             charge(64 * max(1, len(selected)))
-            centers = np.asarray(
-                [point.coordinate for point in selected], dtype=np.float64
-            )
-            residual = float(
-                np.median(np.abs(centers - np.median(centers)))
-            )
+            centers = tuple(float(point.coordinate) for point in selected)
+            center = median(centers)
+            residual = median(abs(position - center) for position in centers)
             if _direct_polarity is None:
                 region_id = physical_observation_id(
                     "side-region", *(str(item) for item in transition_ids)
