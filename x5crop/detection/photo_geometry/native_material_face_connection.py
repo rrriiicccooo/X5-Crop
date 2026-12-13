@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 import math
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from scipy.ndimage import label
 
 from ...domain import FiniteInterval, ObservationId
@@ -116,11 +117,13 @@ def _observed_face(pixel_view, material_core, trace, positions, references, wind
     measured = {}
     for radius, planes in references:
         samples = np.median(pixel_view[begin:end, trace-radius:trace+radius+1], axis=1)
+        medians = tuple(np.median(sliding_window_view(samples, window, axis=0), axis=-1)
+                        for window in windows)
         accepted = {}
         for y in range(first, stop):
             center = y - begin
-            near = tuple(np.median(samples[center-gap-window:center-gap], axis=0) for window in windows)
-            far = tuple(np.median(samples[center+gap:center+gap+window], axis=0) for window in windows)
+            near = tuple(values[center-gap-window] for values, window in zip(medians, windows, strict=True))
+            far = tuple(values[center+gap] for values in medians)
             dark, photo = (far, near) if increasing_side_dark else (near, far)
             dark_dist = _distance(np.asarray(dark), planes)
             light_dist = _distance(np.asarray(photo), planes)
@@ -230,16 +233,22 @@ def observe_native_material_face_connection(pixels, barrier, group_id, original,
         if first > last:
             return None
         ranges.append((trace, raw, FiniteInterval(first, last)))
-    visits = sum(64 * (1 + math.ceil(interval.width)) * (max(windows) + gap)
-        * sum(2*radius + 1 + len(planes) for radius, planes in color_references) for _, _, interval in ranges)
+    radius_values = sum(2*radius + 1 for radius, _ in color_references)
+    facet_count = sum(len(planes) for _, planes in color_references)
+    window_values_per_row = len(color_references)*sum(windows)
+    padding = 2*(max(windows)+gap)
+    row_counts = tuple(1+math.ceil(interval.width) for _, _, interval in ranges)
+    # Price the source rows and the shared sliding medians separately.
+    # Each tested cut also retains both signed flank comparisons.
+    visits = sum(96*(rows+padding)*(radius_values+window_values_per_row)
+                 + 1024*rows*(1+facet_count) for rows in row_counts)
     from .native_compartment_work import NativeCompartmentStage
     retained = 4096 + 512 * len(ranges)
-    samples = 1 + max(math.ceil(interval.width) for _, _, interval in ranges) + 2 * (max(windows) + gap)
-    reserve = retained + 64 * samples * sum(2 * radius + 1 + len(planes) for radius, planes in color_references)
+    samples = max(row_counts) + padding
+    reserve = retained + 64*samples*(radius_values+window_values_per_row+facet_count)
     optical_limit = (SPEC.maximum_missing_lattice_steps if guarded_divider is not None
                      and traces == query.trace_positions_px else 0)
     if optical_limit:
-        facet_count = sum(len(planes) for _, planes in color_references)
         visits += optical_limit * 3 * samples * (4096 + 128*windows[0] + 128*facet_count)
         optical_storage = optical_limit * (1024 + 24*windows[0])
         retained += optical_storage

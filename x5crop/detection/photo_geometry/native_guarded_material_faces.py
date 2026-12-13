@@ -95,23 +95,25 @@ def guarded_material_face_plans(dividers, edges, resolutions, direction, *, budg
             role = BoundaryRole.END if increasing == (direction > 0) else BoundaryRole.START
             polarity = -1 if increasing else 1
             own = frozenset(side)
-            for broad_id in side:
-                parent = parents.get(broad_id)
+            for peer_id in side:
+                parent = parents.get(peer_id)
                 if parent not in own:
                     continue
-                original, broad = edges[parent], edges[broad_id]
-                cross_material = (allow_cross_material
-                    and broad.measurement_basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE)
+                original, peer = edges[parent], edges[peer_id]
+                same_role = role in original.qualified_anchor_roles and role in peer.qualified_anchor_roles
+                cross_material = (peer.measurement_basis == BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+                    and (allow_cross_material or same_role and any(
+                        trace not in original.trace_coordinates_px for trace in peer.trace_coordinates_px)))
                 # A completed native read can determine which photo borders this
                 # stock. Raw polarity labels alone cannot correct an earlier role.
-                broad_material = (broad.measurement_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
-                    and role in original.qualified_anchor_roles and role in broad.qualified_anchor_roles)
+                broad_material = (peer.measurement_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
+                                  and same_role)
                 if (original.measurement_basis in direct
                         and (cross_material or broad_material)
-                        and original.polarity == broad.polarity == polarity
+                        and original.polarity == peer.polarity == polarity
                         and all(edge.physical_line_region is not None
-                            and edge.full_direction_interval_degrees is not None for edge in (original, broad))):
-                    results.append(GuardedMaterialFacePlan(ordinal, increasing, parent, broad_id))
+                            and edge.full_direction_interval_degrees is not None for edge in (original, peer))):
+                    results.append(GuardedMaterialFacePlan(ordinal, increasing, parent, peer_id))
     return tuple(results)
 
 
