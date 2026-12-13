@@ -248,10 +248,15 @@ class CommonHOutput:
             raise ValueError("common H output lost its complete group mapping")
         first = self.placements[0]
         exterior = self.exterior_cross_stage
+        frame_mode = self.photo_frame_cross is not None
         if exterior is not None and (
-                not isinstance(exterior, ExteriorCrossStage) or self.photo_frame_cross is None or self.failure is not None
-                or exterior.maximum_temporary_bytes > self.photo_frame_cross.budget.maximum_temporary_bytes
-                or exterior.source_extent != self.photo_frame_cross.frame_scopes[0].domain.source_extent
+                not isinstance(exterior, ExteriorCrossStage) or self.failure is not None or not self.output_footprints
+                or (frame_mode and (
+                    exterior.maximum_temporary_bytes > self.photo_frame_cross.budget.maximum_temporary_bytes
+                    or exterior.source_extent != self.photo_frame_cross.frame_scopes[0].domain.source_extent))
+                or (not frame_mode and (exterior.reused_carrier_frame_ordinals
+                    or any(not isinstance(item, PartitionExteriorRead) for item in exterior.reads)
+                    or exterior.source_extent != self.output_footprints[0].source_extent))
                 or any(not 1 <= item.frame_ordinal <= first.output_slot_count
                        or not 1 <= item.anchor_ordinal <= first.output_slot_count
                        or not isinstance(item, ScopedCarrierExtentRead) and
@@ -261,7 +266,6 @@ class CommonHOutput:
                             2 if isinstance(item, ExteriorCrossRead) and item.plan.complete_rail else 1)
                        for item in exterior.reads)):
             raise ValueError("common H output borrowed an exterior proof from another source or scope")
-        frame_mode=self.photo_frame_cross is not None
         if frame_mode:
             batch=self.photo_frame_cross
             if (not isinstance(batch,PhotoFrameCrossCollection) or not batch.complete
@@ -407,7 +411,8 @@ class CommonHOutput:
         trace_count = max((len(binding.effective_trace_coordinates_px)
             for placement in self.placements for binding in placement.cross_fit.direct_bindings), default=0)
         object.__setattr__(self, 'native_output_retained_byte_bound',
-            photo_frame_output_storage_bounds(len(self.placements), first.output_slot_count, trace_count, 0)[1])
+            photo_frame_output_storage_bounds(len(self.placements), first.output_slot_count, trace_count, 0)[1]
+            + (exterior.retained_byte_bound if exterior is not None and not frame_mode else 0))
 
     @property
     def lane_id(self) -> str:
@@ -619,7 +624,7 @@ def materialize_common_h_output(
     placements: tuple[FormatPlacement, ...],
     group_member_indices: tuple[tuple[int, ...], tuple[int, ...]],
     *, lane: SourceLaneEvidence, layout: str,
-    reusable: tuple[tuple[FormatPlacement, tuple[OutputFootprint, ...]], ...] = (),
+    reusable: tuple[tuple[FormatPlacement, tuple[OutputFootprint, ...]], ...] = (), capture_projections=None,
 ) -> CommonHOutput:
     """Compose no candidates and read no pixels; share existing native outputs."""
     if not 1 < len(placements) <= MAX_CROSS_PAIRS:
@@ -658,6 +663,8 @@ def materialize_common_h_output(
             common_outputs.append(common_h_output_footprint(placements, tuple(member[i] for member in native),
                 projections=tuple(member_projections) if support_mode else ()))
         outputs = tuple(common_outputs)
+        if support_mode and capture_projections is not None and any(not output.budget_supported for output in outputs):
+            capture_projections(tuple(member_projections))
     except ValueError as error:
         failure = failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE, detail=str(error))
     return CommonHOutput(

@@ -260,11 +260,23 @@ def divider_anchored_exterior_plan(assessment, scope, protected_trace, *, source
             or assessment.roles.direction != domain.direction
             or len(assessment.roles.compartments) != len(domain.role_observation_ids)//2):
         return None
-    anchors = tuple(read.exterior_anchor for read in assessment.dividers if read.exterior_anchor is not None)
+    anchors = divider_exterior_anchors(assessment)
     return _anchored_exterior_columns(anchors,scope,protected_trace,shape)
 
 
+def divider_exterior_anchors(assessment):
+    connected = assessment.connected_optical
+    if connected is not None:
+        return connected.exact_exterior_anchors
+    return tuple(read.exterior_anchor for read in assessment.dividers if read.exterior_anchor is not None)
+
+
 def _anchored_exterior_columns(anchors, scope, protected_trace, shape):
+    guard = SPEC.transition_gap_px(scope.original_top_query.boundary_axis_scale_px_per_mm.maximum)
+    return exact_exterior_columns(anchors, protected_trace, shape, guard)
+
+
+def exact_exterior_columns(anchors, protected_trace, shape, guard):
     if (len({anchor.trace_px for anchor in anchors}) < 2
             or len({anchor.exterior_rgb for anchor in anchors}) != 1):
         return None
@@ -274,7 +286,6 @@ def _anchored_exterior_columns(anchors, scope, protected_trace, shape):
     if not 0 <= first < past <= trace_length:
         return None
     anchor = min(anchors, key=lambda item: (abs(item.trace_px - protected_trace.center), item.trace_px))
-    guard = SPEC.transition_gap_px(scope.original_top_query.boundary_axis_scale_px_per_mm.maximum)
     first, past = min(first, anchor.trace_px), max(past, anchor.trace_px + 1)
     sides = tuple(PartitionExteriorSide(length + guard + 1, ((anchor.trace_px, length),))
                   for length in anchor.prefix_lengths)

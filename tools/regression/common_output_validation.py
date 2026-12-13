@@ -214,8 +214,44 @@ def _validate_common_h_output(value, extent, cross, registration, phase, native_
     if not all(common_member_center_authority_matches(p) for p in typed.placements):
         raise ValueError("common H member center authority does not reproduce its physical support")
     projections = tuple(project_format_placement(p) for p in typed.placements)
+    exterior_members = _replay_global_exterior_stage(typed, extent, projections, divider_ordinals)
     for ordinal, output in enumerate(outputs, 1):
-        _output(output, placements, ordinal, extent, typed, projections)
+        _output(output, placements, ordinal, extent, typed, projections,
+                replayed_members=None if exterior_members is None else exterior_members[ordinal-1])
+
+
+def _replay_global_exterior_stage(typed, extent, projections, divider_ordinals):
+    stage = typed.exterior_cross_stage
+    if stage is None:
+        return None
+    from x5crop.detection.photo_geometry.native_exterior_cross_support import (
+        ExteriorCrossReplay, collect_global_partition_exterior,
+    )
+    from x5crop.detection.photo_geometry.template_output import (
+        _output_footprint_from_geometry, common_h_output_footprint, joint_placement_envelope,
+    )
+
+    replay = ExteriorCrossReplay(stage)
+    originals = []
+    for ordinal, saved in enumerate(typed.output_footprints, 1):
+        members = tuple(_output_footprint_from_geometry(
+            placement, projection, frame=placement.frames[ordinal-1],
+            envelope=joint_placement_envelope(placement, projection, ordinal), source_extent=extent,
+            authority=member.sampling_authority_box, authority_profile_id=member.authority_profile_id,
+        ) for placement, projection, member in zip(typed.placements, projections, saved.members, strict=True))
+        originals.append(common_h_output_footprint(typed.placements, members, projections=projections))
+    original = replace(typed, output_footprints=tuple(originals), exterior_cross_stage=None,
+                       native_photo_output_size_proof=None)
+    outputs, observed = collect_global_partition_exterior(original, divider_ordinals, projections,
+        source_id=stage.source_id, maximum_visits=stage.maximum_value_visits,
+        maximum_bytes=stage.maximum_temporary_bytes, prior_live_bytes=stage.prior_live_bytes,
+        observe=lambda ordinal, plan: replay.observe(ordinal, ordinal, plan))
+    replay.finish()
+    if observed != stage or typed.native_photo_output_size_proof is None and any(
+            saved.requested_source_footprint != expected.requested_source_footprint
+            for saved, expected in zip(typed.output_footprints, outputs, strict=True)):
+        raise ValueError("common partition exterior changed its original reads or fixed windows")
+    return tuple(output.members for output in outputs)
 
 
 def _validate_photo_frame_common_output(value, extent, phase, native_stock_partition,

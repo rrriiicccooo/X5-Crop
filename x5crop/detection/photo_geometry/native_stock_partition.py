@@ -163,6 +163,20 @@ def reserve_unclosed_stock_read(budget, length, transverse):
                           retained + 12 * sites, retain=retained)
 
 
+def _twice_stripe_medians(stripe, rows, step, width):
+    count = step * width
+    channels = stripe.reshape(rows, step, width, 3).transpose(0, 3, 1, 2)
+    values = np.array(channels, copy=True, order="C").reshape(rows, 3, count)
+    middle = count // 2
+    if count % 2:
+        values.partition(middle, axis=-1)
+        medians = np.multiply(values[..., middle], 2, dtype=np.uint32)
+    else:
+        values.partition((middle - 1, middle), axis=-1)
+        medians = np.add(values[..., middle - 1], values[..., middle], dtype=np.uint32)
+    return medians.astype("<u4", copy=False)
+
+
 def _stock_interval_registration(pixels, query, reference, budget, *, minimum_length=None, row_intervals=None):
     source_shape = pixels.shape[:2]
     if not reserve_stock_interval_registration(source_shape, query, reference, budget, row_intervals=row_intervals):
@@ -174,8 +188,7 @@ def _stock_interval_registration(pixels, query, reference, budget, *, minimum_le
         blocks = []
         for first, past in intervals:
             stripe = pixels[first * step:past * step, trace - radius:trace + radius + 1]
-            median = np.median(stripe.reshape(past - first, step * (2 * radius + 1), 3), axis=1)
-            blocks.append(np.asarray(2 * median, dtype='<u4'))
+            blocks.append(_twice_stripe_medians(stripe, past - first, step, 2 * radius + 1))
         medians.append(blocks[0] if len(blocks) == 1 else np.concatenate(blocks))
     original = np.stack(medians).tobytes().hex()
     return stock_candidate_runs(query, source_shape, reference, original, minimum_length=minimum_length,

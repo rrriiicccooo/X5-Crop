@@ -287,6 +287,15 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
         terminal_stock=_original_terminal_stock(lane, read_proof), cross_traces=compiled.projected_queries.cross_trace_positions_px)
     if measured!=proof or tuple(budget.steps)!=work.steps[:-1]:
         raise ValueError('divider ordinals do not reproduce from the original TIFF')
+    common = lane['common_h_output']
+    if common is not None and common['photo_frame_cross'] is None and common['exterior_cross_stage'] is not None:
+        from x5crop.detection.photo_geometry.native_partition_exterior import observe_partition_exterior
+        from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
+
+        stage = read_proof(common, CommonHOutput).exterior_cross_stage
+        pixels = rgb if proof.width_axis == BoundaryAxis.X else rgb.transpose(1, 0, 2)
+        if any(observe_partition_exterior(pixels, read.plan) != read.observation for read in stage.reads):
+            raise ValueError('global common exterior does not reproduce from the original TIFF')
     raw_qualification = lane['primary_output_qualification']
     raw_evidence = None if raw_qualification is None else raw_qualification['evidence']
     if raw_evidence is not None and raw_evidence['scoped_optical_attempt'] is not None:

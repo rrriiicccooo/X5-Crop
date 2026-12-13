@@ -601,6 +601,53 @@ def _reprotect_carrier(placements, projections, output, carrier, size_proof):
     return rebuilt if rebuilt.budget_supported else None
 
 
+def collect_global_partition_exterior(common, divider, projections, *, source_id, maximum_visits,
+                                      maximum_bytes, prior_live_bytes, observe):
+    """Check the original rails against every over-budget global enclosing window."""
+    from .native_partition_exterior import divider_exterior_anchors, exact_exterior_columns
+
+    outputs = common.output_footprints
+    if (not outputs or common.budget_supported or common.photo_frame_cross is not None or divider is None
+            or divider.connected_optical is None or divider.connected_optical.bounded_scene_read is None):
+        return outputs, None
+    first = common.placements[0]
+    extent = outputs[0].source_extent
+    axis = first.width_axis
+    shape = ((extent.width, extent.height) if axis == BoundaryAxis.X else (extent.height, extent.width))
+    if (first.cross_fit.boundary_use != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+            or (divider.source_id, divider.lane_id, divider.width_axis, divider.source_shape)
+                != (source_id, first.lane_id, axis, shape)
+            or divider.roles.direction != first.sequence_fit.template.direction
+            or len(divider.partition.compartments) != first.output_slot_count):
+        return outputs, None
+    anchors = divider_exterior_anchors(divider)
+    guard = SPEC.transition_gap_px(first.source_scan_geometry.scale_authority.height_axis_px_per_mm.maximum)
+    width_index = int(axis == BoundaryAxis.Y)
+    reads, updated, applied = [], list(outputs), []
+    spent, retained = 0, 4096
+    for ordinal, output in enumerate(outputs, 1):
+        if output.budget_supported:
+            continue
+        positions = tuple(point[width_index] for point in output.mandatory_source_footprint)
+        plan = exact_exterior_columns(anchors, FiniteInterval(min(positions), max(positions)), shape, guard)
+        if (plan is None or spent + plan.value_visit_bound > maximum_visits
+                or prior_live_bytes + retained + plan.temporary_byte_bound > maximum_bytes):
+            continue
+        observation = observe(ordinal, plan)
+        read = PartitionExteriorRead(ordinal, ordinal, plan, observation)
+        reads.append(read)
+        spent += plan.value_visit_bound
+        retained += read.retained_byte_bound
+        rebuilt = _reprotect_carrier(common.placements, projections, output, observation,
+                                      common.native_photo_output_size_proof)
+        if rebuilt is not None:
+            updated[ordinal - 1] = rebuilt
+            applied.append(ordinal)
+    stage = (ExteriorCrossStage(source_id, extent, maximum_visits, maximum_bytes, prior_live_bytes,
+                               tuple(reads), tuple(applied)) if reads else None)
+    return tuple(updated), stage
+
+
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
     earlier_reads=(), from_following=False, native_stock_partition=None, contact_separator_reads=(), source_id=None,

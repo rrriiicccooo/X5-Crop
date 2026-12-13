@@ -3852,6 +3852,14 @@ def _validate_geometry(
         if common is not None and common.get("exterior_cross_stage") is not None and (
                 common["exterior_cross_stage"]["source_id"] != record["measurement"]["source_id"]):
             raise ValueError("common output borrowed exterior evidence from another TIFF")
+        if (common is not None and common.get("photo_frame_cross") is None
+                and common.get("exterior_cross_stage") is not None):
+            stage = _read_common_proof(common, CommonHOutput).exterior_cross_stage
+            bounds = measurement_plans[lane_id].pixel_bounds
+            if (stage.maximum_temporary_bytes != bounds.max_peak_temporary_bytes
+                    or stage.maximum_value_visits > bounds.max_pixel_queries
+                    or stage.source_peak_byte_bound > lane["peak_temporary_bytes"]):
+                raise ValueError("global common exterior left its original source allowance")
         validate_common_h_output(common, expected_source_extent=expected_source_extent, native_stock_partition=stock,
                                  native_contact_separator_reads=separator_reads, divider_ordinals=divider_ordinals)
         _common_authority_record(lane)
@@ -3937,7 +3945,8 @@ def _validate_geometry(
         from .global_common_size_validation import validate_global_common_size_recovery
         validate_global_common_size_recovery(lane,source_output_count=geometry['output_slot_count'],
             source_geometry=expected_shared or _read_common_proof(lane['source_scan_geometry'],SourceScanGeometry),
-            expected_source_extent=expected_source_extent,read_proof=_read_common_proof)
+            expected_source_extent=expected_source_extent,read_proof=_read_common_proof,
+            divider_ordinals=divider_ordinals)
         from .native_member_review_validation import validate_native_member_review
         validate_native_member_review(lane, source_output_count=geometry['output_slot_count'],
             expected_source_extent=expected_source_extent, read_proof=_read_common_proof)

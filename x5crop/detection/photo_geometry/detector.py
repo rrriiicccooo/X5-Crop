@@ -116,6 +116,26 @@ def _output_identities(
     return tuple(result)
 
 
+def _recover_global_partition_window(field, lane, common, authority, qualification, projections):
+    if not projections or authority.state != EvidenceState.SUPPORTED or common.budget_supported:
+        return common
+    from .native_exterior_cross_support import collect_global_partition_exterior
+    from .native_partition_exterior import observe_partition_exterior
+    from .template_current_output import current_source_compartment_budget
+
+    projection_bytes = 4096 + 512 * sum(len(states) for projection in projections for states in projection.frame_states)
+    work = current_source_compartment_budget(lane, None, field.source_id,
+        retained_primary_bytes=qualification.work.retained_byte_bound + 2 * common.native_output_retained_byte_bound
+            + projection_bytes)
+    axis = common.placements[0].width_axis
+    pixels = field.source_rgb if axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
+    outputs, stage = collect_global_partition_exterior(common, lane.native_divider_ordinals, projections,
+        source_id=field.source_id, maximum_visits=work.remaining_visits, maximum_bytes=work.maximum_temporary_bytes,
+        prior_live_bytes=work.persistent_input_bytes,
+        observe=lambda _ordinal, plan: observe_partition_exterior(pixels, plan))
+    return common if stage is None else replace(common, output_footprints=outputs, exterior_cross_stage=stage)
+
+
 def _source_reconciliation(
     prepared: tuple[PreparedTemplateLane, ...],
 ) -> SourceGeometryReconciliation | None:
@@ -494,8 +514,11 @@ def reconstruct_photo_geometry(
                 reusable = tuple((retained[p.placement_id], p.output_footprints)
                                  for p in (proposal, *alternatives)
                                  if p is not None and p.state == TemplateProposalState.GENERATED)
+                captured = []
+                capture = captured.append if len(prepared) == 1 and lane.native_divider_ordinals is not None else None
                 common_h_output = materialize_common_h_output(
                     composed, members[1], lane=lane.lane, layout=layout, reusable=reusable,
+                    capture_projections=capture,
                 )
                 common_h_authority = assess_common_h_output_authority(
                     common_h_output, phase=lane.phase_competition,
@@ -506,6 +529,9 @@ def reconstruct_photo_geometry(
                     ),
                     cross_input=lane.cross_input,
                 )
+                if captured:
+                    common_h_output = _recover_global_partition_window(
+                        field, lane, common_h_output, common_h_authority, primary_qualification, captured.pop())
         resolved_budget_failure = (lane.cross_competition.status == CrossFitStatus.RESOLVED
             and proposal is not None and proposal.state == TemplateProposalState.GENERATED
             and any(assessment.state != EvidenceState.SUPPORTED
@@ -849,6 +875,9 @@ def reconstruct_photo_geometry(
                     peak_temporary_bytes=max(template_placement_peak_temporary_bytes(
                         lane,values.photo_frame_cross,values.photo_frame_output_attempt,
                         values.primary_output_qualification),
+                        0 if competition.common_h_output is None
+                             or competition.common_h_output.exterior_cross_stage is None else
+                             competition.common_h_output.exterior_cross_stage.source_peak_byte_bound,
                         0 if values.global_common_size_recovery is None else values.global_common_size_recovery.peak_temporary_bytes,
                         0 if values.complete_phase_output is None else
                             values.complete_phase_live_bytes + values.complete_phase_output.peak_temporary_bytes),

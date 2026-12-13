@@ -18,6 +18,7 @@ from .native_connected_optical_terminals import ConnectedOpticalTerminalRead, me
 from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
+from .native_contact_separator_model import NativeContactExteriorAnchor
 from .native_film_material import paired_stock_color_planes
 from .native_guarded_divider_band import GuardedStockBandRead, measure_guarded_stock_band, plan_guarded_stock_band
 from .native_guarded_divider_scenes import GuardedDividerSceneRead, measure_guarded_divider_scenes
@@ -73,6 +74,7 @@ class ConnectedDividerOrdinalRead:
     scene_apertures: tuple[GuardedSceneApertureRead, ...] = ()
     bounded_scene_read: NativePartitionSceneRead | None = None
     ordered_literal_origins: tuple[ObservationId, ...] = ()
+    exact_exterior_anchors: tuple[NativeContactExteriorAnchor, ...] = ()
 
     def __post_init__(self):
         if ((self.connected_rails is None) != (self.bounded_scene_read is not None)
@@ -84,6 +86,10 @@ class ConnectedDividerOrdinalRead:
                 or self.aperture_rim_height is not None or self.qualified_stock_band is not None
                 or self.whole_photo_coverage is not None or self.scene_apertures):
             raise ValueError('original stock-wall ordinals cannot confer optical protection')
+        if self.exact_exterior_anchors and (self.bounded_scene_read is None
+                or tuple(anchor.trace_px for anchor in self.exact_exterior_anchors)
+                != tuple(sorted({anchor.trace_px for anchor in self.exact_exterior_anchors}))):
+            raise ValueError('stock-wall exterior anchors lost their original wall order')
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,7 +373,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
             allow_scene_role_refutation=False)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
-            bounded_scene_read=scene_read, ordered_literal_origins=literal_origins)
+            bounded_scene_read=scene_read, ordered_literal_origins=literal_origins,
+            exact_exterior_anchors=tuple(wall.exact_anchor for wall in walls if wall.exact_anchor is not None))
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

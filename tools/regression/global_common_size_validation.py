@@ -48,7 +48,7 @@ def validate_global_common_metrology(recovery,common,*,preserved_ids=()):
 
 
 def validate_global_common_size_recovery(lane,*,source_output_count,source_geometry,
-                                        expected_source_extent,read_proof):
+                                        expected_source_extent,read_proof,divider_ordinals=None):
     """Ordinary reports preserve both the original universe and every failed local fact."""
     if 'global_common_size_recovery' not in lane:
         raise ValueError('lane lost its global common metrology ledger')
@@ -73,7 +73,8 @@ def validate_global_common_size_recovery(lane,*,source_output_count,source_geome
             or recovery.peak_temporary_bytes>lane['peak_temporary_bytes']
             or any(scope.domain.source_extent!=expected_source_extent for scope in recovery.collection.frame_scopes)):
         raise ValueError('global common metrology changed the independently qualified source universe')
-    validate_common_h_output(typed_read_model(original),expected_source_extent=expected_source_extent)
+    validate_common_h_output(typed_read_model(original),expected_source_extent=expected_source_extent,
+                             divider_ordinals=divider_ordinals)
     preserved=_identities(typed_read_model(original),typed_read_model(recovery.collection),
         lane['independent_phase_review'],lane['placement_proposal'],lane['alternative_placement_proposals'])
     validate_global_common_metrology(recovery,common,preserved_ids=preserved)
