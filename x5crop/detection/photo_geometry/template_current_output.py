@@ -130,12 +130,16 @@ class MeasuredOpticalWindowInput:
     query_id: str
     width_axis: BoundaryAxis
     intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
+    native_aperture_intervals: tuple[tuple[FiniteInterval, ...], ...]
     projection: FeasiblePlacementProjection
 
     def __post_init__(self):
         if (not self.source_id or not self.lane_id or not self.query_id or not isinstance(self.width_axis, BoundaryAxis)
                 or not isinstance(self.projection, FeasiblePlacementProjection)
-                or len(self.intervals) < 2 or len(self.intervals) != len(self.projection.frame_states)):
+                or len(self.intervals) < 2 or len(self.intervals) != len(self.projection.frame_states)
+                or len(self.intervals) != len(self.native_aperture_intervals)
+                or any(len(items) > 2 or any(not isinstance(item, FiniteInterval) for item in items)
+                       for items in self.native_aperture_intervals)):
             raise ValueError('measured optical windows lost their original compartment or fit')
 
     @property
@@ -612,7 +616,9 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
         outputs, budgets, raster_proof)
     ordinals = None if optical_projection is None else lane.native_divider_ordinals
     clipped = None if ordinals is None else ordinals.clipped_optical
+    direct_apertures = None if clipped is None else clipped.required_native_aperture_positions(fit)
     if (optical_projection is not None and clipped is not None and scanner_stock_attempt is None
+            and direct_apertures is not None
             and phase.status == PhaseFitStatus.RESOLVED and evidence.check.gap == PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE
             and source_reconciliation.lane_ids == (placement.lane_id,)
             and placement.source_scan_geometry == captured.source_geometry
@@ -621,13 +627,14 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
             and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
             and not geometry.direct_role_binding_authority.aperture_domain_required_role_indices):
         optical = MeasuredOpticalWindowInput(ordinals.source_id, ordinals.lane_id, ordinals.query_id,
-            ordinals.width_axis, clipped.photo_intervals, optical_projection)
+            ordinals.width_axis, clipped.photo_intervals, direct_apertures, optical_projection)
         visits, size = optical.work_bounds
         if required + visits <= maximum and peak + size <= available_temporary_bytes:
             planning += visits
             retained += size
             peak += size
-            rebuilt = cover_registered_optical_compartments(placement, outputs, optical.intervals, optical.projection)
+            rebuilt = cover_registered_optical_compartments(placement, outputs, optical.intervals,
+                                                           optical.projection, optical.native_aperture_intervals)
             assessed = tuple(template_direct_use_budget_assessment(placement, output) for output in rebuilt)
             if rebuilt and all(budget.state == EvidenceState.SUPPORTED for budget in assessed):
                 evidence = replace(evidence, outputs=rebuilt, budgets=assessed, optical_original_outputs=outputs,

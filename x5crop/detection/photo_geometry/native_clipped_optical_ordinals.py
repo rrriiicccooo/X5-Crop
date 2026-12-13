@@ -60,6 +60,31 @@ class ClippedOpticalCompartmentRead:
     exterior: OpticalExteriorObservation
     exterior_prefix_masks: tuple[tuple[str, ...], tuple[str, ...]]
     photo_intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
+    original_edge_extents: tuple[tuple[ObservationId, FiniteInterval], ...]
+
+    def required_native_aperture_positions(self, fit):
+        extents = dict(self.original_edge_extents)
+        bindings = fit.role_bindings
+        if any(binding is not None and binding.observation_id not in extents for binding in bindings):
+            return None
+        return tuple(tuple(extents[binding.observation_id] for binding in bindings[index:index + 2]
+                           if binding is not None) for index in range(0, len(bindings), 2))
+
+
+def _registered_edge_extents(edges, roles, work):
+    count = sum(len(edge.transition_ids) for edge in edges)
+    retain = 4096 + 128 * len(edges)
+    temporary = 4096 + 128 * len(roles.raw_position_records) + 32 * count
+    if not work.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, 8192 + 64 * count,
+                        temporary + retain, retain=retain):
+        return None
+    extents = []
+    for edge in edges:
+        positions = roles.raw_positions_for(edge)
+        if positions and len(positions) == len(edge.transition_ids) and tuple(sorted(positions)) == edge.trace_coordinates_px:
+            extents.append((edge.observation_id, FiniteInterval(min(interval.minimum for interval in positions.values()),
+                                                              max(interval.maximum for interval in positions.values()))))
+    return tuple(extents)
 
 
 def _rgb_bytes(pixels):
@@ -422,6 +447,9 @@ def measure_clipped_optical_compartments(source, source_end_rgb, plan, shape, qu
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
         tuple(parent for _, _, parent in cells), positions, allow_scene_role_refutation=False,
         verified_terminal_scenes=scenes, complete_optical_compartments=True)
+    edge_extents = _registered_edge_extents(edges, roles, work)
+    if not edge_extents:
+        return None
     return (ClippedOpticalCompartmentRead(_rgb_bytes(source_end_rgb), face.observation_id, opaque_rgb, opaque_mask,
                 front, band_id, stock, stripe_medians, tuple(divider_rgbs), scene_rgb, tuple(map(tuple, medians)), terminal_rgb,
-                exterior, tuple(map(tuple, prefix_masks)), photo_intervals), tuple(colors), partition, roles)
+                exterior, tuple(map(tuple, prefix_masks)), photo_intervals, edge_extents), tuple(colors), partition, roles)

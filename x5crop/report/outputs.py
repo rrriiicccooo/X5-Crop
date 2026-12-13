@@ -17,6 +17,11 @@ _LANE_MEASUREMENT_PATHS = (
     ("sequence_polarity_views", "source", "normalization_baseline"),
     ("contact_material_stage", "measurements"),
     ("contact_material_stage", "normal_baseline"),
+    ("common_h_output", "photo_frame_cross", "scoped_exterior", "original_short_measurements"),
+    ("common_h_output", "photo_frame_cross", "scoped_stock_front", "original_short_measurements"),
+    ("photo_frame_output_work", "support_connection_evidence", "measurements"),
+    ("independent_phase_review", "cross_runner_parent_context", "measurement_work", "contact_material_stage", "measurements"),
+    ("independent_phase_review", "cross_runner_parent_context", "measurement_work", "contact_material_stage", "normal_baseline"),
 )
 
 
@@ -49,11 +54,10 @@ def _measurement_locations(
                 current = current.get(field)
             else:
                 path = ("photo_geometry", "lanes", index, *fields)
-                if fields[-1] == "measurements":
-                    if type(current) is list:
-                        for ordinal, measurement in enumerate(current):
-                            if type(measurement) is dict:
-                                yield (*path, ordinal), measurement
+                if type(current) is list:
+                    for ordinal, measurement in enumerate(current):
+                        if type(measurement) is dict:
+                            yield (*path, ordinal), measurement
                 elif type(current) is dict:
                     yield path, current
 

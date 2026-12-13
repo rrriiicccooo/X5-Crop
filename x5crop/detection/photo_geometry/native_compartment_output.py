@@ -70,7 +70,7 @@ def bound_native_compartment_output(original, canonical, *, lane_id, lane_ordina
         native_interval, independent_aperture_positions, original, protected)
 
 
-def cover_registered_optical_compartments(placement, outputs, intervals, projection):
+def cover_registered_optical_compartments(placement, outputs, intervals, projection, native_aperture_intervals):
     """Cover all measured source photos and preserve independent direct requirements."""
     from .output_model import BoundaryProtectionFact, fixed_output_rectangle, sampling_authority_bounds
     from .template_output import _canonical_boundaries, _enclosing_support_aperture_risk, _expansion_px, _saturation_facts
@@ -79,6 +79,7 @@ def cover_registered_optical_compartments(placement, outputs, intervals, project
     fit = placement.sequence_fit
     state = fit.calibrated_nominal_grid_fit_state
     if (not outputs or len(outputs) != len(intervals) or len(outputs) != placement.output_slot_count
+            or len(outputs) != len(native_aperture_intervals)
             or projection.placement_id != placement.placement_id
             or len(projection.frame_states) != len(outputs) or placement.photo_frame_measurement_scope is not None
             or state is None or state.optical_compartment_limits != tuple(long for long, _ in intervals[::fit.template.direction])):
@@ -101,8 +102,9 @@ def cover_registered_optical_compartments(placement, outputs, intervals, project
     mandatory_polygons = []
     for original, (long, short) in zip(ordered, intervals, strict=True):
         start = 2 * (original.lane_ordinal - 1)
-        independent = tuple(binding.full_position_interval_px for binding in fit.role_bindings[start:start + 2]
-                            if binding is not None)
+        independent = (*native_aperture_intervals[original.lane_ordinal - 1],
+                       *(binding.full_position_interval_px for binding in fit.role_bindings[start:start + 2]
+                         if binding is not None))
         canonical = original.envelope.canonical_source_footprint
         if (any(not long.contains(point[index], epsilon=1e-8) for point in canonical)
                 or any(not (long.contains(item.minimum) and long.contains(item.maximum)) for item in independent)):

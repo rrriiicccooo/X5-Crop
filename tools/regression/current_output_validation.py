@@ -117,7 +117,8 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
         if (clipped is None or lane['phase_status'] != 'resolved'
                 or (optical.source_id, optical.lane_id, optical.query_id, optical.width_axis, optical.intervals) != (
                     source_id, divider_ordinals.lane_id, divider_ordinals.query_id,
-                    divider_ordinals.width_axis, clipped.photo_intervals)):
+                    divider_ordinals.width_axis, clipped.photo_intervals)
+                or optical.native_aperture_intervals != clipped.required_native_aperture_positions(evidence.phase.best)):
             raise ValueError('optical windows borrowed another original source compartment measurement')
         _validate_measured_optical_crop(evidence)
     if evidence.optical_attempt is not None:

@@ -444,7 +444,8 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or competition.status != CrossFitStatus.RESOLVED
                     or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
                     or cover_registered_optical_compartments(placement, optical_original_outputs,
-                        measured_optical_windows.intervals, measured_optical_windows.projection) != outputs
+                        measured_optical_windows.intervals, measured_optical_windows.projection,
+                        measured_optical_windows.native_aperture_intervals) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'optical windows lost an independently measured photo, original fit or fixed crop')

@@ -98,9 +98,8 @@ def _sample_interior_rgb(
     for channel, plane in enumerate(planes):
         # Preserve source * row weight * column weight, then the C-order tap
         # sum.  Combining weights first changes truncation at integer ties.
-        np.multiply(plane[indices[0]], weights[0], out=term)
-        term *= weights[1]
-        np.add(0.0, term, out=value)
+        np.multiply(plane[indices[0]], weights[0], out=value)
+        value *= weights[1]
         for tap, row_weight, column_weight in remaining_taps:
             np.multiply(plane[tap], row_weight, out=term)
             term *= column_weight
