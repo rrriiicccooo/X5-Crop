@@ -43,7 +43,7 @@ from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
     guarded_direct_positions, guarded_dividers_between_fronts, guarded_exterior_reconciliation_needed,
     guarded_interior_donors, guarded_planning_bounds, guarded_roster_admitted, guarded_scene_limits, guarded_stock_donors,
     reconcile_guarded_dividers,
-    reserve_guarded_ordinal_membership, reserve_guarded_terminal_front, reserve_guarded_terminal_scene,
+    reserve_guarded_ordinal_membership, reserve_guarded_palettes, reserve_guarded_terminal_front, reserve_guarded_terminal_scene,
 )
 from x5crop.detection.photo_geometry.native_raster_raw_guards import (
     guarded_divider_hits_original_intervals, plan_raw_divider_guards,
@@ -259,6 +259,8 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     _replay_prior_exterior_work(evidence, inputs, work)
     normal, transverse = ordered_shape
     traces = query.trace_positions_px
+    plans = _terminal_plans(query, normal)
+    reserve_guarded_palettes(work, plans, transverse)
     registered = _material_bands(inputs.raw_bands)
     metadata, map_bytes = guarded_planning_bounds(inputs.sequence_edges, inputs.cross_edges, inputs.broad_edges,
                                                   registered, resolutions, measurements, len(traces))
@@ -267,7 +269,6 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     guards = plan_raw_divider_guards(edges, full, raw, traces, source_limits=(-.5, normal-.5),
         direction=direction, maximum_gap=inputs.maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions),
         alternative_budget=_GuardedReadReplay(work))
-    plans = _terminal_plans(query, normal)
     if (not guarded_roster_admitted(guards, plans, count)
             or tuple(read.front.plan for read in evidence.terminal_reads) != plans):
         raise ValueError('guarded ordinals lost their complete registered raw windows')
@@ -275,7 +276,7 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     fronts = tuple(terminal.front for terminal in evidence.terminal_reads)
     for terminal in evidence.terminal_reads:
         front = terminal.front
-        reserve_guarded_terminal_front(work, front.plan, transverse, len(traces), metadata)
+        reserve_guarded_terminal_front(work, front.plan, transverse, len(traces), metadata, palette_prepaid=True)
         a,b = front.plan.normal_interval
         mask = _unpack(front.exterior_mask_hex, (b-a,transverse))
         expected = _bind_terminal_front(source_id,query,front.plan,

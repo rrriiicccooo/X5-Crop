@@ -30,7 +30,9 @@ from .native_raster_raw_guards import (
     RawDividerGuard, RawExteriorFace, associate_raw_exterior_faces, plan_original_single_face_guard, plan_raw_divider_guards,
     guarded_divider_hits_original_intervals,
 )
-from .native_source_material_reference import capture_source_exterior_rgb, source_exterior_front_coordinates
+from .native_source_material_reference import (
+    capture_source_exterior_rgb, source_exterior_front_coordinates, source_exterior_palette,
+)
 from .native_stock_color_index import reserve_stock_index, stock_blue_limits
 from .observation_types import NativeSourceExteriorSupport
 from .template_frame_width import NativeCompartmentWidthEvidence
@@ -392,12 +394,34 @@ def reserve_guarded_terminal_scene(budget, interval, transverse, occupied_count)
     return budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR, visits, temporary + retained, retain=retained)
 
 
-def reserve_guarded_terminal_front(budget, plan, transverse, trace_count, planning):
+def _palette_visits(plan, transverse):
+    first, past = plan.normal_interval
+    # Two RGB reductions over both side strips and the entire TIFF end row.
+    return 128 + 6 * (2 * (past - first) * plan.exterior_rail_width + transverse)
+
+
+def reserve_guarded_palettes(budget, plans, transverse):
+    visits = sum(_palette_visits(plan, transverse) for plan in plans)
+    return budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR, visits, 16384, retain=2048)
+
+
+def guarded_terminal_palettes(pixels, plans, budget):
+    """Reject a varying exterior before allocating either full terminal mask."""
+    if not reserve_guarded_palettes(budget, plans, pixels.shape[1]):
+        return None
+    palettes = tuple(source_exterior_palette(pixels, plan) for plan in plans)
+    if any(sum(b-a > NATIVE_CODE for a, b in zip(low, high, strict=True)) > 1 for low, high in palettes):
+        return None
+    return palettes
+
+
+def reserve_guarded_terminal_front(budget, plan, transverse, trace_count, planning, *, palette_prepaid=False):
     first, past = plan.normal_interval
     sites = (past-first)*transverse
     retained = 16384 + (sites+3)//4 + 1024 * trace_count
+    prepaid = _palette_visits(plan, transverse) if palette_prepaid else 0
     return budget.reserve(NativeCompartmentStage.SOURCE_EXTERIOR,
-        96*sites + planning, 96*sites + retained, retain=retained)
+        96*sites + planning - prepaid, 96*sites + retained, retain=retained)
 
 
 def guarded_stock_donors(bands):
@@ -467,6 +491,9 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     full, local = _original_pairs(bands)
     if not full:
         return None
+    palettes = guarded_terminal_palettes(pixels, plans, budget)
+    if palettes is None:
+        return None
     metadata, map_bytes = guarded_planning_bounds(sequence_edges, cross_edges, broad_edges, bands, resolutions,
                                                   measurements, len(traces))
     if not budget.reserve(NativeCompartmentStage.GUARDED_PARTITION_PLAN, metadata, map_bytes, retain=map_bytes):
@@ -496,10 +523,10 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     reconcile_exterior = guarded_exterior_reconciliation_needed(guards, plans)
     fronts = []
     source_id = field.source_id
-    for plan in plans:
-        if not reserve_guarded_terminal_front(budget, plan, transverse, len(traces), metadata):
+    for plan, palette in zip(plans, palettes, strict=True):
+        if not reserve_guarded_terminal_front(budget, plan, transverse, len(traces), metadata, palette_prepaid=True):
             return None
-        capture = capture_source_exterior_rgb(pixels, plan, allow_measured_variation=reconcile_exterior)
+        capture = capture_source_exterior_rgb(pixels, plan, allow_measured_variation=reconcile_exterior, palette=palette)
         if capture is None:
             return None
         front = _bind_terminal_front(source_id, query, plan, capture, tuple(edges.values()), measurements,

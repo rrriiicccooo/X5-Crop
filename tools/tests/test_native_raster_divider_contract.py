@@ -42,7 +42,9 @@ from x5crop.detection.photo_geometry.native_material_face_connection import (
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.native_partition_scene_inventory import measure_partition_scene_inventory
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
-from x5crop.detection.photo_geometry.native_raster_guarded_partition import _bind_terminal_front
+from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
+    _bind_terminal_front, guarded_terminal_palettes, reserve_guarded_terminal_front,
+)
 from x5crop.detection.photo_geometry.native_source_material_reference import capture_source_exterior_rgb
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
 from x5crop.detection.photo_geometry.observation_types import AggregateEdgeResolutionKind, BoundaryEdgeMeasurementBasis
@@ -312,6 +314,30 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         self.assertEqual(tuple((row.witness_index, row.intersected_ordinals) for row in proof.unassigned), ((6, (1,)),))
         self.assertEqual(observe_material_compartments(source_shape, barrier, traces, cells,
             trace_guard_px=1, expected_photo_count=2, work_budget=self._budget()), ())
+
+    def test_guarded_palette_checks_both_ends_before_charging_either_mask(self):
+        plans = (TerminalReadPlan(False, (0, 32), 3), TerminalReadPlan(True, (96, 128), 3))
+        pixels = np.full((128, 32, 3), 65000, dtype=np.uint16)
+        pixels[-1, 15, 0] = 63000
+        paid, unsplit = self._budget(), self._budget()
+        palettes = guarded_terminal_palettes(pixels, plans, paid)
+        self.assertEqual(palettes[1][0], (63000, 65000, 65000))
+        for plan, palette in zip(plans, palettes, strict=True):
+            self.assertTrue(reserve_guarded_terminal_front(paid, plan, 32, 3, 64, palette_prepaid=True))
+            self.assertTrue(reserve_guarded_terminal_front(unsplit, plan, 32, 3, 64))
+            saved = capture_source_exterior_rgb(pixels, plan, allow_measured_variation=True, palette=palette)
+            direct = capture_source_exterior_rgb(pixels, plan, allow_measured_variation=True)
+            np.testing.assert_array_equal(saved[2], direct[2])
+        self.assertEqual(paid.remaining_visits, unsplit.remaining_visits)
+        pixels[100, -1, 2] = 61000
+        rejected = self._budget()
+        self.assertIsNone(guarded_terminal_palettes(pixels, plans, rejected))
+        self.assertEqual(rejected.steps, paid.steps[:1])
+        self.assertLess(rejected.steps[0].value_visit_bound, unsplit.steps[0].value_visit_bound)
+        empty = self._budget()
+        empty.remaining_visits = 0
+        self.assertIsNone(guarded_terminal_palettes(SimpleNamespace(shape=pixels.shape), plans, empty))
+        self.assertFalse(empty.steps)
 
     def test_exterior_association_requires_the_contact_connected_to_the_actual_plate(self):
         pixels = np.full((128, 32, 3), 19000, dtype=np.uint16)
