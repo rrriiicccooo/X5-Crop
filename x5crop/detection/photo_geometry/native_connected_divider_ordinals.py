@@ -41,6 +41,7 @@ from .native_raster_guarded_partition import (
     guarded_stock_donors, reserve_guarded_ordinal_membership,
 )
 from .native_raster_raw_guards import RawDividerGuard, plan_raw_divider_guards
+from .native_raster_divider_contact import RasterDividerContact, RasterDividerWall, coherent_raster_contacts
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
 from .native_stock_partition import (
@@ -78,8 +79,12 @@ class ConnectedDividerOrdinalRead:
     exact_exterior_anchors: tuple[NativeContactExteriorAnchor, ...] = ()
     terminal_width: GuardedDividerWidthRead | None = None
     terminal_height: GuardedRasterHeightRead | None = None
+    raster_contacts: tuple[RasterDividerContact, ...] = ()
 
     def __post_init__(self):
+        if self.raster_contacts and (self.bounded_scene_read is None
+                or not coherent_raster_contacts(self.raster_contacts)):
+            raise ValueError('raster contacts need independent walls in the same measured partition')
         if self.terminal_height is not None and (self.terminal_width is None or self.terminal_width.evidence is None):
             raise ValueError('terminal height needs independent measured end photos')
         if self.terminal_width is not None and self.bounded_scene_read is None:
@@ -198,7 +203,7 @@ def _interior_stripe_intervals(query, shape, width):
     return ((first, past),) if first < past else ()
 
 
-def _optical_core_intervals(query, spans, short, windows):
+def _optical_core_intervals(query, spans, short, windows, *, protect_contacts=False):
     seed_first = min(first for _, first, _ in windows)
     seed_past = max(past for _, _, past in windows)
     has_origin = False
@@ -211,6 +216,8 @@ def _optical_core_intervals(query, spans, short, windows):
             size = max(core_past - core_first, seed_past - seed_first)
             core_first = max(low, seed_past - size, min(core_first, seed_first, high - size))
             core_past = core_first + size
+        if protect_contacts:
+            core_first, core_past = max(low, core_first - short), min(high, core_past + short)
         cores.append((core_first, core_past))
     return tuple(cores) if has_origin else ()
 
@@ -275,6 +282,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     origin = origins[0] if len(origins) == 1 and origins[0][1] else None
     guards = ()
     literal_origins = ()
+    maximum_gap = template.gap_prior_px.maximum
     if origin is not None:
         face, windows = origin
         identity = face.observation_id
@@ -284,13 +292,18 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if guarded is None:
             if work.exhausted:
                 return None
-            options = _ordered_literal_stock_origins(origins, bands, all_edges, template.gap_prior_px.maximum)
+            # A nominal spacing is not a measured upper bound on the
+            # stock between two pictures. Schedule the entire positive
+            # pitch-minus-width range for this independent raster read.
+            maximum_gap = max(maximum_gap, template.pitch_px.maximum - width)
+            options = _ordered_literal_stock_origins(origins, bands, all_edges, maximum_gap)
             if not options:
                 return None
             face, windows = options[0]
             literal_origins = tuple(seed.observation_id for seed, _ in options)
             identity = face.observation_id
-            minimum_length = 2 * SPEC.broad_material_window_px(scale)
+            # Keep two transition guards and two interior kernels.
+            minimum_length = 4 * short
         else:
             donor, windows, stripe_intervals, guards, donor_index = guarded
             identity = donor.observation_id
@@ -329,7 +342,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         runs = stock_candidate_runs(query, shape, stock, stripe_medians, minimum_length=minimum_length,
                                     row_intervals=stripe_intervals)
     spans = tuple((first, past) for first, past in runs
-                  if width <= first < past <= shape[0] - width and past - first <= template.gap_prior_px.maximum)
+                  if width <= first < past <= shape[0] - width and past - first <= maximum_gap)
     if len(spans) != template.count - 1 or replay is not None and len(replay.divider_rgb_hex) != len(spans):
         return None
     kernels = optical_compartment_kernels(query)
@@ -339,7 +352,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         cores = tuple(optical_stock_core_plans(query, shape, span, kernels)[0].core_interval for span in spans)
     else:
-        cores = _optical_core_intervals(query, spans, short, windows)
+        cores = _optical_core_intervals(query, spans, short, windows, protect_contacts=bool(literal_origins))
     if not cores:
         return None
 
@@ -365,7 +378,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if guards and index == donor_index:
             raw_windows += windows
         wall = None if classified is None else optical_stock_wall(core, rgb, classified, work,
-            include_exact_rails=True, retain_connected_contacts=not guards, original_ray_windows=raw_windows)
+            include_exact_rails=True, retain_connected_contacts=not guards, original_ray_windows=raw_windows,
+            ordinal_raster_contact=bool(literal_origins))
         if wall is None:
             return None
         walls.append(wall)
@@ -378,6 +392,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         return None
 
     if literal_origins:
+        raster_contacts = tuple(wall.contact for wall in walls if isinstance(wall, RasterDividerWall))
+        if raster_contacts and not coherent_raster_contacts(raster_contacts):
+            return None
         additional = GuardedDividerEvidenceWork(work, *scope_work)
         scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
             occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
@@ -404,7 +421,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             verified_terminal_scenes=terminal_photo_witnesses(end_width, terminal_stock, template.count))
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins,
-            terminal_width=end_width, terminal_height=end_height,
+            terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
             exact_exterior_anchors=tuple(wall.exact_anchor for wall in walls if wall.exact_anchor is not None))
         return read, (), partition, roles
 

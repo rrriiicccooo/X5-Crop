@@ -27,6 +27,7 @@ class ScannerStockPartitionRead:
     scene_cells: tuple[tuple[Box, int, ObservationId], ...] = ()
     partition: NativeMaterialPartition | None = None
     photo_limits: tuple[FiniteInterval, ...] = ()
+    first_end_rgb_hex: str = ''
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +72,60 @@ def scanner_stock_source_limits(query, terminal, opposite):
     other = leading - gap - .5
     length = plan.source_shape[0]
     return ((other, exterior) if plan.increasing else (exterior, length - 1 - other))
+
+
+def raster_scanner_palette(divider, query, count):
+    """Only an entire measured sequence can provide an independent exterior code."""
+    if (divider is None or divider.query_id != query.query_id or divider.lane_id != query.lane_id
+            or divider.width_axis != query.boundary_axis or divider.partition.unassigned
+            or len(divider.partition.compartments) != count):
+        return None
+    optical = divider.connected_optical
+    if optical is None or optical.bounded_scene_read is None:
+        return None
+    walls = optical.raster_contacts
+    if (not walls or len(walls) != count - 1
+            or not all(all(depth == 0 for depth, _, _ in wall.depths) for wall in walls)):
+        return None
+    return walls[0].opposite_exterior_rgb
+
+
+def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, *, replay=None):
+    """Read both complete TIFF ends against a palette independently seen at every wall."""
+    from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+
+    palette = raster_scanner_palette(divider, query, count)
+    if palette is None or divider.source_id != work.source_id:
+        return None
+    length, transverse = divider.source_shape
+    plans = _terminal_plans(query, length)
+    if (len(plans) != 2 or replay is None and (pixels.dtype != np.uint16
+            or pixels.shape != (length, transverse, 3))):
+        return None
+    intervals = tuple(plan.normal_interval for plan in plans)
+    sites = sum((past - first) * transverse for first, past in intervals)
+    retained = 8192 + 12 * sites + 256 * count
+    visits, temporary = 8192 + 16 * sites + 512 * count, retained + 20 * sites
+    if visits > work.remaining_visits or temporary > work.remaining_bytes or not work.reserve(
+            NativeCompartmentStage.SCANNER_STOCK_OPPOSITE_END, visits, temporary, retain=retained):
+        return None
+    if replay is None:
+        first, last = (pixels[start:past] for start, past in intervals)
+        saved = ScannerStockPartitionRead(_rgb_bytes(last), first_end_rgb_hex=_rgb_bytes(first))
+    else:
+        saved = ScannerStockPartitionRead(replay.opposite_end_rgb_hex, first_end_rgb_hex=replay.first_end_rgb_hex)
+        first, last = (_read_rgb(raw, (past - start, transverse)) for raw, (start, past) in zip(
+            (saved.first_end_rgb_hex, saved.opposite_end_rgb_hex), intervals, strict=True))
+    gap = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
+    depths = []
+    for end in (first, last[::-1]):
+        outside = np.all(end == palette, axis=(1, 2))
+        depth = int(np.argmin(outside))
+        if depth <= 2 * gap:
+            return saved
+        depths.append(depth - gap)
+    limits = depths[0] - .5, length - depths[1] - .5
+    return replace(saved, photo_limits=scanner_stock_photo_limits(divider.partition, limits, width_lower))
 
 
 def scanner_stock_divider_spans(spans, plan, limits, count, query):

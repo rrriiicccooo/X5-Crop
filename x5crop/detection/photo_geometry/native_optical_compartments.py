@@ -142,7 +142,7 @@ def _bridge_column(rgb, stock, side, upper, kernels):
 
 
 def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False,
-                       retain_connected_contacts=False, original_ray_windows=()):
+                       retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False):
     sites = classified.size
     original_ray_sites = sum(max(0, min(past, plan.core_interval[1]) - max(first, plan.core_interval[0]))
                              for _, first, past in original_ray_windows)
@@ -166,6 +166,9 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
     witness = _both_rails_reach_exterior(
         plan, rgb, stock, include_optical_limits=include_exact_rails, observed_contacts=contacts)
     if witness is None or not witness[2]:
+        if ordinal_raster_contact:
+            from .native_raster_divider_contact import measure_raster_divider
+            return measure_raster_divider(plan, rgb, stock, work)
         return None
     extent, exact_anchor, sides = witness
     maximum = tuple(min(65535, max(codes) + NATIVE_CODE)

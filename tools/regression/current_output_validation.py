@@ -101,7 +101,7 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
                 or lane['photo_frame_output_work'] is not None or common is not None):
             raise ValueError('scanner stock did not use the original single-source recovery path')
         validate_scanner_stock_attempt(stock, lane, terminal_stock, source_extent, pixel_bounds,
-            source_id=source_id, read_proof=read_proof)
+            source_id=source_id, read_proof=read_proof, divider_ordinals=divider_ordinals)
     if evidence is None:
         return
     if evidence.raster_axis_coverage is not None and lane['phase_status'] != 'resolved':

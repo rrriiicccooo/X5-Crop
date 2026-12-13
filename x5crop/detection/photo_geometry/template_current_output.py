@@ -50,6 +50,7 @@ from .template_raster_axis_coverage import (
 )
 from .native_scanner_stock_partition import (
     ScannerStockPartitionAttempt, certified_scanner_stock_terminal, measure_scanner_stock_partition,
+    measure_raster_stock_ends, raster_scanner_palette,
 )
 from .template_output import template_direct_use_budget_assessment
 from .template_registration import membership_projection_coverage, local_cross_refinements_closed
@@ -364,32 +365,41 @@ def current_source_compartment_budget(lane, frame_cross, source_id, *, retained_
         persistent_input_bytes=live, maximum_temporary_bytes=bounds.max_peak_temporary_bytes)
 
 
-def scanner_stock_partition_inputs(phase, cross, terminal_stock, polarity, placement, source_width, reconciliation):
+def scanner_stock_partition_inputs(phase, cross, terminal_stock, polarity, placement, source_width, reconciliation,
+                                   *, divider=None):
     if (placement is None or reconciliation is None or reconciliation.lane_ids != (placement.lane_id,)
             or phase.status != PhaseFitStatus.RESOLVED
             or cross.status != CrossFitStatus.UNRESOLVED
             or cross.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE
             or cross.aperture_aspect_ratio_authority.blocks_cross_resolution
             or source_width is None or source_width.state != EvidenceState.SUPPORTED
-            or terminal_stock is None or polarity is None or polarity.source is None
+            or polarity is None or polarity.source is None
             or polarity.source.normalization_baseline is None
             or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
             or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED):
         return None
     terminal = certified_scanner_stock_terminal(terminal_stock)
-    if terminal is None or placement.output_slot_count < 2:
+    if placement.output_slot_count < 2:
         return None
     query = polarity.source.normalization_baseline.query
-    if terminal.plan.query_id != query.query_id or terminal.plan.width_axis != placement.width_axis:
+    if query.boundary_axis != placement.width_axis:
         return None
+    if terminal is None:
+        if raster_scanner_palette(divider, query, placement.output_slot_count) is None:
+            return None
+        short_length = divider.source_shape[1]
+        reference = None
+    elif terminal.plan.query_id != query.query_id or terminal.plan.width_axis != placement.width_axis:
+        return None
+    else:
+        short_length = terminal.plan.source_shape[1]
+        reference = next((item.reference for item in terminal.stock_reads if item.evidence is not None), None)
+        if reference is None:
+            return None
     source = placement.source_scan_geometry
     size = source.fixed_output_size
-    short_length = terminal.plan.source_shape[1]
     if min(size.output_height_px, source.height_state.extent_projection_px().minimum *
             (1 + 2 * size.margin_ratio_per_side)) < short_length:
-        return None
-    reference = next((item.reference for item in terminal.stock_reads if item.evidence is not None), None)
-    if reference is None:
         return None
     return query, terminal, reference, source_width.width_px.minimum
 
@@ -405,15 +415,19 @@ def qualify_scanner_stock_partition(lane, qualification, frame_cross, field, con
         return qualification
     inputs = scanner_stock_partition_inputs(lane.phase_competition, lane.cross_competition,
         lane.native_terminal_stock_faces, lane.sequence_polarity_views, placement,
-        lane.source_frame_width_authority, reconciliation)
+        lane.source_frame_width_authority, reconciliation, divider=lane.native_divider_ordinals)
     if inputs is None:
         return qualification
     query, terminal, reference, width_lower = inputs
     pixels = field.source_rgb if placement.width_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
     work = current_source_compartment_budget(lane, frame_cross, field.source_id,
         retained_primary_bytes=qualification.work.retained_byte_bound)
-    measured = measure_scanner_stock_partition(pixels, query, terminal, reference, content,
-        placement.output_slot_count, width_lower, work)
+    if terminal is None:
+        measured = measure_raster_stock_ends(pixels, query, lane.native_divider_ordinals,
+            placement.output_slot_count, width_lower, work)
+    else:
+        measured = measure_scanner_stock_partition(pixels, query, terminal, reference, content,
+            placement.output_slot_count, width_lower, work)
     if measured is None:
         return qualification
     attempt = ScannerStockPartitionAttempt(measured, work.work(work.retained_bytes))

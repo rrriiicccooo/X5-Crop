@@ -199,9 +199,10 @@ stage's common window from the complete historical set. Passing some stages stil
 Where the film leader meets the image along a curve, X5 Crop can use the measured transition and the connected image
 in the first source compartment to check positioning interpretations. Unmeasured areas remain uncertain and the crop
 still has to pass protection checks for the whole photo.
-When all film-base dividers can be verified in the scan, the program can also check photo order against the image
-content in each compartment. The first and last compartments extend to the TIFF edges. Every crop must still pass
-the content protection and margin checks.
+When the actual gaps differ from the nominal spacing, X5 Crop also looks for continuous strips of unexposed film
+and checks photo order against the image content between them. The first and last compartments extend to the TIFF
+edges. X5 Crop excludes only independently verified scanner background and keeps the transition next to it.
+Each crop must still pass the content protection and margin checks.
 When several edge pairs point to the same gap, X5 Crop checks the area they share for a continuous strip of film
 base. If the central samples show only blank film, it checks the remaining locations in that region. The entire
 scan stays in Review if the program cannot confirm which photo the boundaries belong to.
@@ -473,6 +474,8 @@ When the fixed crop height covers the entire scanned short axis, confirmed photo
 measured long-axis bounds can qualify a crop that keeps the full scan height or width. When a measured
 film-base separator reaches the TIFF edge or continuous scanner background, adjacent crops may share
 that film-base area. The fixed-margin rule below applies when the photos are closer together.
+If every separator reaches the same TIFF edge, X5 Crop checks the scanner background on the opposite side and
+at both ends of the strip to verify the visible extent of each photo.
 Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
 so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
 actual overlaps are assessed using independent overlap evidence.
