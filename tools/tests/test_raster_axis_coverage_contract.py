@@ -8,7 +8,7 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_stock_raster_boundary import close_scanner_stock_barrier
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
 from x5crop.detection.photo_geometry.template_raster_axis_coverage import (
-    ScannerStockAxisInput, plan_scanner_stock_axis_coverage, raster_long_window_starts,
+    ScannerStockAxisInput, fixed_compartment_window_starts, plan_scanner_stock_axis_coverage, raster_long_window_starts,
 )
 
 
@@ -28,7 +28,7 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         spans = (FiniteInterval(16.0, 39.0), FiniteInterval(44.0, 72.0))
         self.assertIsNone(raster_long_window_starts(spans, requested_width=50.0, source_length=100))
 
-    def test_adjacent_windows_can_share_only_independently_closed_stock(self):
+    def test_complete_photo_protection_remains_independent_of_adjacent_windows(self):
         fit = SimpleNamespace(template=SimpleNamespace(count=2, direction=1))
         size = SimpleNamespace(output_width_px=60., output_height_px=100., margin_ratio_per_side=.05)
         source = SimpleNamespace(fixed_output_size=size, height_state=SimpleNamespace(
@@ -48,6 +48,18 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         reaches_neighbor = (FiniteInterval(5., 62.2), original[1])
         self.assertIsNone(plan_scanner_stock_axis_coverage(
             placement, phase, extent, ScannerStockAxisInput(measured, reaches_neighbor)))
+
+    def test_fixed_border_can_extend_into_a_neighbor_after_full_photo_protection(self):
+        measured = (FiniteInterval(10., 38.), FiniteInterval(40., 71.), FiniteInterval(74., 106.))
+        protected = (measured[0], FiniteInterval(39., 73.), measured[2])
+        result = fixed_compartment_window_starts(measured, protected, width=40., long_length=118)
+        self.assertEqual(result[1], FiniteInterval(33., 39.))
+        for own, allowed in zip(protected, result, strict=True):
+            self.assertLessEqual(allowed.maximum, own.minimum)
+            self.assertGreaterEqual(allowed.minimum + 40., own.maximum)
+        unresolved = (measured[0], FiniteInterval(36., 73.), measured[2])
+        self.assertIsNone(fixed_compartment_window_starts(measured, unresolved, 40., 118))
+        self.assertIsNone(fixed_compartment_window_starts(measured, protected, 33., 118))
 
     def test_stock_must_reach_the_actual_edge_or_its_original_scanner_background(self):
         palette = (65000, 65100, 65200)

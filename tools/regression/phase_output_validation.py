@@ -14,6 +14,7 @@ from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasu
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile, SeparatorBandObservation
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
 from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
+from x5crop.detection.photo_geometry.native_guarded_lattice_scene import GuardedUnboundRoleRefutation
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -58,6 +59,28 @@ _ALLOCATED_PREFIXES = frozenset({
     'phase-member-native-placement', 'phase-member-native-outer-placement',
     'photo-frame-common-output',
 })
+
+
+def validate_guarded_model_scene_sources(proof, guarded):
+    claims = tuple((member, conflict) for member in proof.members for conflict in member.compartment_role_conflicts
+                   if isinstance(conflict, GuardedUnboundRoleRefutation))
+    if not claims:
+        return
+    if guarded is None or guarded.width_evidence is None:
+        raise ValueError("guarded unbound role conflicts require the original independent source")
+    native_rays = frozenset(guarded.original_scene_rays)
+    original_members = {(scope.scope_id, member.record_ordinal): member
+                        for scope in proof.scopes for member in scope.members}
+    count = len(guarded.partition.compartments)
+    for member, conflict in claims:
+        source = original_members[member.scope_id, member.record_ordinal]
+        index = conflict.role_index // 2
+        ordinal = index + 1 if guarded.direction > 0 else count - index
+        bindings = source.input_fit.role_bindings[2*index:2*index+2]
+        if (bindings != (None, None) or conflict.direction != guarded.direction
+                or not set(source.input_fit.bound_observation_ids).issubset(conflict.anchor_ids)
+                or any(item.scene not in native_rays or item.scene.ordinal != ordinal for item in conflict.witnesses)):
+            raise ValueError("guarded unbound role conflict changed its original member or original scene rays")
 
 
 def read_common_phase_selection(lane, *, read_proof):

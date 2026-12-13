@@ -9,7 +9,7 @@ from tools.regression.phase_output_validation import assert_replayed_facts
 from tools.tests import test_template_phase_membership_contract as membership_fixture
 from tools.tests.source_scale_fixture_support import shared_source_geometry
 from tools.tests.template_test_support import placement_sequence, placement_template
-from x5crop.domain import Box, EvidenceState
+from x5crop.domain import Box, EvidenceState, FiniteInterval, ObservationId
 from x5crop.run_local_identity import run_local_id, source_identity_scope
 from x5crop.detection.photo_geometry.template_phase_output import (
     CompletePhaseOutputProof, PhaseMemberOutputProof, PhaseMemberOutputGap, PhaseMemberOutputWork,
@@ -19,6 +19,10 @@ from x5crop.detection.photo_geometry.template_phase_output import (
     _contained_ordinal_witness_counts,
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
+    GuardedModelSceneWitness, GuardedUnboundRoleRefutation, _angular_envelope, _projected_cell,
+)
+from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitStatus
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.domain import PositiveInterval
@@ -26,6 +30,29 @@ from x5crop.formats import FramePhysicalSpec
 
 
 class CompletePhaseOutputContractTest(unittest.TestCase):
+    def test_unbound_lattice_refutation_preserves_full_projection_and_three_original_regions(self):
+        positions = ((2., FiniteInterval(28., 29.)), (17., FiniteInterval(32., 33.)))
+        slope = .0625
+        scenes = tuple(GuardedSceneRay(2, trace, ObservationId(f"content:{region}"),
+            Box(trace, 40, trace+3, 43), region, "", True) for region, trace in enumerate((4, 11, 21)))
+        envelope = _angular_envelope(positions, slope)
+        witnesses = []
+        for scene in scenes:
+            limits = _projected_cell(envelope, slope, scene)
+            explicit = tuple(position + angle * (trace - reference)
+                for reference, bounds in positions for position in (bounds.minimum, bounds.maximum)
+                for angle in (-slope, slope) for trace in (scene.cell.left-.5, scene.cell.right-.5))
+            self.assertEqual(limits, FiniteInterval(min(explicit), max(explicit)))
+            witnesses.append(GuardedModelSceneWitness(scene, limits))
+        anchors = (ObservationId("boundary-edge:1"),)
+        proof = GuardedUnboundRoleRefutation(3, 1, 1, anchors, 2, tuple(witnesses))
+        self.assertEqual(proof.witnesses, tuple(witnesses))
+        with self.assertRaises(ValueError):
+            GuardedUnboundRoleRefutation(3, 1, 1, anchors, 2, tuple(witnesses[:2]))
+        witnesses[-1] = replace(witnesses[-1], projected_role_px=FiniteInterval(20., 55.))
+        with self.assertRaises(ValueError):
+            GuardedUnboundRoleRefutation(3, 1, 1, anchors, 2, tuple(witnesses))
+
     def test_shared_windows_must_protect_original_witnesses_in_their_own_photo(self):
         before = SimpleNamespace(witness_indices=(0,))
         after = SimpleNamespace(witness_indices=(1,))

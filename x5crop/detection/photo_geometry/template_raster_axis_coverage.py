@@ -133,7 +133,9 @@ def plan_raster_axis_coverage(placement: FormatPlacement, phase, source_extent: 
     ordered = tuple(extents) if direction > 0 else tuple(reversed(extents))
     starts = raster_long_window_starts(ordered, size.output_width_px, long_length)
     if starts is None:
-        return None
+        starts = fixed_compartment_window_starts(ordered, ordered, size.output_width_px, long_length)
+        if starts is None:
+            return None
     return RasterAxisCoverage(source_extent, tuple(extents), starts if direction > 0 else starts[::-1])
 
 
@@ -191,25 +193,41 @@ def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
     protected = tuple(FiniteInterval(max(-.5, min(actual.minimum, original.minimum)),
                                     min(source_maximum, max(actual.maximum, original.maximum)))
                       for actual, original in zip(visible, requirements, strict=True))
-    starts = neighbor_clear_window_starts(visible, protected, size.output_width_px, long_length)
+    starts = fixed_compartment_window_starts(visible, protected, size.output_width_px, long_length)
     if starts is None:
         return None
     return RasterAxisCoverage(source_extent, protected[::direction], starts[::direction], measured)
 
 
-def neighbor_clear_window_starts(visible, protected, width, long_length):
+def fixed_compartment_window_starts(visible, protected, width, long_length):
+    """Keep the whole photo and prefer clear margins at the fixed width."""
+    if len(visible) != len(protected) or any(a.maximum >= b.minimum for a, b in zip(visible, visible[1:])):
+        return None
     starts = []
     source_maximum = long_length - .5
     for index, own in enumerate(protected):
-        # Adjacent windows may share measured stock. Their samples must stay
-        # outside each neighboring source photo, with one pixel of clearance.
-        left = -.5 if index == 0 else math.ceil(visible[index - 1].maximum + 1.)
-        right = source_maximum if index == len(visible) - 1 else math.floor(visible[index + 1].minimum - 1.)
+        previous_end = -.5 if index == 0 else visible[index - 1].maximum
+        next_start = source_maximum if index == len(visible) - 1 else visible[index + 1].minimum
+        left = previous_end if index == 0 else math.ceil(previous_end + 1.)
+        right = next_start if index == len(visible) - 1 else math.floor(next_start - 1.)
         lower = max(left, own.maximum - width)
         upper = min(own.minimum, right - width)
+        if lower <= upper:
+            starts.append(FiniteInterval(lower, upper))
+            continue
+        # Only the border may include a neighboring photo. Independent
+        # ownership must already separate the complete protected photos.
+        if not previous_end <= own.minimum <= own.maximum <= next_start:
+            return None
+        lower = max(-.5, own.maximum - width)
+        upper = min(own.minimum, source_maximum - width)
         if lower > upper:
             return None
-        starts.append(FiniteInterval(lower, upper))
+        # When the clear span is too narrow, starting between its two
+        # limiting offsets keeps its entire usable span inside the crop.
+        near, far = sorted((left, right - width))
+        starts.append(FiniteInterval(max(lower, min(near, upper)),
+                                     max(lower, min(far, upper))))
     return tuple(starts)
 
 

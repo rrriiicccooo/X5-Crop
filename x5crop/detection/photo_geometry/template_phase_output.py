@@ -21,6 +21,7 @@ from .native_connected_optical_terminals import apply_connected_exterior_termina
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_guarded_divider_band import install_guarded_stock_band, missing_guarded_band_role
 from .native_guarded_divider_width import guarded_width_role_faces
+from .native_guarded_lattice_scene import GuardedUnboundRoleRefutation, refute_authorized_guarded_model_roles
 from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
@@ -311,6 +312,8 @@ def _member_retained_bytes(proof, role_count):
         + proof.work.cross_photo_support_retained_bytes
         + width_bytes
         + (0 if proof.physical_refutation is None else 256 + role_count * 32)
+        + sum(1024 + 64 * len(item.anchor_ids) for item in proof.compartment_role_conflicts
+              if isinstance(item, GuardedUnboundRoleRefutation))
         + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
 
 
@@ -391,7 +394,7 @@ class PhaseMemberOutputProof:
     projection_snapshot: PhaseProjectionSnapshot | None = None
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
-                                      | TerminalStockRoleRefutation, ...] = ()
+                                      | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -675,7 +678,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         conflicts, ordinal_work = ordinal_roles.role_conflicts(variants, raw_edges,
             transition_guard_px=transition_guard, work_limit=work_limit - spent,
             interior_scene_sides=interior_scene_sides, confirmed_divider_faces=confirmed_divider_faces)
-        return conflicts, spent + ordinal_work
+        spent += ordinal_work
+        if conflicts or guarded is None:
+            return conflicts, spent
+        conflict, model_work = refute_authorized_guarded_model_roles(guarded, variants, raw_edges,
+            transition_guard_px=transition_guard, work_limit=work_limit - spent)
+        return (() if conflict is None else (conflict,)), spent + model_work
 
     def result():
         nonlocal compartment_role_conflicts, work

@@ -3740,6 +3740,7 @@ def _validate_geometry(
             raise ValueError("unrequested complete phase validation contains a result")
         phase = phase_selections.get(lane_id)
         phase_selected = phase is not None and lane["selected_placement_id"] == phase.placement_id
+        complete = None
         if lane["complete_phase_output"] is not None:
             complete = _read_common_proof(lane["complete_phase_output"], CompletePhaseOutputProof)
             if complete.scopes != scopes:
@@ -3771,6 +3772,10 @@ def _validate_geometry(
                                          guarded=guarded_ordinals, leading=leading, separator_face=face,
                                          terminal_stock=terminal, optical_ordinals=optical_ordinals,
                                          single_aperture=single)
+        if complete is not None:
+            from .phase_output_validation import validate_guarded_model_scene_sources
+
+            validate_guarded_model_scene_sources(complete, guarded_ordinals)
         from .native_terminal_stock_report import validate_terminal_stock_report
 
         protected_terminals, separator_reads = validate_terminal_stock_report(terminal, lane,

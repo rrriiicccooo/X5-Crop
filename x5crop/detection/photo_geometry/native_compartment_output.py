@@ -74,7 +74,7 @@ def cover_registered_optical_compartments(placement, outputs, intervals, project
     """Cover all measured source photos and preserve independent direct requirements."""
     from .output_model import BoundaryProtectionFact, fixed_output_rectangle, sampling_authority_bounds
     from .template_output import _canonical_boundaries, _enclosing_support_aperture_risk, _expansion_px, _saturation_facts
-    from .template_raster_axis_coverage import neighbor_clear_window_starts
+    from .template_raster_axis_coverage import fixed_compartment_window_starts
 
     fit = placement.sequence_fit
     state = fit.calibrated_nominal_grid_fit_state
@@ -118,8 +118,8 @@ def cover_registered_optical_compartments(placement, outputs, intervals, project
         mandatory_polygons.append(convex_hull((*base, *rectangle)))
     protected = tuple(FiniteInterval(min(point[index] for point in polygon), max(point[index] for point in polygon))
                       for polygon in mandatory_polygons)
-    starts = neighbor_clear_window_starts(tuple(long for long, _ in intervals), protected,
-                                         outputs[0].fixed_size.output_width_px, shape[0])
+    starts = fixed_compartment_window_starts(tuple(long for long, _ in intervals), protected,
+                                             outputs[0].fixed_size.output_width_px, shape[0])
     if starts is None:
         return ()
     windows = []
