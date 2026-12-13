@@ -497,9 +497,9 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         witnesses = ((Box(0, 15, 2, 17), ObservationId('cell:1')),
                      (Box(3, 16, 5, 19), ObservationId('cell:2')),
                      (Box(6, 17, 8, 20), ObservationId('cell:3')))
-        self.assertIsNotNone(roles._scene_role_conflict(1, edge, bindings, witnesses, True, require_all=True))
+        self.assertIsNotNone(roles.scene_role_conflict(1, edge, bindings, witnesses, True, require_all=True))
         overlap = (Box(3, 11, 5, 13), ObservationId('cell:2'))
-        self.assertIsNone(roles._scene_role_conflict(1, edge, bindings,
+        self.assertIsNone(roles.scene_role_conflict(1, edge, bindings,
             (witnesses[0], overlap, witnesses[2]), True, require_all=True))
 
     def test_connected_exterior_uses_only_unchanged_terminal_roles(self):

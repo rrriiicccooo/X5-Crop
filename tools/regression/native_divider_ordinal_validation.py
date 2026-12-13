@@ -21,6 +21,7 @@ from x5crop.detection.photo_geometry.native_divider_ordinal import (
     measure_divider_barrier, measure_divider_ordinals,
     plan_divider_stock, reserve_divider_ordinal_plan, source_divider_plans,
 )
+from x5crop.detection.photo_geometry.native_divider_terminal_scene import measure_divider_terminal_scenes
 from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_divider_width import guarded_wall_id, guarded_width_evidence
 from x5crop.detection.photo_geometry.native_partition_scene_inventory import measure_partition_scene_inventory
@@ -194,7 +195,7 @@ def _original_overlaps(lane, read_proof):
     return tuple(read_proof(item, OverlapEdgePairObservation) for item in lane['overlap_edge_pair_observations'])
 
 
-def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
+def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,independent_order=None):
     raw=lane.get('native_divider_ordinals')
     work_value=lane['native_divider_work']
     work_data=None if work_value is None else read_proof(work_value,NativeCompartmentWork)
@@ -204,6 +205,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
             or work_data.available_value_visits > compiled.pixel_bounds.max_pixel_queries):
         raise ValueError('divider measurement borrowed another lane or source allowance')
     if raw is None:
+        if independent_order is not None:
+            raise ValueError('withheld pitch requires independent stock partitions')
         if work_data is not None and work_data.retained_bytes:
             raise ValueError('failed divider measurement exposes retained source authority')
         _validate_committed_roles(None,lane,read_proof=read_proof)
@@ -215,6 +218,10 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
             or work_data is None or not work_data.retained_bytes):
         raise ValueError('divider ordinal proof changed its original source or work')
     template=compiled.template_spec
+    if independent_order is not None:
+        from x5crop.detection.photo_geometry.template_partition_order import partition_order_agrees
+        if not partition_order_agrees(*independent_order, proof, edges):
+            raise ValueError('broad phase lost independent terminal and partition order')
     budget=_RasterWorkReplay(work_data)
     reserve_divider_ordinal_plan(data.query,edges,data.points,data.raw_bands,budget)
     optical = proof.clipped_optical
@@ -283,6 +290,12 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     reserve_guarded_ordinal_membership(budget,cells,positions)
     roles=NativeOrdinalRoleEvidence(template.direction,partition.compartments,witnesses,
         tuple(parent for _,_,parent in cells),positions,allow_scene_role_refutation=False)
+    terminal_reads, terminal_cells = measure_divider_terminal_scenes(None, shape, data.query, edges, data.points,
+        roles, occupancy, proof.paired_scenes.geometry, template.gap_prior_px.maximum, rgb,
+        GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), replay=proof.terminal_scenes)
+    if terminal_reads != proof.terminal_scenes:
+        raise ValueError('divider proof changed terminal scenes or their work')
+    roles = replace(roles, verified_terminal_scenes=terminal_cells, require_all_terminal_regions=bool(terminal_cells))
     exclusions = measure_overlap_exclusions(_original_overlaps(lane, read_proof), edges, proof.dividers, roles,
         data.query, shape[1], GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)))
     roles = replace(roles, overlap_partner_exclusions=exclusions)

@@ -26,6 +26,7 @@ from .native_material_compartments import NativeMaterialPartition
 from .native_material_direct_rails import GuardedRasterColorRead, observe_guarded_raster_divider_crop
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels, optical_stock_wall
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from .native_divider_terminal_scene import DividerTerminalSceneRead, measure_divider_terminal_scenes
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import (
@@ -77,6 +78,7 @@ class DividerOrdinalMeasurement:
     clipped_optical: ClippedOpticalCompartmentRead | None = None
     connected_optical: ConnectedDividerOrdinalRead | None = None
     paired_scenes: NativePartitionSceneRead | None = None
+    terminal_scenes: tuple[DividerTerminalSceneRead, ...] = ()
 
     @property
     def width_evidence(self):
@@ -106,6 +108,10 @@ class DividerOrdinalMeasurement:
                 or self.paired_scenes is not None and (
                     self.original_scene_colors or self.partition.unassigned or self.roles.allow_scene_role_refutation
                     or any(not read.original_face_pairs for read in self.dividers))
+                or self.terminal_scenes and (self.paired_scenes is None or len(self.terminal_scenes) > 2
+                    or any(read.plan.source_id != self.source_id or read.plan.scope_id != self.lane_id
+                           for read in self.terminal_scenes))
+                or self.roles.require_all_terminal_regions != bool(self.paired_scenes and self.roles.verified_terminal_scenes)
                 or self.roles.complete_optical_compartments != (self.clipped_optical is not None)
                 or (len(self.dividers) if optical is None else len(optical.divider_rgb_hex))
                     != len(self.partition.compartments) - 1
@@ -399,9 +405,12 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         return None
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
         tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
+    terminal_reads, witnesses = measure_divider_terminal_scenes(source, source.shape[:2], query, sequence_edges,
+        raw, roles, occupancy, scenes.geometry, maximum_gap, rgb, GuardedDividerEvidenceWork(work, *scope_work))
+    roles = replace(roles, verified_terminal_scenes=witnesses, require_all_terminal_regions=bool(witnesses))
     exclusions = measure_overlap_exclusions(overlap_pairs, sequence_edges, records, roles, query, source.shape[1],
                                             GuardedDividerEvidenceWork(work, *scope_work))
     roles = replace(roles, overlap_partner_exclusions=exclusions)
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
-                                    paired_scenes=scenes)
+                                    paired_scenes=scenes, terminal_scenes=terminal_reads)

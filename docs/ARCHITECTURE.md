@@ -1506,12 +1506,20 @@ source pitch、base relation、direct separator refit、双候选 local completi
   `DirectRoleAuthorityFact` 为 `supported`，且 evidence group 不属于这两个 band。退出的弱线、
   local refinement 或失败 projection 不能闭合该假说。独立闭合失败时，
   `TemplatePitchCalibration.pitch_hypothesis_withheld` 保留原材料 identity 和 hypothesis，pitch observation
-  authority 为空；既有后续 pass 使用原编译模板，不再消费该 hypothesis，且整体保持 Review。已有
+  authority 为空。既有后续 pass 使用原编译模板，不再消费该 hypothesis。除下述独立序号证明外保持 Review。已有
   phase failure 不被覆盖；原本 resolved 的结果记为 `adjacency_topology_unresolved`。Producer bound 不能
   被当作闭合失败再退回搜索；provisional、两点检查或 base fit 的 bound 直接进入终态竞争结果，
   原失败与工作量只传播一次。fit pass、hypothesis、role 与查询上限不增加。长片条中的两点还可能跨过一个或多个已测 local advance，
   只能缩小 pitch 搜索。至少三个独立 material 位置形成周期闭环后，separator lattice 才能自行收紧
   absolute phase；不同解释仍保留为离散 placement。
+- 若两点检查已有完整投影但仍有竞争，`template_partition_order.py` 可在原宽模板独立解出唯一物理解后
+  复核序号。最终竞争仅一份通过原始及投影资格的成员，前后绑定完全相同。相邻两处正间距的登记边对、
+  片基分区实测墙和两点检查的原 band 必须分别一致。首端或末端须有独立的原生画面证据，对应的绝对
+  相位锚点经过投影仍获权且不依赖两道分隔或共同宽度。逐项核对两点竞争全账本，仅原 Grid 物理矛盾
+  或在全部三区均被原图画面反证的同一端点绑定可排除。其余成员须保留同一个独立锚点和周期序号，
+  所有保留的角色均匹配原宽模板，至少一项匹配全部绑定。原宽模板的代表相位、步距和宽度还须分别落在
+  各成员已登记范围内。此比较只核对顺序，原两点假设继续不获权，不改变任何物理域。每个早期成员至多
+  复核两端各一次，按原序号角色核验上限逐项预留。图像归属、完整输出范围与余量继续在最终几何上独立核验。
 - 开发报告的逐锚稳定性检查每次从原账本移除一个独立证据组。重新拟合只保留同次仍存在的分隔中心，
   至少三个中心且仍含原生间距实测时才可继续使用该组中心。
 - 未标 ordinal 的 separator lattice 只枚举 `直接 band 对 × 有限 ordinal distance`，并在循环前
@@ -4275,6 +4283,16 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 有原画面，未付费、跨区或未完成读数均不得用作证明。分区不产生照片边或尺寸权限。冲突的原测线组即使
 数量符合也不能作为完整分隔组使用。报告保存读序和原颜色中位数，黄金验证从原 TIFF 重测。报告 schema 为 289。
 
+成对分隔的首末分区还可由 `native_divider_terminal_scene.py` 各复测一次。在原片间距上限内，
+只有唯一的同查询、同极性、完整原测线直接边可安排读取。外侧逐行 RGB 中位数须在所有通道高于内侧
+至少一个原码值，且至少一通道全程距饱和不超过一个原码值。内侧亮度仍在片基范围时不读密集掩码。
+两侧实测色域的中点只检验有向响应是否落在每条原测线的完整过渡域内，不提供更窄的坐标。
+分区内三个空间区的原内容格须来自不同父观测，整格逐通道高于片基上界、低于外域下界各一个原码值，
+并经同一四连通分量接回三区的内侧原测线窗口。竞争角色原始和投影的完整位置、方向域均须在三个区域
+排除该画面才能反证。另一端未获证时保留其原保护区。每端先按横向中位数的实际采样量预付每像素
+64 次访问，稠密读区按面积 A 与原内容格数 C 另付 `512A+192C` 次访问，峰值和两份掩码计入原分区预算。
+普通报告重放逐线读数、掩码、原始成员和分区。黄金验证另从原 TIFF 逐项复测。报告 schema 为 294。
+
 成对登记边的分隔读区不足时，`native_connected_divider_ordinals.py` 可从唯一一条贯穿原测线的内部
 有符号原生边，在各条测线的暗侧量取片基颜色。供样读区须全数属于同一道实测连通分隔，并接近原接面。
 原登记条带用该颜色在可容纳两侧照片的内部范围核验整个片基色段，同读两端的整格以核验色段闭合。
@@ -5471,7 +5489,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_terminal_exterior_prefix.py`、`native_scanner_stock_partition.py`、`native_stock_raster_boundary.py` | 真实扫描背景、原生片基分隔及各格可见范围的独立测量 |
 | `photo_geometry/native_single_aperture.py`、`native_terminal_fragment_contacts.py` | 同一画面连接实际分隔和扫描末端的独立长边，以及早期扫描域的完整照片反证 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
-| `photo_geometry/native_divider_ordinal.py` | 同查询原始分隔边对、片基连通分区、照片序号反证及扫描外缘接点 |
+| `photo_geometry/native_divider_ordinal.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 原始分隔边对、片基连通分区、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_connected_divider_ordinals.py`、`native_raster_divider_contact.py`、`native_partition_scene_inventory.py` | 原生片基供样、实测分隔、扫描轨与 TIFF 边缘接点、按物理分区复测真实场景与照片序号 |
 | `photo_geometry/native_terminal_partition_size.py` | 由首末格的实测接面、原内容格和独立分隔核验宽度及端格上下边 |

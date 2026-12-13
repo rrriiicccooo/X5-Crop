@@ -49,6 +49,9 @@ as TIFF when every photo passes the content protection and margin checks.
 Once photo order is confirmed, the program can rule out a proposed edge if every possible position and angle
 would cut into the photo in three independently measured regions. The crop must still protect the picture and
 keep the fixed margins under every remaining interpretation.
+On a three-photo scan, the two gaps alone may leave the spacing uncertain. The program can check photo order
+using the continuous film base in both gaps and image detail at one end of the strip. Automatic TIFF export
+requires verified positions, full image protection, and the fixed margins for all three photos.
 
 When only one side of a film-base divider is registered, the program can measure its color in the original TIFF and
 verify photo order by checking that the dividers reach the same scanner edges. Automatic TIFF output still requires

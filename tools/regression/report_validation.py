@@ -3722,7 +3722,8 @@ def _validate_geometry(
             raise ValueError("source lane lost its complete phase member ledger")
         scopes = tuple(_read_common_proof(item, PhaseCompetitionScope) for item in raw_scopes)
         from .phase_output_validation import validate_separator_phase_source
-        validate_separator_phase_source(lane, scopes, measurement_plans[lane_id], read_proof=_read_common_proof)
+        independent_order = validate_separator_phase_source(
+            lane, scopes, measurement_plans[lane_id], read_proof=_read_common_proof)
         from .native_terminal_padding_validation import validate_native_terminal_source
         validate_native_terminal_source(
             lane, scopes, record["measurement"], measurement_plans[lane_id], read_proof=_read_common_proof,
@@ -3790,7 +3791,8 @@ def _validate_geometry(
         from .native_divider_ordinal_validation import validate_divider_ordinals_report
 
         divider_ordinals = validate_divider_ordinals_report(
-            lane, record["measurement"], measurement_plans[lane_id], read_proof=_read_common_proof)
+            lane, record["measurement"], measurement_plans[lane_id], read_proof=_read_common_proof,
+            independent_order=independent_order)
         aperture_roles = ()
         if single is not None:
             from .native_single_aperture_validation import validate_single_aperture

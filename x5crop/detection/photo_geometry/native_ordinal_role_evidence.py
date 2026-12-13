@@ -24,10 +24,13 @@ def ordinal_role_check_work(role_count, trace_count):
     return role_count * (32 + 80 * trace_count)
 
 
-def divider_scope_work(record_count, observation_count, observation_limit, role_count, trace_count):
+def divider_scope_work(record_count, observation_count, observation_limit, role_count, trace_count, *, prior_members=0):
     # The original pass can be followed by one adjacency-constrained pass.
     following_records = observation_limit * max(6, role_count)
-    visits = (record_count + following_records) * ordinal_role_check_work(role_count, trace_count)
+    # A short strip can also have a separately projected two-band hypothesis.
+    # Recheck each terminal at most once, including original and projected variants.
+    prior_records = 2 * prior_members
+    visits = (record_count + following_records + prior_records) * ordinal_role_check_work(role_count, trace_count)
     temporary = 8192 + 128 * observation_count + 72 * max(record_count, following_records)
     return visits, temporary
 
@@ -46,6 +49,7 @@ class NativeOrdinalRoleEvidence:
     complete_optical_compartments: bool = False
     original_scene_rays: tuple[GuardedSceneRay, ...] = ()
     overlap_partner_exclusions: tuple[NativeOverlapPartnerExclusion, ...] = ()
+    require_all_terminal_regions: bool = False
 
     @cached_property
     def excluded_overlap_keys(self):
@@ -96,7 +100,7 @@ class NativeOrdinalRoleEvidence:
             frontiers.append((starting, ending))
         return tuple(frontiers)
 
-    def _scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing, *, require_all=False):
+    def scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing, *, require_all=False):
         regions = raw_role_projection_regions(edge, shapes)
         if not regions:
             return None
@@ -178,7 +182,7 @@ class NativeOrdinalRoleEvidence:
                     if cost > work_limit - spent:
                         break
                     spent += cost
-                    conflict = self._scene_role_conflict(index, edge, shapes, witnesses, source_increasing,
+                    conflict = self.scene_role_conflict(index, edge, shapes, witnesses, source_increasing,
                                                          require_all=True)
                     if conflict is not None:
                         return (conflict,), spent
@@ -192,12 +196,14 @@ class NativeOrdinalRoleEvidence:
                 needed = tuple((box, parent) for box, parent in witnesses
                     if (edge.canonical_position_px < box.top-.5
                         if source_increasing else edge.canonical_position_px > box.bottom-.5))
-                if needed:
+                if needed and (not self.require_all_terminal_regions or
+                        len(needed) == len(witnesses) == SPATIAL_SUPPORT_REGION_COUNT):
                     scene_cost = 16 * len(needed) * (2 + len(shapes))
                     if scene_cost > work_limit - spent:
                         break
                     spent += scene_cost
-                    scene_conflict = self._scene_role_conflict(index, edge, shapes, needed, source_increasing)
+                    scene_conflict = self.scene_role_conflict(index, edge, shapes, needed, source_increasing,
+                                                              require_all=self.require_all_terminal_regions)
                     if scene_conflict is not None:
                         return (scene_conflict,), spent
                 terminal = self.terminal_content

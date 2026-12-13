@@ -1616,7 +1616,9 @@ def prepare_template_lane(
             persistent_input_bytes=prior_peak,maximum_temporary_bytes=bounds.max_peak_temporary_bytes)
         visits, temporary = divider_scope_work(
             record_count, len(phase_input.observations), phase_input.max_observations,
-            len(template.roles), len(sequence_baseline.query.trace_positions_px))
+            len(template.roles), len(sequence_baseline.query.trace_positions_px),
+            prior_members=(0 if proposed_base_phase is None else sum(len(scope.members)
+                for scope in proposed_base_phase.competition_scopes)))
         # Reserve the scope scan before allowing an independent partition to
         # retire any of the already projected interpretations.
         divider_ordinals = measure_divider_ordinals(field,sequence_baseline.query,content_observations,
@@ -1796,9 +1798,12 @@ def prepare_template_lane(
         native_stock_partition=native_stock_partition,
         observe_stock=observe_stock,
     )
+    from .template_partition_order import independent_partition_confirms_order
     if (
         unclosed_separator_pitch_hypothesis
         and phase.status != PhaseFitStatus.BOUND_EXCEEDED
+        and not independent_partition_confirms_order(pitch_calibration, proposed_base_phase,
+            phase, divider_ordinals, placement_sequence_edges)
     ):
         phase = replace(
             phase,

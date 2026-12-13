@@ -453,7 +453,9 @@ def _replay_projection_snapshots(lane, production, inputs, phase, source_lane, q
             baseline, = (item for item in queries if item.query.purpose == QueryPurpose.SEQUENCE_BASELINE)
             units, temporary = divider_scope_work(
                 record_count, len(inputs.observations), inputs.max_observations,
-                len(inputs.template.roles), len(baseline.query.trace_positions_px))
+                len(inputs.template.roles), len(baseline.query.trace_positions_px),
+                prior_members=sum(len(scope.members) for scope in phase.competition_scopes
+                    if scope.input_context is not None and scope.input_context.separator_phase_support_ids))
             last = divider_work.steps[-1]
             if (last.stage != NativeCompartmentStage.SOURCE_MEMBERSHIP or last.value_visit_bound != units
                     or last.live_byte_bound != temporary + divider_work.retained_bytes):
@@ -573,6 +575,12 @@ def validate_separator_phase_source(lane, scopes, measurement_plan, *, read_proo
         or any(scope.input_context.separator_phase_support_ids != expected.direct_separator_ids for scope in marked)
     ):
         raise ValueError("separator phase support changed its original material hypothesis or producing pass")
+    current = next((row for row in scopes if row.scope_id == lane.get("current_competition_scope_id")), None)
+    if (lane.get("phase_status") == PhaseFitStatus.RESOLVED.value and current is not None
+            and current.template == template and current.phase_authority_px is None):
+        if len(marked) != 1:
+            raise ValueError("broad phase requires a single original separator hypothesis")
+        return marked[0], current
 
 
 def validate_complete_phase_output(lane, production, measurement, *, layout, read_proof,
