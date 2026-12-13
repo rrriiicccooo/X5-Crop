@@ -24,7 +24,7 @@ from x5crop.detection.photo_geometry.native_divider_ordinal import (
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
-from x5crop.detection.photo_geometry.native_single_face_optical_ordinals import measure_single_face_optical_ordinals
+from x5crop.detection.photo_geometry.native_connected_divider_ordinals import measure_connected_divider_ordinals
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_interval_registration, stock_candidate_runs
@@ -121,15 +121,17 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
             raise ValueError('clipped optical compartments changed their complete original photo association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
     source_plans = source_divider_plans(data.query, shape, edges, data.points, template.gap_prior_px.maximum)
-    single_face = proof.single_face_optical
-    if single_face is not None:
+    connected = proof.connected_optical
+    resolutions = (*data.cross_resolutions, *data.broad_resolutions)
+    if connected is not None:
         if len(source_plans) >= template.count - 1:
-            raise ValueError('single-face optical proof replaced a complete registered divider plan')
-        measured = measure_single_face_optical_ordinals(None, shape, data.query, occupancy, edges, data.points,
-            original, template, budget, replay=single_face, replay_scene_colors=replay_measured_scene_cells,
+            raise ValueError('connected divider proof replaced a complete registered divider plan')
+        measured = measure_connected_divider_ordinals(None, shape, data.query, occupancy, edges, data.points,
+            original, template, budget, all_edges=all_edges, bands=data.raw_bands, resolutions=resolutions,
+            replay=connected, replay_scene_colors=replay_measured_scene_cells,
             original_scene_colors=proof.original_scene_colors)
-        if measured != (single_face, proof.original_scene_colors, proof.partition, proof.roles):
-            raise ValueError('single-face optical proof changed its original stock wall or ordinal association')
+        if measured != (connected, proof.original_scene_colors, proof.partition, proof.roles):
+            raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
     selected=plan_divider_stock(shape,data.query,all_edges,data.points,data.raw_bands,template.gap_prior_px.maximum,budget)
     stock=proof.stock
@@ -182,7 +184,8 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
     budget=NativeCompartmentBudget(work.source_id,work.lane_id,available_value_visits=work.available_value_visits,
         persistent_input_bytes=work.persistent_input_bytes,maximum_temporary_bytes=work.maximum_temporary_bytes)
     measured=measure_divider_ordinals(SimpleNamespace(source_id=work.source_id,source_rgb=rgb),data.query,occupancy,
-        edges,all_edges,data.points,data.raw_bands,original,compiled.template_spec,budget)
+        edges,all_edges,data.points,data.raw_bands,original,compiled.template_spec,budget,
+        resolutions=(*data.cross_resolutions, *data.broad_resolutions))
     if measured!=proof or tuple(budget.steps)!=work.steps[:-1]:
         raise ValueError('divider ordinals do not reproduce from the original TIFF')
     raw_qualification = lane['primary_output_qualification']

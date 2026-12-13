@@ -1621,7 +1621,8 @@ def prepare_template_lane(
             {point.transition_id:point for parent in (sequence_baseline,*sequence_measurement_sets)
              for point in (*parent.transitions,*parent.cross_height_transitions,*parent.broad_material_transitions)},
             raw_material_bands,
-            sequence_measurement_sets,measurement_plan.template_spec,budget)
+            sequence_measurement_sets,measurement_plan.template_spec,budget,
+            resolutions=(*cross_height_edge_resolutions, *broad_material_edge_resolutions))
         if divider_ordinals is not None and not budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, visits, temporary):
             divider_ordinals = None
         paid = budget.work(budget.retained_bytes if divider_ordinals is not None else 0)

@@ -4148,14 +4148,22 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 分区、历史解释和付费步骤。后续原生关联和连续性检查从完整工作收据扣除已用预算，黄金验证另从原 TIFF 复测。
 实际固定窗口须通过每格内容、相邻照片和余量检查。
 
-成对登记边的分隔读区不足时，`native_single_face_optical_ordinals.py` 可从唯一一条贯穿原测线的内部
+成对登记边的分隔读区不足时，`native_connected_divider_ordinals.py` 可从唯一一条贯穿原测线的内部
 有符号原生边，在各条测线的暗侧量取片基颜色。供样读区须全数属于同一道实测连通分隔，并接近原接面。
 原登记条带用该颜色在可容纳两侧照片的内部范围核验整个片基色段，同读两端的整格以核验色段闭合。
 每道分隔读取同一色段的有界核心，供样分隔的核心须容纳全部原供样窗口。每个实测核心须接到同一对连续扫描边轨，
 分隔数量须符合已确认的格数，所有核验的原场景均须各归一格且支持每个分区。首末分区保留至真实 TIFF 边缘。
 该分区只用于原生边的照片序号核验。宽高、短轴、首末实际范围、内容、固定窗口余量和两级 Gate 分别按
 原流程核验。所有供样、分隔、边轨、场景和关联先由同一长轴竞争账本预付。普通与开发报告复算全部读数
-和费用，黄金验证另从原 TIFF 复测。报告 schema 为 270。
+和费用，黄金验证另从原 TIFF 复测。
+
+原生片基分隔的两面随测线偏移时，使用原登记的逐线分隔区间规划同一分区证明。完整区间组须分别
+覆盖每条原测线，按确认格数形成互不重叠的分隔读区。拟合线只定位原读区，由内部分隔的完整原色
+供样和实际贯通材料确定分隔。每条原测线及供样窗口须命中对应的同一原片基分量，在连接到扫描
+外域前完成核对。每道分隔仍须接到同一对实测扫描轨，整段已读原场景须在分隔之间各归一格。
+原分隔区间、色样、连通域、实际扫描轨及场景归属均由普通报告重放，黄金复验对应原 TIFF。
+逐线规划与成功返回的原边和测线账本共用原长轴竞争额度。规划表释放后只保留所选读区及原测线。
+局部核验按原区间在核心内的真实长度计费。报告 schema 为 272。
 
 原生长轴已独立闭合且完整短轴仍有多种解释时，`native_scoped_optical_coverage.py` 可沿同一分隔证明的两侧
 连续扫描轨核验每格的原图外部。逐格只扫描已获权的完整原生长轴区间与实测分隔区的交集，所有采样列所在
@@ -5130,7 +5138,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
 | `photo_geometry/native_divider_ordinal.py` | 同查询原始分隔边对、片基连通分区、照片序号反证及扫描外缘接点 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
-| `photo_geometry/native_single_face_optical_ordinals.py` | 单条有符号原生面的同源片基供样、双侧分隔连通与照片序号证明 |
+| `photo_geometry/native_connected_divider_ordinals.py` | 单条原生面和逐测线分隔边对的片基供样、双侧边轨连通与照片序号证明 |
 | `photo_geometry/native_scoped_optical_coverage.py` | 原生照片域内的双侧扫描轨、逐原列有符号外域、固定窗口保护复算 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

@@ -465,7 +465,7 @@ def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field)
     evidence = qualification.evidence
     divider = lane.native_divider_ordinals
     if (evidence is None or qualification.gap != PhaseMemberOutputGap.CROSS_UNRESOLVED
-            or frame_cross is None or frame_cross.complete or divider is None or divider.single_face_optical is None):
+            or frame_cross is None or frame_cross.complete or divider is None or divider.connected_optical is None):
         return qualification
     context = evidence.cross_context
     cross = context.competition
@@ -485,7 +485,7 @@ def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field)
                    or domain.lattice_input.basis != PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
                    or not domain.matches_sequence(lane.phase_competition.best) for domain in domains)):
         return qualification
-    rails = divider.single_face_optical.connected_rails
+    rails = divider.connected_optical.connected_rails
     work = current_source_compartment_budget(lane, frame_cross, field.source_id,
                                              retained_primary_bytes=qualification.work.retained_byte_bound)
     if not reserve_scoped_optical_domains(domains, rails, work):

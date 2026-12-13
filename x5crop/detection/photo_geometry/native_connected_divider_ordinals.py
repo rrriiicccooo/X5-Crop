@@ -1,4 +1,4 @@
-"""Verify original divider order when the initial stock has one registered face."""
+"""Verify divider order from original stock and connected scan rails."""
 
 from dataclasses import dataclass
 import math
@@ -8,7 +8,8 @@ import numpy as np
 from ...domain import ObservationId
 from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_aperture_raster import (
-    _scene_candidate_cells, _scene_cells, reserve_scene_color_reads, reserve_scene_inventory,
+    _material_bands, _scene_candidate_cells, _scene_cells, reserve_scene_color_reads,
+    reserve_scene_inventory, stock_reference_sampling,
 )
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
@@ -19,35 +20,40 @@ from .native_film_material import paired_stock_color_planes
 from .native_material_compartments import observe_material_partition
 from .native_optical_compartments import (
     OpticalStockCorePlan, optical_compartment_kernels, optical_compartment_rail_connections,
-    optical_compartment_rail_plan, optical_stock_wall, reserve_optical_compartment_rails,
+    optical_compartment_rail_plan, optical_stock_core_plans, optical_stock_wall, reserve_optical_compartment_rails,
 )
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
-from .native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
+from .native_raster_guarded_partition import (
+    _original_pairs, _raw_aliases, guarded_direct_positions, guarded_planning_bounds,
+    guarded_stock_donors, reserve_guarded_ordinal_membership,
+)
+from .native_raster_raw_guards import RawDividerGuard, plan_raw_divider_guards
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
 from .native_stock_partition import (
     _stock_interval_registration, _stock_trace_sampling, reserve_stock_interval_registration,
     stock_candidate_runs, stock_divider_core_interval,
 )
-from .observation_types import BoundaryEdgeMeasurementBasis
+from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis
 
 
 @dataclass(frozen=True, slots=True)
-class SingleFaceStockRead:
-    face_id: ObservationId
+class DividerOpticalStockRead:
+    observation_id: ObservationId
     normal_windows: tuple[tuple[int, int, int], ...]
     original_rgb_hex: str
     planes: tuple[tuple[float, ...], ...]
 
 
 @dataclass(frozen=True, slots=True)
-class SingleFaceOpticalOrdinalRead:
-    stock: SingleFaceStockRead
+class ConnectedDividerOrdinalRead:
+    stock: DividerOpticalStockRead
     stripe_medians_hex: str
     divider_rgb_hex: tuple[str, ...]
     optical_median_blocks: tuple[tuple[str, ...], tuple[str, ...]]
     connected_rails: ConnectedOpticalRails
+    raw_guards: tuple[RawDividerGuard, ...] = ()
 
 
 def _stock_face(shape, query, edges, raw, width, local):
@@ -126,9 +132,54 @@ def _optical_core_intervals(query, spans, short, windows):
     return tuple(cores) if has_origin else ()
 
 
-def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges, raw, measurements,
-                                         template, work, *, replay=None, replay_scene_colors=None,
-                                         original_scene_colors=()):
+def _guarded_stock_origin(shape, query, edges, raw, measurements, bands, resolutions, template, work):
+    bands = _material_bands(bands)
+    full, local = _original_pairs(bands)
+    sampling = _stock_trace_sampling(query, shape)
+    if not full or sampling is None:
+        return None
+    _, step, row_count = sampling
+    traces = query.trace_positions_px
+    # Plan from the original literal faces and the original missing-trace
+    # ledger. Their global line extrema need not contain a constant core.
+    visits, memory = guarded_planning_bounds(tuple(edges.values()), (), (), bands, resolutions,
+                                             measurements, len(traces))
+    if not work.reserve(NativeCompartmentStage.GUARDED_PARTITION_PLAN, visits, memory):
+        return None
+    width = template.frame_width_px.minimum
+    maximum_gap = template.gap_prior_px.maximum
+    guards = plan_raw_divider_guards(tuple(edges.values()), full, raw, traces,
+        source_limits=(width, shape[0] - width), direction=template.direction, maximum_gap=maximum_gap,
+        local_pairs=local, aliases=_raw_aliases(resolutions))
+    if (len(guards) != template.count - 1
+            or any(tuple(trace for trace, _, _ in item.trace_guards) != traces for item in guards)
+            or any(a.read_interval[1] >= b.read_interval[0] for a, b in zip(guards, guards[1:]))):
+        return None
+    stripe_intervals = tuple((math.ceil(first / step), past // step)
+                             for first, past in (guard.read_interval for guard in guards))
+    if any(not 0 <= low < high <= row_count for low, high in stripe_intervals):
+        return None
+    for donor in guarded_stock_donors(bands):
+        if (donor.measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE
+                or not 0 < donor.gap_interval_px.minimum <= donor.gap_interval_px.maximum <= maximum_gap):
+            continue
+        planned = stock_reference_sampling(shape, donor, edges, raw, traces, 0)
+        if planned is None or tuple(row[2] for row in planned[0]) != traces:
+            continue
+        windows = tuple((trace, first, past) for _, _, trace, first, past in planned[0])
+        matching = tuple(index for index, guard in enumerate(guards)
+                         if donor.left_edge_observation_id in guard.left_ids
+                         and donor.right_edge_observation_id in guard.right_ids
+                         and all(guard.read_interval[0] <= first < past <= guard.read_interval[1]
+                                 for _, first, past in windows))
+        if len(matching) == 1:
+            return donor.observation_id, windows, stripe_intervals, guards, matching[0]
+    return None
+
+
+def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, raw, measurements,
+                                       template, work, *, all_edges, bands, resolutions, replay=None,
+                                       replay_scene_colors=None, original_scene_colors=()):
     scale = query.boundary_axis_scale_px_per_mm.maximum
     local = SPEC.local_window_px(scale)
     short = SPEC.transition_gap_px(scale)
@@ -137,26 +188,38 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
     if not stripe_intervals:
         return None
     origin = _stock_face(shape, query, edges, raw, width, local)
-    if origin is None:
-        return None
-    face, windows = origin
-    samples = local * len(windows)
-    retain = 8192 + 32 * samples
+    guards = ()
+    if origin is not None:
+        face, windows = origin
+        identity = face.observation_id
+        minimum_length = 2 * SPEC.broad_material_window_px(scale)
+    else:
+        guarded = _guarded_stock_origin(shape, query, all_edges, raw, measurements, bands, resolutions, template, work)
+        if guarded is None:
+            return None
+        identity, windows, stripe_intervals, guards, donor_index = guarded
+        minimum_length = 2 * short
+    samples = sum(past - first for _, first, past in windows)
+    # The planning tables have been released. Keep only the selected raw
+    # guards, their original IDs/rays, and the same source color read.
+    guard_bytes = (4096 + 512 * len(guards) + 128 * sum(
+        len(guard.left_ids) + len(guard.right_ids) + len(guard.trace_guards) for guard in guards
+    )) if guards else 0
+    retain = 8192 + 32 * samples + guard_bytes
     if not work.reserve(NativeCompartmentStage.BARRIER_REFERENCE, 8192 + 128 * samples + 64 * samples**2,
                         retain + 65536 * samples, retain=retain):
         return None
     if replay is None:
         colors = np.concatenate([source[first:past, trace] for trace, first, past in windows])
     else:
-        if (face.observation_id, windows) != (replay.stock.face_id, replay.stock.normal_windows):
+        if (identity, windows, guards) != (replay.stock.observation_id, replay.stock.normal_windows, replay.raw_guards):
             return None
         colors = _read_rgb(replay.stock.original_rgb_hex, (samples,))
     planes = paired_stock_color_planes(colors.astype(np.float64))
     if not planes:
         return None
 
-    stock = SingleFaceStockRead(face.observation_id, windows, _rgb_bytes(colors), planes)
-    minimum_length = 2 * SPEC.broad_material_window_px(scale)
+    stock = DividerOpticalStockRead(identity, windows, _rgb_bytes(colors), planes)
     if replay is None:
         registered = _stock_interval_registration(source, query, stock, work, minimum_length=minimum_length,
                                                   row_intervals=stripe_intervals)
@@ -173,12 +236,18 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
                   if width <= first < past <= shape[0] - width and past - first <= template.gap_prior_px.maximum)
     if len(spans) != template.count - 1 or replay is not None and len(replay.divider_rgb_hex) != len(spans):
         return None
-    cores = _optical_core_intervals(query, spans, short, windows)
+    kernels = optical_compartment_kernels(query)
+    if guards:
+        if any(not guard.read_interval[0] < first < past < guard.read_interval[1]
+               for (first, past), guard in zip(spans, guards, strict=True)):
+            return None
+        cores = tuple(optical_stock_core_plans(query, shape, span, kernels)[0].core_interval for span in spans)
+    else:
+        cores = _optical_core_intervals(query, spans, short, windows)
     if not cores:
         return None
 
     hull = np.asarray(planes)
-    kernels = optical_compartment_kernels(query)
     walls, divider_rgbs = [], []
     attached_origins = 0
     for index, ((first, past), (low, high)) in enumerate(zip(spans, cores, strict=True)):
@@ -188,18 +257,24 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
         held = reserve_spectral_contact_core(core, work)
         rgb = source[low:high] if replay is None else _read_rgb(replay.divider_rgb_hex[index], (high - low, shape[1]))
         classified, _ = _observe_stock_color(rgb, hull, work, held)
+        raw_windows = () if not guards else guards[index].trace_guards
+        if guards and index == donor_index:
+            raw_windows += windows
         wall = None if classified is None else optical_stock_wall(core, rgb, classified, work,
-            include_exact_rails=True, retain_connected_contacts=True)
+            include_exact_rails=True, retain_connected_contacts=not guards, original_ray_windows=raw_windows)
         if wall is None:
             return None
         walls.append(wall)
-        attached_origins += int(_seed_attached(face, windows, (first, past), wall, classified, local))
+        if guards:
+            attached_origins += int(index == donor_index)
+        else:
+            attached_origins += int(_seed_attached(face, windows, (first, past), wall, classified, local))
         divider_rgbs.append(_rgb_bytes(rgb) if replay is None else replay.divider_rgb_hex[index])
     if attached_origins != 1:
         return None
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,
-                                             face.observation_id, walls, kernels)
+                                             identity, walls, kernels)
     if not reserve_optical_compartment_rails(rail_plan, work):
         return None
     if replay is None:
@@ -242,6 +317,6 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
         return None
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
         tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
-    read = SingleFaceOpticalOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
-                                        tuple(tuple(rows) for rows in medians), rails)
+    read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
+                                      tuple(tuple(rows) for rows in medians), rails, guards)
     return read, tuple(colors), partition, roles

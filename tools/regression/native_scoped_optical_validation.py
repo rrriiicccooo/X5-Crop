@@ -18,7 +18,7 @@ def validate_scoped_optical_attempt(evidence, divider, lane, *, read_proof, orig
     raw_frame = lane['photo_frame_cross_attempt']
     frame = None if raw_frame is None else read_proof(raw_frame, PhotoFrameCrossCollection)
     scope_ids = () if frame is None else tuple(scope.scope_id for scope in frame.frame_scopes)
-    if (divider is None or divider.single_face_optical is None or frame is None or frame.complete
+    if (divider is None or divider.connected_optical is None or frame is None or frame.complete
             or lane['phase_status'] != 'resolved' or scope_ids != attempt.scope_ids
             or (attempt.work.source_id, attempt.work.lane_id) != (divider.source_id, divider.lane_id)):
         raise ValueError('scoped optical proof borrowed another original measurement or interpretation')
@@ -31,7 +31,7 @@ def validate_scoped_optical_attempt(evidence, divider, lane, *, read_proof, orig
     work = NativeCompartmentBudget(receipt.source_id, receipt.lane_id,
         available_value_visits=receipt.available_value_visits, persistent_input_bytes=receipt.persistent_input_bytes,
         maximum_temporary_bytes=receipt.maximum_temporary_bytes)
-    rails = divider.single_face_optical.connected_rails
+    rails = divider.connected_optical.connected_rails
     originals = evidence.optical_original_outputs or evidence.outputs
     if not reserve_scoped_optical_domains(domains, rails, work):
         raise ValueError('scoped optical proof has no original domain reservation')

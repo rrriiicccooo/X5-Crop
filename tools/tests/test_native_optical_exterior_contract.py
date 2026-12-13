@@ -11,7 +11,9 @@ from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _opa
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_exterior_contrast import outward_stock_contacts
-from x5crop.detection.photo_geometry.native_optical_compartments import optical_terminal_columns, optical_terminal_limits
+from x5crop.detection.photo_geometry.native_optical_compartments import (
+    OpticalStockCorePlan, optical_stock_wall, optical_terminal_columns, optical_terminal_limits,
+)
 from x5crop.detection.photo_geometry.native_optical_exterior import (
     OpticalExteriorPlan, _signed_cuts, connected_rail_ranges, observe_optical_exterior,
     optical_frame_protection, replay_optical_signed_cuts, validate_optical_exterior,
@@ -99,6 +101,26 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         self.assertIsNotNone(connected_rail_ranges(self.plan, replayed, additional_anchors=((anchor, self.plan.rails),)))
         displaced = (replace(self.plan.rails[0], outer_depths=(25, 25), prefix_depth=23), self.plan.rails[1])
         self.assertIsNone(connected_rail_ranges(self.plan, replayed, additional_anchors=((anchor, displaced),)))
+
+    def test_divider_ray_must_intersect_original_stock_before_exterior_connection(self):
+        plan = OpticalStockCorePlan((640, 180), (310, 340), (50, 80, 100, 125), 4, (4, 8, 2))
+        rgb = self.source[:, 310:340].transpose(1, 0, 2)
+        classified = np.all(rgb < 20000, axis=-1)
+
+        def budget():
+            return NativeCompartmentBudget("source", "lane", available_value_visits=4_000_000,
+                persistent_input_bytes=0, maximum_temporary_bytes=2_000_000)
+
+        wall = optical_stock_wall(plan, rgb, classified, budget(), include_exact_rails=True,
+                                  original_ray_windows=((80, 318, 324),))
+        self.assertIsNotNone(wall)
+        start = round(wall.support.minimum + 0.5)
+        stop = round(wall.support.maximum + 0.5)
+        self.assertTrue(wall.material[start - wall.first:stop - wall.first, 3].any())
+        for window in ((3, start, stop), (80, 280, 300)):
+            with self.subTest(window=window):
+                self.assertIsNone(optical_stock_wall(plan, rgb, classified, budget(), include_exact_rails=True,
+                                                     original_ray_windows=(window,)))
 
     def test_exact_end_read_keeps_the_non_exterior_columns_in_a_terminal_tile(self):
         contacts = (104, 536)

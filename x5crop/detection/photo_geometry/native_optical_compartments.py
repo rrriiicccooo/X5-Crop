@@ -137,14 +137,25 @@ def _bridge_column(rgb, stock, side, upper, kernels):
 
 
 def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False,
-                       retain_connected_contacts=False):
+                       retain_connected_contacts=False, original_ray_windows=()):
     sites = classified.size
-    if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE, 4096 + 320 * sites,
+    original_ray_sites = sum(max(0, min(past, plan.core_interval[1]) - max(first, plan.core_interval[0]))
+                             for _, first, past in original_ray_windows)
+    if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE,
+                        4096 + 320 * sites + 4 * original_ray_sites + 16 * len(original_ray_windows),
                         8192 + 72 * sites, retain=sites):
         return None
     stock = _complete_stock_core(plan, classified)
     if stock is None:
         return None
+    # Test the original stock component before extending the partition into
+    # the independently measured exterior at its two scanner contacts.
+    start, stop = plan.core_interval
+    for trace, first, past in original_ray_windows:
+        left, right = max(start, first), min(stop, past)
+        if (left >= right or not 0 <= trace < stock.shape[1]
+                or not stock[left - start:right - start, trace].any()):
+            return None
     contacts = (observed_stock_rail_contacts(plan, rgb, stock, retain_depths=True)
                 if retain_connected_contacts else None)
     witness = _both_rails_reach_exterior(
