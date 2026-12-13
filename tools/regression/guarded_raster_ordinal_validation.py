@@ -34,11 +34,15 @@ from x5crop.detection.photo_geometry.native_material_face_connection import (
     observe_native_material_face_connection, verify_guarded_optical_face,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _unpack
+from x5crop.detection.photo_geometry.native_stock_color_index import (
+    reserve_stock_index, reserve_stock_interior, stock_blue_limits, stock_index_box, stock_interior,
+)
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
-    GuardedRasterOrdinalEvidence, _bind_terminal_front, _ordered_guards, _original_pairs, _raw_aliases,
+    GuardedRasterOrdinalEvidence, _bind_terminal_front, _original_pairs, _raw_aliases,
     _terminal_content_interval, _terminal_plans, _terminal_scene,
     guarded_direct_positions, guarded_dividers_between_fronts, guarded_exterior_reconciliation_needed,
-    guarded_interior_donors, guarded_planning_bounds, guarded_scene_limits, guarded_stock_donors, reconcile_guarded_dividers,
+    guarded_interior_donors, guarded_planning_bounds, guarded_roster_admitted, guarded_scene_limits, guarded_stock_donors,
+    reconcile_guarded_dividers,
     reserve_guarded_ordinal_membership, reserve_guarded_terminal_front, reserve_guarded_terminal_scene,
 )
 from x5crop.detection.photo_geometry.native_raster_raw_guards import (
@@ -47,17 +51,25 @@ from x5crop.detection.photo_geometry.native_raster_raw_guards import (
 from x5crop.run_local_identity import source_identity_scope
 
 from .native_compartment_validation import (
-    _RasterWorkReplay, _face_region, _planned_stage, _registered_raster_inputs, _replay_stock_work, _validate_raster_join,
+    _RasterWorkReplay, _face_region, _planned_stage, _registered_raster_inputs, _replay_prior_exterior_work,
+    _replay_stock_work, _validate_raster_join,
 )
 
 
-def _replay_guard_divider(saved, front, traces, width, short_kernel, long_kernel, planes, work):
+def _replay_guard_divider(saved, front, traces, width, short_kernel, long_kernel, planes, work, *, indexed=False):
     first, past = saved.plan.read_interval
     shape = (past-first, width)
     possible = _unpack(saved.color_read.possible_mask_hex, shape)
     length = past-first
     reserve_guarded_color_filter(work, length, width, len(planes), len(guarded_color_filter_facets(planes)))
-    stripes = guarded_color_stripes(possible)
+    interior = None
+    saved_interior = getattr(saved, "certified_interior_hex", None)
+    if indexed != (saved_interior is not None):
+        raise ValueError("guarded material lost its paid original interior mask")
+    if indexed:
+        reserve_stock_interior(work, length * width)
+        interior = _unpack(saved_interior, shape)
+    stripes = guarded_color_stripes(possible, interior=interior)
     temporary = reserve_guarded_color_raster(work, length, width, len(planes), long_kernel, stripes)
     by_start = {low: (high, active) for low, high, active in stripes}
     columns = saved.color_read.numerical_boundary_columns
@@ -68,7 +80,7 @@ def _replay_guard_divider(saved, front, traces, width, short_kernel, long_kernel
         reserve_guarded_color_boundary(work, length, by_start[low][0]-low, len(planes), temporary)
     measured = _unpack(saved.color_read.classified_mask_hex, shape)
     material = _unpack(saved.material_mask_hex, shape)
-    if np.any(measured & ~possible):
+    if np.any(measured & ~possible) or interior is not None and np.any(interior & ~measured):
         raise ValueError('guarded material left its necessary original color region')
     components, _ = label(measured)
     choices = set.intersection(*(set(map(int, components[:, trace])) for trace in traces)) - {0}
@@ -244,6 +256,7 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
             or actual_work is None or actual_work.retained_bytes == 0):
         raise ValueError('guarded ordinals borrowed another TIFF or original scope')
     work = _RasterWorkReplay(actual_work)
+    _replay_prior_exterior_work(evidence, inputs, work)
     normal, transverse = ordered_shape
     traces = query.trace_positions_px
     registered = _material_bands(inputs.raw_bands)
@@ -255,7 +268,7 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
         direction=direction, maximum_gap=inputs.maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions),
         alternative_budget=_GuardedReadReplay(work))
     plans = _terminal_plans(query, normal)
-    if (len(guards) != count-1 or not _ordered_guards(guards)
+    if (not guarded_roster_admitted(guards, plans, count)
             or tuple(read.front.plan for read in evidence.terminal_reads) != plans):
         raise ValueError('guarded ordinals lost their complete registered raw windows')
     may_reconcile = guarded_exterior_reconciliation_needed(guards, plans)
@@ -281,7 +294,7 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
                     raise ValueError('guarded front changed the original exterior association')
         elif expected != front:
             raise ValueError('guarded front lost its complete source component or original signed peaks')
-    if any(isinstance(front, GuardedMeasuredTerminalFront) for front in fronts):
+    if len(guards) != count-1 or any(isinstance(front, GuardedMeasuredTerminalFront) for front in fronts):
         guards = reconcile_guarded_dividers(guards, fronts, query, inputs.sequence_edges, raw, ordered_shape,
                                            count=count, maximum_gap=inputs.maximum_gap)
         registered = guarded_interior_donors(registered, guards)
@@ -298,8 +311,9 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     scale = query.trace_axis_scale_px_per_mm.maximum
     short_kernel,long_kernel = SPEC.transition_gap_px(scale),SPEC.local_window_px(scale)//2
     planes = np.asarray(evidence.stock_reference.planes)
+    box = reserve_stock_index(work, guards, transverse, evidence.stock_reference)
     barriers = tuple(_replay_guard_divider(divider,evidence.terminal_reads,traces,transverse,
-        short_kernel,long_kernel,planes,work) for divider in evidence.divider_reads)
+        short_kernel,long_kernel,planes,work,indexed=box is not None) for divider in evidence.divider_reads)
     for terminal, divider in zip(evidence.terminal_reads,(evidence.divider_reads[0],evidence.divider_reads[-1]),strict=True):
         _replay_guarded_terminal_scene(terminal, divider, query, content, ordered_shape, work)
     expected_cells = _replay_guarded_scene_cells(
@@ -359,6 +373,37 @@ def validate_guarded_raster_summary(evidence, work, lane, measurement, extent, c
         rim_source=rim_source)
 
 
+def _validate_indexed_colors(evidence, pixels):
+    from x5crop.detection.photo_geometry.native_film_material import _distance
+    from x5crop.detection.photo_geometry.native_material_direct_rails import _GUARDED_COLOR_TILE_WIDTH
+
+    if not any(d.certified_interior_hex is not None for d in evidence.divider_reads):
+        return
+    ref = evidence.stock_reference
+    planes = np.asarray(ref.planes)
+    limits = stock_blue_limits(planes, stock_index_box(ref))
+    indices = guarded_color_filter_facets(planes)
+    normals = planes[:, :3]
+    bias = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
+    guard = 16 * np.finfo(float).eps * (np.abs(bias) + 65535 * np.abs(normals).sum(axis=1))
+    for d in evidence.divider_reads:
+        first, past = d.plan.read_interval
+        source = pixels[first:past]
+        shape = source.shape[:2]
+        possible = _unpack(d.color_read.possible_mask_hex, shape)
+        interior = _unpack(d.certified_interior_hex, shape)
+        measured = _unpack(d.color_read.classified_mask_hex, shape)
+        if not np.array_equal(interior, stock_interior(source, limits) & possible):
+            raise ValueError('guarded interior changed its original donor or pixel keys')
+        for start in range(0, shape[1], _GUARDED_COLOR_TILE_WIDTH):
+            tile = slice(start, start + _GUARDED_COLOR_TILE_WIDTH)
+            rgb = source[:, tile]
+            expected = np.all(rgb @ normals[indices].T + bias[indices] <= guard[indices], axis=-1)
+            if (not np.array_equal(expected, possible[:, tile])
+                    or not np.array_equal(_distance(rgb, planes) == 0, measured[:, tile])):
+                raise ValueError('guarded material disagrees with the full original TIFF facet test')
+
+
 def validate_guarded_source_pixels(source, lane, measurement, extent, compiled, *, read_proof):
     from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
     from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
@@ -370,6 +415,7 @@ def validate_guarded_source_pixels(source, lane, measurement, extent, compiled, 
         pixels = pixels.transpose(1, 0, 2)
     if pixels.shape[:2] != evidence.source_shape:
         raise ValueError("guarded original scene rays left the source extent")
+    _validate_indexed_colors(evidence, pixels)
     colors = {(box, parent): color for box, parent, color in evidence.original_cell_colors}
     for ray in evidence.original_scene_rays:
         box = ray.cell

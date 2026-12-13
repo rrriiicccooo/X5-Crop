@@ -1,4 +1,5 @@
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +48,18 @@ class CommonEnclosingOutputContractTest(unittest.TestCase):
             bad['output_footprints'][0]['member_budgets'][index]['assessment'] = budget
         with self.assertRaisesRegex(ValueError, 'member budget|derived field'):
             validate_common_h_output(bad, expected_source_extent=output.source_extent)
+
+    def test_unresolved_extra_must_fit_the_frozen_request_without_moving_it(self):
+        from x5crop.detection.photo_geometry.template_guarded_phase_output import _veto_passes
+
+        common = self.common(1)
+        windows = common.output_footprints
+        for delta, expected in ((0, True), (30, False)):
+            placement = _enclosing_support_placement(support_center_px=152+delta)
+            proposal = native_output(placement)
+            self.assertEqual(template_direct_use_budget_assessment(placement, proposal).state, EvidenceState.SUPPORTED)
+            check = SimpleNamespace(placement=placement, outputs=(proposal,))
+            self.assertEqual(_veto_passes(check, windows), expected)
 
     def test_position_uncertainty_is_not_counted_again_as_alignment_padding(self):
         from x5crop.detection.photo_geometry.template_output import common_h_output_footprint

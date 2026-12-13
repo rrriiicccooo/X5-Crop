@@ -1512,7 +1512,8 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
                                   if lane.get("native_divider_ordinals") is not None)
             guarded_lanes = tuple(lane for lane in report["photo_geometry"]["lanes"]
                                   if (guarded := lane.get("guarded_raster_ordinals")) is not None
-                                  and (guarded["original_scene_rays"] or guarded["aperture_rim_height"] is not None))
+                                  and (guarded["original_scene_rays"] or guarded["aperture_rim_height"] is not None
+                                       or any(d["certified_interior_hex"] is not None for d in guarded["divider_reads"])))
             if divider_lanes or guarded_lanes:
                 from .guarded_raster_ordinal_validation import validate_guarded_source_pixels
                 from .native_divider_ordinal_validation import validate_divider_ordinals_source_pixels

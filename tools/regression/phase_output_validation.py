@@ -3,7 +3,7 @@
 from dataclasses import fields, replace
 from types import SimpleNamespace
 
-from x5crop.domain import EvidenceState
+from x5crop.domain import EvidenceState, FiniteInterval
 from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.report.read_models import typed_read_model
 from x5crop.run_local_identity import source_identity_scope
@@ -15,6 +15,7 @@ from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile, 
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
 from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
 from x5crop.detection.photo_geometry.native_guarded_lattice_scene import GuardedUnboundRoleRefutation
+from x5crop.detection.photo_geometry.native_material_compartments import NativeCompartmentRoleRefutation
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -63,7 +64,27 @@ _ALLOCATED_PREFIXES = frozenset({
 })
 
 
-def validate_guarded_model_scene_sources(proof, guarded):
+def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None):
+    if guarded is not None:
+        from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+
+        faces = guarded.confirmed_divider_faces
+        for member in proof.members:
+            for conflict in member.compartment_role_conflicts:
+                if (not isinstance(conflict, NativeCompartmentRoleRefutation)
+                        or conflict.confirmed_face_observation_id is None):
+                    continue
+                face = faces.get(conflict.role_index)
+                if face is None or width_scale is None:
+                    raise ValueError("guarded role conflict lost its complete signed wall")
+                identity, window, traces = face
+                guard = spec.local_window_px(width_scale) // 2
+                expected = FiniteInterval(window.minimum - guard, window.maximum + guard)
+                native = conflict.native_position
+                if (conflict.trace not in traces or conflict.confirmed_face_observation_id != identity
+                        or conflict.observation_id == identity or expected != conflict.possible_photo_position
+                        or not (native.maximum < expected.minimum or expected.maximum < native.minimum)):
+                    raise ValueError("guarded role conflict changed its measured wall or original trace")
     claims = tuple((member, conflict) for member in proof.members for conflict in member.compartment_role_conflicts
                    if isinstance(conflict, GuardedUnboundRoleRefutation))
     if not claims:

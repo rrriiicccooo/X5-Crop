@@ -484,7 +484,7 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
     if isinstance(output, OutputFootprint) and output.raster_axis_long_start_px is not None:
         preferred = raster_axis_window_center(output.fixed_size, output.width_axis,
             output.source_extent, output.raster_axis_long_start_px)
-    if isinstance(output, OutputFootprint) and output.compartment_window is not None:
+    if output.compartment_window is not None:
         preferred = output.compartment_window.preferred_center(
             output.width_axis, output.fixed_size, output.mandatory_source_footprint)
     expected_window = fixed_output_rectangle(output.fixed_size, output.width_axis,
@@ -708,10 +708,19 @@ class CommonOutputFootprint:
     authority_profile_id: str
     source_size_proof: CommonSourceSizeProof | None = None
     native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | NativeCommonOutputSizeProof | None = None
+    compartment_window: NativeCompartmentFixedWindow | None = None
 
     def __post_init__(self) -> None:
         if not self.members or any(not isinstance(member, OutputFootprint) for member in self.members):
             raise ValueError("common output requires native members")
+        if self.compartment_window is not None:
+            index = int(self.width_axis == BoundaryAxis.Y)
+            first_px = min(p[index] for p in self.requested_source_footprint)
+            if (not isinstance(self.compartment_window, NativeCompartmentFixedWindow)
+                    or self.source_size_proof is None or not self.source_size_proof.placement_member_indices
+                    or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height)
+                    or not self.compartment_window.long_start_px.contains(first_px, epsilon=1e-8)):
+                raise ValueError("shared fixed window lost its original bounds or full-source authority")
         identities = tuple((m.envelope.placement_id, m.geometry_id) for m in self.members)
         if (len({p for p, _ in identities}) != len(identities)
                 or len({g for _, g in identities}) != len(identities)

@@ -270,7 +270,21 @@ def _enclosing_support_aperture_risk(
     bottom_expansion = 0.0
     offset_minimum = math.inf
     offset_maximum = -math.inf
-    for state in states:
+    # Joint projection pairs each long-axis solution with the same support
+    # vertices. Only the two positions and slope enter this risk. Check the
+    # actual operands before sharing a previous evaluation, keeping signed
+    # zeros and the original feasible-state count even for irregular inputs.
+    first = states[0]
+    stride = next((i for i, state in enumerate(states)
+                   if state.sequence_start_px is not first.sequence_start_px
+                   or state.sequence_end_px is not first.sequence_end_px), len(states))
+    for i, state in enumerate(states):
+        if i >= stride:
+            previous = states[i % stride]
+            if (state.top_at_lane_reference_px is previous.top_at_lane_reference_px
+                    and state.bottom_at_lane_reference_px is previous.bottom_at_lane_reference_px
+                    and state.enclosing_support_slope is previous.enclosing_support_slope):
+                continue
         span = (
             state.bottom_at_lane_reference_px
             - state.top_at_lane_reference_px
@@ -887,6 +901,8 @@ def _support_direction_departure_px(
     if associated is not None:
         lower = min(lower, float(associated.trace_coordinates_px[0]))
         upper = max(upper, float(associated.trace_coordinates_px[-1]))
+    if lower <= support.minimum and support.maximum <= upper:
+        return 0.0
     extrapolation_deltas = tuple(
         endpoint - min(max(endpoint, lower), upper)
         for endpoint in (support.minimum, support.maximum)
@@ -1506,18 +1522,14 @@ def _common_output_footprint(
     fixed_size = native.fixed_size if source_size_proof is None else source_size_proof.source_geometry.fixed_output_size
     if native_photo_output_size_proof is not None:
         fixed_size = native_photo_output_size_proof.fixed_size
-    preferred = None
+    preferred = compartment_window = None
     if clear_long_bounds is not None:
         from .native_compartment_output import NativeCompartmentFixedWindow
 
-        long_index = int(native.width_axis == BoundaryAxis.Y)
-        width = fixed_size.output_width_px
-        positions = tuple(point[long_index] for point in mandatory)
-        first = max(clear_long_bounds.minimum, max(positions) - width)
-        past = min(clear_long_bounds.maximum - width, min(positions))
-        if first <= past:
-            preferred = NativeCompartmentFixedWindow(FiniteInterval(first, past)).preferred_center(
-                native.width_axis, fixed_size, mandatory)
+        compartment_window = NativeCompartmentFixedWindow.within_clear_bounds(
+            clear_long_bounds, native.width_axis, fixed_size, mandatory)
+        if compartment_window is not None:
+            preferred = compartment_window.preferred_center(native.width_axis, fixed_size, mandatory)
     requested = fixed_output_rectangle(fixed_size, native.width_axis, mandatory, native.source_extent,
                                        preferred_center=preferred)
     saturation = _saturation_facts(requested, mandatory, native.sampling_authority_box, native.source_extent)
@@ -1543,4 +1555,5 @@ def _common_output_footprint(
         source_extent=native.source_extent, authority_profile_id=native.authority_profile_id,
         source_size_proof=source_size_proof,
         native_photo_output_size_proof=native_photo_output_size_proof,
+        compartment_window=compartment_window,
     )

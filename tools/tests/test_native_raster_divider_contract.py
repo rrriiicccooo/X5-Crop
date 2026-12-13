@@ -26,7 +26,8 @@ from x5crop.detection.photo_geometry.native_guarded_scene_rays import (
     GuardedSceneRay, _read_scene_ray, refute_same_trace_scene_role, refuted_same_trace_compartment_sites,
 )
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
-    GuardedDividerFaceAttempt, GuardedMaterialFaceRead, guarded_material_face_plans,
+    GuardedDividerFaceAttempt, GuardedMaterialFaceRead, GuardedMaterialFacePlan,
+    confirmed_raster_faces, guarded_material_face_plans,
 )
 from x5crop.detection.photo_geometry.native_material_compartments import (
     observe_material_compartments, observe_material_partition,
@@ -194,6 +195,109 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         self.assertIn(64, actual.guarded_color_read.numerical_boundary_columns)
         self.assertIsNone(observe_guarded_raster_divider(pixels, plan, bounds, traces, ((64, 62, 63),),
             short_kernel=2, long_kernel=4, work_budget=self._budget()))
+
+    def test_indexed_stock_keeps_exact_facets_and_rechecks_numerical_boundary(self):
+        from x5crop.detection.photo_geometry.native_stock_color_index import stock_blue_limits
+
+        pixels = self._pixels()
+        bounds = np.vstack((self._STOCK_BOUNDS, (.25, .25, .25, -782.25)))
+        pixels[62, 64], pixels[64, 64] = 1400, 1300
+        traces = (30, 47, 64, 81, 90)
+        guards = tuple((trace, 56, 60) for trace in traces)
+        plan = _NativeRead(50, 78, (50,) * pixels.shape[1], (78,) * pixels.shape[1])
+        limits = stock_blue_limits(bounds, (2, 6, 2, 6))
+        def read(index):
+            return observe_guarded_raster_divider(pixels, plan, bounds, traces, guards,
+                short_kernel=2, long_kernel=4, work_budget=self._budget(), stock_limits=index)
+
+        original, indexed = read(None), read(limits)
+        self.assertEqual(original.guarded_color_read, indexed.guarded_color_read)
+        certified = _unpack(indexed.certified_interior_hex, indexed.material.shape)
+        self.assertTrue(certified.any())
+        self.assertFalse(certified[64 - plan.first, 64])
+        self.assertIn(64, indexed.guarded_color_read.numerical_boundary_columns)
+        np.testing.assert_array_equal(original.mask, indexed.mask)
+
+    def test_stock_interval_is_only_a_positive_certificate_inside_the_full_hull(self):
+        from x5crop.detection.photo_geometry.native_film_material import _distance
+        from x5crop.detection.photo_geometry.native_stock_color_index import stock_blue_limits, stock_interior
+
+        normals = np.vstack((np.eye(3), -np.eye(3), (.7, -.5, .3), (-.4, .2, -.8)))
+        planes = np.column_stack((normals, (-65535, -65535, -65535, 0, 0, 0, -15000, 1000)))
+        limits = stock_blue_limits(planes, (0, 256, 0, 256))
+        lower, upper = limits
+        valid = np.flatnonzero(lower <= upper)
+        self.assertGreater(len(valid), 1000)
+        for red in (0, 255):
+            for green in (0, 255):
+                for blue in limits:
+                    corners = np.column_stack(((valid >> 8)*256+red, (valid & 255)*256+green,
+                                               blue[valid])).astype(np.uint16)
+                    self.assertTrue(stock_interior(corners, limits).all())
+                    self.assertTrue((_distance(corners, planes) == 0).all())
+        restricted = stock_blue_limits(planes, (0, 1, 0, 1))
+        self.assertFalse(stock_interior(np.full((2, 3), 65535, np.uint16), restricted).any())
+
+    def test_two_complete_signed_faces_are_needed_to_contradict_an_original_role(self):
+        traces = (5, 12, 19)
+        guard = SimpleNamespace(left_ids=('a', 'aa'), right_ids=('b', 'bb'), read_interval=(40, 65))
+        divider = SimpleNamespace(plan=guard)
+        plans = tuple(GuardedMaterialFacePlan(1, dark, key, key*2) for key, dark in (('a', True), ('b', False)))
+
+        def faces(*, missing=False, reuse=False):
+            pair = tuple(SimpleNamespace(material_group_id='one-wall', original_edge_id=p.original_edge_id,
+                material_edge_id=p.broad_edge_id, increasing_side_dark=p.increasing_side_dark,
+                samples=tuple(SimpleNamespace(trace=t, source_transition_ids=(('a' if reuse else p.original_edge_id, t),))
+                    for t in (traces[:-1] if missing and p.increasing_side_dark else traces))) for p in plans)
+            return GuardedMaterialFaceRead(plans, (None, None), (GuardedDividerFaceAttempt(1, True, pair),))
+
+        forward = confirmed_raster_faces(faces(), (divider,), 1, traces)
+        backward = confirmed_raster_faces(faces(), (divider,), -1, traces)
+        self.assertEqual(forward[1], ('a', FiniteInterval(39.5, 64.5), frozenset(traces)))
+        self.assertEqual(forward[1], backward[2])
+        self.assertEqual(forward[2], backward[1])
+        self.assertFalse(confirmed_raster_faces(faces(missing=True), (divider,), 1, traces))
+        self.assertFalse(confirmed_raster_faces(faces(reuse=True), (divider,), 1, traces))
+        guard.right_ids = ('b',)
+        self.assertFalse(confirmed_raster_faces(faces(), (divider,), 1, traces))
+
+    def test_rim_requires_attachment_on_the_original_column_not_just_nearby_stock(self):
+        from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
+        from x5crop.detection.photo_geometry.native_guarded_raster_height import _connected_rim_contact
+        from x5crop.detection.photo_geometry.native_rim_types import NativeRimRead
+
+        plan = SimpleNamespace(kernels=(5, 10, 2), source_normal_length=100, cell_stride=10,
+                               rails=(SimpleNamespace(outward_rgb_minimum=(65000,)*3),)*2)
+        rail = (plan, 100, 0, np.full(3, 40), np.full(3, 40))
+        references = ((2, self._STOCK_BOUNDS), (3, self._STOCK_BOUNDS))
+        pixels = np.full((100, 7, 3), 65000, dtype=np.uint16)
+        pixels[40:48] = 1000
+        pixels[48:] = 24000
+
+        def measure():
+            read = NativeRimRead(_rgb_bytes(pixels[:, 3]), _rgb_bytes(pixels[31:55]), None)
+            return _connected_rim_contact(15, False, read, rail, references, self._STOCK_BOUNDS, self._budget())
+
+        link = measure()
+        self.assertIsNotNone(link)
+        self.assertEqual(link.anchor_depths, (40,))
+        self.assertIn((48, 15), link.attached_cuts)
+        self.assertTrue(link.contact.position_px.contains(47.5))
+        pixels[40:48, 3] = 24000
+        self.assertIsNone(measure())
+
+    def test_rim_uses_registered_material_ids_even_when_other_cores_failed(self):
+        from x5crop.detection.photo_geometry.native_guarded_raster_height import _delineated_photos
+
+        def face(ordinal, group):
+            return SimpleNamespace(divider_ordinal=ordinal), SimpleNamespace(material_group_id=group)
+
+        links = (face(2, 'stock:1'), face(3, 'stock:2'))
+        pairs = (SimpleNamespace(evidence_group_ids=('stock:2', 'stock:1')),)
+        self.assertEqual(_delineated_photos(SimpleNamespace(connected_faces=links), pairs, 4), {3})
+        for altered in (links[:1], (*links, face(1, 'stock:1')), (*links, face(2, 'stock:3'))):
+            with self.assertRaises(ValueError):
+                _delineated_photos(SimpleNamespace(connected_faces=altered), pairs, 4)
 
     def test_guarded_partition_keeps_a_stock_crossing_cell_unassigned(self):
         source_shape = (25, 30)

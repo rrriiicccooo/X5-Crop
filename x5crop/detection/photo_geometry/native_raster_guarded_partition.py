@@ -31,6 +31,7 @@ from .native_raster_raw_guards import (
     guarded_divider_hits_original_intervals,
 )
 from .native_source_material_reference import capture_source_exterior_rgb, source_exterior_front_coordinates
+from .native_stock_color_index import reserve_stock_index, stock_blue_limits
 from .observation_types import NativeSourceExteriorSupport
 from .template_frame_width import NativeCompartmentWidthEvidence
 
@@ -79,6 +80,7 @@ class GuardedRasterDivider:
     material_mask_hex: str
     joins: tuple[NativeMaterialRasterJoin, NativeMaterialRasterJoin]
     color_read: GuardedRasterColorRead
+    certified_interior_hex: str | None = None
 
     def __post_init__(self):
         first, past = self.plan.read_interval
@@ -138,10 +140,32 @@ class GuardedRasterOrdinalEvidence:
                 or sorted((*labels, *unassigned)) != list(range(len(self.original_content_cells)))
                 or tuple(part.ordinal for part in parts) != tuple(range(1, len(parts) + 1))):
             raise ValueError('guarded source ordinals lost a registered original witness or divider')
+        # The source protection pass already reserves and visits every original
+        # cell. Bind that containment to the immutable evidence once. Downstream
+        # windows need only prove containment of each complete bounding box.
+        if self.source_protection is not None:
+            intervals = self.source_protection.source_order_intervals
+            for part, (normal, transverse) in zip(parts, intervals, strict=True):
+                for index in part.witness_indices:
+                    box = self.original_content_cells[index][0]
+                    if not (normal.minimum <= box.top - .5 and box.bottom - .5 <= normal.maximum
+                            and transverse.minimum <= box.left - .5 and box.right - .5 <= transverse.maximum):
+                        raise ValueError('guarded source protection lost an assigned original cell')
 
     @property
     def stock_band_id(self):
         return self.stock_band_attempts[-1]
+
+    @cached_property
+    def confirmed_divider_faces(self):
+        from .native_guarded_material_faces import confirmed_raster_faces
+
+        parts = self.partition.compartments
+        traces = tuple(t for t, _ in parts[0].original_trace_bounds)
+        if self.width_evidence is None or any(tuple(t for t, _ in part.original_trace_bounds) != traces
+                                              for part in parts):
+            return {}
+        return confirmed_raster_faces(self.face_read, self.divider_reads, self.direction, traces)
 
     @cached_property
     def ordinal_roles(self):
@@ -228,6 +252,19 @@ def guarded_exterior_reconciliation_needed(guards, plans):
         for guard in guards)
 
 
+def guarded_roster_admitted(guards, plans, count):
+    if not _ordered_guards(guards):
+        return False
+    excess = len(guards) - count + 1
+    if excess == 0:
+        return True
+    terminal_candidates = sum((
+        guards[0].read_interval[0] < plans[0].normal_interval[1],
+        guards[-1].read_interval[1] > plans[-1].normal_interval[0],
+    ))
+    return 0 < excess <= terminal_candidates
+
+
 def _exterior_faces(front):
     if isinstance(front, GuardedRasterTerminalFront):
         return frozenset(item.observation_id for item in front.original_faces)
@@ -236,10 +273,23 @@ def _exterior_faces(front):
 
 def reconcile_guarded_dividers(guards, fronts, query, original, raw, source_shape, *, count, maximum_gap):
     low, high = (_exterior_faces(front) for front in fronts)
-    paired = tuple(guard for guard in guards if not low.intersection(guard.left_ids)
-                   and not high.intersection(guard.right_ids))
+    low_overlap = tuple(guard for guard in guards if low.intersection(guard.left_ids))
+    high_overlap = tuple(guard for guard in guards if high.intersection(guard.right_ids))
+    if (len(low_overlap) > 1 or len(high_overlap) > 1
+            or low_overlap and low_overlap[0] != guards[0]
+            or high_overlap and high_overlap[0] != guards[-1]
+            or low_overlap and low_overlap == high_overlap):
+        return ()
+    for overlap, front in zip((low_overlap, high_overlap), fronts, strict=True):
+        if overlap:
+            first, past = overlap[0].read_interval
+            if not any(first <= position < past for _, position in front.contacts):
+                return ()
+    paired = tuple(guard for guard in guards if guard not in low_overlap and guard not in high_overlap)
     if len(paired) == len(guards):
         return ()
+    if len(paired) == count-1:
+        return paired if guarded_dividers_between_fronts(paired, fronts) else ()
     observed = low | high | frozenset(identity for guard in guards for identity in (*guard.left_ids, *guard.right_ids))
     missing = []
     for edge in original:
@@ -402,7 +452,7 @@ def reserve_guarded_ordinal_membership(budget, cells, positions):
 
 
 def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_bands, cross_edges, broad_edges,
-        resolutions, measurements, *, template, cross_traces, budget):
+        resolutions, measurements, *, template, cross_traces, budget, prior_exterior=()):
     """Close photographed regions before attributing a role to a candidate."""
     count, direction, maximum_gap = template.count, template.direction, template.gap_prior_px.maximum
     if content is None or count < 2 or field.source_rgb.dtype != np.uint16:
@@ -429,8 +479,20 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     guards = plan_raw_divider_guards(tuple(edges.values()), full, raw, traces, source_limits=(-.5, normal-.5),
         direction=direction, maximum_gap=maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions),
         alternative_budget=budget)
-    if len(guards) != count-1 or not _ordered_guards(guards):
+    if not guarded_roster_admitted(guards, plans, count):
         return None
+    if prior_exterior:
+        low, high = (end.plan.outer_edge_id for end in prior_exterior)
+        interior = tuple(guard for guard in guards if low not in guard.left_ids and high not in guard.right_ids)
+        if len(interior) < count - 1:
+            known = {key for guard in guards for key in (*guard.left_ids, *guard.right_ids)}
+            singles = (plan_original_single_face_guard(edge, query, raw, pixels.shape[:2], maximum_gap=maximum_gap)
+                       for edge in sequence_edges if edge.observation_id not in known)
+            available = sum(1 for extra in singles if extra is not None and all(
+                extra.read_interval[1] < row.read_interval[0] or row.read_interval[1] < extra.read_interval[0]
+                for row in interior))
+            if len(interior) + available < count - 1:
+                return None
     reconcile_exterior = guarded_exterior_reconciliation_needed(guards, plans)
     fronts = []
     source_id = field.source_id
@@ -451,7 +513,7 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
                 return None
         fronts.append(front)
         del capture
-    if any(isinstance(front, GuardedMeasuredTerminalFront) for front in fronts):
+    if len(guards) != count-1 or any(isinstance(front, GuardedMeasuredTerminalFront) for front in fronts):
         guards = reconcile_guarded_dividers(guards, fronts, query, sequence_edges, raw, pixels.shape[:2],
                                            count=count, maximum_gap=maximum_gap)
         if not guards:
@@ -467,15 +529,18 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     scale = query.trace_axis_scale_px_per_mm.maximum
     short_kernel, long_kernel = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)//2
     certificates, masks = [], []
+    box = reserve_stock_index(budget, guards, transverse, reference)
+    stock_limits = stock_blue_limits(planes, box) if box is not None else None
     for guard in guards:
         first, past = guard.read_interval
         region = RasterDividerPlan(first, past, (first,)*transverse, (past,)*transverse, (), None)
         divider = observe_guarded_raster_divider(pixels, region, planes, traces, guard.trace_guards,
-            short_kernel=short_kernel, long_kernel=long_kernel, work_budget=budget)
+            short_kernel=short_kernel, long_kernel=long_kernel, work_budget=budget, stock_limits=stock_limits)
         if (divider is None or not guarded_divider_hits_original_intervals(divider.material, guard)
                 or any(not join.matches_exterior(end.exterior) for join, end in zip(divider.joins, fronts, strict=True))):
             return None
-        certificates.append(GuardedRasterDivider(guard, _pack(divider.material), divider.joins, divider.guarded_color_read))
+        certificates.append(GuardedRasterDivider(guard, _pack(divider.material), divider.joins,
+                                                 divider.guarded_color_read, divider.certified_interior_hex))
         masks.append((divider.first, divider.mask))
     terminals = tuple(_observe_terminal_scene(pixels, front, divider, query, content, budget)
                       for front, divider in zip(fronts, (certificates[0], certificates[-1]), strict=True))

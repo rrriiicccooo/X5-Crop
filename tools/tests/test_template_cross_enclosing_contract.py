@@ -317,6 +317,34 @@ class TemplateCrossEnclosingContractTest(unittest.TestCase):
         self.assertEqual(bounded.support_pair_bindings, ())
         self.assertEqual(bounded.receipt.evaluated_fit_count, 1)
 
+    def test_guarded_conditional_pair_can_only_veto_an_independent_plural_set(self):
+        from x5crop.detection.photo_geometry.template_cross_output_membership import (
+            complete_enclosing_output_members, guarded_enclosing_partition,
+        )
+
+        def edge(role, name, position, *, conditional=False):
+            return replace(binding(role, name, position, role_authorized=False),
+                           trace_position_intervals_px=(FiniteInterval.exact(position),) * 3,
+                           conditional_family_ids=('unresolved-family',) if conditional else ())
+
+        top = (edge(BoundaryRole.TOP, 'upper-a', 100.), edge(BoundaryRole.TOP, 'upper-b', 102.),
+               edge(BoundaryRole.TOP, 'upper-c', 101., conditional=True))
+        bottom = edge(BoundaryRole.BOTTOM, 'lower', 350.)
+        cross = fit_template_cross(aspect_input(template=template(count=3), fixed_height_px=240.,
+                                   top_bindings=top, bottom_bindings=(bottom,)))
+        eligible, checks = guarded_enclosing_partition(cross)
+        self.assertIsNone(complete_enclosing_output_members(cross))
+        self.assertEqual(len(eligible), 2)
+        self.assertFalse(any(f.conditional_family_ids for f in eligible))
+        self.assertEqual(len(checks), 1)
+        index, extra = checks[0]
+        self.assertEqual(extra.conditional_family_ids, ('unresolved-family',))
+        self.assertEqual(extra, cross.enclosing_support_fits[index])
+        self.assertEqual(guarded_enclosing_partition(replace(cross, support_output_eligible=False)), ((), ()))
+        fewer = tuple(f for f in cross.enclosing_support_fits if f != eligible[0])
+        self.assertEqual(guarded_enclosing_partition(replace(cross, enclosing_support_fits=fewer,
+            support_pair_bindings=tuple(f.direct_bindings for f in fewer))), ((), ()))
+
     def test_preclosed_enclosing_pair_cannot_detach_and_recombine(self) -> None:
         result = fit_template_cross(
             aspect_input(

@@ -1007,6 +1007,7 @@ def prepare_template_lane(
         measure_source_material_references(field, sequence_baseline.query,
         direct_separator_bands, resolved_sequence_edges, transition_by_id,
         maximum_gap_px=template.gap_prior_px.maximum, work_budget=material_budget))
+    source_exterior_step_count = len(material_budget.steps)
     source_outer = None if source_material is None else source_material.outer_boundary(
         direct_separator_bands, resolved_sequence_edges, observed_outer_material_boundaries,
         direction=template.direction)
@@ -1068,7 +1069,7 @@ def prepare_template_lane(
             work_budget=material_budget,polarity_source=polarity_views.proof.source)
     guarded_ordinals = None
     if (material_compartments is None and source_material is None and full_source_lane
-            and not material_budget.exhausted and not material_budget.steps
+            and not material_budget.exhausted and len(material_budget.steps) == source_exterior_step_count
             and any(band.material_support_region_count == 3 for band in raw_material_bands)):
         from .native_raster_guarded_partition import observe_guarded_raster_ordinal
 
@@ -1078,7 +1079,8 @@ def prepare_template_lane(
             field, sequence_baseline.query, content_observations, resolved_sequence_edges, raw_material_bands,
             cross_height_edges, broad_material_edges, (*cross_height_edge_resolutions, *broad_material_edge_resolutions),
             original_sequence, template=template,
-            cross_traces=measurement_plan.projected_queries.cross_trace_positions_px, budget=material_budget)
+            cross_traces=measurement_plan.projected_queries.cross_trace_positions_px, budget=material_budget,
+            prior_exterior=source_material_ends)
     leading_role_stage = None
     front_transitions = None
     if (material_compartments is None and guarded_ordinals is None and full_source_lane
@@ -1335,7 +1337,9 @@ def prepare_template_lane(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes,
     )
-    registered = RegisteredTemplateLane(
+    # Keep the measured inputs until the two late native reads have also
+    # been charged. Validate the immutable registration once with both reads.
+    registered_inputs = dict(
         exterior_region_measurement=exterior_region_measurement,
         lane=lane,
         layout=layout,
@@ -1374,7 +1378,6 @@ def prepare_template_lane(
         bottom_cross_bindings=(),
         raw_cross_observations=(),
         cross_boundary_family_resolutions=(),
-        measurement_work=work,
         measurement_plan=measurement_plan,
         sequence_connections=sequence_connections,
         sequence_polarity_views=polarity_views.proof,
@@ -1836,7 +1839,7 @@ def prepare_template_lane(
                     top_measurement, bottom_measurement))
             frame_registration = register_photo_frame_cross_stage(phase=frame_phase,
                 source_width_authority=source_frame_width_authority, sequence_edges=placement_sequence_edges,
-                measurement_sets=registered.measurement_sets, source_extent=field.source_extent,
+                measurement_sets=measurement_sets, source_extent=field.source_extent,
                 width_axis=width_axis, budget=budget, separator_rails=native_rails)
             work = replace(work, photo_frame_cross_role_value_visit_bound=(
                 0 if frame_registration is None else frame_registration.work.source_value_visit_bound))
@@ -1854,7 +1857,7 @@ def prepare_template_lane(
     frame_retained = 0 if frame_registration is None else frame_registration.started_retained_byte_bound
     base_cross = cross
     associations, association_work = associate_coarse_native_lines(
-        registered.coarse_support, registered.measurement_sets, base_cross,
+        coarse_support, measurement_sets, base_cross,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
                                  - work.pixel_query_count - work.peak_source_value_visit_bound),
         maximum_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
@@ -1867,7 +1870,7 @@ def prepare_template_lane(
                        work.native_separator_rail_stage, work.native_source_terminal_work, work.native_compartment_work,
             work.native_divider_work))
     continuity = prepare_native_continuity(
-        field, base_cross, registered.measurement_sets,
+        field, base_cross, measurement_sets,
         maximum_value_visits=max(0, measurement_plan.pixel_bounds.max_pixel_queries
                                  - work.pixel_query_count - work.peak_source_value_visit_bound),
         maximum_temporary_bytes=max(0, measurement_plan.pixel_bounds.max_peak_temporary_bytes
@@ -1884,9 +1887,9 @@ def prepare_template_lane(
     measurement_plan.validate_measurement_receipt(
         pixel_query_count=work.pixel_query_count + work.peak_source_value_visit_bound,
         peak_temporary_bytes=work.peak_temporary_bytes)
-    registered = replace(registered, coarse_native_associations=associations,
-                         native_continuity=continuity, measurement_work=work,
-                         native_divider_ordinals=divider_ordinals)
+    registered = RegisteredTemplateLane(**registered_inputs, coarse_native_associations=associations,
+                                        native_continuity=continuity, measurement_work=work,
+                                        native_divider_ordinals=divider_ordinals)
     context = prepare_template_cross_context(
         registered, base_cross, template=template, phase=phase,
         source_geometry=source_geometry,

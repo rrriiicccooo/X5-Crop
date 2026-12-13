@@ -496,6 +496,9 @@ part of a neighboring photo. The crop still protects the whole visible target ph
 When the original scan independently establishes the photo order and each photo's extent, several interpretations
 can share one fixed crop. Every remaining combination of boundaries must preserve the entire target photo and pass
 its margin checks before the TIFFs can be exported automatically.
+If edge markings obscure a reading, the program can follow the continuous film base in the original scan to
+check the top and bottom edges. An uncertain outer boundary cannot set the crop position. If any such boundary
+would leave visible content outside the chosen crop, the entire scan goes to manual review.
 The shared TIFF crops use independently measured dimensions. The report retains each interpretation's budget
 at its original dimensions for inspection.
 Each boundary's own position and angle ranges determine its complete protection. The box must contain all visible TIFF content,

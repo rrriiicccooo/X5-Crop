@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ...domain import ObservationId
+from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole
 from .native_compartment_work import NativeCompartmentStage
 from .native_film_material import NativeFilmMaterialReference
@@ -77,6 +77,50 @@ class GuardedMaterialFaceRead:
 
 def guarded_face_identity(query, divider):
     return ObservationId(physical_fact_id("guarded-raster-material", query.query_id, divider.plan))
+
+
+def confirmed_raster_faces(read, dividers, direction, traces):
+    """Use the entire registered wall only when both signed faces are unambiguous."""
+    if read is None or not traces or direction not in (-1, 1):
+        return {}
+    count = len(dividers) + 1
+    roles = read.roles(count, direction)
+    by_wall = {}
+    ownership = {}
+    for plan, face in read.connected_faces:
+        ordinal = plan.divider_ordinal
+        if not 1 <= ordinal < count:
+            return {}
+        dark = plan.increasing_side_dark
+        guard = dividers[ordinal-1].plan
+        side = guard.left_ids if dark else guard.right_ids
+        index = plan.role_index(count, direction)
+        if ((index, plan.original_edge_id) not in roles
+                or (face.original_edge_id, face.material_edge_id, face.increasing_side_dark)
+                != (plan.original_edge_id, plan.broad_edge_id, dark)
+                or face.original_edge_id not in side or face.material_edge_id not in side
+                or any(not sample.source_transition_ids for sample in face.samples)):
+            return {}
+        for sample in face.samples:
+            for key in sample.source_transition_ids:
+                if ownership.setdefault(key, index) != index:
+                    return {}
+        wall = by_wall.setdefault(ordinal, {})
+        key = (face.material_group_id, face.original_edge_id, index)
+        side_faces = wall.setdefault(dark, {})
+        complete = tuple(sample.trace for sample in face.samples) == traces
+        side_faces[key] = side_faces.get(key, False) or complete
+    result = {}
+    for ordinal, wall in by_wall.items():
+        if len(wall) != 2 or any(len(side) != 1 or not all(side.values()) for side in wall.values()):
+            continue
+        pair = tuple(next(iter(side)) for side in wall.values())
+        if pair[0][0] != pair[1][0] or pair[0][1] == pair[1][1]:
+            continue
+        first, past = dividers[ordinal-1].plan.read_interval
+        for _, identity, index in pair:
+            result[index] = (identity, FiniteInterval(first-.5, past-.5), frozenset(traces))
+    return result
 
 
 def measure_guarded_raster_width(source_id, query, dividers, read, edges, direction, physical_width, budget):

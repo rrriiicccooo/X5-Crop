@@ -10,6 +10,9 @@ from .template_family_membership import MembershipState
 from .template_cross_model import CrossEvidence
 from .transition_peak_source import same_transition_peak
 
+_PREFLIGHT_VISITS = 4096
+_PREFLIGHT_BYTES = 4096
+
 
 def native_line_alternatives(base):
     """Include failed unions and every searched maximal whole-atom union."""
@@ -66,7 +69,7 @@ def association_work_bound(measurement_sets, base):
                                              for scope in membership.scopes))
     maximum = max((len(item.transition_ids) for item in base.observations), default=0)
     units = points + groups + group_coordinates + raw
-    return 4096 + 128 * units + 64 * (maximum + 8) ** 2, 8192 + 256 * units + 2048 * maximum
+    return _PREFLIGHT_VISITS + 128 * units + 64 * (maximum + 8) ** 2, 8192 + 256 * units + 2048 * maximum
 
 
 def associate_coarse_native_lines(coarse_support, measurement_sets, base, *,
@@ -75,10 +78,13 @@ def associate_coarse_native_lines(coarse_support, measurement_sets, base, *,
     enclosing = coarse_support.enclosing_support
     if enclosing is None:
         return (), CoarseNativeAssociationWork(0, 0, 0, False)
+    if maximum_value_visits < _PREFLIGHT_VISITS or maximum_temporary_bytes < _PREFLIGHT_BYTES:
+        # Even the length scan must fit before visiting the first source group.
+        return (), CoarseNativeAssociationWork(0, 0, 0, True)
     visits, temporary = association_work_bound(measurement_sets, base)
     if visits > maximum_value_visits or temporary > maximum_temporary_bytes:
         # The length-only preflight does not retain an authorized prefix.
-        return (), CoarseNativeAssociationWork(4096, 0, 4096, True)
+        return (), CoarseNativeAssociationWork(_PREFLIGHT_VISITS, 0, _PREFLIGHT_BYTES, True)
     alternatives = native_line_alternatives(base)
     if base.local_refinement_scope_count or base.local_refinement_scopes:
         alternatives = None

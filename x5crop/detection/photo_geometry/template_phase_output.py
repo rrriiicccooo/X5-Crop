@@ -60,7 +60,7 @@ from .template_phase_membership import (
 )
 from .template_phase_model import (
     GlobalLatticeAuthorityEvidence, PhaseCandidateAuthorityProjection,
-    PhaseFailureKind, PhaseFitResult, PhaseFitStatus,
+    PhaseFailureKind, PhaseFitResult, PhaseFitStatus, best_placement_lattice_authority,
 )
 from .template_phase_observations import _refine_local_role_bindings
 from .template_phase_projection import (
@@ -591,7 +591,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     interior_scene_sides = ()
     confirmed_exterior = None
     whole_photo_coverage = None
-    confirmed_divider_faces = None
+    confirmed_divider_faces = guarded.confirmed_divider_faces if guarded is not None and compartment is None else None
     scene_apertures = ()
     if ordinal_roles is None and domain is not None:
         ordinal_roles = domain.native_ordinal_roles
@@ -1400,9 +1400,13 @@ class CompletePhaseOutputProof:
                            or member.phase_assessment is None or member.cross_context is None
                            or tuple(leaf.placement.cross_fit for leaf in group.leaves)
                               != member.cross_context.competition.enclosing_output_members
+                           or tuple(leaf.placement.cross_fit for leaf in group.vetoes)
+                              != tuple(fit for _, fit in member.cross_context.competition.guarded_vetoes)
                            or any(leaf.placement.sequence_fit != member.phase_assessment.best
                                   or leaf.placement.source_scan_geometry != member.cross_context.source_scan_geometry
-                                  for leaf in group.leaves)
+                                  or leaf.placement.global_lattice_authority != best_placement_lattice_authority(
+                                      member.phase_assessment)
+                                  for leaf in (*group.leaves, *group.vetoes))
                            for member, group in zip(active, guarded.groups, strict=True))):
                 raise ValueError('guarded phase output omitted its complete original producer or enclosing supports')
         elif self.common_outputs and (self.bound_exceeded
@@ -1559,7 +1563,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
                     for pair in width.pairs)):
             return None
         intervals = coverage.source_order_intervals
-        compartments, witnesses, direction = evidence.partition.compartments, evidence.ordinal_roles.original_witnesses, evidence.direction
+        compartments, witnesses, direction = evidence.partition.compartments, None, evidence.direction
     elif isinstance(evidence, GuardedRasterOrdinalEvidence):
         return None
     elif isinstance(evidence, DividerOrdinalMeasurement):
@@ -1578,7 +1582,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         compartments, witnesses, direction = evidence.partition.compartments, evidence.roles.original_witnesses, evidence.roles.direction
     else:
         compartments, witnesses, direction = evidence.compartments, evidence.original_witnesses, evidence.direction
-    ordinal_work = 16 * len(witnesses)
+    ordinal_work = 16 * (len(compartments) if witnesses is None else len(witnesses))
     budget_work = 8 * sum(len(output.member_budgets) for output in proof.common_outputs)
     if (len(compartments) != len(proof.common_outputs)
             or intervals and len(intervals) != len(compartments)
@@ -1596,11 +1600,12 @@ def _contained_ordinal_witness_counts(proof, evidence):
             length, normal = intervals[part.ordinal-1]
             if not (left <= normal.minimum < normal.maximum <= right and top <= length.minimum < length.maximum <= bottom):
                 return None
-        for index in part.witness_indices:
-            box, _ = witnesses[index]
-            if not (left <= box.left - .5 and box.right - .5 <= right
-                    and top <= box.top - .5 and box.bottom - .5 <= bottom):
-                return None
+        if witnesses is not None:
+            for index in part.witness_indices:
+                box, _ = witnesses[index]
+                if not (left <= box.left - .5 and box.right - .5 <= right
+                        and top <= box.top - .5 and box.bottom - .5 <= bottom):
+                    return None
         counts.append(len(part.witness_indices))
     return tuple(counts)
 

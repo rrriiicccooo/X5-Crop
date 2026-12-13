@@ -24,6 +24,22 @@ def complete_enclosing_output_members(cross: CrossFitCompetition):
     return None
 
 
+def guarded_enclosing_partition(cross: CrossFitCompetition):
+    """Keep conditional explanations as vetoes, never as positive support."""
+    ordinary = complete_enclosing_output_members(cross)
+    if ordinary:
+        return ordinary, ()
+    fits = cross.enclosing_support_fits
+    if (not cross.support_output_eligible or cross.fit_groups or cross.conditional_fit_groups
+            or not 1 < len(fits) <= MAX_CROSS_PAIRS
+            or tuple(fit.direct_bindings for fit in fits) != cross.support_pair_bindings):
+        return (), ()
+    authorized = tuple(fit for fit in fits if not fit.conditional_family_ids)
+    if len(authorized) < 2:
+        return (), ()
+    return authorized, tuple((i, fit) for i, fit in enumerate(fits) if fit.conditional_family_ids)
+
+
 def complete_scoped_enclosing_output_members(cross: CrossFitCompetition, *, refuted_edges=(), measured_edges=()):
     """The Frame extension admits no nonempty formal AP production group."""
     if not isinstance(cross, CrossFitCompetition):

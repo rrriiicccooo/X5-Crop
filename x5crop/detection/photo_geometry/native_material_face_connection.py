@@ -249,7 +249,11 @@ def observe_native_material_face_connection(pixels, barrier, group_id, original,
     optical_limit = (SPEC.maximum_missing_lattice_steps if guarded_divider is not None
                      and traces == query.trace_positions_px else 0)
     if optical_limit:
-        visits += optical_limit * 3 * samples * (4096 + 128*windows[0] + 128*facet_count)
+        # Each optical retry visits only integer cuts in the original
+        # interval, not the extra RGB rows used by the median kernels.
+        cuts = max(math.floor(pos.maximum + .5) - math.ceil(pos.minimum + .5) + 1
+                   for _, _, pos in ranges)
+        visits += optical_limit * 3 * cuts * (4096 + 128*windows[0] + 128*facet_count)
         optical_storage = optical_limit * (1024 + 24*windows[0])
         retained += optical_storage
         reserve += optical_storage + 256*windows[0]

@@ -38,6 +38,17 @@ class NativeCompartmentFixedWindow:
         if not isinstance(self.long_start_px, FiniteInterval):
             raise ValueError("measured compartment window requires an original start interval")
 
+    @classmethod
+    def within_clear_bounds(cls, bounds, width_axis, fixed_size, mandatory):
+        if bounds is None:
+            return None
+        long_index = int(width_axis == BoundaryAxis.Y)
+        positions = tuple(point[long_index] for point in mandatory)
+        width = fixed_size.output_width_px
+        first = max(bounds.minimum, max(positions) - width)
+        past = min(bounds.maximum - width, min(positions))
+        return cls(FiniteInterval(first, past)) if first <= past else None
+
     def preferred_center(self, width_axis, fixed_size, mandatory):
         long_index = int(width_axis == BoundaryAxis.Y)
         short = tuple(point[1 - long_index] for point in mandatory)

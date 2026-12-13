@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 import math
 import unittest
+from unittest.mock import patch
 
 from x5crop.detection.photo_geometry.coarse_enclosing_model import (
     CoarseEnclosingMeasurementBasis,
@@ -501,6 +502,20 @@ class CoarseNativeAssociationContractTest(unittest.TestCase):
             maximum_value_visits=maximum_value_visits,
             maximum_temporary_bytes=maximum_temporary_bytes,
         )
+
+    def test_insufficient_preflight_does_not_visit_or_charge_a_prefix(self):
+        case = self._case()
+        with patch('x5crop.detection.photo_geometry.coarse_native_association.association_work_bound') as scan:
+            for visits, memory in ((32, 4096), (4096, 4095)):
+                proofs, work = self._associate(case, maximum_value_visits=visits, maximum_temporary_bytes=memory)
+                self.assertFalse(proofs)
+                self.assertTrue(work.bound_exceeded)
+                self.assertEqual((work.value_visit_bound, work.peak_temporary_bytes, work.retained_bytes), (0, 0, 0))
+            scan.assert_not_called()
+        proofs, work = self._associate(case, maximum_value_visits=4096, maximum_temporary_bytes=4096)
+        self.assertFalse(proofs)
+        self.assertTrue(work.bound_exceeded)
+        self.assertEqual((work.value_visit_bound, work.peak_temporary_bytes, work.retained_bytes), (4096, 4096, 0))
 
     def test_complete_same_peak_cross_view_keeps_intervals_and_raw_direction(self) -> None:
         case = self._case()

@@ -138,6 +138,7 @@ class PhaseMemberCrossCompetition:
     failure_kind: CrossFailureKind | None
     aperture_aspect_ratio_authority: ApertureAspectRatioAuthority
     enclosing_output_members: tuple[CrossFit, ...] = ()
+    guarded_vetoes: tuple[tuple[int, CrossFit], ...] = ()
 
     def __post_init__(self):
         if self.enclosing_output_members and (self.status != CrossFitStatus.UNRESOLVED
@@ -147,6 +148,15 @@ class PhaseMemberCrossCompetition:
                        or fit.longitudinal_projection_authority.state != EvidenceState.SUPPORTED
                        for fit in self.enclosing_output_members)):
             raise ValueError("phase member changed its independently eligible enclosing support list")
+        if self.guarded_vetoes:
+            indices = tuple(i for i, _ in self.guarded_vetoes)
+            if (not self.enclosing_output_members or tuple(sorted(set(indices))) != indices
+                    or indices[0] < 0 or indices[-1] >= len(indices) + len(self.enclosing_output_members)
+                    or any(not fit.conditional_family_ids
+                           or fit.boundary_use != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+                           or fit.longitudinal_projection_authority.state != EvidenceState.SUPPORTED
+                           for _, fit in self.guarded_vetoes)):
+                raise ValueError("guarded Cross lost its conditional veto membership")
 
 
 @dataclass(frozen=True)
@@ -194,17 +204,17 @@ class PhaseMemberCrossContext:
         coverage = membership_projection_coverage(registration.membership_receipt,
             registration.observations, (*context.cross_input.top_bindings, *context.cross_input.bottom_bindings))
         membership = registration.membership_receipt
-        supports = ()
+        supports = vetoes = ()
         if retain_guarded_enclosing and cross.status == CrossFitStatus.UNRESOLVED:
-            from .template_cross_output_membership import complete_enclosing_output_members
+            from .template_cross_output_membership import guarded_enclosing_partition
 
-            supports = complete_enclosing_output_members(cross) or ()
+            supports, vetoes = guarded_enclosing_partition(cross)
         return cls(context.source_scan_geometry, context.initial_source_scan_geometry,
             PhaseMemberCrossInput(context.cross_input.template, context.cross_input.fixed_height_px,
                 context.cross_input.canonical_fixed_height_px, context.cross_input.longitudinal_support_domain_groups_px,
                 context.cross_input.photo_support_role_observation_ids),
             PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up, cross.receipt,
-                cross.failure_kind, cross.aperture_aspect_ratio_authority, supports),
+                cross.failure_kind, cross.aperture_aspect_ratio_authority, supports, vetoes),
             None if membership is None else membership.state,
             () if membership is None else tuple(scope.state for scope in membership.scopes),
             coverage is not None, local_cross_refinements_closed(registration.work_receipt),
