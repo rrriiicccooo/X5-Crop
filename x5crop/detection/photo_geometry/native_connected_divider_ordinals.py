@@ -17,6 +17,10 @@ from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
 from .native_film_material import paired_stock_color_planes
+from .native_guarded_divider_scenes import GuardedDividerSceneRead, measure_guarded_divider_scenes
+from .native_guarded_divider_width import (
+    GuardedDividerWidthRead, measure_guarded_divider_width, plan_guarded_divider_width,
+)
 from .native_material_compartments import observe_material_partition
 from .native_optical_compartments import (
     OpticalStockCorePlan, optical_compartment_kernels, optical_compartment_rail_connections,
@@ -54,6 +58,32 @@ class ConnectedDividerOrdinalRead:
     optical_median_blocks: tuple[tuple[str, ...], tuple[str, ...]]
     connected_rails: ConnectedOpticalRails
     raw_guards: tuple[RawDividerGuard, ...] = ()
+    width: GuardedDividerWidthRead | None = None
+    interior_scenes: GuardedDividerSceneRead | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GuardedDividerEvidenceWork:
+    parent: object
+    scope_visits: int
+    scope_temporary_bytes: int
+
+    @property
+    def source_id(self):
+        return self.parent.source_id
+
+    @property
+    def remaining_visits(self):
+        return max(0, self.parent.remaining_visits - self.scope_visits)
+
+    @property
+    def remaining_bytes(self):
+        return max(0, self.parent.remaining_bytes - self.scope_temporary_bytes)
+
+    def reserve(self, stage, visits, temporary, *, retain=0):
+        # Optional source evidence must leave the existing ordinal scan paid.
+        return (visits <= self.remaining_visits and temporary <= self.remaining_bytes
+                and self.parent.reserve(stage, visits, temporary, retain=retain))
 
 
 def _stock_face(shape, query, edges, raw, width, local):
@@ -173,13 +203,13 @@ def _guarded_stock_origin(shape, query, edges, raw, measurements, bands, resolut
                          and all(guard.read_interval[0] <= first < past <= guard.read_interval[1]
                                  for _, first, past in windows))
         if len(matching) == 1:
-            return donor.observation_id, windows, stripe_intervals, guards, matching[0]
+            return donor, windows, stripe_intervals, guards, matching[0]
     return None
 
 
 def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, raw, measurements,
-                                       template, work, *, all_edges, bands, resolutions, replay=None,
-                                       replay_scene_colors=None, original_scene_colors=()):
+                                       template, work, *, all_edges, bands, resolutions, scope_work=(0, 0), replay=None,
+                                       replay_scene_colors=None, original_scene_colors=(), replay_width=None):
     scale = query.boundary_axis_scale_px_per_mm.maximum
     local = SPEC.local_window_px(scale)
     short = SPEC.transition_gap_px(scale)
@@ -197,7 +227,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         guarded = _guarded_stock_origin(shape, query, all_edges, raw, measurements, bands, resolutions, template, work)
         if guarded is None:
             return None
-        identity, windows, stripe_intervals, guards, donor_index = guarded
+        donor, windows, stripe_intervals, guards, donor_index = guarded
+        identity = donor.observation_id
         minimum_length = 2 * short
     samples = sum(past - first for _, first, past in windows)
     # The planning tables have been released. Keep only the selected raw
@@ -210,16 +241,16 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                         retain + 65536 * samples, retain=retain):
         return None
     if replay is None:
-        colors = np.concatenate([source[first:past, trace] for trace, first, past in windows])
+        stock_colors = np.concatenate([source[first:past, trace] for trace, first, past in windows])
     else:
         if (identity, windows, guards) != (replay.stock.observation_id, replay.stock.normal_windows, replay.raw_guards):
             return None
-        colors = _read_rgb(replay.stock.original_rgb_hex, (samples,))
-    planes = paired_stock_color_planes(colors.astype(np.float64))
+        stock_colors = _read_rgb(replay.stock.original_rgb_hex, (samples,))
+    planes = paired_stock_color_planes(stock_colors.astype(np.float64))
     if not planes:
         return None
 
-    stock = DividerOpticalStockRead(identity, windows, _rgb_bytes(colors), planes)
+    stock = DividerOpticalStockRead(identity, windows, _rgb_bytes(stock_colors), planes)
     if replay is None:
         registered = _stock_interval_registration(source, query, stock, work, minimum_length=minimum_length,
                                                   row_intervals=stripe_intervals)
@@ -317,6 +348,20 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         return None
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
         tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
+    measured_width = None
+    interior_scenes = None
+    if guards:
+        additional = GuardedDividerEvidenceWork(work, *scope_work)
+        plans = plan_guarded_divider_width(guards, walls, query, template, all_edges, resolutions, additional)
+        if plans:
+            if replay is None:
+                measured_width = measure_guarded_divider_width(source, walls, donor, query, template, plans,
+                    all_edges, raw, hull, additional)
+            else:
+                measured_width = replay_width(replay.width, shape, walls, donor, query, template,
+                    plans, all_edges, raw, hull, additional)
+        interior_scenes = measure_guarded_divider_scenes(source, guards, roles, colors, stock_colors, hull,
+            rails, connected_depths, additional, replay=None if replay is None else replay.interior_scenes)
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
-                                      tuple(tuple(rows) for rows in medians), rails, guards)
+        tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes)
     return read, tuple(colors), partition, roles

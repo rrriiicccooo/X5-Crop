@@ -1,16 +1,17 @@
 """Replay bounded original divider measurements and their source ordinals."""
 
 from types import SimpleNamespace
+import math
 
 import numpy as np
 
 from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.detection.photo_geometry.aggregate_edge_support import placement_sequence_edges_with_material_support
 from x5crop.detection.photo_geometry.model import (
-    BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
+    BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
 )
 from x5crop.detection.photo_geometry.native_aperture_raster import (
-    _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
+    _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory, stock_reference_sampling,
 )
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import (
     _read_rgb as read_optical_rgb, clipped_optical_terminal_plan, measure_clipped_optical_compartments,
@@ -22,7 +23,10 @@ from x5crop.detection.photo_geometry.native_divider_ordinal import (
     plan_divider_stock, reserve_divider_ordinal_plan, source_divider_plans,
 )
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
+from x5crop.detection.photo_geometry.native_guarded_divider_width import guarded_wall_id, guarded_width_evidence
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
+from x5crop.detection.photo_geometry.native_material_direct_rails import extend_measured_material_at_traces
+from x5crop.detection.photo_geometry.native_material_face_connection import observe_native_material_face_connection
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.native_connected_divider_ordinals import measure_connected_divider_ordinals
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
@@ -32,7 +36,9 @@ from x5crop.detection.photo_geometry.observation_types import SeparatorBandMeasu
 from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence, apply_sequence_connections
 from x5crop.io.tiff import read_tiff
 
-from .native_compartment_validation import _RasterWorkReplay, _registered_raster_inputs
+from .native_compartment_validation import (
+    _RasterWorkReplay, _available_stage, _face_region, _planned_stage, _registered_raster_inputs, _replay_stock_work,
+)
 from .native_optical_compartment_validation import replay_measured_scene_cells
 from .native_scanner_stock_validation import _raw_rgb
 
@@ -63,6 +69,58 @@ def _replay_scene_colors(proof, shape, occupancy, query, planes, work):
     return replay_measured_scene_cells(expected,proof.original_scene_colors,query,planes)
 
 
+def _replay_guarded_width(read, shape, walls, donor, query, template, plans, edges, raw, planes, work):
+    if read is None or len(read.references) != 2:
+        raise ValueError('guarded divider width lost its original two-scale donor')
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    radii = (SPEC.local_window_px(scale) - 1) // 2, (SPEC.broad_material_window_px(scale) - 1) // 2
+    inputs = SimpleNamespace(query=query, source_edges=edges, points=raw)
+    for radius, reference in zip(radii, read.references, strict=True):
+        sampling = stock_reference_sampling(shape, donor, edges, raw, query.trace_positions_px, radius)
+        if sampling is None or sampling[1] > work.remaining_visits or sampling[2] > work.remaining_bytes:
+            if reference is not None:
+                raise ValueError('guarded divider width used an unpaid stock reference')
+            continue
+        _replay_stock_work(donor, reference, radius, SimpleNamespace(source_shape=shape), inputs, work,
+                           NativeCompartmentStage.FILM_REFERENCE)
+    if any(item is None for item in read.references) or radii[0] >= radii[1]:
+        if read.faces or read.evidence is not None:
+            raise ValueError('guarded divider width lacks two independent material scales')
+        return read
+    if len(plans) != len(read.faces):
+        raise ValueError('guarded divider width omitted a planned raw face')
+    pixels = SimpleNamespace(shape=shape)
+    traces = query.trace_positions_px
+    for (index, increasing, direct, peer), link in zip(plans, read.faces, strict=True):
+        group = guarded_wall_id(query, index)
+        core_work = _planned_stage(extend_measured_material_at_traces, pixels, walls[index], (direct, peer),
+                                 planes, traces, radius=radii[0])
+        paid_core = core_work is not None and core_work[1] <= work.remaining_visits and core_work[2] <= work.remaining_bytes
+        if paid_core:
+            stage, visits, temporary, retained = core_work
+            work.reserve(stage, visits, temporary, retain=retained)
+        face_work = _planned_stage(observe_native_material_face_connection, pixels, None, group, direct, peer,
+                                   raw, read.references, query, increasing_side_dark=increasing)
+        paid_face = (paid_core and face_work is not None and face_work[1] <= work.remaining_visits
+                     and face_work[2] <= work.remaining_bytes and _available_stage(face_work, work.parent))
+        if paid_face:
+            stage, visits, temporary, retained = face_work
+            work.reserve(stage, visits, temporary, retain=retained)
+        if link is not None:
+            points = {identity: (raw[identity].trace_coordinate_px, raw[identity].physical_position_interval_px)
+                      for identity in (*direct.transition_ids, *peer.transition_ids) if identity in raw}
+            if (not paid_face or (link.material_group_id, link.increasing_side_dark,
+                    link.original_edge_id, link.material_edge_id) != (group, increasing, direct.observation_id,
+                                                                      peer.observation_id)
+                    or any(not math.isfinite(sample.minimum_signed_material_contrast_codes)
+                           or sample.minimum_signed_material_contrast_codes <= NATIVE_CODE for sample in link.samples)
+                    or _face_region(link, edges, points, traces) != link.shared_native_region):
+                raise ValueError('guarded divider width changed its original raw face or signed material support')
+    if read.evidence != guarded_width_evidence(work.source_id, query, template, plans, read.faces, edges):
+        raise ValueError('guarded divider width changed its independent source envelope')
+    return read
+
+
 def _validate_committed_roles(proof, lane, *, read_proof):
     # Older scope records may predate the measurement. Every scope that
     # consumes it must consume this exact original physical partition.
@@ -83,6 +141,13 @@ def _finish_replay(proof, budget, work_data, lane, read_proof):
         raise ValueError('divider proof changed its complete work cursor')
     _validate_committed_roles(proof, lane, read_proof=read_proof)
     return proof
+
+
+def _remaining_scope_work(work_data):
+    final = work_data.steps[-1]
+    if final.stage != NativeCompartmentStage.SOURCE_MEMBERSHIP or final.new_retained_byte_bound:
+        raise ValueError('divider proof has no paid source role check')
+    return final.value_visit_bound, final.live_byte_bound - work_data.retained_bytes
 
 
 def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
@@ -129,7 +194,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
         measured = measure_connected_divider_ordinals(None, shape, data.query, occupancy, edges, data.points,
             original, template, budget, all_edges=all_edges, bands=data.raw_bands, resolutions=resolutions,
             replay=connected, replay_scene_colors=replay_measured_scene_cells,
-            original_scene_colors=proof.original_scene_colors)
+            original_scene_colors=proof.original_scene_colors, replay_width=_replay_guarded_width,
+            scope_work=_remaining_scope_work(work_data))
         if measured != (connected, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
@@ -185,7 +251,7 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
         persistent_input_bytes=work.persistent_input_bytes,maximum_temporary_bytes=work.maximum_temporary_bytes)
     measured=measure_divider_ordinals(SimpleNamespace(source_id=work.source_id,source_rgb=rgb),data.query,occupancy,
         edges,all_edges,data.points,data.raw_bands,original,compiled.template_spec,budget,
-        resolutions=(*data.cross_resolutions, *data.broad_resolutions))
+        resolutions=(*data.cross_resolutions, *data.broad_resolutions), scope_work=_remaining_scope_work(work))
     if measured!=proof or tuple(budget.steps)!=work.steps[:-1]:
         raise ValueError('divider ordinals do not reproduce from the original TIFF')
     raw_qualification = lane['primary_output_qualification']

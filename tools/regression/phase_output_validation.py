@@ -13,6 +13,7 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, Qu
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
 from x5crop.detection.photo_geometry.observation_types import BasicAxisProfile, SeparatorBandObservation
 from x5crop.detection.photo_geometry.native_aperture_compartments import NativeApertureCompartmentEvidence
+from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -490,6 +491,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
     raw_guarded = production.get("guarded_raster_ordinals")
     guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
+    raw_divider = production.get("native_divider_ordinals")
+    divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     cross = read_proof(lane["cross_competition"], CrossFitCompetition)
     production_live = production.get("complete_phase_live_bytes")
     should_start_production = (len(measurement["source_lanes"]) == 1 and (guarded is not None or compartments is not None
@@ -775,6 +778,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         cross_input=cross_input,
         native_aperture_compartments=compartments,
         guarded_raster_ordinals=guarded,
+        native_divider_ordinals=divider,
         initial_cross_source_input=capture, output_slot_count=phase.template.count,
         source_frame_width_authority=read_proof(lane['source_frame_width_authority'],SourceFrameWidthAuthority),
         sequence_edges=inputs.observations,

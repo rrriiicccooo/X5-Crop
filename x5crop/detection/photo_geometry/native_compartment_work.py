@@ -23,6 +23,8 @@ class NativeCompartmentStage(StrEnum):
     GUARDED_MATERIAL_FACE_MASK = "guarded_material_face_mask"
     MATERIAL_FACE_CORE = "material_face_core"
     MATERIAL_FACE_SAMPLE = "material_face_sample"
+    INTERIOR_SCENE_PLAN = "interior_scene_plan"
+    INTERIOR_SCENE_READ = "interior_scene_read"
     SOURCE_MEMBERSHIP = "source_membership"
     APERTURE_FRONT_TRACES = "aperture_front_traces"
     APERTURE_FRONT_NEIGHBORHOOD = "aperture_front_neighborhood"

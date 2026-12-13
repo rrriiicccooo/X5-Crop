@@ -71,6 +71,16 @@ class DividerOrdinalMeasurement:
     clipped_optical: ClippedOpticalCompartmentRead | None = None
     connected_optical: ConnectedDividerOrdinalRead | None = None
 
+    @property
+    def width_evidence(self):
+        width = None if self.connected_optical is None else self.connected_optical.width
+        return None if width is None else width.evidence
+
+    @property
+    def interior_scene_sides(self):
+        scenes = None if self.connected_optical is None else self.connected_optical.interior_scenes
+        return () if scenes is None else scenes.supported_sides
+
     def __post_init__(self) -> None:
         optical = self.clipped_optical if self.clipped_optical is not None else self.connected_optical
         if (not self.source_id or not self.lane_id or not self.query_id
@@ -99,6 +109,11 @@ class DividerOrdinalMeasurement:
                     or (rails.source_trace_length, rails.source_normal_length) != self.source_shape
                     or rails.contact_id != self.connected_optical.stock.observation_id or rails.protected_trace_windows):
                 raise ValueError('source divider rails lost their original source or stock wall')
+            width = self.width_evidence
+            if ((self.connected_optical.width is not None or self.connected_optical.interior_scenes is not None)
+                    and not self.connected_optical.raw_guards
+                    or width is not None and (width.source_id, width.lane_id) != (self.source_id, self.lane_id)):
+                raise ValueError('source divider evidence lost its original stock walls or lane')
 
 
 def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work):
@@ -239,7 +254,7 @@ def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work):
 
 
 def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges, raw, raw_bands,
-                            measurements, template, work, *, resolutions=()):
+                            measurements, template, work, *, resolutions=(), scope_work=(0, 0)):
     if (occupancy is None or template.count < 2 or field.source_rgb.dtype != np.uint16
             or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work)):
         return None
@@ -261,7 +276,7 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     if len(plans) < template.count - 1:
         result = measure_connected_divider_ordinals(source, source.shape[:2], query, occupancy,
             sequence_edges, raw, measurements, template, work, all_edges=all_edges, bands=raw_bands,
-            resolutions=resolutions)
+            resolutions=resolutions, scope_work=scope_work)
         if result is None:
             return None
         optical, colors, partition, roles = result

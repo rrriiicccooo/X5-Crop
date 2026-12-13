@@ -532,8 +532,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     ordinal_roles = compartment.ordinal_roles if compartment is not None else (
         None if guarded is None else guarded.ordinal_roles)
     domain = lane.phase_input.source_domain
+    interior_scene_sides = ()
     if ordinal_roles is None and domain is not None:
         ordinal_roles = domain.native_ordinal_roles
+        divider = getattr(lane, 'native_divider_ordinals', None)
+        if divider is not None:
+            interior_scene_sides = divider.interior_scene_sides
     terminal_protections = (() if domain is None else tuple(
         item for item in domain.terminal_stock_protections
         if item.terminal_exterior_px is not None or item.incompatible_inner is not None))
@@ -602,7 +606,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         raw_edges = {edge.observation_id: edge for edge in observations}
         transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale) // 2
         conflicts, ordinal_work = ordinal_roles.role_conflicts(variants, raw_edges,
-            transition_guard_px=transition_guard, work_limit=work_limit - spent)
+            transition_guard_px=transition_guard, work_limit=work_limit - spent,
+            interior_scene_sides=interior_scene_sides)
         return conflicts, spent + ordinal_work
 
     def result():
@@ -1472,6 +1477,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     active = tuple(proof for proof in proofs if proof.physical_refutation is None)
     compartment = getattr(lane, 'native_aperture_compartments', None)
     compartment_width = None if compartment is None else compartment.width_evidence
+    divider = getattr(lane, 'native_divider_ordinals', None)
+    if compartment_width is None and divider is not None:
+        compartment_width = divider.width_evidence
 
     def source_size(members):
         nonlocal exceeded, size_reserved_bytes

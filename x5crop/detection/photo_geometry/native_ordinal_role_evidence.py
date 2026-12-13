@@ -65,19 +65,24 @@ class NativeOrdinalRoleEvidence:
             frontiers.append((starting, ending))
         return tuple(frontiers)
 
-    def _scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing):
+    def _scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing, *, require_all=False):
         regions = raw_role_projection_regions(edge, shapes)
         if not regions:
             return None
+        conflict = None
         for box, parent in witnesses:
             interval = project_role_at_cell(regions, box)
             if (interval.maximum < box.top-.5 if source_increasing else interval.minimum > box.bottom-.5):
-                return NativeSceneRoleRefutation(role_index, edge.observation_id,
-                    parent, box, interval)
-        return None
+                if conflict is None:
+                    conflict = NativeSceneRoleRefutation(role_index, edge.observation_id, parent, box, interval)
+                if not require_all:
+                    return conflict
+            elif require_all:
+                return None
+        return conflict
 
     def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
-                       target_role_indices=None):
+                       target_role_indices=None, interior_scene_sides=()):
         if not variants or any(fit.template.direction != self.direction
                                or fit.template.count != len(self.compartments) for fit in variants):
             return (), 0
@@ -85,7 +90,7 @@ class NativeOrdinalRoleEvidence:
         for index in range(2 * len(self.compartments)):
             if index in unowned_roles or target_role_indices is not None and index not in target_role_indices:
                 continue
-            per_role = 4 + len(variants)
+            per_role = 4 + len(variants) + len(interior_scene_sides)
             if per_role > work_limit - spent:
                 break
             spent += per_role
@@ -102,9 +107,22 @@ class NativeOrdinalRoleEvidence:
             position = index // 2
             part = self.compartments[position if self.direction > 0 else -position-1]
             if part.source_normal_extent_px.contains(edge.canonical_position_px):
+                source_increasing = bool(index % 2) == (self.direction > 0)
+                interior = None if not interior_scene_sides else next((side for side in interior_scene_sides
+                    if (side.ordinal, side.increasing_side) == (part.ordinal, source_increasing)), None)
+                if interior is not None:
+                    witnesses = tuple((self.original_witnesses[at][0], self.original_scene_parents[at])
+                                      for at in interior.witnesses)
+                    cost = 16 * len(witnesses) * (2 + len(shapes))
+                    if cost > work_limit - spent:
+                        break
+                    spent += cost
+                    conflict = self._scene_role_conflict(index, edge, shapes, witnesses, source_increasing,
+                                                         require_all=True)
+                    if conflict is not None:
+                        return (conflict,), spent
                 if not self.allow_scene_role_refutation and not self.verified_terminal_scenes:
                     continue
-                source_increasing = bool(index % 2) == (self.direction > 0)
                 if self.allow_scene_role_refutation:
                     indexes = self.extreme_scene_witnesses[part.ordinal-1][int(source_increasing)]
                     witnesses = tuple((self.original_witnesses[witness][0], self.original_scene_parents[witness])

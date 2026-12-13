@@ -12,10 +12,12 @@ from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from x5crop.detection.photo_geometry.native_aperture_raster import _registered_width_face_plans
 from x5crop.detection.photo_geometry.native_aperture_terminals import TerminalReadPlan
-from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_guarded_exterior import (
     GuardedMeasuredTerminalFront, guarded_exterior_edge_plans, guarded_exterior_read, observe_guarded_exterior_read,
 )
+from x5crop.detection.photo_geometry.native_connected_divider_ordinals import GuardedDividerEvidenceWork
+from x5crop.detection.photo_geometry.native_guarded_divider_width import _registered_face
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     GuardedDividerFaceAttempt, GuardedMaterialFaceRead, guarded_material_face_plans,
 )
@@ -29,10 +31,11 @@ from x5crop.detection.photo_geometry.native_material_direct_rails import (
 from x5crop.detection.photo_geometry.native_material_face_connection import (
     NativeMaterialFaceSample, _read_guarded_optical_face, verify_guarded_optical_face,
 )
+from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import _bind_terminal_front
 from x5crop.detection.photo_geometry.native_source_material_reference import capture_source_exterior_rgb
-from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
+from x5crop.detection.photo_geometry.observation_types import AggregateEdgeResolutionKind, BoundaryEdgeMeasurementBasis
 
 from tools.regression.native_compartment_validation import _replay_raster_mask
 
@@ -239,6 +242,59 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         last_link.compatible_existing_edge_ids = (last.observation_id, first.observation_id)
         self.assertEqual(_registered_width_face_plans(groups, edges, (first_link, last_link), (),
             work_budget=self._budget()), ())
+
+    def test_guarded_width_groups_only_contained_original_edges(self):
+        traces = (20, 32, 44, 56, 68, 80)
+        full = SimpleNamespace(observation_id=ObservationId('edge:full'),
+            measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE, polarity=1,
+            qualified_anchor_roles=(BoundaryRole.START,), trace_coordinates_px=traces,
+            transition_ids=tuple(ObservationId(f'raw:{trace}') for trace in traces),
+            effective_full_position_interval_px=FiniteInterval(45, 55),
+            physical_line_region=object(), full_direction_interval_degrees=FiniteInterval.exact(0),
+            raw_evidence_group_id=ObservationId('raw-group:1'))
+        alias = SimpleNamespace(**vars(full))
+        alias.observation_id = ObservationId('edge:contained')
+        alias.transition_ids = full.transition_ids[1:]
+        alias.trace_coordinates_px = traces[1:]
+        peer = SimpleNamespace(**vars(full))
+        peer.observation_id = ObservationId('edge:peer')
+        peer.measurement_basis = BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
+        edges = {edge.observation_id: edge for edge in (full, alias, peer)}
+        registrations = {peer.observation_id: SimpleNamespace(final_edge_observation_id=None,
+            compatible_existing_edge_ids=(alias.observation_id, full.observation_id),
+            kind=AggregateEdgeResolutionKind.AMBIGUOUS_EXISTING_MATCH)}
+        self.assertEqual(_registered_face(tuple(edges), BoundaryRole.START, 1, edges, registrations, traces),
+                         (full, peer))
+        alias.transition_ids = (ObservationId('raw:other'), *alias.transition_ids[1:])
+        self.assertIsNone(_registered_face(tuple(edges), BoundaryRole.START, 1, edges, registrations, traces))
+
+    def test_guarded_width_cannot_spend_the_existing_ordinal_scan_reserve(self):
+        budget = NativeCompartmentBudget('source:test', 'lane:test', available_value_visits=100,
+            persistent_input_bytes=0, maximum_temporary_bytes=100)
+        width = GuardedDividerEvidenceWork(budget, 40, 60)
+        stage = NativeCompartmentStage.MATERIAL_FACE_PLAN
+        self.assertFalse(width.reserve(stage, 61, 10))
+        self.assertFalse(width.reserve(stage, 10, 41))
+        self.assertTrue(width.reserve(stage, 60, 40, retain=40))
+        self.assertTrue(budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, 40, 60))
+
+    def test_guarded_interior_scene_refutation_checks_every_region(self):
+        direction = FiniteInterval.exact(0.0)
+        edge = SimpleNamespace(observation_id=ObservationId('edge:1'), full_direction_interval_degrees=direction,
+            effective_full_position_interval_px=FiniteInterval(10, 12), position_protection_interval_px=None,
+            reference_trace_px=0.0, physical_line_region=None)
+        line = SimpleNamespace(fit_direction_interval_degrees=direction, reference_trace_px=0.0,
+            physical_line_region=None, sequence_connection_constraint=None)
+        bindings = (SimpleNamespace(observation_id=edge.observation_id, line_evidence=line,
+                                    full_position_interval_px=FiniteInterval(11, 13)),)
+        roles = NativeOrdinalRoleEvidence(1, (), (), (), ())
+        witnesses = ((Box(0, 15, 2, 17), ObservationId('cell:1')),
+                     (Box(3, 16, 5, 19), ObservationId('cell:2')),
+                     (Box(6, 17, 8, 20), ObservationId('cell:3')))
+        self.assertIsNotNone(roles._scene_role_conflict(1, edge, bindings, witnesses, True, require_all=True))
+        overlap = (Box(3, 11, 5, 13), ObservationId('cell:2'))
+        self.assertIsNone(roles._scene_role_conflict(1, edge, bindings,
+            (witnesses[0], overlap, witnesses[2]), True, require_all=True))
 
     def test_report_replay_rejects_an_altered_material_mask_with_the_same_outer_bounds(self):
         divider = self._measure(self._pixels())

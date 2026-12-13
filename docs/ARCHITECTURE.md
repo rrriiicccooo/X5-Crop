@@ -4165,6 +4165,20 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 逐线规划与成功返回的原边和测线账本共用原长轴竞争额度。规划表释放后只保留所选读区及原测线。
 局部核验按原区间在核心内的真实长度计费。报告 schema 为 272。
 
+`native_guarded_divider_width.py` 可测量由四道彼此独立的实测片基分隔界定的两格完整照片宽度。
+各接面在原片基列内复用同源两尺度供样，结合原直接边、已有登记关系和全部有符号原测线核验。
+同源直接边只有原测线严格包含、物理证据组相同且原位置包络完全容纳时才共计为一面。
+已有唯一登记的跨高 aggregate 可核验对应直接边的同一接面，所有原直接测线仍须通过。
+按原分隔顺序安排成对读区，各宽度沿用原直接边的完整位置区间。普通报告核验登记、原测线、宽度与
+付费账本，黄金验证从原 TIFF 复测。追加读数须保留原照片序号检查所需预算。共有 W 仍须逐成员接受
+原生资格、独立 H、完整窗口、内容及余量检查。报告 schema 为 273。
+
+`native_guarded_divider_scenes.py` 在两道已证分隔之间独立核验内部照片的原始场景。每个候选格须离开两道
+分隔的完整原读区与宽核余量，并处在两侧连续扫描轨及原测线之内。源 RGB、二维纹理和三区归属均须通过。
+场景在每侧各按原图位置顺序读到一份三区证据，单区候选数最多等于原分隔测线数，所有原读区随报告复算。
+只在完整历史核验阶段使用这些内部场景。原登记及其实际变体保留同一原边，全包络与三区场景均矛盾时，
+此成员记为物理反证并保留原历史记录。原首末格证据、早期候选选择与输出资格各沿用原合同。
+
 原生长轴已独立闭合且完整短轴仍有多种解释时，`native_scoped_optical_coverage.py` 可沿同一分隔证明的两侧
 连续扫描轨核验每格的原图外部。逐格只扫描已获权的完整原生长轴区间与实测分隔区的交集，所有采样列所在
 区块须同时具备两侧原轨。色带读数导致固定窗口余量不足时，只复测挡住窗口的原列。原列上的有符号切点须与
@@ -5139,6 +5153,8 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_divider_ordinal.py` | 同查询原始分隔边对、片基连通分区、照片序号反证及扫描外缘接点 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_connected_divider_ordinals.py` | 单条原生面和逐测线分隔边对的片基供样、双侧边轨连通与照片序号证明 |
+| `photo_geometry/native_guarded_divider_width.py` | 从四道独立原图分隔的接面量取两个完整照片宽度，供共有原生尺寸检查 |
+| `photo_geometry/native_guarded_divider_scenes.py` | 同图两道实测分隔内的原生三区场景及全部历史变体的边界反证输入 |
 | `photo_geometry/native_scoped_optical_coverage.py` | 原生照片域内的双侧扫描轨、逐原列有符号外域、固定窗口保护复算 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

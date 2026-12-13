@@ -50,6 +50,7 @@ class _OpticalWall:
     support: FiniteInterval
     sides: tuple[NativeOpticalRailSide, NativeOpticalRailSide]
     exact_anchor: NativeContactExteriorAnchor | None = None
+    original_stock_columns: tuple[int, int] = (0, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,8 +169,10 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
     first = plan.core_interval[0]
     patched = stock.copy()
     closed = []
+    original_low, original_high = 0, stock.shape[1]
     rows = range(round(extent.minimum + .5) - first, round(extent.maximum + .5) - first)
     def attach(row):
+        nonlocal original_low, original_high
         raw = rgb[row]
         material = stock[row]
         before = _bridge_column(raw, material, sides[0], maximum, plan.exterior_kernels)
@@ -177,6 +180,8 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
         if before is not None and after is not None:
             patched[row, :before] = True
             patched[row, len(raw) - after:] = True
+            original_low = max(original_low, before)
+            original_high = min(original_high, len(raw) - after)
             return True
         return False
 
@@ -195,7 +200,7 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
                             for positions, side in zip(depths, sides, strict=True)):
                         attach(row)
             return _OpticalWall(first, patched, FiniteInterval(first + joined[0] - .5, first + joined[-1] + .5),
-                                sides, exact_anchor)
+                                sides, exact_anchor, (original_low, original_high))
     return None
 
 
