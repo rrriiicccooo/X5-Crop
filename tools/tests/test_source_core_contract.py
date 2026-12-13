@@ -111,8 +111,8 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
         yxs = rng.integers(0, 65536, size=(257, 131, 3), dtype=np.uint16)
         params = BaseGrayParameters(maximum_percentile_samples=10_000)
 
-        for source in (yxs, yxs[::-1, ::-1], yxs.transpose(1, 0, 2)):
-            with self.subTest(contiguous=source.flags.c_contiguous):
+        for source in (yxs, yxs[::-1, ::-1], yxs.transpose(1, 0, 2), np.rot90(yxs)):
+            with self.subTest(strides=source.strides):
                 rgb = source.astype(np.float32)
                 reference = (
                     params.red_weight * rgb[..., 0]
@@ -130,9 +130,9 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
                     255,
                 ).astype(np.uint8)
 
-                self.assertTrue(
-                    np.array_equal(make_base_gray_u8(source, params), expected)
-                )
+                result = make_base_gray_u8(source, params)
+                np.testing.assert_array_equal(result, expected)
+                self.assertTrue(result.flags.c_contiguous)
 
     def test_design_apertures_count_and_tolerance_are_typed(self) -> None:
         expected = {

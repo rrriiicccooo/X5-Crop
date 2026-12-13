@@ -24,6 +24,28 @@ _LANE_MEASUREMENT_PATHS = (
     ("independent_phase_review", "cross_runner_parent_context", "measurement_work", "contact_material_stage", "normal_baseline"),
 )
 
+# A None inside a schema path matches the entries in that list.
+_LANE_PROOF_PATHS = (
+    ("contact_material_stage",),
+    ("independent_phase_review", "cross_runner_parent_context", "measurement_work", "contact_material_stage"),
+    ("common_h_output", "placements", None, "photo_frame_measurement_scope"),
+    ("common_h_output", "placements", None, "photo_frame_measurement_scope", "domain", "lattice_input"),
+    ("common_h_output", "placements", None, "sequence_fit"),
+    ("common_h_output", "outer_placement", "sequence_fit"),
+    ("common_h_output", "photo_frame_cross", "lattice_domain_input"),
+    ("common_h_output", "photo_frame_cross", "lattice_domain_input", "fit"),
+    ("common_h_output", "photo_frame_cross", "frame_scopes", None),
+    ("common_h_output", "photo_frame_cross", "registrations", None),
+    ("common_h_output", "photo_frame_cross", "registrations", None, "scope"),
+    ("common_h_output", "photo_frame_cross", "assessments", None, "registration"),
+    ("common_h_output", "photo_frame_cross", "assessments", None, "cross_input", "photo_frame_measurement_scope"),
+    ("fixed_window_center_review", "parent_placement", "sequence_fit"),
+    ("retained_adjacency_assessments", None, "fit"),
+)
+_MAX_PROOF_LIST_ENTRIES = 8192
+_MAX_SHARED_ENCODINGS = 1024
+_MAX_SHARED_ENCODING_BYTES = 64 * 1024 * 1024
+
 
 def append_report_jsonl(path: Path, result: dict[str, Any]) -> None:
     if not result:
@@ -62,38 +84,92 @@ def _measurement_locations(
                     yield path, current
 
 
-def _encode_shared_measurements(result: dict[str, Any]) -> list[bytes] | None:
+def _proof_locations(result: dict[str, Any]) -> Iterator[tuple[tuple[str | int, ...], dict[str, Any]]]:
+    if type(result) is not dict:
+        return
+    geometry = result.get("photo_geometry")
+    lanes = geometry.get("lanes") if type(geometry) is dict else None
+    if type(lanes) is not list:
+        return
+
+    remaining_list_entries = _MAX_PROOF_LIST_ENTRIES
+
+    def visit(value, fields, index, path):
+        nonlocal remaining_list_entries
+        if index == len(fields):
+            if type(value) is dict:
+                yield path, value
+            return
+        field = fields[index]
+        if field is None:
+            if type(value) is list:
+                for ordinal in range(len(value)):
+                    if remaining_list_entries == 0:
+                        break
+                    remaining_list_entries -= 1
+                    yield from visit(value[ordinal], fields, index + 1, (*path, ordinal))
+        elif type(value) is dict:
+            yield from visit(value.get(field), fields, index + 1, (*path, field))
+
+    for index, lane in enumerate(lanes):
+        for fields in _LANE_PROOF_PATHS:
+            yield from visit(lane, fields, 0, ("photo_geometry", "lanes", index))
+
+
+def _encode_shared_report_sections(result: dict[str, Any]) -> list[bytes] | None:
     locations: dict[int, list[tuple[str | int, ...]]] = {}
     for path, measurement in _measurement_locations(result):
         locations.setdefault(id(measurement), []).append(path)
+    for path, proof in _proof_locations(result):
+        locations.setdefault(id(proof), []).append(path)
 
-    # Split encoding only along paths to a measurement that occurs more than
-    # once. All other subtrees still go through the ordinary C JSON encoder.
     paths = {}
     for identity, occurrences in locations.items():
         if len(occurrences) < 2:
             continue
         for path in occurrences:
             branch = paths
-            for key in path[:-1]:
+            for key in path:
                 branch = branch.setdefault(key, {})
-            branch[path[-1]] = identity
+            # A measurement may have its own encoding underneath a shared
+            # enclosing proof. None cannot be a path coordinate.
+            branch[None] = identity
     del locations
     if not paths:
         return None
 
-    encoded_measurements: dict[int, tuple[dict, bytes]] = {}
+    encoded: dict[int, tuple[object, tuple[bytes, ...]]] = {}
+    retained_bytes = 0
     chunks: list[bytes] = []
 
     def encode(value, branch):
+        nonlocal retained_bytes
         if branch is None:
             chunks.append(_REPORT_JSON.encode(value).encode("utf-8"))
-        elif type(branch) is int:
-            cached = encoded_measurements.get(branch)
-            if cached is None or cached[0] is not value:
-                cached = value, _REPORT_JSON.encode(value).encode("utf-8")
-                encoded_measurements[branch] = cached
-            chunks.append(cached[1])
+            return
+        identity = branch.get(None)
+        if identity is not None:
+            cached = encoded.get(identity)
+            if cached is not None and cached[0] is value:
+                chunks.extend(cached[1])
+                return
+            if len(encoded) < _MAX_SHARED_ENCODINGS and retained_bytes < _MAX_SHARED_ENCODING_BYTES:
+                start = len(chunks)
+                encode_children(value, branch)
+                # The record already owns these byte chunks. Cache them by
+                # reference and charge their logical size and pointer slots.
+                saved = chunks[start:]
+                byte_charge = sum(map(len, saved)) + 128 + 8 * len(saved)
+                if (len(encoded) < _MAX_SHARED_ENCODINGS
+                        and retained_bytes + byte_charge <= _MAX_SHARED_ENCODING_BYTES):
+                    encoded[identity] = value, tuple(saved)
+                    retained_bytes += byte_charge
+                return
+        encode_children(value, branch)
+
+    def encode_children(value, branch):
+        if len(branch) == 1 and None in branch:
+            chunks.append(_REPORT_JSON.encode(value).encode("utf-8"))
         elif type(value) is dict:
             if any(type(key) is not str for key in value):
                 chunks.append(_REPORT_JSON.encode(value).encode("utf-8"))
@@ -119,12 +195,12 @@ def _encode_shared_measurements(result: dict[str, Any]) -> list[bytes] | None:
 
 
 def _append_report_write_view_jsonl(path: Path, result: dict[str, Any]) -> None:
-    chunks = _encode_shared_measurements(result)
+    chunks = _encode_shared_report_sections(result)
     if chunks is None:
         append_report_jsonl(path, result)
         return
     # Finish JSON and UTF-8 encoding before appending any part of this record.
-    # Repeated measurement bodies share bytes in memory and are written in full.
+    # Repeated proof bodies share bytes in memory and are written in full.
     chunks.append(os.linesep.encode("ascii"))
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("ab") as f:

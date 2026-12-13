@@ -15,6 +15,9 @@ from ..utils import (
 
 
 GRAY_ROW_CHUNK_SIZE = 128
+# Two float32 planes and one float64 plane use at most 6 MiB per normal
+# block. A scan wider than this sample count still needs one complete row.
+_GRAY_CHUNK_SAMPLE_LIMIT = 384 * 1024
 
 
 def _luma_u16(
@@ -119,18 +122,25 @@ def make_base_gray_u8(
     else:
         out = np.empty((height, width), dtype=np.uint8)
         scale = UINT8_MAX_VALUE / (hi - lo)
-        buffer_rows = min(height, GRAY_ROW_CHUNK_SIZE)
+        raster, output_view = arr, out
+        # The percentile above follows canonical image order. Luma and gray
+        # conversion are independent per pixel, so normalize along the closer
+        # source stride and write through the same view of the canonical output.
+        if abs(arr.strides[0]) < abs(arr.strides[1]):
+            raster, output_view = arr.swapaxes(0, 1), out.T
+        height, width = raster.shape[:2]
+        buffer_rows = min(height, GRAY_ROW_CHUNK_SIZE, max(1, _GRAY_CHUNK_SAMPLE_LIMIT // width))
         values = np.empty((buffer_rows, width), dtype=np.float32)
         scratch = np.empty_like(values)
         normalized = np.empty((buffer_rows, width), dtype=np.float64)
-        for start in range(0, height, GRAY_ROW_CHUNK_SIZE):
-            stop = min(height, start + GRAY_ROW_CHUNK_SIZE)
+        for start in range(0, height, buffer_rows):
+            stop = min(height, start + buffer_rows)
             rows = stop - start
             chunk_values = values[:rows]
             chunk_scratch = scratch[:rows]
             chunk_normalized = normalized[:rows]
             _luma_u16(
-                arr[start:stop],
+                raster[start:stop],
                 chunk_values,
                 chunk_scratch,
                 params,
@@ -143,5 +153,5 @@ def make_base_gray_u8(
                 float(UINT8_MAX_VALUE),
                 out=chunk_normalized,
             )
-            out[start:stop] = chunk_normalized
+            output_view[start:stop] = chunk_normalized
     return out

@@ -287,10 +287,42 @@ class ReportWriteViewContractTest(unittest.TestCase):
             self.assertEqual((_json_text(result) + os.linesep).encode("utf-8"), expected)
 
             public_path = directory / "public.jsonl"
-            with patch.object(outputs, "_encode_shared_measurements") as optimized:
+            with patch.object(outputs, "_encode_shared_report_sections") as optimized:
                 append_report_jsonl(public_path, result)
                 optimized.assert_not_called()
             self.assertEqual(public_path.read_bytes(), expected)
+
+    def test_nested_shared_proof_reuses_registered_measurements_and_preserves_bytes(self):
+        @dataclass(frozen=True)
+        class ContactStage:
+            measurements: tuple[_PickleNode, ...]
+            photo_span_reads: dict
+
+        shared = _PickleNode(7, {"名称": "原图"})
+        stage = ContactStage((shared,), {"original_reads": [1, 2, 3]})
+        result = _report_write_view({"photo_geometry": {"lanes": [{
+            "sequence_connections": {"measurements": [shared]},
+            "contact_material_stage": stage,
+            "independent_phase_review": {
+                "cross_runner_parent_context": {"measurement_work": {"contact_material_stage": stage}},
+            },
+        }]}})
+        record = result["photo_geometry"]["lanes"][0]
+        measurement = record["sequence_connections"]["measurements"][0]
+        reads = record["contact_material_stage"]["photo_span_reads"]
+
+        baseline = (_json_text(result) + os.linesep).encode("utf-8")
+        for budget, count in ((64 * 1024 * 1024, 1), (0, 2)):
+            with self.subTest(budget=budget), TemporaryDirectory() as temporary:
+                path = Path(temporary) / REPORT_JSONL_NAME
+                with (patch.object(outputs, "_MAX_SHARED_ENCODING_BYTES", budget),
+                      patch.object(outputs._REPORT_JSON, "encode", wraps=outputs._REPORT_JSON.encode) as encoder):
+                    outputs._append_report_write_view_jsonl(path, result)
+                self.assertEqual(path.read_bytes(), baseline)
+                encoded = [call.args[0] for call in encoder.call_args_list]
+                self.assertEqual(sum(node is reads for node in encoded), count)
+                if budget:
+                    self.assertEqual(sum(node is measurement for node in encoded), 1)
 
     def test_optimized_jsonl_does_not_append_before_every_chunk_encodes(self):
         measurement = {"value": "边界"}
