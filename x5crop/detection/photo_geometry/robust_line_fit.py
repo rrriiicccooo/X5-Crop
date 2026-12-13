@@ -766,29 +766,24 @@ def fit_transition_line(
     residuals = coordinates - (slope * traces + intercept)
     residuals.flags.writeable = False
 
-    selected: list[TransitionPoint] = []
-    selected_indices: list[int] = []
-    for trace in sorted(set(point.trace for point in points)):
-        indices = np.flatnonzero(traces == trace)
-        best = min(
-            indices,
-            key=lambda index: (
-                abs(float(residuals[index])),
-                -(
-                    points[int(index)].transition.gradient_z
-                    + max(
-                        points[int(index)].transition.tone_z,
-                        points[int(index)].transition.texture_z,
-                    )
-                ),
-                str(points[int(index)].transition.transition_id),
-            ),
-        )
-        selected.append(points[int(best)])
-        selected_indices.append(int(best))
+    def point_rank(index):
+        transition = points[index].transition
+        return (abs(float(residuals[index])),
+                -(transition.gradient_z + max(transition.tone_z, transition.texture_z)),
+                str(transition.transition_id))
+
+    # Group once by original trace. Single-point groups need no ranking;
+    # ties in a shared trace still retain the earliest original point.
+    best_at_trace: dict[float, int] = {}
+    for index, point in enumerate(points):
+        previous = best_at_trace.get(point.trace)
+        if previous is None or point_rank(index) < point_rank(previous):
+            best_at_trace[point.trace] = index
+    selected_indices = [best_at_trace[trace] for trace in sorted(best_at_trace)]
+    selected = tuple(points[index] for index in selected_indices)
     if len(selected) != len(points):
         return fit_transition_line(
-            tuple(selected), boundary_scale_px_per_mm, spec
+            selected, boundary_scale_px_per_mm, spec
         )
     # Point selection orders the family by trace. Keep every residual paired
     # with that same point's localization width in downstream protection.
@@ -798,7 +793,7 @@ def fit_transition_line(
         slope=slope,
         intercept=intercept,
         residuals=residuals,
-        selected_points=tuple(selected),
+        selected_points=selected,
         receipt=RobustLineFitReceipt(
             method="scipy_least_squares_huber",
             converged=True,

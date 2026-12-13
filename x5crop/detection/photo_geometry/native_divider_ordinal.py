@@ -99,6 +99,7 @@ class DividerOrdinalMeasurement:
                     != len(self.partition.compartments) - 1
                 or optical is not None and (self.dividers or self.stripe_medians_hex or self.roles.allow_scene_role_refutation)
                 or self.connected_optical is not None and (self.roles.verified_terminal_scenes
+                    or self.connected_optical.bounded_scene_read is not None and self.original_scene_colors
                     or self.connected_optical.raw_guards
                     and len(self.connected_optical.raw_guards) != len(self.connected_optical.divider_rgb_hex))
                 or self.clipped_optical is not None and (not self.roles.verified_terminal_scenes
@@ -111,7 +112,7 @@ class DividerOrdinalMeasurement:
                 or any(a.plan.core_interval[1] >= b.plan.core_interval[0]
                        for a, b in zip(self.dividers, self.dividers[1:]))):
             raise ValueError("divider ordinals require complete ordered original source measurements")
-        if self.connected_optical is not None:
+        if self.connected_optical is not None and self.connected_optical.connected_rails is not None:
             rails = self.connected_optical.connected_rails.plan
             if ((rails.source_id, rails.lane_id, rails.width_axis) != (self.source_id, self.lane_id, self.width_axis)
                     or (rails.source_trace_length, rails.source_normal_length) != self.source_shape

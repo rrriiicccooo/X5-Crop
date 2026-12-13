@@ -326,9 +326,10 @@ def _scene_candidate_cells(content, terminals, query, *, source_limits=None):
     return tuple(cells)
 
 
-def reserve_scene_inventory(budget, occupied_count):
+def reserve_scene_inventory(budget, occupied_count, *, retain_inventory=False):
+    memory = 8192 + 256 * occupied_count
     return budget.reserve(NativeCompartmentStage.APERTURE_SCENES,
-                          128 * occupied_count, 8192 + 256 * occupied_count)
+                          128 * occupied_count, memory, retain=memory if retain_inventory else 0)
 
 
 def reserve_scene_color_reads(budget, cells, plane_count, *, record_colors):

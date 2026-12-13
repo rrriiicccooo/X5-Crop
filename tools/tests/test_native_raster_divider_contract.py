@@ -39,6 +39,7 @@ from x5crop.detection.photo_geometry.native_material_face_connection import (
     NativeMaterialFaceSample, _read_guarded_optical_face, verify_guarded_optical_face,
 )
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from x5crop.detection.photo_geometry.native_partition_scene_inventory import measure_partition_scene_inventory
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import _bind_terminal_front
 from x5crop.detection.photo_geometry.native_source_material_reference import capture_source_exterior_rgb
@@ -46,6 +47,7 @@ from x5crop.detection.photo_geometry.native_terminal_stock_protection import Ter
 from x5crop.detection.photo_geometry.observation_types import AggregateEdgeResolutionKind, BoundaryEdgeMeasurementBasis
 
 from tools.regression.native_compartment_validation import _replay_raster_mask
+from tools.regression.native_optical_compartment_validation import replay_measured_scene_cells
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,35 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         core[4, 17] = False
         core[10, 17] = True
         self.assertIsNone(_scene_reaches(core, box, 12, edge, True, 12, .07))
+
+    def test_source_partition_reads_every_ambiguous_cell_and_replays_the_fixed_scene_bank(self):
+        shape = (104, 40)
+        pixels = np.full((*shape, 3), 5000, dtype=np.uint16)
+        traces = (3, 8, 14, 19, 25, 31, 36)
+        query = SimpleNamespace(boundary_axis=BoundaryAxis.Y, trace_positions_px=traces)
+        template = SimpleNamespace(count=2)
+        wall = (50, np.ones((4, shape[1]), dtype=bool))
+        cells = tuple(Box(x, y, x+1, y+1) for y in (20, 21, 24, 33, 70, 75, 80, 85)
+                      for x in (8, 19, 30)) + (Box(8, 49, 9, 52),)
+        content = SimpleNamespace(occupied_cell_count=len(cells), observations=(
+            SimpleNamespace(observation_id=ObservationId("content:source"), source_cells=cells),))
+        ambiguous = cells[-1]
+        pixels[ambiguous.top:ambiguous.bottom, ambiguous.left:ambiguous.right] = 1000
+        pixels[24, 8] = 1000
+        proof = measure_partition_scene_inventory(
+            pixels, shape, (wall,), content, query, self._STOCK_BOUNDS, template, self._budget())
+        saved, _, final = proof
+        self.assertEqual(tuple(row.witness_index for row in saved.geometry.unassigned), (len(cells)-1,))
+        self.assertIn(len(cells)-1, saved.measured_indices)
+        self.assertGreater(len(saved.measured_indices), 7)
+        self.assertLess(len(saved.measured_indices), len(cells))
+        self.assertFalse(final.unassigned)
+        self.assertEqual(proof, measure_partition_scene_inventory(
+            None, shape, (wall,), content, query, self._STOCK_BOUNDS, template, self._budget(),
+            replay=saved, replay_colors=replay_measured_scene_cells))
+        pixels[ambiguous.top:ambiguous.bottom, ambiguous.left:ambiguous.right] = 5000
+        self.assertIsNone(measure_partition_scene_inventory(
+            pixels, shape, (wall,), content, query, self._STOCK_BOUNDS, template, self._budget()))
 
     def _budget(self):
         return NativeCompartmentBudget(

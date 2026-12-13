@@ -4215,6 +4215,15 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 普通和开发报告重放逐原测线、局部轨与预算，黄金另外用原 TIFF 复读。共有 H 进入各历史解释的尺寸
 相容性检查，继续逐成员核验 Cross、完整保护和窗口。报告 schema 为 278。
 
+原登记分隔不足以计划整段扫描轨的测量时，`native_connected_divider_ordinals.py` 可以从按原图位置
+排序的已登记暗片基内面安排一次新测量。供样须接回同一实测分隔，每道分隔须跨完整原短轴并接到两侧
+真实外域。先由实测材料墙划分原测线范围内的全部内容格，再由 `native_partition_scene_inventory.py` 读原 RGB。
+所有跨界或未归属的内容格都测量。每个分区的三个空间区按距分区和空间区中心的距离预先固定至多三个
+原格，先读首格，只有首格未证实画面才读本区其余格。每个区都须有实测画面，跨界的实测画面阻断分区。
+其余原格仍是可能包含内容的未测格，完整保留在原内容保护和 Gate 输入中。分区用于核验历史照片序号，
+整格保护、W、H 及终端继续独立核验。报告保留供样次序、全量格几何、实测 RGB 中位数、读取次序及预算；
+黄金从原 TIFF 复算。报告 schema 为 279。
+
 已签认的同照片起末面可以核验历史角色。只有原边在全部实际几何中保持同一角色，且在已签认原测线上完整
 偏离正确分隔的整个读区和测量余量时，才记录具名反证。使用原片基供样的分隔也可复测两面以恢复一次已登记
 邻接。补全发生在当事成员的原投影之后，沿用同一位置、角色、相位锚点和已登记伴边重新拟合。
@@ -5057,6 +5066,8 @@ Affine sampler 独占每格 contiguous 输出缓冲，writer 完成一格后才�
 存活；vertical 工作区统计与 deskew 使用灰度转置 view，registered interval 使用连续 slice view。Transition-line
 cache 只在单个 source 内复用并在 source 结束时清空。这些优化不得改变 observation、placement、
 winner/runner、provenance、footprint 或输出像素。
+Huber 拟合后一次登记每条原测线的残差最小点。并列时继续使用原信号强度、源 ID 和输入顺序，
+拟合器、原点选择、重新拟合条件及逐点误差保持一致。
 源 RGB 的空间 stride 能证明通道平坦 view 无需复制时，在每个 affine 分块已生成坐标的首末行上
 以单调二分查找共同的连续列区间。区间内每一行均满足 authority 的 `[0,width-1) × [0,height-1)`，
 三个通道共享双线性权重与索引；严格上界保证四个 tap 均在已授权源域内。转置、负 stride 与只读映射
@@ -5226,7 +5237,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
 | `photo_geometry/native_divider_ordinal.py` | 同查询原始分隔边对、片基连通分区、照片序号反证及扫描外缘接点 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
-| `photo_geometry/native_connected_divider_ordinals.py` | 单条原生面和逐测线分隔边对的片基供样、双侧边轨连通与照片序号证明 |
+| `photo_geometry/native_connected_divider_ordinals.py`、`native_partition_scene_inventory.py` | 原生片基供样、实测分隔和双侧边轨、按物理分区复测真实场景与照片序号 |
 | `photo_geometry/native_guarded_divider_width.py` | 从四道独立原图分隔的接面量取两个完整照片宽度，供共有原生尺寸检查 |
 | `photo_geometry/native_guarded_divider_scenes.py` | 同图两道实测分隔内的原生三区场景及全部历史变体的边界反证输入 |
 | `photo_geometry/native_aperture_rim.py`、`native_guarded_raster_height.py`、`native_guarded_scene_aperture.py`、`native_guarded_optical_coverage.py` | 真实同照片上下接面、逐原测线画面归属及完整可见范围的独立核验 |

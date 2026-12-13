@@ -478,7 +478,8 @@ def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field)
     evidence = qualification.evidence
     divider = lane.native_divider_ordinals
     if (evidence is None or qualification.gap != PhaseMemberOutputGap.CROSS_UNRESOLVED
-            or frame_cross is None or frame_cross.complete or divider is None or divider.connected_optical is None):
+            or frame_cross is None or frame_cross.complete or divider is None or divider.connected_optical is None
+            or divider.connected_optical.connected_rails is None):
         return qualification
     context = evidence.cross_context
     cross = context.competition

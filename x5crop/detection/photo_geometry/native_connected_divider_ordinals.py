@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from ...domain import ObservationId
-from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .model import BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_aperture_raster import (
     _material_bands, _scene_candidate_cells, _scene_cells, reserve_scene_color_reads,
     reserve_scene_inventory, stock_reference_sampling,
@@ -33,6 +33,7 @@ from .native_optical_compartments import (
 )
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_raster_guarded_partition import (
     _original_pairs, _raw_aliases, guarded_direct_positions, guarded_planning_bounds,
     guarded_stock_donors, reserve_guarded_ordinal_membership,
@@ -44,7 +45,7 @@ from .native_stock_partition import (
     _stock_interval_registration, _stock_trace_sampling, reserve_stock_interval_registration,
     stock_candidate_runs, stock_divider_core_interval,
 )
-from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis
+from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,7 @@ class ConnectedDividerOrdinalRead:
     stripe_medians_hex: str
     divider_rgb_hex: tuple[str, ...]
     optical_median_blocks: tuple[tuple[str, ...], tuple[str, ...]]
-    connected_rails: ConnectedOpticalRails
+    connected_rails: ConnectedOpticalRails | None
     raw_guards: tuple[RawDividerGuard, ...] = ()
     width: GuardedDividerWidthRead | None = None
     interior_scenes: GuardedDividerSceneRead | None = None
@@ -70,6 +71,19 @@ class ConnectedDividerOrdinalRead:
     qualified_stock_band: GuardedStockBandRead | None = None
     whole_photo_coverage: GuardedOpticalCoverage | None = None
     scene_apertures: tuple[GuardedSceneApertureRead, ...] = ()
+    bounded_scene_read: NativePartitionSceneRead | None = None
+    ordered_literal_origins: tuple[ObservationId, ...] = ()
+
+    def __post_init__(self):
+        if ((self.connected_rails is None) != (self.bounded_scene_read is not None)
+                or bool(self.ordered_literal_origins) != (self.bounded_scene_read is not None)
+                or self.ordered_literal_origins and self.ordered_literal_origins[0] != self.stock.observation_id):
+            raise ValueError('source stock walls lost their native scene or optical rail proof')
+        if self.bounded_scene_read is not None and (any(self.optical_median_blocks) or self.raw_guards
+                or self.width is not None or self.interior_scenes is not None or self.terminals is not None
+                or self.aperture_rim_height is not None or self.qualified_stock_band is not None
+                or self.whole_photo_coverage is not None or self.scene_apertures):
+            raise ValueError('original stock-wall ordinals cannot confer optical protection')
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,10 +110,10 @@ class GuardedDividerEvidenceWork:
                 and self.parent.reserve(stage, visits, temporary, retain=retain))
 
 
-def _stock_face(shape, query, edges, raw, width, local):
+def _stock_faces(shape, query, edges, raw, width, local):
     # Start from the signed original transitions. No candidate's ordinal or
     # proposed photo edge tells this measurement where the film material is.
-    face = None
+    results = []
     for edge in edges:
         position = edge.effective_full_position_interval_px
         if (edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
@@ -108,26 +122,38 @@ def _stock_face(shape, query, edges, raw, width, local):
                 or edge.trace_coordinates_px != query.trace_positions_px
                 or position.minimum < width or position.maximum > shape[0] - width):
             continue
-        candidate = _original_face(edge, raw)
-        if candidate is None:
+        face = _original_face(edge, raw)
+        if face is None:
             continue
-        if face is not None:
-            return None
-        face = candidate
-    if face is None:
-        return None
-    windows = []
-    for ray in face.rays:
-        if face.polarity == 1:
-            past = math.floor(ray.position_px.minimum) - 2 * local
-            first = past - local
-        else:
-            first = math.ceil(ray.position_px.maximum) + 2 * local
-            past = first + local
-        if not 0 <= first < past <= shape[0] or not 0 <= ray.trace_px < shape[1]:
-            return None
-        windows.append((ray.trace_px, first, past))
-    return face, tuple(windows)
+        windows = []
+        for ray in face.rays:
+            if face.polarity == 1:
+                past = math.floor(ray.position_px.minimum) - 2 * local
+                first = past - local
+            else:
+                first = math.ceil(ray.position_px.maximum) + 2 * local
+                past = first + local
+            if not 0 <= first < past <= shape[0] or not 0 <= ray.trace_px < shape[1]:
+                break
+            windows.append((ray.trace_px, first, past))
+        results.append((face, tuple(windows) if len(windows) == len(face.rays) else ()))
+    return tuple(results)
+
+
+def _ordered_literal_stock_origins(origins, bands, edges, maximum_gap):
+    """Plan one fixed native read from the registered inside of an observed stock band."""
+    if len(origins) < 2:
+        return ()
+    registered = {key for band in bands if (
+        band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
+        and band.evidence_state == BoundaryEvidenceState.SUPPORT
+        and band.material_polarity == SeparatorMaterialPolarity.DARK
+        and band.material_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+        and 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap)
+        for key in (band.left_edge_observation_id, band.right_edge_observation_id)}
+    options = tuple((face, window) for face, window in origins if window and face.observation_id in registered)
+    return tuple(sorted(options, key=lambda pair: (edges[pair[0].observation_id].canonical_position_px,
+                                                   str(pair[0].observation_id))))
 
 
 def _seed_attached(face, windows, span, wall, classified, local):
@@ -228,8 +254,10 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     stripe_intervals = _interior_stripe_intervals(query, shape, width)
     if not stripe_intervals:
         return None
-    origin = _stock_face(shape, query, edges, raw, width, local)
+    origins = _stock_faces(shape, query, edges, raw, width, local)
+    origin = origins[0] if len(origins) == 1 and origins[0][1] else None
     guards = ()
+    literal_origins = ()
     if origin is not None:
         face, windows = origin
         identity = face.observation_id
@@ -237,10 +265,19 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     else:
         guarded = _guarded_stock_origin(shape, query, all_edges, raw, measurements, bands, resolutions, template, work)
         if guarded is None:
-            return None
-        donor, windows, stripe_intervals, guards, donor_index = guarded
-        identity = donor.observation_id
-        minimum_length = 2 * short
+            if work.exhausted:
+                return None
+            options = _ordered_literal_stock_origins(origins, bands, all_edges, template.gap_prior_px.maximum)
+            if not options:
+                return None
+            face, windows = options[0]
+            literal_origins = tuple(seed.observation_id for seed, _ in options)
+            identity = face.observation_id
+            minimum_length = 2 * SPEC.broad_material_window_px(scale)
+        else:
+            donor, windows, stripe_intervals, guards, donor_index = guarded
+            identity = donor.observation_id
+            minimum_length = 2 * short
     samples = sum(past - first for _, first, past in windows)
     # The planning tables have been released. Keep only the selected raw
     # guards, their original IDs/rays, and the same source color read.
@@ -314,6 +351,24 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         divider_rgbs.append(_rgb_bytes(rgb) if replay is None else replay.divider_rgb_hex[index])
     if attached_origins != 1:
         return None
+
+    if literal_origins:
+        additional = GuardedDividerEvidenceWork(work, *scope_work)
+        scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
+            occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
+            replay_colors=replay_scene_colors)
+        if scene is None:
+            return None
+        scene_read, cells, partition = scene
+        positions = guarded_direct_positions(edges, measurements)
+        if not reserve_guarded_ordinal_membership(additional, cells, positions):
+            return None
+        roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
+            tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
+            allow_scene_role_refutation=False)
+        read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
+            bounded_scene_read=scene_read, ordered_literal_origins=literal_origins)
+        return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,
                                              identity, walls, kernels)
