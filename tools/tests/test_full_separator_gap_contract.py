@@ -127,6 +127,7 @@ def _parent_records(case):
     width = _failed_source_width_authority(phase,EvidenceState.UNAVAILABLE,
         SourceFrameWidthAuthorityFailureKind.SOURCE_WIDTH_CLOSURE_UNAVAILABLE,'fixture preserves no source-W closure')
     lane = {'lane_id':case.measurement.query.lane_id,'phase_competition':typed_read_model(phase),
+        'phase_input':{'source_domain':None},
         'source_frame_width_authority':typed_read_model(width),
         'observations':{'sequence_edges':typed_read_model(case.edges),'separator_bands':typed_read_model((case.band,)),
             'overlap_edge_pair_observations':[],'outer_material_boundaries':[]}}
