@@ -50,6 +50,7 @@ class CommonSourceSizeProof:
     gaps: tuple[CommonSourceSizeGap, ...]
     work_units: int
     measured_compartment_width: NativeCompartmentWidthEvidence | None = None
+    measured_compartment_height: DirectFrameHeightObservation | None = None
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
@@ -67,6 +68,9 @@ class CommonSourceSizeProof:
                 or self.measured_compartment_width is not None and (
                     not isinstance(self.measured_compartment_width, NativeCompartmentWidthEvidence)
                     or self.measured_compartment_width.pairs != self.width_pairs)
+                or self.measured_compartment_height is not None and (
+                    not isinstance(self.measured_compartment_height, DirectFrameHeightObservation)
+                    or self.measured_compartment_height != self.height_pair)
                 or tuple(dict.fromkeys(self.gaps)) != self.gaps
                 or any(not isinstance(item, CommonSourceSizeGap) for item in self.gaps)
                 or type(self.work_units) is not int or self.work_units < 0
@@ -118,7 +122,7 @@ def unavailable_common_source_size(initial, member_keys, placement_ids):
 
 
 def prove_common_source_size(initial, member_keys, placement_ids, phases, contexts, observations, *,
-                             compartment_width=None) -> CommonSourceSizeProof:
+                             compartment_width=None, compartment_height=None) -> CommonSourceSizeProof:
     """Use identical native pairs, never an intersection of fitted W/H estimates.
 
     Every conditional state stays intact. Its narrower lattice or other Frame
@@ -180,8 +184,9 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
     if not independent_frame_width_pairs(width_pairs) and compartment_width is not None:
         width_source = compartment_width
         width_pairs = width_source.pairs
+    height_source = None
     if not height_complete:
-        height = None
+        height = height_source = compartment_height
     gaps = []
     if missing:
         gaps.append(CommonSourceSizeGap.MEMBER_EVIDENCE_UNAVAILABLE)
@@ -198,4 +203,4 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
             gaps.append(CommonSourceSizeGap.CONDITIONAL_SIZE_CONFLICT)
             source = None
     return CommonSourceSizeProof(tuple(member_keys), tuple(placement_ids), initial, width_pairs, height, tuple(extents),
-                                 source, tuple(gaps), work, measured_compartment_width=width_source)
+        source, tuple(gaps), work, measured_compartment_width=width_source, measured_compartment_height=height_source)

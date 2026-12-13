@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ...domain import ObservationId
+from ...domain import FiniteInterval, ObservationId
 from .model import (
     BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
@@ -100,6 +100,29 @@ def plan_guarded_divider_width(guards, walls, query, template, edges, resolution
 
 def guarded_wall_id(query, index):
     return ObservationId(f"{query.query_id}:guarded-stock-wall:{index}")
+
+
+def guarded_width_role_faces(width, guards, query_id, direction, count):
+    """Locate each of the four signed original faces in its entire wall read."""
+    if width is None or width.evidence is None or len(guards) != count - 1:
+        return {}
+    wall_indices = {ObservationId(f'{query_id}:guarded-stock-wall:{index}'): index for index in range(len(guards))}
+    roles = {}
+    for face in width.faces:
+        index = wall_indices.get(face.material_group_id)
+        if index is None:
+            return {}
+        guard = guards[index]
+        originals = guard.left_ids if face.increasing_side_dark else guard.right_ids
+        if face.original_edge_id not in originals or face.material_edge_id not in originals:
+            return {}
+        role = 2 * (index + 1) - int(face.increasing_side_dark)
+        if direction < 0:
+            role = 2 * count - 1 - role
+        first, past = guard.read_interval
+        roles[role] = (face.original_edge_id, FiniteInterval(first - .5, past - .5),
+                       frozenset(sample.trace for sample in face.samples))
+    return roles if len(roles) == len(width.faces) else {}
 
 
 def guarded_width_evidence(source_id, query, template, plans, faces, edges):

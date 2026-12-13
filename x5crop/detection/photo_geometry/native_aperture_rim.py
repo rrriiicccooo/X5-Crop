@@ -1,0 +1,224 @@
+"""Observe a photo rim facing the scene beside a connected scanner rail."""
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+from scipy.ndimage import label
+
+from ...domain import FiniteInterval, ObservationId
+from .broad_material_transition_measurement import broad_material_trace_support_qualified
+from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+from .native_compartment_work import NativeCompartmentStage
+from .native_contact_spectral_faces import spectral_face_contrast
+from .native_film_material import _distance
+from .native_scoped_optical_coverage import _literal_prefix
+from .robust_line_fit import physical_line_region
+
+
+@dataclass(frozen=True, slots=True)
+class NativeApertureRimContact:
+    position_px: FiniteInterval
+    material_run: tuple[int, int]
+    unclassified_rows: tuple[tuple[int, int], ...]
+    minimum_signed_contrast: float
+
+
+@dataclass(frozen=True, slots=True)
+class NativeRimRead:
+    original_column_hex: str
+    original_patch_hex: str
+    contact: NativeApertureRimContact | None
+    budget_limited: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class NativeRimRayPair:
+    trace: int
+    top: NativeRimRead
+    bottom: NativeRimRead
+
+
+@dataclass(frozen=True, slots=True)
+class NativeRimHeightAttempt:
+    physical_ordinal: int
+    original_rays: tuple[NativeRimRayPair, ...]
+    measured_height_px: FiniteInterval | None
+
+
+@dataclass(frozen=True, slots=True)
+class NativeRimHeightRead:
+    attempts: tuple[NativeRimHeightAttempt, ...]
+    observation_ids: tuple[ObservationId, ...]
+    measured_height_px: FiniteInterval | None
+
+
+class _RimConnectionWorkBound(Exception):
+    pass
+
+
+def native_aperture_rim_interval(column, patch, first, anchor, references, kernels, *, increasing, normal_length,
+                                  work=None):
+    """Keep the original stock/scene transition and any unclassified stock rows."""
+    local, _, gap = kernels
+    short, long = gap, local
+    step = _literal_prefix(column[::-1], anchor, kernels)
+    if step is None:
+        return None
+    radius = patch.shape[1] // 2
+    profiles = tuple(np.median(patch[:, radius-j:radius+j+1], axis=1) for j, _ in references)
+    stock = np.logical_and.reduce(tuple(_distance(values, planes) == 0.0
+                                       for values, (_, planes) in zip(profiles, references, strict=True)))
+    runs = tuple((int(lo), int(hi)) for lo, hi in np.flatnonzero(np.diff(np.r_[False, stock, False])).reshape(-1, 2)
+                 if hi - lo >= short)
+    if not runs:
+        return None
+    low, high = runs[0]
+    if not step-gap <= first+low <= step+long+gap:
+        return None
+    unclassified = []
+    joined = None
+    for new_low, new_high in runs[1:]:
+        if new_low - high > gap:
+            break
+        if joined is None:
+            sites = patch.shape[0] * patch.shape[1]
+            facets = sum(len(planes) for _, planes in references)
+            if work is not None and not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_CONNECTION,
+                    (96 + 32*facets) * sites, (96 + 16*max(len(planes) for _, planes in references)) * sites):
+                raise _RimConnectionWorkBound
+            evidence = np.logical_and.reduce(tuple(_distance(patch, planes) == 0.0
+                                                   for _, planes in references))
+            joined, _ = label(evidence, structure=np.ones((3, 3), dtype=np.uint8))
+        # Only actual RGB pixels can connect the two sides of the run. The
+        # unclassified median rows stay in the original uncertainty ledger.
+        before = set(joined[high-short:high, radius-gap:radius+gap+1].ravel()) - {0}
+        after = set(joined[new_low:new_low+short, radius-gap:radius+gap+1].ravel()) - {0}
+        crossing = set(joined[high:new_low, radius-gap:radius+gap+1].ravel()) - {0}
+        if len(before & after & crossing) != 1:
+            return None
+        unclassified.append((first+high, first+new_low))
+        high = new_high
+
+    cuts, contrast = [], []
+    for at in range(max(long, low+short, high-gap), min(len(patch)-long, high+gap)+1):
+        if not stock[at-short:at].all() or stock[at:at+short].any():
+            continue
+        strengths = tuple(spectral_face_contrast(profile[at-long:at+long], short, long, planes, 1)
+                          for profile, (_, planes) in zip(profiles, references, strict=True))
+        if all(value is not None for value in strengths):
+            cuts.append(first+at)
+            contrast.append(min(strengths))
+    if not cuts or cuts[-1] - cuts[0] + 1 != len(cuts):
+        return None
+    minimum, maximum = (normal_length-cuts[-1]-1.0, normal_length-cuts[0]) if increasing else (cuts[0]-1.0, cuts[-1])
+    return NativeApertureRimContact(FiniteInterval(minimum, maximum), (first+low, first+high),
+                                     tuple(unclassified), min(contrast))
+
+
+def _measure_rim_ray(source, x, anchor, rows, references, plan, work, *, increasing, replay):
+    if anchor >= rows:
+        return NativeRimRead('', '', None)
+    local, _, gap = plan.kernels
+    norm = plan.source_normal_length
+    radius = references[-1][0]
+    first, past = max(0, anchor - local - 2*gap), min(norm, anchor + 3*local)
+    sites = rows + (past-first) * (2*radius+1)
+    retain = 4096 + 12 * sites
+    facets = sum(len(planes) for _, planes in references)
+    visits = 8192 + 160 * sites + 32 * facets * (past-first) + 128 * (2*gap+1) * (local + facets)
+    temporary = retain + 96 * sites + 16 * facets * (past-first)
+    if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM, visits, temporary, retain=retain):
+        return NativeRimRead('', '', None, budget_limited=True)
+    if source is None and replay is None:
+        raise ValueError('aperture rim lost its original RGB read')
+    if replay is None:
+        oriented = source[:, ::-1] if increasing else source
+        column = oriented[x, :rows]
+        patch = oriented[x-radius:x+radius+1, first:past].transpose(1, 0, 2)
+        column_hex, patch_hex = _rgb_bytes(column), _rgb_bytes(patch)
+    else:
+        column_hex, patch_hex = replay.original_column_hex, replay.original_patch_hex
+        column = _read_rgb(column_hex, (rows,))
+        patch = _read_rgb(patch_hex, (past-first, 2*radius+1))
+    try:
+        contact = native_aperture_rim_interval(column, patch, first, anchor, references, plan.kernels,
+                                              increasing=increasing, normal_length=norm, work=work)
+    except _RimConnectionWorkBound:
+        return NativeRimRead(column_hex, patch_hex, None, budget_limited=True)
+    return NativeRimRead(column_hex, patch_hex, contact)
+
+
+def _paired_rim_height(rays, traces, template, plan):
+    paired = tuple(ray for ray in rays if ray.top.contact is not None and ray.bottom.contact is not None)
+    positions = tuple(ray.trace for ray in paired)
+    if (len(traces) - len(positions) > SPEC.maximum_missing_lattice_steps
+            or not broad_material_trace_support_qualified(traces, positions)):
+        return None
+    gap = plan.kernels[2]
+    reference = (positions[0] + positions[-1]) * .5
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    lines = []
+    for use_bottom in (False, True):
+        intervals = tuple((float(ray.trace), (ray.bottom if use_bottom else ray.top).contact.position_px)
+                          for ray in paired)
+        fitted = tuple((trace, FiniteInterval(interval.minimum-gap, interval.maximum+gap))
+                       for trace, interval in intervals)
+        line = physical_line_region(fitted, slope, reference)
+        if line is None:
+            return None
+        lines.append(line)
+    top, bottom = lines
+    measured = tuple((top.project(x), bottom.project(x)) for x in (float(traces[0]), float(traces[-1])))
+    low = min(second.minimum-first.maximum for first, second in measured)
+    high = max(second.maximum-first.minimum for first, second in measured)
+    prior = template.frame_height_px
+    if prior is None or not prior.minimum <= low <= high <= prior.maximum:
+        return None
+    return FiniteInterval(low, high)
+
+
+def measure_native_rim_height(source, query, cross_traces, template, guards, scene_read, rails, depths, width, work,
+                              *, replay=None):
+    if width is None or width.evidence is None or scene_read is None:
+        return None
+    plan = rails.plan
+    visits = 4096 + 64 * len(guards) * len(cross_traces) + 256 * len(cross_traces)**2
+    if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_PLAN, visits, 8192 + 256 * len(cross_traces)):
+        return None
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    radii = (SPEC.local_window_px(scale)-1)//2, (SPEC.broad_material_window_px(scale)-1)//2
+    references = tuple((radius, np.asarray(item.planes)) for radius, item in zip(radii, width.references, strict=True))
+    sides = {(side.ordinal, side.increasing_side) for side in scene_read.supported_sides}
+    halo = 2 * (plan.kernels[1] + plan.kernels[2]) + radii[-1]
+    attempts = []
+    replayed = iter(()) if replay is None else iter(replay.attempts)
+    for ordinal, (before, after) in enumerate(zip(guards, guards[1:]), 2):
+        if not {(ordinal, False), (ordinal, True)} <= sides:
+            continue
+        first, past = before.read_interval[1] + halo, after.read_interval[0] - halo
+        traces = tuple(x for x in cross_traces if first <= x <= past)
+        if len(traces) < 2 * SPEC.maximum_missing_lattice_steps + 3:
+            continue
+        original = next(replayed, None)
+        if replay is not None and (original is None or original.physical_ordinal != ordinal
+                                   or tuple(ray.trace for ray in original.original_rays) != traces):
+            raise ValueError('aperture rim changed its complete original scope')
+        rays = []
+        for index, x in enumerate(traces):
+            top, bottom = tuple(_measure_rim_ray(source, x, int(depth[x//plan.cell_stride]), rows,
+                references, plan, work, increasing=bool(side), replay=None if original is None else
+                (original.original_rays[index].bottom if side else original.original_rays[index].top))
+                for side, (depth, rows) in enumerate(zip(depths, plan.row_counts, strict=True)))
+            rays.append(NativeRimRayPair(x, top, bottom))
+        rays = tuple(rays)
+        attempts.append(NativeRimHeightAttempt(ordinal, rays, _paired_rim_height(rays, traces, template, plan)))
+    qualified = tuple(attempt for attempt in attempts if attempt.measured_height_px is not None)
+    if (len(qualified) != 1 or any(ray.top.budget_limited or ray.bottom.budget_limited
+                                   for attempt in attempts for ray in attempt.original_rays)):
+        return NativeRimHeightRead(tuple(attempts), (), None)
+    chosen, = qualified
+    identities = tuple(ObservationId(f'{query.query_id}:native-aperture-rim:{chosen.physical_ordinal}:{side}')
+                       for side in ('top', 'bottom'))
+    return NativeRimHeightRead(tuple(attempts), identities, chosen.measured_height_px)

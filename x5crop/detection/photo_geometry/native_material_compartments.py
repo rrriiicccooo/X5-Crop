@@ -39,6 +39,7 @@ class NativeCompartmentRoleRefutation:
     trace: int
     native_position: FiniteInterval
     possible_photo_position: FiniteInterval
+    confirmed_face_observation_id: ObservationId | None = None
 
 
 def _connection_measurements_at_trace(connection, trace) -> tuple[FiniteInterval, ...]:
@@ -51,7 +52,7 @@ def _connection_measurements_at_trace(connection, trace) -> tuple[FiniteInterval
 
 def refute_material_compartment_role(
     compartments, direction, role_index, original_edge, original_direct_positions_by_trace,
-    binding_variants, *, native_transition_guard_px, certified_material_edge_ids=(),
+    binding_variants, *, native_transition_guard_px, certified_material_edge_ids=(), confirmed_face=None,
 ) -> NativeCompartmentRoleRefutation | None:
     """Compare a complete raw bound role with its proved photo's reachable domain."""
     if (direction not in (-1, 1) or not 0 <= role_index < 2 * len(compartments)
@@ -107,10 +108,16 @@ def refute_material_compartment_role(
         else:
             envelope = FiniteInterval(min(value.minimum for value in intervals),
                                       max(value.maximum for value in intervals))
+            face_id = None
+            if confirmed_face is not None:
+                face_id, face_bounds, face_traces = confirmed_face
+                if trace not in face_traces or face_id == identity:
+                    continue
+                possible = face_bounds
             guarded = FiniteInterval(possible.minimum - native_transition_guard_px,
                                      possible.maximum + native_transition_guard_px)
             if envelope.maximum < guarded.minimum or guarded.maximum < envelope.minimum:
-                return NativeCompartmentRoleRefutation(role_index, identity, trace, envelope, guarded)
+                return NativeCompartmentRoleRefutation(role_index, identity, trace, envelope, guarded, face_id)
     return None
 
 

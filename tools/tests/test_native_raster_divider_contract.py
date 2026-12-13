@@ -21,6 +21,7 @@ from x5crop.detection.photo_geometry.native_guarded_exterior import (
 )
 from x5crop.detection.photo_geometry.native_connected_divider_ordinals import GuardedDividerEvidenceWork
 from x5crop.detection.photo_geometry.native_guarded_divider_width import _registered_face
+from x5crop.detection.photo_geometry.native_guarded_scene_aperture import _scene_reaches
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     GuardedDividerFaceAttempt, GuardedMaterialFaceRead, guarded_material_face_plans,
 )
@@ -57,6 +58,17 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         (np.column_stack((np.eye(3), np.full(3, -1200))),
          np.column_stack((-np.eye(3), np.full(3, 800)))),
     )
+
+    def test_partial_edge_needs_scene_on_both_trace_sides_in_its_own_photo(self):
+        box = Box(0, 0, 30, 14)
+        core = np.zeros((box.height, box.width), dtype=bool)
+        core[3, 7] = core[4, 17] = True
+        edge = FiniteInterval(8, 9)
+        proof = _scene_reaches(core, box, 12, edge, True, 12, .07)
+        self.assertEqual((proof.top_scene, proof.bottom_scene), ((3, 7), (4, 17)))
+        core[4, 17] = False
+        core[10, 17] = True
+        self.assertIsNone(_scene_reaches(core, box, 12, edge, True, 12, .07))
 
     def _budget(self):
         return NativeCompartmentBudget(

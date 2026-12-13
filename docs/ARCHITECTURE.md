@@ -4186,6 +4186,27 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 普通报告重放整列、原测线和同一连通片基，黄金验证另读取原 TIFF。独立照片端坐标仍按原准入核验。
 报告 schema 为 274。
 
+连续扫描轨、实测双端和各分区原场景全部闭合时，可以继续核验历史竞争的共同输出。`native_aperture_rim.py`
+在相邻分隔的宽核外按原短轴测线复测实际照片上下接面。两侧均从实测扫描外域经片基连接到画面，并由两个测量
+尺度检验。小断口须有两个尺度的原 RGB 连通分量跨过，断口原像素保持未知。分区内达到完整原测线的覆盖要求且
+两侧测线形成物理直线域时，保留两侧完整误差传播得到的 H；多个不同分区同时满足时保留不确定性，暂缓共有 H。
+
+已签认的同照片起末面可以核验历史角色。只有原边在全部实际几何中保持同一角色，且在已签认原测线上完整
+偏离正确分隔的整个读区和测量余量时，才记录具名反证。使用原片基供样的分隔也可复测两面以恢复一次已登记
+邻接。补全发生在当事成员的原投影之后，沿用同一位置、角色、相位锚点和已登记伴边重新拟合。
+
+`native_guarded_scene_aperture.py` 只复测同一道实测分隔上有登记伴边且覆盖不足的原边。在实测扫描轨内，
+两侧场景核验采用同一照片的三个原图单元作为连通锚点。每条原测线都须有同一场景分量在短轴两侧的原像素，
+其最不利位置按完整原边区间和物理角度上界传播后仍须包住该线的整个像素单元。消费时使用当事成员的原边、
+伴边、照片序号和实际绑定范围重新核对。此证明提供局部边的 aperture 域，尺寸、角色和原联合几何仍须分别成立。
+
+`native_guarded_optical_coverage.py` 在已闭合分隔和实测采样末端之间逐列确认可排除的扫描背景，未知像素保留。
+当原 Cross 的成员关联和投影完整而局部精修仍未闭合时，逐格合并该保护与成员原有 mandatory，按原尺寸及采样
+权限重算固定窗口。整组裁切同时要求每一活成员本人的宽高、原边、Cross、准入及预算有效，共有 W/H 由独立实测
+给出。源测量、关系和裁切费用分别在原读取或核验前预留。普通报告重放源保护、原读数及生产共同选择，开发
+报告重放全部历史成员，黄金从原 TIFF 独立复测。通过完整内容、整源 Candidate／Decision 和预算后直接写出正式
+TIFF。报告 schema 为 275。
+
 原生长轴已独立闭合且完整短轴仍有多种解释时，`native_scoped_optical_coverage.py` 可沿同一分隔证明的两侧
 连续扫描轨核验每格的原图外部。逐格只扫描已获权的完整原生长轴区间与实测分隔区的交集，所有采样列所在
 区块须同时具备两侧原轨。色带读数导致固定窗口余量不足时，只复测挡住窗口的原列。原列上的有符号切点须与
@@ -5165,6 +5186,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_connected_divider_ordinals.py` | 单条原生面和逐测线分隔边对的片基供样、双侧边轨连通与照片序号证明 |
 | `photo_geometry/native_guarded_divider_width.py` | 从四道独立原图分隔的接面量取两个完整照片宽度，供共有原生尺寸检查 |
 | `photo_geometry/native_guarded_divider_scenes.py` | 同图两道实测分隔内的原生三区场景及全部历史变体的边界反证输入 |
+| `photo_geometry/native_aperture_rim.py`、`native_guarded_scene_aperture.py`、`native_guarded_optical_coverage.py` | 真实同照片上下接面、逐原测线画面归属及完整可见范围的独立核验 |
 | `photo_geometry/native_connected_optical_terminals.py` | 连续扫描轨、真实原图外域和已有片基双面之间的端部连接 |
 | `photo_geometry/native_scoped_optical_coverage.py` | 原生照片域内的双侧扫描轨、逐原列有符号外域、固定窗口保护复算 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |

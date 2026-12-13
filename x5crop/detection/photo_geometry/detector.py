@@ -71,7 +71,9 @@ from .template_phase_model import (
     PhaseFitStatus,
     best_placement_lattice_authority,
 )
-from .template_phase_output import CommonPhaseOutput, build_complete_phase_output, select_proven_phase_output
+from .template_phase_output import (
+    CommonPhaseOutput, build_complete_phase_output, phase_output_ordinal_source, select_proven_phase_output,
+)
 from .template_placement import FormatPlacement, compose_format_placement
 from .template_runtime_model import (
     PhotoGeometryDetectionResult,
@@ -619,9 +621,8 @@ def reconstruct_photo_geometry(
         complete = None
         complete_live = None
         common_phase_output = None
-        compartments = lane.native_aperture_compartments
-        if (len(prepared) == 1 and (lane.guarded_raster_ordinals is not None or compartments is not None
-                and (compartments.width_evidence is not None or compartments.raster_measurement is not None))
+        compartments = phase_output_ordinal_source(lane.native_aperture_compartments, lane.native_divider_ordinals)
+        if (len(prepared) == 1 and (lane.guarded_raster_ordinals is not None or compartments is not None)
                 and common_h_output is None and lane.phase_competition.runner_up is not None
                 and lane.phase_competition.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
                 and lane.cross_competition.status != CrossFitStatus.BOUND_EXCEEDED):
@@ -630,8 +631,7 @@ def reconstruct_photo_geometry(
                 + photo_frame_post_gate_retained_byte_bound(photo_frame_cross, photo_frame_output_attempt))
             complete = build_complete_phase_output(lane, retained_review_bytes=complete_live,
                 native_measurement_parent=photo_frame_cross, source_output_count=resolved.output_slot_count)
-            if compartments is not None:
-                common_phase_output = select_proven_phase_output(complete, compartments)
+            common_phase_output = select_proven_phase_output(complete, compartments)
         target = common_phase_output or common_h_output or best
         target_outputs = (
             target.output_footprints if common_phase_output is not None or common_h_output is not None

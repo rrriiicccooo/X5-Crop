@@ -274,6 +274,8 @@ each photo's full visible area fits its fixed crop window.
 A common crop for each photo must cover
 every remaining positioning interpretation and pass the dimension,
 content protection, crop-margin, and source-wide safety checks.
+When the scan establishes every divider and both outer rails, measured photo rims and connected image content can
+verify a partial long edge on its own photo. The program writes TIFFs when every interpretation and the common crop pass.
 When the photo extent and supporting boundary have independent evidence, the program may also measure original
 pixels near the boundary's endpoints to check continuity and reduce positional uncertainty. New measurements of
 the same edge apply to every relevant boundary combination, with all added measurement uncertainty protected.

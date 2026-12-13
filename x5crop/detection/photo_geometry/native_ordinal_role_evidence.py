@@ -82,7 +82,7 @@ class NativeOrdinalRoleEvidence:
         return conflict
 
     def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
-                       target_role_indices=None, interior_scene_sides=()):
+                       target_role_indices=None, interior_scene_sides=(), confirmed_divider_faces=None):
         if not variants or any(fit.template.direction != self.direction
                                or fit.template.count != len(self.compartments) for fit in variants):
             return (), 0
@@ -106,6 +106,18 @@ class NativeOrdinalRoleEvidence:
                 continue
             position = index // 2
             part = self.compartments[position if self.direction > 0 else -position-1]
+            face = None if confirmed_divider_faces is None else confirmed_divider_faces.get(index)
+            if face is not None and not face[1].contains(edge.canonical_position_px):
+                traces = self.raw_positions_for(edge)
+                cost = len(traces) * (12 * (2 + len(shapes)))
+                if cost > work_limit - spent:
+                    break
+                spent += cost
+                conflict = refute_material_compartment_role(self.compartments, self.direction, index, edge,
+                    traces, shapes, native_transition_guard_px=transition_guard_px,
+                    certified_material_edge_ids=self.certified_material_edge_ids, confirmed_face=face)
+                if conflict is not None:
+                    return (conflict,), spent
             if part.source_normal_extent_px.contains(edge.canonical_position_px):
                 source_increasing = bool(index % 2) == (self.direction > 0)
                 interior = None if not interior_scene_sides else next((side for side in interior_scene_sides

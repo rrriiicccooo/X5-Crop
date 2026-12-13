@@ -70,6 +70,35 @@ def _replay_scene_colors(proof, shape, occupancy, query, planes, work):
     return replay_measured_scene_cells(expected,proof.original_scene_colors,query,planes)
 
 
+def _replay_paid_face(work, link, paid_core, pixels, query, group, increasing, direct, peer, edges, raw, references):
+    face_work = _planned_stage(observe_native_material_face_connection, pixels, None, group, direct, peer,
+                              raw, references, query, increasing_side_dark=increasing)
+    paid_face = (paid_core and face_work is not None and face_work[1] <= work.remaining_visits
+                 and face_work[2] <= work.remaining_bytes and _available_stage(face_work, work.parent))
+    if paid_face:
+        stage, visits, temporary, retained = face_work
+        work.reserve(stage, visits, temporary, retain=retained)
+    if link is not None:
+        points = {identity: (raw[identity].trace_coordinate_px, raw[identity].physical_position_interval_px)
+                  for identity in (*direct.transition_ids, *peer.transition_ids) if identity in raw}
+        if (not paid_face or (link.material_group_id, link.increasing_side_dark,
+                link.original_edge_id, link.material_edge_id) != (group, increasing, direct.observation_id,
+                                                                  peer.observation_id)
+                or any(not math.isfinite(sample.minimum_signed_material_contrast_codes)
+                       or sample.minimum_signed_material_contrast_codes <= NATIVE_CODE for sample in link.samples)
+                or _face_region(link, edges, points, query.trace_positions_px) != link.shared_native_region):
+            raise ValueError('guarded divider changed its original raw face or signed material support')
+
+
+def _replay_paid_core(work, pixels, wall, edges, planes, traces, radius):
+    core_work = _planned_stage(extend_measured_material_at_traces, pixels, wall, edges,
+                             planes, traces, radius=radius)
+    if core_work is None:
+        return False
+    stage, visits, temporary, retained = core_work
+    return work.reserve(stage, visits, temporary, retain=retained)
+
+
 def _replay_guarded_width(read, shape, walls, donor, query, template, plans, edges, raw, planes, work):
     if read is None or len(read.references) != 2:
         raise ValueError('guarded divider width lost its original two-scale donor')
@@ -94,31 +123,27 @@ def _replay_guarded_width(read, shape, walls, donor, query, template, plans, edg
     traces = query.trace_positions_px
     for (index, increasing, direct, peer), link in zip(plans, read.faces, strict=True):
         group = guarded_wall_id(query, index)
-        core_work = _planned_stage(extend_measured_material_at_traces, pixels, walls[index], (direct, peer),
-                                 planes, traces, radius=radii[0])
-        paid_core = core_work is not None and core_work[1] <= work.remaining_visits and core_work[2] <= work.remaining_bytes
-        if paid_core:
-            stage, visits, temporary, retained = core_work
-            work.reserve(stage, visits, temporary, retain=retained)
-        face_work = _planned_stage(observe_native_material_face_connection, pixels, None, group, direct, peer,
-                                   raw, read.references, query, increasing_side_dark=increasing)
-        paid_face = (paid_core and face_work is not None and face_work[1] <= work.remaining_visits
-                     and face_work[2] <= work.remaining_bytes and _available_stage(face_work, work.parent))
-        if paid_face:
-            stage, visits, temporary, retained = face_work
-            work.reserve(stage, visits, temporary, retain=retained)
-        if link is not None:
-            points = {identity: (raw[identity].trace_coordinate_px, raw[identity].physical_position_interval_px)
-                      for identity in (*direct.transition_ids, *peer.transition_ids) if identity in raw}
-            if (not paid_face or (link.material_group_id, link.increasing_side_dark,
-                    link.original_edge_id, link.material_edge_id) != (group, increasing, direct.observation_id,
-                                                                      peer.observation_id)
-                    or any(not math.isfinite(sample.minimum_signed_material_contrast_codes)
-                           or sample.minimum_signed_material_contrast_codes <= NATIVE_CODE for sample in link.samples)
-                    or _face_region(link, edges, points, traces) != link.shared_native_region):
-                raise ValueError('guarded divider width changed its original raw face or signed material support')
+        paid = _replay_paid_core(work, pixels, walls[index], (direct, peer), planes, traces, radii[0])
+        _replay_paid_face(work, link, paid, pixels, query, group, increasing, direct, peer, edges, raw, read.references)
     if read.evidence != guarded_width_evidence(work.source_id, query, template, plans, read.faces, edges):
         raise ValueError('guarded divider width changed its independent source envelope')
+    return read
+
+
+def _replay_guarded_band(read, shape, walls, query, donor, plans, width, edges, raw, planes, work):
+    index = plans[0][0]
+    material = guarded_wall_id(query, index)
+    if read is None or (read.band_id, read.stock_wall_index, read.material_id) != (donor.observation_id, index, material):
+        raise ValueError('guarded divider changed its original stock band')
+    missing = tuple(edge for _, _, direct, peer, own in plans if own is None for edge in (direct, peer))
+    pixels = SimpleNamespace(shape=shape)
+    paid = bool(missing) and _replay_paid_core(work, pixels, walls[index], missing, planes,
+                                           query.trace_positions_px, width.references[0].radius_px)
+    for (_, increasing, direct, peer, own), face in zip(plans, read.original_faces, strict=True):
+        if own is None:
+            _replay_paid_face(work, face, paid, pixels, query, material, increasing, direct, peer, edges, raw, width.references)
+        elif face != own:
+            raise ValueError('guarded stock band changed its existing original face')
     return read
 
 
@@ -201,7 +226,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
             original, template, budget, all_edges=all_edges, bands=data.raw_bands, resolutions=resolutions,
             replay=connected, replay_scene_colors=replay_measured_scene_cells,
             original_scene_colors=proof.original_scene_colors, replay_width=_replay_guarded_width,
-            scope_work=_remaining_scope_work(work_data), terminal_stock=_original_terminal_stock(lane, read_proof))
+            scope_work=_remaining_scope_work(work_data), terminal_stock=_original_terminal_stock(lane, read_proof),
+            cross_traces=compiled.projected_queries.cross_trace_positions_px, replay_band=_replay_guarded_band)
         if measured != (connected, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
@@ -258,7 +284,7 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
     measured=measure_divider_ordinals(SimpleNamespace(source_id=work.source_id,source_rgb=rgb),data.query,occupancy,
         edges,all_edges,data.points,data.raw_bands,original,compiled.template_spec,budget,
         resolutions=(*data.cross_resolutions, *data.broad_resolutions), scope_work=_remaining_scope_work(work),
-        terminal_stock=_original_terminal_stock(lane, read_proof))
+        terminal_stock=_original_terminal_stock(lane, read_proof), cross_traces=compiled.projected_queries.cross_trace_positions_px)
     if measured!=proof or tuple(budget.steps)!=work.steps[:-1]:
         raise ValueError('divider ordinals do not reproduce from the original TIFF')
     raw_qualification = lane['primary_output_qualification']

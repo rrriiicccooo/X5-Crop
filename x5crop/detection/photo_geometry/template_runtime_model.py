@@ -1866,16 +1866,20 @@ class TemplateLaneReconstruction:
                     or self.complete_phase_output.scopes != self.prepared.phase_competition.competition_scopes):
                 raise ValueError("complete phase output changed the registered member collection")
         common_phase = self.placement_competition.common_phase_output
+        from .template_phase_output import phase_output_ordinal_source
+
+        phase_aperture_source = phase_output_ordinal_source(self.prepared.native_aperture_compartments,
+                                                            self.prepared.native_divider_ordinals)
         if self.complete_phase_live_bytes is not None and (
                 type(self.complete_phase_live_bytes) is not int or self.complete_phase_live_bytes < 0
                 or self.complete_phase_output is None
-                or self.prepared.native_aperture_compartments is None and self.prepared.guarded_raster_ordinals is None
+                or phase_aperture_source is None and self.prepared.guarded_raster_ordinals is None
                 or self.complete_phase_live_bytes + self.complete_phase_output.peak_temporary_bytes
                     > self.work.peak_temporary_bytes):
             raise ValueError("front-of-Gate common phase proof lost its live source and work")
         if common_phase is not None and (self.complete_phase_live_bytes is None
                 or common_phase.proof is not self.complete_phase_output
-                or common_phase.compartments is not self.prepared.native_aperture_compartments):
+                or common_phase.compartments is not phase_aperture_source):
             raise ValueError("common phase selection lost its complete physical proof")
         portfolio = self.independent_phase_review
         if portfolio is not None:

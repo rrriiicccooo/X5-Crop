@@ -543,7 +543,8 @@ def _frame_boundary_residuals(
         if cross_departures is None:
             return _support_cross_outward_departure_px(placement, frame, state, role, sequence_span)
         position = state.top_at_lane_reference_px if role == BoundaryRole.TOP else state.bottom_at_lane_reference_px
-        key = (role, float(position).hex(), slope.hex())
+        key = (role, float(position).hex() if position == 0.0 else position,
+               slope.hex() if slope == 0.0 else slope)
         cached = cross_departures.get(key)
         if cached is not None:
             return cached
@@ -555,7 +556,10 @@ def _frame_boundary_residuals(
     def direction_departure(role, binding, slope, support):
         if direction_departures is None:
             return _support_direction_departure_px(binding, slope, support, connection=connections[role])
-        key = (role, slope.hex(), float(support.minimum).hex(), float(support.maximum).hex())
+        lower, upper = support.minimum, support.maximum
+        key = (role, slope.hex() if slope == 0.0 else slope,
+               float(lower).hex() if lower == 0.0 else lower,
+               float(upper).hex() if upper == 0.0 else upper)
         cached = direction_departures.get(key)
         if cached is not None:
             return cached

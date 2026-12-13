@@ -30,7 +30,7 @@ from x5crop.detection.photo_geometry.template_pitch import (
     reported_separator_pitch_input,
 )
 from x5crop.detection.photo_geometry.template_phase_output import (
-    CompletePhaseOutputProof, build_complete_phase_output, select_proven_phase_output,
+    CompletePhaseOutputProof, build_complete_phase_output, phase_output_ordinal_source, select_proven_phase_output,
 )
 from x5crop.detection.photo_geometry.template_registration import (
     CrossRegistrationWorkReceipt, RegisteredCrossEvidence,
@@ -69,9 +69,10 @@ def read_common_phase_selection(lane, *, read_proof):
             raise ValueError("common phase selection lacks its production replay stage")
         return None
     raw_compartments = lane.get("native_aperture_compartments")
+    raw_divider = lane.get("native_divider_ordinals")
     guarded = lane.get("guarded_raster_ordinals")
     if (type(live) is not int or live < 0 or lane.get("complete_phase_output") is None
-            or raw_compartments is None and guarded is None or lane["common_h_output"] is not None
+            or lane["common_h_output"] is not None
             or lane["phase_status"] in {PhaseFitStatus.RESOLVED.value, PhaseFitStatus.BOUND_EXCEEDED.value}
             or lane["cross_status"] == "bound_exceeded"):
         raise ValueError("complete phase production replay stage is invalid")
@@ -79,13 +80,16 @@ def read_common_phase_selection(lane, *, read_proof):
     peak = lane.get("peak_temporary_bytes")
     if type(peak) is not int or live + proof.peak_temporary_bytes > peak:
         raise ValueError("common phase production stage changed its live parents")
-    if raw_compartments is None:
+    compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
+    divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
+    compartments = phase_output_ordinal_source(compartments, divider)
+    if compartments is None:
+        if guarded is None:
+            raise ValueError('complete phase production replay lost its native source')
         if selection is not None:
             raise ValueError("measured ordinal membership granted an aperture window")
         return None
-    compartments = read_proof(raw_compartments, NativeApertureCompartmentEvidence)
-    if ((compartments.width_evidence is None and compartments.raster_measurement is None)
-            or compartments.lane_id != lane["lane_id"]):
+    if compartments.lane_id != lane["lane_id"]:
         raise ValueError("common phase production stage changed its live parents or native lane")
     with source_identity_scope():
         expected = select_proven_phase_output(proof, compartments)
@@ -495,8 +499,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     cross = read_proof(lane["cross_competition"], CrossFitCompetition)
     production_live = production.get("complete_phase_live_bytes")
-    should_start_production = (len(measurement["source_lanes"]) == 1 and (guarded is not None or compartments is not None
-        and (compartments.width_evidence is not None or compartments.raster_measurement is not None))
+    should_start_production = (len(measurement["source_lanes"]) == 1 and (guarded is not None
+        or phase_output_ordinal_source(compartments, divider) is not None)
         and production["common_h_output"] is None
         and phase.runner_up is not None and phase.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
         and cross.status != CrossFitStatus.BOUND_EXCEEDED)

@@ -1623,7 +1623,8 @@ def prepare_template_lane(
             raw_material_bands,
             sequence_measurement_sets,measurement_plan.template_spec,budget,
             resolutions=(*cross_height_edge_resolutions, *broad_material_edge_resolutions),
-            scope_work=(visits, temporary), terminal_stock=terminal_stock_faces)
+            scope_work=(visits, temporary), terminal_stock=terminal_stock_faces,
+            cross_traces=measurement_plan.projected_queries.cross_trace_positions_px)
         if divider_ordinals is not None and not budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, visits, temporary):
             divider_ordinals = None
         paid = budget.work(budget.retained_bytes if divider_ordinals is not None else 0)

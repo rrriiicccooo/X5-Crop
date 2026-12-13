@@ -11,6 +11,7 @@ from .native_aperture_raster import (
     _material_bands, _scene_candidate_cells, _scene_cells, reserve_scene_color_reads,
     reserve_scene_inventory, stock_reference_sampling,
 )
+from .native_aperture_rim import NativeRimHeightRead, measure_native_rim_height
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
 from .native_connected_optical_terminals import ConnectedOpticalTerminalRead, measure_connected_optical_terminals
@@ -18,10 +19,13 @@ from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
 from .native_film_material import paired_stock_color_planes
+from .native_guarded_divider_band import GuardedStockBandRead, measure_guarded_stock_band, plan_guarded_stock_band
 from .native_guarded_divider_scenes import GuardedDividerSceneRead, measure_guarded_divider_scenes
 from .native_guarded_divider_width import (
     GuardedDividerWidthRead, measure_guarded_divider_width, plan_guarded_divider_width,
 )
+from .native_guarded_optical_coverage import GuardedOpticalCoverage, measure_guarded_optical_coverage
+from .native_guarded_scene_aperture import GuardedSceneApertureRead, measure_guarded_scene_apertures
 from .native_material_compartments import observe_material_partition
 from .native_optical_compartments import (
     OpticalStockCorePlan, optical_compartment_kernels, optical_compartment_rail_connections,
@@ -62,6 +66,10 @@ class ConnectedDividerOrdinalRead:
     width: GuardedDividerWidthRead | None = None
     interior_scenes: GuardedDividerSceneRead | None = None
     terminals: ConnectedOpticalTerminalRead | None = None
+    aperture_rim_height: NativeRimHeightRead | None = None
+    qualified_stock_band: GuardedStockBandRead | None = None
+    whole_photo_coverage: GuardedOpticalCoverage | None = None
+    scene_apertures: tuple[GuardedSceneApertureRead, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +220,7 @@ def _guarded_stock_origin(shape, query, edges, raw, measurements, bands, resolut
 def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, raw, measurements,
                                        template, work, *, all_edges, bands, resolutions, scope_work=(0, 0), replay=None,
                                        replay_scene_colors=None, original_scene_colors=(), replay_width=None,
-                                       terminal_stock=None):
+                                       terminal_stock=None, cross_traces=(), replay_band=None):
     scale = query.boundary_axis_scale_px_per_mm.maximum
     local = SPEC.local_window_px(scale)
     short = SPEC.transition_gap_px(scale)
@@ -354,6 +362,10 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     measured_width = None
     interior_scenes = None
     terminals = None
+    rim_height = None
+    stock_band = None
+    whole_photo_coverage = None
+    scene_apertures = ()
     if guards:
         additional = GuardedDividerEvidenceWork(work, *scope_work)
         plans = plan_guarded_divider_width(guards, walls, query, template, all_edges, resolutions, additional)
@@ -369,6 +381,24 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         interior_scenes = measure_guarded_divider_scenes(source, guards, roles, colors, stock_colors, hull,
             rails, connected_depths, additional, replay=None if replay is None else replay.interior_scenes,
             source_limits=None if terminals is None else terminals.source_limits)
+        stock_plans = plan_guarded_stock_band(query, template, guards, walls, donor, all_edges, resolutions,
+            measured_width, additional)
+        if stock_plans:
+            if replay is None:
+                stock_band = measure_guarded_stock_band(source, walls, query, donor, stock_plans, measured_width,
+                    raw, hull, additional)
+            else:
+                stock_band = replay_band(replay.qualified_stock_band, shape, walls, query, donor,
+                    stock_plans, measured_width, all_edges, raw, hull, additional)
+        rim_height = measure_native_rim_height(source, query, cross_traces, template, guards, interior_scenes,
+            rails, connected_depths, measured_width, additional,
+            replay=None if replay is None else replay.aperture_rim_height)
+        whole_photo_coverage = measure_guarded_optical_coverage(source, rails, connected_depths, partition, terminals,
+            interior_scenes, rim_height, additional, replay=None if replay is None else replay.whole_photo_coverage)
+        scene_apertures = measure_guarded_scene_apertures(source, query, guards, roles, interior_scenes,
+            whole_photo_coverage, stock_colors, rails, connected_depths, all_edges, bands, additional,
+            replay=None if replay is None else replay.scene_apertures)
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
-        tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals)
+        tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals,
+        rim_height, stock_band, whole_photo_coverage, scene_apertures)
     return read, tuple(colors), partition, roles
