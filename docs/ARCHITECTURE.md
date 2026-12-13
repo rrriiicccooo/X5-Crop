@@ -4179,6 +4179,13 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 只在完整历史核验阶段使用这些内部场景。原登记及其实际变体保留同一原边，全包络与三区场景均矛盾时，
 此成员记为物理反证并保留原历史记录。原首末格证据、早期候选选择与输出资格各沿用原合同。
 
+`native_connected_optical_terminals.py` 用同一对连续扫描轨的原 RGB 色域逐列核验片带两端，两个实测端部须各
+接至同一对轨。整列确认的扫描外域可限定首末格场景读区。已有同源片基双面证明时，另用每条原测线的完整
+扫描后缀验证原外侧有符号接面，保留原拍摄内接面及其间的实际片基。只有各原测线均命中已认证片基的外侧，
+全宽扫描前沿亦在原投影范围内，才可在历史核验时反证借用这条扫描边的照片角色。实际变体须共享原角色边。
+普通报告重放整列、原测线和同一连通片基，黄金验证另读取原 TIFF。独立照片端坐标仍按原准入核验。
+报告 schema 为 274。
+
 原生长轴已独立闭合且完整短轴仍有多种解释时，`native_scoped_optical_coverage.py` 可沿同一分隔证明的两侧
 连续扫描轨核验每格的原图外部。逐格只扫描已获权的完整原生长轴区间与实测分隔区的交集，所有采样列所在
 区块须同时具备两侧原轨。色带读数导致固定窗口余量不足时，只复测挡住窗口的原列。原列上的有符号切点须与
@@ -5085,6 +5092,9 @@ source-W 的资格仍逐次独立核验。不同输入拒绝复用，满额后�
 预留六份保留量及一份当前准备量；满额继续原编译，权限与连续拟合仍逐成员执行。
 Coverage 的闭整数区间先按原浮点邻接判据合并，再建立最终 typed 区间；取整、query identity 和完整
 坐标计数保持，避免为每个临时交集重复构造区间。
+原生峰关联按登记测线和源坐标排序。重复测线组共享原两条测线的允许距离，在对侧有序原峰内移动上下界。
+连接仍逐项使用原浮点减法与闭区间，按原 raw pair 顺序合并，继续计入全部已登记原点对和相同临时量上限。
+最大覆盖区间按原端点与中点登记闭区间进出事件，保留相同最大覆盖及全部并列原区间，沿用原工作上限。
 每个成员另建一份 `AdjacencyCoveragePreparation`，绑定完整 measurement tuple 和 template，只保存
 已执行 query 的 transition ownership 与精确 required interval 的中性 trace 覆盖。incomplete query
 的 trace 仍计入 required；每次从当前 fit 的 full intervals 重建 corridor，并按本次 observed ordinals
@@ -5155,6 +5165,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_connected_divider_ordinals.py` | 单条原生面和逐测线分隔边对的片基供样、双侧边轨连通与照片序号证明 |
 | `photo_geometry/native_guarded_divider_width.py` | 从四道独立原图分隔的接面量取两个完整照片宽度，供共有原生尺寸检查 |
 | `photo_geometry/native_guarded_divider_scenes.py` | 同图两道实测分隔内的原生三区场景及全部历史变体的边界反证输入 |
+| `photo_geometry/native_connected_optical_terminals.py` | 连续扫描轨、真实原图外域和已有片基双面之间的端部连接 |
 | `photo_geometry/native_scoped_optical_coverage.py` | 原生照片域内的双侧扫描轨、逐原列有符号外域、固定窗口保护复算 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

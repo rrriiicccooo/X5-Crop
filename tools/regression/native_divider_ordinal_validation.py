@@ -31,6 +31,7 @@ from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeO
 from x5crop.detection.photo_geometry.native_connected_divider_ordinals import measure_connected_divider_ordinals
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
+from x5crop.detection.photo_geometry.native_terminal_stock_faces import NativeTerminalStockFaces
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_interval_registration, stock_candidate_runs
 from x5crop.detection.photo_geometry.observation_types import SeparatorBandMeasurementBasis
 from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence, apply_sequence_connections
@@ -150,6 +151,11 @@ def _remaining_scope_work(work_data):
     return final.value_visit_bound, final.live_byte_bound - work_data.retained_bytes
 
 
+def _original_terminal_stock(lane, read_proof):
+    value = lane.get('native_terminal_stock_faces')
+    return None if value is None else read_proof(value, NativeTerminalStockFaces)
+
+
 def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     raw=lane.get('native_divider_ordinals')
     work_value=lane['native_divider_work']
@@ -195,7 +201,7 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
             original, template, budget, all_edges=all_edges, bands=data.raw_bands, resolutions=resolutions,
             replay=connected, replay_scene_colors=replay_measured_scene_cells,
             original_scene_colors=proof.original_scene_colors, replay_width=_replay_guarded_width,
-            scope_work=_remaining_scope_work(work_data))
+            scope_work=_remaining_scope_work(work_data), terminal_stock=_original_terminal_stock(lane, read_proof))
         if measured != (connected, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
@@ -251,7 +257,8 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
         persistent_input_bytes=work.persistent_input_bytes,maximum_temporary_bytes=work.maximum_temporary_bytes)
     measured=measure_divider_ordinals(SimpleNamespace(source_id=work.source_id,source_rgb=rgb),data.query,occupancy,
         edges,all_edges,data.points,data.raw_bands,original,compiled.template_spec,budget,
-        resolutions=(*data.cross_resolutions, *data.broad_resolutions), scope_work=_remaining_scope_work(work))
+        resolutions=(*data.cross_resolutions, *data.broad_resolutions), scope_work=_remaining_scope_work(work),
+        terminal_stock=_original_terminal_stock(lane, read_proof))
     if measured!=proof or tuple(budget.steps)!=work.steps[:-1]:
         raise ValueError('divider ordinals do not reproduce from the original TIFF')
     raw_qualification = lane['primary_output_qualification']

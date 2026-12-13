@@ -115,24 +115,40 @@ def _maximum_coverage_intervals(
             for value in (interval.minimum, interval.maximum)
         }
     )
-    probes = [*endpoints]
-    probes.extend(
-        (left + right) / 2.0
-        for left, right in zip(endpoints, endpoints[1:])
-        if right > left
-    )
-    subsets = {
-        frozenset(
-            index
-            for index, interval in enumerate(intervals)
-            if interval.contains(probe, epsilon=1.0e-12)
-        )
-        for probe in probes
-    }
-    maximum = max(map(len, subsets), default=0)
+    probes = list(endpoints)
+    for left, right in zip(endpoints, endpoints[1:]):
+        midpoint = (left + right) / 2.0
+        if math.isfinite(midpoint):
+            probes.append(midpoint)
+    probes.sort()
+
+    # Index the exact closed test used by FiniteInterval.contains. Only probe
+    # positions where the support changes can produce a different alternative.
+    epsilon = 1.0e-12
+    entering = defaultdict(list)
+    leaving = defaultdict(list)
+    for index, interval in enumerate(intervals):
+        first = bisect_left(probes, interval.minimum - epsilon)
+        past = bisect_right(probes, interval.maximum + epsilon)
+        if first < past:
+            entering[first].append(index)
+            leaving[past].append(index)
+    active: set[int] = set()
+    subsets: set[frozenset[int]] = set()
+    maximum = 0
+    for position in sorted(entering.keys() | leaving.keys()):
+        active.difference_update(leaving.get(position, ()))
+        active.update(entering.get(position, ()))
+        count = len(active)
+        if count > maximum:
+            maximum = count
+            subsets.clear()
+        if count == maximum and count:
+            # Match the original insertion order for tied numeric extrema.
+            subsets.add(frozenset(index for index in sorted(active)))
     best_subsets = tuple(
         sorted(
-            (subset for subset in subsets if len(subset) == maximum),
+            subsets,
             key=lambda subset: tuple(sorted(subset)),
         )
     )

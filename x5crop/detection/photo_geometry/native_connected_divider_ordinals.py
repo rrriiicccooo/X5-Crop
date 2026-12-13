@@ -13,6 +13,7 @@ from .native_aperture_raster import (
 )
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
+from .native_connected_optical_terminals import ConnectedOpticalTerminalRead, measure_connected_optical_terminals
 from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
@@ -60,6 +61,7 @@ class ConnectedDividerOrdinalRead:
     raw_guards: tuple[RawDividerGuard, ...] = ()
     width: GuardedDividerWidthRead | None = None
     interior_scenes: GuardedDividerSceneRead | None = None
+    terminals: ConnectedOpticalTerminalRead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +211,8 @@ def _guarded_stock_origin(shape, query, edges, raw, measurements, bands, resolut
 
 def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, raw, measurements,
                                        template, work, *, all_edges, bands, resolutions, scope_work=(0, 0), replay=None,
-                                       replay_scene_colors=None, original_scene_colors=(), replay_width=None):
+                                       replay_scene_colors=None, original_scene_colors=(), replay_width=None,
+                                       terminal_stock=None):
     scale = query.boundary_axis_scale_px_per_mm.maximum
     local = SPEC.local_window_px(scale)
     short = SPEC.transition_gap_px(scale)
@@ -320,7 +323,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     connections = optical_compartment_rail_connections(rail_plan, walls, masks)
     if connections is None:
         return None
-    _, connected_depths = connections
+    contacts, connected_depths = connections
     rails = ConnectedOpticalRails(rail_plan, tuple(depth.tobytes().hex() for depth in connected_depths))
 
     # Both original source ends are retained. This observation answers the
@@ -350,6 +353,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
     measured_width = None
     interior_scenes = None
+    terminals = None
     if guards:
         additional = GuardedDividerEvidenceWork(work, *scope_work)
         plans = plan_guarded_divider_width(guards, walls, query, template, all_edges, resolutions, additional)
@@ -360,8 +364,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             else:
                 measured_width = replay_width(replay.width, shape, walls, donor, query, template,
                     plans, all_edges, raw, hull, additional)
+        terminals = measure_connected_optical_terminals(source, rails, contacts, terminal_stock, query, additional,
+            replay=None if replay is None else replay.terminals)
         interior_scenes = measure_guarded_divider_scenes(source, guards, roles, colors, stock_colors, hull,
-            rails, connected_depths, additional, replay=None if replay is None else replay.interior_scenes)
+            rails, connected_depths, additional, replay=None if replay is None else replay.interior_scenes,
+            source_limits=None if terminals is None else terminals.source_limits)
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
-        tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes)
+        tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals)
     return read, tuple(colors), partition, roles

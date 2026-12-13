@@ -9,10 +9,13 @@ import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
-from x5crop.detection.photo_geometry.model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from x5crop.detection.photo_geometry.native_aperture_raster import _registered_width_face_plans
 from x5crop.detection.photo_geometry.native_aperture_terminals import TerminalReadPlan
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
+from x5crop.detection.photo_geometry.native_connected_optical_terminals import (
+    ConnectedOpticalTerminalRead, ConnectedTerminalExteriorFace, apply_connected_exterior_terminals,
+)
 from x5crop.detection.photo_geometry.native_guarded_exterior import (
     GuardedMeasuredTerminalFront, guarded_exterior_edge_plans, guarded_exterior_read, observe_guarded_exterior_read,
 )
@@ -35,6 +38,7 @@ from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeO
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import _bind_terminal_front
 from x5crop.detection.photo_geometry.native_source_material_reference import capture_source_exterior_rgb
+from x5crop.detection.photo_geometry.native_terminal_stock_protection import TerminalStockProtection
 from x5crop.detection.photo_geometry.observation_types import AggregateEdgeResolutionKind, BoundaryEdgeMeasurementBasis
 
 from tools.regression.native_compartment_validation import _replay_raster_mask
@@ -295,6 +299,23 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         overlap = (Box(3, 11, 5, 13), ObservationId('cell:2'))
         self.assertIsNone(roles._scene_role_conflict(1, edge, bindings,
             (witnesses[0], overlap, witnesses[2]), True, require_all=True))
+
+    def test_connected_exterior_uses_only_unchanged_terminal_roles(self):
+        stock, aperture, scanner = (ObservationId(value) for value in ('stock:1', 'edge:inner', 'edge:outer'))
+        protection = TerminalStockProtection('source:test', 'lane:test', 'query:test', BoundaryAxis.X, 1,
+            BoundaryRole.END, stock, aperture, scanner, FiniteInterval(97, 102))
+        exterior = ConnectedOpticalTerminalRead(('', ''), (0, 101), (
+            ConnectedTerminalExteriorFace(stock, scanner, 100.5, ()),))
+        literal = SimpleNamespace(observation_id=scanner,
+                                  line_evidence=SimpleNamespace(physical_position_offset_px=FiniteInterval.exact(0)))
+        variant = SimpleNamespace(role_bindings=(None, literal))
+        result, _ = apply_connected_exterior_terminals((protection,), exterior, (variant,), work_limit=256)
+        self.assertEqual(result[0].terminal_exterior_px, 100.5)
+        shifted = SimpleNamespace(observation_id=scanner,
+                                  line_evidence=SimpleNamespace(physical_position_offset_px=FiniteInterval.exact(2)))
+        result, _ = apply_connected_exterior_terminals((protection,), exterior,
+            (variant, SimpleNamespace(role_bindings=(None, shifted))), work_limit=256)
+        self.assertEqual(result, (protection,))
 
     def test_report_replay_rejects_an_altered_material_mask_with_the_same_outer_bounds(self):
         divider = self._measure(self._pixels())

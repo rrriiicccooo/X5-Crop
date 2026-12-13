@@ -17,6 +17,7 @@ from .lane_preparation import (
 )
 from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .native_aperture_compartments import NativeApertureCompartmentEvidence
+from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
@@ -533,14 +534,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         None if guarded is None else guarded.ordinal_roles)
     domain = lane.phase_input.source_domain
     interior_scene_sides = ()
+    confirmed_exterior = None
     if ordinal_roles is None and domain is not None:
         ordinal_roles = domain.native_ordinal_roles
         divider = getattr(lane, 'native_divider_ordinals', None)
         if divider is not None:
             interior_scene_sides = divider.interior_scene_sides
-    terminal_protections = (() if domain is None else tuple(
-        item for item in domain.terminal_stock_protections
-        if item.terminal_exterior_px is not None or item.incompatible_inner is not None))
+            confirmed_exterior = None if divider.connected_optical is None else divider.connected_optical.terminals
+    terminal_protections = () if domain is None else domain.terminal_stock_protections
     compartment_role_conflicts = ()
     refuted_removed_faces = ()
     restored_native_roles = ()
@@ -600,7 +601,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if phase_input.separator_bands or any(item.raw_evidence_group_id is not None for item in phase_input.observations) else 0)
 
     def check_compartment_roles(variants, observations, scale, work_limit):
-        conflicts, spent = terminal_stock_role_conflicts(terminal_protections, variants, work_limit=work_limit)
+        verified, exterior_work = apply_connected_exterior_terminals(terminal_protections, confirmed_exterior,
+                                                                      variants, work_limit=work_limit)
+        kept = tuple(item for item in verified if item.terminal_exterior_px is not None
+                     or item.incompatible_inner is not None)
+        conflicts, spent = terminal_stock_role_conflicts(kept, variants, work_limit=work_limit - exterior_work)
+        spent += exterior_work
         if conflicts or ordinal_roles is None:
             return conflicts, spent
         raw_edges = {edge.observation_id: edge for edge in observations}

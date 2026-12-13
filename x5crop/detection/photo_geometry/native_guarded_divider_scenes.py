@@ -52,7 +52,8 @@ def _verified_texture(rgb, original_color, planes, stock_limit, scanner_limit):
                 and fraction.item() >= CONTENT.minimum_second_eigenvalue_fraction)
 
 
-def measure_guarded_divider_scenes(source, guards, roles, colors, stock_rgb, planes, rails, depths, work, *, replay=None):
+def measure_guarded_divider_scenes(source, guards, roles, colors, stock_rgb, planes, rails, depths, work, *,
+                                   replay=None, source_limits=None):
     """Read paid, separate original cells in each of the three spatial regions."""
     if len(guards) < 2:
         return None
@@ -93,8 +94,11 @@ def measure_guarded_divider_scenes(source, guards, roles, colors, stock_rgb, pla
         accepted[index] = _verified_texture(pixels, by_cell[(box, parent)], planes, stock_limit, scanner_limit)
         return accepted[index]
 
-    for part, before, after in zip(roles.compartments[1:-1], guards[:-1], guards[1:], strict=True):
-        first, past = before.read_interval[1] + halo, after.read_interval[0] - halo
+    for index, part in enumerate(roles.compartments):
+        if source_limits is None and index in (0, len(guards)):
+            continue
+        first = (source_limits[0] if index == 0 else guards[index - 1].read_interval[1]) + halo
+        past = (source_limits[1] if index == len(guards) else guards[index].read_interval[0]) - halo
         min_trace, max_trace = part.original_trace_bounds[0][0], part.original_trace_bounds[-1][0]
         groups = [[] for _ in range(SPATIAL_SUPPORT_REGION_COUNT)]
         for index in part.witness_indices:

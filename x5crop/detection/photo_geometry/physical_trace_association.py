@@ -506,10 +506,83 @@ def associate_physical_trace_peaks(
             type(value) is float
             for point in ordered for value in (point.coordinate, point.trace)
         ) and type(maximum_slope) is float and type(connection_px) is float
-        if use_vector:
+        pair_reference_count = (18 * p + 26 * pair_block + 7) // 8
+        maximum_windows = min(t - 1, p - 1, maximum_missing_lattice_steps + 1)
+        # More peaks than lattice rows guarantees repeated trace coordinates.
+        # Use the same paid scratch bound for the original coordinate
+        # references, compact roles and live neighbor windows.
+        use_trace_windows = (
+            use_vector
+            and p > t
+            and maximum_windows > 0
+            and p + (p + 7) // 8 + 10 * maximum_windows + 8 <= pair_reference_count
+            and all(
+                type(point) in (TransitionPoint, PhysicalTracePeak)
+                and type(point.transition.canonical_coordinate_px) is float
+                and type(point.transition.polarity) is int
+                and point.transition.polarity in (-1, 1)
+                for point in ordered
+            )
+        )
+        if use_trace_windows:
+            reference_peak(pair_reference_count)
+            coordinates = tuple(point.coordinate for point in ordered)
+            roles = bytes(
+                (int(point.transition.polarity == 1) << 1)
+                | bool(point.transition.background_side == "left")
+                for point in ordered
+            )
+            previous_order = -1
+            windows = []
+            stop = 0
+            for first, order in enumerate(orders):
+                if order != previous_order:
+                    previous_order = order
+                    windows.clear()
+                    begin = bisect_right(orders, order, lo=first + 1)
+                    stop = bisect_right(orders, order + maximum_missing_lattice_steps + 1, lo=begin)
+                    while begin < stop:
+                        end = bisect_right(orders, orders[begin], lo=begin + 1, hi=stop)
+                        allowed = (
+                            abs(ordered[first].trace - ordered[begin].trace)
+                            * maximum_slope + connection_px + 1.0e-12
+                        )
+                        if not math.isnan(allowed):
+                            windows.append([begin, begin, end, allowed])
+                        begin = end
+
+                # Charge all the same ordered pairs. The completed prefix
+                # cannot survive an exhausted connection search.
+                count = stop - first - 1
+                if charged + count > charged_limit:
+                    counters['point_pair_check_count'] += charged_limit - charged
+                    charged = charged_limit
+                    raise _BoundExceeded("charged_work_bound")
+                charged += count
+                counters['point_pair_check_count'] += count
+
+                coordinate = coordinates[first]
+                role = roles[first]
+                for window in windows:
+                    lower, upper, end, allowed = window
+                    # Keep the exact closed distance predicate. Subtracting
+                    # the threshold from a coordinate could round differently.
+                    while lower < end and coordinate - coordinates[lower] > allowed:
+                        lower += 1
+                    upper = max(lower, upper)
+                    while upper < end and coordinates[upper] - coordinate <= allowed:
+                        upper += 1
+                    window[0], window[1] = lower, upper
+                    for second in range(lower, upper):
+                        if roles[second] == role:
+                            parent[root(second)] = root(first)
+            del coordinates, roles, windows
+            if 'window' in locals():
+                del window
+        elif use_vector:
             # Source columns: 18P bytes. Scratch and worst-case matching indices:
             # 2 float64 + 2 bool + 1 intp per element = 26B on supported 64-bit hosts.
-            reference_peak((18 * p + 26 * pair_block + 7) // 8)
+            reference_peak(pair_reference_count)
             pair_coordinates = np.fromiter((point.coordinate for point in ordered), dtype=np.float64, count=p)
             pair_traces = np.fromiter((point.trace for point in ordered), dtype=np.float64, count=p)
             pair_polarities = np.fromiter((point.transition.polarity for point in ordered), dtype=np.int8, count=p)

@@ -110,7 +110,8 @@ class DividerOrdinalMeasurement:
                     or rails.contact_id != self.connected_optical.stock.observation_id or rails.protected_trace_windows):
                 raise ValueError('source divider rails lost their original source or stock wall')
             width = self.width_evidence
-            if ((self.connected_optical.width is not None or self.connected_optical.interior_scenes is not None)
+            if ((self.connected_optical.width is not None or self.connected_optical.interior_scenes is not None
+                    or self.connected_optical.terminals is not None)
                     and not self.connected_optical.raw_guards
                     or width is not None and (width.source_id, width.lane_id) != (self.source_id, self.lane_id)):
                 raise ValueError('source divider evidence lost its original stock walls or lane')
@@ -254,7 +255,7 @@ def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work):
 
 
 def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges, raw, raw_bands,
-                            measurements, template, work, *, resolutions=(), scope_work=(0, 0)):
+                            measurements, template, work, *, resolutions=(), scope_work=(0, 0), terminal_stock=None):
     if (occupancy is None or template.count < 2 or field.source_rgb.dtype != np.uint16
             or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work)):
         return None
@@ -276,7 +277,7 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     if len(plans) < template.count - 1:
         result = measure_connected_divider_ordinals(source, source.shape[:2], query, occupancy,
             sequence_edges, raw, measurements, template, work, all_edges=all_edges, bands=raw_bands,
-            resolutions=resolutions, scope_work=scope_work)
+            resolutions=resolutions, scope_work=scope_work, terminal_stock=terminal_stock)
         if result is None:
             return None
         optical, colors, partition, roles = result

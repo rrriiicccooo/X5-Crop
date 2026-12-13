@@ -42,6 +42,7 @@ class NativeCompartmentStage(StrEnum):
     STOCK_OPTICAL_BRIDGE = "stock_optical_bridge"
     STOCK_OPTICAL_RAILS = "stock_optical_rails"
     STOCK_OPTICAL_TERMINALS = "stock_optical_terminals"
+    STOCK_OPTICAL_TERMINAL_ATTACH = "stock_optical_terminal_attach"
     STOCK_OPTICAL_COLLAR_PLAN = "stock_optical_collar_plan"
     STOCK_OPTICAL_COLLAR_READ = "stock_optical_collar_read"
     STOCK_OPTICAL_PREFIX = "stock_optical_prefix"
