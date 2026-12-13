@@ -29,6 +29,7 @@ from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import (
     guarded_direct_positions, guarded_stock_donors, reserve_guarded_ordinal_membership,
 )
+from .native_single_face_optical_ordinals import SingleFaceOpticalOrdinalRead, measure_single_face_optical_ordinals
 from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling
 from .observation_types import BoundaryEdgeMeasurementBasis
 from .template_photo_support import native_sequence_projection
@@ -68,16 +69,19 @@ class DividerOrdinalMeasurement:
     partition: NativeMaterialPartition
     roles: NativeOrdinalRoleEvidence
     clipped_optical: ClippedOpticalCompartmentRead | None = None
+    single_face_optical: SingleFaceOpticalOrdinalRead | None = None
 
     def __post_init__(self) -> None:
+        optical = self.clipped_optical if self.clipped_optical is not None else self.single_face_optical
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis)
-                or (self.clipped_optical is None) != (self.stock is not None)
+                or sum(item is not None for item in (self.stock, self.clipped_optical, self.single_face_optical)) != 1
                 or self.roles.complete_optical_compartments != (self.clipped_optical is not None)
-                or (len(self.dividers) if self.clipped_optical is None else len(self.clipped_optical.divider_rgb_hex))
+                or (len(self.dividers) if optical is None else len(optical.divider_rgb_hex))
                     != len(self.partition.compartments) - 1
-                or self.clipped_optical is not None and (self.dividers or self.stripe_medians_hex
-                    or not self.roles.verified_terminal_scenes or self.roles.allow_scene_role_refutation
+                or optical is not None and (self.dividers or self.stripe_medians_hex or self.roles.allow_scene_role_refutation)
+                or self.single_face_optical is not None and self.roles.verified_terminal_scenes
+                or self.clipped_optical is not None and (not self.roles.verified_terminal_scenes
                     or self.source_id != self.clipped_optical.exterior.plan.source_id
                     or self.lane_id != self.clipped_optical.exterior.plan.lane_id
                     or tuple(long for long, _ in self.clipped_optical.photo_intervals) != tuple(
@@ -247,7 +251,13 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     maximum_gap = template.gap_prior_px.maximum
     plans = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap)
     if len(plans) < template.count - 1:
-        return None
+        result = measure_single_face_optical_ordinals(source, source.shape[:2], query, occupancy,
+            sequence_edges, raw, measurements, template, work)
+        if result is None:
+            return None
+        optical, colors, partition, roles = result
+        return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
+            source.shape[:2], None, "", (), colors, partition, roles, single_face_optical=optical)
     intervals = divider_stock_trace_intervals(query, source.shape[:2], plans, maximum_gap)
     if not intervals:
         return None

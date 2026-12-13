@@ -10,6 +10,7 @@ from ...geometry.convex import (
     ConvexPolygon,
     clip_convex_polygon_to_bounds,
     convex_hull,
+    signed_area,
 )
 from ...run_local_identity import run_local_id
 from ..source_core import SourceLaneEvidence
@@ -64,6 +65,7 @@ _ROLES = (
     BoundaryRole.TOP,
     BoundaryRole.BOTTOM,
 )
+_NO_BOUNDARY_EXPANSION = dict.fromkeys(_ROLES, 0.0)
 
 # Allow 1 KiB per entry for the exact key, value, and dictionary storage.
 _SUPPORT_DEPARTURE_CACHE_ENTRIES = 512
@@ -84,6 +86,30 @@ def _frame(placement: FormatPlacement, lane_ordinal: int) -> TemplateFrame:
     return frame
 
 
+def _state_corner_hull(corners: ConvexPolygon) -> ConvexPolygon:
+    """Order an axis-aligned rectangle without sorting its four corners."""
+
+    first, second, third, fourth = corners
+    if (first[0] == second[0] and third[0] == fourth[0]
+            and first[1] == fourth[1] and second[1] == third[1]):
+        second, fourth = fourth, second
+    elif not (first[0] == fourth[0] and second[0] == third[0]
+            and first[1] == second[1] and third[1] == fourth[1]):
+        return convex_hull(corners)
+
+    if first[0] > second[0]:
+        first, second, third, fourth = second, first, fourth, third
+    if first[1] > fourth[1]:
+        first, second, third, fourth = fourth, third, second, first
+    # Same lexicographic origin and CCW order as the general hull. Retain
+    # its validation for underflow, degenerate or nonfinite coordinates.
+    product = (second[0] - first[0]) * (fourth[1] - first[1])
+    ordered = (first, second, third, fourth)
+    if 0.0 < product < math.inf and signed_area(ordered) > 0.0:
+        return ordered
+    return convex_hull(corners)
+
+
 def _state_footprint(
     placement: FormatPlacement,
     frame: TemplateFrame,
@@ -101,46 +127,29 @@ def _state_footprint(
         def line_at_state(role, position, slope):
             return boundary_line_at_state(boundaries[role], position_px=position, enclosing_support_slope=slope)
 
-    points: list[tuple[float, float]] = []
     if apply_residual:
         if residuals is None:
             raise ValueError("boundary protection requires the complete frame reference set")
         expansions = residuals
     else:
-        expansions = {role: 0.0 for role in _ROLES}
-    positions = {
-        BoundaryRole.START: (
-            state.sequence_start_px
-            - placement.sequence_fit.template.direction
-            * expansions[BoundaryRole.START]
-        ),
-        BoundaryRole.END: (
-            state.sequence_end_px
-            + placement.sequence_fit.template.direction
-            * expansions[BoundaryRole.END]
-        ),
-        BoundaryRole.TOP: (
-            state.top_at_lane_reference_px
-            - expansions[BoundaryRole.TOP]
-        ),
-        BoundaryRole.BOTTOM: (
-            state.bottom_at_lane_reference_px
-            + expansions[BoundaryRole.BOTTOM]
-        ),
-    }
-    lines = {
-        role: line_at_state(role, positions[role], state.enclosing_support_slope
-                            if role in (BoundaryRole.TOP, BoundaryRole.BOTTOM) else None)
-        for role in _ROLES
-    }
-    for cross_role, sequence_role in (
-        (BoundaryRole.TOP, BoundaryRole.START),
-        (BoundaryRole.TOP, BoundaryRole.END),
-        (BoundaryRole.BOTTOM, BoundaryRole.END),
-        (BoundaryRole.BOTTOM, BoundaryRole.START),
-    ):
-        points.append(lines[cross_role].intersection(lines[sequence_role]))
-    return convex_hull(tuple(points))
+        expansions = _NO_BOUNDARY_EXPANSION
+    direction = placement.sequence_fit.template.direction
+    start = line_at_state(
+        BoundaryRole.START, state.sequence_start_px - direction * expansions[BoundaryRole.START], None,
+    )
+    end = line_at_state(
+        BoundaryRole.END, state.sequence_end_px + direction * expansions[BoundaryRole.END], None,
+    )
+    top = line_at_state(
+        BoundaryRole.TOP, state.top_at_lane_reference_px - expansions[BoundaryRole.TOP], state.enclosing_support_slope,
+    )
+    bottom = line_at_state(
+        BoundaryRole.BOTTOM, state.bottom_at_lane_reference_px + expansions[BoundaryRole.BOTTOM],
+        state.enclosing_support_slope,
+    )
+    return _state_corner_hull((
+        top.intersection(start), top.intersection(end), bottom.intersection(end), bottom.intersection(start),
+    ))
 
 
 def _footprint(

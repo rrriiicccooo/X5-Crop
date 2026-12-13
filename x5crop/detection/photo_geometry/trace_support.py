@@ -1,6 +1,8 @@
 """Raster-continuity facts for registered physical edge traces."""
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from .model import PhotoBoundaryMeasurementSpec
@@ -12,6 +14,14 @@ PIXEL_CENTER_HALF_EXTENT_PX = 0.5
 PIXEL_CENTER_EXTENT_PX = 1.0
 
 
+@lru_cache(maxsize=64)
+def _queried_trace_spacing(traces: tuple[int, ...]) -> tuple[int, int, float]:
+    queried = sorted(traces)
+    steps = np.diff(np.asarray(queried, dtype=np.float64))
+    step = float(np.median(steps)) if steps.size else PIXEL_CENTER_EXTENT_PX
+    return queried[0], queried[-1], step
+
+
 def _continuous_support_runs(
     queried_traces: tuple[int, ...],
     supporting_traces: tuple[int | float, ...],
@@ -20,10 +30,8 @@ def _continuous_support_runs(
 ) -> tuple[tuple[int | float, ...], ...]:
     if not queried_traces or not supporting_traces:
         return ()
-    queried = tuple(sorted(queried_traces))
     supporting = tuple(sorted(set(supporting_traces)))
-    steps = np.diff(np.asarray(queried, dtype=np.float64))
-    step = float(np.median(steps)) if steps.size else PIXEL_CENTER_EXTENT_PX
+    _, _, step = _queried_trace_spacing(tuple(queried_traces))
     maximum_gap = (
         step * (spec.maximum_missing_lattice_steps + 1)
         + spec.paired_sampling_uncertainty_px
@@ -46,7 +54,7 @@ def continuous_trace_support_fraction(
 
     if not queried_traces or not supporting_traces:
         return 0.0
-    queried = tuple(sorted(queried_traces))
+    first, last, _ = _queried_trace_spacing(tuple(queried_traces))
     runs = _continuous_support_runs(
         queried_traces,
         supporting_traces,
@@ -55,7 +63,7 @@ def continuous_trace_support_fraction(
     longest = max(float(run[-1] - run[0]) for run in runs)
     queried_span = max(
         spec.paired_sampling_uncertainty_px,
-        float(queried[-1] - queried[0]),
+        float(last - first),
     )
     return min(1.0, longest / queried_span)
 
@@ -94,16 +102,14 @@ def source_spanning_continuous_trace_support(
 
     if not queried_traces:
         return False
-    queried = tuple(sorted(queried_traces))
-    steps = np.diff(np.asarray(queried, dtype=np.float64))
-    step = float(np.median(steps)) if steps.size else PIXEL_CENTER_EXTENT_PX
+    first, last, step = _queried_trace_spacing(tuple(queried_traces))
     end_allowance = (
         step * (spec.maximum_missing_lattice_steps + 1)
         + spec.paired_sampling_uncertainty_px
     )
     return any(
-        run[0] <= queried[0] + end_allowance
-        and run[-1] >= queried[-1] - end_allowance
+        run[0] <= first + end_allowance
+        and run[-1] >= last - end_allowance
         for run in _continuous_support_runs(
             queried_traces,
             supporting_traces,

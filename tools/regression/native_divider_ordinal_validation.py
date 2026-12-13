@@ -24,6 +24,7 @@ from x5crop.detection.photo_geometry.native_divider_ordinal import (
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from x5crop.detection.photo_geometry.native_single_face_optical_ordinals import measure_single_face_optical_ordinals
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
 from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_interval_registration, stock_candidate_runs
@@ -120,6 +121,16 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
             raise ValueError('clipped optical compartments changed their complete original photo association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
     source_plans = source_divider_plans(data.query, shape, edges, data.points, template.gap_prior_px.maximum)
+    single_face = proof.single_face_optical
+    if single_face is not None:
+        if len(source_plans) >= template.count - 1:
+            raise ValueError('single-face optical proof replaced a complete registered divider plan')
+        measured = measure_single_face_optical_ordinals(None, shape, data.query, occupancy, edges, data.points,
+            original, template, budget, replay=single_face, replay_scene_colors=replay_measured_scene_cells,
+            original_scene_colors=proof.original_scene_colors)
+        if measured != (single_face, proof.original_scene_colors, proof.partition, proof.roles):
+            raise ValueError('single-face optical proof changed its original stock wall or ordinal association')
+        return _finish_replay(proof, budget, work_data, lane, read_proof)
     selected=plan_divider_stock(shape,data.query,all_edges,data.points,data.raw_bands,template.gap_prior_px.maximum,budget)
     stock=proof.stock
     if selected!=(stock.band_id,stock.sample_radius,stock.normal_windows):
