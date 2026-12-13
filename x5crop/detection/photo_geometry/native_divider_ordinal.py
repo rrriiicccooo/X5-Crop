@@ -26,7 +26,7 @@ from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import (
     guarded_direct_positions, guarded_stock_donors, reserve_guarded_ordinal_membership,
 )
-from .native_stock_partition import _stock_interval_registration
+from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling
 from .observation_types import BoundaryEdgeMeasurementBasis
 from .template_photo_support import native_sequence_projection
 
@@ -154,6 +154,24 @@ def match_divider_stock_runs(plans, runs, maximum_gap):
                  if any(first <= plan.core_interval[0] < plan.core_interval[1] <= past for first, past in bounded))
 
 
+def divider_stock_trace_intervals(query, shape, plans, maximum_gap):
+    sampling = _stock_trace_sampling(query, shape)
+    if sampling is None:
+        return ()
+    _, step, rows = sampling
+    guard = math.ceil(maximum_gap / step) + 1
+    intervals = []
+    for _, plan in plans:
+        first, past = plan.core_interval
+        low = max(0, first // step - guard)
+        high = min(rows, (past + step - 1) // step + guard)
+        if intervals and low <= intervals[-1][1]:
+            intervals[-1] = intervals[-1][0], max(intervals[-1][1], high)
+        else:
+            intervals.append((low, high))
+    return tuple(intervals)
+
+
 def measure_divider_barrier(original, plan, face_ids, planes, query, work):
     if not spectral_contact_core_preflight(plan, planes, work):
         return None
@@ -205,6 +223,9 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     plans = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap)
     if len(plans) < template.count - 1:
         return None
+    intervals = divider_stock_trace_intervals(query, source.shape[:2], plans, maximum_gap)
+    if not intervals:
+        return None
     stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, raw_bands, maximum_gap, work)
     if stock is None:
         return None
@@ -215,7 +236,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         return None
     reference = DividerStockReference(donor, radius, windows, np.asarray(rgb, dtype="<u2").tobytes().hex(), hull)
     short = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
-    registration = _stock_interval_registration(source, query, reference, work, minimum_length=2 * short)
+    registration = _stock_interval_registration(source, query, reference, work, minimum_length=2 * short,
+                                                row_intervals=intervals)
     if registration is None:
         return None
     runs, medians = registration

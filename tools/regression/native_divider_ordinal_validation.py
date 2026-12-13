@@ -14,7 +14,8 @@ from x5crop.detection.photo_geometry.native_aperture_raster import (
 )
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentWork
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
-    DividerOrdinalMeasurement, match_divider_stock_runs, measure_divider_barrier, measure_divider_ordinals,
+    DividerOrdinalMeasurement, divider_stock_trace_intervals, match_divider_stock_runs,
+    measure_divider_barrier, measure_divider_ordinals,
     plan_divider_stock, reserve_divider_ordinal_plan, source_divider_plans,
 )
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
@@ -100,9 +101,11 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     rgb = _raw_rgb(stock.original_rgb_hex,(samples,1))
     if paired_stock_color_planes(rgb.reshape(-1,3).astype(float))!=stock.planes:
         raise ValueError('divider reference changed its original full RGB color hull')
-    reserve_stock_interval_registration(shape,data.query,stock,budget)
+    intervals = divider_stock_trace_intervals(data.query, shape, source_plans, template.gap_prior_px.maximum)
+    reserve_stock_interval_registration(shape,data.query,stock,budget,row_intervals=intervals)
     short=SPEC.transition_gap_px(data.query.boundary_axis_scale_px_per_mm.maximum)
-    runs=stock_candidate_runs(data.query,shape,stock,proof.stripe_medians_hex,minimum_length=2*short)
+    runs=stock_candidate_runs(data.query,shape,stock,proof.stripe_medians_hex,minimum_length=2*short,
+                             row_intervals=intervals)
     plans = match_divider_stock_runs(source_plans, runs, template.gap_prior_px.maximum)
     if (len(plans)!=template.count-1 or plans!=tuple((read.original_face_ids,read.plan) for read in proof.dividers)):
         raise ValueError('divider ordinal proof changed its original ordered read zones')

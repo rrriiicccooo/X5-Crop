@@ -18,9 +18,7 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
                                          source_id, source_extent, read_proof):
     """Replay admission from the complete inputs before any Cross work ran."""
     from x5crop.detection.photo_geometry.model import QueryPurpose
-    from x5crop.detection.photo_geometry.sequence_connection_model import SequenceConnectionWork
-    from x5crop.detection.photo_geometry.coarse_native_association_model import CoarseNativeAssociationWork
-    from x5crop.detection.photo_geometry.template_runtime_model import late_measurement_peak
+    from x5crop.detection.photo_geometry.template_runtime_model import TemplateMeasurementWorkReceipt
     from x5crop.detection.photo_geometry.native_trace_bridge_measurement import (
         native_trace_bridge_preflight_value_visit_bound, _prepare,
     )
@@ -35,74 +33,17 @@ def validate_development_native_continuity(lane, production, measurements, *, bo
     if raw is None:
         return
     evidence = read_proof(raw, NativeTraceContinuityEvidence)
-    work = lane['measurement_work']
-    from x5crop.detection.photo_geometry.template_projection_snapshots import ProjectionSnapshotWork
-    snapshots = (None if work.get('projection_snapshot_work') is None else
-                 read_proof(work['projection_snapshot_work'], ProjectionSnapshotWork))
-    sequence = (None if work['sequence_connection_work'] is None else
-                read_proof(work['sequence_connection_work'], SequenceConnectionWork))
-    association = (None if work['coarse_native_association_work'] is None else
-                   read_proof(work['coarse_native_association_work'], CoarseNativeAssociationWork))
-    source_width_chain_bytes = work['source_width_chain_retained_bytes']
-    source_width_chain_visits = work['source_width_chain_value_visit_bound']
-    from x5crop.detection.photo_geometry.aggregate_edge_work import (
-        AggregateEdgeWork, aggregate_edge_value_visit_bound,
-        validate_aggregate_edge_work_stages,
-    )
-    if "aggregate_edge_work" not in work:
-        raise ValueError("native continuity lost its aggregate edge work")
-    aggregate_edge_work = tuple(
-        read_proof(item, AggregateEdgeWork)
-        for item in work["aggregate_edge_work"]
-    )
-    validate_aggregate_edge_work_stages(aggregate_edge_work)
-    from x5crop.detection.photo_geometry.sequence_polarity_model import SequencePolarityWork
-    polarity = (None if work['sequence_polarity_work'] is None else
-                read_proof(work['sequence_polarity_work'],SequencePolarityWork))
-    coverage = tuple(m.coverage for m in measurements)
-    prior_pixels = sum(c.pixel_query_count for c in coverage)
-    prior_values = sum(c.value_visit_bound for c in coverage)
-    prior_values += source_width_chain_visits
-    prior_values += aggregate_edge_value_visit_bound(aggregate_edge_work)
-    from x5crop.detection.photo_geometry.separator_observations import NativeSeparatorCoreWork
-    core = (None if work.get('native_separator_core_work') is None else
-            read_proof(work['native_separator_core_work'], NativeSeparatorCoreWork))
-    prior_values += 0 if core is None else core.value_visit_bound
-    from x5crop.detection.photo_geometry.native_separator_rails import NativeSeparatorRailStage
-    rails = (None if work.get("native_separator_rail_stage") is None else
-             read_proof(work["native_separator_rail_stage"],NativeSeparatorRailStage))
-    prior_values += 0 if rails is None else rails.value_visit_bound
-    from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
-    terminal = (None if work.get("native_source_terminal_work") is None else
-                read_proof(work["native_source_terminal_work"], NativeSourceTerminalWork))
-    prior_values += 0 if terminal is None else terminal.value_visit_bound
-    from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
-    compartment = (None if work.get("native_compartment_work") is None else
-                   read_proof(work["native_compartment_work"], NativeCompartmentWork))
-    prior_values += 0 if compartment is None else compartment.value_visit_bound
-    from x5crop.detection.photo_geometry.native_contact_material import NativeContactMaterialStage
-    contact = (None if work.get('contact_material_stage') is None else
-               read_proof(work['contact_material_stage'], NativeContactMaterialStage))
-    prior_values += 0 if contact is None else contact.value_visit_bound
-    prior_values += 0 if snapshots is None else snapshots.charged_value_visit_bound
-    prior_values += 0 if polarity is None else polarity.value_visit_bound
-    from x5crop.detection.photo_geometry.coherent_cross_roles import CoherentCrossRoleWork
-    coherent = (None if work['coherent_cross_role_work'] is None else
-                read_proof(work['coherent_cross_role_work'],CoherentCrossRoleWork))
-    prior_values += 0 if coherent is None else coherent.value_visit_bound
-    prior_values += work['photo_frame_cross_role_value_visit_bound']
-    if sequence is not None:
-        prior_pixels += sequence.pixel_query_count
-        prior_values += sequence.value_visit_bound
-    if association is not None:
-        prior_values += association.value_visit_bound
-    values = max(0, bounds.max_pixel_queries-prior_pixels-prior_values)
-    memory = max(0, bounds.max_peak_temporary_bytes-late_measurement_peak(
-        coverage, None, sequence, association,
-        source_width_chain_retained_bytes=source_width_chain_bytes,sequence_polarity=polarity,
-        coherent_cross_role=coherent, projection_snapshot_work=snapshots,
-        aggregate_edge_work=aggregate_edge_work,native_separator_core_work=core,contact_material_stage=contact,
-        native_separator_rail_stage=rails, native_source_terminal_work=terminal, native_compartment_work=compartment))
+    work = read_proof(lane['measurement_work'], TemplateMeasurementWorkReceipt)
+    if (work.native_continuity_work != evidence.work
+            or work.coverage_receipts != tuple(item.coverage for item in measurements)):
+        raise ValueError('native continuity changed its original measurement work')
+    # Continuity is the last measured stage in the lane. Reuse the complete
+    # work totals and remove precisely this stage to reconstruct its admission.
+    own = evidence.work
+    values = max(0, bounds.max_pixel_queries - work.pixel_query_count - work.peak_source_value_visit_bound
+                 + own.pixel_query_count + own.value_visit_bound)
+    memory = max(0, bounds.max_peak_temporary_bytes - work.late_stage_peak_temporary_bytes
+                 + own.peak_temporary_bytes)
     if 'photo_frame_registration_stage' in lane:
         from .photo_frame_report_validation import read_photo_frame_registration_stage
         stage = read_photo_frame_registration_stage(lane, read_proof=read_proof)

@@ -89,11 +89,21 @@ def observe_stock_exterior_palettes(pixels, query, budget):
     return tuple(source_exterior_palette(pixels, plan) for plan in plans)
 
 
-def reserve_stock_interval_registration(source_shape, query, reference, budget):
+def _stock_row_intervals(row_count, intervals):
+    if intervals is None:
+        return ((0, row_count),)
+    if (not intervals or any(not 0 <= first < past <= row_count for first, past in intervals)
+            or any(left[1] >= right[0] for left, right in zip(intervals, intervals[1:]))):
+        raise ValueError("stock stripes require ordered nonoverlapping original row intervals")
+    return intervals
+
+
+def reserve_stock_interval_registration(source_shape, query, reference, budget, *, row_intervals=None):
     parameters = _stock_trace_sampling(query, source_shape)
     if parameters is None:
         return False
-    radius, step, rows = parameters
+    radius, step, row_count = parameters
+    rows = sum(past - first for first, past in _stock_row_intervals(row_count, row_intervals))
     traces = len(query.trace_positions_px)
     stripe_pixels = rows * step * (2 * radius + 1)
     facets = len(reference.planes)
@@ -103,11 +113,14 @@ def reserve_stock_interval_registration(source_shape, query, reference, budget):
         (64 * stripe_pixels + (48 + 16 * facets) * rows) * traces, temporary, retain=retained)
 
 
-def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex, *, minimum_length=None):
+def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex, *, minimum_length=None,
+                         row_intervals=None):
     sampling = _stock_trace_sampling(query, source_shape)
     if sampling is None:
         raise ValueError("stock stripe read has no original trace domain")
-    _, step, rows = sampling
+    _, step, row_count = sampling
+    intervals = _stock_row_intervals(row_count, row_intervals)
+    rows = sum(past - first for first, past in intervals)
     trace_count = len(query.trace_positions_px)
     if (len(original_median_rgb_hex) != 24 * trace_count * rows
             or original_median_rgb_hex.strip('0123456789abcdef')):
@@ -121,9 +134,17 @@ def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex
         support &= _distance(median * .5, planes) == 0
     if minimum_length is None:
         minimum_length = 2 * SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)
-    changes = np.flatnonzero(np.diff(support, prepend=False, append=False))
-    return tuple((int(first * step), int(past * step)) for first, past in
-        zip(changes[::2], changes[1::2], strict=True) if (past - first) * step >= minimum_length)
+    result = []
+    cursor = 0
+    for first, past in intervals:
+        length = past - first
+        changes = np.flatnonzero(np.diff(support[cursor:cursor + length], prepend=False, append=False))
+        for start, end in zip(changes[::2], changes[1::2], strict=True):
+            # An unobserved row beyond a local stripe cannot close a stock run.
+            if (end - start) * step >= minimum_length and (start or first == 0) and (end < length or past == row_count):
+                result.append((int((first + start) * step), int((first + end) * step)))
+        cursor += length
+    return tuple(result)
 
 
 def stock_divider_core_interval(query, span):
@@ -142,18 +163,23 @@ def reserve_unclosed_stock_read(budget, length, transverse):
                           retained + 12 * sites, retain=retained)
 
 
-def _stock_interval_registration(pixels, query, reference, budget, *, minimum_length=None):
+def _stock_interval_registration(pixels, query, reference, budget, *, minimum_length=None, row_intervals=None):
     source_shape = pixels.shape[:2]
-    if not reserve_stock_interval_registration(source_shape, query, reference, budget):
+    if not reserve_stock_interval_registration(source_shape, query, reference, budget, row_intervals=row_intervals):
         return None
-    radius, step, rows = _stock_trace_sampling(query, source_shape)
+    radius, step, row_count = _stock_trace_sampling(query, source_shape)
+    intervals = _stock_row_intervals(row_count, row_intervals)
     medians = []
     for trace in query.trace_positions_px:
-        stripe = pixels[:rows * step, trace - radius:trace + radius + 1]
-        median = np.median(stripe.reshape(rows, step * (2 * radius + 1), 3), axis=1)
-        medians.append(np.asarray(2 * median, dtype='<u4'))
+        blocks = []
+        for first, past in intervals:
+            stripe = pixels[first * step:past * step, trace - radius:trace + radius + 1]
+            median = np.median(stripe.reshape(past - first, step * (2 * radius + 1), 3), axis=1)
+            blocks.append(np.asarray(2 * median, dtype='<u4'))
+        medians.append(blocks[0] if len(blocks) == 1 else np.concatenate(blocks))
     original = np.stack(medians).tobytes().hex()
-    return stock_candidate_runs(query, source_shape, reference, original, minimum_length=minimum_length), original
+    return stock_candidate_runs(query, source_shape, reference, original, minimum_length=minimum_length,
+                                row_intervals=row_intervals), original
 
 
 def observe_native_stock_partition(field, query, content, measurements, original_edges,
