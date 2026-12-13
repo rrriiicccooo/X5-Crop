@@ -24,6 +24,7 @@ from x5crop.detection.photo_geometry.robust_line_fit import (
     LINE_REGION_ARITHMETIC_EPSILON_PX,
     _clip_line_region,
     _huber_edge_minimum,
+    _stationary_huber_receipt,
     physical_line_region_in_slopes,
     fit_complete_transition_line,
     fit_transition_line,
@@ -71,6 +72,17 @@ def irregular_long_span_points():
 
 
 class CompleteFamilyHuberContractTest(unittest.TestCase):
+    def test_stationary_huber_detects_only_the_original_interior_stop(self):
+        design = np.array(((-.5, 1.), (-.25, 1.), (.25, 1.), (.5, 1.)))
+        values = np.array((1., -1., -1., 1.))
+        origin = np.array((0., 0.))
+        receipt = _stationary_huber_receipt(design, values, origin, 1., 1., 1.e-8)
+        self.assertEqual((receipt.status, receipt.evaluation_count, receipt.cost, receipt.optimality), (1, 1, 2., 0.))
+        near_bound = np.array((np.nextafter(1., 0.), 0.))
+        self.assertIsNone(_stationary_huber_receipt(design, values, near_bound, 1., 1., 1.e-8))
+        self.assertIsNone(_stationary_huber_receipt(design, 1.25 * values, origin, 1., 1., 1.e-8))
+        self.assertIsNone(_stationary_huber_receipt(design, .5 * values + .1, origin, 1., 1., 1.e-8))
+
     def check_solution(self, evaluation, points, scale=10.0, spec=SPEC):
         self.assertIsNone(evaluation.failure_kind)
         solution = evaluation.solution

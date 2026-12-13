@@ -244,18 +244,21 @@ def observe_material_partition(
     if len(set(ordered_labels)) != len(ordered_labels):
         return None
     by_label = {identity: ([], set()) for identity in ordered_labels}
+    open_row_labels = dict(zip(empty_rows, ordered_labels, strict=True))
     ordinals = {identity: index for index, identity in enumerate(ordered_labels, 1)} if record_unassigned else {}
     unassigned = []
     for index, (witness, region) in enumerate(content_witnesses):
-        covered = components[source_to_compact[witness.top]:source_to_compact[witness.bottom - 1] + 1,
-                             witness.left:witness.right]
-        identity = int(covered[0, 0])
-        if identity not in by_label or not np.all(covered == identity):
-            if not record_unassigned:
-                return None
-            hits = {ordinals[label] for label in covered.flat if label in ordinals}
-            unassigned.append(NativeCompartmentUnassignedWitness(index, tuple(sorted(hits))))
-            continue
+        first, last = int(source_to_compact[witness.top]), int(source_to_compact[witness.bottom - 1])
+        identity = open_row_labels.get(first) if first == last else None
+        if identity is None:
+            covered = components[first:last + 1, witness.left:witness.right]
+            identity = int(covered[0, 0])
+            if identity not in by_label or not np.all(covered == identity):
+                if not record_unassigned:
+                    return None
+                hits = {ordinals[label] for label in covered.flat if label in ordinals}
+                unassigned.append(NativeCompartmentUnassignedWitness(index, tuple(sorted(hits))))
+                continue
         assigned, regions = by_label[identity]
         assigned.append(index)
         regions.add(region)

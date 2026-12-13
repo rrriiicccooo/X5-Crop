@@ -1,6 +1,6 @@
 """Classify geometric uncertainty in a complete original scene inventory."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...domain import Box, ObservationId
 from .model import SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index
@@ -42,6 +42,26 @@ def _scene_representatives(geometry, cells, footprints, traces):
             return ()
         result.extend(tuple(row[-1] for row in group) for group in by_region)
     return tuple(result)
+
+
+def _retain_measured_scenes(geometry, cells, indices, observed, work):
+    """Restrict scene witnesses in the already classified original components."""
+    visits = 8192 + 96 * len(cells)
+    memory = 8192 + 128 * len(observed) + 512 * len(geometry.compartments)
+    if not work.reserve(NativeCompartmentStage.APERTURE_COMPONENTS, visits, memory, retain=memory):
+        return None
+    source_indices = {cells[index]: index for index in indices}
+    positions = {source_indices[parent, box]: index for index, (box, _, parent) in enumerate(observed)}
+    if any(item.witness_index in positions for item in geometry.unassigned):
+        return None
+    parts = []
+    expected = set(range(SPATIAL_SUPPORT_REGION_COUNT))
+    for part in geometry.compartments:
+        retained = tuple(sorted(positions[index] for index in part.witness_indices if index in positions))
+        if {observed[index][1] for index in retained} != expected:
+            return None
+        parts.append(replace(part, witness_indices=retained))
+    return NativeMaterialPartition(tuple(parts), ())
 
 
 def measure_partition_scene_inventory(source, shape, barriers, occupancy, query, planes, template, work, *,
@@ -89,12 +109,11 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
         observed += original_read(extra)
     if not observed or len(colors) != len(first) + len(extra):
         return None
-    witnesses = tuple((box, region) for box, region, _ in observed)
-    partition = observe_material_partition(shape, barriers, traces, witnesses,
-        trace_guard_px=1, expected_photo_count=count, work_budget=work)
-    if partition is None or partition.unassigned:
+    indices = (*first, *extra)
+    partition = _retain_measured_scenes(geometry, cells, indices, observed, work)
+    if partition is None:
         return None
-    recorded = NativePartitionSceneRead(geometry, representatives, (*first, *extra), tuple(colors))
+    recorded = NativePartitionSceneRead(geometry, representatives, indices, tuple(colors))
     if source is None and recorded != replay:
         raise ValueError("native stock partition changed its original RGB scheduling or geometry")
     return recorded, observed, partition

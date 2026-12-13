@@ -24,7 +24,7 @@ from .native_contact_source_faces import (
     NativeContactFaceSample, observe_source_contact_face, source_contact_face_visit_bound, source_contact_scenes,
 )
 from .native_contact_spectral_faces import measure_spectral_contact_faces, spectral_contact_candidates
-from .native_exterior_contrast import outward_stock_contacts
+from .native_exterior_contrast import outward_stock_contact_tests, outward_stock_contacts
 from .native_film_material import NativeFilmMaterialReference
 from .native_material_direct_rails import (
     GuardedRasterColorRead, evaluate_guarded_stock_color, guarded_color_filter_cost, guarded_color_filter_facets,
@@ -368,20 +368,46 @@ def _exact_exterior_anchor(plan, index, profile, cuts):
     return NativeContactExteriorAnchor(plan.core_interval[0] + index, tuple(map(int, profile[0])), prefix)
 
 
+def _neighboring_rail_cuts(rgb, ends, active, local, broad, gap):
+    cuts_by_row = {}
+    block_rows = 12
+    for first in range(0, len(rgb), block_rows):
+        past = min(len(rgb), first + block_rows)
+        rows = np.flatnonzero(active[first:past])
+        if not rows.size:
+            continue
+        anchors = ends[first:past][rows]
+        low, high = int(anchors.min()), int(anchors.max())
+        if rows.size < 2 or high - low > 2 * gap:
+            for row, anchor in zip(first + rows, anchors, strict=True):
+                cuts_by_row[row] = outward_stock_contacts(rgb[row], local, broad, gap,
+                    cut_limits=(int(anchor) - gap, int(anchor) + gap))
+            continue
+        rays = rgb[first:past].transpose(1, 0, 2)
+        positions, supported = outward_stock_contact_tests(rays, local, broad, gap,
+                                                            cut_limits=(low - gap, high + gap))
+        for row, anchor in zip(rows, anchors, strict=True):
+            inside = (anchor - gap <= positions) & (positions <= anchor + gap)
+            cuts_by_row[first + row] = positions[supported[:, row] & inside]
+    return cuts_by_row
+
+
 def observed_stock_rail_contacts(plan, rgb, component, *, retain_depths=False):
     local, broad, gap = plan.exterior_kernels
     transverse = plan.source_shape[1]
+    first = component.argmax(axis=1)
+    last = transverse - 1 - component[:, ::-1].argmax(axis=1)
+    active = ((broad + gap < first) & (first < transverse // 2)
+              & (transverse // 2 <= last) & (last < transverse - broad - gap))
+    left = _neighboring_rail_cuts(rgb[:, ::-1], transverse - first, active, local, broad, gap)
+    right = _neighboring_rail_cuts(rgb, last + 1, active, local, broad, gap)
     rows = []
-    for index, (profile, stock) in enumerate(zip(rgb, component, strict=True)):
-        positions = np.flatnonzero(stock)
-        if not positions.size or not broad + gap < positions[0] < transverse // 2 <= positions[-1] < transverse - broad - gap:
-            continue
-        ends = transverse - int(positions[0]), int(positions[-1]) + 1
-        cuts = tuple(outward_stock_contacts(ray, local, broad, gap, cut_limits=(end - gap, end + gap))
-                     for ray, end in zip((profile[::-1], profile), ends, strict=True))
+    for index in np.flatnonzero(active):
+        cuts = left[index], right[index]
         if all(item.size for item in cuts):
             depths = tuple(transverse - cut for cut in cuts) if retain_depths else ()
-            rows.append((index, _exact_exterior_anchor(plan, index, profile, cuts),
+            index = int(index)
+            rows.append((index, _exact_exterior_anchor(plan, index, rgb[index], cuts),
                          tuple((transverse - int(cut[-1]), transverse - int(cut[0])) for cut in cuts), depths))
     return tuple(rows)
 

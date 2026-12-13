@@ -708,6 +708,29 @@ def physical_slope_interval(
     return FiniteInterval(minimum, maximum)
 
 
+def _stationary_huber_receipt(design, coordinates, initial, slope_bound, loss_scale, tolerance):
+    """Recognize the interior quadratic case that terminates at the first evaluation."""
+    lower_distance, upper_distance = initial[0] + slope_bound, slope_bound - initial[0]
+    feasibility_margin = 1.0e-10 * max(1.0, slope_bound)
+    if min(lower_distance, upper_distance) <= feasibility_margin or tolerance < np.finfo(float).eps:
+        return None
+    residuals = design @ initial - coordinates
+    if not np.max(np.abs(residuals)) <= loss_scale:
+        return None
+    slope_gradient, intercept_gradient = design.T @ residuals
+    if not (math.isfinite(slope_gradient) and math.isfinite(intercept_gradient)):
+        return None
+    # The Huber derivatives are exactly 1 and 0 inside this interval. With
+    # unit x_scale, only the bounded slope gets Coleman--Li gradient scaling.
+    scale = lower_distance if slope_gradient > 0 else upper_distance if slope_gradient < 0 else 1.0
+    optimality = float(max(abs(slope_gradient * scale), abs(intercept_gradient)))
+    if not optimality < tolerance:
+        return None
+    squared = (residuals / loss_scale) ** 2
+    squared *= loss_scale ** 2
+    return RobustLineFitReceipt("scipy_least_squares_huber", True, 1, 1, float(0.5 * np.sum(squared)), optimality)
+
+
 @lru_cache(maxsize=1024)
 def fit_transition_line(
     points: tuple[TransitionPoint, ...],
@@ -740,26 +763,28 @@ def fit_transition_line(
     scaled_slope_bound = maximum_slope * trace_scale
     initial[0] = min(scaled_slope_bound, max(-scaled_slope_bound, initial[0]))
     loss_scale = spec.robust_loss_minimum_scale_mm * boundary_scale_px_per_mm
-    result = least_squares(
-        lambda coefficients: design @ coefficients - coordinates,
-        initial,
-        jac=lambda _coefficients: design,
-        bounds=(
-            np.asarray((-scaled_slope_bound, -np.inf), dtype=np.float64),
-            np.asarray((scaled_slope_bound, np.inf), dtype=np.float64),
-        ),
-        method="trf",
-        ftol=spec.robust_fit_tolerance,
-        xtol=spec.robust_fit_tolerance,
-        gtol=spec.robust_fit_tolerance,
-        loss="huber",
-        f_scale=loss_scale,
-        max_nfev=spec.robust_fit_maximum_evaluations,
-    )
-    if not result.success or not np.all(np.isfinite(result.x)):
-        raise ValueError("robust line fit did not converge")
-    slope = float(result.x[0] / trace_scale)
-    intercept = float(coordinate_reference + result.x[1] - slope * trace_reference)
+    tolerance = spec.robust_fit_tolerance
+    receipt = _stationary_huber_receipt(design, coordinates, initial, scaled_slope_bound, loss_scale, tolerance)
+    coefficients = initial
+    if receipt is None:
+        result = least_squares(
+            lambda candidate: design @ candidate - coordinates,
+            initial,
+            jac=lambda _candidate: design,
+            bounds=(
+                np.asarray((-scaled_slope_bound, -np.inf), dtype=np.float64),
+                np.asarray((scaled_slope_bound, np.inf), dtype=np.float64),
+            ),
+            method="trf", ftol=tolerance, xtol=tolerance, gtol=tolerance, loss="huber", f_scale=loss_scale,
+            max_nfev=spec.robust_fit_maximum_evaluations,
+        )
+        if not result.success or not np.all(np.isfinite(result.x)):
+            raise ValueError("robust line fit did not converge")
+        coefficients = result.x
+        receipt = RobustLineFitReceipt("scipy_least_squares_huber", True, int(result.status),
+                                       int(result.nfev), float(result.cost), float(result.optimality))
+    slope = float(coefficients[0] / trace_scale)
+    intercept = float(coordinate_reference + coefficients[1] - slope * trace_reference)
     # Restore exact raw coordinates rather than reconstructing them by adding
     # the reference: the final residual must use the original measured values.
     coordinates[:] = tuple(point.coordinate for point in points)
@@ -794,12 +819,5 @@ def fit_transition_line(
         intercept=intercept,
         residuals=residuals,
         selected_points=selected,
-        receipt=RobustLineFitReceipt(
-            method="scipy_least_squares_huber",
-            converged=True,
-            status=int(result.status),
-            evaluation_count=int(result.nfev),
-            cost=float(result.cost),
-            optimality=float(result.optimality),
-        ),
+        receipt=receipt,
     )
