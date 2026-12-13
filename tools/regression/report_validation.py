@@ -5729,7 +5729,8 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
             layout=record["measurement"]["layout"],
             source_geometry=original_shared or _read_common_proof(lane["source_scan_geometry"], SourceScanGeometry),
             source_output_count=production_geometry["output_slot_count"], read_proof=_read_common_proof,
-            native_contact_separator_reads=separator_reads, divider_ordinals=_read_divider_ordinals(production_lane))
+            native_contact_separator_reads=separator_reads, divider_ordinals=_read_divider_ordinals(production_lane),
+            common_phase_selection=phase_selection)
         from .current_output_validation import validate_current_output_context
         validate_current_output_context(lane, production_lane, prepared_native,
             layout=record["measurement"]["layout"], read_proof=_read_common_proof)

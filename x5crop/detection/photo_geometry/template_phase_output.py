@@ -19,6 +19,7 @@ from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_divider_ordinal import DividerOrdinalMeasurement
+from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from .native_guarded_divider_band import install_guarded_stock_band, missing_guarded_band_role
 from .native_guarded_divider_width import guarded_width_role_faces
 from .native_guarded_lattice_scene import GuardedUnboundRoleRefutation, refute_authorized_guarded_model_roles
@@ -43,6 +44,7 @@ from .template_common_source_size import (
     CommonSourceSizeProof, DirectFrameHeightObservation, common_source_size_work_bound,
     prove_common_source_size, unavailable_common_source_size,
 )
+from .template_guarded_phase_output import GuardedEnclosingPhaseOutput
 from .template_lattice_authority import global_lattice_authority_matches_fit
 from .template_measurement_plan_model import MAX_CROSS_PAIRS, MAX_WORK_UNITS
 from .template_model import (SequenceFit, SeparatorRelation, SourceFrameWidthAuthorityBasis,
@@ -1132,7 +1134,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 coarse_geometry_preparation_count=coarse_geometry_preparation.preparation_count - before[1])
     if context is None:
         return result()
-    member_cross_context = PhaseMemberCrossContext.from_context(context)
+    member_cross_context = PhaseMemberCrossContext.from_context(context,
+        retain_guarded_enclosing=guarded is not None and guarded.source_protection is not None)
     cross = context.competition
     local_work = context.registration.work_receipt
     base_work = lane.base_cross_registration.work_receipt
@@ -1362,6 +1365,7 @@ class CompletePhaseOutputProof:
     common_work_units: int = 0
     source_size_proof: CommonSourceSizeProof | None = None
     scope_outputs: tuple[PhaseScopeOutputProof, ...] = ()
+    guarded_enclosing: GuardedEnclosingPhaseOutput | None = None
     state: EvidenceState = field(init=False)
     common_member_keys: tuple[tuple[str, int], ...] = field(init=False)
     refuted_member_keys: tuple[tuple[str, int], ...] = field(init=False)
@@ -1384,10 +1388,26 @@ class CompletePhaseOutputProof:
                 or type(self.peak_temporary_bytes) is not int or self.peak_temporary_bytes < 0
                 or self.scope != "complete_recorded_phase_validation"):
             raise ValueError("complete phase output omitted or changed a producer member")
-        if self.common_outputs and (self.bound_exceeded
+        guarded = self.guarded_enclosing
+        if guarded is not None:
+            if (self.bound_exceeded or self.common_failure is not None or not active
+                    or self.common_outputs != guarded.outputs or self.source_size_proof != guarded.source_size
+                    or self.source_size_proof.member_keys != active_keys
+                    or len(guarded.groups) != len(active)
+                    or self.common_work_units < guarded.work_units
+                    or any(member.gaps != (PhaseMemberOutputGap.CROSS_UNRESOLVED,)
+                           or member.phase_assessment is None or member.cross_context is None
+                           or tuple(leaf.placement.cross_fit for leaf in group.leaves)
+                              != member.cross_context.competition.enclosing_output_members
+                           or any(leaf.placement.sequence_fit != member.phase_assessment.best
+                                  or leaf.placement.source_scan_geometry != member.cross_context.source_scan_geometry
+                                  for leaf in group.leaves)
+                           for member, group in zip(active, guarded.groups, strict=True))):
+                raise ValueError('guarded phase output omitted its complete original producer or enclosing supports')
+        elif self.common_outputs and (self.bound_exceeded
                 or not active or any(member.state != EvidenceState.SUPPORTED for member in active)):
             raise ValueError("common phase window lacks a qualified complete member set")
-        if self.source_size_proof is not None and (self.source_size_proof.member_keys != active_keys
+        if guarded is None and self.source_size_proof is not None and (self.source_size_proof.member_keys != active_keys
                 or self.source_size_proof.placement_ids != tuple(None if member.placement is None
                     else member.placement.placement_id for member in active)):
             raise ValueError("common source size omitted a complete producer member")
@@ -1439,7 +1459,7 @@ class CompletePhaseOutputProof:
                         None if member.placement is None else member.placement.placement_id for member in named)):
                 raise ValueError("scope common window changed its producer slots or placements")
             _validate_named_common_windows(proof.common_outputs, named, proof.source_size_proof, scope.template.count)
-        if self.common_outputs:
+        if self.common_outputs and guarded is None:
             slots = active[0].placement.output_slot_count
             _validate_named_common_windows(self.common_outputs, active, self.source_size_proof, slots)
             if self.common_failure is None and any(not output.budget_supported or not output.source_authority_supported
@@ -1452,7 +1472,7 @@ class CommonPhaseOutput:
     """A fixed output whose ordinal authority comes from the native source."""
 
     proof: CompletePhaseOutputProof
-    compartments: NativeApertureCompartmentEvidence | DividerOrdinalMeasurement
+    compartments: NativeApertureCompartmentEvidence | DividerOrdinalMeasurement | GuardedRasterOrdinalEvidence
     placement_id: str = field(init=False)
     placements: tuple[FormatPlacement, ...] = field(init=False)
     direct_use_budget_assessments: tuple[DirectUseBudgetAssessment, ...] = field(init=False)
@@ -1461,12 +1481,14 @@ class CommonPhaseOutput:
     def __post_init__(self):
         proof = self.proof
         compartments = self.compartments
-        if not isinstance(compartments, (NativeApertureCompartmentEvidence, DividerOrdinalMeasurement)):
+        if not isinstance(compartments, (NativeApertureCompartmentEvidence, DividerOrdinalMeasurement,
+                                        GuardedRasterOrdinalEvidence)):
             raise ValueError('common phase selection lost its original aperture compartments')
         direction = compartments.roles.direction if isinstance(compartments, DividerOrdinalMeasurement) else compartments.direction
+        use = _common_phase_boundary_use(compartments)
         if (not isinstance(proof, CompletePhaseOutputProof) or proof.state != EvidenceState.SUPPORTED
                 or proof.source_size_proof is None or proof.source_size_proof.state != EvidenceState.SUPPORTED
-                or any(output.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                or any(output.boundary_use != use
                        or output.lane_id != compartments.lane_id or output.width_axis != compartments.width_axis
                        or output.sequence_direction != direction
                        or compartments.source_shape != ((output.source_extent.height, output.source_extent.width)
@@ -1476,7 +1498,8 @@ class CommonPhaseOutput:
         counts = _contained_ordinal_witness_counts(proof, compartments)
         if counts is None:
             raise ValueError("common phase selection must contain every original aperture witness in its own ordinal")
-        placements = tuple(member.placement for member in proof.members if member.physical_refutation is None)
+        placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
+                      tuple(member.placement for member in proof.members if member.physical_refutation is None))
         object.__setattr__(self, 'placements', placements)
         object.__setattr__(self, 'placement_id', run_local_id('common-phase-placement', compartments.source_id,
             *(output.geometry_id for output in proof.common_outputs)))
@@ -1507,6 +1530,8 @@ class CommonPhaseOutput:
     @property
     def enclosing_support_aperture_authority(self):
         from .template_enclosing_support_aperture import not_applicable_enclosing_support_aperture_authority
+        if self.proof.guarded_enclosing is not None:
+            return self.placements[0].enclosing_support_aperture_authority
         return not_applicable_enclosing_support_aperture_authority()
 
     @property
@@ -1517,7 +1542,26 @@ class CommonPhaseOutput:
 
 def _contained_ordinal_witness_counts(proof, evidence):
     intervals = ()
-    if isinstance(evidence, DividerOrdinalMeasurement):
+    if proof.guarded_enclosing is not None:
+        if not isinstance(evidence, GuardedRasterOrdinalEvidence):
+            return None
+        coverage = proof.guarded_enclosing.coverage
+        size = proof.source_size_proof
+        height = evidence.aperture_rim_height
+        width = evidence.width_evidence
+        if (coverage != evidence.source_protection
+                or size.measured_compartment_width not in (None, width)
+                or size.measured_compartment_height
+                    != DirectFrameHeightObservation(height.observation_ids, height.measured_height_px)
+                or size.measured_compartment_width is None and any(
+                    not pair.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
+                    for pair in width.pairs)):
+            return None
+        intervals = coverage.source_order_intervals
+        compartments, witnesses, direction = evidence.partition.compartments, evidence.ordinal_roles.original_witnesses, evidence.direction
+    elif isinstance(evidence, GuardedRasterOrdinalEvidence):
+        return None
+    elif isinstance(evidence, DividerOrdinalMeasurement):
         if not evidence.guarded_aperture_ready:
             return None
         optical = evidence.connected_optical
@@ -1560,16 +1604,23 @@ def _contained_ordinal_witness_counts(proof, evidence):
     return tuple(counts)
 
 
-def phase_output_ordinal_source(compartments, divider):
+def phase_output_ordinal_source(compartments, divider, guarded=None):
     if compartments is not None and (compartments.width_evidence is not None or compartments.raster_measurement is not None):
         return compartments
-    return divider if divider is not None and divider.guarded_aperture_ready else None
+    if divider is not None and divider.guarded_aperture_ready:
+        return divider
+    return guarded if guarded is not None and guarded.width_evidence is not None and guarded.aperture_rim_height is not None else None
+
+
+def _common_phase_boundary_use(compartments):
+    return (OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR if isinstance(compartments, GuardedRasterOrdinalEvidence)
+            else OutputBoundaryUse.APERTURE_PAIR)
 
 
 def select_proven_phase_output(proof, compartments):
     if (compartments is None or proof is None or proof.state != EvidenceState.SUPPORTED or proof.source_size_proof is None
             or proof.source_size_proof.state != EvidenceState.SUPPORTED
-            or any(output.boundary_use != OutputBoundaryUse.APERTURE_PAIR for output in proof.common_outputs)
+            or any(output.boundary_use != _common_phase_boundary_use(compartments) for output in proof.common_outputs)
             or _contained_ordinal_witness_counts(proof, compartments) is None):
         return None
     return CommonPhaseOutput(proof, compartments)

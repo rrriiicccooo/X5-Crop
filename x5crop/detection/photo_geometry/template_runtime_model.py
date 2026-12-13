@@ -1869,7 +1869,8 @@ class TemplateLaneReconstruction:
         from .template_phase_output import phase_output_ordinal_source
 
         phase_aperture_source = phase_output_ordinal_source(self.prepared.native_aperture_compartments,
-                                                            self.prepared.native_divider_ordinals)
+                                                            self.prepared.native_divider_ordinals,
+                                                            self.prepared.guarded_raster_ordinals)
         if self.complete_phase_live_bytes is not None and (
                 type(self.complete_phase_live_bytes) is not int or self.complete_phase_live_bytes < 0
                 or self.complete_phase_output is None

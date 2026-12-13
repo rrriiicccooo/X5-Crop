@@ -33,6 +33,7 @@ from x5crop.detection.photo_geometry.template_pitch import (
 from x5crop.detection.photo_geometry.template_phase_output import (
     CompletePhaseOutputProof, build_complete_phase_output, phase_output_ordinal_source, select_proven_phase_output,
 )
+from x5crop.detection.photo_geometry.template_guarded_phase_output import recover_guarded_phase_output
 from x5crop.detection.photo_geometry.template_registration import (
     CrossRegistrationWorkReceipt, RegisteredCrossEvidence,
     apply_coherent_cross_roles,
@@ -57,6 +58,7 @@ _ALLOCATED_PREFIXES = frozenset({
     "membership-proposal-run", "membership-proposal-family",
     "registered-cross-run", "constrained-cross-run",
     'phase-member-native-placement', 'phase-member-native-outer-placement',
+    'guarded-enclosing-phase-placement',
     'photo-frame-common-output',
 })
 
@@ -93,7 +95,7 @@ def read_common_phase_selection(lane, *, read_proof):
         return None
     raw_compartments = lane.get("native_aperture_compartments")
     raw_divider = lane.get("native_divider_ordinals")
-    guarded = lane.get("guarded_raster_ordinals")
+    raw_guarded = lane.get("guarded_raster_ordinals")
     if (type(live) is not int or live < 0 or lane.get("complete_phase_output") is None
             or lane["common_h_output"] is not None
             or lane["phase_status"] in {PhaseFitStatus.RESOLVED.value, PhaseFitStatus.BOUND_EXCEEDED.value}
@@ -105,7 +107,8 @@ def read_common_phase_selection(lane, *, read_proof):
         raise ValueError("common phase production stage changed its live parents")
     compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
-    compartments = phase_output_ordinal_source(compartments, divider)
+    guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
+    compartments = phase_output_ordinal_source(compartments, divider, guarded)
     if compartments is None:
         if guarded is None:
             raise ValueError('complete phase production replay lost its native source')
@@ -630,6 +633,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         TemplateMeasurementWorkReceipt,
         late_measurement_peak,
     )
+    pixel_bounds, _ = _bounds_for_lane(source_lane.domain.work_box, len(queries) + 1, phase.template.count)
     profile = read_proof(lane["search"]["cross_profile"], BasicAxisProfile)
     with _registered_replay_identity_context(lane, read_proof, native_compartments=raw_compartments):
         regions = tuple(_physical_transition_regions((item,), reference_trace_px=width_authority.center,
@@ -678,9 +682,6 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             validate_aggregate_edge_work_stages(measurement_work.aggregate_edge_work)
             if measurement_work.coherent_cross_role_work != base.coherent_role_work:
                 raise ValueError("phase replay changed its paid coherent Cross work")
-            pixel_bounds, _ = _bounds_for_lane(
-                source_lane.domain.work_box, len(queries) + 1, phase.template.count
-            )
             pre_pixel_queries = (
                 sum(item.pixel_query_count for item in measurement_work.coverage_receipts)
                 + (0 if measurement_work.exterior_work is None
@@ -817,7 +818,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                                         for item in production["coarse_native_associations"]),
         coarse_support=read_proof(lane["search"]["coarse_strip_support"], CoarseStripSupport),
         width_axis=width_axis, height_axis=height_axis, width_authority_px=width_authority,
-        height_authority_px=height_authority, measurement_plan=SimpleNamespace(cross_bounds=bounds))
+        height_authority_px=height_authority,
+        measurement_plan=SimpleNamespace(cross_bounds=bounds, pixel_bounds=pixel_bounds))
     from x5crop.detection.photo_geometry.template_phase_review import IndependentPhaseReviewPortfolio
     independent = production["independent_phase_review"]
     retained = 0 if independent is None else read_proof(independent, IndependentPhaseReviewPortfolio).peak_temporary_bytes
@@ -863,6 +865,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     with _registered_replay_identity_context(lane, read_proof, native_compartments=raw_compartments):
         expected = build_complete_phase_output(prepared, retained_review_bytes=retained,
             native_measurement_parent=batch, source_output_count=source_output_count)
+        if production_live is not None:
+            expected = recover_guarded_phase_output(prepared, expected, production_live)
     native_ids = {str(observation.observation_id) for observation in base.observations}
     native_ids.update(raw["observation_id"] for raw in lane["observations"]["raw_top_bottom_lines"])
     native_ids.update(scope["fitted_observation"]["observation_id"]

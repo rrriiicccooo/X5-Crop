@@ -1425,6 +1425,7 @@ def common_phase_output_footprint(
     placements: tuple[FormatPlacement, ...],
     outputs: tuple[OutputFootprint, ...],
     *, source_size_proof: CommonSourceSizeProof | None = None,
+    clear_long_bounds: FiniteInterval | None = None,
 ) -> CommonOutputFootprint:
     """Test all supplied ordinal interpretations under one proven source size.
 
@@ -1440,12 +1441,12 @@ def common_phase_output_footprint(
             raise ValueError("phase members do not establish the same fixed source W/H state")
     elif (source_size_proof.state != EvidenceState.SUPPORTED
             or source_size_proof.placement_ids != tuple(p.placement_id for p in placements)
-            or source_size_proof.conditional_extents != tuple((
+            or source_size_proof.placement_source_extents != tuple((
                 p.source_scan_geometry.width_state.extent_projection_px(),
                 p.source_scan_geometry.height_state.extent_projection_px()) for p in placements)):
         raise ValueError("phase common output changed its independent source size member set")
     return _common_output_footprint(placements, outputs, identity_prefix="common-phase-footprint",
-                                   source_size_proof=source_size_proof)
+                                   source_size_proof=source_size_proof, clear_long_bounds=clear_long_bounds)
 
 
 def _common_output_footprint(
@@ -1455,6 +1456,7 @@ def _common_output_footprint(
     identity_prefix: str,
     source_size_proof: CommonSourceSizeProof | None = None,
     native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | NativeCommonOutputSizeProof | None = None,
+    clear_long_bounds: FiniteInterval | None = None,
 ) -> CommonOutputFootprint:
     """Cover one slot under every supplied explanation with proven fixed size.
 
@@ -1504,7 +1506,20 @@ def _common_output_footprint(
     fixed_size = native.fixed_size if source_size_proof is None else source_size_proof.source_geometry.fixed_output_size
     if native_photo_output_size_proof is not None:
         fixed_size = native_photo_output_size_proof.fixed_size
-    requested = fixed_output_rectangle(fixed_size, native.width_axis, mandatory, native.source_extent)
+    preferred = None
+    if clear_long_bounds is not None:
+        from .native_compartment_output import NativeCompartmentFixedWindow
+
+        long_index = int(native.width_axis == BoundaryAxis.Y)
+        width = fixed_size.output_width_px
+        positions = tuple(point[long_index] for point in mandatory)
+        first = max(clear_long_bounds.minimum, max(positions) - width)
+        past = min(clear_long_bounds.maximum - width, min(positions))
+        if first <= past:
+            preferred = NativeCompartmentFixedWindow(FiniteInterval(first, past)).preferred_center(
+                native.width_axis, fixed_size, mandatory)
+    requested = fixed_output_rectangle(fixed_size, native.width_axis, mandatory, native.source_extent,
+                                       preferred_center=preferred)
     saturation = _saturation_facts(requested, mandatory, native.sampling_authority_box, native.source_extent)
     required = (
         clip_convex_polygon_to_bounds(requested, sampling_authority_bounds(native.sampling_authority_box, native.source_extent))

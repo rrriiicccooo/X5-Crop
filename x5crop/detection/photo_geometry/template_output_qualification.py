@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .line_observations import PhotoBoundaryObservation
+from .output_model import OutputBoundaryUse
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
 from .template_direct_role_aperture_domain import DirectRoleApertureDomainAuthority
 from .template_direct_role_authority import DirectRoleBindingAuthority
@@ -136,6 +137,16 @@ class PhaseMemberCrossCompetition:
     receipt: CrossSearchReceipt
     failure_kind: CrossFailureKind | None
     aperture_aspect_ratio_authority: ApertureAspectRatioAuthority
+    enclosing_output_members: tuple[CrossFit, ...] = ()
+
+    def __post_init__(self):
+        if self.enclosing_output_members and (self.status != CrossFitStatus.UNRESOLVED
+                or len(self.enclosing_output_members) < 2
+                or any(fit.boundary_use != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+                       or fit.conditional_family_ids
+                       or fit.longitudinal_projection_authority.state != EvidenceState.SUPPORTED
+                       for fit in self.enclosing_output_members)):
+            raise ValueError("phase member changed its independently eligible enclosing support list")
 
 
 @dataclass(frozen=True)
@@ -177,18 +188,23 @@ class PhaseMemberCrossContext:
             raise ValueError('member H borrowed another Cross result')
 
     @classmethod
-    def from_context(cls, context: TemplateCrossContext):
+    def from_context(cls, context: TemplateCrossContext, *, retain_guarded_enclosing=False):
         cross = context.competition
         registration = context.registration
         coverage = membership_projection_coverage(registration.membership_receipt,
             registration.observations, (*context.cross_input.top_bindings, *context.cross_input.bottom_bindings))
         membership = registration.membership_receipt
+        supports = ()
+        if retain_guarded_enclosing and cross.status == CrossFitStatus.UNRESOLVED:
+            from .template_cross_output_membership import complete_enclosing_output_members
+
+            supports = complete_enclosing_output_members(cross) or ()
         return cls(context.source_scan_geometry, context.initial_source_scan_geometry,
             PhaseMemberCrossInput(context.cross_input.template, context.cross_input.fixed_height_px,
                 context.cross_input.canonical_fixed_height_px, context.cross_input.longitudinal_support_domain_groups_px,
                 context.cross_input.photo_support_role_observation_ids),
             PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up, cross.receipt,
-                cross.failure_kind, cross.aperture_aspect_ratio_authority),
+                cross.failure_kind, cross.aperture_aspect_ratio_authority, supports),
             None if membership is None else membership.state,
             () if membership is None else tuple(scope.state for scope in membership.scopes),
             coverage is not None, local_cross_refinements_closed(registration.work_receipt),

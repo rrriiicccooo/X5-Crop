@@ -51,17 +51,25 @@ class CommonSourceSizeProof:
     work_units: int
     measured_compartment_width: NativeCompartmentWidthEvidence | None = None
     measured_compartment_height: DirectFrameHeightObservation | None = None
+    placement_member_indices: tuple[int, ...] = ()
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "state", EvidenceState.SUPPORTED
             if self.source_geometry is not None and not self.gaps else EvidenceState.UNAVAILABLE)
+        indices = self.placement_member_indices
+        if (indices and (len(indices) != len(self.placement_ids)
+                or any(type(index) is not int for index in indices)
+                or tuple(sorted(indices)) != indices or set(indices) != set(range(len(self.member_keys)))
+                or any(not isinstance(identity, str) or not identity for identity in self.placement_ids)
+                or len(set(self.placement_ids)) != len(self.placement_ids))):
+            raise ValueError("common source size changed its complete output placement groups")
         if ((not self.member_keys and self.gaps != (CommonSourceSizeGap.EMPTY_MEMBER_SET,))
                 or self.member_keys and CommonSourceSizeGap.EMPTY_MEMBER_SET in self.gaps
                 or len(set(self.member_keys)) != len(self.member_keys)
                 or any(not scope or type(ordinal) is not int or ordinal < 0 for scope, ordinal in self.member_keys)
                 or len(self.conditional_extents) != len(self.member_keys)
-                or len(self.placement_ids) != len(self.member_keys)
+                or not indices and len(self.placement_ids) != len(self.member_keys)
                 or self.initial_source_geometry.width_state.observation_ids
                 or self.initial_source_geometry.height_state.observation_ids
                 or len(set(self.width_pairs)) != len(self.width_pairs)
@@ -88,6 +96,12 @@ class CommonSourceSizeProof:
                     or not extents[1].contains(size.frame_height_px, epsilon=1e-8)
                     for extents in self.conditional_extents):
                 raise ValueError("common measured size contradicts a member's independent constraints")
+
+    @property
+    def placement_source_extents(self):
+        if self.placement_member_indices:
+            return tuple(self.conditional_extents[index] for index in self.placement_member_indices)
+        return self.conditional_extents
 
 
 def _source_from_measurements(initial, pairs, height):

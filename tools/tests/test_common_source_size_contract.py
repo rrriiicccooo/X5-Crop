@@ -85,6 +85,22 @@ class CommonSourceSizeContractTest(unittest.TestCase):
         self.assertIn(CommonSourceSizeGap.CONDITIONAL_SIZE_CONFLICT, proof.gaps)
         self.assertEqual(len(proof.width_pairs), 3)
 
+    def test_each_support_placement_keeps_its_original_phase_size_state(self):
+        initial, keys, ids, phases, contexts, observations, placements = self._problem()
+        proof = prove_common_source_size(initial, keys, ids, phases, contexts, observations)
+        children = (*placements[:1], replace(placements[0], placement_id="another-support"), placements[1])
+        grouped = replace(proof, placement_ids=tuple(child.placement_id for child in children),
+                          placement_member_indices=(0, 0, 1))
+        self.assertEqual(grouped.placement_source_extents,
+                         (proof.conditional_extents[0], *proof.conditional_extents))
+        outputs = tuple(native_output(child) for child in children)
+        self.assertTrue(common_phase_output_footprint(children, outputs, source_size_proof=grouped).budget_supported)
+        with self.assertRaisesRegex(ValueError, "complete output placement groups"):
+            replace(grouped, placement_member_indices=(0, 0, 0))
+        with self.assertRaisesRegex(ValueError, "independent source size member set"):
+            common_phase_output_footprint(children, outputs,
+                source_size_proof=replace(grouped, placement_member_indices=(0, 1, 1)))
+
     def test_scope_cannot_drop_a_slot_or_borrow_another_scope_size_proof(self):
         initial, keys, ids, phases, contexts, observations, placements = self._problem()
         proof = prove_common_source_size(initial, keys, ids, phases, contexts, observations)

@@ -138,7 +138,8 @@ def photo_frame_output_source(common, initial_source, *, source_output_count):
 
 
 def validate_photo_frame_report(lane, production, measurement, *, layout, source_geometry,
-                                source_output_count, read_proof, native_contact_separator_reads=(), divider_ordinals=None):
+                                source_output_count, read_proof, native_contact_separator_reads=(), divider_ordinals=None,
+                                common_phase_selection=None):
     """Reconstruct the original context before replaying all physical owners."""
     batch, attempt = read_photo_frame_output_records(
         production, source_output_count=source_output_count, read_proof=read_proof)
@@ -272,7 +273,8 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
         raise ValueError("native Frame report dropped started output work or memory")
     if batch.interpretation_scope != photo_frame_interpretation_scope(phase):
         raise ValueError("native Frame output changed its original interpretation scope")
-    if phase.status != PhaseFitStatus.RESOLVED and production['selected_placement_id'] is not None:
+    common_phase_id = None if common_phase_selection is None else common_phase_selection.placement_id
+    if phase.status != PhaseFitStatus.RESOLVED and production['selected_placement_id'] not in {None, common_phase_id}:
         raise ValueError("retained native Frame interpretation acquired canonical output authority")
     lattice = best_placement_lattice_authority(phase)
     outer = None

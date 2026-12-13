@@ -21,6 +21,7 @@ from .native_guarded_material_faces import (
 )
 from .native_guarded_raster_height import GuardedRasterHeightRead, measure_guarded_raster_height
 from .native_guarded_scene_rays import GuardedSceneRay, measure_guarded_scene_rays
+from .native_guarded_source_protection import GuardedSourceProtection, measure_guarded_source_protection
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
 from .native_material_direct_rails import GuardedRasterColorRead, NativeMaterialRasterJoin, observe_guarded_raster_divider
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
@@ -105,6 +106,7 @@ class GuardedRasterOrdinalEvidence:
     width_evidence: NativeCompartmentWidthEvidence | None = None
     original_scene_rays: tuple[GuardedSceneRay, ...] = ()
     aperture_rim_height: GuardedRasterHeightRead | None = None
+    source_protection: GuardedSourceProtection | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
@@ -123,6 +125,15 @@ class GuardedRasterOrdinalEvidence:
                     or not isinstance(self.width_evidence, NativeCompartmentWidthEvidence)
                     or (self.width_evidence.source_id, self.width_evidence.lane_id) != (self.source_id, self.lane_id))
                 or self.aperture_rim_height is not None and self.width_evidence is None
+                or self.source_protection is not None and (
+                    self.aperture_rim_height is None or self.aperture_rim_height.measured_height_px is None
+                    or not isinstance(self.source_protection, GuardedSourceProtection)
+                    or len(self.source_protection.photos) != len(parts)
+                    or (self.source_protection.source_id, self.source_protection.lane_id,
+                        self.source_protection.query_id, self.source_protection.width_axis,
+                        self.source_protection.source_shape, self.source_protection.direction)
+                    != (self.source_id, self.lane_id, self.terminal_reads[0].exterior.query_id,
+                        self.width_axis, self.source_shape, self.direction))
                 or sorted((*labels, *unassigned)) != list(range(len(self.original_content_cells)))
                 or tuple(part.ordinal for part in parts) != tuple(range(1, len(parts) + 1))):
             raise ValueError('guarded source ordinals lost a registered original witness or divider')
@@ -492,4 +503,10 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read, aperture,
         width, scene_rays)
     rim = measure_guarded_raster_height(pixels.transpose(1, 0, 2), evidence, query, cross_traces, template, budget)
-    return evidence if rim is None else replace(evidence, aperture_rim_height=rim)
+    if rim is None:
+        return evidence
+    evidence = replace(evidence, aperture_rim_height=rim)
+    if rim.measured_height_px is None:
+        return evidence
+    protection = measure_guarded_source_protection(pixels, evidence, query, edges, raw, budget)
+    return replace(evidence, source_protection=protection)

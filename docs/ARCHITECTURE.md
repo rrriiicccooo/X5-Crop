@@ -4231,6 +4231,16 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 普通和开发报告重放逐原测线、局部轨与预算，黄金另外用原 TIFF 复读。共有 H 进入各历史解释的尺寸
 相容性检查，继续逐成员核验 Cross、完整保护和窗口。报告 schema 为 278。
 
+已独立测得 W 和 H 且各材料墙、原分区和终端闭合时，`native_guarded_source_protection.py` 在同一
+原图测量预算内复用分隔的两侧接点，逐原列复测扫描外域。两端取全幅原前沿；内部可收紧的接面须覆盖全部
+同侧原边及其位置和角度约束，无独立接面的一侧保留原分区范围。被分配到本格的原场景及可能属于本格的
+未分配场景均保留。普通报告重放已付费的完整读区、原前沿、接点和保留区间，黄金复读原 TIFF。
+`template_guarded_phase_output.py` 仅在余下历史成员均通过自身长轴、Grid、邻接与准入核验且只缺唯一
+Cross 时启用。每个成员沿用自己的完整 enclosing support 集，按原 W/H 状态独立构造每种组合及全部
+逐格预算。共同尺寸须经同一原分区的独立 W/H 和每个成员的原尺寸约束核验。固定窗口须覆盖全部组合和
+本格原证据，优先采用已有证据能避开邻照的位置，再通过内容及整源 Gate。历史 phase 与 Cross 状态保留。
+数值组合、逐格预算和峰值内存沿用完整历史核验的同一额度。报告 schema 为 282。
+
 原登记分隔不足以计划整段扫描轨的测量时，`native_connected_divider_ordinals.py` 可以从按原图位置
 排序的已登记暗片基内面安排一次新测量。供样须接回同一实测分隔，每道分隔须跨完整原短轴并接到两侧
 真实外域。先由实测材料墙划分原测线范围内的全部内容格，再由 `native_partition_scene_inventory.py` 读原 RGB。
@@ -5320,12 +5330,14 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |
 | `photo_geometry/template_intrinsic_review_refit.py`、`template_phase_review.py` | 原 compose 失败后的单次固定 intrinsic 重拟合、完整反证、独立初始 source/Cross Review 上下文与有界物化；不参与 canonical competition 或 Gate |
 | `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员、独立 W/H/Cross 资格、完整共同窗口以及独立共同输出身份；原相位竞争保持 |
+| `photo_geometry/template_guarded_phase_output.py` | 独立原分区保护、全部历史成员各自的完整短轴外框及逐组合预算的共同固定窗口 |
 | `photo_geometry/native_aperture_compartments.py`、`native_compartment_work.py` | 原 TIFF 分隔、终端与照片分区的独立关联；完整来源工作和继续存活的测量记账 |
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |
 | `photo_geometry/native_optical_exterior.py` | 已测分隔的双侧光学接点、原图外部色域及共同窗口短轴保护 |
 | `photo_geometry/native_interior_separator.py` | 独立片基和两侧原场景对暗分隔候选起始边的反证 |
 | `photo_geometry/native_optical_compartments.py`、`native_optical_stock_origin.py`、`native_optical_terminal_collar.py` | 从原图独立片基供样、分隔、原片带端部与双侧外缘建立逐照片完整保护 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
+| `photo_geometry/native_guarded_source_protection.py` | 已独立界定的逐格原场景、扫描前沿和全部同侧登记接面的完整原图保护 |
 | `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
 | `photo_geometry/native_frame_rails.py` | 由两条原登记分隔边限定的双尺度原图读区、逐照片采样外包及局部接面归属 |
 | `photo_geometry/native_leading_role_front.py` | 同源竞争原峰的前导片基与照片接面、独立 START 角色反证 |

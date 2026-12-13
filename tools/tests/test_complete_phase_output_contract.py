@@ -60,7 +60,7 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         right = SimpleNamespace(member_budgets=(), required_source_footprint=((9.5, -.5), (19.5, -.5), (19.5, 9.5), (9.5, 9.5)))
         compartments = SimpleNamespace(compartments=(before, after), direction=1, width_axis=BoundaryAxis.X,
             original_witnesses=((Box(2, 2, 4, 4), 0), (Box(2, 12, 4, 14), 0)))
-        proof = SimpleNamespace(work_units=0, common_outputs=(left, right))
+        proof = SimpleNamespace(work_units=0, common_outputs=(left, right), guarded_enclosing=None)
         self.assertEqual(_contained_ordinal_witness_counts(proof, compartments), (1, 1))
         proof.common_outputs = (right, left)
         self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments))

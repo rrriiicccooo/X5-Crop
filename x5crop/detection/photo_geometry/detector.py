@@ -647,7 +647,8 @@ def reconstruct_photo_geometry(
         complete = None
         complete_live = None
         common_phase_output = None
-        compartments = phase_output_ordinal_source(lane.native_aperture_compartments, lane.native_divider_ordinals)
+        compartments = phase_output_ordinal_source(lane.native_aperture_compartments, lane.native_divider_ordinals,
+                                                   lane.guarded_raster_ordinals)
         if (len(prepared) == 1 and (lane.guarded_raster_ordinals is not None or compartments is not None)
                 and common_h_output is None and lane.phase_competition.runner_up is not None
                 and lane.phase_competition.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
@@ -657,6 +658,9 @@ def reconstruct_photo_geometry(
                 + photo_frame_post_gate_retained_byte_bound(photo_frame_cross, photo_frame_output_attempt))
             complete = build_complete_phase_output(lane, retained_review_bytes=complete_live,
                 native_measurement_parent=photo_frame_cross, source_output_count=resolved.output_slot_count)
+            from .template_guarded_phase_output import recover_guarded_phase_output
+
+            complete = recover_guarded_phase_output(lane, complete, complete_live)
             common_phase_output = select_proven_phase_output(complete, compartments)
         target = common_phase_output or common_h_output or best
         target_outputs = (

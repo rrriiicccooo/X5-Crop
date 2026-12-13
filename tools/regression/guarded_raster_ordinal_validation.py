@@ -23,6 +23,7 @@ from x5crop.detection.photo_geometry.native_guarded_material_faces import (
 )
 from x5crop.detection.photo_geometry.native_guarded_raster_height import measure_guarded_raster_height
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import measure_guarded_scene_rays
+from x5crop.detection.photo_geometry.native_guarded_source_protection import measure_guarded_source_protection
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     extend_measured_material_at_traces,
@@ -116,6 +117,14 @@ def _replay_guarded_scene_cells(colors, content, terminals, query, planes, work)
 class _GuardedReadReplay:
     def __init__(self, work):
         self.work = work
+
+    @property
+    def source_id(self):
+        return self.work.budget.source_id
+
+    @property
+    def lane_id(self):
+        return self.work.budget.lane_id
 
     @property
     def exhausted(self):
@@ -319,6 +328,12 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
         replay=None if rim_source is not None else evidence.aperture_rim_height)
     if height != evidence.aperture_rim_height:
         raise ValueError('guarded source ordinals changed their independent height')
+    if height is not None and height.measured_height_px is not None:
+        source_pixels = None if rim_source is None else rim_source.transpose(1, 0, 2)
+        protection = measure_guarded_source_protection(source_pixels, evidence, query, inputs.source_edges,
+            inputs.points, _GuardedReadReplay(work), replay=evidence.source_protection if source_pixels is None else None)
+        if protection != evidence.source_protection:
+            raise ValueError('guarded source ordinals changed the exact source exterior or protected photo interval')
     if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
         raise ValueError('guarded source ordinals lost or repeated an original source stage')
 
