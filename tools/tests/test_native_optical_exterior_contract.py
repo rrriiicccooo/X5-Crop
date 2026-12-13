@@ -20,6 +20,7 @@ from x5crop.detection.photo_geometry.native_optical_terminal_collar import (
     _TerminalCollarPlan, _terminal_scene_contacts,
 )
 from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
+from x5crop.detection.photo_geometry.native_scoped_optical_coverage import _literal_prefix
 from x5crop.detection.photo_geometry.native_signed_terminal_contour import observe_terminal_contour
 from x5crop.detection.photo_geometry.native_stock_front_model import StockFrontRay
 
@@ -37,6 +38,14 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         shade = ((3 * row + 5 * col) % 201).astype(np.uint16)
         self.source = shade[:, :, None] + np.asarray((50300, 49300, 48300), dtype=np.uint16)
         self.source[42:130, 96:544] = (14000, 12000, 10000)
+
+    def test_literal_scan_rail_keeps_unknown_outward_pixels_and_unrelated_contacts(self):
+        rgb = np.full((32, 3), 12000, dtype=np.uint16)
+        rgb[16:] = (61000, 59000, 57000)
+        self.assertEqual(_literal_prefix(rgb, 16, (2, 4, 1)), 15)
+        self.assertIsNone(_literal_prefix(rgb, 12, (2, 4, 1)))
+        rgb[-1, 2] = 12000
+        self.assertIsNone(_literal_prefix(rgb, 16, (2, 4, 1)))
 
     def test_clipped_leader_prefix_keeps_only_an_opaque_connected_domain(self):
         pixels = np.zeros((8, 8, 3), dtype=np.uint16)

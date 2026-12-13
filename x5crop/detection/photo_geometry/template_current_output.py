@@ -17,6 +17,9 @@ from .native_compartment_output import (
 )
 from .native_compartment_work import NativeCompartmentBudget
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
+from .native_scoped_optical_coverage import (
+    ScopedOpticalAttempt, measure_scoped_optical_coverage, reserve_scoped_optical_domains,
+)
 from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
 from .output_model import OutputBoundaryUse, OutputFootprint, DirectUseBudgetAssessment
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment
@@ -166,6 +169,7 @@ class CurrentOutputEvidence:
     optical_original_outputs: tuple[OutputFootprint, ...] = ()
     optical_ordinal_protection: OpticalOrdinalOutputProtection | None = None
     measured_optical_windows: MeasuredOpticalWindowInput | None = None
+    scoped_optical_attempt: ScopedOpticalAttempt | None = None
     check: IndependentGeometryCheck = field(init=False)
 
     @property
@@ -176,9 +180,16 @@ class CurrentOutputEvidence:
     def __post_init__(self):
         optical = None if self.optical_attempt is None else self.optical_attempt.protection
         measured = self.measured_optical_windows
-        if self.optical_original_outputs and (optical is None and self.optical_ordinal_protection is None and measured is None
+        scoped = self.scoped_optical_attempt
+        scoped_coverage = None if scoped is None else scoped.coverage
+        if self.optical_original_outputs and (optical is None and self.optical_ordinal_protection is None
+                                              and measured is None and scoped_coverage is None
                                               or self.raster_axis_coverage is not None):
             raise ValueError('optical output has no independent source protection')
+        if scoped is not None and (self.optical_attempt is not None
+                or self.optical_ordinal_protection is not None or measured is not None or self.raster_axis_coverage is not None
+                or scoped.work.lane_id != self.placement.lane_id or len(scoped.scope_ids) != self.placement.output_slot_count):
+            raise ValueError('scoped optical output changed its source, scope, or original protection owner')
         if self.optical_ordinal_protection is not None and (
                 not self.optical_original_outputs or self.optical_attempt is not None):
             raise ValueError('optical ordinal output must retain one original crop and measurement owner')
@@ -193,7 +204,8 @@ class CurrentOutputEvidence:
             placement=self.placement, outputs=self.outputs, budgets=self.budgets, gaps=(),
             raster_axis_coverage=self.raster_axis_coverage, optical_compartment_protection=optical,
             optical_original_outputs=self.optical_original_outputs,
-            optical_ordinal_protection=self.optical_ordinal_protection, measured_optical_windows=measured)
+            optical_ordinal_protection=self.optical_ordinal_protection, measured_optical_windows=measured,
+            scoped_optical_coverage=scoped_coverage)
         object.__setattr__(self, 'check', checked)
 
 
@@ -295,6 +307,7 @@ def independent_cross_recovery_source(qualification, capture, *, source_output_c
         # attempt's original inputs, including the unfinished Cross.
         original = evidence.optical_original_outputs
         evidence = replace(evidence, outputs=original, optical_attempt=None, optical_original_outputs=(),
+            scoped_optical_attempt=None,
             optical_ordinal_protection=None,
             budgets=tuple(template_direct_use_budget_assessment(evidence.placement, output) for output in original))
     if evidence is None or evidence.check.gap != PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE:
@@ -389,7 +402,7 @@ def qualify_optical_compartments(lane, qualification, frame_cross, field, conten
     from .template_family_membership import MembershipState
 
     evidence = qualification.evidence
-    if evidence is not None and evidence.measured_optical_windows is not None:
+    if evidence is not None and (evidence.measured_optical_windows is not None or evidence.scoped_optical_attempt is not None):
         return qualification
     measured = lane.native_optical_ordinals
     if (evidence is not None and measured is not None
@@ -442,6 +455,58 @@ def qualify_optical_compartments(lane, qualification, frame_cross, field, conten
         return replace(qualification, evidence=replace(evidence, optical_attempt=result,
             optical_original_outputs=evidence.outputs, outputs=outputs, budgets=budgets))
     return replace(qualification, evidence=replace(evidence, optical_attempt=result))
+
+
+def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field):
+    from .model import BoundaryAxis
+    from .native_compartment_output import _cover_measured_intervals
+    from .template_lattice_photo_domain import LatticePhotoFrameDomain, PhotoFrameSpatialDomainBasis
+
+    evidence = qualification.evidence
+    divider = lane.native_divider_ordinals
+    if (evidence is None or qualification.gap != PhaseMemberOutputGap.CROSS_UNRESOLVED
+            or frame_cross is None or frame_cross.complete or divider is None or divider.single_face_optical is None):
+        return qualification
+    context = evidence.cross_context
+    cross = context.competition
+    placement = evidence.placement
+    if (lane.phase_competition.status != PhaseFitStatus.RESOLVED
+            or cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS or cross.runner_up is None
+            or cross.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or placement.source_scan_geometry != context.initial_source_scan_geometry
+            or evidence.phase.direct_role_binding_authority.aperture_domain_required_role_indices
+            or any(budget.state != EvidenceState.SUPPORTED for budget in evidence.budgets)):
+        return qualification
+    scopes = frame_cross.frame_scopes
+    domains = tuple(scope.domain for scope in scopes)
+    if (len(domains) != placement.output_slot_count
+            or any(not isinstance(domain, LatticePhotoFrameDomain)
+                   or domain.lattice_input.basis != PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
+                   or not domain.matches_sequence(lane.phase_competition.best) for domain in domains)):
+        return qualification
+    rails = divider.single_face_optical.connected_rails
+    work = current_source_compartment_budget(lane, frame_cross, field.source_id,
+                                             retained_primary_bytes=qualification.work.retained_byte_bound)
+    if not reserve_scoped_optical_domains(domains, rails, work):
+        return qualification
+    pixels = field.source_rgb if placement.width_axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
+    measured = measure_scoped_optical_coverage(pixels, rails, divider.partition, domains, evidence.outputs, work)
+    attempt = ScopedOpticalAttempt(tuple(scope.scope_id for scope in scopes), measured,
+        work.work(0 if measured is None else work.retained_bytes))
+    attempted = replace(qualification, evidence=replace(evidence, scoped_optical_attempt=attempt))
+    if measured is None:
+        return attempted
+    try:
+        outputs = _cover_measured_intervals(placement, evidence.outputs, measured.intervals)
+    except ValueError:
+        return attempted
+    budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in outputs)
+    if not outputs or any(item.state != EvidenceState.SUPPORTED for item in budgets):
+        return attempted
+    qualified = replace(qualification, evidence=replace(evidence, scoped_optical_attempt=attempt,
+        optical_original_outputs=evidence.outputs, outputs=outputs, budgets=budgets))
+    return qualified if qualified.state == EvidenceState.SUPPORTED else attempted
 
 
 def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):

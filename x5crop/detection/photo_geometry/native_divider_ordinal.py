@@ -91,6 +91,12 @@ class DividerOrdinalMeasurement:
                 or any(a.plan.core_interval[1] >= b.plan.core_interval[0]
                        for a, b in zip(self.dividers, self.dividers[1:]))):
             raise ValueError("divider ordinals require complete ordered original source measurements")
+        if self.single_face_optical is not None:
+            rails = self.single_face_optical.connected_rails.plan
+            if ((rails.source_id, rails.lane_id, rails.width_axis) != (self.source_id, self.lane_id, self.width_axis)
+                    or (rails.source_trace_length, rails.source_normal_length) != self.source_shape
+                    or rails.contact_id != self.single_face_optical.stock.face_id or rails.protected_trace_windows):
+                raise ValueError('source divider rails lost their original source or stock wall')
 
 
 def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work):

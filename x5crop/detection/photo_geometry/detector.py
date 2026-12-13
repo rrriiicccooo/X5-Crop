@@ -602,9 +602,13 @@ def reconstruct_photo_geometry(
                     + primary_qualification.work.retained_byte_bound)
         if (len(prepared) == 1 and common_h_output is None and global_size_recovery is None
                 and photo_frame_output_attempt is None):
-            from .template_current_output import qualify_optical_compartments, qualify_scanner_stock_partition
+            from .template_current_output import (
+                qualify_optical_compartments, qualify_scanner_stock_partition, qualify_scoped_optical_compartments,
+            )
 
-            primary_qualification = qualify_optical_compartments(lane, primary_qualification, photo_frame_cross, field, content)
+            primary_qualification = qualify_scoped_optical_compartments(lane, primary_qualification, photo_frame_cross, field)
+            if primary_qualification.state != EvidenceState.SUPPORTED:
+                primary_qualification = qualify_optical_compartments(lane, primary_qualification, photo_frame_cross, field, content)
             primary_qualification = qualify_scanner_stock_partition(lane, primary_qualification,
                 photo_frame_cross, field, content, proposal, best, source_reconciliation)
             proof = primary_qualification.evidence

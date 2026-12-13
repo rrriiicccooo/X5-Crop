@@ -24,6 +24,7 @@ from .native_optical_compartments import (
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
+from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
 from .native_stock_partition import (
     _stock_interval_registration, _stock_trace_sampling, reserve_stock_interval_registration,
@@ -46,6 +47,7 @@ class SingleFaceOpticalOrdinalRead:
     stripe_medians_hex: str
     divider_rgb_hex: tuple[str, ...]
     optical_median_blocks: tuple[tuple[str, ...], tuple[str, ...]]
+    connected_rails: ConnectedOpticalRails
 
 
 def _stock_face(shape, query, edges, raw, width, local):
@@ -209,8 +211,11 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
         medians = replay.optical_median_blocks
         masks = tuple(replay_optical_signed_cuts(record, rail_plan, rows)
                       for rows, record in zip(rail_plan.row_counts, medians, strict=True))
-    if optical_compartment_rail_connections(rail_plan, walls, masks) is None:
+    connections = optical_compartment_rail_connections(rail_plan, walls, masks)
+    if connections is None:
         return None
+    _, connected_depths = connections
+    rails = ConnectedOpticalRails(rail_plan, tuple(depth.tobytes().hex() for depth in connected_depths))
 
     # Both original source ends are retained. This observation answers the
     # order question and supplies no short-axis window or terminal authority.
@@ -238,5 +243,5 @@ def measure_single_face_optical_ordinals(source, shape, query, occupancy, edges,
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
         tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
     read = SingleFaceOpticalOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
-                                        tuple(tuple(rows) for rows in medians))
+                                        tuple(tuple(rows) for rows in medians), rails)
     return read, tuple(colors), partition, roles

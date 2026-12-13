@@ -4156,6 +4156,14 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 原流程核验。所有供样、分隔、边轨、场景和关联先由同一长轴竞争账本预付。普通与开发报告复算全部读数
 和费用，黄金验证另从原 TIFF 复测。报告 schema 为 270。
 
+原生长轴已独立闭合且完整短轴仍有多种解释时，`native_scoped_optical_coverage.py` 可沿同一分隔证明的两侧
+连续扫描轨核验每格的原图外部。逐格只扫描已获权的完整原生长轴区间与实测分隔区的交集，所有采样列所在
+区块须同时具备两侧原轨。色带读数导致固定窗口余量不足时，只复测挡住窗口的原列。原列上的有符号切点须与
+同一区块的已关联扫描轨一致，使用原短、长对比核和到 TIFF 边缘的完整外侧后缀核验，保留测量核和未知像素。
+每张固定裁切覆盖实测物理保护与原 placement 的完整保护，尺寸、相邻画面的内容核验和两级 Gate 继续执行。
+此证明不授予首末扫描端点或新的尺寸权。普通和开发报告核对原分隔、逐格 native domain、原列取样、固定窗口和
+完整费用。黄金验证另从同一原 TIFF 复算。报告 schema 为 271。
+
 一端的不透光引片到达原 TIFF 边缘时，`native_clipped_optical_ordinals.py` 可在同一长轴竞争测量中闭合完整分区。
 先用全部原测线的同向接面确定引片观测区。引片在最外两条原测线之间须连续，允许被不透光材料包围的孤立坏像素。
 引片与同一对实测扫描边轨相接，外侧剩余长度加入斜率和测量核余量后须小于完整照片 W 下界。另一端须有绑定
@@ -5111,6 +5119,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_divider_ordinal.py` | 同查询原始分隔边对、片基连通分区、照片序号反证及扫描外缘接点 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_single_face_optical_ordinals.py` | 单条有符号原生面的同源片基供样、双侧分隔连通与照片序号证明 |
+| `photo_geometry/native_scoped_optical_coverage.py` | 原生照片域内的双侧扫描轨、逐原列有符号外域、固定窗口保护复算 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |

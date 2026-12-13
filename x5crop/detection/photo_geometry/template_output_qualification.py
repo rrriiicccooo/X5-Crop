@@ -268,7 +268,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         admission, native_grid, placement, outputs, budgets, gaps, native_output=None,
         source_reconciliation=None, raster_axis_coverage=None,
         optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None,
-        measured_optical_windows=None):
+        measured_optical_windows=None, scoped_optical_coverage=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -449,6 +449,24 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'optical windows lost an independently measured photo, original fit or fixed crop')
+        elif scoped_optical_coverage is not None and optical_original_outputs:
+            from .native_compartment_output import _cover_measured_intervals
+            from .output_model import OutputBoundaryUse
+            from .template_output import template_direct_use_budget_assessment
+
+            competition = cross_context.competition
+            if (direct.aperture_domain_required_role_indices
+                    or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
+                    or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                    or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
+                    or competition.status != CrossFitStatus.UNRESOLVED
+                    or competition.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
+                    or competition.runner_up is None or competition.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                    or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
+                    or _cover_measured_intervals(placement, optical_original_outputs, scoped_optical_coverage.intervals) != outputs
+                    or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
+                return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                    'scoped original scan rails do not protect every independent native photo window')
         elif optical_original_outputs:
             from .native_compartment_output import cover_optical_compartments, cover_optical_ordinal_output
             from .output_model import OutputBoundaryUse

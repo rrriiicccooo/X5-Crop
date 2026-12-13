@@ -128,6 +128,15 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
             raise ValueError('optical protection requires its independently selected photo sequence')
         validate_optical_compartment_attempt(evidence.optical_attempt, lane, evidence.outputs[0].source_extent,
                                              source_id=source_id, read_proof=read_proof)
+    if evidence.scoped_optical_attempt is not None:
+        from .native_scoped_optical_validation import validate_scoped_optical_attempt
+
+        work = evidence.scoped_optical_attempt.work
+        if (work.source_id != source_id or pixel_bounds is None
+                or work.maximum_temporary_bytes != pixel_bounds.max_peak_temporary_bytes
+                or work.available_value_visits > pixel_bounds.max_pixel_queries):
+            raise ValueError('scoped optical proof changed the original lane budget')
+        validate_scoped_optical_attempt(evidence, divider_ordinals, lane, read_proof=read_proof)
     alignment = lane['template_alignment']
     context = evidence.cross_context
     competition = context.competition
@@ -255,18 +264,20 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     evidence = qualification.evidence
     if evidence is None:
         return
-    if evidence.optical_attempt is not None:
+    measured_optical = evidence.optical_attempt or evidence.scoped_optical_attempt
+    if measured_optical is not None:
         from x5crop.detection.photo_geometry.template_current_output import current_source_compartment_budget
         from x5crop.detection.photo_geometry.template_photo_frame_collection import (
             PhotoFrameCrossCollection, PhotoFrameCrossFailureKind,
         )
 
-        receipt = evidence.optical_attempt.work
+        receipt = measured_optical.work
         raw_frame = production['photo_frame_cross_attempt']
         frame = None if raw_frame is None else read_proof(raw_frame, PhotoFrameCrossCollection)
         expected = current_source_compartment_budget(prepared, frame, receipt.source_id,
             retained_primary_bytes=qualification.work.retained_byte_bound)
-        if (frame is not None and frame.failure_kind != PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE
+        if (evidence.optical_attempt is not None and frame is not None
+                and frame.failure_kind != PhotoFrameCrossFailureKind.NATIVE_DOMAINS_UNAVAILABLE
                 or receipt.available_value_visits != expected.available_value_visits
                 or receipt.persistent_input_bytes != expected.persistent_input_bytes
                 or receipt.maximum_temporary_bytes != expected.maximum_temporary_bytes):

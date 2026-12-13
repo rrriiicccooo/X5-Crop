@@ -185,3 +185,12 @@ def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,r
         edges,all_edges,data.points,data.raw_bands,original,compiled.template_spec,budget)
     if measured!=proof or tuple(budget.steps)!=work.steps[:-1]:
         raise ValueError('divider ordinals do not reproduce from the original TIFF')
+    raw_qualification = lane['primary_output_qualification']
+    raw_evidence = None if raw_qualification is None else raw_qualification['evidence']
+    if raw_evidence is not None and raw_evidence['scoped_optical_attempt'] is not None:
+        from x5crop.detection.photo_geometry.template_current_output import CurrentOutputQualification
+        from .native_scoped_optical_validation import validate_scoped_optical_attempt
+
+        qualification = read_proof(raw_qualification, CurrentOutputQualification)
+        validate_scoped_optical_attempt(qualification.evidence, proof, lane,
+                                        read_proof=read_proof, original_rgb=rgb)
