@@ -16,6 +16,7 @@ from .native_compartment_output import (
     cover_registered_optical_compartments,
 )
 from .native_compartment_work import NativeCompartmentBudget
+from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
 from .native_scoped_optical_coverage import (
     ScopedOpticalAttempt, measure_scoped_optical_coverage, reserve_scoped_optical_domains,
@@ -170,6 +171,8 @@ class CurrentOutputEvidence:
     optical_ordinal_protection: OpticalOrdinalOutputProtection | None = None
     measured_optical_windows: MeasuredOpticalWindowInput | None = None
     scoped_optical_attempt: ScopedOpticalAttempt | None = None
+    guarded_optical_intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
+    guarded_scene_aperture_faces: tuple[GuardedSceneApertureFace, ...] = ()
     check: IndependentGeometryCheck = field(init=False)
 
     @property
@@ -184,12 +187,19 @@ class CurrentOutputEvidence:
         scoped_coverage = None if scoped is None else scoped.coverage
         if self.optical_original_outputs and (optical is None and self.optical_ordinal_protection is None
                                               and measured is None and scoped_coverage is None
+                                              and not self.guarded_optical_intervals
                                               or self.raster_axis_coverage is not None):
             raise ValueError('optical output has no independent source protection')
         if scoped is not None and (self.optical_attempt is not None
                 or self.optical_ordinal_protection is not None or measured is not None or self.raster_axis_coverage is not None
                 or scoped.work.lane_id != self.placement.lane_id or len(scoped.scope_ids) != self.placement.output_slot_count):
             raise ValueError('scoped optical output changed its source, scope, or original protection owner')
+        if (self.guarded_scene_aperture_faces and not self.guarded_optical_intervals
+                or self.guarded_optical_intervals and (
+                    len(self.guarded_optical_intervals) != self.placement.output_slot_count
+                    or any(item is not None for item in (optical, measured, scoped, self.optical_ordinal_protection,
+                                                        self.raster_axis_coverage)))):
+            raise ValueError('guarded optical output must retain one original source protection owner')
         if self.optical_ordinal_protection is not None and (
                 not self.optical_original_outputs or self.optical_attempt is not None):
             raise ValueError('optical ordinal output must retain one original crop and measurement owner')
@@ -205,7 +215,8 @@ class CurrentOutputEvidence:
             raster_axis_coverage=self.raster_axis_coverage, optical_compartment_protection=optical,
             optical_original_outputs=self.optical_original_outputs,
             optical_ordinal_protection=self.optical_ordinal_protection, measured_optical_windows=measured,
-            scoped_optical_coverage=scoped_coverage)
+            scoped_optical_coverage=scoped_coverage, resolved_guarded_optical_intervals=self.guarded_optical_intervals,
+            guarded_scene_aperture_faces=self.guarded_scene_aperture_faces)
         object.__setattr__(self, 'check', checked)
 
 
@@ -302,7 +313,8 @@ def independent_cross_recovery_source(qualification, capture, *, source_output_c
             or not isinstance(capture, InitialCrossSourceInput)):
         raise TypeError('native Cross recovery requires its actual qualification and original source input')
     evidence = qualification.evidence
-    if evidence is not None and evidence.optical_original_outputs and evidence.measured_optical_windows is None:
+    if (evidence is not None and evidence.optical_original_outputs and evidence.measured_optical_windows is None
+            and not evidence.guarded_optical_intervals):
         # The pixel proof was measured after the Frame attempt. Replay that
         # attempt's original inputs, including the unfinished Cross.
         original = evidence.optical_original_outputs
@@ -402,7 +414,8 @@ def qualify_optical_compartments(lane, qualification, frame_cross, field, conten
     from .template_family_membership import MembershipState
 
     evidence = qualification.evidence
-    if evidence is not None and (evidence.measured_optical_windows is not None or evidence.scoped_optical_attempt is not None):
+    if evidence is not None and (evidence.measured_optical_windows is not None or evidence.scoped_optical_attempt is not None
+                                 or evidence.guarded_optical_intervals):
         return qualification
     measured = lane.native_optical_ordinals
     if (evidence is not None and measured is not None
@@ -555,6 +568,51 @@ def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
         planning_peak_bytes=planning_peak)
 
 
+def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_reconciliation, *, phase_resolved):
+    """Bind the selected long-axis roles to their own complete measured photos."""
+    if (guarded is None or not guarded.guarded_aperture_ready
+            or not phase_resolved or phase.best != placement.sequence_fit
+            or cross.status != CrossFitStatus.UNRESOLVED
+            or cross.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE
+            or cross.best != placement.cross_fit
+            or cross.aperture_aspect_ratio_authority.blocks_cross_resolution
+            or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
+            or guarded.lane_id != placement.lane_id or guarded.width_axis != placement.width_axis
+            or guarded.roles.direction != phase.best.template.direction
+            or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or placement.photo_frame_measurement_scope is not None
+            or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED
+            or phase.direct_role_binding_authority is None):
+        return (), ()
+    optical = guarded.connected_optical
+    intervals = optical.whole_photo_coverage.intervals
+    if len(intervals) != placement.output_slot_count:
+        return (), ()
+    ordered = intervals[::guarded.roles.direction]
+    for index, (long, _) in enumerate(ordered):
+        for binding in phase.best.role_bindings[2 * index:2 * index + 2]:
+            if binding is None:
+                continue
+            own = binding.full_position_interval_px
+            if (max(own.minimum, long.minimum) > min(own.maximum, long.maximum)
+                    or any(max(own.minimum, other.minimum) <= min(own.maximum, other.maximum)
+                           for j, (other, _) in enumerate(ordered) if j != index)):
+                return (), ()
+    direct = phase.direct_role_binding_authority
+    faces = tuple(row.face for role in direct.aperture_domain_required_role_indices
+                  for row in optical.scene_apertures if row.face is not None
+                  and row.face.edge_id == phase.best.role_bindings[role].observation_id)
+    if direct.aperture_domain_required_role_indices and not guarded_scene_aperture_supports(phase.best, direct, faces):
+        return (), ()
+    return intervals, faces
+
+
+def guarded_current_window_bounds(outputs):
+    vertices = tuple(len(output.mandatory_source_footprint) + 4 for output in outputs)
+    return (4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices),
+            4096 * len(outputs) + 512 * sum(vertices))
+
+
 def qualify_current_primary(lane, proposal, placement, source_reconciliation, *, available_temporary_bytes,
                             scanner_stock_attempt=None, optical_projection=None):
     """Inspect the actual primary; never compose, refit or choose a candidate."""
@@ -591,6 +649,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     raster_proof = None
     raster_bytes = 0
     cross = lane.cross_competition
+    guarded_intervals = guarded_faces = ()
     if cross.status != CrossFitStatus.RESOLVED:
         source_domain = lane.phase_input.source_domain
         failure_kinds = ((CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE, CrossFailureKind.DIRECT_EVIDENCE_UNAVAILABLE)
@@ -624,7 +683,18 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
             and source_reconciliation.lane_ids == (placement.lane_id,)
             and placement.source_scan_geometry == captured.source_geometry
             and lane.cross_input.photo_frame_measurement_scope is None)
-        if raster_proof is None and not physical_cross_candidate:
+        divider = getattr(lane, 'native_divider_ordinals', None)
+        if (raster_proof is None and scanner_stock_attempt is None and divider is not None
+                and divider.guarded_aperture_ready and lane.phase_input.source_domain is not None
+                and scanner_stock_partition_inputs(phase, cross, lane.native_terminal_stock_faces, lane.sequence_polarity_views,
+                    placement, lane.source_frame_width_authority, source_reconciliation) is None):
+            extent = lane.phase_input.source_domain.source_extent
+            box = Box(0, 0, extent.width, extent.height)
+            if (placement.source_scan_geometry == captured.source_geometry
+                    and all(output.source_extent == extent and output.sampling_authority_box == box for output in outputs)):
+                guarded_intervals, guarded_faces = resolved_guarded_optical_intervals(divider,
+                    phase, cross, placement, source_reconciliation, phase_resolved=phase.status == PhaseFitStatus.RESOLVED)
+        if raster_proof is None and not physical_cross_candidate and not guarded_intervals:
             return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')
     groups = lane.cross_input.longitudinal_support_domain_groups_px
     try:
@@ -679,6 +749,21 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     evidence = CurrentOutputEvidence(geometry, lane.source_frame_width_authority, adjacency,
         context, admission, native, source_reconciliation, placement,
         outputs, budgets, raster_proof)
+    if guarded_intervals and evidence.check.gap == PhaseMemberOutputGap.CROSS_UNRESOLVED:
+        from .native_compartment_output import _cover_measured_intervals
+
+        visits, size = guarded_current_window_bounds(outputs)
+        if required + visits <= maximum and peak + size <= available_temporary_bytes:
+            planning += visits
+            retained += size
+            peak += size
+            covered = _cover_measured_intervals(placement, outputs, guarded_intervals)
+            evidence = replace(evidence, guarded_optical_intervals=guarded_intervals,
+                               guarded_scene_aperture_faces=guarded_faces)
+            if covered:
+                assessed = tuple(template_direct_use_budget_assessment(placement, output) for output in covered)
+                if all(budget.state == EvidenceState.SUPPORTED for budget in assessed):
+                    evidence = replace(evidence, outputs=covered, budgets=assessed, optical_original_outputs=outputs)
     ordinals = None if optical_projection is None else lane.native_divider_ordinals
     clipped = None if ordinals is None else ordinals.clipped_optical
     direct_apertures = None if clipped is None else clipped.required_native_aperture_positions(fit)

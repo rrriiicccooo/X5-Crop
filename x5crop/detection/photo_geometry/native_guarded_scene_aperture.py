@@ -61,9 +61,15 @@ def _scene_reaches(cored, box, trace, edge_interval, increasing, kernel, angle):
     if increasing:
         first = max(box.top, math.ceil(edge_interval.maximum) - 2 * kernel)
         past = min(box.bottom, math.floor(edge_interval.minimum) - 1)
+        if first >= past:
+            # A wide uncertainty band can empty the original local search.
+            # Look on the known photo side of the nearest possible edge.
+            first = max(box.top, math.ceil(edge_interval.minimum) - 2 * kernel)
     else:
         first = max(box.top, math.ceil(edge_interval.maximum) + 1)
         past = min(box.bottom, math.floor(edge_interval.minimum) + 2 * kernel)
+        if first >= past:
+            past = min(box.bottom, math.floor(edge_interval.maximum) + 2 * kernel)
     if first >= past or near >= far:
         return None
     positions, coordinates = np.nonzero(cored[first-box.top:past-box.top, near-box.left:far-box.left])
@@ -71,6 +77,7 @@ def _scene_reaches(cored, box, trace, edge_interval, increasing, kernel, angle):
         return None
     x = positions + first
     y = coordinates + near
+    # Both searches use the farthest reach over the full unchanged interval.
     displacement = np.maximum(x + .5 - edge_interval.minimum, edge_interval.maximum - (x - .5)) * angle
     upper = y + .5 + displacement
     lower = y - .5 - displacement

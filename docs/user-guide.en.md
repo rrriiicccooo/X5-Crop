@@ -88,6 +88,9 @@ the program can check whether neighboring original pixels connect that transitio
 gap still goes to manual review.
 Common-height checks across individual photos retain each boundary's complete native uncertainty and correlated ranges.
 Physical conflicts, missing evidence, or insufficient output margins still require manual review.
+When the scan independently establishes photo order, separators, and scanner edges, the program can measure boundaries
+between the original scan lines. It writes TIFFs automatically when every fixed crop covers the visible photo and all
+registered protection, and passes the content and margin checks.
 Measured strong boundary points within each photo also undergo a complete association check, retaining the original
 candidates and uncertainty. Automatic output requires independent support for every relevant interpretation and adequate
 margin for their common crop window; successful local tracking still requires the remaining checks.

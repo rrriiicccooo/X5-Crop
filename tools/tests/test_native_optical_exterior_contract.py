@@ -1,16 +1,22 @@
 """The source-bound exterior preserves all unexplained original pixels."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.native_aperture_rim import (
+    NativeApertureRimContact, NativeRimRayPair, NativeRimRead,
+    _half_step_rim_traces, _paired_rim_height, _physical_cell_rim_height,
+)
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _opaque_prefix
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_exterior_contrast import outward_stock_contacts
+from x5crop.detection.photo_geometry.native_guarded_scene_aperture import _scene_reaches, _scene_root
 from x5crop.detection.photo_geometry.native_optical_compartments import (
     OpticalStockCorePlan, optical_stock_wall, optical_terminal_columns, optical_terminal_limits,
 )
@@ -48,6 +54,44 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         self.assertIsNone(_literal_prefix(rgb, 12, (2, 4, 1)))
         rgb[-1, 2] = 12000
         self.assertIsNone(_literal_prefix(rgb, 16, (2, 4, 1)))
+
+    def test_rim_height_uses_real_midpoints_and_withholds_an_uncovered_cell(self):
+        def ray(trace, *, missing=False):
+            contacts = tuple(NativeRimRead('', '', None if missing else NativeApertureRimContact(
+                FiniteInterval(position - .1, position + .1), (0, 1), (), 256.0)) for position in (40, 70))
+            return NativeRimRayPair(trace, *contacts)
+
+        original_traces = tuple(range(40, 141, 10))
+        original = tuple(ray(trace, missing=trace in (60, 120)) for trace in original_traces)
+        shifted = _half_step_rim_traces(original)
+        self.assertEqual(shifted, tuple(range(45, 136, 10)))
+        template = SimpleNamespace(frame_height_px=FiniteInterval(25, 35))
+        self.assertIsNone(_paired_rim_height(original, original_traces, template, self.plan))
+        complete = tuple(ray(trace) for trace in shifted)
+        self.assertIsNotNone(_physical_cell_rim_height(original, complete, template, self.plan))
+        incomplete = tuple(ray(trace, missing=trace in (55, 65)) for trace in shifted)
+        self.assertIsNone(_physical_cell_rim_height(original, incomplete, template, self.plan))
+        self.assertIsNone(original[2].top.contact)
+        self.assertIsNone(original[8].bottom.contact)
+
+    def test_wide_aperture_scene_search_rejects_disconnected_pixels_on_both_sides(self):
+        box = Box(0, 0, 120, 250)
+        witnesses = (Box(10, 10, 15, 15), Box(54, 10, 59, 15), Box(98, 10, 103, 15))
+        image = np.zeros((box.height, box.width, 3), dtype=np.uint16)
+        image[5:109, 5:115] = 1000
+        limits = np.zeros(3), np.full(3, 4000)
+        for increasing in (True, False):
+            with self.subTest(increasing=increasing):
+                intervals = FiniteInterval(110, 200) if increasing else FiniteInterval(49, 139)
+                oriented_witnesses = (witnesses if increasing else tuple(
+                    Box(w.left, box.height - w.bottom, w.right, box.height - w.top) for w in witnesses))
+                core = _scene_root(image if increasing else image[::-1], box, oriented_witnesses, *limits)
+                self.assertIsNotNone(_scene_reaches(core, box, 60, intervals, increasing, 32, .07))
+                disconnected = image.copy()
+                disconnected[35:75] = 0
+                rejected = _scene_root(disconnected if increasing else disconnected[::-1],
+                                       box, oriented_witnesses, *limits)
+                self.assertIsNone(_scene_reaches(rejected, box, 60, intervals, increasing, 32, .07))
 
     def test_clipped_leader_prefix_keeps_only_an_opaque_connected_domain(self):
         pixels = np.zeros((8, 8, 3), dtype=np.uint16)

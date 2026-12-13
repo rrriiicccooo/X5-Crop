@@ -8,11 +8,11 @@ development reader reuses those verified facts and never selects a candidate.
 
 from dataclasses import replace
 
-from x5crop.domain import EvidenceState
+from x5crop.domain import Box, EvidenceState
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.detection.photo_geometry.template_current_output import (
     CurrentOutputQualification, CurrentOutputQualificationWork, InitialCrossSourceInput,
-    _membership_plan, independent_cross_recovery_source,
+    _membership_plan, guarded_current_window_bounds, independent_cross_recovery_source, resolved_guarded_optical_intervals,
 )
 from x5crop.detection.photo_geometry.template_measurement_plan_model import MAX_WORK_UNITS
 from x5crop.detection.photo_geometry.template_native_grid_association import (
@@ -121,6 +121,15 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
                 or optical.native_aperture_intervals != clipped.required_native_aperture_positions(evidence.phase.best)):
             raise ValueError('optical windows borrowed another original source compartment measurement')
         _validate_measured_optical_crop(evidence)
+    if evidence.guarded_optical_intervals:
+        expected = resolved_guarded_optical_intervals(divider_ordinals, evidence.phase,
+            evidence.cross_context.competition, evidence.placement, reconciliation, phase_resolved=lane['phase_status'] == 'resolved')
+        if (divider_ordinals is None or divider_ordinals.source_id != source_id or source_extent is None
+                or (evidence.guarded_optical_intervals, evidence.guarded_scene_aperture_faces) != expected
+                or any(output.source_extent != source_extent or output.sampling_authority_box
+                       != Box(0, 0, source_extent.width, source_extent.height) for output in evidence.outputs)):
+            raise ValueError('guarded current output changed its complete original source protection')
+        _validate_measured_optical_crop(evidence)
     if evidence.optical_attempt is not None:
         from .native_optical_compartment_validation import validate_optical_compartment_attempt
 
@@ -206,9 +215,10 @@ def _validate_measured_optical_crop(evidence):
     optical = evidence.measured_optical_windows
     placement = evidence.placement
     original = evidence.optical_original_outputs or evidence.outputs
+    projection_id = original[0].envelope.projection_id if optical is None else optical.projection.projection_id
     with source_identity_scope():
-        projection = replace(project_format_placement(placement), projection_id=optical.projection.projection_id)
-        if projection != optical.projection:
+        projection = replace(project_format_placement(placement), projection_id=projection_id)
+        if optical is not None and projection != optical.projection:
             raise ValueError('optical windows changed the original joint fit states')
         rebuilt = tuple(replace(_output_footprint_from_geometry(placement, projection, frame=frame,
             envelope=joint_placement_envelope(placement, projection, frame.lane_ordinal),
@@ -282,7 +292,8 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
                 or receipt.persistent_input_bytes != expected.persistent_input_bytes
                 or receipt.maximum_temporary_bytes != expected.maximum_temporary_bytes):
             raise ValueError('optical protection changed its remaining source allowance')
-    if evidence.optical_original_outputs and evidence.measured_optical_windows is None:
+    if (evidence.optical_original_outputs and evidence.measured_optical_windows is None
+            and not evidence.guarded_optical_intervals):
         from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
         from x5crop.detection.photo_geometry.template_output import output_footprint_from_template_placement
         from x5crop.run_local_identity import source_identity_scope
@@ -341,6 +352,8 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     peak = max(plan.peak_bytes+raster_bytes, retained + max(grid_bytes, check_bytes))
     optical = evidence.measured_optical_windows
     optical_visits, optical_bytes = (0, 0) if optical is None else optical.work_bounds
+    if evidence.guarded_optical_intervals:
+        optical_visits, optical_bytes = guarded_current_window_bounds(evidence.optical_original_outputs or evidence.outputs)
     if (not plan.admitted or work.planning_work_bound != base_planning+plan.planning_work + optical_visits
             or work.membership_check_work_bound != plan.work
             or work.retained_byte_bound != retained + optical_bytes or work.peak_temporary_byte_bound != peak + optical_bytes):

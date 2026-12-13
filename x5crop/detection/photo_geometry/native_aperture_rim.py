@@ -1,6 +1,6 @@
 """Observe a photo rim facing the scene beside a connected scanner rail."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -45,6 +45,7 @@ class NativeRimHeightAttempt:
     physical_ordinal: int
     original_rays: tuple[NativeRimRayPair, ...]
     measured_height_px: FiniteInterval | None
+    supplemental_rays: tuple[NativeRimRayPair, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,11 @@ def _paired_rim_height(rays, traces, template, plan):
     if (len(traces) - len(positions) > SPEC.maximum_missing_lattice_steps
             or not broad_material_trace_support_qualified(traces, positions)):
         return None
+    return _fit_rim_height(paired, traces, template, plan)
+
+
+def _fit_rim_height(paired, traces, template, plan):
+    positions = tuple(ray.trace for ray in paired)
     gap = plan.kernels[2]
     reference = (positions[0] + positions[-1]) * .5
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
@@ -179,6 +185,36 @@ def _paired_rim_height(rays, traces, template, plan):
     return FiniteInterval(low, high)
 
 
+def _half_step_rim_traces(original_rays):
+    traces = tuple(ray.trace for ray in original_rays)
+    paired = tuple(ray.trace for ray in original_rays
+                   if ray.top.contact is not None and ray.bottom.contact is not None)
+    if (len(traces) - len(paired) != SPEC.maximum_missing_lattice_steps + 1
+            or not broad_material_trace_support_qualified(traces, paired)):
+        return ()
+    steps = tuple(right - left for left, right in zip(traces, traces[1:]))
+    if min(steps) < 2 or max(steps) - min(steps) > 1:
+        return ()
+    return tuple((left + right) // 2 for left, right in zip(traces, traces[1:]))
+
+
+def _physical_cell_rim_height(original_rays, supplemental_rays, template, plan):
+    original = tuple(ray.trace for ray in original_rays)
+    if not supplemental_rays or any(ray.top.budget_limited or ray.bottom.budget_limited
+                                    for ray in supplemental_rays):
+        return None
+    paired = tuple(ray for ray in sorted((*original_rays, *supplemental_rays), key=lambda ray: ray.trace)
+                   if ray.top.contact is not None and ray.bottom.contact is not None)
+    covered = tuple(ray.trace for ray in paired)
+    # The extra rays cannot fill in the old raw results. They shrink the
+    # actual spacing between independently observed native pairs.
+    if (covered[0] != original[0] or covered[-1] != original[-1]
+            or max(right - left for left, right in zip(covered, covered[1:]))
+               > max(right - left for left, right in zip(original, original[1:]))):
+        return None
+    return _fit_rim_height(paired, original, template, plan)
+
+
 def measure_native_rim_height(source, query, cross_traces, template, guards, scene_read, rails, depths, width, work,
                               *, replay=None):
     if width is None or width.evidence is None or scene_read is None:
@@ -194,6 +230,18 @@ def measure_native_rim_height(source, query, cross_traces, template, guards, sce
     halo = 2 * (plan.kernels[1] + plan.kernels[2]) + radii[-1]
     attempts = []
     replayed = iter(()) if replay is None else iter(replay.attempts)
+    supplemental_plan_limited = False
+
+    def measure_traces(traces, original):
+        rays = []
+        for index, x in enumerate(traces):
+            top, bottom = tuple(_measure_rim_ray(source, x, int(depth[x//plan.cell_stride]), rows,
+                references, plan, work, increasing=bool(side), replay=None if original is None else
+                (original[index].bottom if side else original[index].top))
+                for side, (depth, rows) in enumerate(zip(depths, plan.row_counts, strict=True)))
+            rays.append(NativeRimRayPair(x, top, bottom))
+        return tuple(rays)
+
     for ordinal, (before, after) in enumerate(zip(guards, guards[1:]), 2):
         if not {(ordinal, False), (ordinal, True)} <= sides:
             continue
@@ -205,18 +253,31 @@ def measure_native_rim_height(source, query, cross_traces, template, guards, sce
         if replay is not None and (original is None or original.physical_ordinal != ordinal
                                    or tuple(ray.trace for ray in original.original_rays) != traces):
             raise ValueError('aperture rim changed its complete original scope')
-        rays = []
-        for index, x in enumerate(traces):
-            top, bottom = tuple(_measure_rim_ray(source, x, int(depth[x//plan.cell_stride]), rows,
-                references, plan, work, increasing=bool(side), replay=None if original is None else
-                (original.original_rays[index].bottom if side else original.original_rays[index].top))
-                for side, (depth, rows) in enumerate(zip(depths, plan.row_counts, strict=True)))
-            rays.append(NativeRimRayPair(x, top, bottom))
-        rays = tuple(rays)
+        rays = measure_traces(traces, None if original is None else original.original_rays)
         attempts.append(NativeRimHeightAttempt(ordinal, rays, _paired_rim_height(rays, traces, template, plan)))
+    if replay is not None and next(replayed, None) is not None:
+        raise ValueError('aperture rim retained an unplanned compartment')
+    if (not any(attempt.measured_height_px is not None for attempt in attempts)
+            and not any(ray.top.budget_limited or ray.bottom.budget_limited
+                        for attempt in attempts for ray in attempt.original_rays)):
+        for index, attempt in enumerate(attempts):
+            traces = _half_step_rim_traces(attempt.original_rays)
+            extra = () if replay is None else replay.attempts[index].supplemental_rays
+            admitted = bool(traces) and work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_PLAN,
+                4096 + 256 * len(traces)**2, 4096 + 256 * len(traces))
+            supplemental_plan_limited |= bool(traces) and not admitted
+            if admitted:
+                if replay is not None and tuple(ray.trace for ray in extra) != traces:
+                    raise ValueError('aperture rim changed its fixed half-step measurement')
+                extra = measure_traces(traces, None if replay is None else extra)
+                attempts[index] = replace(attempt, supplemental_rays=extra,
+                    measured_height_px=_physical_cell_rim_height(attempt.original_rays, extra, template, plan))
+            elif extra:
+                raise ValueError('aperture rim acquired an unplanned half-step measurement')
     qualified = tuple(attempt for attempt in attempts if attempt.measured_height_px is not None)
-    if (len(qualified) != 1 or any(ray.top.budget_limited or ray.bottom.budget_limited
-                                   for attempt in attempts for ray in attempt.original_rays)):
+    if (len(qualified) != 1 or supplemental_plan_limited
+            or any(ray.top.budget_limited or ray.bottom.budget_limited for attempt in attempts
+                   for ray in (*attempt.original_rays, *attempt.supplemental_rays))):
         return NativeRimHeightRead(tuple(attempts), (), None)
     chosen, = qualified
     identities = tuple(ObservationId(f'{query.query_id}:native-aperture-rim:{chosen.physical_ordinal}:{side}')

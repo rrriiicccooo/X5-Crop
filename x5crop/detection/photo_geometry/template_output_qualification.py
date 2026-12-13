@@ -269,6 +269,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         source_reconciliation=None, raster_axis_coverage=None,
         optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None,
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
+        resolved_guarded_optical_intervals=(),
         guarded_scene_aperture_faces=()):
     """Validate frozen evidence for one unchanged interpretation.
 
@@ -468,6 +469,25 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'scoped original scan rails do not protect every independent native photo window')
+        elif resolved_guarded_optical_intervals and optical_original_outputs:
+            from .native_compartment_output import _cover_measured_intervals
+            from .native_guarded_scene_aperture import guarded_scene_aperture_supports
+            from .output_model import OutputBoundaryUse
+            from .template_output import template_direct_use_budget_assessment
+
+            competition = cross_context.competition
+            if (bool(direct.aperture_domain_required_role_indices) != guarded_scene_aperture_supports(
+                        fit, direct, guarded_scene_aperture_faces)
+                    or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
+                    or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                    or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
+                    or competition.status != CrossFitStatus.UNRESOLVED
+                    or competition.failure_kind != CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE
+                    or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
+                    or _cover_measured_intervals(placement, optical_original_outputs, resolved_guarded_optical_intervals) != outputs
+                    or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
+                return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                    'resolved phase windows require every original guarded photo interval')
         elif optical_original_outputs:
             from .native_compartment_output import _cover_measured_intervals, cover_optical_compartments, cover_optical_ordinal_output
             from .native_guarded_scene_aperture import guarded_scene_aperture_supports
