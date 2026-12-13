@@ -496,6 +496,8 @@ part of a neighboring photo. The crop still protects the whole visible target ph
 When the original scan independently establishes the photo order and each photo's extent, several interpretations
 can share one fixed crop. Every remaining combination of boundaries must preserve the entire target photo and pass
 its margin checks before the TIFFs can be exported automatically.
+The shared TIFF crops use independently measured dimensions. The report retains each interpretation's budget
+at its original dimensions for inspection.
 Each boundary's own position and angle ranges determine its complete protection. The box must contain all visible TIFF content,
 including tilted corners. When credible evidence requires a complete
 physical envelope that cannot fit inside the fixed box, the whole source enters `needs_review`. An offset within the

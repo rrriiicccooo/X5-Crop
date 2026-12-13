@@ -28,6 +28,7 @@ from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_photo_material_membership import _pack
 from .native_raster_raw_guards import (
     RawDividerGuard, RawExteriorFace, associate_raw_exterior_faces, plan_original_single_face_guard, plan_raw_divider_guards,
+    guarded_divider_hits_original_intervals,
 )
 from .native_source_material_reference import capture_source_exterior_rgb, source_exterior_front_coordinates
 from .observation_types import NativeSourceExteriorSupport
@@ -124,7 +125,7 @@ class GuardedRasterOrdinalEvidence:
                     self.face_read is None
                     or not isinstance(self.width_evidence, NativeCompartmentWidthEvidence)
                     or (self.width_evidence.source_id, self.width_evidence.lane_id) != (self.source_id, self.lane_id))
-                or self.aperture_rim_height is not None and self.width_evidence is None
+                or self.aperture_rim_height is not None and self.face_read is None
                 or self.source_protection is not None and (
                     self.aperture_rim_height is None or self.aperture_rim_height.measured_height_px is None
                     or not isinstance(self.source_protection, GuardedSourceProtection)
@@ -426,7 +427,8 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     raw = {point.transition_id:point for m in measurements for point in (
         *m.transitions, *m.cross_height_transitions, *m.broad_material_transitions)}
     guards = plan_raw_divider_guards(tuple(edges.values()), full, raw, traces, source_limits=(-.5, normal-.5),
-        direction=direction, maximum_gap=maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
+        direction=direction, maximum_gap=maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions),
+        alternative_budget=budget)
     if len(guards) != count-1 or not _ordered_guards(guards):
         return None
     reconcile_exterior = guarded_exterior_reconciliation_needed(guards, plans)
@@ -470,8 +472,8 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         region = RasterDividerPlan(first, past, (first,)*transverse, (past,)*transverse, (), None)
         divider = observe_guarded_raster_divider(pixels, region, planes, traces, guard.trace_guards,
             short_kernel=short_kernel, long_kernel=long_kernel, work_budget=budget)
-        if divider is None or any(not join.matches_exterior(end.exterior)
-                for join, end in zip(divider.joins, fronts, strict=True)):
+        if (divider is None or not guarded_divider_hits_original_intervals(divider.material, guard)
+                or any(not join.matches_exterior(end.exterior) for join, end in zip(divider.joins, fronts, strict=True))):
             return None
         certificates.append(GuardedRasterDivider(guard, _pack(divider.material), divider.joins, divider.guarded_color_read))
         masks.append((divider.first, divider.mask))

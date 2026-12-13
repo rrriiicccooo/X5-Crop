@@ -679,7 +679,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale) // 2
         conflicts, ordinal_work = ordinal_roles.role_conflicts(variants, raw_edges,
             transition_guard_px=transition_guard, work_limit=work_limit - spent,
-            interior_scene_sides=interior_scene_sides, confirmed_divider_faces=confirmed_divider_faces)
+            interior_scene_sides=interior_scene_sides, confirmed_divider_faces=confirmed_divider_faces,
+            check_measured_trace_domains=guarded is not None)
         spent += ordinal_work
         if conflicts or guarded is None:
             return conflicts, spent
@@ -1553,7 +1554,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
                 or size.measured_compartment_width not in (None, width)
                 or size.measured_compartment_height
                     != DirectFrameHeightObservation(height.observation_ids, height.measured_height_px)
-                or size.measured_compartment_width is None and any(
+                or width is not None and size.measured_compartment_width is None and any(
                     not pair.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
                     for pair in width.pairs)):
             return None
@@ -1609,7 +1610,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
         return compartments
     if divider is not None and divider.guarded_aperture_ready:
         return divider
-    return guarded if guarded is not None and guarded.width_evidence is not None and guarded.aperture_rim_height is not None else None
+    return guarded if guarded is not None and guarded.source_protection is not None else None
 
 
 def _common_phase_boundary_use(compartments):

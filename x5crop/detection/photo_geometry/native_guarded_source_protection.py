@@ -296,18 +296,18 @@ def measure_guarded_source_protection(pixels, guarded, query, edges, raw, work, 
         exterior = PartitionExteriorRead(part.ordinal, part.ordinal, plan, observed)
         if observed is not None:
             span = observed.protected_normal_interval_px
+        span = FiniteInterval(min(span.minimum, *(box.left - .5 for box in boxes)),
+                              max(span.maximum, *(box.right - .5 for box in boxes)))
         left = _face_bounds(index, False, dividers, connected, edges, raw, traces, span)
         right = _face_bounds(index + 1, True, dividers, connected, edges, raw, traces, span)
         lower = (cuts[0] if index == 0 else original.minimum if left is None
-                 else left.original_normal_hull_px.minimum)
+                 else left.original_normal_hull_px.minimum - guard)
         upper = (cuts[1] if index + 1 == len(parts) else original.maximum if right is None
-                 else right.original_normal_hull_px.maximum)
+                 else right.original_normal_hull_px.maximum + guard)
         observed_minimum = min(box.top - .5 for box in boxes)
         observed_maximum = max(box.bottom - .5 for box in boxes)
-        normal = FiniteInterval(max(original.minimum, min(lower - guard, observed_minimum)),
-                                min(original.maximum, max(upper + guard, observed_maximum)))
-        span = FiniteInterval(min(span.minimum, *(box.left - .5 for box in boxes)),
-                              max(span.maximum, *(box.right - .5 for box in boxes)))
+        normal = FiniteInterval(max(original.minimum, min(lower, observed_minimum)),
+                                min(original.maximum, max(upper, observed_maximum)))
         photos.append(GuardedSourcePhoto(part.ordinal, original, normal, span, left, right, exterior))
     result = GuardedSourceProtection(guarded.source_id, guarded.lane_id, query.query_id, guarded.width_axis,
                                     guarded.source_shape, guarded.direction, guard, exact_rgb, cuts, tuple(photos))

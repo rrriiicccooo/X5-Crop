@@ -15,7 +15,8 @@ from .template_feasible_geometry import project_format_placement
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import (
     _enclosing_support_aperture_risk, _output_footprint_from_template_placement,
-    common_phase_output_footprint, reprotect_with_carrier, template_direct_use_budget_assessment,
+    common_member_budget_assessment, common_phase_output_footprint, reprotect_with_carrier,
+    template_direct_use_budget_assessment,
 )
 from .template_phase_model import best_placement_lattice_authority
 from .template_output_qualification import PhaseMemberOutputGap
@@ -24,6 +25,8 @@ from .template_placement import FormatPlacement, compose_format_placement
 
 @dataclass(frozen=True, slots=True)
 class GuardedEnclosingPlacement:
+    """An original placement with its complete envelope and diagnostic native budget."""
+
     placement: FormatPlacement
     outputs: tuple[OutputFootprint, ...]
     budgets: tuple[DirectUseBudgetAssessment, ...]
@@ -33,7 +36,6 @@ class GuardedEnclosingPlacement:
                 or not common_member_center_authority_matches(self.placement)
                 or len(self.outputs) != self.placement.output_slot_count or len(self.outputs) != len(self.budgets)
                 or any(output.lane_ordinal != ordinal or not output.source_authority_supported
-                       or budget.state != EvidenceState.SUPPORTED
                        or template_direct_use_budget_assessment(self.placement, output) != budget
                        for ordinal, (output, budget) in enumerate(zip(self.outputs, self.budgets, strict=True), 1))):
             raise ValueError('guarded enclosing placement lost its entire native window and budget')
@@ -83,6 +85,12 @@ class GuardedEnclosingPhaseOutput:
                        for index, output in enumerate(self.outputs))
                 or (self.work_units, self.retained_bytes) != guarded_enclosing_bounds(slot_count, len(leaves))):
             raise ValueError('guarded enclosing phase output changed its complete protected member set')
+        for output in self.outputs:
+            for leaf, native, budget in zip(leaves, output.members, output.member_budgets, strict=True):
+                expected = common_member_budget_assessment(leaf.placement, native,
+                    output.requested_source_footprint, geometry_id=output.geometry_id)
+                if budget.assessment != expected:
+                    raise ValueError('guarded enclosing phase output changed an actual common window budget')
 
 
 def _eligible_members(proof):
@@ -162,8 +170,8 @@ def _build_guarded_enclosing_phase_output(lane, proof, coverage, *, remaining_wo
                     placement, frame, projection, requested=output.requested_source_footprint))
                     for frame, output in zip(placement.frames, complete, strict=True))
                 budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in complete)
-                if any(budget.state != EvidenceState.SUPPORTED for budget in budgets):
-                    return None
+                # Preserve the diagnostic native budget. The common footprint
+                # checks actual coverage at the independently measured size.
                 leaves.append(GuardedEnclosingPlacement(placement, complete, budgets))
             groups.append(GuardedEnclosingPhaseGroup(member.scope_id, member.record_ordinal, tuple(leaves)))
         leaves = tuple(leaf for group in groups for leaf in group.leaves)

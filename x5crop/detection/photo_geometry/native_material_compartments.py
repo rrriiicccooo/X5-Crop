@@ -81,6 +81,16 @@ def refute_material_compartment_role(
         raw_point = original_direct_positions_by_trace.get(trace)
         if raw_point is None or trace not in original_edge.trace_coordinates_px:
             continue
+        face_id = None
+        if confirmed_face is not None:
+            face_id, face_bounds, face_traces = confirmed_face
+            if trace not in face_traces or face_id == identity:
+                continue
+            possible = face_bounds
+        guarded = FiniteInterval(possible.minimum - native_transition_guard_px,
+                                 possible.maximum + native_transition_guard_px)
+        if raw_point.minimum <= guarded.maximum and guarded.minimum <= raw_point.maximum:
+            continue
         trace_domain = FiniteInterval(trace - .5, trace + .5)
         broad_direction = FiniteInterval(-angle, angle)
         projected = native_sequence_projection(native, broad_direction,
@@ -108,14 +118,6 @@ def refute_material_compartment_role(
         else:
             envelope = FiniteInterval(min(value.minimum for value in intervals),
                                       max(value.maximum for value in intervals))
-            face_id = None
-            if confirmed_face is not None:
-                face_id, face_bounds, face_traces = confirmed_face
-                if trace not in face_traces or face_id == identity:
-                    continue
-                possible = face_bounds
-            guarded = FiniteInterval(possible.minimum - native_transition_guard_px,
-                                     possible.maximum + native_transition_guard_px)
             if envelope.maximum < guarded.minimum or guarded.maximum < envelope.minimum:
                 return NativeCompartmentRoleRefutation(role_index, identity, trace, envelope, guarded, face_id)
     return None

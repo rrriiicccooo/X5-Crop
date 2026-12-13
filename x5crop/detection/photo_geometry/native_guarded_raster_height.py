@@ -28,6 +28,7 @@ class GuardedRasterHeightAttempt:
     rails: tuple[GuardedRasterRailRead | None, GuardedRasterRailRead | None]
     rays: tuple[NativeRimRayPair, ...]
     height_px: FiniteInterval | None
+    supplemental_rays: tuple[NativeRimRayPair, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,18 +218,45 @@ def _rim_ray(pixels, x, side, rail, references, work, replay, medians):
     return NativeRimRead(encoded, patch_hex, contact)
 
 
+def _guarded_rim_supplement(rays, low, high):
+    holes = tuple(index for index, ray in enumerate(rays) if ray.top.contact is None or ray.bottom.contact is None)
+    if len(holes) != SPEC.maximum_missing_lattice_steps + 1:
+        return ()
+    traces = tuple(ray.trace for ray in rays)
+    steps = tuple(b-a for a, b in zip(traces, traces[1:]))
+    stride = min(steps) // 8
+    if not stride or max(steps) - min(steps) > 1:
+        return ()
+    cells = {peer for index in holes for peer in (index-1, index, index+1) if 0 <= peer < len(traces)}
+    return tuple(sorted({traces[cell] + offset * stride for cell in cells for offset in (-2, -1, 1, 2)
+                         if low <= traces[cell] + offset * stride <= high}))
+
+
+def _guarded_measured_rim_height(original, extra, original_traces, template, plan):
+    from .native_aperture_rim import _fit_rim_height
+
+    rays = tuple(sorted((*original, *extra), key=lambda ray: ray.trace))
+    if any(ray.top.budget_limited or ray.bottom.budget_limited for ray in rays):
+        return None
+    paired = tuple(ray.trace for ray in rays if ray.top.contact is not None and ray.bottom.contact is not None)
+    if (len(paired) < 2 or paired[0] > original_traces[0] or paired[-1] < original_traces[-1]
+            or max(b-a for a, b in zip(paired, paired[1:])) > max(b-a for a, b in zip(original_traces, original_traces[1:]))):
+        return None
+    return _fit_rim_height(rays, original_traces, template, plan)
+
+
 def measure_guarded_raster_height(pixels, guarded, query, cross_traces, template, work, *, replay=None):
-    """Plan both rims from four measured walls, independently of a phase or H fit."""
+    """Plan both rims of an independently delineated photo."""
     from .native_aperture_rim import _paired_rim_height
     from .native_optical_compartments import optical_compartment_kernels
 
-    if guarded.width_evidence is None or guarded.face_read is None:
+    if guarded.face_read is None:
         return None
     refs = guarded.face_read.references
     if any(reference is None for reference in refs):
         return None
     dividers = guarded.divider_reads
-    pairs = guarded.width_evidence.pairs
+    pairs = guarded.width_evidence.pairs if guarded.width_evidence is not None else ()
     planning = 4096 + 128 * (len(pairs) + len(dividers) * len(cross_traces))
     if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_PLAN, planning, 8192 + planning):
         return None
@@ -238,6 +266,14 @@ def measure_guarded_raster_height(pixels, guarded, query, cross_traces, template
         walls = sorted(indices[parent] for parent in pair.evidence_group_ids)
         if walls[0] + 1 == walls[1]:
             supported.add(walls[1])
+    if not pairs:
+        roles = guarded.face_read.roles(len(dividers) + 1, guarded.direction)
+        complete_faces = {(plan.divider_ordinal, plan.increasing_side_dark)
+                          for plan, face in guarded.face_read.connected_faces
+                          if (plan.role_index(len(dividers) + 1, guarded.direction), plan.original_edge_id) in roles
+                          and tuple(sample.trace for sample in face.samples) == query.trace_positions_px}
+        supported.update(ordinal for ordinal in range(2, len(dividers) + 1)
+                         if (ordinal - 1, False) in complete_faces and (ordinal, True) in complete_faces)
     references = tuple((reference.radius_px, np.asarray(reference.planes)) for reference in refs)
     kernels = optical_compartment_kernels(query)
     _, broad, gap = kernels
@@ -249,23 +285,37 @@ def measure_guarded_raster_height(pixels, guarded, query, cross_traces, template
         traces = tuple(trace for trace in cross_traces if low <= trace <= high)
         if len(traces) < 2*SPEC.maximum_missing_lattice_steps + 3:
             continue
+        if replay is not None and len(attempts) >= len(replay.attempts):
+            raise ValueError("guarded source height lost a measured short-axis scope")
         saved = None if replay is None else replay.attempts[len(attempts)]
         reads = tuple(_local_rail(pixels, guarded, before, after, side, kernels, work,
                                   None if saved is None else saved.rails[side]) for side in (0, 1))
         records, rails = tuple(zip(*reads, strict=True))
-        rays = []
+        rays = extra = ()
         height = None
         if all(rail is not None for rail in rails):
-            for index, trace in enumerate(traces):
-                prior = (None, None) if saved is None else (saved.rays[index].top, saved.rays[index].bottom)
-                top, bottom = tuple(_rim_ray(pixels, trace, side, rail, references, work, prior[side],
-                                             records[side].original_median_blocks)
-                                    for side, rail in enumerate(rails))
-                rays.append(NativeRimRayPair(trace, top, bottom))
+            def measure_ray_set(positions, previous):
+                if previous is not None and tuple(ray.trace for ray in previous) != positions:
+                    raise ValueError("guarded source height changed its original or supplemental traces")
+                result = []
+                for index, trace in enumerate(positions):
+                    prior = (None, None) if previous is None else (previous[index].top, previous[index].bottom)
+                    top, bottom = tuple(_rim_ray(pixels, trace, side, rail, references, work, prior[side],
+                                                records[side].original_median_blocks)
+                                         for side, rail in enumerate(rails))
+                    result.append(NativeRimRayPair(trace, top, bottom))
+                return tuple(result)
+
+            rays = measure_ray_set(traces, None if saved is None else saved.rays)
             if not any(ray.top.budget_limited or ray.bottom.budget_limited for ray in rays):
-                height = _paired_rim_height(tuple(rays), traces, template, rails[0][0],
+                height = _paired_rim_height(rays, traces, template, rails[0][0],
                                             require_unpaired_consistency=True)
-        attempts.append(GuardedRasterHeightAttempt(ordinal, records, tuple(rays), height))
+                planned = () if height is not None else _guarded_rim_supplement(rays, low, high)
+                if planned and work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_PLAN,
+                        4096 + 256 * len(planned)**2, 4096 + 256 * len(planned)):
+                    extra = measure_ray_set(planned, None if saved is None else saved.supplemental_rays)
+                    height = _guarded_measured_rim_height(rays, extra, traces, template, rails[0][0])
+        attempts.append(GuardedRasterHeightAttempt(ordinal, records, rays, height, extra))
     qualified = tuple(attempt for attempt in attempts if attempt.height_px is not None)
     if len(qualified) == 1 and not work.exhausted:
         selected, = qualified

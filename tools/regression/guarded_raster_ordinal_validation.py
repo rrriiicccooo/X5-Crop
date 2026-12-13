@@ -41,7 +41,9 @@ from x5crop.detection.photo_geometry.native_raster_guarded_partition import (
     guarded_interior_donors, guarded_planning_bounds, guarded_scene_limits, guarded_stock_donors, reconcile_guarded_dividers,
     reserve_guarded_ordinal_membership, reserve_guarded_terminal_front, reserve_guarded_terminal_scene,
 )
-from x5crop.detection.photo_geometry.native_raster_raw_guards import plan_raw_divider_guards
+from x5crop.detection.photo_geometry.native_raster_raw_guards import (
+    guarded_divider_hits_original_intervals, plan_raw_divider_guards,
+)
 from x5crop.run_local_identity import source_identity_scope
 
 from .native_compartment_validation import (
@@ -71,7 +73,8 @@ def _replay_guard_divider(saved, front, traces, width, short_kernel, long_kernel
     components, _ = label(measured)
     choices = set.intersection(*(set(map(int, components[:, trace])) for trace in traces)) - {0}
     if (len(choices) != 1 or not np.array_equal(material, components == next(iter(choices)))
-            or any(not material[low-first:high-first, trace].any() for trace, low, high in saved.plan.trace_guards)):
+            or any(not material[low-first:high-first, trace].any() for trace, low, high in saved.plan.trace_guards)
+            or not guarded_divider_hits_original_intervals(material, saved.plan)):
         raise ValueError('guarded material lost a unique complete registered stock component')
     for join, terminal in zip(saved.joins, front, strict=True):
         _validate_raster_join(join, material, first, terminal, short_kernel=short_kernel, long_kernel=long_kernel)
@@ -249,7 +252,8 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     work.reserve(NativeCompartmentStage.GUARDED_PARTITION_PLAN, metadata, map_bytes, retain=map_bytes)
     full, local = _original_pairs(registered)
     guards = plan_raw_divider_guards(edges, full, raw, traces, source_limits=(-.5, normal-.5),
-        direction=direction, maximum_gap=inputs.maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions))
+        direction=direction, maximum_gap=inputs.maximum_gap, local_pairs=local, aliases=_raw_aliases(resolutions),
+        alternative_budget=_GuardedReadReplay(work))
     plans = _terminal_plans(query, normal)
     if (len(guards) != count-1 or not _ordered_guards(guards)
             or tuple(read.front.plan for read in evidence.terminal_reads) != plans):

@@ -95,7 +95,8 @@ class NativeOrdinalRoleEvidence:
         return conflict
 
     def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
-                       target_role_indices=None, interior_scene_sides=(), confirmed_divider_faces=None):
+                       target_role_indices=None, interior_scene_sides=(), confirmed_divider_faces=None,
+                       check_measured_trace_domains=False):
         if not variants or any(fit.template.direction != self.direction
                                or fit.template.count != len(self.compartments) for fit in variants):
             return (), 0
@@ -146,7 +147,9 @@ class NativeOrdinalRoleEvidence:
                     certified_material_edge_ids=self.certified_material_edge_ids, confirmed_face=face)
                 if conflict is not None:
                     return (conflict,), spent
-            if part.source_normal_extent_px.contains(edge.canonical_position_px):
+            inside = part.source_normal_extent_px.contains(edge.canonical_position_px)
+            if (inside
+                    and (self.allow_scene_role_refutation or self.verified_terminal_scenes or interior_scene_sides)):
                 source_increasing = bool(index % 2) == (self.direction > 0)
                 interior = None if not interior_scene_sides else next((side for side in interior_scene_sides
                     if (side.ordinal, side.increasing_side) == (part.ordinal, source_increasing)), None)
@@ -161,8 +164,6 @@ class NativeOrdinalRoleEvidence:
                                                          require_all=True)
                     if conflict is not None:
                         return (conflict,), spent
-                if not self.allow_scene_role_refutation and not self.verified_terminal_scenes:
-                    continue
                 if self.allow_scene_role_refutation:
                     indexes = self.extreme_scene_witnesses[part.ordinal-1][int(source_increasing)]
                     witnesses = tuple((self.original_witnesses[witness][0], self.original_scene_parents[witness])
@@ -193,6 +194,7 @@ class NativeOrdinalRoleEvidence:
                     observed_texture = refute_terminal_role(terminal, index, edge, shapes)
                     if observed_texture is not None:
                         return (observed_texture,), spent
+            if inside and not check_measured_trace_domains:
                 continue
             traces = self.raw_positions_for(edge)
             if not traces:

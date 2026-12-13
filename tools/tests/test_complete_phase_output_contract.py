@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from tools.regression.phase_output_validation import assert_replayed_facts
 from tools.tests import test_template_phase_membership_contract as membership_fixture
 from tools.tests.source_scale_fixture_support import shared_source_geometry
@@ -23,6 +25,9 @@ from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
     GuardedModelSceneWitness, GuardedUnboundRoleRefutation, _angular_envelope, _projected_cell,
 )
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
+from x5crop.detection.photo_geometry.native_raster_raw_guards import (
+    RawDividerGuard, guarded_divider_hits_original_intervals,
+)
 from x5crop.detection.photo_geometry.template_phase_model import PhaseFitStatus
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
 from x5crop.domain import PositiveInterval
@@ -30,6 +35,18 @@ from x5crop.formats import FramePhysicalSpec
 
 
 class CompletePhaseOutputContractTest(unittest.TestCase):
+    def test_divider_alternatives_preserve_the_space_between_original_windows(self):
+        guard = RawDividerGuard((), (), (10, 25), ((0, 10, 25), (1, 12, 20)),
+            ((0, 10, 13), (0, 20, 25), (1, 12, 20)))
+        material = np.zeros((15, 2), dtype=bool)
+        material[7, 0] = True
+        material[7, 1] = True
+        self.assertFalse(guarded_divider_hits_original_intervals(material, guard))
+        material[10, 0] = True
+        self.assertTrue(guarded_divider_hits_original_intervals(material, guard))
+        material[7, 1] = False
+        self.assertFalse(guarded_divider_hits_original_intervals(material, guard))
+
     def test_unbound_lattice_refutation_preserves_full_projection_and_three_original_regions(self):
         positions = ((2., FiniteInterval(28., 29.)), (17., FiniteInterval(32., 33.)))
         slope = .0625

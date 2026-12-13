@@ -10,6 +10,7 @@ from .model import (
     independent_spatial_support_count,
 )
 from .observation_types import BoundaryEdgeMeasurementBasis
+from .native_compartment_work import NativeCompartmentStage
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +19,8 @@ class RawDividerGuard:
     right_ids: tuple[ObservationId, ...]
     read_interval: tuple[int, int]
     trace_guards: tuple[tuple[int, int, int], ...]
+    alternative_trace_guards: tuple[tuple[int, int, int], ...] = ()
+    supplemental_transition_ids: tuple[ObservationId, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +128,8 @@ def plan_original_single_face_guard(edge, query, raw, source_shape, *, maximum_g
     return RawDividerGuard(left, right, (first, past), guards)
 
 
-def _combine_group(group, raw_by_edge, traces, *, maximum_gap):
+def _combine_group(group, raw_by_edge, traces, *, maximum_gap, original_rows=None, source_queries=None,
+                   alternative_budget=None):
     left_ids = tuple(sorted({identity for guard in group for identity in guard.left_ids}))
     right_ids = tuple(sorted({identity for guard in group for identity in guard.right_ids}))
     by_side = []
@@ -141,18 +145,82 @@ def _combine_group(group, raw_by_edge, traces, *, maximum_gap):
         return None
     starts = tuple(math.floor(max(interval.maximum for interval in left[trace])) + 1 for trace in shared)
     stops = tuple(math.ceil(min(interval.minimum for interval in right[trace])) for trace in shared)
-    if any(not 2 <= stop - start <= maximum_gap for start, stop in zip(starts, stops, strict=True)):
-        return None
     first = min(item.read_interval[0] for item in group)
     past = max(item.read_interval[1] for item in group)
+    if any(not 2 <= stop - start <= maximum_gap for start, stop in zip(starts, stops, strict=True)):
+        if original_rows is None:
+            return None
+        queries = frozenset(query for identity in left_ids for query in source_queries[identity]) & frozenset(
+            query for identity in right_ids for query in source_queries[identity])
+        literal, supplements = _alternative_trace_guards(
+            group, left, right, traces, original_rows, queries, first, past, maximum_gap, alternative_budget)
+        if not literal:
+            return None
+        by_trace = defaultdict(list)
+        for trace, low, high in literal:
+            by_trace[trace].append((low, high))
+        hulls = tuple((trace, min(low for low, _ in intervals), max(high for _, high in intervals))
+                      for trace, intervals in by_trace.items())
+        return RawDividerGuard(left_ids, right_ids, (first, past), hulls, literal, supplements)
     return RawDividerGuard(left_ids, right_ids, (first, past), tuple(zip(shared, starts, stops, strict=True)))
 
 
+def _alternative_trace_guards(group, left, right, traces, original_rows, queries, first, past, maximum_gap, budget):
+    intervals = tuple(region for item in group for region in item.trace_guards)
+    covered = {trace for trace, _, _ in intervals}
+    missing = tuple(trace for trace in traces if trace not in covered)
+    if len(missing) > SPEC.maximum_missing_lattice_steps:
+        return (), ()
+    supplemental = []
+    for trace in missing:
+        left_rows, right_rows = left.get(trace, ()), right.get(trace, ())
+        if bool(left_rows) == bool(right_rows):
+            return (), ()
+        missing_left = not left_rows
+        peers = original_rows.get((trace, -1 if missing_left else 1), ())
+        supplemental.append((trace, missing_left, peers, right_rows if missing_left else left_rows))
+    window_count = len(intervals) + sum(len(peers) * len(present) for _, _, peers, present in supplemental)
+    retained = 4096 + 128 * (window_count + len(traces))
+    if not budget.reserve(NativeCompartmentStage.GUARDED_PARTITION_PLAN,
+                          4096 + 256 * (window_count + len(traces)), retained, retain=retained):
+        return (), ()
+    literal = defaultdict(set)
+    supplements = set()
+    for trace, low, high in intervals:
+        literal[trace].add((low, high))
+    for trace, missing_left, peers, present_rows in supplemental:
+        for point in peers:
+            if point.query_id not in queries:
+                continue
+            for present in present_rows:
+                missing = point.physical_position_interval_px
+                before, after = (missing, present) if missing_left else (present, missing)
+                low, high = math.floor(before.maximum) + 1, math.ceil(after.minimum)
+                if first <= low < high <= past and 2 <= high-low <= maximum_gap:
+                    literal[trace].add((low, high))
+                    supplements.add(point.transition_id)
+        if not literal[trace]:
+            return (), ()
+    return (tuple((trace, low, high) for trace in traces for low, high in sorted(literal[trace])),
+            tuple(sorted(supplements, key=str)))
+
+
+def guarded_divider_hits_original_intervals(material, guard):
+    """Check each original trace against its separate permitted windows."""
+    if not guard.alternative_trace_guards:
+        return True
+    first = guard.read_interval[0]
+    hits = {trace for trace, low, high in guard.alternative_trace_guards
+            if material[low-first:high-first, trace].any()}
+    return hits == {trace for trace, _, _ in guard.trace_guards}
+
+
 def plan_raw_divider_guards(edges, original_pairs, raw, traces, *, source_limits, direction, maximum_gap,
-                            local_pairs=(), aliases=None):
+                            local_pairs=(), aliases=None, alternative_budget=None):
     """Retain every compatible raw face in each continuous stock search window."""
     by_id = {edge.observation_id: edge for edge in edges}
     raw_by_edge = {}
+    source_queries = {} if alternative_budget is not None else None
     for edge in edges:
         points = tuple(raw.get(identity) for identity in edge.transition_ids)
         if not points or any(point is None for point in points):
@@ -160,6 +228,13 @@ def plan_raw_divider_guards(edges, original_pairs, raw, traces, *, source_limits
         rows = {point.trace_coordinate_px: point.physical_position_interval_px for point in points}
         if len(rows) == len(points):
             raw_by_edge[edge.observation_id] = rows
+            if source_queries is not None:
+                source_queries[edge.observation_id] = frozenset(point.query_id for point in points)
+    original_rows = None
+    if alternative_budget is not None:
+        original_rows = defaultdict(list)
+        for point in raw.values():
+            original_rows[(point.trace_coordinate_px, point.polarity)].append(point)
     left_role, right_role = (BoundaryRole.END, BoundaryRole.START) if direction > 0 else (
         BoundaryRole.START, BoundaryRole.END)
     broad = tuple(edge for edge in edges if edge.observation_id in raw_by_edge
@@ -211,5 +286,7 @@ def plan_raw_divider_guards(edges, original_pairs, raw, traces, *, source_limits
                            and by_id[a].polarity == -1 and by_id[b].polarity == 1
                            if (guard := _literal_guard(a, b, raw_by_edge, traces, maximum_gap=maximum_gap,
                                                        source_limits=source_limits, minimum_regions=1)) is not None)
-        final.append(_combine_group(cluster, raw_by_edge, traces, maximum_gap=maximum_gap))
+        final.append(_combine_group(cluster, raw_by_edge, traces, maximum_gap=maximum_gap,
+                                    original_rows=original_rows, source_queries=source_queries,
+                                    alternative_budget=alternative_budget))
     return tuple(final)
