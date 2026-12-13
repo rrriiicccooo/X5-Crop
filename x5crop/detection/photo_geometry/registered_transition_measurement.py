@@ -32,6 +32,7 @@ from .trace_support import PIXEL_CENTER_HALF_EXTENT_PX
 # threshold.
 PEAK_LOCALIZATION_PROMINENCE_FRACTION = 0.5
 NATIVE_BROAD_INTENSITY_QUANTUM = 1.0
+_UINT8_PREFIX_MAXIMUM_LENGTH = np.iinfo(np.uint32).max // np.iinfo(np.uint8).max
 
 
 def transition_peak_scratch_bytes(coordinate_count: int) -> int:
@@ -260,15 +261,15 @@ class MeasuredBroadMaterialPeak:
     coordinate_index: int
 
 
-def _window_prefix(values: np.ndarray) -> np.ndarray:
+def _window_prefix(values: np.ndarray, *, dtype=np.float64) -> np.ndarray:
     if values.ndim == 1:
-        prefix = np.empty(values.size + 1, dtype=np.float64)
+        prefix = np.empty(values.size + 1, dtype=dtype)
         prefix[0] = 0.0
-        np.cumsum(values, dtype=np.float64, out=prefix[1:])
+        np.cumsum(values, dtype=dtype, out=prefix[1:])
     elif values.ndim == 2:
-        prefix = np.empty((values.shape[0], values.shape[1] + 1), dtype=np.float64)
+        prefix = np.empty((values.shape[0], values.shape[1] + 1), dtype=dtype)
         prefix[:, 0] = 0.0
-        np.cumsum(values, axis=1, dtype=np.float64, out=prefix[:, 1:])
+        np.cumsum(values, axis=1, dtype=dtype, out=prefix[:, 1:])
     else:
         raise ValueError("window means require a one- or two-dimensional array")
     return prefix
@@ -364,17 +365,32 @@ def _window_means(
     *,
     preparation: _WindowPrefix | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    prefix = _window_prefix(values) if preparation is None else preparation.for_values(values)
     # Registered coordinates normally form a complete integer range. Exact
     # source-contained slices avoid four gathered copies and keep dense row
     # results row-contiguous for the subsequent unchanged normalization.
-    if (coordinates.ndim == 1 and coordinates.dtype.kind in 'iu' and coordinates.size
+    dense = (values.ndim in (1, 2) and coordinates.ndim == 1
+            and coordinates.dtype.kind in 'iu' and coordinates.size
             and int(coordinates[-1])-int(coordinates[0]) == coordinates.size-1
             and int(coordinates[0])-gap-window >= 0
-            and int(coordinates[-1])+gap+window < prefix.shape[-1]
+            and int(coordinates[-1])+gap+window <= values.shape[-1]
             and int(coordinates[-1])+gap+window <= np.iinfo(coordinates.dtype).max
-            and np.all(np.diff(coordinates) == 1)):
-        begin, count = int(coordinates[0]), coordinates.size
+            and np.all(np.diff(coordinates) == 1))
+    # Exact byte sums can drop the shared prefix before the first window.
+    # Contained forward windows also make the unsigned subtraction nonnegative.
+    prefix_origin = 0
+    prefix_dtype = np.float64
+    if (dense and preparation is None and type(values) is np.ndarray and values.dtype == np.uint8
+            and window > 0 and gap >= 0):
+        first_value = int(coordinates[0]) - gap - window
+        last_value_stop = int(coordinates[-1]) + gap + window
+        if last_value_stop - first_value <= _UINT8_PREFIX_MAXIMUM_LENGTH:
+            prefix_origin = first_value
+            prefix_dtype = np.uint32
+            values = values[..., first_value:last_value_stop]
+    prefix = (_window_prefix(values, dtype=prefix_dtype)
+              if preparation is None else preparation.for_values(values))
+    if dense:
+        begin, count = int(coordinates[0]) - prefix_origin, coordinates.size
         left = (prefix[..., begin-gap:begin-gap+count]
                 - prefix[..., begin-gap-window:begin-gap-window+count])/float(window)
         right = (prefix[..., begin+gap+window:begin+gap+window+count]
@@ -787,28 +803,6 @@ def measure_trace(
     )
 
 
-def _trace_rows_temporary_bytes(
-    values: np.ndarray,
-    coordinates: np.ndarray,
-    differences: np.ndarray,
-    left_tone: np.ndarray,
-    right_tone: np.ndarray,
-    tone: np.ndarray,
-    left_texture: np.ndarray,
-    right_texture: np.ndarray,
-    texture: np.ndarray,
-    signed_gradient: np.ndarray,
-    gradient: np.ndarray,
-    gradient_z: np.ndarray,
-    tone_z: np.ndarray,
-    texture_z: np.ndarray,
-) -> int:
-    """Conservatively bound all numeric buffers live during row measurement."""
-
-    rows, trace_length = values.shape
-    return _trace_rows_buffer_reservation(rows, trace_length, coordinates.size)
-
-
 def measure_trace_rows(
     values_u8: np.ndarray,
     interval: FiniteInterval,
@@ -829,7 +823,7 @@ def measure_trace_rows(
         raise ValueError("trace rows require a two-dimensional uint8 array")
     quantum = REGISTERED_UINT8_QUANTIZATION_STEP if intensity_quantum is None else intensity_quantum
     if (values_u8.ndim != 2 or values_u8.dtype.kind not in "uif"
-            or not np.all(np.isfinite(values_u8))
+            or (values_u8.dtype.kind == "f" and not np.all(np.isfinite(values_u8)))
             or isinstance(quantum, bool) or not math.isfinite(quantum) or quantum <= 0.0):
         raise ValueError("registered trace rows require finite intensities and an explicit positive quantum")
     window = spec.local_window_px(scale_px_per_mm)
@@ -857,10 +851,16 @@ def measure_trace_rows(
         )
 
     coordinates = np.arange(lower, upper, dtype=np.int32)
-    values = values_u8.astype(np.float64, copy=False)
+    registered_differences = intensity_quantum is None
+    if registered_differences and type(values_u8) is np.ndarray:
+        values = values_u8
+        before, after = values[:, :-1], values[:, 1:]
+        differences = np.maximum(before, after) - np.minimum(before, after)
+    else:
+        values = values_u8.astype(np.float64, copy=False)
+        differences = np.abs(np.diff(values, axis=1))
     left_tone, right_tone = _window_means(values, coordinates, window, gap)
     tone = np.abs(right_tone - left_tone)
-    differences = np.abs(np.diff(values, axis=1))
     left_texture, right_texture = _window_means(
         differences,
         coordinates,
@@ -868,12 +868,12 @@ def measure_trace_rows(
         gap,
     )
     texture = np.abs(right_texture - left_texture)
-    signed_gradient = values[:, lower+gap-1:upper+gap-1]-values[:, lower-gap:upper-gap]
+    signed_gradient = np.subtract(values[:, lower+gap-1:upper+gap-1],
+                                  values[:, lower-gap:upper-gap], dtype=np.float64)
     gradient = np.abs(signed_gradient)
     gradient_z = (positive_mad_z_uint8_rows(gradient.astype(np.uint8), minimum_scale=quantum)
         if values_u8.dtype == np.uint8 and gradient.shape[1] >= UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS
         else positive_mad_z_rows(gradient, minimum_scale=quantum))
-    registered_differences = values_u8.dtype == np.uint8 and intensity_quantum is None
     tone_z = positive_mad_z_rows(
         tone,
         minimum_scale=quantum,
@@ -884,22 +884,7 @@ def measure_trace_rows(
         minimum_scale=quantum,
         registered_differences=registered_differences,
     )
-    temporary_bytes = _trace_rows_temporary_bytes(
-        values,
-        coordinates,
-        differences,
-        left_tone,
-        right_tone,
-        tone,
-        left_texture,
-        right_texture,
-        texture,
-        signed_gradient,
-        gradient,
-        gradient_z,
-        tone_z,
-        texture_z,
-    )
+    temporary_bytes = _trace_rows_buffer_reservation(values.shape[0], trace_length, coordinates.size)
     return TraceRowsMeasurement(
         coordinates=coordinates,
         gradient_z=gradient_z,

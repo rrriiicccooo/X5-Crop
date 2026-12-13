@@ -10,7 +10,6 @@ from ...domain import EvidenceState, ObservationId, PositiveInterval
 from .line_observations import TransitionRegionMeasurementBasis
 from .measurement_model import transition_background_preference_side
 from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose, SPATIAL_SUPPORT_REGION_COUNT
-from .measurement_points import TransitionPoint
 from .observation_types import BasicAxisProfile, BoundaryEdgeMeasurementBasis
 from .observations import build_sequence_edge_observations
 from .profile_adapters import sequence_profile_from_regions
@@ -88,20 +87,19 @@ def _planning_pair_windows(measurement, scale):
         if raw.trace_coordinate_px not in ordinals:
             raise ValueError("native polarity input left its original trace lattice")
         if raw.polarity in rows:
-            rows[raw.polarity][ordinals[raw.trace_coordinate_px]].append(
-                TransitionPoint(raw,float(raw.trace_coordinate_px),raw.coordinate_px))
+            rows[raw.polarity][ordinals[raw.trace_coordinate_px]].append(raw.coordinate_px)
     pairs = 0
     slope = math.tan(math.radians(spec.maximum_measurable_line_angle_degrees))
     connection = spec.line_connection_allowance_px(scale.maximum)
     counts = {}
     for polarity, block in rows.items():
         for row in block:
-            row.sort(key=lambda point:point.coordinate)
+            row.sort()
         counts[polarity] = [len(row) for row in block]
         for index,current in enumerate(block):
             for previous in range(max(0,index-spec.maximum_missing_lattice_steps-1),index):
                 distance = abs(float(lattice[index])-float(lattice[previous]))*slope+connection+1.0e-12
-                pairs += sum(len(_coordinate_window(current,point.coordinate,distance)) for point in block[previous])
+                pairs += sum(len(_coordinate_window(current, coordinate, distance)) for coordinate in block[previous])
     return counts, pairs
 
 

@@ -151,6 +151,20 @@ class RegisteredPrefixReuseContractTest(unittest.TestCase):
                     self.assertEqual(actual.temporary_bytes, expected.temporary_bytes)
                     self.assertEqual(calls.call_count, 2 if actual.coordinates.size else 0)
 
+    def test_dense_byte_prefixes_keep_integer_sums_above_float32_precision(self):
+        values = np.full((2, 66_100), 255, dtype=np.uint8)
+        values[0, 11::19] = 254
+        values[1, 1::2] = 0
+        interval = FiniteInterval(2., float(values.shape[1] - 3))
+        with patch.object(owner, "_window_means", side_effect=_original_window_means):
+            expected = owner.measure_trace_rows(values, interval, 20., SPEC)
+        with patch.object(owner.np, "cumsum", wraps=np.cumsum) as sums:
+            actual = owner.measure_trace_rows(values, interval, 20., SPEC)
+        prefix_dtypes = [call.kwargs["dtype"] for call in sums.call_args_list if call.kwargs.get("axis") == 1]
+        self.assertEqual(prefix_dtypes, [np.uint32, np.uint32])
+        self.assert_exact(actual, expected)
+        self.assertEqual(actual.temporary_bytes, expected.temporary_bytes)
+
     def test_empty_or_unobservable_domains_do_not_eagerly_build_unused_prefixes(self):
         values = np.arange(32, dtype=np.uint8)
         with patch.object(owner.np, "cumsum", side_effect=AssertionError("empty domain has no prefix")):

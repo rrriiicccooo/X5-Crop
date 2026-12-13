@@ -10,10 +10,10 @@ from x5crop.detection.photo_geometry.transition_tracking import _coordinate_wind
 
 class TransitionWindowExactnessTest(TestCase):
     def assert_equivalent(self, coordinate, limit, values):
-        points = [SimpleNamespace(coordinate=value) for value in sorted(values) if math.isfinite(value)]
-        expected = [i for i,p in enumerate(points) if abs(p.coordinate-coordinate) <= limit]
+        points = [value for value in sorted(values) if math.isfinite(value)]
+        expected = [i for i, point in enumerate(points) if abs(point-coordinate) <= limit]
         actual = [i for i in _coordinate_window(points, coordinate, limit)
-                  if abs(points[i].coordinate-coordinate) <= limit]
+                  if abs(points[i]-coordinate) <= limit]
         self.assertEqual(actual, expected)
 
     def test_radius_expands_before_cancelling_endpoint_arithmetic(self):
@@ -57,6 +57,7 @@ class TransitionWindowExactnessTest(TestCase):
             points = sorted([SimpleNamespace(coordinate=float(rng.randrange(-20,21)), polarity=rng.choice((-1,1)))
                              for _ in range(100)], key=lambda p:p.coordinate)
             connected = set(rng.sample(range(len(points)), 20))
+            coordinates = tuple(point.coordinate for point in points)
             coordinate, limit = float(rng.randrange(-20,21)), float(rng.randrange(0,10))
             for direct in (False,True):
                 def distances(indices):
@@ -64,6 +65,6 @@ class TransitionWindowExactnessTest(TestCase):
                             and (direct or points[i].polarity==1)
                             and (distance:=abs(points[i].coordinate-coordinate))<=limit]
                 expected=distances(range(len(points)))
-                actual=distances(_coordinate_window(points,coordinate,limit))
+                actual=distances(_coordinate_window(coordinates,coordinate,limit))
                 self.assertEqual(actual,expected)
                 self.assertEqual(_unique_nearest(actual,.5),_unique_nearest(expected,.5))

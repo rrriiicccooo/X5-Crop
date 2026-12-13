@@ -233,6 +233,7 @@ def associate_physical_trace_peaks(
             or type(maximum_missing_lattice_steps) is not int
             or maximum_missing_lattice_steps < 0):
         raise ValueError("physical association requires a registered lattice and finite bounds")
+    trace_extent = (queried_traces[0], queried_traces[-1])
     for point in points:
         raw = _validate_physical_point(point, queried_traces)
         if (not isinstance(raw.transition_id, ObservationId)
@@ -241,7 +242,7 @@ def associate_physical_trace_peaks(
                 or type(raw.trace_ordinal) is not int
                 or not 0 <= raw.trace_ordinal < len(queried_traces)
                 or queried_traces[raw.trace_ordinal] != point.trace
-                or raw.spatial_region_index != spatial_support_region_index(queried_traces, point.trace)):
+                or raw.spatial_region_index != spatial_support_region_index(trace_extent, point.trace)):
             raise ValueError("physical peak leaves its registered trace identity")
     identities = tuple(sorted((point.transition.transition_id for point in points), key=str))
     if len(set(identities)) != len(points) or len({point.transition.query_id for point in points}) > 1:

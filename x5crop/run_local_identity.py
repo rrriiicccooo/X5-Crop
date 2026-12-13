@@ -16,10 +16,11 @@ class _IdentityScope:
     next_ordinal: dict[str, int] = field(default_factory=dict)
 
     def identity(self, prefix: str, parts: tuple[object, ...]) -> str:
-        if not all(isinstance(part, Hashable) for part in parts):
-            raise TypeError("run-local identity fields must be hashable")
         key = (prefix, parts)
-        existing = self.identities.get(key)
+        try:
+            existing = self.identities.get(key)
+        except TypeError as exc:
+            raise TypeError("run-local identity fields must be hashable") from exc
         if existing is not None:
             return existing
         ordinal = self.next_ordinal.get(prefix, 0) + 1

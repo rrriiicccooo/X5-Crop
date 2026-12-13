@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import math
-from operator import attrgetter
 from statistics import median
 
 from ...domain import EvidenceState, FiniteInterval, PositiveInterval
@@ -41,21 +40,18 @@ class _SideTrack:
     last_trace_index: int
 
 
-_POINT_COORDINATE = attrgetter("coordinate")
-
-
 def _coordinate_window(
-    points: list[TransitionPoint], coordinate: float, distance_limit: float,
+    coordinates: Sequence[float], coordinate: float, distance_limit: float,
 ) -> range:
-    """Conservatively index sorted points; the original distance test is final."""
+    """Conservatively index a sorted trace; the original distance test is final."""
     # Expand the radius before endpoint arithmetic: C - radius can cancel, so
     # moving only that endpoint by one ULP would not cover subtraction rounding.
     radius = math.nextafter(distance_limit, math.inf)
     lower = math.nextafter(coordinate - radius, -math.inf)
     upper = math.nextafter(coordinate + radius, math.inf)
     return range(
-        bisect_left(points, lower, key=_POINT_COORDINATE),
-        bisect_right(points, upper, key=_POINT_COORDINATE),
+        bisect_left(coordinates, lower),
+        bisect_right(coordinates, upper),
     )
 
 
@@ -355,21 +351,17 @@ def _track_transition_regions(
         for trace in queried_traces:
             charge(64)
             trace_index = trace_to_index[trace]
-            current_points = by_trace.get(trace, ())
+            # Grouping the original (trace, coordinate, ID) order preserves
+            # the point order and all duplicate-coordinate tie positions.
+            current = by_trace.get(trace, ())
             if _charge is not None:
-                current_count = len(current_points)
+                current_count = len(current)
                 charge(
                     32 * current_count
                     * max(1, current_count.bit_length())
                     + 64
                 )
-            current = sorted(
-                current_points,
-                key=lambda point: (
-                    point.coordinate,
-                    str(point.transition.transition_id),
-                ),
-            )
+            coordinates = tuple(point.coordinate for point in current)
             eligible: list[_SideTrack] = []
             charge(64 * max(1, len(active)))
             for track in active:
@@ -428,7 +420,7 @@ def _track_transition_regions(
                     )
                     distance_limit = allowance + 1.0e-12
                     candidate_range = _coordinate_window(
-                        current, last.coordinate, distance_limit,
+                        coordinates, last.coordinate, distance_limit,
                     )
                     if _charge is not None:
                         charge(64 * max(1, len(candidate_range)))
@@ -443,7 +435,7 @@ def _track_transition_regions(
                         )
                         and (
                             distance := abs(
-                                current[point_index].coordinate - last.coordinate
+                                coordinates[point_index] - last.coordinate
                             )
                         )
                         <= distance_limit
@@ -459,7 +451,7 @@ def _track_transition_regions(
                     nearest_by_track[track_index] = nearest
                     if nearest is not None:
                         distance = abs(
-                            current[nearest].coordinate - last.coordinate
+                            coordinates[nearest] - last.coordinate
                         )
                         proposed_by_point[nearest].append(
                             (distance, track_index)
@@ -512,6 +504,7 @@ def _track_transition_regions(
     # belongs to the later physical-family owner; it must not be demanded here
     # when top/bottom can be temporarily hidden by picture content or gaps.
     minimum_support = max(2, minimum_independent_support_regions)
+    trace_extent = (queried_traces[0], queried_traces[-1])
     regions: dict[tuple[str, ...], SideTransitionRegion] = {}
     for track in completed:
         if _charge is not None:
@@ -534,7 +527,7 @@ def _track_transition_regions(
         charge(64 * max(1, len(points)))
         traces = tuple(point.trace for point in points)
         independent_regions = independent_spatial_support_count(
-            queried_traces,
+            trace_extent,
             traces,
         )
         if (

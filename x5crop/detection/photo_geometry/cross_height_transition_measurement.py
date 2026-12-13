@@ -39,18 +39,15 @@ def spatial_region_trace_ordinals(
 ) -> tuple[tuple[int, ...], ...]:
     """Partition one fixed trace lattice into the canonical three regions."""
 
-    values = tuple(
-        tuple(
-            ordinal
-            for ordinal, trace in enumerate(trace_positions_px)
-            if spatial_support_region_index(trace_positions_px, trace)
-            == region_index
-        )
-        for region_index in range(SPATIAL_SUPPORT_REGION_COUNT)
-    )
-    if any(len(region) < 2 for region in values):
+    if not trace_positions_px:
         return ()
-    return values
+    extent = (min(trace_positions_px), max(trace_positions_px))
+    regions = [[] for _ in range(SPATIAL_SUPPORT_REGION_COUNT)]
+    for ordinal, trace in enumerate(trace_positions_px):
+        regions[spatial_support_region_index(extent, trace)].append(ordinal)
+    if any(len(region) < 2 for region in regions):
+        return ()
+    return tuple(tuple(region) for region in regions)
 
 
 def common_trace_coordinates(
