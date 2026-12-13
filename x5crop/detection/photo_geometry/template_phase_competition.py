@@ -1261,9 +1261,11 @@ def fit_template_phase(
     native_retention = select_native_phase_retention(
         canonical_projection_records, template=template,
     )
+    clipped_source_domain = source_domain
+    if source_domain is not None and source_domain.native_ordinal_roles is not None:
+        clipped_source_domain = replace(source_domain, native_ordinal_roles=None)
     source_clipped_retention = select_source_clipped_phase_retention(
-        projection_records, template=template, source_domain=(
-            None if source_domain is None else replace(source_domain, native_ordinal_roles=None)),
+        projection_records, template=template, source_domain=clipped_source_domain,
     )
     if not source_clipped_retention.record_scan_count:
         source_clipped_retention = None

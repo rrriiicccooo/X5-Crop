@@ -462,6 +462,7 @@ class CrossNormalizationBaselineContractTest(unittest.TestCase):
             "native_separator_core_work": None,
             "contact_material_stage": None,
             "native_compartment_work": None,
+            "native_divider_work": None,
         }
         record["photo_geometry"]["lanes"] = [production_lane]
         measurement_work = TemplateMeasurementWorkReceipt(
