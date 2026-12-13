@@ -1,7 +1,7 @@
 """Plan bounded native stock reads from the complete registered raw faces."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from ...domain import ObservationId
@@ -126,6 +126,49 @@ def plan_original_single_face_guard(edge, query, raw, source_shape, *, maximum_g
     guards = tuple((trace, math.floor(positions[trace].minimum) - (0 if enters_stock else window),
                     math.ceil(positions[trace].maximum) + (window if enters_stock else 0)) for trace in traces)
     return RawDividerGuard(left, right, (first, past), guards)
+
+
+def attach_registered_face_peers(guards, edges, resolutions, raw, traces, budget):
+    singles = sum(bool(g.left_ids) != bool(g.right_ids) for g in guards)
+    if not singles:
+        return guards
+    count = singles*(len(resolutions)+1)
+    visits, storage = 4096+128*count*(len(traces)+1), 8192+256*count
+    if not budget.reserve(NativeCompartmentStage.MATERIAL_FACE_PLAN, visits, storage, retain=storage):
+        return ()
+    return tuple(registered_single_face_peers(g, edges, resolutions, raw) for g in guards)
+
+
+def registered_single_face_peers(guard, edges, resolutions, raw):
+    """Attach corroborating original measurements, without changing any sampled position."""
+    if bool(guard.left_ids) == bool(guard.right_ids) or len(guard.left_ids + guard.right_ids) != 1:
+        return guard
+    identity, = guard.left_ids or guard.right_ids
+    direct = edges[identity]
+    rows = {raw[key].trace_coordinate_px: raw[key] for key in direct.transition_ids}
+    accepted = set()
+    for row in resolutions:
+        if row.final_edge_observation_id != identity or row.compatible_existing_edge_ids != (identity,):
+            continue
+        peer = edges[row.support_observation_id]
+        if (peer.polarity != direct.polarity or not peer.transition_ids
+                or peer.measurement_basis not in (BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE,
+                                                  BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE)
+                or peer.physical_line_region is None or peer.full_direction_interval_degrees is None):
+            continue
+        for key in peer.transition_ids:
+            point = raw.get(key)
+            parent = None if point is None else rows.get(point.trace_coordinate_px)
+            if (parent is None or parent.query_id != point.query_id or point.polarity != direct.polarity
+                    or point.physical_position_interval_px.maximum < parent.physical_position_interval_px.minimum
+                    or point.physical_position_interval_px.minimum > parent.physical_position_interval_px.maximum):
+                break
+        else:
+            accepted.add(peer.observation_id)
+    if not accepted:
+        return guard
+    ids = (identity, *sorted(accepted, key=str))
+    return replace(guard, left_ids=ids) if guard.left_ids else replace(guard, right_ids=ids)
 
 
 def _combine_group(group, raw_by_edge, traces, *, maximum_gap, original_rows=None, source_queries=None,

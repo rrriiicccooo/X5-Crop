@@ -28,7 +28,7 @@ from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_photo_material_membership import _pack
 from .native_raster_raw_guards import (
     RawDividerGuard, RawExteriorFace, associate_raw_exterior_faces, plan_original_single_face_guard, plan_raw_divider_guards,
-    guarded_divider_hits_original_intervals,
+    guarded_divider_hits_original_intervals, attach_registered_face_peers,
 )
 from .native_source_material_reference import (
     capture_source_exterior_rgb, source_exterior_front_coordinates, source_exterior_palette,
@@ -546,6 +546,9 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         if not guards:
             return None
         bands = guarded_interior_donors(bands, guards)
+        guards = attach_registered_face_peers(guards, edges, resolutions, raw, traces, budget)
+        if not guards:
+            return None
     elif not guarded_dividers_between_fronts(guards, fronts):
         return None
     stock = _reference_stock(pixels, query, bands, edges, raw, budget)

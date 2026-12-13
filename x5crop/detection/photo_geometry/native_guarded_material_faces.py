@@ -10,6 +10,7 @@ import numpy as np
 from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole
 from .native_compartment_work import NativeCompartmentStage
+from .native_connected_stock_face import connected_stock_face
 from .native_film_material import NativeFilmMaterialReference
 from .native_guarded_divider_width import _registered_face
 from .native_material_direct_rails import extend_measured_material_at_traces
@@ -37,6 +38,7 @@ class GuardedDividerFaceAttempt:
     divider_ordinal: int
     core_connected: bool
     observations: tuple[NativeMaterialFaceConnection | None, ...]
+    connected_rgb_hex: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -255,14 +257,21 @@ def observe_guarded_material_faces(pixels, query, dividers, donor, stock_referen
             core = extend_measured_material_at_traces(pixels, parent, families, planes,
                 traces, radius=radii[0], work_budget=budget)
             observations = []
+            connected = []
             if core is not None:
                 group = guarded_face_identity(query, divider)
                 for plan in planned:
                     if budget.exhausted:
                         break
-                    observation = observe_native_material_face_connection(pixels, core, group,
-                        edges[plan.original_edge_id], edges[plan.broad_edge_id], raw, references, query,
-                        increasing_side_dark=plan.increasing_side_dark, work_budget=budget, guarded_divider=parent)
+                    if bool(divider.plan.left_ids) != bool(divider.plan.right_ids):
+                        observation, encoded = connected_stock_face(pixels, parent, group,
+                            edges[plan.original_edge_id], edges[plan.broad_edge_id], raw, references, query,
+                            plan.increasing_side_dark, budget)
+                        connected.append(encoded)
+                    else:
+                        observation = observe_native_material_face_connection(pixels, core, group,
+                            edges[plan.original_edge_id], edges[plan.broad_edge_id], raw, references, query,
+                            increasing_side_dark=plan.increasing_side_dark, work_budget=budget, guarded_divider=parent)
                     observations.append(observation)
-            attempts.append(GuardedDividerFaceAttempt(ordinal, core is not None, tuple(observations)))
+            attempts.append(GuardedDividerFaceAttempt(ordinal, core is not None, tuple(observations), tuple(connected)))
     return GuardedMaterialFaceRead(plans, references, tuple(attempts))

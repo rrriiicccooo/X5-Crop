@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
 
-from ...domain import EvidenceState, FiniteInterval
+from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .measurement_model import (
     PhotoBoundaryCoverageReceipt,
     PhotoBoundaryMeasurementField,
@@ -40,6 +40,7 @@ from .registered_transition_measurement import (
     transition_peak_scratch_bytes,
 )
 from .transition_peak_capture import TransitionPeakCapture, peak_source_receipt
+from .transition_peak_source import TransitionPeakReference
 from .physical_identity import physical_observation_id
 from .native_background_texture import (native_background_texture_queries,
     NATIVE_BACKGROUND_TEXTURE_PURPOSES, native_texture_planning_visits, native_texture_batch_metadata_bytes)
@@ -69,6 +70,43 @@ def make_photo_boundary_measurement_field(
     return PhotoBoundaryMeasurementField(source_gray, layout, source_rgb=source_rgb)
 
 
+@dataclass(frozen=True, slots=True)
+class _LocalizedPeak:
+    """Only the immutable scalar selection and its original source reference."""
+    transition_id: ObservationId
+    trace_ordinal: int
+    trace_coordinate_px: int
+    texture_sample_coordinate_px: int
+    values: tuple
+    peak_source: TransitionPeakReference | None
+
+    def bind(self, query_id, texture):
+        return PhotoBoundaryTransition(self.transition_id, query_id, self.trace_ordinal,
+            self.trace_coordinate_px, *self.values, texture_sample_coordinate_px=self.texture_sample_coordinate_px,
+            native_background_texture=texture, peak_source=self.peak_source)
+
+
+@dataclass(frozen=True, slots=True)
+class _TextureWindow:
+    """Private batch input. Only a fully checked measurement can leave the batch."""
+    query: PhotoBoundaryMeasurementQuery
+    transitions: tuple[_LocalizedPeak, ...]
+    coverage: PhotoBoundaryCoverageReceipt
+    cross_height_transitions: tuple
+    broad_material_transitions: tuple
+    broad_material_association: object
+    peak_trace_sources: tuple
+    peak_source_groups: tuple
+    state = EvidenceState.SUPPORTED
+
+    def bind(self, textures, coverage):
+        transitions = tuple(row.bind(self.query.query_id, texture)
+                            for row, texture in zip(self.transitions, textures, strict=True))
+        return PhotoBoundaryMeasurementSet(self.query, self.state, transitions, self.cross_height_transitions,
+            coverage, self.broad_material_transitions, self.broad_material_association,
+            peak_trace_sources=self.peak_trace_sources, peak_source_groups=self.peak_source_groups)
+
+
 def _measure_query(
     field: PhotoBoundaryMeasurementField,
     query: PhotoBoundaryMeasurementQuery,
@@ -82,7 +120,8 @@ def _measure_query(
     peak_source_preflight_completed: bool = True,
     peak_source_planning_value_visit_bound: int = 0,
     native_broad_pixel_queries: int = 0,
-) -> PhotoBoundaryMeasurementSet:
+    texture_batch: bool = False,
+) -> PhotoBoundaryMeasurementSet | _TextureWindow:
     registered_coordinate_count = sum(
         max(
             0,
@@ -92,7 +131,7 @@ def _measure_query(
         )
         for interval in query.search_intervals_px
     )
-    transitions: list[PhotoBoundaryTransition] = []
+    transitions = []
     cross_height_transitions = ()
     broad_material_transitions = ()
     broad_material_association = None
@@ -198,32 +237,15 @@ def _measure_query(
                     f"{peak.physical_position_interval.minimum:.6f}",
                     f"{peak.physical_position_interval.maximum:.6f}",
                 )
-                transitions.append(
-                    PhotoBoundaryTransition(
-                        transition_id=transition_id,
-                        query_id=query.query_id,
-                        trace_ordinal=trace_ordinal,
-                        trace_coordinate_px=trace,
-                        canonical_coordinate_px=peak.canonical_coordinate,
-                        localization_interval_px=peak.localization_interval,
-                        physical_position_interval_px=(
-                            peak.physical_position_interval
-                        ),
-                        gradient_z=peak.gradient_z,
-                        tone_z=peak.tone_z,
-                        texture_z=peak.texture_z,
-                        left_tone_mean=peak.left_tone,
-                        right_tone_mean=peak.right_tone,
-                        left_texture_mean=peak.left_texture,
-                        right_texture_mean=peak.right_texture,
-                        polarity=peak.polarity,
-                        peak_width_px=peak.peak_width_px,
-                        prominence=peak.prominence,
-                        local_noise=peak.local_noise,
-                        texture_sample_coordinate_px=int(measured.coordinates[peak.coordinate_index]),
-                        peak_source=peak.source_reference,
-                    )
-                )
+                # Keep scalar fields in PhotoBoundaryTransition order. Do not
+                # retain the peak's group through a failed provenance capture.
+                row = _LocalizedPeak(transition_id, trace_ordinal, trace,
+                    int(measured.coordinates[peak.coordinate_index]),
+                    (peak.canonical_coordinate, peak.localization_interval, peak.physical_position_interval,
+                     peak.gradient_z, peak.tone_z, peak.texture_z, peak.left_tone, peak.right_tone,
+                     peak.left_texture, peak.right_texture, peak.polarity, peak.peak_width_px,
+                     peak.prominence, peak.local_noise), peak.source_reference)
+                transitions.append(row if texture_batch else row.bind(query.query_id, None))
         if premeasured is not None:
             (
                 cross_height_transitions,
@@ -289,6 +311,10 @@ def _measure_query(
     transitions, receipt, sources, groups = peak_source_receipt(
         tuple(transitions), receipt, source_traces, source_capture, preflight_skipped=source_preflight_skipped,
         planning_value_visit_bound=peak_source_planning_value_visit_bound)
+    if texture_batch:
+        return _TextureWindow(query, transitions,
+            replace(receipt, peak_temporary_bytes=receipt.peak_temporary_bytes + prior_retained_bytes),
+            cross_height_transitions, broad_material_transitions, broad_material_association, sources, groups)
     return PhotoBoundaryMeasurementSet(
         query=query,
         state=EvidenceState.SUPPORTED,
@@ -646,6 +672,7 @@ def measure_registered_queries(
                     if source_preflight_completed and member is baseline
                     and baseline.purpose == QueryPurpose.SEQUENCE_BASELINE else 0),
                 native_broad_pixel_queries=native_broad_pixels if member is baseline else 0,
+                texture_batch=member.purpose in NATIVE_BACKGROUND_TEXTURE_PURPOSES,
             ))
         # Each lattice is fully consumed before another is premeasured.
         # Reports retain scalar/transition facts, never these pixel arrays.
@@ -711,6 +738,9 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
             continue
         visits = native_texture_planning_visits(count) if admitted else 0
         if bound_exceeded:
+            # An unpaid texture batch still validates the complete original
+            # selection and its provenance before dropping the transitions.
+            measured = measured.bind((None,) * count, measured.coverage)
             coverage = replace(measured.coverage, complete=False, native_texture_query_count=count,
                 native_texture_completed_count=0, native_texture_bound_exceeded=True,
                 native_texture_value_visit_bound=visits,
@@ -723,8 +753,6 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
             continue
         plan = plans[measured.query.query_id]
         textures = measure_native_texture_batch(field, plan)
-        transitions = tuple(replace(t, native_background_texture=texture)
-                            for t, texture in zip(measured.transitions, textures, strict=True))
         work = plan.pixel_query_count
         total = measured.coverage.pixel_query_count + work
         coverage = replace(measured.coverage, pixel_query_count=total,
@@ -732,5 +760,5 @@ def _add_native_background_textures(field, measurements, spec, *, existing_pixel
             peak_temporary_bytes=peak,
             native_texture_query_count=count, native_texture_completed_count=count,
             native_texture_pixel_query_count=work, native_texture_value_visit_bound=visits)
-        results.append(replace(measured, transitions=transitions, coverage=coverage))
+        results.append(measured.bind(textures, coverage))
     return tuple(results)

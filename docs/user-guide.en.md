@@ -495,6 +495,8 @@ source establishes the extent of each photo and the available gap is too narrow,
 part of a neighboring photo. The crop still protects the whole visible target photo.
 When the scan clearly shows both strip ends and the internal dividers, the program can check photo width
 using the first and last frames. Unresolved top or bottom edges or uncertain frame identity keep the entire scan in review.
+If only one side of a divider is clear, the program checks whether that edge connects to the photo side of the film
+base. This helps distinguish the boundary from isolated spots inside the divider.
 When the original scan independently establishes the photo order and each photo's extent, several interpretations
 can share one fixed crop. Every remaining combination of boundaries must preserve the entire target photo and pass
 its margin checks before the TIFFs can be exported automatically.

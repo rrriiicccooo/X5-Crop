@@ -988,6 +988,9 @@ TOP／BOTTOM 与 Sequence anchor window 的灰度定位、梯度、tone、原一
 `native_background_texture.py` 为全部原始 transition 登记原生 uint16 RGB 局部窗口；窗口中心固定为
 原测量选中的峰坐标，不能按新纹理重新选点。先登记两侧整批窗口，再核验源像素、工作与临时量，
 最后才读取像素；不读取 template、phase、fit、照片序号或人工参考。
+批内暂存定位标量、原坐标和来源引用。纹理按冻结次序回填后一次构造并校验正式 transition 与测量集，
+避免重复构造及重放相同峰组。来源捕获失败时清除整批引用，暂存记录不保留原峰组。纹理预算不足时仍校验
+原测量并按整批失败处理。预留上限、输入顺序、原峰来源核验和报告布局沿用原合同。
 新纹理使用同一 Rec.709 owner，不做 percentile 截断；在原 `0.25 mm` 窗口与 `0.05 mm` gap 内，
 分别对长轴和短轴相邻像素差的绝对值求均值并相加。两侧差异必须超过一个原生码值才形成纹理偏好；
 相等、低于该噪声下限或核越出 source 时不投票。原一维值继续保存在 transition 中，
@@ -4255,6 +4258,17 @@ Cross 时启用。每个成员沿用自己的完整 enclosing support 集，按�
 以实际共同窗口对全部原包络重新核算每格预算。普通报告重放读区、原分区、补测与实际窗口，黄金复读原 TIFF。
 报告 schema 为 283。
 
+实测终端排除边缘伪分隔后，若内部分隔仅登记了一面，可接回唯一指向该原边的同号伴边。伴边须来自
+同一原查询，逐测线位置区间相交。保留原读区、全部测线与原取样位置，沿用伴边类型及角色准入条件。
+`native_connected_stock_face.py` 对这类单面分隔检查已贯通两条扫描轨的片基分量。照片一侧在全部
+测线覆盖范围内须连到同一四连通外侧分量，且不能绕至片基另一侧。每条测线左右各取原过渡间隔
+宽度，带内每列须有唯一相接位置，相邻列相差至多一像素。片基内部封闭小孔不能充当照片边界。
+各测线均须有连续片基与非片基的同向阶跃，原列在两种核宽和两组独立尺度色域中均通过对比核验。
+保留全部列接点的像素单元包络，逐线与原峰、原连接及两条原边的共同物理直线域核验。单面证明不能
+补出另一面或独立确定宽度。关联预检按单面数、登记数和测线数预留，逐组按原掩码面积、列数、核宽和
+色域平面数预付，失败原读数仍计费。普通报告重建连通分量与全部有符号读数，黄金复读原 TIFF。
+报告 schema 为 286。
+
 完整片基分隔可按同一原料样本复用颜色计算。只对样本覆盖的 R、G 高字节组合建表，
 逐个原色域平面取该矩形最不利角点，求可行的 B 整数区间。再以包含浮点误差的完整平面复核两端；
 只有整个颜色块严格在域内才可直接认定。域外键、边界和未证实的像素沿用原必要条件过滤及完整色域检验。
@@ -5404,6 +5418,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_interior_separator.py` | 独立片基和两侧原场景对暗分隔候选起始边的反证 |
 | `photo_geometry/native_optical_compartments.py`、`native_optical_stock_origin.py`、`native_optical_terminal_collar.py` | 从原图独立片基供样、分隔、原片带端部与双侧外缘建立逐照片完整保护 |
 | `photo_geometry/native_raster_guarded_partition.py`、`native_raster_raw_guards.py`、`native_guarded_material_faces.py`、`native_ordinal_role_evidence.py` | 原分隔读区、完整外缘及单格确切场景归属，独立核验历史角色与照片序号 |
+| `photo_geometry/native_connected_stock_face.py` | 复测单面分隔的连续接点、独立原始光谱和全测线物理直线域 |
 | `photo_geometry/native_guarded_source_protection.py` | 已独立界定的逐格原场景、扫描前沿和全部同侧登记接面的完整原图保护 |
 | `photo_geometry/native_curved_aperture.py` | 双尺度透光过渡、不透光引片与原场景的原图连通测量、逐列接面范围和可回放费用 |
 | `photo_geometry/native_frame_rails.py` | 由两条原登记分隔边限定的双尺度原图读区、逐照片采样外包及局部接面归属 |

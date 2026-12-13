@@ -43,6 +43,45 @@ def fixture(*, textured=True, vertical=False):
 
 
 class NativeBackgroundTextureContractTest(unittest.TestCase):
+    def test_batch_binds_every_original_selection_once_and_checks_the_final_texture(self):
+        from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryTransition
+        from x5crop.detection.photo_geometry.registered_measurement import (
+            _measure_query, _premeasure_registered_windows,
+        )
+        from x5crop.detection.photo_geometry.registered_transition_measurement import measured_transition_peaks
+
+        for vertical in (False, True):
+            field, (query, baseline) = fixture(vertical=vertical)
+            arrays, _, _ = _premeasure_registered_windows(field, baseline, (query,), SPEC)
+            raw = _measure_query(field, query, SPEC, premeasured=arrays[query.query_id])
+            original = PhotoBoundaryTransition.__post_init__
+            seen = []
+
+            def checked(row):
+                original(row)
+                seen.append(row)
+
+            with patch.object(PhotoBoundaryTransition, '__post_init__', checked):
+                measured, _ = measure_registered_queries(field, (query, baseline))
+            self.assertTrue(measured.transitions)
+            self.assertEqual(tuple(seen), measured.transitions)
+            self.assertEqual(tuple(replace(t, native_background_texture=None) for t in seen), raw.transitions)
+            self.assertEqual(raw.peak_source_groups, measured.peak_source_groups)
+            for row in measured.transitions:
+                pairs = measured_transition_peaks(arrays[query.query_id][row.trace_ordinal], SPEC,
+                                                  split_gradient_reversals=True)
+                selected, = (p for p in pairs if p.localization_interval == row.localization_interval_px)
+                self.assertEqual((row.gradient_z, row.tone_z, row.texture_z, row.left_tone_mean, row.right_tone_mean,
+                                  row.left_texture_mean, row.right_texture_mean, row.polarity, row.peak_width_px,
+                                  row.prominence, row.local_noise),
+                                 (selected.gradient_z, selected.tone_z, selected.texture_z, selected.left_tone,
+                                  selected.right_tone, selected.left_texture, selected.right_texture, selected.polarity,
+                                  selected.peak_width_px, selected.prominence, selected.local_noise))
+            with patch("x5crop.detection.photo_geometry.registered_measurement.measure_native_texture_batch",
+                       return_value=tuple(row.native_background_texture for row in reversed(seen))):
+                with self.assertRaisesRegex(ValueError, 'native texture changed'):
+                    measure_registered_queries(field, (query, baseline))
+
     def test_sequence_uses_the_same_original_peak_kernel_in_both_axes(self):
         for vertical in (False, True):
             with self.subTest(vertical=vertical):
