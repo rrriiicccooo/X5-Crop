@@ -171,7 +171,7 @@ class TerminalStockExteriorTest(unittest.TestCase):
         planes = ((1., 0., 0., -1000.), (-1., 0., 0., 990.), (0., 1., 0., -1000.),
                   (0., -1., 0., 990.), (0., 0., 1., -1000.), (0., 0., -1., 990.)) * 3
         reference = NativeFilmMaterialReference(0, (), planes)
-        plan = SimpleNamespace(source_box=Box(0, 0, width, height), exterior_trace_ranges=(),
+        plan = SimpleNamespace(source_box=Box(0, 0, width, height), exterior_trace_ranges=(), narrow_band=False,
                                increasing=False, recovery=None, inner_face=SimpleNamespace(rays=()))
         exterior = np.zeros(source.shape[:2], dtype=bool)
         expected = _pack(np.broadcast_to((10 <= np.arange(height)[:, None]) & (np.arange(height)[:, None] < 15),

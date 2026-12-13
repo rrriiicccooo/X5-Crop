@@ -115,12 +115,22 @@ class RasterDividerContactTest(unittest.TestCase):
         self.rgb[:, 0], self.rgb[:, 1] = 4000, 1500
         clipped = self._wall(1200).contact
         self.assertTrue(clipped.clipped)
+        self.assertFalse(clipped.second_exterior_depths)
+        self.assertEqual(clipped.opposite_exterior_rgb, self.palette)
         query, divider = self._partition((*direct, clipped))
         pixels = np.full((1800, 32, 3), 900, dtype=np.uint16)
         pixels[:101] = pixels[-95:] = self.palette
         proof = measure_raster_stock_ends(pixels, query, divider, 4, 500, _budget())
         self.assertEqual(proof.shared_contacts, ((3, FiniteInterval(1199.5, 1207.5)),))
         self.assertEqual(measure_raster_stock_ends(None, query, divider, 4, 500, _budget(), replay=proof), proof)
+
+    def test_two_different_full_palettes_or_two_short_palettes_are_not_a_clipped_contact(self):
+        self.mask[:, :5] = False
+        self.rgb[:, :5] = (60000, 60001, 60002)
+        self.assertIsNone(self._wall())
+        self.mask[:, 1:-1] = True
+        self.rgb[:, 1:-1] = 101
+        self.assertIsNone(self._wall())
 
     def test_both_ends_replay_the_same_palette_keep_the_guard_and_charge_the_full_read(self):
         query, divider = self._partition((self._wall().contact, self._wall(1200).contact))

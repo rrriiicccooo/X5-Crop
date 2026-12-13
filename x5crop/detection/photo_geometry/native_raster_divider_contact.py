@@ -101,9 +101,17 @@ def measure_raster_divider(plan, rgb, stock, work):
     for i, (row, mask) in enumerate(zip(rgb, stock, strict=True)):
         left = _opposite_depth(row, mask, plan.exterior_kernels, left_edge[i])
         right = _opposite_depth(row[::-1], mask[::-1], plan.exterior_kernels, right_edge[i])
-        if left is not None and right is not None:
-            if not np.array_equal(row[0], row[-1]):
+        if left is not None and right is not None and not np.array_equal(row[0], row[-1]):
+            # A repeated first sample inside a clipped transition may pass the
+            # short plateau test. Only the opposite full plateau can supply
+            # the palette. Recheck every clipped channel below.
+            if left[0] < gap <= right[0] and sum(left) <= gap:
+                left = None
+            elif right[0] < gap <= left[0] and sum(right) <= gap:
+                right = None
+            else:
                 return None
+        if left is not None and right is not None:
             rows.append((i, None, tuple(map(int, row[0])), (0, *right), left))
         elif left is not None or right is not None:
             increasing = left is not None

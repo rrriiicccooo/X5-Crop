@@ -124,9 +124,18 @@ class ConditionalPlacementContractTest(unittest.TestCase):
                 direct.assert_not_called()
                 lattice.assert_not_called()
 
+    def test_projected_direct_lattice_refit_keeps_independent_constraints(self) -> None:
+        self.phase.best_phase_candidate_authority_projection.outcome = Projection.DIRECT_LATTICE_REFIT
+        self.phase.runner_phase_candidate_authority_projection.outcome = Projection.DIRECT_LATTICE_REFIT
+        result, direct, lattice = self.route()
+        self.assertIs(result[0].global_lattice_authority, self.primary_authority)
+        self.assertIs(result[1].global_lattice_authority, self.runner_authority)
+        self.assertIsNone(direct.call_args.kwargs["authorized_source_frame_width_px"])
+        lattice.assert_called_once()
+
     def test_failed_projection_cannot_supply_conditional_constraints(self) -> None:
         failures = set(Projection) - {
-            Projection.UNCHANGED, Projection.DIRECT_SEPARATOR_REFIT,
+            Projection.UNCHANGED, Projection.DIRECT_SEPARATOR_REFIT, Projection.DIRECT_LATTICE_REFIT,
             Projection.PROJECTED, Projection.CALIBRATED_NOMINAL_GRID,
         }
         for failure, outcome in product(
