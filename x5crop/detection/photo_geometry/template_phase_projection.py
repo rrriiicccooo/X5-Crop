@@ -90,6 +90,7 @@ def _fit_calibrated_nominal_grid_candidate(
     retained_direct_constraint_rank: int,
     separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
+    optical_compartment_limits: tuple[FiniteInterval, ...] = (),
     work: CandidateProjectionWork | None = None,
 ) -> _candidate_model._BoundFit | None:
     """Refit one existing discrete mapping against the calibrated Grid."""
@@ -160,6 +161,7 @@ def _fit_calibrated_nominal_grid_candidate(
             retained_direct_constraint_rank=retained_direct_constraint_rank,
             separator_centers=tuple(centers) if separator_center_sources and len(centers) == len(separator_center_sources) else (),
             terminal_limit=terminal_limit if terminal_limit is not None or prior_state is None else prior_state.terminal_limit,
+            optical_compartment_limits=optical_compartment_limits,
         )
     except NominalGridInfeasibleError:
         return None
@@ -425,6 +427,7 @@ def project_candidate_to_authorized_direct_roles(
     work: CandidateProjectionWork | None = None,
     separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
+    optical_compartment_limits: tuple[FiniteInterval, ...] = (),
 ) -> tuple[_candidate_model._BoundFit | None, PhaseCandidateAuthorityProjection]:
     """Project one mapping with its complete identity ledger and fixed seed scope."""
 
@@ -432,6 +435,11 @@ def project_candidate_to_authorized_direct_roles(
         raise TypeError("direct-role projection requires one bounded candidate")
     if not isinstance(authority, DirectRoleBindingAuthority):
         raise TypeError("direct-role projection requires typed authority")
+    previous_state = candidate.fit.calibrated_nominal_grid_fit_state
+    if previous_state is not None and previous_state.optical_compartment_limits:
+        if optical_compartment_limits and optical_compartment_limits != previous_state.optical_compartment_limits:
+            raise ValueError("nominal Grid refit changed its measured compartments")
+        optical_compartment_limits = previous_state.optical_compartment_limits
     # Sparse, already-bound local coordinates can have typed role authority
     # without qualifying to seed a phase search.  Keep their identities while
     # preserving the original seed filter and phase-anchor ceiling.
@@ -557,6 +565,7 @@ def project_candidate_to_authorized_direct_roles(
         and not complete_frame_unobserved
         and relations == candidate.fit.adjacency_relations
         and terminal_limit is None
+        and not optical_compartment_limits
     ):
         return candidate, PhaseCandidateAuthorityProjection(
             input_direct_role_authority=authority,
@@ -566,7 +575,7 @@ def project_candidate_to_authorized_direct_roles(
             retained_direct_constraint_rank=retained_rank,
             reason=None,
         )
-    if retained_rank < 3 or complete_frame_unobserved or terminal_limit is not None:
+    if retained_rank < 3 or complete_frame_unobserved or terminal_limit is not None or optical_compartment_limits:
         if not retained_phase_facts:
             return None, PhaseCandidateAuthorityProjection(
                 input_direct_role_authority=authority,
@@ -610,6 +619,7 @@ def project_candidate_to_authorized_direct_roles(
             retained_direct_constraint_rank=retained_rank,
             separator_center_sources=separator_center_sources,
             terminal_limit=terminal_limit,
+            optical_compartment_limits=optical_compartment_limits,
             work=work,
         )
         if nominal is None:

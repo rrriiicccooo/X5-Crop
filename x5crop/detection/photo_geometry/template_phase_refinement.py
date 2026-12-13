@@ -383,6 +383,11 @@ def _project_late_local_candidate(
     relations = fit.adjacency_relations if adjacency_relations is None else adjacency_relations
     relation_refit = relations != fit.adjacency_relations
     terminal_refit = terminal_limit is not None
+    domain = phase_input.source_domain
+    ordinals = None if domain is None else domain.native_ordinal_roles
+    optical_limits = () if ordinals is None else ordinals.optical_grid_limits
+    prior_state = fit.calibrated_nominal_grid_fit_state
+    optical_refit = bool(optical_limits) and (prior_state is None or prior_state.optical_compartment_limits != optical_limits)
     if terminal_refit and (fit.calibrated_nominal_grid_fit_state is None or fit.role_bindings[-1] is not None):
         raise ValueError("a measured terminal limit may refit only an unbound terminal Grid role")
     if relation_refit and not phase_input.sequence_measurement_sets:
@@ -391,7 +396,7 @@ def _project_late_local_candidate(
         not phase_input.sequence_measurement_sets
         or (
             fit.calibrated_nominal_grid_fit_state is None
-            and not allow_direct_rank and not relation_refit
+            and not allow_direct_rank and not relation_refit and not optical_refit
         )
     ):
         return fit, None
@@ -426,13 +431,14 @@ def _project_late_local_candidate(
         and phase_input.calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED
         and any(fit.role_bindings[i] is None and fit.role_bindings[i + 1] is None
                 for i in range(0, len(fit.role_bindings), 2)))
-    if authority.state != EvidenceState.UNAVAILABLE and not relation_refit and not missing_nominal_state and not terminal_refit:
+    needs_joint_refit = relation_refit or missing_nominal_state or terminal_refit or optical_refit
+    if authority.state != EvidenceState.UNAVAILABLE and not needs_joint_refit:
         return fit, None
     unsupported_bindings = tuple(
         fit.role_bindings[role_index]
         for role_index in authority.unsupported_role_indices
     )
-    if not relation_refit and not missing_nominal_state and not terminal_refit and (not unsupported_bindings or any(
+    if not needs_joint_refit and (not unsupported_bindings or any(
         binding is None
         or binding.use != SequenceBindingUse.LOCAL_REFINEMENT
         for binding in unsupported_bindings
@@ -514,13 +520,14 @@ def _project_late_local_candidate(
             phase_input.separator_center_source_ids, template.direction,
         ),
         terminal_limit=terminal_limit,
+        optical_compartment_limits=optical_limits,
     )
-    if projected is not None and (relation_refit or missing_nominal_state or terminal_refit) and (
+    if projected is not None and needs_joint_refit and (
             projected.fit.template != fit.template
             or projected.fit.phase_lattice_fit.integer_slot_offset
                 != fit.phase_lattice_fit.integer_slot_offset
             or (not fixed_member_projection_preserves_bindings(fit, projected.fit, projection)
-                if relation_refit else projected.fit.role_bindings != fit.role_bindings)
+                if relation_refit or optical_refit else projected.fit.role_bindings != fit.role_bindings)
             or not {adjacency_relation_evidence_identity(item) for item in fit.adjacency_relations
                     if not isinstance(item, SeparatorRelation) or item.is_measured}.issubset(
                         {adjacency_relation_evidence_identity(item) for item in relations})):

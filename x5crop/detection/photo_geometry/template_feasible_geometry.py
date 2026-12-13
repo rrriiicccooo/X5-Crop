@@ -449,6 +449,9 @@ def sequence_feasible_system(
         cycle[0], cycle[2] = 1.0, -1.0
         constraints += ((_LinearExpression(cycle, 0.0),
                          FiniteInterval(-sequence.pitch_fit.pitch_interval_px.maximum, 0.0)),)
+    if nominal_state is not None:
+        constraints += tuple((role, limit) for index, limit in enumerate(nominal_state.optical_compartment_limits)
+                             for role in roles[2 * index:2 * index + 2])
     inequality_rows, inequality_limits = _constraints(constraints)
     if nominal_state is not None:
         assert scale_index is not None

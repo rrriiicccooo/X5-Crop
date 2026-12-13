@@ -4144,7 +4144,23 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 边与无法确认属于背景的原像素。分隔颜色中位数在原边对两侧由物理间距上界确定的完整原测条带上读取。
 局部读区须测到颜色段两端，真实 TIFF 边缘按源采样域处理，相邻读区共用原中位数。报告重放读区、
 分区、历史解释和付费步骤。后续原生关联和连续性检查从完整工作收据扣除已用预算，黄金验证另从原 TIFF 复测。
-实际固定窗口须通过每格内容、相邻照片和余量检查。报告 schema 为 268。
+实际固定窗口须通过每格内容、相邻照片和余量检查。
+
+一端的不透光引片到达原 TIFF 边缘时，`native_clipped_optical_ordinals.py` 可在同一长轴竞争测量中闭合完整分区。
+先用全部原测线的同向接面确定引片观测区。引片在最外两条原测线之间须连续，允许被不透光材料包围的孤立坏像素。
+引片与同一对实测扫描边轨相接，外侧剩余长度加入斜率和测量核余量后须小于完整照片 W 下界。另一端须有绑定
+原测线的真实扫描接面和全宽连续背景。用该接面内侧的独立片基供样找齐贯通的内部分隔，同次读数中与已证实扫描
+边轨相接的原接点均进入完整分区。分区须覆盖已确认的格数，所有登记画面须各归一格。引片一侧与首道分隔相接的
+两个独立场景用于核验该格边角色。各格短轴只排除在原连续边轨和该格逐列读数上均成立的扫描背景。
+
+实测长轴分区作为 Nominal Grid 的绝对约束，保留在同一联合拟合和输出投影中。原生边、原 W/H 权限和直接 rank
+沿用各自证据。全图 Cross 已获准采用外框且原局部成员还有缺口时，当前 primary 可复用原联合投影核验所有固定窗口。
+实际窗口须覆盖每格实测范围、原生边和有效保护域，与相邻照片的可能范围留至少一个源像素，并重算原外框对应的
+孔面风险。原 Cross 的成员及其缺口照实记录。合格窗口仍经过内容、余量和两级 Gate。
+
+引片连续性、分隔原 RGB、原场景接点、末端色域、逐列外域及后续关联均从原长轴竞争额度预付。当前窗口复用已经
+物化的联合投影，窗口计算、复验和保留量使用当前 primary 的原额度。普通与开发报告重放分区、关联、实际窗口及
+原费用，黄金验证从原 TIFF 重做测量。报告 schema 为 269。
 
 真实 TIFF 末端的已采扫描背景不足以容纳完整宽核时，`native_terminal_stock_faces.py` 先核验末端全宽
 原像素及各条原测线共有的 RGB 外域。片基的原内外两面须分别接到同一个横贯读区的原色分量，外面仍核验
@@ -5078,6 +5094,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_single_aperture.py`、`native_terminal_fragment_contacts.py` | 同一画面连接实际分隔和扫描末端的独立长边，以及早期扫描域的完整照片反证 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
 | `photo_geometry/native_divider_ordinal.py` | 同查询原始分隔边对、片基连通分区、照片序号反证及扫描外缘接点 |
+| `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |
 | `photo_geometry/corridors.py` | 候选无关 top/bottom 与完整 `W/pitch` sequence 查询走廊 |

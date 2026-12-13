@@ -430,6 +430,7 @@ def _replay_raster_mask(divider, plan, traces, terminals, *, short_kernel, long_
 
 class _RasterWorkReplay:
     def __init__(self, work):
+        self.source_id = work.source_id
         self.steps = work.steps
         self.index = 0
         self.budget = NativeCompartmentBudget(

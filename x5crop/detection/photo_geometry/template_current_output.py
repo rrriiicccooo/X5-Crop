@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from ...domain import Box, EvidenceState
+from ...domain import Box, EvidenceState, FiniteInterval
+from .model import BoundaryAxis
 from .native_compartment_output import (
     OpticalOrdinalOutputProtection, cover_optical_compartments, cover_optical_ordinal_output,
+    cover_registered_optical_compartments,
 )
 from .native_compartment_work import NativeCompartmentBudget
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
@@ -19,6 +21,7 @@ from .source_geometry import SourceScanGeometry, SourceGeometryReconciliation
 from .output_model import OutputBoundaryUse, OutputFootprint, DirectUseBudgetAssessment
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment
 from .template_cross_model import CrossFailureKind, CrossFitStatus
+from .template_feasible_geometry import FeasiblePlacementProjection
 from .template_frame_width import SourceFrameWidthAuthority
 from .template_native_grid_association import (
     NativeGridAssociationProof, assess_native_grid_association,
@@ -121,6 +124,28 @@ class CurrentOutputQualificationWork:
 
 
 @dataclass(frozen=True)
+class MeasuredOpticalWindowInput:
+    source_id: str
+    lane_id: str
+    query_id: str
+    width_axis: BoundaryAxis
+    intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
+    projection: FeasiblePlacementProjection
+
+    def __post_init__(self):
+        if (not self.source_id or not self.lane_id or not self.query_id or not isinstance(self.width_axis, BoundaryAxis)
+                or not isinstance(self.projection, FeasiblePlacementProjection)
+                or len(self.intervals) < 2 or len(self.intervals) != len(self.projection.frame_states)):
+            raise ValueError('measured optical windows lost their original compartment or fit')
+
+    @property
+    def work_bounds(self):
+        frames = len(self.intervals)
+        states = sum(map(len, self.projection.frame_states))
+        return 2048 * frames + 512 * states, 32768 * frames + 128 * states
+
+
+@dataclass(frozen=True)
 class CurrentOutputEvidence:
     phase: PhaseOutputGeometryFacts
     width: SourceFrameWidthAuthority | None
@@ -136,6 +161,7 @@ class CurrentOutputEvidence:
     optical_attempt: OpticalCompartmentAttempt | None = None
     optical_original_outputs: tuple[OutputFootprint, ...] = ()
     optical_ordinal_protection: OpticalOrdinalOutputProtection | None = None
+    measured_optical_windows: MeasuredOpticalWindowInput | None = None
     check: IndependentGeometryCheck = field(init=False)
 
     @property
@@ -145,19 +171,25 @@ class CurrentOutputEvidence:
 
     def __post_init__(self):
         optical = None if self.optical_attempt is None else self.optical_attempt.protection
-        if self.optical_original_outputs and (optical is None and self.optical_ordinal_protection is None
+        measured = self.measured_optical_windows
+        if self.optical_original_outputs and (optical is None and self.optical_ordinal_protection is None and measured is None
                                               or self.raster_axis_coverage is not None):
             raise ValueError('optical output has no independent source protection')
         if self.optical_ordinal_protection is not None and (
                 not self.optical_original_outputs or self.optical_attempt is not None):
             raise ValueError('optical ordinal output must retain one original crop and measurement owner')
+        if measured is not None and (not isinstance(measured, MeasuredOpticalWindowInput)
+                or self.optical_ordinal_protection is not None or self.optical_attempt is not None
+                or self.raster_axis_coverage is not None or measured.projection.placement_id != self.placement.placement_id
+                or measured.lane_id != self.placement.lane_id):
+            raise ValueError('measured optical windows must use their original placement and one measurement owner')
         checked = inspect_independent_output_geometry(phase=self.phase, width=self.width,
             adjacency=self.adjacency, cross_context=self.cross_context, admission=self.admission,
             native_grid=self.native_grid, source_reconciliation=self.source_reconciliation,
             placement=self.placement, outputs=self.outputs, budgets=self.budgets, gaps=(),
             raster_axis_coverage=self.raster_axis_coverage, optical_compartment_protection=optical,
             optical_original_outputs=self.optical_original_outputs,
-            optical_ordinal_protection=self.optical_ordinal_protection)
+            optical_ordinal_protection=self.optical_ordinal_protection, measured_optical_windows=measured)
         object.__setattr__(self, 'check', checked)
 
 
@@ -254,7 +286,7 @@ def independent_cross_recovery_source(qualification, capture, *, source_output_c
             or not isinstance(capture, InitialCrossSourceInput)):
         raise TypeError('native Cross recovery requires its actual qualification and original source input')
     evidence = qualification.evidence
-    if evidence is not None and evidence.optical_original_outputs:
+    if evidence is not None and evidence.optical_original_outputs and evidence.measured_optical_windows is None:
         # The pixel proof was measured after the Frame attempt. Replay that
         # attempt's original inputs, including the unfinished Cross.
         original = evidence.optical_original_outputs
@@ -353,6 +385,8 @@ def qualify_optical_compartments(lane, qualification, frame_cross, field, conten
     from .template_family_membership import MembershipState
 
     evidence = qualification.evidence
+    if evidence is not None and evidence.measured_optical_windows is not None:
+        return qualification
     measured = lane.native_optical_ordinals
     if (evidence is not None and measured is not None
             and qualification.gap == PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE
@@ -453,7 +487,7 @@ def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
 
 
 def qualify_current_primary(lane, proposal, placement, source_reconciliation, *, available_temporary_bytes,
-                            scanner_stock_attempt=None):
+                            scanner_stock_attempt=None, optical_projection=None):
     """Inspect the actual primary; never compose, refit or choose a candidate."""
     maximum = lane.measurement_plan.work_bounds.primary_output_qualification_work_units
     captured = lane.initial_cross_source_input
@@ -576,6 +610,30 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     evidence = CurrentOutputEvidence(geometry, lane.source_frame_width_authority, adjacency,
         context, admission, native, source_reconciliation, placement,
         outputs, budgets, raster_proof)
+    ordinals = None if optical_projection is None else lane.native_divider_ordinals
+    clipped = None if ordinals is None else ordinals.clipped_optical
+    if (optical_projection is not None and clipped is not None and scanner_stock_attempt is None
+            and phase.status == PhaseFitStatus.RESOLVED and evidence.check.gap == PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE
+            and source_reconciliation.lane_ids == (placement.lane_id,)
+            and placement.source_scan_geometry == captured.source_geometry
+            and placement.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+            and placement.enclosing_support_aperture_authority.state == EvidenceState.SUPPORTED
+            and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
+            and not geometry.direct_role_binding_authority.aperture_domain_required_role_indices):
+        optical = MeasuredOpticalWindowInput(ordinals.source_id, ordinals.lane_id, ordinals.query_id,
+            ordinals.width_axis, clipped.photo_intervals, optical_projection)
+        visits, size = optical.work_bounds
+        if required + visits <= maximum and peak + size <= available_temporary_bytes:
+            planning += visits
+            retained += size
+            peak += size
+            rebuilt = cover_registered_optical_compartments(placement, outputs, optical.intervals, optical.projection)
+            assessed = tuple(template_direct_use_budget_assessment(placement, output) for output in rebuilt)
+            if rebuilt and all(budget.state == EvidenceState.SUPPORTED for budget in assessed):
+                evidence = replace(evidence, outputs=rebuilt, budgets=assessed, optical_original_outputs=outputs,
+                                   measured_optical_windows=optical)
+            else:
+                evidence = replace(evidence, measured_optical_windows=optical)
     work = CurrentOutputQualificationWork(maximum, capture_work, planning,
         plan.work, admission_bound, grid_work, 0 if native is None else native.lp_solve_count,
         check_work, retained, peak, available_temporary_bytes, True)

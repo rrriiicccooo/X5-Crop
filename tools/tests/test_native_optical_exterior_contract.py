@@ -7,6 +7,8 @@ import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _opaque_prefix
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_exterior_contrast import outward_stock_contacts
 from x5crop.detection.photo_geometry.native_optical_compartments import optical_terminal_columns, optical_terminal_limits
@@ -35,6 +37,24 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         shade = ((3 * row + 5 * col) % 201).astype(np.uint16)
         self.source = shade[:, :, None] + np.asarray((50300, 49300, 48300), dtype=np.uint16)
         self.source[42:130, 96:544] = (14000, 12000, 10000)
+
+    def test_clipped_leader_prefix_keeps_only_an_opaque_connected_domain(self):
+        pixels = np.zeros((8, 8, 3), dtype=np.uint16)
+        region = Box(0, 0, 8, 8)
+
+        def budget():
+            return NativeCompartmentBudget("source", "lane", available_value_visits=8192,
+                persistent_input_bytes=0, maximum_temporary_bytes=8192)
+
+        pixels[3, 3] = 3000
+        measured = _opaque_prefix(pixels, None, region, budget())
+        self.assertIsNotNone(measured)
+        self.assertEqual(_opaque_prefix(None, measured, region, budget()), measured)
+        pixels[4, 4] = 3000
+        self.assertIsNone(_opaque_prefix(pixels, None, region, budget()))
+        pixels[4, 4] = 0
+        pixels[0, 3] = 3000
+        self.assertIsNone(_opaque_prefix(pixels, None, region, budget()))
 
     def test_variable_exterior_replays_and_keeps_unexplained_original_pixel(self):
         dark_row, trace = 17, 253

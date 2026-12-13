@@ -1123,6 +1123,7 @@ def fit_template_phase(
         PhaseCandidateAuthorityProjection,
     ]:
         nonlocal overlap_validation_peak_bytes
+        ordinals = None if source_domain is None else source_domain.native_ordinal_roles
         candidate_relations = derive_candidate_separator_relations(
             candidate.fit,
             candidate_authorities[index],
@@ -1144,6 +1145,7 @@ def fit_template_phase(
             calibrated_nominal_grid_prior,
             effective_phase_anchor_authority_ceiling,
             separator_center_sources=separator_center_sources,
+            optical_compartment_limits=() if ordinals is None else ordinals.optical_grid_limits,
         )
         if (
             projected is not None

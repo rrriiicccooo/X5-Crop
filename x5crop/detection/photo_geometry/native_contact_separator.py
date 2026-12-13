@@ -368,7 +368,7 @@ def _exact_exterior_anchor(plan, index, profile, cuts):
     return NativeContactExteriorAnchor(plan.core_interval[0] + index, tuple(map(int, profile[0])), prefix)
 
 
-def _both_rails_reach_exterior(plan, rgb, component, *, include_optical_limits=False):
+def observed_stock_rail_contacts(plan, rgb, component, *, retain_depths=False):
     local, broad, gap = plan.exterior_kernels
     transverse = plan.source_shape[1]
     rows = []
@@ -380,18 +380,25 @@ def _both_rails_reach_exterior(plan, rgb, component, *, include_optical_limits=F
         cuts = tuple(outward_stock_contacts(ray, local, broad, gap, cut_limits=(end - gap, end + gap))
                      for ray, end in zip((profile[::-1], profile), ends, strict=True))
         if all(item.size for item in cuts):
+            depths = tuple(transverse - cut for cut in cuts) if retain_depths else ()
             rows.append((index, _exact_exterior_anchor(plan, index, profile, cuts),
-                         tuple((transverse - int(cut[-1]), transverse - int(cut[0])) for cut in cuts)))
+                         tuple((transverse - int(cut[-1]), transverse - int(cut[0])) for cut in cuts), depths))
+    return tuple(rows)
+
+
+def _both_rails_reach_exterior(plan, rgb, component, *, include_optical_limits=False,
+                               observed_contacts=None):
+    rows = observed_stock_rail_contacts(plan, rgb, component) if observed_contacts is None else observed_contacts
     for _, samples in groupby(enumerate(rows), key=lambda row: row[1][0] - row[0]):
         run = tuple(row for _, row in samples)
         if len(run) >= plan.short_kernel:
             first = plan.core_interval[0]
             interval = FiniteInterval(first + run[0][0] - .5, first + run[-1][0] + .5)
-            anchors = tuple(anchor for _, anchor, _ in run if anchor is not None)
+            anchors = tuple(anchor for _, anchor, _, _ in run if anchor is not None)
             same_exterior = len({anchor.exterior_rgb for anchor in anchors}) == 1
             selected = anchors[len(anchors) // 2] if same_exterior and len(anchors) >= plan.short_kernel else None
             optical = (() if selected is not None and not include_optical_limits
-                       else _optical_rail_sides(rgb, run, gap))
+                       else _optical_rail_sides(rgb, run, plan.exterior_kernels[2]))
             return interval, selected, optical
     return None
 
@@ -400,7 +407,7 @@ def _optical_rail_sides(rgb, run, guard):
     first, past = run[0][0], run[-1][0] + 1
     sides = []
     for index, source in enumerate((rgb, rgb[:, ::-1])):
-        depths = tuple(cuts[index] for _, _, cuts in run)
+        depths = tuple(cuts[index] for _, _, cuts, _ in run)
         sides.append(_optical_rail_side(source[first:past], depths, guard))
     return tuple(sides)
 

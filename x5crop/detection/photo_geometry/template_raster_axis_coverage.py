@@ -191,19 +191,26 @@ def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
     protected = tuple(FiniteInterval(max(-.5, min(actual.minimum, original.minimum)),
                                     min(source_maximum, max(actual.maximum, original.maximum)))
                       for actual, original in zip(visible, requirements, strict=True))
+    starts = neighbor_clear_window_starts(visible, protected, size.output_width_px, long_length)
+    if starts is None:
+        return None
+    return RasterAxisCoverage(source_extent, protected[::direction], starts[::direction], measured)
+
+
+def neighbor_clear_window_starts(visible, protected, width, long_length):
     starts = []
-    width = size.output_width_px
+    source_maximum = long_length - .5
     for index, own in enumerate(protected):
         # Adjacent windows may share measured stock. Their samples must stay
         # outside each neighboring source photo, with one pixel of clearance.
         left = -.5 if index == 0 else math.ceil(visible[index - 1].maximum + 1.)
-        right = source_maximum if index == count - 1 else math.floor(visible[index + 1].minimum - 1.)
+        right = source_maximum if index == len(visible) - 1 else math.floor(visible[index + 1].minimum - 1.)
         lower = max(left, own.maximum - width)
         upper = min(own.minimum, right - width)
         if lower > upper:
             return None
         starts.append(FiniteInterval(lower, upper))
-    return RasterAxisCoverage(source_extent, protected[::direction], tuple(starts[::direction]), measured)
+    return tuple(starts)
 
 
 def raster_axis_output_footprint(placement, original: OutputFootprint, proof: RasterAxisCoverage):

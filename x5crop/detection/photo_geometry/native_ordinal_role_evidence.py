@@ -37,6 +37,13 @@ class NativeOrdinalRoleEvidence:
     terminal_content: NativeTerminalContent | None = None
     allow_scene_role_refutation: bool = True
     verified_terminal_scenes: tuple[tuple[int, Box, ObservationId], ...] = ()
+    complete_optical_compartments: bool = False
+
+    @property
+    def optical_grid_limits(self):
+        if not self.complete_optical_compartments:
+            return ()
+        return tuple(part.source_normal_extent_px for part in self.compartments[::self.direction])
 
     @cached_property
     def positions_by_transition(self):

@@ -267,7 +267,8 @@ def _check_native_grid_relations(fit, native_grid, *, qualified):
 def inspect_independent_output_geometry(*, phase, width, adjacency, cross_context,
         admission, native_grid, placement, outputs, budgets, gaps, native_output=None,
         source_reconciliation=None, raster_axis_coverage=None,
-        optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None):
+        optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None,
+        measured_optical_windows=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -296,6 +297,9 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
     assert_output_budget_binding(outputs, budgets)
     if raster_axis_coverage is None and any(output.raster_axis_long_start_px is not None for output in outputs):
         raise ValueError('whole-axis output requires its independent complete coverage proof')
+    if any(output.compartment_window is not None for output in outputs) and (
+            measured_optical_windows is None or not optical_original_outputs):
+        raise ValueError('optical windows require their complete original source protection')
     if admission is not None and not admission.matches_current_fit(fit):
         raise ValueError('phase member admission changed its final fit')
     if (width is not None and width.state == EvidenceState.SUPPORTED
@@ -424,6 +428,26 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                            for output, budget in zip(outputs, budgets, strict=True))):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'whole-axis output does not cover its independently established Frame intervals')
+        elif measured_optical_windows is not None and optical_original_outputs:
+            from .native_compartment_output import cover_registered_optical_compartments
+            from .output_model import OutputBoundaryUse
+            from .template_output import template_direct_use_budget_assessment
+
+            competition = cross_context.competition
+            if (direct.aperture_domain_required_role_indices
+                    or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
+                    or placement.lane_id != measured_optical_windows.lane_id
+                    or placement.width_axis != measured_optical_windows.width_axis
+                    or placement.cross_fit.boundary_use != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+                    or placement.enclosing_support_aperture_authority.state != EvidenceState.SUPPORTED
+                    or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
+                    or competition.status != CrossFitStatus.RESOLVED
+                    or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
+                    or cover_registered_optical_compartments(placement, optical_original_outputs,
+                        measured_optical_windows.intervals, measured_optical_windows.projection) != outputs
+                    or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
+                return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                    'optical windows lost an independently measured photo, original fit or fixed crop')
         elif optical_original_outputs:
             from .native_compartment_output import cover_optical_compartments, cover_optical_ordinal_output
             from .output_model import OutputBoundaryUse

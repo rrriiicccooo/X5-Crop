@@ -306,6 +306,7 @@ def solve_calibrated_nominal_grid_envelope(
     retained_direct_constraint_rank: int,
     separator_centers: tuple[NominalGridSeparatorCenterConstraint, ...] = (),
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
+    optical_compartment_limits: tuple[FiniteInterval, ...] = (),
 ) -> tuple[CalibratedNominalGridEnvelope, CalibratedNominalGridFitState]:
     """Fit one existing discrete mapping and project its complete envelope."""
 
@@ -451,6 +452,12 @@ def solve_calibrated_nominal_grid_envelope(
             role_expressions[constraint.role_index],
             constraint.full_interval_px,
         )
+    if optical_compartment_limits:
+        if len(optical_compartment_limits) != template.count:
+            raise ValueError("optical limits must cover every original Grid slot")
+        for index, limit in enumerate(optical_compartment_limits):
+            _append_interval_constraints(rows, limits, role_expressions[2 * index], limit)
+            _append_interval_constraints(rows, limits, role_expressions[2 * index + 1], limit)
     if terminal_limit is not None:
         terminal_index = 2 * template.count - 1
         if terminal_limit.role_index != terminal_index or terminal_limit.direction != direction:
@@ -745,6 +752,9 @@ def solve_calibrated_nominal_grid_envelope(
         exterior = (FiniteInterval(original.minimum, max(original.minimum, terminal_limit.limit_px))
                     if direction > 0 else FiniteInterval(min(original.maximum, terminal_limit.limit_px), original.maximum))
         role_intervals[-1] = intersect_interval(original, exterior)
+    if optical_compartment_limits:
+        role_intervals = [intersect_interval(interval, optical_compartment_limits[index // 2])
+                          for index, interval in enumerate(role_intervals)]
     role_intervals = tuple(role_intervals)
     role_positions = tuple(item.value(canonical) for item in role_expressions)
     envelope = CalibratedNominalGridEnvelope(
@@ -776,6 +786,7 @@ def solve_calibrated_nominal_grid_envelope(
         phase_anchor_observation_ids=anchor_ids,
         retained_direct_constraint_rank=retained_direct_constraint_rank,
         terminal_limit=terminal_limit,
+        optical_compartment_limits=optical_compartment_limits,
     )
     return envelope, fit_state
 
@@ -796,6 +807,7 @@ def nominal_grid_evidence_id(
         covering_query_ids,
         *(() if fit_state.terminal_limit is None else (fit_state.terminal_limit.material_observation_id,
             fit_state.terminal_limit.measurement_query_id, fit_state.terminal_limit.limit_px)),
+        *(() if not fit_state.optical_compartment_limits else (fit_state.optical_compartment_limits,)),
     )
 
 

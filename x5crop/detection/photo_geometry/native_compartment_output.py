@@ -28,6 +28,24 @@ class NativeCompartmentOutputProtection:
             raise ValueError('photo compartment protection requires distinct native and measured geometries')
 
 
+@dataclass(frozen=True, slots=True)
+class NativeCompartmentFixedWindow:
+    """A fixed long-axis position bounded by adjacent measured photographs."""
+
+    long_start_px: FiniteInterval
+
+    def __post_init__(self):
+        if not isinstance(self.long_start_px, FiniteInterval):
+            raise ValueError("measured compartment window requires an original start interval")
+
+    def preferred_center(self, width_axis, fixed_size, mandatory):
+        long_index = int(width_axis == BoundaryAxis.Y)
+        short = tuple(point[1 - long_index] for point in mandatory)
+        short_center = (min(short) + max(short)) * .5
+        long_center = self.long_start_px.center + fixed_size.output_width_px * .5
+        return (short_center, long_center) if long_index else (long_center, short_center)
+
+
 def bound_native_compartment_output(original, canonical, *, lane_id, lane_ordinal, width_axis,
                                     source_extent, independent_aperture_positions, native_interval):
     """Restrict propagated uncertainty while preserving the visible fit and its raw boundaries."""
@@ -50,6 +68,76 @@ def bound_native_compartment_output(original, canonical, *, lane_id, lane_ordina
         return None
     return NativeCompartmentOutputProtection(lane_id, lane_ordinal, width_axis, source_extent,
         native_interval, independent_aperture_positions, original, protected)
+
+
+def cover_registered_optical_compartments(placement, outputs, intervals, projection):
+    """Cover all measured source photos and preserve independent direct requirements."""
+    from .output_model import BoundaryProtectionFact, fixed_output_rectangle, sampling_authority_bounds
+    from .template_output import _canonical_boundaries, _enclosing_support_aperture_risk, _expansion_px, _saturation_facts
+    from .template_raster_axis_coverage import neighbor_clear_window_starts
+
+    fit = placement.sequence_fit
+    state = fit.calibrated_nominal_grid_fit_state
+    if (not outputs or len(outputs) != len(intervals) or len(outputs) != placement.output_slot_count
+            or projection.placement_id != placement.placement_id
+            or len(projection.frame_states) != len(outputs) or placement.photo_frame_measurement_scope is not None
+            or state is None or state.optical_compartment_limits != tuple(long for long, _ in intervals[::fit.template.direction])):
+        return ()
+    axis = placement.width_axis
+    index = int(axis == BoundaryAxis.Y)
+    extent = outputs[0].source_extent
+    shape = (extent.width, extent.height) if index == 0 else (extent.height, extent.width)
+    authority = Box(0, 0, extent.width, extent.height)
+    if (any(left[0].maximum >= right[0].minimum for left, right in zip(intervals, intervals[1:]))
+            or any(not -.5 <= long.minimum < long.maximum <= shape[0] - .5
+                   or not -.5 <= short.minimum < short.maximum <= shape[1] - .5 for long, short in intervals)
+            or any(output.sampling_authority_box != authority or output.source_extent != extent
+                   or output.native_compartment_protection is not None or output.raster_axis_long_start_px is not None
+                   or output.compartment_window is not None or output.envelope.projection_id != projection.projection_id
+                   for output in outputs)):
+        return ()
+    direction = fit.template.direction
+    ordered = outputs[::direction]
+    mandatory_polygons = []
+    for original, (long, short) in zip(ordered, intervals, strict=True):
+        start = 2 * (original.lane_ordinal - 1)
+        independent = tuple(binding.full_position_interval_px for binding in fit.role_bindings[start:start + 2]
+                            if binding is not None)
+        canonical = original.envelope.canonical_source_footprint
+        if (any(not long.contains(point[index], epsilon=1e-8) for point in canonical)
+                or any(not (long.contains(item.minimum) and long.contains(item.maximum)) for item in independent)):
+            return ()
+        enclosed = bound_native_compartment_output(original.mandatory_source_footprint, canonical,
+            lane_id=original.lane_id, lane_ordinal=original.lane_ordinal, width_axis=axis, source_extent=extent,
+            independent_aperture_positions=independent, native_interval=long)
+        base = original.mandatory_source_footprint if enclosed is None else enclosed.bounded_mandatory
+        rectangle = tuple((normal, coordinate) if index else (coordinate, normal)
+                          for coordinate in (long.minimum, long.maximum) for normal in (short.minimum, short.maximum))
+        mandatory_polygons.append(convex_hull((*base, *rectangle)))
+    protected = tuple(FiniteInterval(min(point[index] for point in polygon), max(point[index] for point in polygon))
+                      for polygon in mandatory_polygons)
+    starts = neighbor_clear_window_starts(tuple(long for long, _ in intervals), protected,
+                                         outputs[0].fixed_size.output_width_px, shape[0])
+    if starts is None:
+        return ()
+    windows = []
+    for frame, original, mandatory, start in zip(placement.frames[::direction], ordered, mandatory_polygons, starts,
+                                                  strict=True):
+        fixed = NativeCompartmentFixedWindow(start)
+        requested = fixed_output_rectangle(original.fixed_size, axis, mandatory, extent,
+                    preferred_center=fixed.preferred_center(axis, original.fixed_size, mandatory))
+        saturation = _saturation_facts(requested, mandatory, authority, extent)
+        required = (clip_convex_polygon_to_bounds(requested, sampling_authority_bounds(authority, extent))
+                    if saturation and all(fact.source_boundary for fact in saturation) else requested)
+        boundaries = _canonical_boundaries(frame)
+        protections = tuple(BoundaryProtectionFact(fact.role, fact.measurement_expansion_px,
+            fact.local_boundary_residual_px, _expansion_px(boundaries[fact.role], mandatory))
+            for fact in original.boundary_protections)
+        windows.append(replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
+            required_source_footprint=required, boundary_protections=protections, saturation_facts=saturation,
+            enclosing_support_aperture_risk=_enclosing_support_aperture_risk(placement, frame, projection, requested=requested),
+            compartment_window=fixed))
+    return tuple(windows[::direction])
 
 
 def cover_optical_compartments(placement, outputs, protection):

@@ -20,7 +20,9 @@ from ...geometry.convex import (
     signed_area,
 )
 from .line_observations import SourceCoordinateLine
-from .native_compartment_output import NativeCompartmentOutputProtection, bound_native_compartment_output
+from .native_compartment_output import (
+    NativeCompartmentFixedWindow, NativeCompartmentOutputProtection, bound_native_compartment_output,
+)
 from .source_geometry import SourceFixedOutputSize
 from .template_model import SequenceRoleLineEvidence
 from .model import (
@@ -482,6 +484,9 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
     if isinstance(output, OutputFootprint) and output.raster_axis_long_start_px is not None:
         preferred = raster_axis_window_center(output.fixed_size, output.width_axis,
             output.source_extent, output.raster_axis_long_start_px)
+    if isinstance(output, OutputFootprint) and output.compartment_window is not None:
+        preferred = output.compartment_window.preferred_center(
+            output.width_axis, output.fixed_size, output.mandatory_source_footprint)
     expected_window = fixed_output_rectangle(output.fixed_size, output.width_axis,
         output.mandatory_source_footprint, output.source_extent, preferred_center=preferred)
     if output.requested_source_footprint != expected_window:
@@ -547,6 +552,7 @@ class OutputFootprint:
     authority_profile_id: str
     raster_axis_long_start_px: FiniteInterval | None = None
     native_compartment_protection: NativeCompartmentOutputProtection | None = None
+    compartment_window: NativeCompartmentFixedWindow | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.fixed_size, SourceFixedOutputSize):
@@ -560,6 +566,15 @@ class OutputFootprint:
                 or self.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR
                 or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height)):
             raise ValueError("whole-axis footprint requires typed positioning on the real source")
+        if self.compartment_window is not None:
+            if (not isinstance(self.compartment_window, NativeCompartmentFixedWindow)
+                    or self.raster_axis_long_start_px is not None or self.native_compartment_protection is not None
+                    or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height)):
+                raise ValueError("compartment window requires independent full-source positioning")
+            index = int(self.width_axis == BoundaryAxis.Y)
+            first = min(point[index] for point in self.requested_source_footprint)
+            if not self.compartment_window.long_start_px.contains(first, epsilon=1.0e-8):
+                raise ValueError("compartment window left the measured neighbor bounds")
         native = self.native_compartment_protection
         if native is not None:
             if (not isinstance(native, NativeCompartmentOutputProtection)

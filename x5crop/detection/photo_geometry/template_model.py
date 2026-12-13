@@ -1508,6 +1508,13 @@ class SequenceFit:
             raise ValueError("one physical edge cannot prove two contacts")
         nominal_state = self.calibrated_nominal_grid_fit_state
         if nominal_state is not None:
+            limits = nominal_state.optical_compartment_limits
+            ordered_limits = limits[::self.template.direction]
+            if limits and (len(limits) != self.template.count or any(
+                    not limits[index // 2].contains(point, epsilon=1e-8)
+                    for index, point in enumerate(self.model_role_positions_px))
+                    or any(left.maximum >= right.minimum for left, right in zip(ordered_limits, ordered_limits[1:]))):
+                raise ValueError("nominal Grid lost its ordered optical compartment limits")
             terminal = nominal_state.terminal_limit
             if terminal is not None and (terminal.role_index != len(self.role_bindings) - 1
                     or terminal.direction != self.template.direction

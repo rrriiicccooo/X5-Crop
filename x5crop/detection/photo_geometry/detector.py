@@ -267,6 +267,7 @@ def _materialize_placement_proposal(
     placement: FormatPlacement,
     *,
     layout: str,
+    capture_projection=None,
 ) -> tuple[TemplatePlacementProposal, int]:
     """Project one existing placement once, without granting output authority."""
 
@@ -286,6 +287,8 @@ def _materialize_placement_proposal(
                     layout=layout,
                 )
             )
+        if capture_projection is not None:
+            capture_projection(projection)
     except ValueError as error:
         outputs = []
         failure = failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE, detail=str(error))
@@ -444,9 +447,13 @@ def reconstruct_photo_geometry(
         )
         proposal = None
         proposal_output_evaluations = 0
+        optical_projection = []
         if best is not None:
+            ordinals = lane.native_divider_ordinals
             proposal, proposal_output_evaluations = _materialize_placement_proposal(
                 lane, best, layout=layout,
+                capture_projection=(optical_projection.append if ordinals is not None and ordinals.clipped_optical is not None
+                                    else None),
             )
         alternatives = []
         for placement in (runner, cross_runner, family_proposal):
@@ -459,10 +466,11 @@ def reconstruct_photo_geometry(
             proposal_output_evaluations += evaluations
         primary_qualification = qualify_current_primary(lane, proposal, best, source_reconciliation,
             available_temporary_bytes=max(0, lane.measurement_plan.pixel_bounds.max_peak_temporary_bytes
-                - current_output_parent_live_temporary_bytes(lane)))
+                - current_output_parent_live_temporary_bytes(lane)),
+            optical_projection=optical_projection[0] if optical_projection else None)
         proof = primary_qualification.evidence
-        raster_output = proof is not None and proof.raster_axis_coverage is not None
-        if raster_output:
+        bounded_output = proof is not None and (proof.raster_axis_coverage is not None or bool(proof.optical_original_outputs))
+        if bounded_output:
             proposal = replace(proposal, output_footprints=proof.outputs, direct_use_budget_assessments=proof.budgets,
                 acceptability_features=build_placement_acceptability_features(best, proof.outputs, proof.budgets))
         common_h_output = None

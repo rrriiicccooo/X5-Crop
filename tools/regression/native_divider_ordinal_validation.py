@@ -12,6 +12,9 @@ from x5crop.detection.photo_geometry.model import (
 from x5crop.detection.photo_geometry.native_aperture_raster import (
     _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
 )
+from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import (
+    _read_rgb as read_optical_rgb, clipped_optical_terminal_plan, measure_clipped_optical_compartments,
+)
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentWork
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
     DividerOrdinalMeasurement, divider_stock_trace_intervals, match_divider_stock_runs,
@@ -69,6 +72,18 @@ def _validate_committed_roles(proof, lane, *, read_proof):
         raise ValueError('phase scopes changed their original native divider ordinals')
 
 
+def _finish_replay(proof, budget, work_data, lane, read_proof):
+    scan = budget.next
+    if scan is None or scan.stage != NativeCompartmentStage.SOURCE_MEMBERSHIP or scan.new_retained_byte_bound:
+        raise ValueError('divider proof has no paid source role check')
+    budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, scan.value_visit_bound,
+                   scan.live_byte_bound - budget.budget.retained_bytes)
+    if budget.next is not None or work_data.retained_bytes != budget.budget.retained_bytes:
+        raise ValueError('divider proof changed its complete work cursor')
+    _validate_committed_roles(proof, lane, read_proof=read_proof)
+    return proof
+
+
 def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     raw=lane.get('native_divider_ordinals')
     work_value=lane['native_divider_work']
@@ -92,6 +107,18 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
     template=compiled.template_spec
     budget=_RasterWorkReplay(work_data)
     reserve_divider_ordinal_plan(data.query,edges,data.points,data.raw_bands,budget)
+    optical = proof.clipped_optical
+    if optical is not None:
+        ends = read_optical_rgb(optical.source_end_rgb_hex, (2, len(data.query.trace_positions_px)))
+        source_plan = clipped_optical_terminal_plan(ends, shape, data.query, occupancy, edges, data.points, template)
+        if source_plan is None:
+            raise ValueError('optical compartment lost its registered opaque TIFF end')
+        measured = measure_clipped_optical_compartments(None, ends, source_plan, shape, data.query, occupancy, edges,
+            all_edges, data.points, data.raw_bands, original, template, budget, replay=optical,
+            replay_scene_colors=replay_measured_scene_cells, original_scene_colors=proof.original_scene_colors)
+        if measured != (optical, proof.original_scene_colors, proof.partition, proof.roles):
+            raise ValueError('clipped optical compartments changed their complete original photo association')
+        return _finish_replay(proof, budget, work_data, lane, read_proof)
     source_plans = source_divider_plans(data.query, shape, edges, data.points, template.gap_prior_px.maximum)
     selected=plan_divider_stock(shape,data.query,all_edges,data.points,data.raw_bands,template.gap_prior_px.maximum,budget)
     stock=proof.stock
@@ -130,15 +157,7 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof):
         tuple(parent for _,_,parent in cells),positions,allow_scene_role_refutation=False)
     if roles!=proof.roles:
         raise ValueError('divider proof changed the registered original role evidence')
-    scan=budget.next
-    if scan is None or scan.stage!=NativeCompartmentStage.SOURCE_MEMBERSHIP or scan.new_retained_byte_bound:
-        raise ValueError('divider proof has no paid source role check')
-    budget.reserve(NativeCompartmentStage.SOURCE_MEMBERSHIP, scan.value_visit_bound,
-                   scan.live_byte_bound - budget.budget.retained_bytes)
-    if budget.next is not None or work_data.retained_bytes!=budget.budget.retained_bytes:
-        raise ValueError('divider proof changed its complete work cursor')
-    _validate_committed_roles(proof,lane,read_proof=read_proof)
-    return proof
+    return _finish_replay(proof, budget, work_data, lane, read_proof)
 
 
 def validate_divider_ordinals_source_pixels(source,lane,measurement,compiled,*,read_proof):

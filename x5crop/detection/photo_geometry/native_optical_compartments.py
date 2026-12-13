@@ -11,7 +11,7 @@ from .native_aperture_raster import _scene_cells
 from .native_compartment_work import NativeCompartmentStage, NativeCompartmentWork
 from .native_contact_separator import (
     _both_rails_reach_exterior, _complete_stock_core, _observe_stock_color,
-    reserve_spectral_contact_core, spectral_contact_core_preflight,
+    observed_stock_rail_contacts, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
 from .native_contact_separator_model import NativeContactExteriorAnchor, NativeOpticalRailSide
 from .native_material_compartments import (
@@ -136,14 +136,19 @@ def _bridge_column(rgb, stock, side, upper, kernels):
     return edge if bridge is not None else None
 
 
-def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False):
+def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False,
+                       retain_connected_contacts=False):
     sites = classified.size
     if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE, 4096 + 320 * sites,
                         8192 + 72 * sites, retain=sites):
         return None
     stock = _complete_stock_core(plan, classified)
-    witness = None if stock is None else _both_rails_reach_exterior(
-        plan,rgb,stock,include_optical_limits=include_exact_rails)
+    if stock is None:
+        return None
+    contacts = (observed_stock_rail_contacts(plan, rgb, stock, retain_depths=True)
+                if retain_connected_contacts else None)
+    witness = _both_rails_reach_exterior(
+        plan, rgb, stock, include_optical_limits=include_exact_rails, observed_contacts=contacts)
     if witness is None or not witness[2]:
         return None
     extent, exact_anchor, sides = witness
@@ -153,7 +158,7 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
     patched = stock.copy()
     closed = []
     rows = range(round(extent.minimum + .5) - first, round(extent.maximum + .5) - first)
-    for row in rows:
+    def attach(row):
         raw = rgb[row]
         material = stock[row]
         before = _bridge_column(raw, material, sides[0], maximum, plan.exterior_kernels)
@@ -161,10 +166,23 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
         if before is not None and after is not None:
             patched[row, :before] = True
             patched[row, len(raw) - after:] = True
+            return True
+        return False
+
+    for row in rows:
+        if attach(row):
             closed.append(row)
     for _, group in groupby(enumerate(closed), key=lambda entry: entry[1] - entry[0]):
         joined = tuple(row for _, row in group)
         if len(joined) >= plan.short_kernel:
+            if contacts is not None:
+                gap = plan.exterior_kernels[2]
+                for row, _, _, depths in contacts:
+                    if row not in rows and all(
+                            np.any((positions >= side.outer_depths[0] - gap)
+                                   & (positions <= side.outer_depths[1] + gap))
+                            for positions, side in zip(depths, sides, strict=True)):
+                        attach(row)
             return _OpticalWall(first, patched, FiniteInterval(first + joined[0] - .5, first + joined[-1] + .5),
                                 sides, exact_anchor)
     return None

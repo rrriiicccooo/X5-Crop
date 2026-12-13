@@ -11,6 +11,9 @@ from .model import (
     independent_spatial_support_count,
 )
 from .native_aperture_raster import RasterDividerPlan, _scene_cells, stock_reference_sampling
+from .native_clipped_optical_ordinals import (
+    ClippedOpticalCompartmentRead, clipped_optical_terminal_plan, measure_clipped_optical_compartments,
+)
 from .native_compartment_work import NativeCompartmentStage
 from .native_contact_separator import (
     _both_rails_reach_exterior, _complete_stock_core, _observe_stock_color,
@@ -58,17 +61,27 @@ class DividerOrdinalMeasurement:
     query_id: str
     width_axis: BoundaryAxis
     source_shape: tuple[int, int]
-    stock: DividerStockReference
+    stock: DividerStockReference | None
     stripe_medians_hex: str
     dividers: tuple[SourceDividerRead, ...]
     original_scene_colors: tuple[tuple[Box, ObservationId, tuple[float, float, float]], ...]
     partition: NativeMaterialPartition
     roles: NativeOrdinalRoleEvidence
+    clipped_optical: ClippedOpticalCompartmentRead | None = None
 
     def __post_init__(self) -> None:
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis)
-                or len(self.dividers) != len(self.partition.compartments) - 1
+                or (self.clipped_optical is None) != (self.stock is not None)
+                or self.roles.complete_optical_compartments != (self.clipped_optical is not None)
+                or (len(self.dividers) if self.clipped_optical is None else len(self.clipped_optical.divider_rgb_hex))
+                    != len(self.partition.compartments) - 1
+                or self.clipped_optical is not None and (self.dividers or self.stripe_medians_hex
+                    or not self.roles.verified_terminal_scenes or self.roles.allow_scene_role_refutation
+                    or self.source_id != self.clipped_optical.exterior.plan.source_id
+                    or self.lane_id != self.clipped_optical.exterior.plan.lane_id
+                    or tuple(long for long, _ in self.clipped_optical.photo_intervals) != tuple(
+                        part.source_normal_extent_px for part in self.partition.compartments))
                 or self.roles.compartments != self.partition.compartments
                 or any(read.plan.source_shape != self.source_shape for read in self.dividers)
                 or any(a.plan.core_interval[1] >= b.plan.core_interval[0]
@@ -219,6 +232,18 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
             or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work)):
         return None
     source = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
+    traces = np.asarray(query.trace_positions_px)
+    source_end_rgb = source[np.array([0, len(source) - 1])[:, None], traces]
+    clipped_plan = clipped_optical_terminal_plan(source_end_rgb, source.shape[:2], query, occupancy,
+                                                sequence_edges, raw, template)
+    if clipped_plan is not None:
+        result = measure_clipped_optical_compartments(source, source_end_rgb, clipped_plan, source.shape[:2], query,
+            occupancy, sequence_edges, all_edges, raw, raw_bands, measurements, template, work)
+        if result is None:
+            return None
+        clipped, colors, partition, roles = result
+        return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
+                                        source.shape[:2], None, "", (), colors, partition, roles, clipped)
     maximum_gap = template.gap_prior_px.maximum
     plans = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap)
     if len(plans) < template.count - 1:

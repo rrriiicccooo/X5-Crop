@@ -69,7 +69,7 @@ def read_current_cross_recovery_source(lane, *, source_output_count, read_proof)
 
 def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, source_id, read_proof,
                                      common_phase_selected=False, optical_window=None, terminal_stock=None,
-                                     source_extent=None, pixel_bounds=None):
+                                     source_extent=None, pixel_bounds=None, divider_ordinals=None):
     capture, qualification = read_current_output_records(lane, read_proof=read_proof)
     source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
     if capture is not None and (
@@ -111,6 +111,15 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
     if evidence.optical_ordinal_protection is not None and (
             evidence.optical_ordinal_protection!=optical_window or lane['phase_status']!='resolved'):
         raise ValueError('whole short-axis output lost its original terminal and divider measurements')
+    optical = evidence.measured_optical_windows
+    if optical is not None:
+        clipped = None if divider_ordinals is None else divider_ordinals.clipped_optical
+        if (clipped is None or lane['phase_status'] != 'resolved'
+                or (optical.source_id, optical.lane_id, optical.query_id, optical.width_axis, optical.intervals) != (
+                    source_id, divider_ordinals.lane_id, divider_ordinals.query_id,
+                    divider_ordinals.width_axis, clipped.photo_intervals)):
+            raise ValueError('optical windows borrowed another original source compartment measurement')
+        _validate_measured_optical_crop(evidence)
     if evidence.optical_attempt is not None:
         from .native_optical_compartment_validation import validate_optical_compartment_attempt
 
@@ -179,6 +188,27 @@ def _validate_scanner_stock_original_crop(evidence):
         raise ValueError('scanner stock changed its original long-axis crop requirements')
 
 
+def _validate_measured_optical_crop(evidence):
+    from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
+    from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry, joint_placement_envelope
+    from x5crop.run_local_identity import source_identity_scope
+
+    optical = evidence.measured_optical_windows
+    placement = evidence.placement
+    original = evidence.optical_original_outputs or evidence.outputs
+    with source_identity_scope():
+        projection = replace(project_format_placement(placement), projection_id=optical.projection.projection_id)
+        if projection != optical.projection:
+            raise ValueError('optical windows changed the original joint fit states')
+        rebuilt = tuple(replace(_output_footprint_from_geometry(placement, projection, frame=frame,
+            envelope=joint_placement_envelope(placement, projection, frame.lane_ordinal),
+            source_extent=saved.source_extent, authority=saved.sampling_authority_box,
+            authority_profile_id=saved.authority_profile_id), geometry_id=saved.geometry_id)
+            for frame, saved in zip(placement.frames, original, strict=True))
+    if rebuilt != original:
+        raise ValueError('optical windows changed their original placement requirements')
+
+
 def validate_current_output_context(lane, production, prepared, *, layout, read_proof):
     """Replay actual registry/fees, retaining the recorded native/Grid result."""
     for name in ('initial_cross_source_input', 'initial_cross_source_input_work_bound',
@@ -240,7 +270,7 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
                 or receipt.persistent_input_bytes != expected.persistent_input_bytes
                 or receipt.maximum_temporary_bytes != expected.maximum_temporary_bytes):
             raise ValueError('optical protection changed its remaining source allowance')
-    if evidence.optical_original_outputs:
+    if evidence.optical_original_outputs and evidence.measured_optical_windows is None:
         from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
         from x5crop.detection.photo_geometry.template_output import output_footprint_from_template_placement
         from x5crop.run_local_identity import source_identity_scope
@@ -297,7 +327,9 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     check_bytes = output_qualification_bytes_bound(roles)
     retained = admission_proof_bytes_bound(roles) + plan.context_bytes + grid_bytes + check_bytes + raster_bytes
     peak = max(plan.peak_bytes+raster_bytes, retained + max(grid_bytes, check_bytes))
-    if (not plan.admitted or work.planning_work_bound != base_planning+plan.planning_work
+    optical = evidence.measured_optical_windows
+    optical_visits, optical_bytes = (0, 0) if optical is None else optical.work_bounds
+    if (not plan.admitted or work.planning_work_bound != base_planning+plan.planning_work + optical_visits
             or work.membership_check_work_bound != plan.work
-            or work.retained_byte_bound != retained or work.peak_temporary_byte_bound != peak):
+            or work.retained_byte_bound != retained + optical_bytes or work.peak_temporary_byte_bound != peak + optical_bytes):
         raise ValueError('current primary geometry changed its complete metadata work or live proof bodies')

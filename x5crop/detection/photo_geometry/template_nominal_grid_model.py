@@ -156,6 +156,7 @@ class CalibratedNominalGridFitState:
     phase_anchor_observation_ids: tuple[ObservationId, ...]
     retained_direct_constraint_rank: int
     terminal_limit: NativeNominalGridTerminalLimit | None = None
+    optical_compartment_limits: tuple[FiniteInterval, ...] = ()
 
     def __post_init__(self) -> None:
         nominal_grid_shared_anchor_roles(
@@ -173,6 +174,8 @@ class CalibratedNominalGridFitState:
             )
             or not 0 <= self.retained_direct_constraint_rank <= 3
             or self.terminal_limit is not None and not isinstance(self.terminal_limit, NativeNominalGridTerminalLimit)
+            or any(not isinstance(item, FiniteInterval) or item.width <= 0 for item in self.optical_compartment_limits)
+            or self.optical_compartment_limits and len(self.optical_compartment_limits) < 2
         ):
             raise ValueError("calibrated nominal Grid fit state is invalid")
 
