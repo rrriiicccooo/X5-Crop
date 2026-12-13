@@ -7,7 +7,7 @@ import numpy as np
 from .model import NATIVE_CODE
 
 
-def _scanner_stock_contact(profile, stock, palette, kernels):
+def _scanner_stock_contact(profile, stock, palette, kernels, *, continuous_edge=False):
     local, broad, gap = kernels
     material = np.flatnonzero(stock)
     if not material.size:
@@ -15,11 +15,13 @@ def _scanner_stock_contact(profile, stock, palette, kernels):
     side = int(material[0])
     if side == 0 and stock[:broad + gap].all():
         return 0
-    exterior = np.all(profile == palette, axis=1)
+    # A plateau beyond the first stock sample cannot be an exterior.
+    exterior = np.all(profile[:side + 1] == palette, axis=1)
     if not exterior[0] or exterior.all():
         return None
     last_exterior = int(np.argmin(exterior))
-    if (not gap <= last_exterior <= side <= last_exterior + 2 * gap or side + broad > len(profile)
+    minimum = 1 if continuous_edge else gap
+    if (not minimum <= last_exterior <= side <= last_exterior + 2 * gap or side + broad > len(profile)
             or not stock[side:side + gap].all()):
         return None
     # A near-edge scanner margin can be shorter than a wide kernel. The

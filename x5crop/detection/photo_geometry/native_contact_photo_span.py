@@ -345,15 +345,21 @@ def _signed_front_labels(plan, median, polarity, face):
     return normal, label(signed)[0]
 
 
-def _face_ray_contacts(plan, face, median, stock, photo):
+def _face_ray_contacts(plan, face, median, stock, photo, *, require_one_front=False):
     normal, signed = _signed_front_labels(plan, median, face.polarity, face)
     first, top = plan.source_box.left, plan.source_box.top
     gap = plan.short_kernel
+    front = None
     for ray in face.rays:
         x = ray.trace_px - first
         cell = x // plan.stride
         possible = (ray.position_px.minimum <= normal) & (normal <= ray.position_px.maximum)
         contours = set(signed[possible, cell]) - {0}
+        if require_one_front:
+            if len(contours) != 1 or front is not None and front not in contours:
+                yield ray.trace_px, {}
+                return
+            front, = contours
         available = {}
         for contour in contours:
             real = normal[possible & (signed[:, cell] == contour)]

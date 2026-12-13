@@ -196,6 +196,7 @@ def _placements(
     legal_projection_outcomes = {
         PhaseCandidateProjectionOutcome.UNCHANGED,
         PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+        PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT,
         PhaseCandidateProjectionOutcome.PROJECTED,
         PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
     }

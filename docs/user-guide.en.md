@@ -476,6 +476,11 @@ film-base separator reaches the TIFF edge or continuous scanner background, adja
 that film-base area. The fixed-margin rule below applies when the photos are closer together.
 If every separator reaches the same TIFF edge, X5 Crop checks the scanner background on the opposite side and
 at both ends of the strip to verify the visible extent of each photo.
+When photos are spaced farther apart than expected, X5 Crop checks their spacing and order against measured
+edges from several photos. It also checks whether a narrow strip of film base connects the photo to the scanner
+background. If the scan ends partway through a separator transition, the program requires independent background
+measurements at other separators and both ends of the strip. It keeps the entire transition in both adjacent crops
+at the fixed crop size. Insufficient evidence sends the scan to review.
 Before fitting a non-overlapping sequence, the program checks whether adjacent boundaries can retain their order,
 so a clearly conflicting pair does not distort other photo positions. Uncertain ranges remain subject to review;
 actual overlaps are assessed using independent overlap evidence.

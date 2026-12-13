@@ -19,6 +19,13 @@ from .template_placement import FormatPlacement, PositionSource
 class ScannerStockAxisInput:
     measured_photo_limits: tuple[FiniteInterval, ...]
     original_long_protection: tuple[FiniteInterval, ...]
+    original_vertex_counts: tuple[int, ...]
+    shared_contacts: tuple[tuple[int, FiniteInterval], ...] = ()
+
+    def __post_init__(self):
+        if (len(self.original_vertex_counts) != len(self.original_long_protection)
+                or any(type(count) is not int or count < 3 for count in self.original_vertex_counts)):
+            raise ValueError("scanner stock needs the vertices of every original footprint")
 
 
 @dataclass(frozen=True)
@@ -60,7 +67,15 @@ def _shift_by_width(interval, width, sign):
     return FiniteInterval(interval.minimum - width.maximum, interval.maximum - width.minimum)
 
 
-def raster_axis_coverage_bounds(placement):
+def raster_axis_coverage_bounds(placement, *, scanner_stock=None):
+    if scanner_stock is not None:
+        # The measured partition consumes the existing mandatory polygon
+        # once per axis extremum. It never reprojects the native line regions.
+        count = len(placement.frames)
+        if len(scanner_stock.original_vertex_counts) != count:
+            raise ValueError("scanner stock lost a mandatory footprint")
+        vertices = sum(scanner_stock.original_vertex_counts)
+        return 4096 + 4096 * count + 512 * vertices, 8192 + 4096 * count + 256 * vertices
     vertices = []
     for frame in placement.frames:
         for boundary in (frame.start, frame.end):
@@ -161,11 +176,12 @@ def raster_long_window_starts(ordered, requested_width, source_length):
     return tuple(starts)
 
 
-def scanner_stock_axis_input(outputs, photo_limits, width_axis):
+def scanner_stock_axis_input(outputs, photo_limits, width_axis, *, shared_contacts=()):
     axis = int(width_axis == BoundaryAxis.Y)
     return ScannerStockAxisInput(photo_limits, tuple(
         FiniteInterval(min(point[axis] for point in output.mandatory_source_footprint),
-                       max(point[axis] for point in output.mandatory_source_footprint)) for output in outputs))
+                       max(point[axis] for point in output.mandatory_source_footprint)) for output in outputs),
+        tuple(len(output.mandatory_source_footprint) for output in outputs), shared_contacts)
 
 
 def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
@@ -193,6 +209,18 @@ def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):
     protected = tuple(FiniteInterval(max(-.5, min(actual.minimum, original.minimum)),
                                     min(source_maximum, max(actual.maximum, original.maximum)))
                       for actual, original in zip(visible, requirements, strict=True))
+    if measured.shared_contacts:
+        # A clipped short-side transition can split the original component
+        # but provides no crop limit. Preserve every such pixel in both crops.
+        expanded = list(protected)
+        for ordinal, band in measured.shared_contacts:
+            if (not 1 <= ordinal < count or not visible[ordinal - 1].maximum <= band.minimum
+                    < band.maximum <= visible[ordinal].minimum):
+                return None
+            left, right = expanded[ordinal - 1:ordinal + 1]
+            expanded[ordinal - 1] = FiniteInterval(left.minimum, max(left.maximum, band.maximum))
+            expanded[ordinal] = FiniteInterval(min(right.minimum, band.minimum), right.maximum)
+        protected = tuple(expanded)
     starts = fixed_compartment_window_starts(visible, protected, size.output_width_px, long_length)
     if starts is None:
         return None

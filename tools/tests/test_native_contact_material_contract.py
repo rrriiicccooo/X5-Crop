@@ -227,7 +227,7 @@ class TerminalStockExteriorTest(unittest.TestCase):
                     Box(trace - 1, picture[0], trace + 1, picture[1]), index) for index, trace in enumerate(traces))
                 plan = SimpleNamespace(increasing=increasing, source_shape=(height, width),
                     outer_read_interval=(0, height), source_box=Box(0, 0, width, height), source_exterior=None,
-                    exterior_trace_ranges=(), short_kernel=4, inner_face=original_face(36),
+                    exterior_trace_ranges=(), narrow_band=False, short_kernel=4, inner_face=original_face(36),
                     outer_face=original_face(73), scene_cells=cells)
                 original = source if increasing else source[::-1]
                 profiles = original[:, traces].transpose(1, 0, 2)

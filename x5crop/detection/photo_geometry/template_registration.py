@@ -123,27 +123,33 @@ def membership_projection_coverage(
     for binding in solver_bindings:
         observation = by_id.get(binding.observation_id)
         if observation is not None and binding.has_independent_spatial_support:
-            union = raw_keys.get(observation.observation_id)
-            if union is None:
-                union = tuple(sorted(observation.transition_ids, key=str))
-                raw_keys[observation.observation_id] = union
-            represented.setdefault((binding.role, union), []).append(binding.observation_id)
-    represented = {key: tuple(sorted(identities, key=str)) for key, identities in represented.items()}
+            raw = raw_keys.get(observation.observation_id)
+            if raw is None:
+                raw = frozenset(observation.transition_ids)
+                if len(raw) != len(observation.transition_ids):
+                    return None
+                raw_keys[observation.observation_id] = raw
+            represented.setdefault((binding.role, raw), []).append(binding.observation_id)
+    # Only the complete literal set and role identify the union. Keep all
+    # solver alternatives and reuse its sorted proof for every matching group.
+    represented = {key: (tuple(sorted(key[1], key=str)), tuple(sorted(identities, key=str)))
+                   for key, identities in represented.items()}
     coverage = []
     for scope in receipt.scopes:
         anchors = set(scope.anchor_observation_ids)
         for members in scope.maximal_member_groups:
             if any(identity not in by_id for identity in members):
                 return None
-            union = tuple(sorted({raw for identity in members for raw in by_id[identity].transition_ids}, key=str))
+            raw = frozenset(transition for identity in members for transition in by_id[identity].transition_ids)
+            match = represented.get((scope.role, raw))
+            if not match:
+                return None
+            union, identities = match
             if scope.anchor_policy==MembershipAnchorPolicy.ALTERNATIVES and not anchors.intersection(members):
                 key=scope.parent_family_id,scope.role,members,union
                 if key not in refs:
                     return None
                 refs.remove(key)
-            identities = represented.get((scope.role, union))
-            if not identities:
-                return None
             coverage.append(MembershipProjectionCoverage(scope.parent_family_id, scope.role, members, union, identities))
     return tuple(coverage) if not refs else None
 

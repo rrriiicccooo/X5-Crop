@@ -397,6 +397,18 @@ def fit_template_phase_candidate_with_adjacency_relations(
         derive_adjacency_relations,
     )
 
+    # A local line can name a possible partner without independently
+    # locating it. Resolve its coordinate authority before a measured
+    # pitch is replaced by a chain of local advances.
+    if (normal.best.pitch_fit.gap_interval_px.minimum > template.gap_prior_px.maximum
+            and any(binding is not None and binding.use == SequenceBindingUse.LOCAL_REFINEMENT
+                    for binding in normal.best.role_bindings)):
+        normal = _refinement._project_retained_late_local_refinements(
+            normal, phase_input, allow_direct_rank=True)
+        if normal.status != PhaseFitStatus.RESOLVED or normal.best is None:
+            assessed = _refinement._attach_selected_candidate_authorities(
+                normal, phase_input, directly_observed_ordinals=())
+            return TemplatePhaseCandidateCompetition(assessed, ())
     initial_coverage = assess_adjacency_observation_coverage(
         normal.best,
         phase_input.sequence_measurement_sets,

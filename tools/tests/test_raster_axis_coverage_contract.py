@@ -9,6 +9,7 @@ from x5crop.detection.photo_geometry.native_stock_raster_boundary import close_s
 from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
 from x5crop.detection.photo_geometry.template_raster_axis_coverage import (
     ScannerStockAxisInput, fixed_compartment_window_starts, plan_scanner_stock_axis_coverage, raster_long_window_starts,
+    raster_axis_coverage_bounds,
 )
 
 
@@ -40,14 +41,26 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         measured = (FiniteInterval(10., 50.), FiniteInterval(62., 102.))
         original = (FiniteInterval(5., 52.), FiniteInterval(55., 105.))
         extent = WorkspaceExtent(140, 100)
-        result = plan_scanner_stock_axis_coverage(placement, phase, extent, ScannerStockAxisInput(measured, original))
+        scan = ScannerStockAxisInput(measured, original, (4, 6))
+        result = plan_scanner_stock_axis_coverage(placement, phase, extent, scan)
+        self.assertEqual(raster_axis_coverage_bounds(SimpleNamespace(frames=(None, None)), scanner_stock=scan),
+                         (4096 + 8192 + 5120, 8192 + 8192 + 2560))
+        with self.assertRaises(ValueError):
+            raster_axis_coverage_bounds(SimpleNamespace(frames=(None,)), scanner_stock=scan)
+        with self.assertRaises(ValueError):
+            ScannerStockAxisInput(measured, original, (4,))
         self.assertEqual(result.requested_long_start_intervals_px,
                          (FiniteInterval(-.5, 1.), FiniteInterval(51., 55.)))
         self.assertEqual(result.required_long_intervals_px, original)
+        shared = ScannerStockAxisInput(measured, original, (4, 6), ((1, FiniteInterval(52., 60.)),))
+        both = plan_scanner_stock_axis_coverage(placement, phase, extent, shared)
+        self.assertEqual(both.required_long_intervals_px, (FiniteInterval(5., 60.), FiniteInterval(52., 105.)))
+        outside = ScannerStockAxisInput(measured, original, (4, 6), ((1, FiniteInterval(49., 60.)),))
+        self.assertIsNone(plan_scanner_stock_axis_coverage(placement, phase, extent, outside))
 
         reaches_neighbor = (FiniteInterval(5., 62.2), original[1])
         self.assertIsNone(plan_scanner_stock_axis_coverage(
-            placement, phase, extent, ScannerStockAxisInput(measured, reaches_neighbor)))
+            placement, phase, extent, ScannerStockAxisInput(measured, reaches_neighbor, (4, 6))))
 
     def test_fixed_border_can_extend_into_a_neighbor_after_full_photo_protection(self):
         measured = (FiniteInterval(10., 38.), FiniteInterval(40., 71.), FiniteInterval(74., 106.))

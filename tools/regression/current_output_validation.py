@@ -213,7 +213,8 @@ def _validate_scanner_stock_original_crop(evidence):
             source_extent=output.source_extent, authority=output.sampling_authority_box,
             authority_profile_id=output.authority_profile_id)
             for frame, output in zip(placement.frames, evidence.outputs, strict=True))
-    if scanner_stock_axis_input(originals, saved.measured_photo_limits, placement.width_axis) != saved:
+    if scanner_stock_axis_input(originals, saved.measured_photo_limits, placement.width_axis,
+                               shared_contacts=saved.shared_contacts) != saved:
         raise ValueError('scanner stock changed its original long-axis crop requirements')
 
 
@@ -351,7 +352,8 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
         if (phase.status.value != 'resolved'
                 or evidence.raster_axis_coverage.source_extent != prepared.phase_input.source_domain.source_extent):
             raise ValueError('whole-axis geometry borrowed another phase or raster')
-        raster_visits, raster_bytes = raster_axis_coverage_bounds(evidence.placement)
+        raster_visits, raster_bytes = raster_axis_coverage_bounds(
+            evidence.placement, scanner_stock=evidence.raster_axis_coverage.scanner_stock)
         base_planning += raster_visits
     plan = _membership_plan(prepared,
         maximum_work_units=max(0, reserve-work.input_capture_work_bound-base_planning),

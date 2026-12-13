@@ -29,10 +29,11 @@ from .template_nominal_grid_authority import (
 )
 from .template_nominal_grid_model import CalibratedNominalGridPrior, NativeNominalGridTerminalLimit
 from .template_direct_role_authority import (
+    DirectRoleAuthorityBasis,
     DirectRoleAuthorityFact,
     DirectRoleBindingAuthority,
 )
-from .template_lattice_authority import direct_role_constraint_rank
+from .template_lattice_authority import direct_role_constraint_rank, measured_anchor_gap
 from .template_phase_model import (
     PhaseCandidateAuthorityProjection,
     PhaseCandidateProjectionBasis,
@@ -559,15 +560,24 @@ def project_candidate_to_authorized_direct_roles(
         and 2 * frame_index + 1 not in retained_role_indices
         for frame_index in range(template.count)
     )
-    if (
+    unchanged = (
         authority.state == EvidenceState.SUPPORTED
         and retained_rank == 3
         and not complete_frame_unobserved
         and relations == candidate.fit.adjacency_relations
         and terminal_limit is None
         and not optical_compartment_limits
-    ):
-        return candidate, PhaseCandidateAuthorityProjection(
+    )
+    measured_gap = None
+    if (not relations and retained_rank == 3 and not complete_frame_unobserved
+            and terminal_limit is None and not optical_compartment_limits and not retained_local_bindings
+            and (unchanged and not candidate.residual_compatible
+                 or projected_out and candidate.fit.pitch_fit.gap_interval_px.minimum > template.gap_prior_px.maximum)
+            and all(DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE in item.bases for item in retained_phase_facts)):
+        measured_gap = measured_anchor_gap(template, required_bindings,
+            {item.observation_id: item for item in retained_direct}, pitch_authority)
+    if unchanged:
+        original = PhaseCandidateAuthorityProjection(
             input_direct_role_authority=authority,
             outcome=PhaseCandidateProjectionOutcome.UNCHANGED,
             basis=PhaseCandidateProjectionBasis.DIRECT_BINDINGS,
@@ -575,6 +585,8 @@ def project_candidate_to_authorized_direct_roles(
             retained_direct_constraint_rank=retained_rank,
             reason=None,
         )
+        if measured_gap is None:
+            return candidate, original
     if retained_rank < 3 or complete_frame_unobserved or terminal_limit is not None or optical_compartment_limits:
         if not retained_phase_facts:
             return None, PhaseCandidateAuthorityProjection(
@@ -691,7 +703,12 @@ def project_candidate_to_authorized_direct_roles(
         phase_authority,
         fit_residual_limit_px,
         phase_anchor_authority_ceiling,
+        measured_gap=measured_gap,
     )
+    if unchanged and (projected is None or not projected.residual_compatible
+            or projected.fit.binding_observation_ids != candidate.fit.binding_observation_ids
+            or projected.fit.phase_lattice_fit.integer_slot_offset != candidate.fit.phase_lattice_fit.integer_slot_offset):
+        return candidate, original
     if projected is not None:
         projected = _restore_authorized_local_bindings(
             projected,
@@ -840,11 +857,15 @@ def project_candidate_to_authorized_direct_roles(
         outcome=(
             PhaseCandidateProjectionOutcome.PROJECTED
             if projected_out
+            else PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT
+            if measured_gap is not None
             else PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT
         ),
         basis=(
             PhaseCandidateProjectionBasis.DIRECT_RANK_THREE
             if projected_out
+            else PhaseCandidateProjectionBasis.NATIVE_WIDTH_PITCH
+            if measured_gap is not None
             else PhaseCandidateProjectionBasis.DIRECT_SEPARATOR_GAP
         ),
         projected_out_bindings=projected_out,

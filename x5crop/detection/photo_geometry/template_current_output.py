@@ -255,7 +255,8 @@ class CurrentOutputQualification:
         measured = None if raster is None else raster.scanner_stock
         if (attempt is not None and (not isinstance(attempt, ScannerStockPartitionAttempt)
                 or attempt.work.lane_id != self.lane_id)
-                or measured is not None and (attempt is None or attempt.proof.photo_limits != measured.measured_photo_limits)):
+                or measured is not None and (attempt is None or attempt.proof.photo_limits != measured.measured_photo_limits
+                    or attempt.proof.shared_contacts != measured.shared_contacts)):
             raise ValueError('complete scanner-stock coverage lost its own measured source compartment proof')
         if evidence is None:
             state, gap, detail = EvidenceState.UNAVAILABLE, self.precondition_gap, self.precondition_detail
@@ -582,17 +583,16 @@ def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
     anchors = sum(len(scope.anchor_observation_ids) for scope in scopes)
     represented_raw = sum(len(by_id[binding.observation_id].transition_ids)
         for binding in (*inputs.top_bindings, *inputs.bottom_bindings) if binding.observation_id in by_id)
-    union_total = union_max = 0
+    union_total = 0
     for scope in scopes:
         for group in scope.maximal_member_groups:
             size = sum(0 if identity not in by_id else len(by_id[identity].transition_ids) for identity in group)
             union_total += size
-            union_max = max(union_max, size)
     # Solver lists are sorted per exact role/union key. Each retained group
     # still checks all returned identities and its literal raw union.
     work = 256 + 8*(c+b+s+members+anchors+4*represented_raw
         + raw*(1+raw_max.bit_length())
-        + union_total*(1+union_max.bit_length())
+        + 3*union_total
         + members*(1+members.bit_length())
         + b*(1+b.bit_length()) + groups*(b+1))
     peak = planning_peak + 256*(raw+union_total+members+anchors+groups*b+c+b+s)
@@ -705,7 +705,8 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     outputs = proposal.output_footprints
     budgets = proposal.direct_use_budget_assessments
     scanner_stock = (None if scanner_stock_attempt is None else scanner_stock_axis_input(
-        outputs, scanner_stock_attempt.proof.photo_limits, placement.width_axis))
+        outputs, scanner_stock_attempt.proof.photo_limits, placement.width_axis,
+        shared_contacts=scanner_stock_attempt.proof.shared_contacts))
     raster_proof = None
     raster_bytes = 0
     cross = lane.cross_competition
@@ -725,7 +726,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
             extent = source_domain.source_extent
             box = Box(0, 0, extent.width, extent.height)
             if all(output.source_extent == extent and output.sampling_authority_box == box for output in outputs):
-                visits, size = raster_axis_coverage_bounds(placement)
+                visits, size = raster_axis_coverage_bounds(placement, scanner_stock=scanner_stock)
                 if planning + visits + capture_work <= maximum and size <= available_temporary_bytes:
                     planning += visits
                     planning_peak = size

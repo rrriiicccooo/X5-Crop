@@ -92,6 +92,36 @@ class RasterDividerContactTest(unittest.TestCase):
             partition=SimpleNamespace(compartments=compartments, unassigned=()),
             connected_optical=SimpleNamespace(bounded_scene_read=object(), raster_contacts=contacts))
 
+    def test_two_independent_bilateral_walls_can_confirm_a_short_exterior(self):
+        self.mask[:, :5] = False
+        self.rgb[:, :5] = self.palette
+        direct = self._wall().contact, self._wall(900).contact
+        self.assertTrue(all(wall.second_exterior_depths for wall in direct))
+        self.rgb[:, 1:5] = 101
+        self.mask[:, 1:5] = True
+        narrow = self._wall(1200).contact
+        self.assertTrue(narrow.narrow_exterior)
+        self.assertFalse(coherent_raster_contacts((direct[0], narrow)))
+        self.assertTrue(coherent_raster_contacts((*direct, narrow)))
+        self.rgb[::2, 0, 1] -= 1
+        self.assertIsNone(self._wall())
+
+    def test_bilateral_reference_retains_the_entire_clipped_strip_for_both_photos(self):
+        self.mask[:, :5] = False
+        self.rgb[:, :5] = self.palette
+        direct = self._wall().contact, self._wall(900).contact
+        self.rgb[:, :5] = 101
+        self.mask[:, 2:5] = True
+        self.rgb[:, 0], self.rgb[:, 1] = 4000, 1500
+        clipped = self._wall(1200).contact
+        self.assertTrue(clipped.clipped)
+        query, divider = self._partition((*direct, clipped))
+        pixels = np.full((1800, 32, 3), 900, dtype=np.uint16)
+        pixels[:101] = pixels[-95:] = self.palette
+        proof = measure_raster_stock_ends(pixels, query, divider, 4, 500, _budget())
+        self.assertEqual(proof.shared_contacts, ((3, FiniteInterval(1199.5, 1207.5)),))
+        self.assertEqual(measure_raster_stock_ends(None, query, divider, 4, 500, _budget(), replay=proof), proof)
+
     def test_both_ends_replay_the_same_palette_keep_the_guard_and_charge_the_full_read(self):
         query, divider = self._partition((self._wall().contact, self._wall(1200).contact))
         pixels = np.full((1800, 32, 3), 900, dtype=np.uint16)

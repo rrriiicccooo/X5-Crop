@@ -573,6 +573,7 @@ class PhaseCandidateProjectionOutcome(str, Enum):
 
     UNCHANGED = "unchanged"
     DIRECT_SEPARATOR_REFIT = "direct_separator_refit"
+    DIRECT_LATTICE_REFIT = "direct_lattice_refit"
     PROJECTED = "projected"
     CALIBRATED_NOMINAL_GRID = "calibrated_nominal_grid"
     DIRECT_ROLE_CONTRADICTION = "direct_role_contradiction"
@@ -597,6 +598,7 @@ class PhaseCandidateProjectionBasis(str, Enum):
 
     DIRECT_BINDINGS = "direct_bindings"
     DIRECT_SEPARATOR_GAP = "direct_separator_gap"
+    NATIVE_WIDTH_PITCH = "native_width_pitch"
     DIRECT_RANK_THREE = "direct_rank_three"
     CALIBRATED_NOMINAL_GRID = "calibrated_nominal_grid"
 
@@ -645,6 +647,7 @@ class PhaseCandidateAuthorityProjection:
             PhaseCandidateProjectionOutcome.UNCHANGED: (
                 PhaseCandidateProjectionBasis.DIRECT_BINDINGS
             ),
+            PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT: PhaseCandidateProjectionBasis.NATIVE_WIDTH_PITCH,
             PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT: (
                 PhaseCandidateProjectionBasis.DIRECT_SEPARATOR_GAP
             ),
@@ -658,6 +661,7 @@ class PhaseCandidateAuthorityProjection:
         failed = self.outcome not in {
             PhaseCandidateProjectionOutcome.UNCHANGED,
             PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+            PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT,
             PhaseCandidateProjectionOutcome.PROJECTED,
             PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
         }
@@ -675,6 +679,7 @@ class PhaseCandidateAuthorityProjection:
                     PhaseCandidateProjectionOutcome.UNCHANGED,
                     PhaseCandidateProjectionOutcome.ADJACENCY_MATERIAL_CONFLICT,
                     PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+                    PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT,
                     PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
                     PhaseCandidateProjectionOutcome
                     .CALIBRATED_NOMINAL_GRID_UNAVAILABLE,
@@ -718,6 +723,8 @@ class PhaseCandidateAuthorityProjection:
             or failed != (self.reason is not None)
             or self.reason is not None
             and not self.reason
+            or self.outcome == PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT
+            and (state != EvidenceState.SUPPORTED or self.retained_direct_constraint_rank != 3)
             or not state_matches_outcome
             or not bindings_match_state
             or self.outcome == PhaseCandidateProjectionOutcome.PROJECTED
@@ -733,6 +740,7 @@ class PhaseCandidateAuthorityProjection:
         return self.outcome in {
             PhaseCandidateProjectionOutcome.UNCHANGED,
             PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+            PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT,
             PhaseCandidateProjectionOutcome.PROJECTED,
             PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
         }
@@ -1394,6 +1402,7 @@ def best_placement_lattice_authority(phase):
             and projection is not None and projection.outcome in {
                 PhaseCandidateProjectionOutcome.UNCHANGED,
                 PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+                PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT,
                 PhaseCandidateProjectionOutcome.PROJECTED,
                 PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID,
             }

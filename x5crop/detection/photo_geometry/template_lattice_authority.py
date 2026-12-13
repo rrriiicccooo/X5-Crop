@@ -219,6 +219,61 @@ def global_lattice_authority_matches_fit(
     return actual == expected
 
 
+def _direct_constraint(index, identity, coefficients, position):
+    return GlobalLatticeConstraint(
+        constraint_id=f"direct-role:{index}:{identity}",
+        kind=GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE,
+        coefficients=coefficients, observation_ids=(identity,),
+        role_index=index, value_interval_px=position,
+    )
+
+
+def measured_anchor_gap(template, bindings, direct_by_id, pitch_authority):
+    """Test the nominal gap using only the immutable, pre-adjacency role map."""
+    import numpy as np
+
+    prior = template.gap_prior_px
+    if prior.minimum != prior.maximum or len(bindings) < template.count + 2:
+        return None
+    roles = template.roles
+    constraints = []
+    slots, indices, groups, supports, references = set(), set(), set(), set(), set()
+    for index, identity in bindings:
+        anchor = direct_by_id.get(identity)
+        if (anchor is None or not anchor.direct or not anchor.intrinsic_coordinate_basis
+                or anchor.line_evidence is None or not 0 <= index < len(roles)
+                or roles[index].role not in anchor.qualified_anchor_roles
+                or index in indices or anchor.evidence_group_id in groups
+                or anchor.binding_support_id in supports):
+            return None
+        role = roles[index]
+        indices.add(index)
+        groups.add(anchor.evidence_group_id)
+        supports.add(anchor.binding_support_id)
+        slots.add(role.slot_index)
+        references.add(anchor.line_evidence.reference_trace_px)
+        coefficients = (1., float(template.direction * (role.role == BoundaryRole.END)),
+                        float(template.direction * role.slot_index))
+        constraints.append(_direct_constraint(index, identity, coefficients, anchor.full_interval_px))
+    # Every photo must contribute, with at least two complete independent
+    # widths. This also guarantees rank three for the original coordinates.
+    if len(slots) != template.count or len(references) != 1:
+        return None
+    estimator, intervals = direct_lattice_estimator(constraints)
+    # Project P-W jointly. An endpoint's residual and complete native interval
+    # enter once, with the sign of its combined coefficient.
+    low = high = 0.
+    for weight, (interval, radius) in zip(np.array((0., -1., 1.)) @ estimator, intervals, strict=True):
+        values = weight * (interval.minimum - radius), weight * (interval.maximum + radius)
+        low += min(values)
+        high += max(values)
+    if low <= prior.maximum + 1.e-7:
+        return None
+    low = max(float(low), pitch_authority.minimum - template.frame_width_px.maximum)
+    high = min(float(high), pitch_authority.maximum - template.frame_width_px.minimum)
+    return None if low > high else FiniteInterval(low, high)
+
+
 def direct_lattice_estimator(constraints):
     """Close one rank-three estimator and preserve every raw interval and residual."""
     import numpy as np
@@ -292,23 +347,8 @@ def assess_global_lattice_authority(
     ):
         role_rows.append(coefficients)
         role_ids.append(binding.observation_id)
-        constraints.append(
-            GlobalLatticeConstraint(
-                constraint_id=(
-                    f"direct-role:{role.role_index}:"
-                    f"{binding.observation_id}"
-                ),
-                kind=GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE,
-                coefficients=coefficients,
-                observation_ids=(binding.observation_id,),
-                role_index=role.role_index,
-                value_interval_px=_direct_role_value_interval(
-                    fit,
-                    role,
-                    binding,
-                ),
-            )
-        )
+        constraints.append(_direct_constraint(role.role_index, binding.observation_id, coefficients,
+                                              _direct_role_value_interval(fit, role, binding)))
     direct_rank = _constraint_rank(role_rows)
     evidence = phase_input.global_lattice_evidence
     joint_rows = list(role_rows)

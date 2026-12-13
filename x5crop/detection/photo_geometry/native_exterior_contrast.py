@@ -6,13 +6,14 @@ from scipy.ndimage import maximum_filter1d
 from .model import NATIVE_CODE
 
 
-def outward_stock_contacts(original_rgb, short_kernel, long_kernel, gap, *, cut_limits=None):
+def outward_stock_contacts(original_rgb, short_kernel, long_kernel, gap, *, cut_limits=None, inward_core=None):
     """Return cuts whose entire outward side remains brighter than the stock."""
-    cuts, supported = outward_stock_contact_tests(original_rgb, short_kernel, long_kernel, gap, cut_limits=cut_limits)
+    cuts, supported = outward_stock_contact_tests(original_rgb, short_kernel, long_kernel, gap,
+                                                 cut_limits=cut_limits, inward_core=inward_core)
     return cuts[supported]
 
 
-def outward_stock_contact_tests(original_rgb, short_kernel, long_kernel, gap, *, cut_limits=None):
+def outward_stock_contact_tests(original_rgb, short_kernel, long_kernel, gap, *, cut_limits=None, inward_core=None):
     """Apply the same native signed comparison to one ray or a block of rays."""
     first = long_kernel + gap
     past = len(original_rgb) - long_kernel - gap + 1
@@ -33,8 +34,11 @@ def outward_stock_contact_tests(original_rgb, short_kernel, long_kernel, gap, *,
     exterior = original_rgb[past + gap:]
     if len(exterior):
         np.minimum(outward_floor, exterior.min(axis=0), out=outward_floor)
-    inward = original_rgb[first - gap - short_kernel:past - gap - 1]
-    inward_ceiling = maximum_filter1d(inward, short_kernel, axis=0, origin=-(short_kernel // 2))[:cuts.size]
+    core = short_kernel if inward_core is None else inward_core
+    if not 0 < core <= short_kernel:
+        raise ValueError("the measured stock core must fit the local flank")
+    inward = original_rgb[first - gap - core:past - gap - 1]
+    inward_ceiling = maximum_filter1d(inward, core, axis=0, origin=-(core // 2))[:cuts.size]
     supported &= np.all(np.subtract(outward_floor, inward_ceiling, dtype=np.int32) > NATIVE_CODE, axis=-1)
     if not supported.any():
         return cuts, supported

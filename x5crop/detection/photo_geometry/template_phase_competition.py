@@ -922,26 +922,33 @@ def fit_template_phase(
     ):
         generate_seeds(retain_conflicting_seed)
 
+    prior_seed = prior_gap = None
     if (
         not seed_registration_overflow
         and phase_anchor_authority_ceiling
         and len(phase_anchor_authority_ceiling) > 1
         and relations
-        and all(isinstance(item, SeparatorRelation) and item.is_measured for item in relations)
+        and all(isinstance(item, SeparatorRelation) for item in relations)
     ):
+        from .template_lattice_authority import measured_anchor_gap
+
+        if any(item.is_measured for item in relations) and not all(item.is_measured for item in relations):
+            prior_gap = measured_anchor_gap(template, phase_anchor_authority_ceiling,
+                {item.observation_id: item for item in direct}, pitch_authority)
         role_index, observation_id = phase_anchor_authority_ceiling[0]
         first = next((item for item in direct if item.observation_id == observation_id), None)
-        if first is not None:
+        if first is not None and (prior_gap is not None or all(item.is_measured for item in relations)):
             role = roles[role_index]
             advance = role.slot_index * pitch0 + prefixes[role.slot_index]
             if role.role == BoundaryRole.END:
                 advance += width0
             # Retain the prior binding map as one independent refit recipe.
             # Merging it into a numerical seed can erase that seed's own map.
-            retained_seeds[_candidate_model._PhaseSeed(
+            prior_seed = _candidate_model._PhaseSeed(
                 first.coordinate_px - template.direction * advance,
                 pitch0, phase_anchor_authority_ceiling, relations,
-            )] = None
+            )
+            retained_seeds[prior_seed] = None
 
     span_seeds: dict[_candidate_model._PhaseSeed, tuple[ObservationId | None, ...]] = {}
     span_peak_bytes = 0
@@ -1033,6 +1040,7 @@ def fit_template_phase(
                     phase_authority_px,
                     fit_residual_limit_px,
                     effective_phase_anchor_authority_ceiling,
+                    measured_gap=prior_gap if seed == prior_seed else None,
                     matching_index=matching_index,
                     linear_fit_preparation=linear_preparation,
                 ))
@@ -1397,7 +1405,7 @@ def fit_template_phase(
                     or projection.basis
                     == PhaseCandidateProjectionBasis.DIRECT_BINDINGS
                     or projection.basis
-                    == PhaseCandidateProjectionBasis.DIRECT_SEPARATOR_GAP
+                    in (PhaseCandidateProjectionBasis.DIRECT_SEPARATOR_GAP, PhaseCandidateProjectionBasis.NATIVE_WIDTH_PITCH)
                     else 2
                     if projection.basis
                     == PhaseCandidateProjectionBasis.DIRECT_RANK_THREE
@@ -1492,6 +1500,7 @@ def fit_template_phase(
                 in {
                     PhaseCandidateProjectionOutcome.PROJECTED,
                     PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT,
+                    PhaseCandidateProjectionOutcome.DIRECT_LATTICE_REFIT,
                 }
                 for _input, _projected, projection in projection_records
             ),

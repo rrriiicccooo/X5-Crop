@@ -63,6 +63,7 @@ class TerminalStockFacePlan:
     exterior_trace_ranges: tuple[tuple[int, int], ...] = ()
     source_exterior: NativeSourceExteriorSupport | None = None
     recovery: TerminalSignedFaceRegistration | None = None
+    narrow_band: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +234,34 @@ def _exterior_trace_ranges(traces, observed, transverse):
     return tuple(ranges)
 
 
+def _narrow_terminal_pair(bands, edges, donor, traces, apertures, direction, short, long):
+    """Register a unique raw two-face band independently of the fitted roles."""
+    candidates = []
+    donor_edges = {donor.left_edge_observation_id, donor.right_edge_observation_id}
+    for band in bands:
+        if (band.measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE
+                or band.evidence_state != BoundaryEvidenceState.SUPPORT
+                or band.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                or not 2 * short < band.gap_interval_px.minimum <= band.gap_interval_px.maximum < long
+                or band.observation_id == donor.observation_id
+                or donor_edges.intersection((band.left_edge_observation_id, band.right_edge_observation_id))
+                or not set(band.transition_ids).isdisjoint(donor.transition_ids)):
+            continue
+        left = edges.get(band.left_edge_observation_id)
+        right = edges.get(band.right_edge_observation_id)
+        if (left is None or right is None or (left.polarity, right.polarity) != (-1, 1)
+                or any(edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                    BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE) for edge in (left, right))):
+            continue
+        for high, inner, outer in ((True, left, right), (False, right, left)):
+            low, past = apertures[int(high)].normal_interval
+            if (outer.trace_coordinates_px == traces and low < outer.canonical_position_px < past
+                    and _exterior_trace_ranges(traces, inner.trace_coordinates_px, traces[-1] + 1) is not None):
+                role = BoundaryRole.END if high == (direction > 0) else BoundaryRole.START
+                candidates.append((role, band.observation_id, inner.observation_id, outer.observation_id, None))
+    return tuple(candidates) if len(candidates) == 1 else ()
+
+
 def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_material, donor, occupancy, direction,
                              *, paired_source_references=(), raw_bands=(), recovery_measurements=()):
     normal, transverse = shape
@@ -256,6 +285,10 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
                     and boundary.material_polarities == (SeparatorMaterialPolarity.DARK,))
     dark_bands = {band.observation_id: band for band in raw_bands
                   if band.material_polarity == SeparatorMaterialPolarity.DARK}
+    narrow = () if primary or paired_source_references else _narrow_terminal_pair(
+        dark_bands.values(), edges, donor, traces, aperture_plans, direction, short, long)
+    if narrow:
+        primary = narrow
     primary_ids = {identity for _, identity, *_ in primary}
     primary_outer_edges = {outer_id for _, _, _, outer_id, _ in primary}
     supplemental = []
@@ -308,7 +341,8 @@ def terminal_stock_face_plans(source_id, query, shape, edges, raw, outer_materia
         box, cells = measured
         plans.append(TerminalStockFacePlan(source_id, query.query_id, query.lane_id, shape, query.boundary_axis,
             direction, role, identity, inner_face, outer_face, increasing, outer_interval, box, stride, short, long,
-            cells, exterior_trace_ranges, source_exterior, None if recovered is None else recovered[1]))
+            cells, exterior_trace_ranges, source_exterior, None if recovered is None else recovered[1],
+            narrow_band=bool(narrow)))
     planned_primary = tuple(plan for plan in plans if plan.outer_material_id in primary_ids)
     primary_roles = {plan.role for plan in planned_primary}
     return (tuple(plan for plan in planned_primary if sum(other.role == plan.role for other in planned_primary) == 1),
@@ -350,7 +384,10 @@ def terminal_stock_suffix_reaches_outer_face(plan, profiles, scale):
     local, broad, gap = SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale), SPEC.transition_gap_px(scale)
     for profile, ray in zip(profiles, plan.outer_face.rays, strict=True):
         oriented = profile if plan.increasing else profile[::-1]
-        cuts = outward_stock_contacts(oriented, local, broad, gap)
+        if plan.narrow_band and (len(oriented) < broad
+                or not np.all(oriented[-broad:] == profiles[0, -1 if plan.increasing else 0])):
+            return False
+        cuts = outward_stock_contacts(oriented, local, broad, gap, inward_core=gap if plan.narrow_band else None)
         actual = first + cuts - .5 if plan.increasing else past - cuts - .5
         if not np.any((ray.position_px.minimum <= actual) & (actual <= ray.position_px.maximum)):
             return False
@@ -360,7 +397,7 @@ def terminal_stock_suffix_reaches_outer_face(plan, profiles, scale):
 def clipped_terminal_exterior_palette(plan, profiles, scale):
     """Identify a fully sampled short exterior against the actual TIFF edge."""
     first, past = plan.outer_read_interval
-    if (plan.source_exterior is not None or plan.exterior_trace_ranges
+    if (plan.source_exterior is not None or plan.exterior_trace_ranges or plan.narrow_band
             or (past != plan.source_shape[0] if plan.increasing else first != 0)
             or not {ray.trace_px for ray in plan.inner_face.rays}.issubset(
                 ray.trace_px for ray in plan.outer_face.rays)):
@@ -415,6 +452,18 @@ def terminal_exterior_traces_confirmed(plan, profiles, palettes):
     return np.all(limits == limits[0]) and all(low == high == exterior for low, high in palettes)
 
 
+def terminal_median_rows(plan):
+    box = plan.source_box
+    if not plan.narrow_band:
+        return slice(0, box.height)
+    # A signed response can be one long kernel beyond the raw peaks,
+    # and uses another complete kernel on either side of that response.
+    rays = (*plan.inner_face.rays, *plan.outer_face.rays)
+    low = math.floor(min(ray.position_px.minimum for ray in rays)) - 2 * plan.long_kernel
+    high = math.ceil(max(ray.position_px.maximum for ray in rays)) + 2 * plan.long_kernel + 1
+    return slice(max(0, low - box.top), min(box.bottom, high) - box.top)
+
+
 def reserve_terminal_stock_medians(plan, work, *, clipped=False):
     box = plan.source_box
     sites = box.width * box.height
@@ -422,10 +471,13 @@ def reserve_terminal_stock_medians(plan, work, *, clipped=False):
         retained = 4096 + (sites + 3) // 4
         return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
                             24 * sites, retained + 24 * sites, retain=retained)
-    retain = 4096 + 24 * box.height * (box.width // plan.stride)
-    if plan.exterior_trace_ranges:
+    rows = terminal_median_rows(plan)
+    height = rows.stop - rows.start
+    retain = 4096 + 24 * height * (box.width // plan.stride)
+    visits = 128 * height * box.width
+    if plan.exterior_trace_ranges or plan.narrow_band:
         retain += (sites + 3) // 4
-    visits = (144 if plan.exterior_trace_ranges else 128) * sites
+        visits += 16 * sites
     return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_MEDIANS,
                         visits, retain + 32 * sites, retain=retain)
 
@@ -437,7 +489,7 @@ def terminal_stock_contact_cost(plan, facets, *, filtered, clipped=False):
                 + 256 * (len(plan.inner_face.rays) + SPATIAL_SUPPORT_REGION_COUNT))
     live = 64 * sites
     color_temporary = 32 * facets * box.height * min(32, box.width)
-    contact_visits = (256 + (32 if plan.exterior_trace_ranges else 0)) * sites
+    contact_visits = (256 + (32 if plan.exterior_trace_ranges or plan.narrow_band else 0)) * sites
     if clipped:
         contact_visits += 96 * sites
     return contact_visits, live, retained, color_temporary
@@ -563,7 +615,40 @@ def recovered_terminal_cut_window(plan, evidence):
     return trace,interval
 
 
+def _narrow_terminal_evidence(plan, median, stock, verified):
+    """Both signed faces must be continuous. Only paired rays may name the stock."""
+    if not (verified[-plan.long_kernel:] if plan.increasing else verified[:plan.long_kernel]).all():
+        return None
+    box = plan.source_box
+    rows = terminal_median_rows(plan)
+    local = replace(plan, source_box=Box(box.left, box.top + rows.start, box.right, box.top + rows.stop))
+    paired = {ray.trace_px for ray in plan.inner_face.rays}
+    outer = tuple(_face_ray_contacts(local, plan.outer_face, median, stock[rows], verified[rows],
+                                     require_one_front=True))
+    if len(outer) != len(plan.outer_face.rays) or any(len(pairs) != 1 for _, pairs in outer):
+        return None
+    owners = {root for trace, pairs in outer if trace in paired for root, outside in pairs if outside}
+    if len(owners) != 1 or not paired.issubset(trace for trace, _ in outer):
+        return None
+    owner, = owners
+    scenes, count = label((stock != owner) & ~verified)
+    scenes[verified] = count + 1
+    inner = tuple(_face_ray_contacts(local, plan.inner_face, median, stock[rows], scenes[rows],
+                                     require_one_front=True))
+    if len(inner) != len(paired) or any(len(pairs) != 1 for _, pairs in inner):
+        return None
+    contacts = {pair for _, pairs in inner for pair in pairs}
+    if len(contacts) != 1:
+        return None
+    (film, scene), = contacts
+    if film != owner:
+        return None
+    return _terminal_scene_evidence(plan, scenes, count + 1, ((film, (scene,)),))
+
+
 def terminal_stock_scene_contacts(plan, median, material, exact_exterior=None):
+    if plan.narrow_band and exact_exterior is None:
+        return None
     stock = label(material)[0]
     exterior_row = -1 if plan.increasing else 0
     if exact_exterior is None:
@@ -582,6 +667,8 @@ def terminal_stock_scene_contacts(plan, median, material, exact_exterior=None):
                        for root, scene in inner if root == film)
     else:
         verified = exterior_labels == exterior
+        if plan.narrow_band:
+            return _narrow_terminal_evidence(plan, median, stock, verified)
         faces = _face_component_pairs(plan, plan.outer_face, median, stock, verified)
         if len(faces) != 1:
             return None
@@ -730,7 +817,7 @@ def clipped_terminal_stock_scene_contacts(plan, material, exact_exterior, profil
 
 def terminal_stock_reference_radii(plan):
     radius = (plan.stride - 1) // 2
-    if not radius:
+    if not radius or plan.narrow_band:
         return (0,)
     return (0, radius) if plan.source_exterior is not None else (radius, 0)
 
@@ -818,9 +905,13 @@ def measure_native_terminal_stock_faces(field, query, sequence_edges, raw_bands,
             return None
         window = ordered[box.top:box.bottom, box.left:box.right]
         if palette is None:
-            median = np.median(window.reshape(box.height, box.width // plan.stride, plan.stride, 3), axis=2)
+            rows = terminal_median_rows(plan)
+            median = np.median(window[rows].reshape(-1, box.width // plan.stride, plan.stride, 3), axis=2)
             saved = np.asarray(2 * median, dtype='<u4').tobytes().hex()
-            exact_exterior = None if not palettes else np.all(window == palettes[0][0], axis=2)
+            if plan.narrow_band:
+                exact_exterior = np.all(window == rays[0, -1 if plan.increasing else 0], axis=2)
+            else:
+                exact_exterior = None if not palettes else np.all(window == palettes[0][0], axis=2)
             clipped = None
         else:
             median, saved = None, ''

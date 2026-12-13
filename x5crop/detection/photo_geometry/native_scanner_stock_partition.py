@@ -14,6 +14,7 @@ from .native_contact_separator import _complete_stock_core
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels
 from .native_raster_guarded_partition import _terminal_plans
+from .native_raster_divider_contact import coherent_raster_contacts, paired_raster_exteriors
 from .native_stock_partition import _stock_interval_registration
 from .native_stock_raster_boundary import close_scanner_stock_barrier
 
@@ -28,6 +29,7 @@ class ScannerStockPartitionRead:
     partition: NativeMaterialPartition | None = None
     photo_limits: tuple[FiniteInterval, ...] = ()
     first_end_rgb_hex: str = ''
+    shared_contacts: tuple[tuple[int, FiniteInterval], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,8 +86,8 @@ def raster_scanner_palette(divider, query, count):
     if optical is None or optical.bounded_scene_read is None:
         return None
     walls = optical.raster_contacts
-    if (not walls or len(walls) != count - 1
-            or not all(all(depth == 0 for depth, _, _ in wall.depths) for wall in walls)):
+    if (len(walls) != count - 1 or not coherent_raster_contacts(walls)
+            or any(wall.clipped for wall in walls) and not paired_raster_exteriors(walls)):
         return None
     return walls[0].opposite_exterior_rgb
 
@@ -125,7 +127,10 @@ def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, 
             return saved
         depths.append(depth - gap)
     limits = depths[0] - .5, length - depths[1] - .5
-    return replace(saved, photo_limits=scanner_stock_photo_limits(divider.partition, limits, width_lower))
+    shared = tuple((i, FiniteInterval(wall.normal_interval[0] - .5, wall.normal_interval[1] - .5))
+                   for i, wall in enumerate(divider.connected_optical.raster_contacts, 1) if wall.clipped)
+    return replace(saved, photo_limits=scanner_stock_photo_limits(divider.partition, limits, width_lower),
+                   shared_contacts=shared)
 
 
 def scanner_stock_divider_spans(spans, plan, limits, count, query):

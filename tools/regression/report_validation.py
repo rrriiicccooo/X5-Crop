@@ -4513,6 +4513,7 @@ def _validate_phase_candidate_projection(
     outcomes = {
         "unchanged",
         "direct_separator_refit",
+        "direct_lattice_refit",
         "projected",
         "calibrated_nominal_grid",
         "direct_role_contradiction",
@@ -4529,6 +4530,7 @@ def _validate_phase_candidate_projection(
     expected_basis = {
         "unchanged": "direct_bindings",
         "direct_separator_refit": "direct_separator_gap",
+        "direct_lattice_refit": "native_width_pitch",
         "projected": "direct_rank_three",
         "calibrated_nominal_grid": "calibrated_nominal_grid",
     }.get(outcome)
@@ -4539,6 +4541,7 @@ def _validate_phase_candidate_projection(
             "unchanged",
             "adjacency_material_conflict",
             "direct_separator_refit",
+            "direct_lattice_refit",
             "calibrated_nominal_grid",
             "calibrated_nominal_grid_unavailable",
             "calibrated_nominal_grid_conflict",
@@ -4553,6 +4556,7 @@ def _validate_phase_candidate_projection(
     }[state]
     if (
         outcome not in outcomes
+        or outcome == "direct_lattice_refit" and (state != "supported" or rank != 3)
         or basis != expected_basis
         or not isinstance(rank, int)
         or isinstance(rank, bool)
@@ -4562,6 +4566,7 @@ def _validate_phase_candidate_projection(
             in {
                 "unchanged",
                 "direct_separator_refit",
+                "direct_lattice_refit",
                 "projected",
                 "calibrated_nominal_grid",
             }
@@ -4587,6 +4592,7 @@ def _validate_phase_candidate_projection(
         raise ValueError("phase-candidate binding ledger is invalid")
     if outcome in {
         "direct_separator_refit",
+        "direct_lattice_refit",
         "projected",
         "calibrated_nominal_grid",
     }:

@@ -35,6 +35,7 @@ def _terminal_face(attempt, rails, limits, query, work):
     plan = attempt.plan
     scan = rails.plan
     if (not attempt.supported or attempt.full_exterior is not None or attempt.original_clipped_exterior_rgb_hex
+            or plan.narrow_band
             or (plan.source_id, plan.lane_id, plan.query_id, plan.width_axis) != (
                 scan.source_id, scan.lane_id, query.query_id, scan.width_axis)):
         return None

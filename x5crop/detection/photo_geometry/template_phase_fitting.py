@@ -969,6 +969,7 @@ def _fit_seed(
         frozenset[tuple[int, ObservationId]] | None
     ) = None,
     *,
+    measured_gap: FiniteInterval | None = None,
     matching_index: _PhaseMatchingIndex | None = None,
     linear_fit_preparation: _PhaseLinearFitPreparation | None = None,
 ) -> _candidate_model._BoundFit | None:
@@ -983,7 +984,7 @@ def _fit_seed(
         + template.frame_width_px.maximum
     ) / 2.0
     pitch = seed.pitch_px
-    gap = template.gap_prior_px
+    gap = measured_gap or template.gap_prior_px
     if gap.minimum == gap.maximum and not _lattice_gap_within_authority(width, pitch, gap):
         # Independent interval centers need not lie on a singleton coupled
         # face. Construct the same physical W = pitch - gap before matching;
@@ -998,6 +999,18 @@ def _fit_seed(
     phase = seed.phase_px
     fit_basis = LatticeParameterFitBasis.TEMPLATE_INTERVAL_CENTER
     relations = seed.adjacency_relations or relations
+    matches = ()
+    if measured_gap is not None and relations:
+        # With measured advances the nominal width error accumulates once
+        # per slot. Spend the first iteration on the exact prior anchors,
+        # before the normal spatial lookup can lose the far end of the strip.
+        if (phase_anchor_authority_ceiling is None
+                or frozenset(seed.required_bindings) != phase_anchor_authority_ceiling):
+            return None
+        matches = tuple((roles[i], index.direct_by_id[identity]) for i, identity in seed.required_bindings)
+        phase, width, pitch, fit_basis = linear_fit(matches, width=width, pitch=pitch,
+            direction=template.direction, relations=relations, width_authority=template.frame_width_px,
+            pitch_authority=pitch_authority, gap_authority=gap, phase_authority=phase_authority)
     relations = realize_adjacency_relations(
         relations,
         frame_width_interval_px=template.frame_width_px,
@@ -1006,7 +1019,6 @@ def _fit_seed(
         pitch_px=pitch,
     )
     prefixes = adjacency_prefix_positions(relations, template.count)
-    matches: tuple[tuple[TemplateRole, _candidate_model._AnchorFact], ...] = ()
     required = set(seed.required_bindings)
 
     def retains_seed_identity(
@@ -1037,7 +1049,7 @@ def _fit_seed(
             ) <= residual_limit
         )
 
-    for _iteration in range(4):
+    for _iteration in range(4 - int(bool(matches))):
         updated_matches = _match_roles(
             direct,
             index.roles,
@@ -1074,7 +1086,7 @@ def _fit_seed(
             relations=relations,
             width_authority=template.frame_width_px,
             pitch_authority=pitch_authority,
-            gap_authority=template.gap_prior_px,
+            gap_authority=gap,
             phase_authority=phase_authority,
         )
         updated_phase, updated_width, updated_pitch, updated_basis = updated
@@ -1119,7 +1131,7 @@ def _fit_seed(
                 relations=relations,
                 width_authority=template.frame_width_px,
                 pitch_authority=pitch_authority,
-                gap_authority=template.gap_prior_px,
+                gap_authority=gap,
                 phase_authority=phase_authority,
             )
             relations = realize_adjacency_relations(
@@ -1146,7 +1158,7 @@ def _fit_seed(
             relations=relations,
             width_authority=template.frame_width_px,
             pitch_authority=pitch_authority,
-            gap_authority=template.gap_prior_px,
+            gap_authority=gap,
             phase_authority=phase_authority,
         )
         fit_basis = most_constrained_lattice_parameter_fit_basis(
@@ -1164,7 +1176,7 @@ def _fit_seed(
         prefixes = adjacency_prefix_positions(relations, template.count)
     if not matches:
         return None
-    if not _lattice_gap_within_authority(width, pitch, template.gap_prior_px):
+    if not _lattice_gap_within_authority(width, pitch, gap):
         return None
     canonical_positions = tuple(
         template_role_position(
@@ -1353,7 +1365,7 @@ def _fit_seed(
         phase_lattice_fit=lattice_fit,
         pitch_fit=PitchFit(
             frame_width_px=template.frame_width_px,
-            gap_interval_px=template.gap_prior_px,
+            gap_interval_px=gap,
             pitch_interval_px=measured_pitch,
             canonical_frame_width_px=width,
             canonical_pitch_px=pitch,
