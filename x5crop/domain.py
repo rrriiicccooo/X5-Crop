@@ -34,7 +34,7 @@ class WorkspaceExtent:
             raise ValueError("workspace extent must have positive dimensions")
 
 
-@dataclass(frozen=True, order=True)
+@dataclass(frozen=True, order=True, slots=True)
 class PositiveInterval:
     minimum: float
     maximum: float
@@ -53,7 +53,7 @@ class PositiveInterval:
         return cls(float(value), float(value))
 
 
-@dataclass(frozen=True, order=True)
+@dataclass(frozen=True, order=True, slots=True)
 class FiniteInterval:
     minimum: float
     maximum: float

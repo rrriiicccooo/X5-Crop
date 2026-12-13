@@ -123,7 +123,7 @@ class PhysicalLineRegion:
         return FiniteInterval(min(positions), max(positions))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SourceCoordinateLine:
     """Normalized line ``normal_x*x + normal_y*y = offset``."""
 
@@ -134,8 +134,7 @@ class SourceCoordinateLine:
     source_axis_long: BoundaryAxis
 
     def __post_init__(self) -> None:
-        values = (self.normal_x, self.normal_y, self.offset_px)
-        if any(not math.isfinite(value) for value in values):
+        if not (math.isfinite(self.normal_x) and math.isfinite(self.normal_y) and math.isfinite(self.offset_px)):
             raise ValueError("source-coordinate line must be finite")
         if not math.isclose(
             math.hypot(self.normal_x, self.normal_y),

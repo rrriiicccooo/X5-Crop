@@ -2171,6 +2171,37 @@ def local_cross_refinements_closed(receipt: CrossRegistrationWorkReceipt) -> boo
             and all(scope.closed_structural_rejection for scope in receipt.local_refinement_scopes))
 
 
+LOCAL_CROSS_REFINEMENT_CACHE_BYTES = 128 * 1024
+
+
+class LocalCrossRefinementCache:
+    """Reuse the same original opposite-side measurement within one source."""
+
+    def __init__(self):
+        self._scopes = {}
+        self.retained_bytes = 0
+
+    def evaluate(self, anchor, measurement, **geometry):
+        observations = geometry['registered_observations']
+        reference = geometry['lane_reference_trace_px']
+        key = (anchor.observation_id, measurement.query.query_id, geometry['width_axis'], geometry['height_axis'],
+               geometry['height_scale_px_per_mm'], float(reference).hex(), geometry['fixed_height_px'],
+               geometry['canonical_height_px'])
+        prior = self._scopes.get(key)
+        if prior is not None:
+            parent, source, scope = prior
+            if parent is measurement and source is observations and scope.anchor == anchor:
+                return scope
+        scope = evaluate_local_cross_refinement(anchor, measurement, **geometry)
+        # Retain only one entry for a key. A different input always uses its
+        # own calculation, including when it has the same registered names.
+        size = 8192 + 1024 * len(scope.trace_selections) + 128 * len(scope.covered_observation_ids)
+        if prior is None and self.retained_bytes + size <= LOCAL_CROSS_REFINEMENT_CACHE_BYTES:
+            self._scopes[key] = measurement, observations, scope
+            self.retained_bytes += size
+        return scope
+
+
 def register_template_local_cross_refinements(
     registered: RegisteredCrossEvidence,
     *,
@@ -2184,6 +2215,7 @@ def register_template_local_cross_refinements(
     canonical_height_px: float,
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...],
     seed_bindings: tuple[CrossRoleBinding, ...] | None = None,
+    refinement_cache: LocalCrossRefinementCache | None = None,
 ) -> RegisteredCrossEvidence:
     """Refine the missing cross side inside a template-projected local window.
 
@@ -2221,9 +2253,10 @@ def register_template_local_cross_refinements(
     native_position_projection_vertex_count = registered.native_position_projection_vertex_count
 
     scopes = list(registered.local_refinement_scopes)
+    evaluate = evaluate_local_cross_refinement if refinement_cache is None else refinement_cache.evaluate
     for anchor in anchors:
         local_refinement_scope_count += 1
-        scope = evaluate_local_cross_refinement(anchor,
+        scope = evaluate(anchor,
             bottom_measurement if anchor.role == BoundaryRole.TOP else top_measurement,
             width_axis=width_axis, height_axis=height_axis, height_scale_px_per_mm=height_scale_px_per_mm,
             lane_reference_trace_px=lane_reference_trace_px, fixed_height_px=fixed_height_px,

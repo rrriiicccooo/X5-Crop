@@ -82,6 +82,7 @@ from .template_phase_admission import (
 )
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
 from .template_projection_snapshots import PhaseProjectionSnapshot
+from .template_registration import LOCAL_CROSS_REFINEMENT_CACHE_BYTES, LocalCrossRefinementCache
 from .template_photo_support_reuse import MAX_RETAINED_BYTES as PHOTO_SUPPORT_REUSE_BYTES, PhotoDomainSupportPreparation
 from .template_phase_native_output import (
     ConditionalNativeFramePreparation, PhaseMemberNativeOutputProof,
@@ -559,6 +560,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                direct_role_input_preparation=None,
                                maximum_photo_support_temporary_bytes=None,
                                photo_support_preparation=None,
+                               local_cross_refinement_cache=None,
                                material_qualification_bands=None,
                                guarded_stock_band_id=None,
                                native_frame_preparation=None,
@@ -1097,6 +1099,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             photo_support_maximum_work_units=max(0,available_work_units
                 -current_work_units()-3*MAX_CROSS_PAIRS),
             context_work=context_work, photo_support_preparation=photo_support_preparation,
+            local_cross_refinement_cache=local_cross_refinement_cache,
             phase_member_key=(scope.scope_id, member.record_ordinal))
     except CrossProjectionWorkBoundError as error:
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
@@ -1619,6 +1622,11 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         photo_support_preparation = PhotoDomainSupportPreparation(edges=lane.sequence_edges,
             top=measurements.get(QueryPurpose.TOP_CORRIDOR), bottom=measurements.get(QueryPurpose.BOTTOM_CORRIDOR))
         preparation_reserve += PHOTO_SUPPORT_REUSE_BYTES
+    local_cross_refinement_cache = None
+    if (photo_support_preparation is not None and retained_review_bytes + retained_bytes
+            + preparation_reserve + LOCAL_CROSS_REFINEMENT_CACHE_BYTES <= memory_limit):
+        local_cross_refinement_cache = LocalCrossRefinementCache()
+        preparation_reserve += LOCAL_CROSS_REFINEMENT_CACHE_BYTES
     exceeded = lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED or any(
         scope.bound_exceeded for scope in scopes)
     for scope in scopes:
@@ -1646,6 +1654,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
                     available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - units,
                     native_frame_preparation=native_preparation,
                     photo_support_preparation=photo_support_preparation,
+                    local_cross_refinement_cache=local_cross_refinement_cache,
                     material_qualification_bands=material_qualification_bands,
                     guarded_stock_band_id=guarded_stock_band_id,
                     maximum_photo_support_temporary_bytes=(None if memory_limit is None else

@@ -306,6 +306,7 @@ def prepare_template_cross_context(
     photo_support_maximum_work_units: int | None = None,
     context_work: CrossContextWork | None = None,
     photo_support_preparation=None,
+    local_cross_refinement_cache=None,
     phase_member_key=None,
 ) -> TemplateCrossContext:
     """Compile the same canonical Cross path for each supplied role mapping.
@@ -367,7 +368,7 @@ def prepare_template_cross_context(
         lane_reference_trace_px=registered.width_authority_px.center,
         fixed_height_px=fixed_height, canonical_height_px=canonical_height,
         longitudinal_support_domain_groups_px=domains,
-        seed_bindings=seeds,
+        seed_bindings=seeds, refinement_cache=local_cross_refinement_cache,
     )
     if context_work is not None:
         context_work.record_delta(base, cross)

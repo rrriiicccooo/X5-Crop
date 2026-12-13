@@ -25,11 +25,7 @@ def convex_hull(points: tuple[Point, ...]) -> ConvexPolygon:
     """Return the counter-clockwise Andrew monotone-chain hull."""
 
     ordered = sorted(set(points))
-    if len(ordered) < 3 or any(
-        not math.isfinite(value)
-        for point in ordered
-        for value in point
-    ):
+    if len(ordered) < 3 or any(not (math.isfinite(x) and math.isfinite(y)) for x, y in ordered):
         raise ValueError("convex hull requires at least three finite points")
 
     def cross(origin: Point, left: Point, right: Point) -> float:
