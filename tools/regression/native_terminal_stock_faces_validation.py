@@ -36,12 +36,13 @@ from x5crop.detection.photo_geometry.model import (
 )
 from x5crop.detection.photo_geometry.native_aperture_raster import stock_reference_fits
 from x5crop.detection.photo_geometry.native_compartment_work import (
-    NativeCompartmentStage, NativeCompartmentStepWork, NativeCompartmentWork,
+    NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentStepWork, NativeCompartmentWork,
 )
 from x5crop.detection.photo_geometry.native_contact_source_faces import _full_native_sign
 from x5crop.detection.photo_geometry.native_film_material import NativeFilmMaterialReference, _distance
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
-    guarded_color_filter_facets, guarded_color_stripes, reserve_guarded_color_boundary, reserve_guarded_color_filter,
+    guarded_color_filter_cost, guarded_color_filter_facets, guarded_color_stripes, prepare_guarded_stock_color,
+    reserve_guarded_color_boundary, reserve_guarded_color_filter,
 )
 from x5crop.detection.photo_geometry.native_photo_material_membership import _pack, _unpack
 from x5crop.detection.photo_geometry.native_separator_face_extension import _separator_face_candidates
@@ -258,8 +259,11 @@ def _validate_read_evidence(
         possible = _read_mask(read.possible_mask_hex, plan)
         if np.any(material & ~possible):
             raise ValueError("native terminal classification leaves its necessary original color mask")
-        stripes = guarded_color_stripes(possible)
-        sparse, temporary = reserve_terminal_stock_color(plan, facets, stripes, work.budget.remaining_visits, work)
+        stripes = guarded_color_stripes(possible, per_pixel=True)
+        reservation = reserve_terminal_stock_color(plan, facets, stripes, work)
+        if reservation is None:
+            raise ValueError("native terminal has no budget for its remaining stock colors")
+        sparse, temporary = reservation
         active_width = {first: past - first for first, past, active in stripes if active.any()}
         if (columns != tuple(sorted(set(columns))) or any(column not in active_width for column in columns)
                 or columns and not sparse):
@@ -621,57 +625,76 @@ def replay_terminal_stock_faces(
     )
 
 
-def validate_recovered_terminal_source_pixels(source, lane, *, read_proof):
+def _validate_terminal_colors(window, plan, read):
+    """Check the saved filter and its result independently against the original dense test."""
+    planes = np.asarray(read.reference.planes)
+    if read.possible_mask_hex is not None:
+        visits, temporary = guarded_color_filter_cost(*window.shape[:2], len(planes),
+                                                     len(guarded_color_filter_facets(planes)))
+        work = NativeCompartmentBudget(plan.source_id, plan.lane_id, available_value_visits=visits,
+                                       persistent_input_bytes=0, maximum_temporary_bytes=temporary)
+        prepared = prepare_guarded_stock_color(window, planes, work_budget=work)
+        if prepared is None or not np.array_equal(prepared[0], _read_mask(read.possible_mask_hex, plan)):
+            raise ValueError("terminal stock filter differs from the original TIFF")
+    material = _dense_terminal_stock_color(window, planes)
+    if not np.array_equal(material, _read_mask(read.material_mask_hex, plan)):
+        raise ValueError("terminal stock classification differs from the dense original TIFF test")
+    return material
+
+
+def validate_terminal_stock_source_pixels(source, lane, *, read_proof):
     payload = lane.get("native_terminal_stock_faces")
-    if not payload or not any(item["plan"]["recovery"] is not None or item["plan"]["narrow_band"]
-                              for item in payload["attempts"]):
+    if not payload:
         return
-    stage = read_proof(payload,NativeTerminalStockFaces)
+    stage = read_proof(payload, NativeTerminalStockFaces)
     pixels, _, _ = read_tiff(source)
     for attempt in stage.attempts:
         plan = attempt.plan
-        if plan.recovery is None and not plan.narrow_band:
-            continue
-        ordered = pixels if plan.width_axis == BoundaryAxis.Y else pixels.transpose(1,0,2)
+        ordered = pixels if plan.width_axis == BoundaryAxis.Y else pixels.transpose(1, 0, 2)
+        if plan.source_shape != ordered.shape[:2]:
+            raise ValueError("terminal source shape differs from the original TIFF")
         first, past = plan.outer_read_interval
         traces = tuple(ray.trace_px for ray in plan.outer_face.rays)
-        outer = ordered[first:past,traces].transpose(1,0,2)
-        if not np.array_equal(outer,_decode_outer_rgb(plan,attempt.original_outer_rgb_hex)):
-            raise ValueError("recovered terminal exterior differs from the original TIFF")
+        outer = ordered[first:past, traces].transpose(1, 0, 2)
+        if not np.array_equal(outer, _decode_outer_rgb(plan, attempt.original_outer_rgb_hex)):
+            raise ValueError("terminal exterior differs from the original TIFF")
         box = plan.source_box
-        window = ordered[box.top:box.bottom,box.left:box.right]
-        if plan.source_shape != ordered.shape[:2] or not attempt.original_face_medians_hex:
-            if any(item.recovered_original_sample is not None for item in attempt.stock_reads):
-                raise ValueError("recovered terminal source has no exact original scene read")
-            continue
-        rows = terminal_median_rows(plan)
-        median = np.median(window[rows].reshape(-1,box.width//plan.stride,plan.stride,3),axis=2)
-        if not np.array_equal(median,_decode_medians(plan,attempt.original_face_medians_hex)):
-            raise ValueError("recovered terminal scene medians differ from the original TIFF")
+        window = ordered[box.top:box.bottom, box.left:box.right]
+        if attempt.original_clipped_exterior_rgb_hex:
+            end = ordered[-plan.short_kernel:] if plan.increasing else ordered[:plan.short_kernel]
+            if np.asarray(end, dtype="<u2").tobytes().hex() != attempt.original_clipped_exterior_rgb_hex:
+                raise ValueError("clipped terminal differs from the original TIFF")
+        if attempt.original_face_medians_hex:
+            rows = terminal_median_rows(plan)
+            median = np.median(window[rows].reshape(-1, box.width // plan.stride, plan.stride, 3), axis=2)
+            if not np.array_equal(median, _decode_medians(plan, attempt.original_face_medians_hex)):
+                raise ValueError("terminal scene medians differ from the original TIFF")
+        elif attempt.stock_reads and not attempt.original_clipped_exterior_rgb_hex:
+            raise ValueError("terminal source has no exact original scene read")
         exact = None
-        if plan.narrow_band:
+        if attempt.original_exterior_mask_hex:
             exact = np.all(window == outer[0, -1 if plan.increasing else 0], axis=2)
             if not np.array_equal(exact, _read_mask(attempt.original_exterior_mask_hex, plan)):
-                raise ValueError("narrow terminal exterior differs from the original TIFF")
-        for stock_read in attempt.stock_reads:
-            if not plan.narrow_band and stock_read.recovered_original_sample is None:
-                continue
-            reference = stock_read.reference
-            radius = reference.radius_px
-            for core in reference.cores:
+                raise ValueError("terminal exterior mask differs from the original TIFF")
+        for read in attempt.stock_reads:
+            radius = read.reference.radius_px
+            for core in read.reference.cores:
                 low, high = core.coordinate_range
                 trace = core.trace
-                measured = np.median(ordered[low:high,trace-radius:trace+radius+1],axis=1)
-                if not np.array_equal(measured,core.transverse_median_rgb):
-                    raise ValueError("recovered terminal stock donor differs from the original TIFF")
-            material = _dense_terminal_stock_color(window,np.asarray(reference.planes))
-            if not np.array_equal(material,_read_mask(stock_read.material_mask_hex,plan)):
-                raise ValueError("recovered terminal material differs from the original TIFF")
-            evidence = terminal_stock_scene_contacts(plan,median,material,exact)
-            if (evidence != stock_read.evidence
-                    or not plan.narrow_band
-                    and _read_recovered_terminal_ray(plan,evidence,window) != stock_read.recovered_original_sample):
-                raise ValueError("recovered terminal contact differs from the original TIFF")
+                measured = np.median(ordered[low:high, trace-radius:trace+radius+1], axis=1)
+                if not np.array_equal(measured, core.transverse_median_rgb):
+                    raise ValueError("terminal stock donor differs from the original TIFF")
+            material = _validate_terminal_colors(window, plan, read)
+            # Typed replay has reconstructed every contact. A recovered raw
+            # ray also needs the original adjacent pixels around its cut.
+            if plan.narrow_band or read.recovered_original_sample is not None:
+                if not attempt.original_face_medians_hex:
+                    raise ValueError("recovered terminal ray lost its source medians")
+                evidence = terminal_stock_scene_contacts(plan, median, material, exact)
+                if (evidence != read.evidence or (read.recovered_original_sample is not None
+                        and (evidence is None or _read_recovered_terminal_ray(plan, evidence, window)
+                             != read.recovered_original_sample))):
+                    raise ValueError("recovered terminal contact differs from the original TIFF")
 
 
 __all__ = [

@@ -308,10 +308,10 @@ def reserve_guarded_color_filter(budget, length, width, plane_count, filter_coun
     return budget.reserve(NativeCompartmentStage.BARRIER_COLOR_FILTER, visits, held_bytes + temporary)
 
 
-def guarded_color_stripes(possible, *, interior=None):
+def guarded_color_stripes(possible, *, interior=None, per_pixel=False):
     width = possible.shape[1]
-    if interior is not None:
-        remaining = possible & ~interior
+    if per_pixel or interior is not None:
+        remaining = possible if interior is None else possible & ~interior
         return tuple((low, high, remaining[:, low:high])
                      for low in range(0, width, _GUARDED_COLOR_TILE_WIDTH)
                      for high in (min(width, low + _GUARDED_COLOR_TILE_WIDTH),))

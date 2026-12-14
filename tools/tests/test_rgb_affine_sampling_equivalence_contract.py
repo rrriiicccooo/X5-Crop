@@ -439,6 +439,23 @@ class RgbAffineSamplingEquivalenceContractTest(unittest.TestCase):
                 self.assertEqual(inside * 3 + scipy_pixels, box.width * box.height * 3)
                 self.assertEqual({call.kwargs["mode"] for call in scipy_sampling.call_args_list}, {"grid-constant"})
 
+    def test_wide_crops_use_bounded_row_blocks_and_retain_all_taps(self):
+        rng = np.random.default_rng(8812)
+        source = rng.integers(0, 65536, (215, 3117, 3), dtype=np.uint16)
+        transform = AffineCoordinateTransform.expanded_rotation(3117, 215, -0.7)
+        box = Box(5, 33, 3078, 178)
+        authority = Box(13, 11, 3041, 205)
+        original = transforms._interior_rgb_columns
+        with patch.object(transforms, "_interior_rgb_columns", wraps=original) as split:
+            self.assert_equivalent(source, transform, box, authority)
+        rows = [call.args[0].shape[1] for call in split.call_args_list]
+        self.assertEqual(sum(rows), box.height)
+        self.assertLess(max(rows), 64)
+        self.assertLessEqual(max(rows) * box.width * transforms._AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL,
+                             transforms._AFFINE_RGB_BLOCK_BYTES)
+        with patch.object(transforms, "_AFFINE_RGB_BLOCK_BYTES", 1):
+            self.assert_equivalent(source, transform, box, authority)
+
     def test_kernel_scratch_never_exceeds_previous_chunk_bound(self):
         source = np.arange(560 * 31 * 3, dtype=np.uint16).reshape(560, 31, 3)
         transform = _translation(31, 560, 0.25, 0.5)

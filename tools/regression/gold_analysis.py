@@ -1533,9 +1533,9 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
 
                     validate_optical_topology_source_pixels(source, lane, read_proof=_read_common_proof)
                 if "native_terminal_stock_faces" in lane:
-                    from .native_terminal_stock_faces_validation import validate_recovered_terminal_source_pixels
+                    from .native_terminal_stock_faces_validation import validate_terminal_stock_source_pixels
 
-                    validate_recovered_terminal_source_pixels(source, lane, read_proof=_read_common_proof)
+                    validate_terminal_stock_source_pixels(source, lane, read_proof=_read_common_proof)
                 if "native_single_aperture" in lane:
                     from .native_single_aperture_validation import validate_single_aperture_source_pixels
 

@@ -330,6 +330,25 @@ class TemplatePhaseLocalRolesContractTest(unittest.TestCase):
             (true_start.observation_id, end.observation_id),
         )
 
+    def test_width_cannot_rebind_the_opposed_side_of_complete_material(self):
+        fit = placement_sequence(template(2), missing=(0, 1))
+        for role, x, side in ((BoundaryRole.START, 100., 1), (BoundaryRole.END, 200., -1)):
+            edge = _local_line("single", x, role)
+            others = tuple(_local_line(f"other:{i}", x + i * side, role) for i in (9, 10))
+            for regions in (2, 3):
+                with self.subTest(role=role, regions=regions):
+                    bands = tuple(separator(f"fork:{i}", edge if side > 0 else other,
+                        other if side > 0 else edge, FiniteInterval.exact(i), region_count=regions)
+                        for i, other in enumerate(others, 9))
+                    result = _refine_local_role_bindings(fit, (edge, *others), bands,
+                        intrinsic_coordinate_authority_ids=frozenset({edge.observation_id}),
+                        frame_width_authority_px=FiniteInterval(99.5, 100.5))
+                    self.assertEqual(result.binding_count, int(regions == 2))
+                    self.assertEqual(result.fit.binding_observation_ids[0 if side > 0 else 1],
+                                     None if regions == 3 else edge.observation_id)
+                    self.assertEqual(result.fit.role_bindings[2:], fit.role_bindings[2:])
+                    self.assertEqual(result.fit.pitch_fit, fit.pitch_fit)
+
     def test_independent_source_width_closes_one_intrinsic_edge(self) -> None:
         fit = placement_sequence(template(2), missing=(0, 1))
         start = _local_line(

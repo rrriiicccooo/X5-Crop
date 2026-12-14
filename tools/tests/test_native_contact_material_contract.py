@@ -207,6 +207,44 @@ class TerminalStockExteriorTest(unittest.TestCase):
                 self.assertEqual(read.numerical_boundary_columns, columns)
                 self.assertFalse(work.exhausted)
 
+    def test_sparse_terminal_charges_exact_sites_and_full_boundary_tile_before_use(self):
+        from tools.regression.native_terminal_stock_faces_validation import _validate_terminal_colors
+
+        height, width = 64, 65
+        source = np.full((height, width, 3), 2500, dtype=np.uint16)
+        source[:, 11] = 1000
+        source[23, 64] = (1257, 1000, 1000)
+        planes = ((1., 0., 0., -1000.), (-1., 0., 0., 990.), (0., 1., 0., -1000.),
+                  (0., -1., 0., 990.), (0., 0., 1., -1000.), (0., 0., -1., 990.)) * 3
+        reference = NativeFilmMaterialReference(0, (), planes)
+        plan = SimpleNamespace(source_id="source", lane_id="lane", source_box=Box(0, 0, width, height),
+                               exterior_trace_ranges=(), narrow_band=False, increasing=False, recovery=None,
+                               inner_face=SimpleNamespace(rays=()))
+        exterior = np.zeros(source.shape[:2], dtype=bool)
+        cost, _ = guarded_color_filter_cost(height, width, len(planes),
+                                             len(guarded_color_filter_facets(np.asarray(planes))))
+        base = height * width * 256 + cost
+        sparse = 16 * len(planes) * (height + 1)
+        boundary = 16 * len(planes) * height
+        required = base + sparse + boundary
+        self.assertLess(required, (256 + 16 * len(planes)) * height * width)
+        for visits in (base + sparse - 1, required - 1, required):
+            with self.subTest(visits=visits):
+                work = NativeCompartmentBudget("source", "lane", available_value_visits=visits,
+                    persistent_input_bytes=0, maximum_temporary_bytes=16 * 1024**2)
+                read = _read_terminal_stock_contact(plan, reference, source, None, exterior, work)
+                if visits < required:
+                    self.assertIsNone(read)
+                    self.assertTrue(work.exhausted)
+                    continue
+                self.assertEqual(work.remaining_visits, 0)
+                self.assertEqual(read.numerical_boundary_columns, (64,))
+                self.assertEqual(read.material_mask_hex, _pack(source[..., 0] <= 1257))
+                _validate_terminal_colors(source, plan, read)
+                for key in ("possible_mask_hex", "material_mask_hex"):
+                    with self.assertRaises(ValueError):
+                        _validate_terminal_colors(source, plan, replace(read, **{key: _pack(exterior)}))
+
     def test_only_missing_traces_at_the_transverse_edges_can_belong_to_exterior(self):
         traces = (2, 5, 8, 11, 14)
         self.assertEqual(_exterior_trace_ranges(traces, (5, 8, 11), 16), ((0, 3), (14, 16)))

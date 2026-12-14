@@ -20,7 +20,7 @@ from .native_contact_source_faces import NativeContactFaceSample, _full_native_s
 from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import NativeFilmMaterialReference, _distance
 from .native_material_direct_rails import (
-    evaluate_guarded_stock_color, guarded_color_filter_cost, guarded_color_filter_facets,
+    active_stock_sites, evaluate_guarded_stock_color, guarded_color_filter_cost, guarded_color_filter_facets,
     guarded_color_stripes, prepare_guarded_stock_color,
 )
 from .native_photo_material_membership import _pack
@@ -502,7 +502,11 @@ def terminal_stock_filter_fits(plan, planes, budget, *, clipped=False):
     filter_visits, filter_temporary = guarded_color_filter_cost(length, width, facets,
         len(guarded_color_filter_facets(planes)))
     full_visits = 16 * facets * length * width
-    return (filter_visits < full_visits and visits + filter_visits + full_visits <= budget.remaining_visits
+    # Do not displace a feasible dense test with a speculative filter.
+    available = budget.remaining_visits - visits
+    if full_visits <= available < full_visits + filter_visits:
+        return False
+    return (filter_visits < full_visits and filter_visits <= available
             and retained + live + max(filter_temporary, color_temporary) <= budget.remaining_bytes)
 
 
@@ -516,14 +520,16 @@ def reserve_terminal_stock_contact(plan, reference, work, *, filtered=False, cli
     return work.reserve(NativeCompartmentStage.TERMINAL_STOCK_CONTACT, visits, temporary, retain=retained)
 
 
-def reserve_terminal_stock_color(plan, facets, stripes, remaining_visits, work):
+def reserve_terminal_stock_color(plan, facets, stripes, work):
     box = plan.source_box
     _, live, _, color_temporary = terminal_stock_contact_cost(plan, facets, filtered=True)
-    active = sum(int(np.count_nonzero(rows)) * (past - first) for first, past, rows in stripes)
+    active = active_stock_sites(stripes)
     full_visits, sparse_visits = 16 * facets * box.width * box.height, 16 * facets * active
-    # If all surviving tiles were near a numerical boundary, there must still
-    # be room to replay them using the original dense multiplication.
-    sparse = sparse_visits + full_visits <= remaining_visits and active < box.width * box.height
+    remaining_visits = work.remaining_visits
+    # Keep a feasible dense pass when sparse work plus all possible numerical
+    # replays would displace it. Otherwise charge each boundary tile before use.
+    sparse = (sparse_visits < full_visits
+              and (remaining_visits < full_visits or sparse_visits + full_visits <= remaining_visits))
     temporary = live + color_temporary
     if not work.reserve(NativeCompartmentStage.TERMINAL_STOCK_COLOR,
                         sparse_visits if sparse else full_visits, temporary):
@@ -548,13 +554,21 @@ def _read_terminal_stock_contact(plan, reference, window, median, exact_exterior
     if filtered:
         _, held, _, _ = terminal_stock_contact_cost(plan, len(planes), filtered=True)
         prepared = prepare_guarded_stock_color(window, planes, work_budget=work, held_bytes=held)
+        if prepared is None:
+            return None
         possible = prepared[0]
         possible_hex = _pack(possible)
-        stripes = guarded_color_stripes(possible)
-        sparse, temporary = reserve_terminal_stock_color(plan, len(planes), stripes, work.remaining_visits, work)
+        stripes = guarded_color_stripes(possible, per_pixel=True)
+        reservation = reserve_terminal_stock_color(plan, len(planes), stripes, work)
+        if reservation is None:
+            return None
+        sparse, temporary = reservation
         if sparse:
-            _, classified, columns = evaluate_guarded_stock_color(window, prepared, stripes,
+            result = evaluate_guarded_stock_color(window, prepared, stripes,
                 work_budget=work, temporary=temporary)
+            if result is None:
+                return None
+            _, classified, columns = result
     if classified is None:
         classified = _dense_terminal_stock_color(window, planes)
     if clipped is None:

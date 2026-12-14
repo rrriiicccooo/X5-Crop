@@ -19,6 +19,7 @@ AFFINE_BACKGROUND_VALUE = 0
 # indices are frozen.  Include the temporary uint16 advanced-index gather in
 # the bound, although it exists only during a single multiplication.
 _AFFINE_RGB_ROW_CHUNK_SIZE = 64
+_AFFINE_RGB_BLOCK_BYTES = 6 * 1024 * 1024
 _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL = (
     7 * np.dtype("float64").itemsize
     + 4 * np.dtype("intp").itemsize
@@ -209,6 +210,9 @@ def sample_affine_roi(
         scratch_bytes_per_column = 24 * min(AFFINE_ROW_CHUNK_SIZE, box.height)
         kernel_rows = min(
             _AFFINE_RGB_ROW_CHUNK_SIZE,
+            # Prefer cache-sized row blocks on wide crops. The former scratch
+            # limit below still applies, even when one row exceeds the target.
+            max(1, _AFFINE_RGB_BLOCK_BYTES // (box.width * _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL)),
             scratch_bytes_per_column // _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL,
         )
         if kernel_rows:

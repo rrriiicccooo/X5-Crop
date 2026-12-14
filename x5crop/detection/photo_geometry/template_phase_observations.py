@@ -32,6 +32,7 @@ from .sequence_raw_groups import (resolve_phase_raw_evidence_groups, phase_raw_g
                                   phase_raw_group_resolution_work_bound)
 from .separator_material import normal_separator_material_bands
 from .template_contact import ContactEdgeObservation
+from .template_direct_role_authority import contradicted_component_roles
 from .template_overlap import OverlapEdgePairObservation
 from .template_model import (
     AdjacencyRelation,
@@ -1275,6 +1276,15 @@ def _refine_local_role_bindings(
         )
         == component.role_authority_pair_edge_observation_ids
     }
+    # A lone coordinate cannot reopen an assignment independently refuted
+    # by a complete pair. Keep both candidates and all opposing observations
+    # in the original uniqueness tests. Never use this to select a runner.
+    opposed = {
+        key
+        for band in eligible_bands
+        for key in contradicted_component_roles(
+            band, component_by_band_id[band.observation_id], fit.template.direction)
+    } if frame_width_authority_px is not None else ()
     relation_pairs: dict[int, set[tuple[ObservationId, ObservationId]]] = {}
     end_role_mask = sum(1 << index for index in range(1, len(roles), 2))
     # Components have disjoint endpoint sets and authorize only one exact
@@ -1435,11 +1445,13 @@ def _refine_local_role_bindings(
                 if (
                     len(intrinsic_starts) == 1
                     and not registered_candidate_ids_by_role[end_index]
+                    and (intrinsic_starts[0].observation_id, BoundaryRole.START) not in opposed
                 ):
                     bind(start_index, intrinsic_starts[0])
                 elif (
                     len(intrinsic_ends) == 1
                     and not registered_candidate_ids_by_role[start_index]
+                    and (intrinsic_ends[0].observation_id, BoundaryRole.END) not in opposed
                 ):
                     bind(end_index, intrinsic_ends[0])
         elif start is None:

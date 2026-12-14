@@ -516,6 +516,15 @@ def _intrinsic_direct_role_bases(observations, region_counts):
     return result
 
 
+def contradicted_component_roles(band, component, direction):
+    """Return only assignments opposed by this complete material pair."""
+    if (band.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+            or component.role_authority_state != EvidenceState.CONTRADICTED):
+        return ()
+    end, start = _ordered_separator_edge_pair(band, direction)
+    return ((end, BoundaryRole.START), (start, BoundaryRole.END))
+
+
 def _direct_role_authority_ledger(
     fit: SequenceFit,
     observations: tuple[BoundaryEdgeObservation, ...],
@@ -668,15 +677,7 @@ def _direct_role_authority_ledger(
     ] = {}
     for band in role_authority_bands:
         component = component_by_band_id[band.observation_id]
-        if (
-            band.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
-            or component.role_authority_state != EvidenceState.CONTRADICTED
-        ):
-            continue
-        end_id, start_id = _ordered_separator_edge_pair(
-            band, fit.template.direction,
-        )
-        for key in ((end_id, BoundaryRole.START), (start_id, BoundaryRole.END)):
+        for key in contradicted_component_roles(band, component, fit.template.direction):
             contradicted_component_conflict_sets.setdefault(key, set()).add(
                 band.observation_id
             )
