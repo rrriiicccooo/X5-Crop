@@ -123,6 +123,7 @@ from x5crop.detection.photo_geometry.coherent_cross_roles import (
     CoherentCrossRoleSupport,
     CoherentCrossRoleWork,
 )
+from x5crop.detection.photo_geometry.template_terminal_review import TerminalFrameReview, terminal_review_order
 from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
     PhaseFitStatus,
@@ -2572,6 +2573,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
     from x5crop.detection.photo_geometry.template_contact import ContactEdgeObservation
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
+                     TerminalFrameReview,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
                      SourceScanGeometry, HolderFillAssessment, FormatPlacement, ExteriorRegionMeasurement,
@@ -3859,6 +3861,19 @@ def _validate_geometry(
         if not isinstance(assessments, list) or len(assessments) > 2:
             raise ValueError("source lane lost its final retained adjacency assessments")
         assessed = tuple(_read_common_proof(item, PhaseCandidateAdjacencyAssessment) for item in assessments)
+        terminal_work = lane.get("terminal_review_work_bound")
+        from x5crop.detection.photo_geometry.template_measurement_plan_model import MAX_WORK_UNITS
+        from x5crop.detection.photo_geometry.template_model import MAX_TEMPLATE_FIT_PASSES
+        if ("terminal_frame_review" not in lane or type(terminal_work) is not int
+                or not 0 <= terminal_work <= MAX_TEMPLATE_FIT_PASSES * MAX_WORK_UNITS):
+            raise ValueError("source lane lost its terminal Review work")
+        if lane["terminal_frame_review"] is not None:
+            proof = _read_common_proof(lane["terminal_frame_review"], TerminalFrameReview)
+            if (not terminal_work or lane.get("phase_status") != PhaseFitStatus.AMBIGUOUS.value
+                    or lane.get("phase_failure_kind") != PhaseFailureKind.DISCRETE_PHASE_AMBIGUOUS.value
+                    or len(assessed) != 2 or proof.frame_ordinal not in (1, current_template.count)
+                    or not proof.matches_open_end(assessed[0].fit) or proof.matches_open_end(assessed[1].fit)):
+                raise ValueError("terminal Review preference changed phase authority or proposal identity")
         from .native_optical_compartment_validation import read_optical_topology, validate_optical_compartment_attempt
         from x5crop.detection.photo_geometry.native_optical_compartments import OpticalCompartmentAttempt
 
@@ -4795,6 +4810,13 @@ def _validate_retained_adjacency_assessments(lane, production_lane, query_record
                   for item in observations["outer_material_boundaries"])
     domain = lane["phase_input"]["source_domain"]
     source_domain = None if domain is None else _read_common_proof(domain, PhaseSourceDomain)
+    proof, work, peak = (terminal_review_order(phase.best, phase.runner_up, source_domain, edges, bands, measurements)
+                         if phase.accepts_terminal_review else (None, 0, 0))
+    charged = phase.receipt.terminal_review_work_bound
+    if (phase.terminal_frame_review != proof or production_lane["terminal_frame_review"] != typed_read_model(proof)
+            or charged != production_lane["terminal_review_work_bound"] or charged < work
+            or (phase.receipt.fit_pass_count == 1 and charged != work) or phase.receipt.peak_temporary_bytes < peak):
+        raise ValueError("terminal Review evidence or work differs from the original sequence measurements")
     expected = tuple(assess_phase_candidate_adjacency(
         fit, edges, bands, measurements, overlaps,
         source_domain=source_domain,
@@ -4836,6 +4858,7 @@ def _validate_phase_competition(value: object) -> None:
         "outer_frame_observation_authority",
         "source_frame_width_topology_assessment",
         "retained_adjacency_assessments",
+        "terminal_frame_review",
         "competition_scopes",
         "competition_scope_evaluations",
         "current_competition_scope_id",
@@ -4921,6 +4944,7 @@ def _validate_phase_competition(value: object) -> None:
         "phase_offset_lookup_count",
         "phase_seed_domain_role_visit_bound",
         "phase_seed_domain_rejected_count",
+        "terminal_review_work_bound",
         "direct_observation_count",
         "inferred_role_count",
         "peak_temporary_bytes",

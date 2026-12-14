@@ -20,6 +20,7 @@ from .template_phase_model import (
 )
 from .template_native_retention import carry_native_phase_retention
 from .template_source_clipped import carry_source_clipped_phase_retention
+from .template_terminal_review import terminal_review_order
 from . import (
     template_phase_candidate_model as _candidate_model,
     template_phase_competition as _competition,
@@ -66,6 +67,7 @@ def _aggregate_phase_work(
         ),
         phase_seed_domain_role_visit_bound=sum(item.phase_seed_domain_role_visit_bound for item in receipts),
         phase_seed_domain_rejected_count=sum(item.phase_seed_domain_rejected_count for item in receipts),
+        terminal_review_work_bound=sum(item.terminal_review_work_bound for item in receipts),
         direct_observation_count=result.receipt.direct_observation_count,
         inferred_role_count=result.receipt.inferred_role_count,
         peak_temporary_bytes=max(
@@ -291,6 +293,26 @@ def retain_pre_local_phase_proposal(
     )
 
 
+def _prefer_terminal_frame_for_review(result: PhaseFitResult, phase_input: TemplatePhaseInput) -> PhaseFitResult:
+    if not result.accepts_terminal_review:
+        return result
+    proof, work, peak = terminal_review_order(
+        result.best, result.runner_up, phase_input.source_domain, phase_input.observations,
+        phase_input.separator_bands, phase_input.sequence_measurement_sets,
+    )
+    if not work:
+        return result
+    receipt = replace(result.receipt, terminal_review_work_bound=work,
+                      peak_temporary_bytes=result.receipt.peak_temporary_bytes + peak)
+    if proof is None or proof.matches_open_end(result.best):
+        return replace(result, receipt=receipt, terminal_frame_review=proof)
+    return replace(
+        result, receipt=receipt, terminal_frame_review=proof, best=result.runner_up, runner_up=result.best,
+        best_phase_candidate_authority_projection=result.runner_phase_candidate_authority_projection,
+        runner_phase_candidate_authority_projection=result.best_phase_candidate_authority_projection,
+    )
+
+
 def fit_template_phase_candidate_with_adjacency_relations(
     phase_input: TemplatePhaseInput,
     *, projection_snapshot_capture=None, observe_competing_contacts=None, observe_native_ordinals=None,
@@ -353,7 +375,8 @@ def fit_template_phase_candidate_with_adjacency_relations(
         # Discrete identity ambiguity does not erase a positioned candidate's
         # own local pixels. Complete only the two already retained fits, then
         # remove any newly attached coordinates lacking their own authority.
-        # Their order, ambiguity and absence of a winner remain unchanged.
+        # Native terminal evidence can order a one-slot tie for Review only.
+        # Neither local completion nor this preference selects a winner.
         normal = _refinement._with_local_role_refinement(
             normal,
             observations,
@@ -366,6 +389,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
             phase_input,
             allow_direct_rank=True,
         )
+        normal = _prefer_terminal_frame_for_review(normal, phase_input)
         assessed = _refinement._attach_selected_candidate_authorities(
             normal,
             phase_input,

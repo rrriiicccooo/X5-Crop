@@ -1458,7 +1458,30 @@ eligible projection。候选级失败、direct-role 与 global-lattice 事实仍
 H 条登记的原始观察索引按 `2H` 计建表费用。历史成员通过 `DirectRoleInputPreparation` 核对同一登记后
 共享只读索引，独立预留 `4096 + 128H` 字节，首次构造计费，逐成员记录访问。未共享时按本次建表计费。
 R 个角色每轮增加至多 `64R` 次原边宽度核对工作。不复用成员资格，不增加原图查询、求解或候选组合。
-报告 schema 为 305。
+报告 schema 为 306。
+
+局部补全与投影结束后，`template_terminal_review.py` 只对仍为 `discrete_phase_ambiguous`、两份投影
+均合格且投影结果和直接约束秩相同的已有解释核对首末格。两者必须使用同一模板，全部绑定恰好错开一格，
+过片拟合、残差与覆盖相同，且没有已绑定的邻接关系。要求完整原图读区，无已登记的序号、分区、端部
+填充、片基保护或内部起点约束。不能用这项核对覆盖已有事实。
+
+按向片外的方向，已绑定的上一格边须与唯一的内侧暗带相接，至少两个独立区域有片基证据。
+外侧暗带须唯一且三区均有片基证据，其外边到扫描端点已放不下一格。两带间距分别为正并受
+过片上界减宽度下界约束。四面均须具有原线域、方向与角色支持。待核照片的两边与外带的外边
+必须来自同一原查询，分别覆盖三区，原过渡方向和色调差须逐条一致。外边须覆盖全部测线。
+每条测线还须在片内独立于边缘响应的位置测得梯度和纹理，保留宽核和过渡间隔。各项合并为一次
+复核，不把同源像素当成多份独立观测。模型区间只检查对应关系，不提供坐标。
+
+沿过片方向把每格起点表示为 `[a,b] ∩ [c-W,d-W]`。从上一格分别加过片区间，再用原起边收紧
+`[a,b]`、原止边收紧 `[c,d]`，缺边不补值。每步两个区间均须非空，并将全片共同 W 与
+`[c-b,d-a]` 取交集。各处过片量可不同。只有一个端点满足全部条件时，才把对应的既有解释与其
+投影一起排在 Review 首位。保留原歧义、另一解释、格数、空白曝光和全部保护，不能产生 winner、
+补写绑定、授权 W 或直接批准输出。两端都成立或都缺证时顺序不变。
+
+H 条边、B 道分隔带、R 个角色、T 条登记测线和 P 条原过渡（含跨高度过渡）对应每次拟合至多
+`4096 + 256(H+B+R) + 512T + 96P` 工作单位和 `16384 + 512(H+B+R) + 4096T` 字节临时空间，
+分别限于 100 万单位与 32 MiB，超限跳过。核查失败同样计费，不追加原图读数。报告保留
+`terminal_frame_review` 与跨轮累加的 `terminal_review_work_bound`，开发验证从原始过渡重放。
 
 | bounded candidate 事实 | projection outcome | 离散竞争结果 |
 |---|---|---|
@@ -5722,6 +5745,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_phase_state.py`、`template_phase_competition.py` | 连续 placement identity、lineage/failure、holder/source admission 与 Contact/Overlap/Separator 初始竞争和保留 |
 | `photo_geometry/template_phase_refinement.py` | local/late correction、selected-only 权限、placement-bound source-W 消费、最终 lattice 合同与两份 retained fit 的最终邻接重放 |
 | `photo_geometry/template_phase.py`、`template_pitch.py`、`template_residual.py` | 跨 pass receipt/carry、pre-local proposal provenance 与 adjacency/finalization 编排，以及 source pitch/residual |
+| `photo_geometry/template_terminal_review.py` | 两份同证据、错开一格的人工检查方案的首末格复核与共同宽度约束 |
 | `photo_geometry/template_direct_role_authority.py` | 每个 bounded phase candidate 与最终已选 START/END 的 native-coordinate 权限证明及共享 evidence ledger |
 | `photo_geometry/template_direct_role_aperture_domain.py` | partial-height separator role 在全部可行 cross 状态中的两侧 aperture-domain containment；不读取像素或创建 placement |
 | `photo_geometry/template_lattice_authority.py` | `(phase, W, pitch)` 的全部 retained direct 约束矩阵、native coordinate interval 与独立 rank 闭合证明；只证明全局未知量是否闭合，不消费、选择或重登记 canonical source W |

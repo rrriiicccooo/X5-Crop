@@ -297,6 +297,8 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 "retained_adjacency_assessments": (
                     lane.prepared.phase_competition.retained_adjacency_assessments
                 ),
+                "terminal_frame_review": lane.prepared.phase_competition.terminal_frame_review,
+                "terminal_review_work_bound": lane.prepared.phase_competition.receipt.terminal_review_work_bound,
                 "separator_pitch_input": reported_separator_pitch_input(
                     lane.prepared.template_spec, lane.prepared.sequence_edges, lane.prepared.separator_bands,
                 ),

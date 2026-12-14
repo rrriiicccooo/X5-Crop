@@ -230,6 +230,9 @@ If a gap appears to be missing, X5 Crop can compare dark bands at several bright
 It checks the original colors, the continuity of the film base, and the images at the ends. For both the first
 choice and every alternative, any edge added later must belong to that photo. Dark bands alone cannot authorize
 output, change the confirmed count, or remove a blank exposure.
+If two layouts use the same boundaries but differ by one frame, X5 Crop checks the gaps and image texture at
+both ends, along with photo width and frame spacing across the strip. If only one layout fits this evidence,
+Review shows it first. Both layouts remain available. This check alone cannot authorize automatic output.
 X5 Crop checks where a dark band lies to avoid sampling the film leader or a bright stripe as the film base
 between photos. If two weak edges appear in separate parts of the scan and neither can be located independently,
 their spacing alone cannot establish that they belong to the same photo.

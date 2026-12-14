@@ -27,6 +27,7 @@ from .template_direct_role_authority import (
 )
 from .template_outer_frame_authority import OuterFrameObservationAuthority
 from .template_model import SequenceFit, TemplateSearchReceipt, TemplateSpec
+from .template_terminal_review import TerminalFrameReview
 from .template_nominal_grid_model import (
     CalibratedNominalGridEvidence,
     CalibratedNominalGridPrior,
@@ -1126,6 +1127,7 @@ class PhaseFitResult:
     competition_scopes: tuple[PhaseCompetitionScope, ...] = ()
     competition_scope_evaluations: tuple[str, ...] = ()
     current_competition_scope_id: str | None = None
+    terminal_frame_review: TerminalFrameReview | None = None
     # Transient handoff, not a third retained/output candidate. The report
     # read model excludes private fields; if consumed, the original fit and
     # failed projection become the ordinary runner and are reported there.
@@ -1139,8 +1141,27 @@ class PhaseFitResult:
         default=None, repr=False, compare=False,
     )
 
+    @property
+    def accepts_terminal_review(self) -> bool:
+        first = self.best_phase_candidate_authority_projection
+        second = self.runner_phase_candidate_authority_projection
+        return (self.status == PhaseFitStatus.AMBIGUOUS
+                and self.failure_kind == PhaseFailureKind.DISCRETE_PHASE_AMBIGUOUS
+                and self.winner_basis is None and self.best is not None and self.runner_up is not None
+                and first is not None and second is not None and first.eligible and second.eligible
+                and first.outcome == second.outcome
+                and first.retained_direct_constraint_rank == second.retained_direct_constraint_rank)
+
     def __post_init__(self) -> None:
         from .template_source_clipped import SourceClippedPhaseRetention
+
+        proof = self.terminal_frame_review
+        if proof is not None and (
+                not isinstance(proof, TerminalFrameReview) or not self.accepts_terminal_review
+                or not self.receipt.terminal_review_work_bound
+                or proof.frame_ordinal not in (1, self.template.count)
+                or not proof.matches_open_end(self.best) or proof.matches_open_end(self.runner_up)):
+            raise ValueError("terminal evidence must describe only the first ambiguous Review proposal")
 
         if self.competition_scopes:
             from .template_phase_membership import PhaseCompetitionScope, combine_phase_competition_scopes

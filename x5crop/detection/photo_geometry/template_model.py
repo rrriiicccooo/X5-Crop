@@ -1712,6 +1712,7 @@ class TemplateSearchReceipt:
     raw_group_resolution_work_bound: int = 0
     phase_seed_domain_role_visit_bound: int = 0
     phase_seed_domain_rejected_count: int = 0
+    terminal_review_work_bound: int = 0
 
     def __post_init__(self) -> None:
         values = (
@@ -1751,6 +1752,7 @@ class TemplateSearchReceipt:
             self.raw_group_resolution_work_bound,
             self.phase_seed_domain_role_visit_bound,
             self.phase_seed_domain_rejected_count,
+            self.terminal_review_work_bound,
         )
         if any(not isinstance(value, int) or value < 0 for value in values):
             raise ValueError("template work receipt values must be non-negative integers")
@@ -1773,6 +1775,10 @@ class TemplateSearchReceipt:
             raise ValueError("local refinement bindings exceed template roles")
         if self.fit_pass_count <= 0:
             raise ValueError("template fit pass count must be positive")
+        from .template_measurement_plan_model import MAX_WORK_UNITS
+        if (type(self.terminal_review_work_bound) is not int
+                or self.terminal_review_work_bound > self.fit_pass_count * MAX_WORK_UNITS):
+            raise ValueError("terminal Review work exceeds its fit passes")
         if self.phase_producer_scope_count > self.fit_pass_count:
             raise ValueError("phase producer scopes exceed the actual fit passes")
         if self.phase_offset_lookup_count > self.phase_hypothesis_count:
