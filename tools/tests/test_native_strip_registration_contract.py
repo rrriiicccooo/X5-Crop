@@ -54,7 +54,10 @@ class StripRegistrationTest(TestCase):
         self.assertEqual(closed_dark_bands(self.rgb, self.groups, 2, 30), ((104, 136, 104, 136),))
         self.rgb[2, 52:68, 0] = 40000
         self.assertFalse(closed_dark_bands(self.rgb, self.groups, 2, 30))
-        self.rgb[:, 30:68] = 4000
+        # Start exactly at the first valid centre. Keep the entire dark
+        # interval shorter than the distance to either shoulder.
+        self.rgb.fill(40000)
+        self.rgb[:, 30:46] = 4000
         self.assertFalse(closed_dark_bands(self.rgb, self.groups, 2, 30))
 
     def test_split_or_merge_cannot_be_a_stable_band(self):
@@ -96,7 +99,7 @@ class AttachedTerminalTest(TestCase):
     def test_three_original_parents_must_reach_the_same_end_on_the_same_source(self):
         shape = (640, 60)
         query = Record(query_id="q", lane_id="lane", boundary_axis=BoundaryAxis.Y, trace_positions_px=(10, 30, 50))
-        cells = tuple((ObservationId(str(t)), Box(t, 32, t + 2, 34)) for t in query.trace_positions_px)
+        cells = tuple((ObservationId(str(t)), Box(t, 32, t + 2, 34)) for t in (12, 30, 46))
         scene = tuple(Record(content_observation_id=key, box=box, spatial_region=i) for i, (key, box) in enumerate(cells))
         plan = Record(source_id="source", source_shape=shape, query_id="q", lane_id="lane", width_axis=BoundaryAxis.Y,
                       role=BoundaryRole.START, direction=1, increasing=False, recovery=None, scene_cells=scene)
