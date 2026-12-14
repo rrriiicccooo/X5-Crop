@@ -114,6 +114,10 @@ class DividerOrdinalMeasurement:
     def __post_init__(self) -> None:
         optical = self.clipped_optical if self.clipped_optical is not None else self.connected_optical
         scene = self.single_scene
+        raster_faces = () if self.connected_optical is None else self.connected_optical.raster_local_faces
+        if ((raster_faces and self.partition.unassigned)
+                or self.roles.raster_local_roles != tuple((f.role_index, f.edge_id) for f in raster_faces if f.complete)):
+            raise ValueError("local role lost its complete raster face")
         if (self.roles.single_scene_contact != (None if scene is None else (scene.edge_id, scene.scene_after))
                 or scene is not None and (self.dividers or self.stripe_medians_hex or self.original_scene_colors
                     or self.partition.unassigned or self.roles.allow_scene_role_refutation != bool(scene.exterior_anchors)

@@ -243,6 +243,9 @@ their spacing alone cannot establish that they belong to the same photo.
 For a narrow gap at an angle, X5 Crop looks for matching film base colors along several scan lines and
 checks the whole divider against the original pixels. If a small patch of image detail touches the divider
 and its ownership is uncertain, X5 Crop protects that area in both adjacent frames.
+If a measured edge has no assigned role, X5 Crop checks it at several points from a confirmed gap.
+Only when every point matches the slope of the original edge can it become a candidate for that photo.
+Conflicting assignments still need separate checks.
 When filling in a missing edge, X5 Crop checks the photo width against the original edge measurements.
 The crop may include part of the gap between photos, but that gap does not count toward the photo width.
 If part of the upper or lower edge is unclear, X5 Crop checks the film base and takes more measurements near

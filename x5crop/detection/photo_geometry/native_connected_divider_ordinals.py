@@ -42,6 +42,7 @@ from .native_raster_guarded_partition import (
 )
 from .native_raster_raw_guards import RawDividerGuard, plan_raw_divider_guards
 from .native_raster_divider_contact import RasterDividerContact, RasterDividerWall, coherent_raster_contacts
+from .native_raster_local_face import RasterLocalFaceRead, measure_raster_local_faces
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
 from .native_stock_partition import (
@@ -82,8 +83,11 @@ class ConnectedDividerOrdinalRead:
     terminal_height: GuardedRasterHeightRead | None = None
     raster_contacts: tuple[RasterDividerContact, ...] = ()
     paired_origins: tuple[ObservationId, ...] = ()
+    raster_local_faces: tuple[RasterLocalFaceRead, ...] = ()
 
     def __post_init__(self):
+        if self.raster_local_faces and len(self.raster_contacts) != len(self.divider_rgb_hex):
+            raise ValueError('local faces need the complete raster wall sequence')
         if self.raster_contacts and (self.bounded_scene_read is None
                 or not coherent_raster_contacts(self.raster_contacts)):
             raise ValueError('raster contacts need independent walls in the same measured partition')
@@ -453,14 +457,19 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         anchors = tuple(wall.exact_anchor for wall in walls if wall.exact_anchor is not None)
         rays = measure_partition_scene_rays(source, query, scene_read, occupancy, shape, stock, end_width,
                                             anchors, additional, replay_scene_rays)
+        local_faces = ()
+        if len(raster_contacts) == len(walls) and not partition.unassigned:
+            local_faces = measure_raster_local_faces(source, shape, query, template, walls, cores, divider_rgbs,
+                bands, all_edges, raw, kernels, additional, replay=None if replay is None else replay.raster_local_faces)
         roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
             tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
             allow_scene_role_refutation=False, original_scene_rays=rays,
+            raster_local_roles=tuple((face.role_index, face.edge_id) for face in local_faces if face.complete),
             verified_terminal_scenes=terminal_photo_witnesses(end_width, terminal_stock, template.count))
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
-            exact_exterior_anchors=anchors)
+            exact_exterior_anchors=anchors, raster_local_faces=local_faces)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

@@ -4741,6 +4741,22 @@ K 个供样候选的局部搜索另付 `8192+64S` 次、`16384+64S+256K` 字节�
 每个实测核心面积为 A、列数为 L 时，附加核验预留 `4096+96A+512L` 次访问、`4096+512L` 字节保留量，
 峰值另计 `4096+64A+2048L` 字节，复用同一批原 RGB 和已连通的片基掩码。报告 schema 为 293。
 
+全部分隔都取得此类接点且没有未归属内容时，`native_raster_local_face.py` 可核验缺少角色的直接边。
+至少两区支持的正宽暗带须有两条同一原查询的相反极性直接边，无接续约束。按完整位置区间核对，
+两边之间须唯一包含一道实测接点，该接点也须只有一对登记边。截断接点和窄外域接点不用于补边。
+每条原测线在接点中央列都须命中未延伸的四连通片基。受检侧须有完整测线、三区覆盖、一致的原峰极性，
+且原拟合直线属于原联合物理域。在每条测线上以原拟合位置 x 核验 `floor(x)+1` 这一个像素切口。
+x 和切口半像素坐标均须位于原峰区间。与片基核心重叠处逐值核对原 RGB，再按完整路径亮暗界和
+两个尺度验证同一切口。逐线保存成功和失败，不另选斜率，不拼接不同切口。
+
+只有全部测线通过的原边可按分隔序号和方向参加本格缺边的局部竞争。原有相反角色、其它候选、
+原边完整误差、整格宽度、分区反证和后续投影仍各自生效。不得用于生成全局锚点、替伴边赋权或
+直接改变输出资格。历史解释与当前排列走同一局部核验。普通报告重建原读区和顺序，黄金复读原 TIFF。
+设带数 B、分隔数 N、测线数 T、接点总列数 C，令 `M=(1+N+2T)B+N(1+T)+C`。
+规划预付 `8192+256M` 次访问及 `16384+512M` 字节暂存，保留后续序号检验额度。
+每一侧的 P 个原像素和 V 个原线域顶点另付 `8192+512P+256(1+V)²` 次访问，
+保留 `4096+16P+512T` 字节，峰值另含规划暂存及 `256P+512V` 字节。报告 schema 为 311。
+
 在上述分区中，`native_terminal_partition_size.py` 可独立量取首末两格。两个原终端须各自有唯一
 完整内面、同一片基接触的单一画面分量、全部原测线的同向接点和三个空间区的原始内容格。接点须与
 原边的联合物理直线域相容，内容格的坐标、原身份和空间区须接回对应分区。恢复边、截断端与补拟合
@@ -5828,6 +5844,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_divider_ordinal.py`、`native_strip_registration.py`、`native_single_scene.py`、`native_divider_leader.py`、`native_divider_stock_face.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 整条片带曲线、单格画面方向、原始分隔边对、片头接缝、贯通片基与实测接面、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_connected_divider_ordinals.py`、`native_raster_divider_contact.py`、`native_partition_scene_inventory.py` | 原生片基供样、实测分隔、扫描轨与 TIFF 边缘接点、按物理分区复测真实场景与照片序号 |
+| `photo_geometry/native_raster_local_face.py` | 沿原拟合方向逐线核对从实测片基到未分配角色的照片边界的连续接面 |
 | `photo_geometry/native_terminal_partition_size.py` | 由首末格的实测接面、原内容格和独立分隔核验宽度及端格上下边 |
 | `photo_geometry/native_guarded_divider_width.py` | 从四道独立原图分隔的接面量取两个完整照片宽度，供共有原生尺寸检查 |
 | `photo_geometry/native_guarded_divider_scenes.py` | 同图两道实测分隔内的原生三区场景及全部历史变体的边界反证输入 |

@@ -1145,6 +1145,11 @@ def _refine_local_role_bindings(
     registered_candidate_ids_by_role: dict[int, set[ObservationId]] = {
         role.role_index: set() for role in roles
     }
+    # The fixed-phase local pass may consider a measured face at its own
+    # ordinal. Original alternatives retain their ordinary uniqueness veto.
+    raster_roles = (frozenset(ordinal_roles.raster_local_roles)
+        if ordinal_roles is not None and ordinal_roles.direction == fit.template.direction
+        and len(ordinal_roles.compartments) == fit.template.count else frozenset())
     for role, expected in zip(
         roles,
         fit.model_role_positions_px,
@@ -1154,7 +1159,8 @@ def _refine_local_role_bindings(
             if (
                 fit.role_bindings[role.role_index] is None
                 and fact.line_evidence is not None
-                and role.role in fact.qualified_anchor_roles
+                and (role.role in fact.qualified_anchor_roles
+                     or not fact.qualified_anchor_roles and (role.role_index, fact.observation_id) in raster_roles)
                 and abs(fact.coordinate_px - expected) <= corridor
             ):
                 registered_candidate_ids_by_role[role.role_index].add(

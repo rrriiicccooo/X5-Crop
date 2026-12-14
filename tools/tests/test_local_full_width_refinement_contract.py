@@ -164,6 +164,27 @@ def _widen_binding_full(fit, role_index: int, full: FiniteInterval):
 
 
 class LocalFullWidthRefinementContractTest(unittest.TestCase):
+    def test_raster_face_only_adds_a_local_candidate_on_the_original_unassigned_side(self):
+        fit = _fit(missing=(2,))
+        x = fit.model_role_positions_px[2]
+        line = replace(_line('photo', x, BoundaryRole.START), qualified_anchor_roles=())
+        parts = (NativeMaterialCompartment(1, FiniteInterval(0., x-1), (), ()),
+                 NativeMaterialCompartment(2, FiniteInterval(x-1, x+120), (), ()))
+        roles = NativeOrdinalRoleEvidence(1, parts, (), (), (), allow_scene_role_refutation=False,
+                                         raster_local_roles=((2, line.observation_id),))
+
+        def bind(*edges, evidence=roles):
+            return _refine_local_role_bindings(fit, edges, (), ordinal_roles=evidence, transition_guard_px=2).fit
+
+        recovered = bind(line)
+        self.assertEqual(recovered.role_bindings[2].observation_id, line.observation_id)
+        self.assertEqual(recovered.role_bindings[2].use, SequenceBindingUse.LOCAL_REFINEMENT)
+        self.assertEqual(recovered.phase_lattice_fit, fit.phase_lattice_fit)
+        self.assertEqual(bind(line, evidence=replace(roles, direction=-1)), fit)
+        self.assertEqual(bind(line, evidence=replace(roles, raster_local_roles=())), fit)
+        self.assertEqual(bind(replace(line, qualified_anchor_roles=(BoundaryRole.END,))), fit)
+        self.assertEqual(bind(line, _line('other', x+.1, BoundaryRole.START)), fit)
+
     def test_local_separator_protection_cannot_supply_the_missing_width(self):
         for direction in (1, -1):
             for missing in (0, 1):

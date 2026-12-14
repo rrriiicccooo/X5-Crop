@@ -66,6 +66,7 @@ class NativeOrdinalRoleEvidence:
     require_all_terminal_regions: bool = False
     paired_stock_faces: tuple[tuple[int, ObservationId, ObservationId, ObservationId], ...] = ()
     single_scene_contact: tuple[ObservationId, bool] | None = None
+    raster_local_roles: tuple[tuple[int, ObservationId], ...] = ()
 
     @cached_property
     def excluded_overlap_keys(self):
