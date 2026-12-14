@@ -56,6 +56,7 @@ class NativeOrdinalRoleEvidence:
     overlap_partner_exclusions: tuple[NativeOverlapPartnerExclusion, ...] = ()
     require_all_terminal_regions: bool = False
     paired_stock_faces: tuple[tuple[int, ObservationId, ObservationId, ObservationId], ...] = ()
+    single_scene_contact: tuple[ObservationId, bool] | None = None
 
     @cached_property
     def excluded_overlap_keys(self):
@@ -148,6 +149,11 @@ class NativeOrdinalRoleEvidence:
             spent += per_role
             shapes = tuple(fit.role_bindings[index] for fit in variants)
             identity = None if shapes[0] is None else shapes[0].observation_id
+            if self.single_scene_contact is not None:
+                contact, scene_after = self.single_scene_contact
+                if (len(self.compartments) != 1 or contact != identity
+                        or scene_after != (bool(index % 2) == (self.direction > 0))):
+                    continue
             if identity is None or any(shape is None or shape.observation_id != identity for shape in shapes):
                 continue
             edge = edges.get(identity)

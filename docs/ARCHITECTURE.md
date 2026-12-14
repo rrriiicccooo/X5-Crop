@@ -4311,6 +4311,22 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 终端报告重放从该阶段实际起点继承同一源池此前已付费的预检。早期分支只有测量费用时，以原工作账本
 扣除已用预算，终端和接触证据继续按各自原图记录复算。
 
+用户只指定一格且同一条直接原边兼有起止两种角色时，`native_single_scene.py` 可核查原画面在哪一侧。
+在全部原测线上查找唯一一段逐像素 RGB 完全一致、长达格式宽度上界的区间。区间端点须在每条原峰的
+物理域或其外侧一个局部核内。只有同一查询、原峰完整且同号的唯一接面可以使用这条证据。越过各原峰
+保护带后，朝向画面一侧的局部核须逐像素逐通道比均匀区亮一个原生码值以上。
+从整条登记内容中找出三区各有不同原父项的最前和最后两个采样列。补测要求跨度不超过格式宽度上界，
+且跨度加上两端各一份间距上限后能覆盖格式宽度下界。六个不同原父项的原像素须分别通过二维纹理复测，
+都在同一侧，最远一列须在原接面的可达宽度内。近侧三区还须在原解释和投影的完整域下一致反证
+将画面放在均匀区一侧的角色。这只反证该接面的一种归属。其他边、另一角色、宽高和输出仍独立核验。
+保留 TIFF 全域，无内部分隔。无纹理、纯色或指定多格时均不由这条规则推断空白、增减格数或授权出片。
+
+沿用原分隔规划和序号核对余额。C 个占用单元先付 `16384+512C` 次访问和 `16384+2048C` 字节，
+保留 8192 字节。T 条测线共 P 个像素、六个纹理框共 A 个像素、F 条待查边、局部核长 K 时，
+另付 `8192+128P+512A+64FTK` 次访问，保留 `8192+12(P+A)` 字节，暂存
+`65536+128P+256A` 字节。报告保存原测线和六框 RGB、原父项及接面身份，按原内容单元重建，
+黄金验证从原 TIFF 复读。报告 schema 为 300。
+
 常规长轴仍有多种解释时，`native_divider_ordinal.py` 可用同一原查询中成对登记的相反极性边和实测
 片基颜色，核验贯通两侧的原图分隔。实际分隔数量须与已确认的格数一致，原场景须支持每个分区。
 跨越分隔或无法归属的实测场景使此次证明不成立。首末分区延伸到真实 TIFF 边缘。对每个历史解释，只按原测线和
@@ -5606,7 +5622,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_terminal_exterior_prefix.py`、`native_scanner_stock_partition.py`、`native_stock_raster_boundary.py` | 真实扫描背景、原生片基分隔及各格可见范围的独立测量 |
 | `photo_geometry/native_single_aperture.py`、`native_terminal_fragment_contacts.py` | 同一画面连接实际分隔和扫描末端的独立长边，以及早期扫描域的完整照片反证 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
-| `photo_geometry/native_divider_ordinal.py`、`native_strip_registration.py`、`native_divider_leader.py`、`native_divider_stock_face.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 整条片带曲线、原始分隔边对、片头接缝、贯通片基与实测接面、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
+| `photo_geometry/native_divider_ordinal.py`、`native_strip_registration.py`、`native_single_scene.py`、`native_divider_leader.py`、`native_divider_stock_face.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 整条片带曲线、单格画面方向、原始分隔边对、片头接缝、贯通片基与实测接面、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_connected_divider_ordinals.py`、`native_raster_divider_contact.py`、`native_partition_scene_inventory.py` | 原生片基供样、实测分隔、扫描轨与 TIFF 边缘接点、按物理分区复测真实场景与照片序号 |
 | `photo_geometry/native_terminal_partition_size.py` | 由首末格的实测接面、原内容格和独立分隔核验宽度及端格上下边 |

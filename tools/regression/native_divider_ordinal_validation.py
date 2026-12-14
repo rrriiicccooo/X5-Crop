@@ -24,6 +24,7 @@ from x5crop.detection.photo_geometry.native_divider_ordinal import (
 from x5crop.detection.photo_geometry.native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan
 from x5crop.detection.photo_geometry.native_divider_terminal_scene import measure_divider_terminal_scenes
 from x5crop.detection.photo_geometry.native_divider_stock_face import measure_stock_faces
+from x5crop.detection.photo_geometry.native_single_scene import measure_single_scene
 from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_divider_width import guarded_wall_id, guarded_width_evidence
 from x5crop.detection.photo_geometry.native_partition_scene_inventory import measure_partition_scene_inventory
@@ -232,6 +233,12 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     budget=_RasterWorkReplay(work_data)
     resolutions = (*data.cross_resolutions, *data.broad_resolutions)
     reserve_divider_ordinal_plan(data.query, edges, data.points, data.raw_bands, budget, resolutions=resolutions)
+    if template.count == 1:
+        single = measure_single_scene(None, shape, data.query, occupancy, edges, data.points, template,
+            GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), replay=proof.single_scene)
+        if single != (proof.single_scene, proof.partition, proof.roles):
+            raise ValueError('single exposure changed its original contact or scene')
+        return _finish_replay(proof, budget, work_data, lane, read_proof)
     source_plans, registered = source_divider_plans(data.query, shape, edges, data.points,
         template.gap_prior_px.maximum, raw_bands=data.raw_bands, resolutions=resolutions)
     optical = proof.clipped_optical

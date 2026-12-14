@@ -41,6 +41,7 @@ from .native_overlap_partner import measure_overlap_exclusions
 from .native_stock_color_index import reserve_wall_stock_index, stock_blue_limits
 from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling
 from .native_strip_registration import missing_stock_windows, register_strip_windows, shared_width_possible
+from .native_single_scene import SingleSceneRead, measure_single_scene
 from .observation_types import BoundaryEdgeMeasurementBasis
 from .template_photo_support import native_sequence_projection
 
@@ -88,6 +89,7 @@ class DividerOrdinalMeasurement:
     paired_scenes: NativePartitionSceneRead | None = None
     terminal_scenes: tuple[DividerTerminalSceneRead, ...] = ()
     stock_faces: tuple[DividerStockFaceRead, ...] = ()
+    single_scene: SingleSceneRead | None = None
 
     @property
     def width_evidence(self):
@@ -110,13 +112,20 @@ class DividerOrdinalMeasurement:
 
     def __post_init__(self) -> None:
         optical = self.clipped_optical if self.clipped_optical is not None else self.connected_optical
+        scene = self.single_scene
+        if (self.roles.single_scene_contact != (None if scene is None else (scene.edge_id, scene.scene_after))
+                or scene is not None and (self.dividers or self.stripe_medians_hex or self.original_scene_colors
+                    or self.partition.unassigned or self.roles.allow_scene_role_refutation
+                    or len(self.partition.compartments) != 1
+                    or len(self.roles.verified_terminal_scenes) != SPATIAL_SUPPORT_REGION_COUNT)):
+            raise ValueError("single exposure lost its original scene or edge")
         if (self.stock_faces and self.paired_scenes is None
                 or tuple((face.role_index, face.edge_id, face.partner_id, face.face_id)
                          for face in self.stock_faces if face.common_cuts) != self.roles.paired_stock_faces):
             raise ValueError("divider roles lost their independent original stock faces")
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis)
-                or sum(item is not None for item in (self.stock, self.clipped_optical, self.connected_optical)) != 1
+                or sum(item is not None for item in (self.stock, self.clipped_optical, self.connected_optical, scene)) != 1
                 or (self.stock is not None) != (self.paired_scenes is not None)
                 or self.paired_scenes is not None and (
                     self.original_scene_colors or self.partition.unassigned or self.roles.allow_scene_role_refutation
@@ -124,7 +133,8 @@ class DividerOrdinalMeasurement:
                 or self.terminal_scenes and (self.paired_scenes is None or len(self.terminal_scenes) > 2
                     or any(read.plan.source_id != self.source_id or read.plan.scope_id != self.lane_id
                            for read in self.terminal_scenes))
-                or self.roles.require_all_terminal_regions != bool(self.paired_scenes and self.roles.verified_terminal_scenes)
+                or self.roles.require_all_terminal_regions != bool(
+                    (self.paired_scenes or scene) and self.roles.verified_terminal_scenes)
                 or self.roles.complete_optical_compartments != (self.clipped_optical is not None)
                 or (len(self.dividers) if optical is None else len(optical.divider_rgb_hex))
                     != len(self.partition.compartments) - 1
@@ -390,10 +400,18 @@ def complete_registered_sequence(plans, registered, count):
 def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges, raw, raw_bands,
                             measurements, template, work, *, resolutions=(), scope_work=(0, 0), terminal_stock=None,
                             cross_traces=(), overlap_pairs=()):
-    if (occupancy is None or template.count < 2 or field.source_rgb.dtype != np.uint16
+    if (occupancy is None or field.source_rgb.dtype != np.uint16
             or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work, resolutions=resolutions)):
         return None
     source = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
+    if template.count == 1:
+        result = measure_single_scene(source, source.shape[:2], query, occupancy, sequence_edges, raw, template,
+                                      GuardedDividerEvidenceWork(work, *scope_work))
+        if result is None:
+            return None
+        scene, partition, roles = result
+        return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
+                                        source.shape[:2], None, "", (), (), partition, roles, single_scene=scene)
     traces = np.asarray(query.trace_positions_px)
     source_end_rgb = source[np.array([0, len(source) - 1])[:, None], traces]
     clipped_plan = clipped_optical_terminal_plan(source_end_rgb, source.shape[:2], query, occupancy,
