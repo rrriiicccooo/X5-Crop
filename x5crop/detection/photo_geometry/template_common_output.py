@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .template_cross_output_membership import complete_enclosing_output_members
+from .template_cross_output_membership import complete_enclosing_output_members, scoped_enclosing_veto_indices
 
 from dataclasses import dataclass, field, replace
 
@@ -399,7 +399,10 @@ class CommonHOutput:
                 raise ValueError("common H output must cover every member and slot")
             for ordinal, output in enumerate(self.output_footprints, 1):
                 expected_ids=(tuple(ids[index] for index in self.frame_member_indices[ordinal-1]) if frame_mode else ids)
+                expected_vetoes = (scoped_enclosing_veto_indices(batch.assessments[ordinal - 1].member_fits)
+                                   if frame_mode else ())
                 if (tuple(m.envelope.placement_id for m in output.members) != expected_ids
+                        or output.enclosing_veto_indices != expected_vetoes
                         or any(m.envelope.lane_ordinal != ordinal for m in output.members)
                         or output.native_photo_output_size_proof!=self.native_photo_output_size_proof):
                     raise ValueError("common H output changed member or slot ownership")

@@ -6,6 +6,7 @@ from typing import Sequence
 from .model import BoundaryRole, PositionSource
 from .output_model import OutputBoundaryUse, OutputFootprint
 from .template_cross_model import CrossFit, CrossLineProjectionBasis, CrossRoleBinding
+from .template_cross_output_membership import scoped_enclosing_veto_indices
 from .template_feasible_geometry import FeasiblePlacementProjection
 from .template_model import ContactRelation, OverlapRelation, SeparatorRelation, SeparatorRelationKind
 from .template_phase_model import GlobalLatticeConstraintKind, PhaseFitResult
@@ -237,7 +238,9 @@ def _native_protection_work(placement: FormatPlacement, frame, states: Sequence)
     total += span_scan
     total += sum(p[3] for p in profiles) + _sequence_line_work(frame.start) + _sequence_line_work(frame.end)
     if cross.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR:
-        total += 4 * S + n * S + S * (3 * n + 6) * 5
+        # Two direction limits, four endpoint offsets and two extra lines
+        # per state. The original joint product still has four corners.
+        total += 64 + 48 * S + 4 * S + n * S + S * (3 * n + 6) * 5
     else:
         total += (S + 1) * (_aperture_entry_work(top, cross) + _aperture_entry_work(bottom, cross)) + 2 * S * (2 + 2 * t) + 2
     return total
@@ -271,6 +274,8 @@ def _common_slot_work(items: tuple[tuple[FormatPlacement, OutputFootprint], ...]
         total += _DTO + 8 + 7 + 6 + len(output.envelope.global_lattice_constraint_ids) + _hull(4) + _DTO
     total += _hull(P) + _rect(P) + _saturation(P) + _clip(4) + 2 * len(items) + _DTO
     total += sum(_hull(4) + _coverage(v) for v in vertices)
+    if len(items) >= 3 and scoped_enclosing_veto_indices(tuple(placement.cross_fit for placement, _ in items)):
+        total += 2 * _hull(P) + 64 * len(items)
     return total + _hull(P) + _source_validate(P) + _DTO + 4 * len(items)
 
 

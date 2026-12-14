@@ -655,6 +655,17 @@ def collect_global_partition_exterior(common, divider, projections, *, source_id
     return tuple(updated), stage
 
 
+def _joined_measurement_options(plan: JoinedCarrierExtentPlan | None):
+    """Schedule at most one independent read per side, preserving the original seam."""
+    if plan is None:
+        return
+    yield plan
+    if len(plan.target.measured_sides) == 1:
+        side, = plan.target.measured_sides
+        opposite = BoundaryRole.BOTTOM if side == BoundaryRole.TOP else BoundaryRole.TOP
+        yield replace(plan, target=replace(plan.target, measured_sides=(opposite,)))
+
+
 def apply_registered_exterior_support(
     source_extent, batch, placements, projections, output, ordinal, *, size_proof, maximum_visits, maximum_bytes, observe,
     earlier_reads=(), from_following=False, native_stock_partition=None, contact_separator_reads=(), source_id=None,
@@ -817,15 +828,21 @@ def apply_registered_exterior_support(
                 neighbor = batch.assessments[ordinal - 2].registration
                 joined = joined_carrier_extent_plan(dimensions, target_span, normal_span,
                     output.fixed_size.output_height_px, scope, neighbor, prior)
-                if (joined is not None
-                        and joined.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) <= maximum_visits
-                        and joined.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) <= maximum_bytes):
-                    carrier = observe(ordinal, ordinal - 1, joined, prior=prior)
-                    reads = (*reads, JoinedCarrierExtentRead(ordinal, ordinal - 1, joined, carrier))
+                # A neighboring depth schedules a read, never commits the
+                # photograph to that side. Keep every paid attempt. If one
+                # side fails, test the other against the unchanged originals.
+                for request in _joined_measurement_options(joined):
+                    if (request.value_visit_bound + sum(item.plan.value_visit_bound for item in reads) > maximum_visits
+                            or request.temporary_byte_bound + sum(item.retained_byte_bound for item in reads) > maximum_bytes):
+                        continue
+                    carrier = observe(ordinal, ordinal - 1, request, prior=prior)
+                    reads = (*reads, JoinedCarrierExtentRead(ordinal, ordinal - 1, request, carrier))
                     if carrier is not None:
                         rebuilt = reprotected(carrier.extent)
                         if rebuilt is None:
                             rebuilt = reprotected(carrier)
+                        if rebuilt is not None:
+                            break
         return (rebuilt, reads, True) if rebuilt is not None else (output, reads, False)
 
     if from_following or any(placement.photo_frame_measurement_scope != batch.frame_scopes[ordinal - 1]

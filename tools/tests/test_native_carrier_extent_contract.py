@@ -116,6 +116,19 @@ class NativeCarrierExtentTest(unittest.TestCase):
         self.pixels[15:145, 90:99] = (62000, 63000, 61000)
         self.assertIsNone(observe_carrier_extent(self.pixels, self.plan))
 
+    def test_single_join_can_only_retry_the_other_side_from_the_same_original_seam(self):
+        from x5crop.detection.photo_geometry.native_exterior_cross_support import _joined_measurement_options
+
+        both = JoinedCarrierExtentPlan(self.plan, self.plan, 30, (None, None))
+        self.assertEqual(tuple(_joined_measurement_options(None)), ())
+        self.assertEqual(tuple(_joined_measurement_options(both)), (both,))
+        for role, opposite in ((BoundaryRole.TOP, BoundaryRole.BOTTOM), (BoundaryRole.BOTTOM, BoundaryRole.TOP)):
+            single = replace(both, target=replace(self.plan, measured_sides=(role,)))
+            first, second = _joined_measurement_options(single)
+            self.assertIs(first, single)
+            self.assertEqual(second, replace(both, target=replace(self.plan, measured_sides=(opposite,))))
+            self.assertGreater(first.value_visit_bound + second.value_visit_bound, both.value_visit_bound)
+
     def test_join_replays_both_paid_body_slices_and_keeps_a_detached_original_mark(self):
         pixels = np.tile(self.pixels[:, :90], (1, 2, 1))
         pixels[29:31, 115:121] = (24000, 26000, 28000)

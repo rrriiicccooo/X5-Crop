@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import math
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
@@ -38,6 +38,7 @@ from .output_model import (
     JointPlacementEnvelope,
     OutputBoundaryUse,
     OutputFootprint,
+    common_window_basis,
     fixed_output_rectangle,
     fixed_output_coverage,
     footprint_outside_authority_sides,
@@ -53,6 +54,7 @@ from .template_cross_model import (
     CrossLineProjectionBasis,
     CrossRoleBinding,
 )
+from .template_cross_output_membership import scoped_enclosing_veto_indices
 from .trace_support import PIXEL_CENTER_EXTENT_PX, PIXEL_CENTER_HALF_EXTENT_PX
 from .robust_line_fit import (
     LINE_REGION_ARITHMETIC_EPSILON_PX, _clip_line_region, physical_line_region_at_positions,
@@ -110,13 +112,33 @@ def _state_corner_hull(corners: ConvexPolygon) -> ConvexPolygon:
     return convex_hull(corners)
 
 
+@dataclass(frozen=True, slots=True)
+class _EnclosingProtection:
+    """One state. Keep span-wide diagnostic maxima separate from local corner offsets."""
+
+    start: float
+    end: float
+    top: float
+    bottom: float
+    top_start: float
+    top_end: float
+    bottom_start: float
+    bottom_end: float
+
+    def __getitem__(self, role: BoundaryRole) -> float:
+        return getattr(self, role.value)
+
+
+_StateProtection = dict[BoundaryRole, float] | _EnclosingProtection
+
+
 def _state_footprint(
     placement: FormatPlacement,
     frame: TemplateFrame,
     state: JointFrameState,
     *,
     apply_residual: bool = False,
-    residuals: dict[BoundaryRole, float] | None = None,
+    residuals: _StateProtection | None = None,
     line_at_state=None,
 ) -> ConvexPolygon:
     """Materialize one feasible state's four boundary intersections."""
@@ -140,6 +162,18 @@ def _state_footprint(
     end = line_at_state(
         BoundaryRole.END, state.sequence_end_px + direction * expansions[BoundaryRole.END], None,
     )
+    if isinstance(expansions, _EnclosingProtection):
+        # Each corner carries its own outward extrapolation. The chord
+        # between them encloses the convex outward error at every trace.
+        slope = state.enclosing_support_slope
+        top_ref = state.top_at_lane_reference_px
+        bottom_ref = state.bottom_at_lane_reference_px
+        return _state_corner_hull((
+            line_at_state(BoundaryRole.TOP, top_ref - expansions.top_start, slope).intersection(start),
+            line_at_state(BoundaryRole.TOP, top_ref - expansions.top_end, slope).intersection(end),
+            line_at_state(BoundaryRole.BOTTOM, bottom_ref + expansions.bottom_end, slope).intersection(end),
+            line_at_state(BoundaryRole.BOTTOM, bottom_ref + expansions.bottom_start, slope).intersection(start),
+        ))
     top = line_at_state(
         BoundaryRole.TOP, state.top_at_lane_reference_px - expansions[BoundaryRole.TOP], state.enclosing_support_slope,
     )
@@ -158,7 +192,7 @@ def _footprint(
     projection: FeasiblePlacementProjection,
     *,
     apply_residual: bool = False,
-    protected_states: tuple[dict[BoundaryRole, float], ...] | None = None,
+    protected_states: tuple[_StateProtection, ...] | None = None,
     source_extent: WorkspaceExtent | None = None,
 ) -> ConvexPolygon:
     """Materialize only same-state boundary intersections."""
@@ -205,7 +239,7 @@ def _footprint(
 
 def _maximum_same_state_cross_alignment_padding_px(
     placement: FormatPlacement,
-    protected_states: tuple[dict[BoundaryRole, float], ...],
+    protected_states: tuple[_StateProtection, ...],
 ) -> float | None:
     """Bound added top+bottom line padding in one feasible support state."""
 
@@ -509,7 +543,7 @@ def _frame_boundary_residuals(
     frame: TemplateFrame,
     states: tuple[JointFrameState, ...],
     *, source_extent: WorkspaceExtent | None = None, reuse_support_departures: bool = False,
-) -> tuple[dict[BoundaryRole, float], ...]:
+) -> tuple[_StateProtection, ...]:
     """Close protective spans without another geometry solver.
 
     The line-family support is Lipschitz in the other axis's expansion.
@@ -550,6 +584,8 @@ def _frame_boundary_residuals(
                 for role in (BoundaryRole.TOP, BoundaryRole.BOTTOM)}
     connections = {role: placement.support_connection_for(binding.observation_id)
                    for role, binding in bindings.items()}
+    support_limits = ({role: _support_direction_limits(binding, connections[role])
+                       for role, binding in bindings.items()} if enclosing else {})
     cross_departures = {} if reuse_support_departures else None
     direction_departures = {} if reuse_support_departures else None
 
@@ -567,9 +603,9 @@ def _frame_boundary_residuals(
             cross_departures[key] = value
         return value
 
-    def direction_departure(role, binding, slope, support):
+    def direction_departure(role, slope, support):
         if direction_departures is None:
-            return _support_direction_departure_px(binding, slope, support, connection=connections[role])
+            return _span_departure(support_limits[role], slope, support)
         lower, upper = support.minimum, support.maximum
         key = (role, slope.hex() if slope == 0.0 else slope,
                float(lower).hex() if lower == 0.0 else lower,
@@ -577,7 +613,7 @@ def _frame_boundary_residuals(
         cached = direction_departures.get(key)
         if cached is not None:
             return cached
-        value = _support_direction_departure_px(binding, slope, support, connection=connections[role])
+        value = _span_departure(support_limits[role], slope, support)
         if len(cross_departures) + len(direction_departures) < _SUPPORT_DEPARTURE_CACHE_ENTRIES:
             direction_departures[key] = value
         return value
@@ -683,7 +719,7 @@ def _frame_boundary_residuals(
             if enclosing:
                 state_slope = float(state.enclosing_support_slope)
                 departure = cross_departure(role, state, state_slope)
-                extrapolation = direction_departure(role, binding, state_slope, sequence_span)
+                extrapolation = direction_departure(role, state_slope, sequence_span)
                 signed_departures[role] = departure
                 base[role] += departure + extrapolation
                 observed = _support_observed_direction(binding)
@@ -747,9 +783,9 @@ def _frame_boundary_residuals(
                 # observed direction outside its measured trace domain adds
                 # intercept protection; in-domain slope is never added twice.
                 expanded_support = FiniteInterval(sequence_span.minimum - dx, sequence_span.maximum + dx)
-                for role, binding in bindings.items():
+                for role in bindings:
                     expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + direction_departure(
-                        role, binding, float(state.enclosing_support_slope), expanded_support,
+                        role, float(state.enclosing_support_slope), expanded_support,
                     )
             expansions.append(expansion)
         endpoints = tuple(
@@ -776,7 +812,7 @@ def _frame_boundary_residuals(
                     base[role] = PIXEL_CENTER_EXTENT_PX + max(0.0, signed[role])
                     if enclosing:
                         base[role] += direction_departure(
-                            role, binding, float(state.enclosing_support_slope), sequence_span,
+                            role, float(state.enclosing_support_slope), sequence_span,
                         )
         if not added:
             raw_positions = {} if enclosing else {
@@ -786,9 +822,9 @@ def _frame_boundary_residuals(
                 if binding.effective_trace_position_intervals_px else ()
                 for role, binding in bindings.items()
             }
-            for state, expansion, signed, sources in zip(
+            for index, (state, expansion, signed, sources) in enumerate(zip(
                 states, expansions, departures, source_positions, strict=True,
-            ):
+            )):
                 # Freeze closed longitudinal protection and the complete raw
                 # ledger. Project Cross at the actual ends, including the
                 # original frame span; do not shorten START/END or reselect raw.
@@ -796,20 +832,28 @@ def _frame_boundary_residuals(
                         state.sequence_end_px + direction * expansion[BoundaryRole.END])
                 support = FiniteInterval(min(sequence_span.minimum, *ends),
                                          max(sequence_span.maximum, *ends))
-                for role, binding in bindings.items():
-                    if enclosing:
-                        # This span depends only on the sequence state. With
-                        # shared raw, the full sequence x support vertex product
-                        # still bounds continuous states in every hull direction.
-                        expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + direction_departure(
-                            role, binding, float(state.enclosing_support_slope), support,
-                        )
-                    else:
-                        positions = aperture_extent(role, support) + raw_positions[role]
-                        departure = (0.0 if not positions else
-                                     sources[role] - min(positions) if role == BoundaryRole.TOP else
-                                     max(positions) - sources[role])
-                        expansion[role] = PIXEL_CENTER_EXTENT_PX + max(0.0, departure)
+                if enclosing:
+                    # Preserve the closed sequence and all admitted raw
+                    # departures, including traces outside this vertex's span.
+                    top, bottom = BoundaryRole.TOP, BoundaryRole.BOTTOM
+                    slope = float(state.enclosing_support_slope)
+                    t, b = PIXEL_CENTER_EXTENT_PX + signed[top], PIXEL_CENTER_EXTENT_PX + signed[bottom]
+                    expansions[index] = _EnclosingProtection(
+                        expansion[BoundaryRole.START], expansion[BoundaryRole.END],
+                        t + direction_departure(top, slope, support),
+                        b + direction_departure(bottom, slope, support),
+                        t + _trace_departure(support_limits[top], slope, ends[0]),
+                        t + _trace_departure(support_limits[top], slope, ends[1]),
+                        b + _trace_departure(support_limits[bottom], slope, ends[0]),
+                        b + _trace_departure(support_limits[bottom], slope, ends[1]),
+                    )
+                    continue
+                for role in bindings:
+                    positions = aperture_extent(role, support) + raw_positions[role]
+                    departure = (0.0 if not positions else
+                                 sources[role] - min(positions) if role == BoundaryRole.TOP else
+                                 max(positions) - sources[role])
+                    expansion[role] = PIXEL_CENTER_EXTENT_PX + max(0.0, departure)
             return tuple(expansions)
     raise ValueError("aperture protection exceeded its registered endpoint bound")
 
@@ -889,9 +933,13 @@ def _support_direction_departure_px(
     connection=None,
 ) -> float:
     """Protect extrapolation beyond independently proven continuous support."""
+    return _span_departure(_support_direction_limits(binding, connection), state_slope, support)
+
+
+def _support_direction_limits(binding, connection):
     direction_uncertainty = _support_observed_direction(binding)
     if direction_uncertainty is None:
-        return 0.0
+        return None
     lower = float(binding.effective_trace_coordinates_px[0])
     upper = float(binding.effective_trace_coordinates_px[-1])
     if connection is not None:
@@ -901,30 +949,24 @@ def _support_direction_departure_px(
     if associated is not None:
         lower = min(lower, float(associated.trace_coordinates_px[0]))
         upper = max(upper, float(associated.trace_coordinates_px[-1]))
-    if lower <= support.minimum and support.maximum <= upper:
+    return (lower, upper, math.tan(math.radians(direction_uncertainty.minimum)),
+            math.tan(math.radians(direction_uncertainty.maximum)), binding.role == BoundaryRole.TOP)
+
+
+def _trace_departure(limits, state_slope, trace):
+    if limits is None:
         return 0.0
-    extrapolation_deltas = tuple(
-        endpoint - min(max(endpoint, lower), upper)
-        for endpoint in (support.minimum, support.maximum)
-    )
-    # The selected support line already carries one feasible shared slope.
-    # Only the observed direction's departure from that same state remains as
-    # extrapolation protection.  Adding the absolute slope here would count it
-    # once in the joint footprint and again as a local residual.
-    shifts = tuple(
-        (math.tan(math.radians(angle)) - state_slope) * delta
-        for angle in (
-            direction_uncertainty.minimum,
-            direction_uncertainty.maximum,
-        )
-        for delta in extrapolation_deltas
-    )
-    direction_departure = (
-        max(0.0, -min(shifts, default=0.0))
-        if binding.role == BoundaryRole.TOP
-        else max(0.0, max(shifts, default=0.0))
-    )
-    return direction_departure
+    lower, upper, low_slope, high_slope, top = limits
+    if trace < lower:
+        return (lower - trace) * max(0.0, high_slope - state_slope if top else state_slope - low_slope)
+    if trace > upper:
+        return (trace - upper) * max(0.0, state_slope - low_slope if top else high_slope - state_slope)
+    return 0.0
+
+
+def _span_departure(limits, state_slope, support):
+    return max(_trace_departure(limits, state_slope, support.minimum),
+               _trace_departure(limits, state_slope, support.maximum))
 
 
 def _aperture_binding_positions(
@@ -1439,8 +1481,11 @@ def common_h_output_footprint(
            or placement.global_lattice_authority != first.global_lattice_authority
            for placement in placements):
         raise ValueError("common H output requires identical W ownership and source width authority")
+    veto_indices = (scoped_enclosing_veto_indices(tuple(p.cross_fit for p in placements))
+                    if first.photo_frame_measurement_scope is not None else ())
     return _common_output_footprint(placements, outputs, projections=projections,
-        identity_prefix="common-h-footprint",native_photo_output_size_proof=native_photo_output_size_proof)
+        identity_prefix="common-h-footprint", native_photo_output_size_proof=native_photo_output_size_proof,
+        veto_indices=veto_indices)
 
 
 def common_phase_output_footprint(
@@ -1476,6 +1521,7 @@ def _common_output_footprint(
     outputs: tuple[OutputFootprint, ...],
     *, projections: tuple[FeasiblePlacementProjection, ...] = (),
     identity_prefix: str,
+    veto_indices: tuple[int, ...] = (),
     source_size_proof: CommonSourceSizeProof | None = None,
     native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | NativeCommonOutputSizeProof | None = None,
     clear_long_bounds: FiniteInterval | None = None,
@@ -1536,7 +1582,8 @@ def _common_output_footprint(
             clear_long_bounds, native.width_axis, fixed_size, mandatory)
         if compartment_window is not None:
             preferred = compartment_window.preferred_center(native.width_axis, fixed_size, mandatory)
-    requested = fixed_output_rectangle(fixed_size, native.width_axis, mandatory, native.source_extent,
+    basis = common_window_basis(outputs, mandatory, veto_indices)
+    requested = fixed_output_rectangle(fixed_size, native.width_axis, basis, native.source_extent,
                                        preferred_center=preferred)
     saturation = _saturation_facts(requested, mandatory, native.sampling_authority_box, native.source_extent)
     required = (
@@ -1561,5 +1608,5 @@ def _common_output_footprint(
         source_extent=native.source_extent, authority_profile_id=native.authority_profile_id,
         source_size_proof=source_size_proof,
         native_photo_output_size_proof=native_photo_output_size_proof,
-        compartment_window=compartment_window,
+        compartment_window=compartment_window, enclosing_veto_indices=veto_indices,
     )

@@ -61,6 +61,53 @@ class CommonEnclosingOutputContractTest(unittest.TestCase):
             check = SimpleNamespace(placement=placement, outputs=(proposal,))
             self.assertEqual(_veto_passes(check, windows), expected)
 
+    def test_scoped_veto_needs_distinct_unconditional_pairs_and_all_original_traces(self):
+        from x5crop.detection.photo_geometry.output_model import OutputBoundaryUse
+        from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence
+        from x5crop.detection.photo_geometry.template_cross_output_membership import scoped_enclosing_veto_indices
+
+        def member(key, conditional=False):
+            bindings = tuple(SimpleNamespace(
+                measurement_scope_id='frame', evidence=CrossEvidence.DIRECT, role_authorized=True,
+                source_spanning_continuous=True, independent_support_region_count=3,
+                physical_line_region=object(), trace_position_intervals_px=(1, 2, 3),
+            ) for _ in range(2))
+            return SimpleNamespace(boundary_use=OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR,
+                measurement_scope_id='frame', bound_observation_ids=('top', key), direct_bindings=bindings,
+                conditional_family_ids=('family',) if conditional else ())
+
+        first, second, veto = member('a'), member('b'), member('c', True)
+        indices = scoped_enclosing_veto_indices
+        self.assertEqual(indices((first, veto, second)), (1,))
+        self.assertEqual(indices((first, veto, first)), ())
+        self.assertEqual(indices((first, veto, member('d', True))), ())
+        for field, value in (('measurement_scope_id', 'other'), ('independent_support_region_count', 2),
+                             ('role_authorized', False), ('source_spanning_continuous', False),
+                             ('physical_line_region', None), ('trace_position_intervals_px', ())):
+            for conditional in (False, True):
+                bad = member('d', conditional)
+                setattr(bad.direct_bindings[0], field, value)
+                self.assertEqual(indices((first, second, veto, bad)), ())
+
+    def test_veto_must_fit_the_unconditional_window_and_cannot_recenter_it(self):
+        from x5crop.detection.photo_geometry.template_output import _common_output_footprint
+
+        original = self.common(1)
+        window = original.output_footprints[0]
+        for center, supported in ((154, True), (182, False)):
+            extra = _enclosing_support_placement(support_center_px=center)
+            placements = (*original.placements, extra)
+            output = _common_output_footprint(placements, (*window.members, native_output(extra)),
+                identity_prefix="test-veto", veto_indices=(2,),
+                projections=tuple(project_format_placement(p) for p in placements))
+            self.assertEqual(output.requested_source_footprint, window.requested_source_footprint)
+            self.assertNotEqual(output.mandatory_source_footprint, window.mandatory_source_footprint)
+            self.assertEqual(len(output.member_budgets), 3)
+            self.assertEqual(output.budget_supported, supported)
+            for invalid in ((2, 2), (1, 2), (True,), (-1,), (3,)):
+                with self.assertRaises(ValueError):
+                    replace(output, enclosing_veto_indices=invalid)
+
     def test_position_uncertainty_is_not_counted_again_as_alignment_padding(self):
         from x5crop.detection.photo_geometry.template_output import common_h_output_footprint
         p = _enclosing_support_placement(support_position_uncertainty_px=2)

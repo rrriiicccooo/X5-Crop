@@ -433,9 +433,13 @@ photo body. If both sides confirm the same enclosure, it enters the shared windo
 content protection still requires review.
 The program can follow a verified enclosure across the full photo width to measure the carrier edge. It also protects
 uncertainty along the long edges and continues to allow for changes in direction beyond the original measurements.
+For a tilted border, the program protects each corner according to its distance from the measured area.
+Confirmed edge pairs determine the crop position. Every remaining possible enclosure must fit that same window.
 When the preceding or following photo has measured top and bottom carrier edges, the program can check those same
 pixels to verify that the carrier continues across the target photo's full protected width. It checks the exterior colors
 and crop margins using the target photo's own measurements and preserves the original measured boundaries and material.
+If checking one edge cannot establish a safe crop, the program can use the remaining measurement budget to
+check the opposite edge independently while keeping the original protection on the first side.
 The program can check the TIFF exterior across each photo's full protected width when it verifies a complete
 strip partition or two independently measured dividers establish the same exterior color. It preserves every
 independently measured photo boundary and every pixel that differs from the verified exterior color.

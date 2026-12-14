@@ -5,7 +5,9 @@ parent scope, physical projection and output budgets. This preserves every
 retained AP diagnostic; it neither refutes nor promotes an unqualified group.
 """
 
-from .template_cross_model import CrossFitCompetition
+from .model import SPATIAL_SUPPORT_REGION_COUNT
+from .output_model import OutputBoundaryUse
+from .template_cross_model import CrossEvidence, CrossFitCompetition, CrossFitStatus
 from .template_measurement_plan_model import MAX_CROSS_PAIRS
 
 
@@ -40,6 +42,29 @@ def guarded_enclosing_partition(cross: CrossFitCompetition):
     return authorized, tuple((i, fit) for i, fit in enumerate(fits) if fit.conditional_family_ids)
 
 
+def scoped_enclosing_veto_indices(fits):
+    """Only the complete single-photo support ledger can use these vetoes."""
+    if (not 3 <= len(fits) <= MAX_CROSS_PAIRS
+            or any(fit.boundary_use != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for fit in fits)):
+        return ()
+    scope = fits[0].measurement_scope_id
+    if scope is None:
+        return ()
+    indices = tuple(index for index, fit in enumerate(fits) if fit.conditional_family_ids)
+    if not indices:
+        return ()
+    if (len(fits) - len(indices) < 2
+            or len({fit.bound_observation_ids for fit in fits}) != len(fits)
+            or any(fit.measurement_scope_id != scope or len(fit.direct_bindings) != 2
+                   or any(binding.measurement_scope_id != scope or binding.evidence != CrossEvidence.DIRECT
+                          or not binding.role_authorized or not binding.source_spanning_continuous
+                          or binding.independent_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                          or binding.physical_line_region is None or not binding.trace_position_intervals_px
+                          for binding in fit.direct_bindings) for fit in fits)):
+        return ()
+    return indices
+
+
 def complete_scoped_enclosing_output_members(cross: CrossFitCompetition, *, refuted_edges=(), measured_edges=()):
     """The Frame extension admits no nonempty formal AP production group."""
     if not isinstance(cross, CrossFitCompetition):
@@ -47,6 +72,13 @@ def complete_scoped_enclosing_output_members(cross: CrossFitCompetition, *, refu
     if cross.fit_groups or cross.conditional_fit_groups:
         return None
     if not measured_edges:
+        if (not refuted_edges and cross.status == CrossFitStatus.UNRESOLVED
+                and cross.support_output_eligible
+                and tuple(fit.direct_bindings for fit in cross.enclosing_support_fits) == cross.support_pair_bindings
+                and scoped_enclosing_veto_indices(cross.enclosing_support_fits)):
+            # Retain the producer order. Conditional pairs must be covered
+            # by the independently positioned window, never help place it.
+            return cross.enclosing_support_fits
         return complete_enclosing_output_members(cross)
     original = cross.enclosing_support_fits
     if (not refuted_edges or len(measured_edges) != 2

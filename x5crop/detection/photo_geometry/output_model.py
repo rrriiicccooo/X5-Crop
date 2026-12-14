@@ -465,6 +465,21 @@ def fixed_output_coverage(
                                     EvidenceState.SUPPORTED if all(edge.within_limit for edge in edges) else EvidenceState.CONTRADICTED)
 
 
+def common_window_basis(members, mandatory, veto_indices):
+    """Vetoes keep their complete mandatory geometry but cannot locate the window."""
+    if not isinstance(veto_indices, tuple):
+        raise ValueError("common window requires an ordered veto ledger")
+    if not veto_indices:
+        return mandatory
+    if (any(type(i) is not int or not 0 <= i < len(members) for i in veto_indices)
+            or tuple(sorted(set(veto_indices))) != veto_indices or len(members) - len(veto_indices) < 2
+            or any(member.envelope.boundary_use != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for member in members)):
+        raise ValueError("common window lost its authorized enclosing members")
+    denied = frozenset(veto_indices)
+    return convex_hull(tuple(point for i, member in enumerate(members) if i not in denied
+                             for point in member.mandatory_source_footprint))
+
+
 def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint) -> None:
     """One source/clipping contract for native and shared output requirements."""
 
@@ -487,8 +502,13 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
     if output.compartment_window is not None:
         preferred = output.compartment_window.preferred_center(
             output.width_axis, output.fixed_size, output.mandatory_source_footprint)
+    basis = output.mandatory_source_footprint
+    if isinstance(output, CommonOutputFootprint):
+        if output.enclosing_veto_indices and (output.compartment_window is not None or output.source_size_proof is not None):
+            raise ValueError("scoped vetoes cannot reposition a phase window")
+        basis = common_window_basis(output.members, basis, output.enclosing_veto_indices)
     expected_window = fixed_output_rectangle(output.fixed_size, output.width_axis,
-        output.mandatory_source_footprint, output.source_extent, preferred_center=preferred)
+        basis, output.source_extent, preferred_center=preferred)
     if output.requested_source_footprint != expected_window:
         raise ValueError("requested footprint disagrees with the fixed output window")
     if len({fact.authority_side for fact in output.saturation_facts}) != len(output.saturation_facts):
@@ -709,6 +729,7 @@ class CommonOutputFootprint:
     source_size_proof: CommonSourceSizeProof | None = None
     native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | NativeCommonOutputSizeProof | None = None
     compartment_window: NativeCompartmentFixedWindow | None = None
+    enclosing_veto_indices: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.members or any(not isinstance(member, OutputFootprint) for member in self.members):

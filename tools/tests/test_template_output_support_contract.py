@@ -646,8 +646,27 @@ class TemplateOutputSupportContractTest(unittest.TestCase):
             low, high = (math.tan(math.atan(slope) + math.radians(a))
                          for a in (-0.5, 0.5))
             intercepts = tuple(y - slope * (x - 150.0) for x, y in polygon)
+            at_left = tuple(y - slope * (x - 150.0) for x, y in polygon if x == left)
+            self.assertAlmostEqual(min(at_left), 27.0 - 1.0)
+            self.assertAlmostEqual(max(at_left), 277.0 + 1.0)
             self.assertAlmostEqual(min(intercepts), 27.0 - 1.0 - (slope - low) * (right - 300.0))
             self.assertAlmostEqual(max(intercepts), 277.0 + 1.0 + (high - slope) * (right - 300.0))
+
+    def test_protected_chord_covers_every_observed_slope_even_outside_state_range(self):
+        from x5crop.detection.photo_geometry.template_output import _trace_departure
+
+        for top in (True, False):
+            for slope in (-.04, -.01, .05):
+                limits = (10, 80, -.03, .02, top)
+                for start, end in ((0, 100), (100, 20), (60, 0), (15, 75)):
+                    left, right = (_trace_departure(limits, slope, x) for x in (start, end))
+                    for i in range(21):
+                        x = start + (end - start) * i / 20
+                        dx = x - min(80, max(10, x))
+                        needed = max(0, *((-1 if top else 1) * (observed - slope) * dx
+                                          for observed in (-.03, 0, .02)))
+                        self.assertAlmostEqual(_trace_departure(limits, slope, x), needed)
+                        self.assertGreaterEqual(left + (right - left) * i / 20 + 1e-12, needed)
 
     def test_support_product_vertices_cover_mixed_slopes_and_same_state_risk(self) -> None:
         placement = _enclosing_support_placement(frame_width_px=300.0,
