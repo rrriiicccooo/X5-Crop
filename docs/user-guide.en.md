@@ -61,6 +61,8 @@ When two edges appear close together at the end of a strip, the program can use 
 strip to distinguish the photo edge from the outer edge of the scan. If a measured divider shows that an edge
 faces the wrong way, photo width alone cannot establish it as a missing boundary. Automatic TIFF export
 requires verified positions, full image protection, and fixed margins for every photo.
+When several photos share a scan edge, the program reserves enough measurement capacity to check that edge
+across the group before starting individual checks.
 
 When only one side of a film-base divider is registered, the program can measure its color in the original TIFF and
 verify photo order by checking that the dividers reach the same scanner edges. Automatic TIFF output still requires

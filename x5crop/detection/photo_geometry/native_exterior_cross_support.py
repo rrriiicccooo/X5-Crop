@@ -885,6 +885,19 @@ def collect_registered_exterior_support(
     outputs = list(outputs)
     reads, applied, reused = [], set(), []
     spent, retained = 0, 4096
+    # One pair of independently connected rails can protect multiple frames.
+    # A newly affordable local probe must not displace that complete read.
+    local_limit = maximum_visits
+    local_memory = maximum_bytes
+    if contact_separator_reads and sum(not output.budget_supported for output in outputs) > 1:
+        pending = _pending_optical_frames(batch, placements, frame_indices, outputs)
+        if len(pending) > 1:
+            shared = optical_exterior_plan(batch, contact_separator_reads, source_id,
+                                           tuple(item[3] for item in pending), maximum_visits)
+            if shared is not None and shared.temporary_byte_bound <= maximum_bytes - prior_live_bytes - retained:
+                local_limit -= shared.value_visit_bound
+                local_memory -= shared.temporary_byte_bound
+        del pending
 
     def update(ordinal, *, from_following=False):
         nonlocal spent, retained
@@ -893,8 +906,8 @@ def collect_registered_exterior_support(
         projected = tuple(projections[index] for index in indices)
         result, new, used = apply_registered_exterior_support(
             source_extent, batch, group, projected, outputs[ordinal - 1], ordinal,
-            size_proof=size_proof, maximum_visits=max(0, maximum_visits - spent),
-            maximum_bytes=max(0, maximum_bytes - prior_live_bytes - retained),
+            size_proof=size_proof, maximum_visits=max(0, local_limit - spent),
+            maximum_bytes=max(0, local_memory - prior_live_bytes - retained),
             observe=lambda frame, anchor, request, **evidence: observe(group[0].width_axis, frame, anchor,
                                                                          request, **evidence),
             earlier_reads=reads, from_following=from_following,
@@ -928,12 +941,11 @@ def collect_registered_exterior_support(
     return outputs, stage
 
 
-def _collect_optical_exterior(batch, placements, projections, frame_indices, outputs, size_proof,
-                              source_id, visits, memory, contact_reads, observe):
+def _pending_optical_frames(batch, placements, frame_indices, outputs):
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
     if batch.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE:
-        return None
+        return ()
     pending = []
     for ordinal, (indices, output, assessment) in enumerate(zip(frame_indices, outputs, batch.assessments, strict=True), 1):
         if output.budget_supported:
@@ -947,6 +959,12 @@ def _collect_optical_exterior(batch, placements, projections, frame_indices, out
                 and any(item.cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for item in group)
                 and all(item.photo_frame_measurement_scope == scope for item in group)):
             pending.append((ordinal, scope, group, span))
+    return tuple(pending)
+
+
+def _collect_optical_exterior(batch, placements, projections, frame_indices, outputs, size_proof,
+                              source_id, visits, memory, contact_reads, observe):
+    pending = _pending_optical_frames(batch, placements, frame_indices, outputs)
     if not pending:
         return None
     plan = optical_exterior_plan(batch, contact_reads, source_id, tuple(item[3] for item in pending), visits)

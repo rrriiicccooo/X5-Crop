@@ -3,6 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -47,6 +48,35 @@ class NativeOpticalExteriorTest(unittest.TestCase):
         shade = ((3 * row + 5 * col) % 201).astype(np.uint16)
         self.source = shade[:, :, None] + np.asarray((50300, 49300, 48300), dtype=np.uint16)
         self.source[42:130, 96:544] = (14000, 12000, 10000)
+
+    def test_multiple_pending_frames_keep_a_shared_optical_read_in_budget(self):
+        from x5crop.detection.photo_geometry import native_exterior_cross_support as owner
+
+        live = 123
+        memory = live + 4096 + self.plan.temporary_byte_bound
+        visits = self.plan.value_visit_bound
+        span = FiniteInterval(120, 520)
+        frame = SimpleNamespace(budget_supported=False)
+        batch = SimpleNamespace(frame_scopes=(SimpleNamespace(domain=SimpleNamespace(source_extent=None)),))
+        placement = SimpleNamespace(width_axis=BoundaryAxis.X)
+        for n, capacity, reserved in ((2, memory, True), (2, memory - 1, False), (1, memory, False)):
+            pending = tuple((i + 1, None, (placement,), span) for i in range(n))
+            with (
+                self.subTest(n=n, capacity=capacity),
+                patch.object(owner, "_pending_optical_frames", return_value=pending),
+                patch.object(owner, "optical_exterior_plan", return_value=self.plan),
+                patch.object(owner, "apply_registered_exterior_support", return_value=(frame, (), False)) as local,
+                patch.object(owner, "_collect_optical_exterior", return_value=None) as shared,
+            ):
+                _, stage = owner.collect_registered_exterior_support(batch, (placement,), (None,), ((0,),) * n,
+                    (frame,) * n, size_proof=None, source_id="source", maximum_visits=visits + 7,
+                    maximum_bytes=capacity, prior_live_bytes=live, observe=None, contact_separator_reads=(object(),))
+                self.assertIsNone(stage)
+                self.assertEqual(local.call_count, n)
+                for call in local.call_args_list:
+                    self.assertEqual(call.kwargs["maximum_visits"], 7 if reserved else visits + 7)
+                    self.assertEqual(call.kwargs["maximum_bytes"], 0 if reserved else capacity - live - 4096)
+                self.assertEqual(shared.call_args.args[7:9], (visits + 7, capacity - live - 4096))
 
     def test_literal_scan_rail_keeps_unknown_outward_pixels_and_unrelated_contacts(self):
         rgb = np.full((32, 3), 12000, dtype=np.uint16)

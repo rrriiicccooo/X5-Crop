@@ -450,6 +450,17 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
         self.assertEqual(scope.work.identity_index_raw_visit_count, 0)
         self.assertEqual(scope.work.identity_precheck_count, 0)
 
+    def test_repeated_trace_cannot_share_another_peaks_physical_interval(self):
+        groups = {'H': (0, 100), 'A': (40, 41), 'B': (40, 62)}
+        for incompatible in ('A', 'B'):
+            problem = _problem(groups, {'H'}, {(incompatible, 40): (9., 11.)})
+            expected = frozenset(groups) - {incompatible}
+            with self.subTest(incompatible=incompatible):
+                actual = enumerate_membership_scope(**problem)
+                self.assertEqual(tuple(map(frozenset, actual.maximal_member_groups)), (expected,))
+                self.assertEqual(actual.state, MembershipState.COMPLETE)
+                self.assertGreater(actual.work.empty_region_count, 0)
+
     def test_shared_raw_is_legal_and_exact_trace_identity_is_not_quantized(self):
         problem = _problem({'H': (0, 100), 'A': (40, 60)}, {'H'})
         atom = problem['atoms'][1]

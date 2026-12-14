@@ -716,7 +716,9 @@ def enumerate_membership_scope(
         raw[item.transition_id] = item
     members = {}
     scope_raw: set[ObservationId] = set()
-    scope_traces: set[float] = set()
+    # The identity index needs the trace keys. Reuse the same slots for
+    # at most one physical interval per distinct trace in the oracle.
+    scope_traces = {}
     atom_input_count = atom_unique_count = 0
     for item in atoms:
         work['input_atom_visit_count'] += 1
@@ -731,7 +733,7 @@ def enumerate_membership_scope(
             if identity not in raw:
                 raise ValueError("membership atom lost original transition identity")
             scope_raw.add(identity)
-            scope_traces.add(raw[identity].trace_coordinate_px)
+            scope_traces[raw[identity].trace_coordinate_px] = None
         members[item.observation_id] = ids
     if len(raw) != len(transitions) or len(members) != len(atoms):
         raise ValueError("membership atom lost original transition identity")
@@ -873,6 +875,19 @@ def enumerate_membership_scope(
     class Exhausted(Exception):
         pass
 
+    def physical_interval(identity):
+        point = raw[identity]
+        trace = point.trace_coordinate_px
+        prior = scope_traces[trace]
+        if prior is not None and prior[0] is point:
+            return prior[1]
+        # Different peaks can share a trace. A cache hit requires the same
+        # original point in this scope and its fixed physical allowance.
+        position = point.physical_position_interval_px
+        pair = trace, FiniteInterval(position.minimum - allowance, position.maximum + allowance)
+        scope_traces[trace] = point, pair
+        return pair
+
     def feasible(mask: int, purpose: str) -> bool:
         work['feasibility_lookup_count'] += 1
         reuse_field = cache_read_purposes.get(purpose)
@@ -909,10 +924,7 @@ def enumerate_membership_scope(
             feasibility_cache[cache_key] = False
             work['cache_peak_entry_count'] = len(feasibility_cache)
             return False
-        intervals = tuple((raw[key].trace_coordinate_px, FiniteInterval(
-            raw[key].physical_position_interval_px.minimum - allowance,
-            raw[key].physical_position_interval_px.maximum + allowance,
-        )) for key in sorted(identities, key=str))
+        intervals = tuple(map(physical_interval, sorted(identities, key=str)))
         work['physical_region_count'] += 1
         work['raw_interval_count'] += len(intervals)
         region = physical_line_region(intervals, cap, reference, work=work, prefix_preparation=prefix_preparation)
