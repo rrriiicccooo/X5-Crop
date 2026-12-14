@@ -270,8 +270,15 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
             raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
     entrance = entrance_plan(source_plans, data.raw_bands, resolutions, all_edges, template.gap_prior_px.maximum)
+    intervals = divider_stock_trace_intervals(data.query, shape, source_plans, template.gap_prior_px.maximum,
+                                              entrance=entrance)
+    requests = missing_stock_windows(data.query, shape, edges, data.points, data.raw_bands, resolutions,
+                                     source_plans, template.gap_prior_px.maximum)
+    if requests:
+        intervals = ((0, _stock_trace_sampling(data.query, shape)[2]),)
     selected = plan_divider_stock(shape, data.query, all_edges, data.points, data.raw_bands,
-                                  template.gap_prior_px.maximum, budget, registered=registered)
+                                  template.gap_prior_px.maximum, budget, minimum_width=template.frame_width_px.minimum,
+                                  intervals=intervals, registered=registered)
     stock=proof.stock
     if selected!=(stock.band_id,stock.sample_radius,stock.normal_windows):
         raise ValueError('divider reference changed its original dark stock read plan')
@@ -279,12 +286,6 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     rgb = _raw_rgb(stock.original_rgb_hex,(samples,1))
     if paired_stock_color_planes(rgb.reshape(-1,3).astype(float))!=stock.planes:
         raise ValueError('divider reference changed its original full RGB color hull')
-    intervals = divider_stock_trace_intervals(data.query, shape, source_plans, template.gap_prior_px.maximum,
-                                              entrance=entrance)
-    requests = missing_stock_windows(data.query, shape, edges, data.points, data.raw_bands, resolutions,
-                                     source_plans, template.gap_prior_px.maximum)
-    if requests:
-        intervals = ((0, _stock_trace_sampling(data.query, shape)[2]),)
     reserve_stock_interval_registration(shape,data.query,stock,budget,row_intervals=intervals)
     short=SPEC.transition_gap_px(data.query.boundary_axis_scale_px_per_mm.maximum)
     runs=stock_candidate_runs(data.query,shape,stock,proof.stripe_medians_hex,minimum_length=2*short,

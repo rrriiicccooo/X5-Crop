@@ -7,11 +7,12 @@ import math
 import numpy as np
 
 from ...domain import Box, FiniteInterval, ObservationId
+from .measurement_model import PhotoBoundaryTransition
 from .model import (
     BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
 )
-from .native_aperture_raster import RasterDividerPlan, stock_reference_sampling
+from .native_aperture_raster import RasterDividerPlan, _material_bands, stock_reference_sampling
 from .native_clipped_optical_ordinals import (
     ClippedOpticalCompartmentRead, clipped_optical_terminal_plan, measure_clipped_optical_compartments,
 )
@@ -23,7 +24,7 @@ from .native_contact_separator import (
 from .native_contact_separator_model import NativeContactExteriorAnchor
 from .native_film_material import paired_stock_color_planes
 from .native_material_compartments import NativeMaterialPartition
-from .native_material_direct_rails import GuardedRasterColorRead, observe_guarded_raster_divider_crop
+from .native_material_direct_rails import GuardedRasterColorRead, _connected_raster_stock, reserve_guarded_color_raster
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels, optical_stock_wall
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan, registered_stock_pairs
@@ -39,7 +40,7 @@ from .native_connected_divider_ordinals import (
 )
 from .native_overlap_partner import measure_overlap_exclusions
 from .native_stock_color_index import reserve_wall_stock_index, stock_blue_limits
-from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling
+from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling, stock_registration_bounds
 from .native_strip_registration import missing_stock_windows, register_strip_windows, shared_width_possible
 from .native_single_scene import SingleSceneRead, measure_single_scene
 from .observation_types import BoundaryEdgeMeasurementBasis
@@ -171,13 +172,47 @@ class DividerOrdinalMeasurement:
                 raise ValueError('source divider evidence lost its original stock walls or lane')
 
 
-def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work, *, registered=()):
+def _signed_stock_pair(band, edges, raw, query):
+    """Both flanks must be present on every registered ray of the same query."""
+    # The lattice owner can be a different anchor window. Require a single
+    # actual acquisition for both flanks, independent of window order.
+    source_query = None
+    for key, sign in ((band.left_edge_observation_id, -1), (band.right_edge_observation_id, 1)):
+        edge = edges.get(key)
+        if (edge is None or edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE) or edge.polarity != sign
+                or edge.trace_coordinates_px != query.trace_positions_px
+                or len(edge.transition_ids) != len(query.trace_positions_px)):
+            return False
+        for identity, trace in zip(edge.transition_ids, query.trace_positions_px, strict=True):
+            point = raw.get(identity)
+            if (not isinstance(point, PhotoBoundaryTransition) or point.transition_id != identity
+                    or not point.query_id or point.trace_coordinate_px != trace
+                    or point.polarity != sign or point.peak_source is None):
+                return False
+            if source_query is None:
+                source_query = point.query_id
+            elif point.query_id != source_query:
+                return False
+    return True
+
+
+def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work, *, minimum_width, intervals,
+                       registered=()):
+    # A 3-D hull needs at least four planes. The exact constant-color
+    # representation uses six. The actual registration is still charged in full.
+    minimum = stock_registration_bounds(shape, query, 4, intervals)
+    if minimum is None:
+        return None
     candidates = tuple(band for _, band in registered) if registered else raw_bands
-    donors = tuple(band for band in guarded_stock_donors(candidates)
+    donors = tuple(band for band in guarded_stock_donors(_material_bands(candidates))
                    if 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap)
-    radius = 0 if registered else (SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) - 1) // 2
+    signed = {band.observation_id for band in donors if not registered and _signed_stock_pair(band, edges, raw, query)}
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    regular = 0 if registered else (SPEC.local_window_px(scale) - 1) // 2
     width = SPEC.broad_material_window_px(query.boundary_axis_scale_px_per_mm.maximum)
-    for band in donors:
+    for band in sorted(donors, key=lambda item: item.observation_id not in signed):
+        radius = SPEC.transition_gap_px(scale) if band.observation_id in signed else regular
         planned = stock_reference_sampling(shape, band, edges, raw, query.trace_positions_px, radius)
         if planned is None:
             continue
@@ -186,11 +221,17 @@ def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work, *
             length = min(width, past - first)
             center = first + (past - first - length) // 2
             windows.append((trace, center, center + length))
+        # A free donor must leave room on both sides for a complete photo.
+        # This restricts color sampling only. End fragments remain in the scan.
+        if not registered and any(first < minimum_width or shape[0] - past < minimum_width
+                                  for _, first, past in windows):
+            continue
         colors = sum((past - first) * (2 * radius + 1) for _, first, past in windows)
         retained = 8192 + 32 * colors
         visits = 128 * colors + 64 * colors**2 + 8192
         temporary = retained + 65536 * colors
-        if visits > work.remaining_visits or temporary > work.remaining_bytes:
+        if (visits + minimum[0] > work.remaining_visits
+                or max(temporary, retained + minimum[1]) > work.remaining_bytes):
             continue
         if not work.reserve(NativeCompartmentStage.BARRIER_REFERENCE, visits, temporary, retain=retained):
             return None
@@ -299,7 +340,14 @@ def match_divider_stock_runs(plans, runs, maximum_gap, local):
 def registered_stock_attached(registered, plans, runs, stock):
     """Each supplemental pair must land on a wall. Its donor must sample that same run."""
     if not registered:
-        return True
+        if not stock.normal_windows:
+            return False
+        first = min(a for _, a, _ in stock.normal_windows)
+        past = max(b for _, _, b in stock.normal_windows)
+        containing = next(((a, b) for a, b in runs if a <= first < past <= b), None)
+        return containing is not None and any(
+            containing[0] <= plan.core_interval[0] < plan.core_interval[1] <= containing[1]
+            for _, plan in plans)
     locations = {pair: plan.core_interval for pairs, plan in plans for pair in pairs}
     for pair, band in registered:
         if pair not in locations:
@@ -365,10 +413,17 @@ def measure_divider_barrier(original, plan, face_pairs, planes, query, work, lim
         transverse = original.shape[1]
         bounds = RasterDividerPlan(first, past, (first,) * transverse, (past,) * transverse, (), None)
         short_axis_scale = query.trace_axis_scale_px_per_mm.maximum
-        read = observe_guarded_raster_divider_crop(
-            original, bounds, planes, plan.original_trace_positions, (),
-            short_kernel=SPEC.transition_gap_px(short_axis_scale),
-            long_kernel=SPEC.local_window_px(short_axis_scale) // 2, work_budget=work)
+        short = SPEC.transition_gap_px(short_axis_scale)
+        long = SPEC.local_window_px(short_axis_scale) // 2
+        traces = plan.original_trace_positions
+        # Same full crop, same planes, no per-ray guards. The complete
+        # classification above already owns every pixel. Only the raster
+        # joins and their independent connected-component pass remain.
+        if (not 0 < short <= long or len(original) != past - first or len(original) <= 2 * long
+                or not traces or not 0 <= traces[0] < traces[-1] < transverse
+                or reserve_guarded_color_raster(work, len(original), transverse, 0, long, ()) is None):
+            return None
+        read = _connected_raster_stock(original, bounds, classified, traces, short, long)
         if read is None:
             return None
         mask = read.mask
@@ -387,6 +442,7 @@ def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work, *,
     pair_count = len(sequence_edges)**2
     metadata = 8192 + 128 * len(raw) + 256 * len(raw_bands) + 96 * pair_count * len(query.trace_positions_px)
     registration = 1024 * (len(raw_bands) + len(resolutions) + len(sequence_edges)) + 64 * pair_count
+    registration += 32 * len(raw_bands) * len(query.trace_positions_px)
     return work.reserve(NativeCompartmentStage.STOCK_OPTICAL_PLAN, metadata + registration,
                         8192 + 256 * len(sequence_edges) + 48 * pair_count + registration)
 
@@ -445,7 +501,7 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     if requests:
         intervals = ((0, _stock_trace_sampling(query, source.shape[:2])[2]),)
     stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, raw_bands, maximum_gap, work,
-                               registered=registered)
+                               minimum_width=template.frame_width_px.minimum, intervals=intervals, registered=registered)
     if stock is None:
         return None
     donor, radius, windows = stock

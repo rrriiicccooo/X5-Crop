@@ -343,6 +343,33 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
             ),
         )
 
+    def test_two_unqualified_lines_on_disjoint_trace_spans_do_not_locate_a_photo(self):
+        for direction in (1, -1):
+            fit = _fit(count=2, missing=(0, 1), direction=direction)
+            a = replace(_line("disjoint-start", 100., BoundaryRole.START), trace_coordinates_px=(42, 35, 38))
+            b = replace(_line("disjoint-end", 100. + direction * 100., BoundaryRole.END),
+                        trace_coordinates_px=(4, 31, 12))
+            result = _refine_local_role_bindings(fit, (a, b), ())
+            self.assertEqual(result.fit, fit)
+            self.assertEqual(result.binding_count, 0)
+            self.assertGreater(result.width_interval_index_work_bound, 0)
+            for endpoints in ((5, 35, 21), (37, 24, 16)):
+                other = replace(b, trace_coordinates_px=endpoints)
+                paired = _refine_local_role_bindings(fit, (a, other), ())
+                self.assertEqual(paired.binding_count, 2)
+            # Independent coordinate evidence remains available; it must
+            # still pass width compatibility and the subsequent projection.
+            independent = _refine_local_role_bindings(fit, (a, b), (),
+                intrinsic_coordinate_authority_ids=frozenset((a.observation_id,)))
+            self.assertEqual(independent.binding_count, 2)
+
+    def test_nonoverlap_cannot_make_a_different_width_pair_unique(self):
+        fit = _fit(count=2, missing=(0, 1))
+        a = _line("left", 100., BoundaryRole.START)
+        b = _line("right", 200., BoundaryRole.END)
+        c = replace(_line("far-strip", 200., BoundaryRole.END), trace_coordinates_px=(50, 60, 70))
+        self.assertEqual(_refine_local_role_bindings(fit, (a, b, c), ()).binding_count, 0)
+
     def test_multiple_full_pairs_remain_ambiguous(self):
         fit = _fit(count=2, missing=(0, 1))
         starts = (

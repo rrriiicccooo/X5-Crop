@@ -6,10 +6,11 @@ from unittest.mock import patch
 
 import numpy as np
 
-from x5crop.domain import ObservationId
+from x5crop.domain import FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry import native_connected_divider_ordinals as connected
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState
-from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
+from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
     match_divider_stock_runs, measure_divider_barrier,
 )
@@ -28,6 +29,17 @@ def _budget(visits=1_000_000):
 
 
 class RegisteredDividerInteriorTest(unittest.TestCase):
+    def test_failed_optical_wall_pays_join_work_without_classifying_twice(self):
+        pair, plan = _plan(24, 54, "a")
+        rgb = np.full((30, 128, 3), 65535, dtype=np.uint16)
+        planes = np.asarray(paired_stock_color_planes(np.zeros((1, 3))))
+        query = SimpleNamespace(trace_axis_scale_px_per_mm=FiniteInterval.exact(32))
+        budget = _budget(20_000_000)
+        self.assertIsNone(measure_divider_barrier(rgb, plan, (pair,), planes, query, budget, None))
+        stages = [step.stage for step in budget.steps]
+        self.assertEqual(stages.count(NativeCompartmentStage.BARRIER_COLOR_FILTER), 1)
+        self.assertEqual(stages.count(NativeCompartmentStage.BARRIERS), 1)
+
     def test_complete_pair_keeps_the_whole_observed_read(self):
         pair, plan = _plan(38, 65, "a")
         matched = match_divider_stock_runs(((pair, plan),), ((35, 69),), 40, 8)

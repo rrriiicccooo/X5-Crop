@@ -2,18 +2,23 @@
 
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from x5crop.domain import EvidenceState, FiniteInterval
+from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryTransition
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_divider_leader import (
     entrance_confirmed, entrance_contact, entrance_plan, registered_stock_pairs,
 )
-from x5crop.detection.photo_geometry.native_divider_ordinal import registered_stock_attached
+from x5crop.detection.photo_geometry.native_divider_ordinal import (
+    _signed_stock_pair, plan_divider_stock, registered_stock_attached,
+)
+from x5crop.detection.photo_geometry.native_stock_partition import stock_registration_bounds
 from x5crop.detection.photo_geometry.observation_types import (
-    SeparatorBandMeasurementBasis as Basis, SeparatorMaterialPolarity,
+    BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis as Basis, SeparatorMaterialPolarity,
 )
 
 
@@ -31,6 +36,64 @@ def alias(source, target):
 
 
 class StockRegistrationTests(unittest.TestCase):
+    def test_signed_stock_pair_requires_both_original_flanks_on_every_ray(self):
+        query = NS(query_id="other-window", trace_positions_px=(10, 50, 90))
+        donor = band("left", "right", 3)
+        edges, raw = {}, {}
+        for name, sign in (("left", -1), ("right", 1)):
+            keys = tuple((name, trace) for trace in query.trace_positions_px)
+            edges[name] = NS(measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                             transition_ids=keys, trace_coordinates_px=query.trace_positions_px, polarity=sign)
+            for key in keys:
+                raw[key] = Mock(spec=PhotoBoundaryTransition, transition_id=key, trace_coordinate_px=key[1],
+                                query_id="x", polarity=sign, peak_source=object())
+        self.assertTrue(_signed_stock_pair(donor, edges, raw, query))
+        point = raw["right", 50]
+        for field, value in (("polarity", -1), ("trace_coordinate_px", 10), ("query_id", "y"),
+                             ("transition_id", "other"), ("peak_source", None)):
+            old = getattr(point, field)
+            setattr(point, field, value)
+            self.assertFalse(_signed_stock_pair(donor, edges, raw, query))
+            setattr(point, field, old)
+
+    def test_free_donor_needs_dark_interior_and_enough_work_for_the_stripes(self):
+        scale = FiniteInterval.exact(20.)
+        query = NS(trace_positions_px=(10, 50, 90), boundary_axis_scale_px_per_mm=scale,
+                   trace_axis_scale_px_per_mm=scale)
+        shape, intervals = (600, 100), ((50, 190),)
+        candidates = [band(left, "right", 3) for left in ("bright", "leader", "dark")]
+        candidates[0].material_polarity = SeparatorMaterialPolarity.LIGHT
+        for i, candidate in enumerate(candidates):
+            candidate.material_contrast_interval = FiniteInterval.exact(10 - i)
+        def sample(shape, candidate, edges, points, traces, radius):
+            self.assertNotEqual(candidate.left_edge_observation_id, "bright")
+            start = 20 if candidate.left_edge_observation_id == "leader" else 128
+            return (tuple(("a", "b", t, start, start + 2) for t in traces),)
+        def choose(visits):
+            budget = NativeCompartmentBudget("source", "lane", available_value_visits=visits,
+                                            persistent_input_bytes=0, maximum_temporary_bytes=4_000_000)
+            with patch("x5crop.detection.photo_geometry.native_divider_ordinal.stock_reference_sampling", sample):
+                result = plan_divider_stock(shape, query, {}, {}, candidates, 20, budget, minimum_width=100,
+                                            intervals=intervals)
+            return result, budget
+        result, budget = choose(1_000_000)
+        self.assertEqual(result[0], candidates[-1].observation_id)
+        minimum = stock_registration_bounds(shape, query, 4, intervals)[0]
+        exact = budget.steps[0].value_visit_bound + minimum
+        self.assertEqual(choose(exact)[0], result)
+        rejected, unused = choose(exact - 1)
+        self.assertIsNone(rejected)
+        self.assertFalse(unused.steps)
+
+    def test_free_donor_must_belong_to_a_measured_internal_wall(self):
+        plans = (((), NS(core_interval=(12, 14))),)
+        runs = ((10, 20), (40, 60))
+        stock = NS(normal_windows=((2, 14, 20), (4, 12, 18)))
+        self.assertTrue(registered_stock_attached((), plans, runs, stock))
+        for invalid in ((), ((2, 44, 57),), ((2, 14, 20), (4, 44, 57))):
+            stock.normal_windows = invalid
+            self.assertFalse(registered_stock_attached((), plans, runs, stock))
+
     def test_both_faces_need_unique_registered_parents(self):
         bands = band("a", "b", 2), band("x", "y", 3, aggregate=True)
         links = alias("x", "a"), alias("y", "b")

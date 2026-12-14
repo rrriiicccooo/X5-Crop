@@ -23,7 +23,7 @@ def phase_fact_metadata_byte_bound(observation_count: int) -> int:
     """Bound eligibility compilation and physical/correlation identities."""
     if type(observation_count) is not int or observation_count < 0:
         raise ValueError("phase fact metadata requires a nonnegative count")
-    return 1024 + 288 * observation_count
+    return 1024 + 304 * observation_count
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,8 @@ class _AnchorFact:
     potential_coordinate_role_mask: int | None = None
     binding_group_id: ObservationId | None = None
     correlated_binding_group_ids: tuple[ObservationId, ...] = ()
+    first_direct_trace_px: int | None = None
+    last_direct_trace_px: int | None = None
 
     @property
     def binding_support_id(self) -> ObservationId:

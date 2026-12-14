@@ -98,19 +98,25 @@ def _stock_row_intervals(row_count, intervals):
     return intervals
 
 
-def reserve_stock_interval_registration(source_shape, query, reference, budget, *, row_intervals=None):
+def stock_registration_bounds(source_shape, query, facets, row_intervals):
     parameters = _stock_trace_sampling(query, source_shape)
     if parameters is None:
-        return False
+        return None
     radius, step, row_count = parameters
     rows = sum(past - first for first, past in _stock_row_intervals(row_count, row_intervals))
     traces = len(query.trace_positions_px)
     stripe_pixels = rows * step * (2 * radius + 1)
-    facets = len(reference.planes)
     retained = 4096 + 24 * rows * traces
     temporary = retained + 64 * stripe_pixels + 64 * rows * (facets + traces)
-    return budget.reserve(NativeCompartmentStage.STOCK_STRIPE_PLAN,
-        (64 * stripe_pixels + (48 + 16 * facets) * rows) * traces, temporary, retain=retained)
+    return (64 * stripe_pixels + (48 + 16 * facets) * rows) * traces, temporary, retained
+
+
+def reserve_stock_interval_registration(source_shape, query, reference, budget, *, row_intervals=None):
+    bounds = stock_registration_bounds(source_shape, query, len(reference.planes), row_intervals)
+    if bounds is None:
+        return False
+    visits, temporary, retained = bounds
+    return budget.reserve(NativeCompartmentStage.STOCK_STRIPE_PLAN, visits, temporary, retain=retained)
 
 
 def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex, *, minimum_length=None,

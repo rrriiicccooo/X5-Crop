@@ -98,6 +98,8 @@ def _facts(
             raise ValueError("phase group aliases changed their reserved complete work")
     result: list[_candidate_model._AnchorFact] = []
     for observation in observations:
+        direct_traces = (observation.trace_coordinates_px
+                         if observation.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE else ())
         region_count = (independent_spatial_support_count(
             registered_trace_positions_px, observation.trace_coordinates_px)
             if observation.measurement_basis in (
@@ -106,6 +108,8 @@ def _facts(
         result.append(
             _candidate_model._AnchorFact(
                 observation_id=observation.observation_id,
+                first_direct_trace_px=min(direct_traces) if direct_traces else None,
+                last_direct_trace_px=max(direct_traces) if direct_traces else None,
                 evidence_group_id=grouped_support_ids.get(
                     observation.observation_id,
                     observation.observation_id,
@@ -1453,6 +1457,17 @@ def _refine_local_role_bindings(
                     remaining_ends,
                 )
             if pair is not None:
+                # The complete uniqueness test precedes this check. A nominal
+                # width cannot associate two otherwise unqualified edges seen
+                # only on disjoint parts of the photo. Neither is replaced.
+                left, right = pair
+                if (left.first_direct_trace_px is not None and right.first_direct_trace_px is not None
+                        and left.observation_id not in intrinsic_coordinate_authority_ids
+                        and right.observation_id not in intrinsic_coordinate_authority_ids):
+                    width_interval_work += 4
+                    if (left.last_direct_trace_px < right.first_direct_trace_px
+                            or right.last_direct_trace_px < left.first_direct_trace_px):
+                        continue
                 if blocked(start_index, pair[0]) or blocked(end_index, pair[1]):
                     continue
                 bind(start_index, pair[0])
