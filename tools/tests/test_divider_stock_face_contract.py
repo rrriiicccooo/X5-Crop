@@ -99,7 +99,8 @@ class DividerStockFaceTest(unittest.TestCase):
         fit = SimpleNamespace(template=SimpleNamespace(count=2, direction=1),
                               role_bindings=(None, self.edges[left], self.edges[right], None))
         fact = DirectRoleAuthorityFact(2, 2, BoundaryRole.START, right, ObservationId("band"), 3,
-            (Basis.PARTIAL_HEIGHT_SEPARATOR_PAIR,), (), EvidenceState.SUPPORTED)
+            (Basis.PARTIAL_HEIGHT_SEPARATOR_PAIR,), (), EvidenceState.SUPPORTED,
+            trace_coordinates_px=self.edges[right].trace_coordinates_px)
         authority = DirectRoleBindingAuthority(EvidenceState.SUPPORTED, (fact,), (), None)
         result = confirmed_stock_face_authority(authority, fit, roles)
         self.assertTrue(result.facts[0].has_width_independent_coordinate_authority)
