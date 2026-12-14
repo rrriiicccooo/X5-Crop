@@ -10,7 +10,7 @@ from x5crop.detection.photo_geometry.native_aperture_raster import reserve_scene
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_scanner_stock_partition import (
-    ScannerStockPartitionRead, certified_scanner_stock_terminal, measure_raster_stock_ends,
+    ScannerStockPartitionRead, measure_raster_stock_ends, scanner_stock_terminal_if_needed,
     reserve_scanner_stock_opposite_end,
     reserve_scanner_stock_walls, scanner_stock_divider_spans, scanner_stock_opposite_end,
     scanner_stock_photo_limits, scanner_stock_scene_cells, scanner_stock_source_limits, scanner_stock_wall,
@@ -68,11 +68,10 @@ def _replay_stock_reads(proof, work, query, terminal, reference, occupancy, widt
 def validate_scanner_stock_attempt(attempt, lane, terminal_stock, extent, bounds, *, source_id, read_proof,
                                    divider_ordinals=None):
     receipt = attempt.work
-    terminal = certified_scanner_stock_terminal(terminal_stock)
     polarity = read_proof(lane['sequence_polarity_views'], SequencePolarityProof)
     width = read_proof(lane['source_frame_width_authority'], SourceFrameWidthAuthority)
     count = lane['template_spec']['count']
-    if ((terminal is None) != bool(attempt.proof.first_end_rgb_hex) or count < 2
+    if (count < 2
             or polarity is None or polarity.source is None or polarity.source.normalization_baseline is None
             or width.state != EvidenceState.SUPPORTED
             or lane['phase_status'] != 'resolved' or lane['cross_status'] != 'unresolved'
@@ -83,6 +82,9 @@ def validate_scanner_stock_attempt(attempt, lane, terminal_stock, extent, bounds
             or receipt.source_peak_bytes > lane['peak_temporary_bytes']):
         raise ValueError('scanner stock borrowed an unqualified source, original lane or allowance')
     query = polarity.source.normalization_baseline.query
+    terminal = scanner_stock_terminal_if_needed(terminal_stock, divider_ordinals, query, count)
+    if (terminal is None) != bool(attempt.proof.first_end_rgb_hex):
+        raise ValueError('scanner stock changed its original partition or terminal source')
     shape = (extent.width, extent.height) if query.boundary_axis == BoundaryAxis.X else (extent.height, extent.width)
     work = NativeCompartmentBudget(source_id, receipt.lane_id, available_value_visits=receipt.available_value_visits,
         persistent_input_bytes=receipt.persistent_input_bytes, maximum_temporary_bytes=receipt.maximum_temporary_bytes)
@@ -91,7 +93,7 @@ def validate_scanner_stock_attempt(attempt, lane, terminal_stock, extent, bounds
                 or divider_ordinals.lane_id != receipt.lane_id):
             raise ValueError('scanner ends lack their full original raster partition')
         expected = measure_raster_stock_ends(None, query, divider_ordinals, count, width.width_px.minimum,
-            work, replay=attempt.proof)
+            work, terminal_stock=terminal_stock, replay=attempt.proof)
         if expected != attempt.proof or work.work(work.retained_bytes) != receipt:
             raise ValueError('scanner stock changed its original raster ends, photo limits or source work')
         return

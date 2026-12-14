@@ -38,11 +38,18 @@ class ScannerStockPartitionAttempt:
     work: NativeCompartmentWork
 
 
-def certified_scanner_stock_terminal(stock):
+def _confirmed_terminals(stock):
     if stock is None:
+        return ()
+    return tuple(item for item in stock.attempts
+                 if item.full_exterior is not None and item.full_exterior.measured_front is not None)
+
+
+def scanner_stock_terminal_if_needed(stock, divider, query, count):
+    """Rebuild walls from one terminal only when no complete raster roster exists."""
+    if raster_scanner_palette(divider, query, count) is not None:
         return None
-    confirmed = tuple(item for item in stock.attempts
-                      if item.full_exterior is not None and item.full_exterior.measured_front is not None)
+    confirmed = _confirmed_terminals(stock)
     return confirmed[0] if len(confirmed) == 1 else None
 
 
@@ -92,7 +99,26 @@ def raster_scanner_palette(divider, query, count):
     return walls[0].opposite_exterior_rgb
 
 
-def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, *, replay=None):
+def _terminal_matches_end(terminal, divider, palette, depth, encoded):
+    plan = terminal.plan
+    if (plan.source_id != divider.source_id or plan.lane_id != divider.lane_id
+            or plan.query_id != divider.query_id or plan.width_axis != divider.width_axis
+            or plan.source_shape != divider.source_shape):
+        return False
+    length, transverse = plan.source_shape
+    exterior = terminal.full_exterior
+    front = (length - depth if plan.increasing else depth) - .5
+    original = exterior.original_rgb_hex
+    rows, remainder = divmod(len(original), 12 * transverse)
+    if remainder or not depth < rows <= length or exterior.measured_front != (palette, front):
+        return False
+    # Both reads start at the same TIFF edge. Compare even the non-uniform
+    # part of their overlap without slicing either retained RGB buffer.
+    shorter, longer = sorted((original, encoded), key=len)
+    return longer.endswith(shorter) if plan.increasing else longer.startswith(shorter)
+
+
+def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, *, terminal_stock=None, replay=None):
     """Read both complete TIFF ends against a palette independently seen at every wall."""
     from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 
@@ -106,8 +132,11 @@ def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, 
         return None
     intervals = tuple(plan.normal_interval for plan in plans)
     sites = sum((past - first) * transverse for first, past in intervals)
+    confirmed = _confirmed_terminals(terminal_stock)
+    overlap = sum(min(len(item.full_exterior.original_rgb_hex), 12 * transverse * (past - first))
+                  for item in confirmed for first, past in (intervals[int(item.plan.increasing)],))
     retained = 8192 + 12 * sites + 256 * count
-    visits, temporary = 8192 + 16 * sites + 512 * count, retained + 20 * sites
+    visits, temporary = 8192 + 16 * sites + 512 * count + 2 * overlap, retained + 20 * sites
     if visits > work.remaining_visits or temporary > work.remaining_bytes or not work.reserve(
             NativeCompartmentStage.SCANNER_STOCK_OPPOSITE_END, visits, temporary, retain=retained):
         return None
@@ -125,8 +154,13 @@ def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, 
         depth = int(np.argmin(outside))
         if depth <= 2 * gap:
             return saved
-        depths.append(depth - gap)
-    limits = depths[0] - .5, length - depths[1] - .5
+        depths.append(depth)
+    for item in confirmed:
+        side = int(item.plan.increasing)
+        encoded = saved.opposite_end_rgb_hex if side else saved.first_end_rgb_hex
+        if not _terminal_matches_end(item, divider, palette, depths[side], encoded):
+            return saved
+    limits = depths[0] - gap - .5, length - depths[1] + gap - .5
     shared = tuple((i, FiniteInterval(wall.normal_interval[0] - .5, wall.normal_interval[1] - .5))
                    for i, wall in enumerate(divider.connected_optical.raster_contacts, 1) if wall.clipped)
     return replace(saved, photo_limits=scanner_stock_photo_limits(divider.partition, limits, width_lower),

@@ -12,8 +12,9 @@ from x5crop.detection.photo_geometry.native_raster_divider_contact import (
     RasterDividerWall, coherent_raster_contacts, measure_raster_divider,
 )
 from x5crop.detection.photo_geometry.native_scanner_stock_partition import (
-    measure_raster_stock_ends, raster_scanner_palette,
+    measure_raster_stock_ends, raster_scanner_palette, scanner_stock_terminal_if_needed,
 )
+from x5crop.detection.photo_geometry.native_terminal_exterior_prefix import TerminalExteriorRead
 
 
 def _budget(visits=10**8):
@@ -181,3 +182,49 @@ class RasterDividerContactTest(unittest.TestCase):
         self.assertFalse(measure_raster_stock_ends(pixels, query, divider, 3, 500, _budget()).photo_limits)
         divider.query_id = 'other'
         self.assertIsNone(measure_raster_stock_ends(pixels, query, divider, 3, 500, _budget()))
+
+    def test_complete_partition_retains_both_guards_and_checks_each_measured_terminal(self):
+        query, divider = self._partition((self._wall().contact, self._wall(1200).contact))
+        pixels = np.full((1800, 32, 3), 900, dtype=np.uint16)
+        pixels[:101] = pixels[-95:] = self.palette
+
+        def terminal(increasing, rgb, front):
+            plan = SimpleNamespace(source_id='source', lane_id='lane', query_id='baseline',
+                source_shape=pixels.shape[:2], width_axis=BoundaryAxis.X, increasing=increasing)
+            read = TerminalExteriorRead(rgb.astype('<u2').tobytes().hex(), (self.palette, front))
+            return SimpleNamespace(plan=plan, full_exterior=read)
+
+        first = terminal(False, pixels[:105], 100.5)
+        last = terminal(True, pixels[-700:], 1704.5)
+        stock = SimpleNamespace(attempts=(last,))
+        self.assertIs(scanner_stock_terminal_if_needed(stock, None, query, 3), last)
+        self.assertIsNone(scanner_stock_terminal_if_needed(stock, divider, query, 3))
+        base = _budget()
+        expected = measure_raster_stock_ends(pixels, query, divider, 3, 500, base)
+        stock.attempts = (first, last)
+        work = _budget()
+        proof = measure_raster_stock_ends(pixels, query, divider, 3, 500, work, terminal_stock=stock)
+        self.assertEqual(proof, expected)
+        self.assertTrue(proof.photo_limits)
+        self.assertLess(work.remaining_visits, base.remaining_visits)
+        replay = _budget()
+        self.assertEqual(measure_raster_stock_ends(None, query, divider, 3, 500, replay,
+            terminal_stock=stock, replay=proof), proof)
+        self.assertEqual(replay.steps, work.steps)
+        short = _budget(work.available_value_visits - work.remaining_visits - 1)
+        self.assertIsNone(measure_raster_stock_ends(pixels, query, divider, 3, 500, short, terminal_stock=stock))
+        self.assertFalse(short.steps)
+
+        damaged = pixels[-700:].copy()
+        damaged[-98, 13, 1] -= 1
+        wrong_source = terminal(True, pixels[-700:], 1704.5)
+        wrong_source.plan.source_id = 'other'
+        for invalid in (wrong_source, terminal(True, damaged, 1704.5), terminal(True, pixels[-700:], 1705.5)):
+            stock.attempts = (first, invalid)
+            failed = measure_raster_stock_ends(None, query, divider, 3, 500, _budget(),
+                terminal_stock=stock, replay=proof)
+            self.assertFalse(failed.photo_limits)
+        stock.attempts = (first, last)
+        first.full_exterior = replace(first.full_exterior, measured_front=((1, 2, 3), 100.5))
+        self.assertFalse(measure_raster_stock_ends(pixels, query, divider, 3, 500, _budget(),
+            terminal_stock=stock).photo_limits)

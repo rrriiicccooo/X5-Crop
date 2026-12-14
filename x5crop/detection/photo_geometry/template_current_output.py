@@ -49,8 +49,8 @@ from .template_raster_axis_coverage import (
     raster_axis_coverage_bounds, raster_axis_output_footprint, scanner_stock_axis_input,
 )
 from .native_scanner_stock_partition import (
-    ScannerStockPartitionAttempt, certified_scanner_stock_terminal, measure_scanner_stock_partition,
-    measure_raster_stock_ends, raster_scanner_palette,
+    ScannerStockPartitionAttempt, measure_raster_stock_ends, measure_scanner_stock_partition,
+    raster_scanner_palette, scanner_stock_terminal_if_needed,
 )
 from .template_output import template_direct_use_budget_assessment
 from .template_registration import membership_projection_coverage, local_cross_refinements_closed
@@ -379,12 +379,12 @@ def scanner_stock_partition_inputs(phase, cross, terminal_stock, polarity, place
             or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
             or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED):
         return None
-    terminal = certified_scanner_stock_terminal(terminal_stock)
     if placement.output_slot_count < 2:
         return None
     query = polarity.source.normalization_baseline.query
     if query.boundary_axis != placement.width_axis:
         return None
+    terminal = scanner_stock_terminal_if_needed(terminal_stock, divider, query, placement.output_slot_count)
     if terminal is None:
         if raster_scanner_palette(divider, query, placement.output_slot_count) is None:
             return None
@@ -425,7 +425,7 @@ def qualify_scanner_stock_partition(lane, qualification, frame_cross, field, con
         retained_primary_bytes=qualification.work.retained_byte_bound)
     if terminal is None:
         measured = measure_raster_stock_ends(pixels, query, lane.native_divider_ordinals,
-            placement.output_slot_count, width_lower, work)
+            placement.output_slot_count, width_lower, work, terminal_stock=lane.native_terminal_stock_faces)
     else:
         measured = measure_scanner_stock_partition(pixels, query, terminal, reference, content,
             placement.output_slot_count, width_lower, work)
