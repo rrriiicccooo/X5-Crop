@@ -1016,9 +1016,15 @@ def _run_interior_support(evidence, collection, measure):
     planned = measured = visits = physical = pixels = reserve = 0
     supplement = None
 
+    from .native_dark_carrier import minimum_dark_carrier_visits
+    available = budget.maximum_value_visits
+    required = minimum_dark_carrier_visits(collection)
+    if required <= available - work.source_visit_bound:
+        available -= required
+
     def fits(value_visits, peak_bytes):
         return (work.source_visit_bound
-                + planned + measured + visits + physical + pixels + value_visits <= budget.maximum_value_visits
+                + planned + measured + visits + physical + pixels + value_visits <= available
                 and peak_bytes <= budget.remaining_temporary_bytes)
 
     def settled(assessments=()):
@@ -1051,7 +1057,7 @@ def _run_interior_support(evidence, collection, measure):
         live = retained+planner_bytes
         if not fits(preflight, live):
             return settled()
-        remaining = budget.maximum_value_visits - work.source_visit_bound - planned
+        remaining = available - work.source_visit_bound - planned
         supplement = measure(plans, remaining, budget.remaining_temporary_bytes-live)
         measured = supplement.preflight_value_visit_bound+supplement.completed_value_visit_bound
         pixels = supplement.pixel_query_count

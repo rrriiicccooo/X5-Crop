@@ -39,6 +39,7 @@ from .native_exterior_cross_support import ExteriorCrossRead, ExteriorCrossStage
 from .native_carrier_extent import CarrierExteriorRead
 from .native_partition_exterior import PartitionExteriorRead
 from .native_optical_exterior import OpticalExteriorRead
+from .native_dark_carrier import DarkCarrierRead
 from .native_carrier_color_extent import CarrierColorExtentRead
 from .native_scoped_carrier_extent import ScopedCarrierExtentRead
 from .template_registration import CrossRegistrationWorkReceipt, local_cross_refinements_closed
@@ -262,7 +263,7 @@ class CommonHOutput:
                        or not isinstance(item, ScopedCarrierExtentRead) and
                            abs(item.frame_ordinal - item.anchor_ordinal) !=
                            (0 if isinstance(item, (CarrierExteriorRead, CarrierColorExtentRead, PartitionExteriorRead,
-                                                  OpticalExteriorRead)) else
+                                                  OpticalExteriorRead, DarkCarrierRead)) else
                             2 if isinstance(item, ExteriorCrossRead) and item.plan.complete_rail else 1)
                        for item in exterior.reads)):
             raise ValueError("common H output borrowed an exterior proof from another source or scope")

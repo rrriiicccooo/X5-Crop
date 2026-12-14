@@ -85,11 +85,12 @@ class ScopedPhotoTexturePlan:
     boundary_axis: BoundaryAxis
     oriented_source_box: Box
     film_band_id: ObservationId
-    front: MeasuredPhotoFront
+    front: MeasuredPhotoFront | None
     windows: tuple[NativePhotoMaterialTextureWindow, ...]
     seeds: tuple[ScopedPhotoTextureSeed, ...]
     maximum_value_visits: int
     maximum_temporary_bytes: int
+    trace_bands: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +101,7 @@ class ScopedPhotoTextureWitness:
     interior_seed: ScopedPhotoTextureSeed
     native_rgb_le_hex: str
     native_rgb_sha256: str
+    exterior_seed: ScopedPhotoTextureSeed | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +114,7 @@ class ScopedPhotoTextureObservation:
     @property
     def retained_bytes(self):
         return (8192 + 384 * len(self.plan.windows) + 512 * len(self.plan.seeds)
+                + 256 * len(self.plan.trace_bands)
                 + len(self.non_film_mask_hex) + 1024 * len(self.witnesses)
                 + sum(len(witness.native_rgb_le_hex) + 128 * len(witness.crossing.cell_signals)
                       for witness in self.witnesses))
@@ -156,34 +159,59 @@ def _normal_depth(occupancy, width_axis):
 
 
 def _source_matches(scope, query, measurement, occupancy, front, donor):
+    from .template_lattice_photo_domain import LatticePhotoFrameDomain
+
     domain = scope.domain
     return (
-        isinstance(domain, PhotoFrameDomain)
+        (isinstance(domain, PhotoFrameDomain) or front is None and isinstance(domain, LatticePhotoFrameDomain))
         and isinstance(measurement, PhotoBoundaryMeasurementSet) and measurement.query == query
         and measurement.coverage.complete
         and isinstance(occupancy, ContentOccupancyObservationSet) and occupancy.lane_id == query.lane_id
-        and isinstance(front, MeasuredPhotoFront) and front.scope_id == scope.scope_id and front.query_id == query.query_id
         and isinstance(donor, ScopedPhotoFilmReference)
-        and front.source_id == donor.source_id
-        and front.source_extent == donor.source_extent == domain.source_extent
-        and all(source.source_id == front.source_id and source.source_extent == front.source_extent
+        and donor.source_extent == domain.source_extent
+        and (front is None and all(edge is not None and edge.coordinate_authorized for edge in (domain.start, domain.end))
+             or isinstance(front, MeasuredPhotoFront) and front.scope_id == scope.scope_id
+             and front.query_id == query.query_id and front.source_id == donor.source_id
+             and front.source_extent == donor.source_extent)
+        and all(source.source_id == donor.source_id and source.source_extent == donor.source_extent
                 for source in measurement.peak_trace_sources)
     )
 
 
-def plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids):
+def _local_bands(windows, box, depth):
+    spans = []
+    for window in sorted(windows, key=lambda item: item.trace_start):
+        first = max(box.left, window.trace_start - 2 * depth)
+        past = min(box.right, window.trace_stop + 2 * depth)
+        if spans and first <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], past))
+        else:
+            spans.append((first, past))
+    return tuple(spans)
+
+
+def plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids, *,
+                              maximum_value_visits, maximum_temporary_bytes):
     """Compile exact re-reads using the conservative same-photo domain already owned by Frame."""
     if role not in (BoundaryRole.TOP, BoundaryRole.BOTTOM) or not registration.peak_associations_complete:
         return None
     scope = registration.scope
     query, normal_length, side, origin = _orientation(registration, role)
-    if not _source_matches(scope, query, measurement, occupancy, front, donor) or front.role != role:
+    if not _source_matches(scope, query, measurement, occupancy, front, donor):
         return None
     interior = scope.domain.common_interior_px
-    if interior is None or not 0 <= front.inward_position_px < normal_length:
+    if interior is None:
         return None
-    lower = max(interior.minimum, front.trace_span_px.minimum)
-    upper = min(interior.maximum, front.trace_span_px.maximum)
+    if front is None:
+        lower, upper = interior.minimum, interior.maximum
+        limit = min(origin + side * (span.maximum if side == 1 else span.minimum)
+                    for span in query.search_intervals_px)
+    else:
+        if front.role != role or not 0 <= front.inward_position_px < normal_length:
+            return None
+        lower = max(interior.minimum, front.trace_span_px.minimum)
+        upper = min(interior.maximum, front.trace_span_px.maximum)
+        limit = side * front.inward_position_px + origin
     if lower >= upper:
         return None
     supported = FiniteInterval(lower, upper)
@@ -194,11 +222,18 @@ def plan_scoped_photo_texture(registration, measurement, role, occupancy, front,
     traces = frozenset(scope.registered_trace_coordinates_px)
     selected_points = tuple(original_points[identity] for identity in sorted(raw_ids, key=str)
                             if original_points[identity].trace_coordinate_px in traces)
-    limit = side * front.inward_position_px + origin
     first_trace = math.floor(supported.minimum + .5)
     last_trace = math.ceil(supported.maximum + .5)
-    windows = tuple(_texture_windows(query, supported, side, origin, (_OrientedInwardLimit(limit),),
-                                    selected_points, first_trace, last_trace, normal_length))
+    windows = []
+    minimum_work = 0
+    for window in _texture_windows(query, supported, side, origin, (_OrientedInwardLimit(limit),),
+                                   selected_points, first_trace, last_trace, normal_length,
+                                   all_normal_offsets=front is None):
+        minimum_work += 128 * window.sites
+        if minimum_work > maximum_value_visits or 768 * (len(windows) + 1) > maximum_temporary_bytes:
+            return None
+        windows.append(window)
+    windows = tuple(windows)
     normal_depth, trace_depth = _normal_depth(occupancy, scope.domain.width_axis)
     if not windows or normal_depth is None or trace_depth is None:
         return None
@@ -206,10 +241,12 @@ def plan_scoped_photo_texture(registration, measurement, role, occupancy, front,
         max(first_trace + 1, min(window.trace_start for window in windows) - 2 * trace_depth),
         max(0, min(window.normal_start for window in windows) - 2 * normal_depth),
         min(last_trace - 1, max(window.trace_stop for window in windows) + 2 * trace_depth),
-        max(window.normal_stop for window in windows),
+        min(math.ceil(limit - .5) - 1, max(window.normal_stop for window in windows)
+            + (2 * normal_depth if front is None else 0)),
     )
     if not box.valid() or box.bottom + .5 >= limit:
         return None
+    bands = () if front is not None else _local_bands(windows, box, trace_depth)
     seeds = []
     for observation in occupancy.observations:
         for cell in observation.source_cells:
@@ -232,16 +269,17 @@ def plan_scoped_photo_texture(registration, measurement, role, occupancy, front,
         capture_sizes[window.raw_id] = max(window.sites, capture_sizes.get(window.raw_id, 0))
     capture_sites = sum(capture_sizes.values())
     classification_rows = min(_CLASSIFICATION_ROWS, box.height)
-    value_bound = (8192 + (96 + 16 * count) * sites + 128 * window_sites
-                   + 16 * seed_sites + 16 * len(seeds) * len(windows)
+    color_sites = sites if not bands else sum(past - first for first, past in bands) * box.height
+    value_bound = (8192 + 96 * sites + 16 * count * color_sites + 128 * window_sites
+                   + 16 * seed_sites + (32 if bands else 16) * len(seeds) * len(windows)
                    + 64 * occupancy.occupied_cell_count
                    + (32 + 16 * count) * capture_sites + 4 * ((sites + 7) // 8))
     memory_bound = (65536 + 48 * sites + 32 * classification_rows * box.width * (count + 3)
                     + 128 * largest_window + 768 * len(seeds) + 768 * len(windows)
                     + 2 * _RGB_BYTES_PER_SITE * capture_sites)
-    return ScopedPhotoTexturePlan(front.source_id, front.source_extent, scope.scope_id, query.query_id, role,
+    return ScopedPhotoTexturePlan(donor.source_id, donor.source_extent, scope.scope_id, query.query_id, role,
                                   query.boundary_axis, box, donor.band_id, front, windows, seeds, value_bound,
-                                  memory_bound)
+                                  memory_bound + 512 * len(bands), bands)
 
 
 def _non_film_mask(body, planes):
@@ -272,7 +310,7 @@ def _solid_seed(seeds, track, window, inward_start):
     return None
 
 
-def _connected_window_seed(window, point, side, origin, box, mask, labels, occupied):
+def _connected_window_seeds(window, point, side, origin, box, mask, labels, occupied, *, bilateral):
     full = point.physical_position_interval_px
     low, high = sorted((origin + side * full.minimum, origin + side * full.maximum))
     first, past = math.ceil(low), math.floor(high) + 1
@@ -287,13 +325,25 @@ def _connected_window_seed(window, point, side, origin, box, mask, labels, occup
     seed = _solid_seed(occupied[component], trace, window, low)
     if seed is None:
         return None
+    far = None
+    if bilateral:
+        slope = math.tan(math.radians(PHOTO_BOUNDARY_MEASUREMENT_SPEC.maximum_measurable_line_angle_degrees))
+        for other in occupied[component]:
+            cell = other.oriented_cell
+            guard = slope * max(abs(trace - (cell.left - .5)), abs(trace - (cell.right + .5)))
+            if (cell.top >= window.normal_stop and cell.top - .5 - guard > high
+                    and other.occupancy_id != seed.occupancy_id):
+                far = other
+                break
+        if far is None:
+            return None
     local, _ = label(mask[_relative_cell(_window_box(window), box)])
     centers = local[first - window.normal_start:past - window.normal_start, trace - window.trace_start]
     local_component = int(centers[0])
     if (local_component == 0 or not np.all(centers == local_component)
             or not np.any(local[0] == local_component) or not np.any(local[-1] == local_component)):
         return None
-    return seed
+    return seed, far
 
 
 def _fits_source_work(plan, maximum_value_visits, maximum_temporary_bytes):
@@ -304,7 +354,9 @@ def _fits_source_work(plan, maximum_value_visits, maximum_temporary_bytes):
 def measure_scoped_photo_texture(pixels, registration, measurement, role, occupancy, front, donor, raw_ids, *,
                                  source_id, maximum_value_visits, maximum_temporary_bytes):
     """Return measured texture contradictions for the original short-edge peaks."""
-    plan = plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids)
+    plan = plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids,
+                                     maximum_value_visits=maximum_value_visits,
+                                     maximum_temporary_bytes=maximum_temporary_bytes)
     if not _fits_source_work(plan, maximum_value_visits, maximum_temporary_bytes):
         return None
     if (source_id != plan.source_id or pixels.dtype != np.uint16
@@ -316,7 +368,14 @@ def measure_scoped_photo_texture(pixels, registration, measurement, role, occupa
         oriented = oriented[::-1]
     box = plan.oriented_source_box
     body = oriented[box.top:box.bottom, box.left:box.right]
-    mask = _non_film_mask(body, np.asarray(donor.reference.planes, dtype=np.float64))
+    planes = np.asarray(donor.reference.planes, dtype=np.float64)
+    if plan.trace_bands:
+        mask = np.zeros(body.shape[:2], dtype=bool)
+        for first, past in plan.trace_bands:
+            columns = slice(first - box.left, past - box.left)
+            mask[:, columns] = _non_film_mask(body[:, columns], planes)
+    else:
+        mask = _non_film_mask(body, planes)
     labels, _ = label(mask)
     occupied = _occupied_components(labels, plan)
     by_id = {point.transition_id: point for point in measurement.transitions}
@@ -325,8 +384,9 @@ def measure_scoped_photo_texture(pixels, registration, measurement, role, occupa
         if window.raw_id in witnesses:
             continue
         point = by_id[window.raw_id]
-        seed = _connected_window_seed(window, point, side, origin, box, mask, labels, occupied)
-        if seed is None:
+        seeds = _connected_window_seeds(window, point, side, origin, box, mask, labels, occupied,
+                                        bilateral=front is None)
+        if seeds is None:
             continue
         measured = _texture_crossings(oriented, (window,))
         if measured:
@@ -334,7 +394,7 @@ def measure_scoped_photo_texture(pixels, registration, measurement, role, occupa
             rgb = body[_relative_cell(window_box, box)].astype(_RGB16_LE, copy=False).tobytes(order="C")
             witnesses[window.raw_id] = ScopedPhotoTextureWitness(
                 measured[0], point.trace_coordinate_px, point.physical_position_interval_px,
-                seed, rgb.hex(), sha256(rgb).hexdigest(),
+                seeds[0], rgb.hex(), sha256(rgb).hexdigest(), seeds[1],
             )
     mask_hex = _pack(mask)
     return ScopedPhotoTextureObservation(plan, mask_hex, sha256(bytes.fromhex(mask_hex)).hexdigest(),
@@ -357,13 +417,21 @@ def _recorded_rgb(witness, window_box):
 def validate_recorded_scoped_photo_texture(saved, registration, measurement, role, occupancy, front, donor, raw_ids, *,
                                            source_id, maximum_value_visits, maximum_temporary_bytes):
     """Replay the original short-edge proof from its complete mask and native RGB windows."""
-    plan = plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids)
+    plan = plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids,
+                                     maximum_value_visits=maximum_value_visits,
+                                     maximum_temporary_bytes=maximum_temporary_bytes)
     if (not isinstance(saved, ScopedPhotoTextureObservation) or plan is None or saved.plan != plan
             or source_id != plan.source_id or not _fits_source_work(plan, maximum_value_visits, maximum_temporary_bytes)
             or type(saved.witnesses) is not tuple or len(saved.witnesses) > len(raw_ids)):
         raise ValueError("short-edge receipt changed its original source plan, role or work limit")
     box = plan.oriented_source_box
     mask = _unpack(saved.non_film_mask_hex, (box.height, box.width))
+    if plan.trace_bands:
+        measured = np.zeros(box.width, dtype=bool)
+        for first, past in plan.trace_bands:
+            measured[first - box.left:past - box.left] = True
+        if mask[:, ~measured].any():
+            raise ValueError("short-edge connectivity crossed an unmeasured trace band")
     if sha256(bytes.fromhex(saved.non_film_mask_hex)).hexdigest() != saved.non_film_mask_sha256:
         raise ValueError("short-edge receipt changed its non-film mask digest")
     labels, _ = label(mask)
@@ -388,8 +456,9 @@ def validate_recorded_scoped_photo_texture(saved, registration, measurement, rol
         if (point.trace_coordinate_px != witness.original_trace_px
                 or point.physical_position_interval_px != witness.original_position_px):
             raise ValueError("short-edge witness changed its complete original peak interval")
-        seed = _connected_window_seed(window, point, side, origin, box, mask, labels, occupied)
-        if seed is None or seed != witness.interior_seed:
+        seeds = _connected_window_seeds(window, point, side, origin, box, mask, labels, occupied,
+                                        bilateral=front is None)
+        if seeds is None or seeds != (witness.interior_seed, witness.exterior_seed):
             raise ValueError("short-edge witness lost its connected original occupancy seed or peak crossing")
         window_box = _window_box(window)
         patch = _recorded_rgb(witness, window_box)

@@ -1358,8 +1358,14 @@ def _carrier_protected_footprint(placement, frame, original, evidence, *, limits
         raise ValueError("carrier protection left its complete original photo range")
     required = carrier_required_normal_interval(placement, frame, trace_span)
     from .native_partition_exterior import PartitionExteriorObservation
+    from .native_dark_carrier import DarkCarrierObservation
 
-    if isinstance(evidence, (PartitionExteriorObservation, OpticalFrameProtection)):
+    if isinstance(evidence, DarkCarrierObservation):
+        if limits != observed:
+            raise ValueError("dark carrier requires both measured margins")
+        required = FiniteInterval(min(required.minimum, *(i.minimum for _, i in evidence.plan.measured_peaks)),
+                                  max(required.maximum, *(i.maximum for _, i in evidence.plan.measured_peaks)))
+    if isinstance(evidence, (PartitionExteriorObservation, OpticalFrameProtection, DarkCarrierObservation)):
         limits = FiniteInterval(min(limits.minimum, required.minimum), max(limits.maximum, required.maximum))
     elif not limits.contains(required.minimum) or not limits.contains(required.maximum):
         limits = _carrier_observed_aperture_limits(placement, frame, evidence, limits)

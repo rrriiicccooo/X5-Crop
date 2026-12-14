@@ -64,6 +64,11 @@ requires verified positions, full image protection, and fixed margins for every 
 When several photos share a scan edge, the program reserves enough measurement capacity to check that edge
 across the group before starting individual checks.
 
+When image detail resembles a short edge, the program checks whether texture continues across it and whether
+both sides contain image detail. If only one short edge is directly measurable, the program can also check the
+full extent of the film against a darker scan background. Automatic TIFF export requires the fixed crop to
+preserve the entire photo and its margins for every remaining interpretation.
+
 When only one side of a film-base divider is registered, the program can measure its color in the original TIFF and
 verify photo order by checking that the dividers reach the same scanner edges. Automatic TIFF output still requires
 each crop to pass the boundary, content protection, and margin checks.

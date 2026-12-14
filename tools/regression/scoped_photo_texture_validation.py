@@ -56,7 +56,8 @@ class _ReportedTextureMeasurement:
         return attempt.carrier
 
     def texture(self, registration, measurement, role, occupancy, front, donor, raw_ids, remaining, memory):
-        plan = plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids)
+        plan = plan_scoped_photo_texture(registration, measurement, role, occupancy, front, donor, raw_ids,
+                                         maximum_value_visits=remaining, maximum_temporary_bytes=memory)
         if plan is None or plan.maximum_value_visits > remaining or plan.maximum_temporary_bytes > memory:
             return None
         scope = registration.scope.scope_id
@@ -218,3 +219,45 @@ def validate_reused_carrier_support(collection, attempt, source_id, source_exten
         if carrier is None or any(not carrier.plan.protected_trace_interval_px.contains(point[axis])
                                   for point in footprint.mandatory_source_footprint):
             raise ValueError("carrier protection reused an incomplete physical photo range")
+
+
+def validate_scoped_source_pixels(source, lane, *, read_proof):
+    """Remeasure both the donor and the original source strips before scoring a golden result."""
+    from types import SimpleNamespace
+    from x5crop.detection.photo_geometry.model import BoundaryAxis
+    from x5crop.detection.photo_geometry.native_dark_carrier import DarkCarrierRead, observe_dark_carrier
+    from x5crop.detection.photo_geometry.native_scoped_texture_stage import SourceTextureMeasurement
+    from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
+    from x5crop.detection.photo_geometry.template_photo_frame_collection import PhotoFrameCrossCollection
+    from x5crop.io.tiff import read_tiff
+
+    common = lane.get("common_h_output") or {}
+    batch = common.get("photo_frame_cross") or lane.get("photo_frame_cross_attempt")
+    exterior = common.get("exterior_cross_stage") or {}
+    dark = any("measured_peaks" in item["plan"] for item in exterior.get("reads", ()))
+    if not batch or not (batch.get("scoped_texture") or dark):
+        return
+    collection = read_proof(batch, PhotoFrameCrossCollection)
+    pixels, _, _ = read_tiff(source)
+    domain = collection.frame_scopes[0].domain
+    if dark:
+        stage = read_proof(common, CommonHOutput).exterior_cross_stage
+        ordered = pixels if domain.width_axis == BoundaryAxis.X else pixels.transpose(1, 0, 2)
+        for read in stage.reads:
+            if isinstance(read, DarkCarrierRead) and observe_dark_carrier(ordered, read.plan) != read.observation:
+                raise ValueError("dark carrier proof differs from the original RGB16 raster")
+    texture = collection.scoped_texture
+    if texture is None:
+        return
+    before = separate_scoped_photo_exterior(separate_scoped_stock_front(collection))
+    original = separate_original_membership(before)
+    polarity = read_proof(lane["sequence_polarity_views"], SequencePolarityProof)
+    measurements = (polarity.source.normalization_baseline, *polarity.source.measurements,
+                    *texture.original_short_measurements)
+    observer = SourceTextureMeasurement(SimpleNamespace(source_rgb=pixels, source_extent=domain.source_extent,
+                                                        source_id=texture.source_id))
+    bands = tuple(read_proof(item, SeparatorBandObservation) for item in lane["separator_bands"])
+    occupancy = read_proof(lane["native_scoped_occupancy"], ContentOccupancyObservationSet)
+    replay = build_scoped_photo_texture(original, measurements, bands, texture.source_id, occupancy, observer)
+    if replay != before:
+        raise ValueError("original TIFF changed the scoped stock, texture or group witnesses")

@@ -92,6 +92,19 @@ def _raw_role_targets(assessment, role):
     return tuple(sorted(raw_ids, key=str)), edges
 
 
+def _unfitted_group_targets(assessment, role):
+    """Only raw peaks independent of every retained fitted use may witness an unanchored group."""
+    registration = assessment.registration
+    cross = assessment.competition
+    fitted = tuple(group.fit for group in (*cross.fit_groups, *cross.conditional_fit_groups))
+    protected = {binding.observation_id for fit in (*fitted, *cross.enclosing_support_fits)
+                 for binding in fit.direct_bindings if binding.role == role}
+    excluded = {identity for item in registration.registered.observations if item.observation_id in protected
+                for identity in item.transition_ids}
+    groups = _group_raw_ids(registration, _unanchored(registration, role))
+    return tuple(sorted({identity for _, _, raw in groups for identity in raw} - excluded, key=str))
+
+
 def _donor_plan(shape, scope, before, after, measurements, bands):
     domain = scope.domain
     for near, far in ((domain.end, after.domain.start), (before.domain.end, domain.start)):
@@ -205,21 +218,26 @@ def _read_attempt(collection, index, measurements, bands, source_id, occupancy, 
         return attempt
     carrier_span = FiniteInterval(lower, upper)
     plan = carrier_exterior_plan(carrier_shape, carrier_span, normal, scope, adjoining=(before, after))
-    if plan is None or plan.value_visit_bound > remaining or plan.temporary_byte_bound > memory:
-        return attempt
-    carrier = observer.carrier(scope, plan)
-    attempt = replace(attempt, carrier_plan=plan, carrier=carrier)
-    if carrier is None:
-        return attempt
-    remaining -= plan.value_visit_bound
-    memory -= carrier.retained_byte_bound
+    carrier = None
+    if plan is None:
+        targets = tuple((role, _unfitted_group_targets(assessment, role), ()) for role, _, _ in targets)
+    else:
+        if plan.value_visit_bound > remaining or plan.temporary_byte_bound > memory:
+            return attempt
+        carrier = observer.carrier(scope, plan)
+        attempt = replace(attempt, carrier_plan=plan, carrier=carrier)
+        if carrier is None:
+            return attempt
+        remaining -= plan.value_visit_bound
+        memory -= carrier.retained_byte_bound
     by_query = {item.query.query_id: item for item in measurements}
     reads, groups, edges = [], [], []
     for role, raw_ids, observations in targets:
         if not raw_ids:
             continue
-        front = _observed_front(source_id, scope, carrier, role)
-        measurement = by_query[front.query_id]
+        front = None if carrier is None else _observed_front(source_id, scope, carrier, role)
+        query = scope.original_top_query if role == BoundaryRole.TOP else scope.original_bottom_query
+        measurement = by_query[query.query_id]
         observed = observer.texture(registration, measurement, role, occupancy, front, donor, raw_ids, remaining, memory)
         if observed is None:
             continue

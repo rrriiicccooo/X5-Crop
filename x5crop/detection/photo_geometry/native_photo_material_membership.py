@@ -250,7 +250,8 @@ def _group_raw_ids(registration, groups):
         for family, members in groups)
 
 
-def _texture_windows(query, same_photo, side, origin, inside, points, trace_start, trace_stop, normal_length):
+def _texture_windows(query, same_photo, side, origin, inside, points, trace_start, trace_stop, normal_length, *,
+                     all_normal_offsets=False):
     spec = CONTENT_OCCUPANCY_MEASUREMENT_SPEC
     trace_step, normal_step = (max(spec.internal_subcells_per_axis, math.floor(scale.minimum * spec.cell_extent_mm))
         for scale in (query.trace_axis_scale_px_per_mm, query.boundary_axis_scale_px_per_mm))
@@ -265,7 +266,8 @@ def _texture_windows(query, same_photo, side, origin, inside, points, trace_star
                 continue
             guard = max_slope * max(trace - first + .5, last - trace + .5)
             inside_limit = min(float(v) for track in inside for v in track.bounds((first - .5, last + .5))[0])
-            for offset in (0, (normal_step + 1) // 2):
+            offsets = range(normal_step) if all_normal_offsets else (0, (normal_step + 1) // 2)
+            for offset in offsets:
                 start = offset + normal_step * math.floor((low - guard - normal_step - offset) / normal_step)
                 stop = offset + normal_step * math.ceil((high + guard + normal_step - offset) / normal_step)
                 if 0 <= start < stop <= normal_length and stop + .5 < inside_limit:

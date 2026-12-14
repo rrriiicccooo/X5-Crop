@@ -7,6 +7,9 @@ import numpy as np
 from scipy.ndimage import label
 
 from ...domain import FiniteInterval, ObservationId, WorkspaceExtent
+from .native_dark_carrier import (
+    DarkCarrierPlan, DarkCarrierRead, dark_carrier_plan, observe_dark_carrier, validate_dark_carrier,
+)
 from .native_carrier_extent import (
     CarrierExteriorObservation, CarrierExteriorPlan, CarrierExteriorRead, carrier_exterior_plan, observe_carrier_extent,
     validate_carrier_extent,
@@ -137,7 +140,7 @@ class ExteriorCrossStage:
     maximum_temporary_bytes: int
     prior_live_bytes: int
     reads: tuple[ExteriorCrossRead | CarrierExteriorRead | ScopedCarrierExtentRead | JoinedCarrierExtentRead
-                 | CarrierColorExtentRead | PartitionExteriorRead | OpticalExteriorRead, ...]
+                 | CarrierColorExtentRead | PartitionExteriorRead | OpticalExteriorRead | DarkCarrierRead, ...]
     applied_frame_ordinals: tuple[int, ...]
     reused_carrier_frame_ordinals: tuple[int, ...] = ()
 
@@ -314,6 +317,8 @@ def _isolated_incompatible_pixels(mask):
 
 
 def observe_exterior_cross(pixels, plan, *, prior=None):
+    if isinstance(plan, DarkCarrierPlan):
+        return observe_dark_carrier(pixels, plan)
     if isinstance(plan, OpticalExteriorPlan):
         return observe_optical_exterior(pixels, plan)
     if isinstance(plan, PartitionExteriorPlan):
@@ -454,7 +459,9 @@ class ExteriorCrossReplay:
         current = next(self._reads, None)
         if current is None or (current.frame_ordinal, current.anchor_ordinal, current.plan) != (ordinal,anchor,request):
             raise ValueError("exterior support changed its original output and raw measurement scope")
-        if current.observation is not None:
+        if isinstance(request, DarkCarrierPlan):
+            validate_dark_carrier(current.observation, request)
+        elif current.observation is not None:
             if isinstance(request, OpticalExteriorPlan):
                 validate_optical_exterior(current.observation, request)
             elif isinstance(request, PartitionExteriorPlan):
@@ -821,13 +828,13 @@ def apply_registered_exterior_support(
                             rebuilt = reprotected(carrier)
         return (rebuilt, reads, True) if rebuilt is not None else (output, reads, False)
 
-    if from_following or any(placement.photo_frame_measurement_scope is None
-           or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
-           or tuple(binding.role for binding in placement.cross_fit.direct_bindings) != (BoundaryRole.TOP,)
-           for placement in placements):
+    if from_following or any(placement.photo_frame_measurement_scope != batch.frame_scopes[ordinal - 1]
+            or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR for placement in placements):
         return output, (), False
+    # A measured continuation from a neighboring photo keeps its original priority.
+    offsets = (-1, 1, -2, 2) if _target_side_inferred(batch.assessments[ordinal - 1]) else ()
     reads, spent, retained = [], 0, 0
-    for offset in (-1, 1, -2, 2):
+    for offset in offsets:
         index = ordinal - 1 + offset
         if not 0 <= index < len(batch.assessments):
             continue
@@ -852,6 +859,14 @@ def apply_registered_exterior_support(
         reads.append(read)
         spent += plan.value_visit_bound
         retained += read.retained_byte_bound
+    if not reads:
+        normals = FiniteInterval(min(normal_coordinates), max(normal_coordinates))
+        dark = dark_carrier_plan(dimensions, target_span, normals, batch.assessments[ordinal - 1])
+        if dark is not None and dark.value_visit_bound <= maximum_visits and dark.temporary_byte_bound <= maximum_bytes:
+            carrier = observe(ordinal, ordinal, dark)
+            read = DarkCarrierRead(ordinal, ordinal, dark, carrier)
+            recovered = _reprotect_carrier(placements, projections, output, carrier, size_proof)
+            return (recovered, (read,), True) if recovered is not None else (output, (read,), False)
     protection = max((item.observation for item in reads if item.observation is not None),
                      key=lambda result: result.outer_limit_px, default=None)
     if protection is None:
