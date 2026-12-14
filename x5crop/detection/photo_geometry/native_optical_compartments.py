@@ -170,10 +170,24 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
         # extension. This does not imply that either optical rail was found.
         if full_stock_out is not None and stock[:, 0].all() and stock[:, -1].all():
             full_stock_out.append(stock)
-        if ordinal_raster_contact:
-            from .native_raster_divider_contact import measure_raster_divider
-            return measure_raster_divider(plan, rgb, stock, work)
-        return None
+        if not ordinal_raster_contact:
+            return None
+        from .native_raster_divider_contact import measure_raster_divider
+        raster = measure_raster_divider(plan, rgb, stock, work)
+        if raster is not None:
+            return raster
+        # A wider search is only a measurement schedule. Require exactly the
+        # same exterior, two signed flanks and every intervening RGB response
+        # as for the first attempt. Do not infer a rail at a clipped edge.
+        visits, temporary = 4096 + 512 * sites, 16384 + 128 * sites
+        if (visits > work.remaining_visits or temporary > work.remaining_bytes
+                or not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK, visits, temporary)):
+            return None
+        contacts = observed_stock_rail_contacts(plan, rgb, stock, retain_depths=True, check_bridge=True)
+        witness = _both_rails_reach_exterior(plan, rgb, stock, include_optical_limits=include_exact_rails,
+                                            observed_contacts=contacts)
+        if witness is None or not witness[2]:
+            return None
     extent, exact_anchor, sides = witness
     maximum = tuple(min(65535, max(codes) + NATIVE_CODE)
                     for codes in zip(*(side.outward_rgb_maximum for side in sides), strict=True))

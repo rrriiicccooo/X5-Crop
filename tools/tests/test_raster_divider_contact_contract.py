@@ -6,7 +6,7 @@ import numpy as np
 
 from x5crop.domain import FiniteInterval
 from x5crop.detection.photo_geometry.model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
-from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_optical_compartments import OpticalStockCorePlan, optical_stock_wall
 from x5crop.detection.photo_geometry.native_raster_divider_contact import (
     RasterDividerWall, coherent_raster_contacts, measure_raster_divider,
@@ -51,6 +51,36 @@ class RasterDividerContactTest(unittest.TestCase):
         opposite = self._wall(1200).contact
         self.assertTrue(opposite.raster_increasing)
         self.assertFalse(coherent_raster_contacts((wall.contact, opposite)))
+
+    def test_recheck_measures_every_pixel_between_the_exterior_and_connected_stock(self):
+        plan = OpticalStockCorePlan((1800, 128), (600, 608), (36, 64, 92), 3, (10, 16, 3))
+        rgb = np.full((8, 128, 3), 60000, dtype=np.uint16)
+        rgb[:, 0] = 59000
+        rgb[:, 24:29] = 0
+        rgb[:, 29:104] = 6000
+        stock = rgb[:, :, 0] == 6000
+
+        def wall(pixels, work, ordinal=True):
+            return optical_stock_wall(plan, pixels, stock, work, include_exact_rails=True,
+                                      retain_connected_contacts=True, ordinal_raster_contact=ordinal)
+
+        self.assertIsNone(wall(rgb, _budget(), False))
+        work = _budget()
+        observed = wall(rgb, work)
+        self.assertIsNotNone(observed)
+        self.assertTrue(observed.material.all())
+        self.assertFalse(stock[:, 28].any())
+        self.assertEqual(work.steps[-1].stage, NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK)
+        self.assertIsNone(wall(rgb, _budget(sum(s.value_visit_bound for s in work.steps) - 1)))
+        # An intervening pixel must not introduce a bright channel in the
+        # stock flank. A broken run cannot be closed across alternate rows.
+        for rows in (slice(None), slice(None, None, 2)):
+            interrupted = rgb.copy()
+            interrupted[rows, 28, 1] = 65535
+            self.assertIsNone(wall(interrupted, _budget()))
+        unrelated = rgb.copy()
+        unrelated[:, :24, 2] = 0
+        self.assertIsNone(wall(unrelated, _budget()))
 
     def test_interrupted_component_or_unsupported_contact_keeps_the_raster_open(self):
         self.mask[:, 15] = False

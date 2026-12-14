@@ -161,6 +161,45 @@ def _review_pair_presentations(
     return fits[0], fits[1], retained_basis
 
 
+def _prefer_enclosed_review_pair(result: CrossFitCompetition) -> CrossFitCompetition:
+    """Use the observed outer faces to order two tied statistical presentations only."""
+    first, other = result.best, result.runner_up
+    if (result.status != CrossFitStatus.UNRESOLVED
+            or result.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
+            or result.retained_proposal_basis
+            != CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR
+            or first is None or other is None or not result.support_output_eligible
+            or not result.enclosing_support_fits or first.lane_reference_trace_px != other.lane_reference_trace_px):
+        return result
+    for fit in (first, other):
+        if (not fit.direct_pair or fit.conditional_family_ids
+                or fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                or fit.line_projection_basis != CrossLineProjectionBasis.RETAINED_REVIEW_STATISTICAL_FIT
+                or len(fit.direct_bindings) != 2
+                or any(b.evidence != CrossEvidence.DIRECT for b in fit.direct_bindings)):
+            return result
+        top, bottom = sorted(fit.direct_bindings, key=lambda b: b.role != BoundaryRole.TOP)
+        if not statistical_pair_height_compatible(top, bottom, fit.fixed_height_px):
+            return result
+    # Only compare measured outer faces. The fixed-H projection centred
+    # between them does not measure the scanner boundary.
+    above = below = True
+    canonical = False
+    for enclosure in result.enclosing_support_fits:
+        canonical |= not enclosure.conditional_family_ids
+        pair = enclosure.enclosing_support_pair
+        if (pair is None or pair.reference_trace_px != first.lane_reference_trace_px
+                or other.top_fit_interval_px.minimum <= pair.top_full_interval_px.maximum
+                or other.bottom_fit_interval_px.maximum >= pair.bottom_full_interval_px.minimum):
+            return result
+        above &= first.top_fit_interval_px.maximum < pair.top_full_interval_px.minimum
+        below &= first.bottom_fit_interval_px.minimum > pair.bottom_full_interval_px.maximum
+    if not canonical or not (above or below):
+        return result
+    return replace(result, best=other, runner_up=first,
+                   retained_proposal_basis=CrossRetainedProposalBasis.ENCLOSED_STATISTICAL_ROLE_PAIR)
+
+
 def _retain_single_side_review(
     result: CrossFitCompetition, inputs: TemplateCrossInput, pairs: _CrossPairPool,
 ) -> CrossFitCompetition:
@@ -494,7 +533,7 @@ def fit_template_cross(inputs: TemplateCrossInput, *, coarse_geometry_preparatio
                 (item.top_binding, item.bottom_binding) for item in support_pool[0].candidates),
                 enclosing_support_fits=tuple(_enclosing_support_cross_fit(inputs, item)
                     for item in support_pool[0].candidates))
-        return _retain_single_side_review(result, inputs, pairs)
+        return _prefer_enclosed_review_pair(_retain_single_side_review(result, inputs, pairs))
 
     canonical = _select_cross_competition(inputs, pairs, empty_receipt(), canonical_only=True,
                                          support_search=support_search)

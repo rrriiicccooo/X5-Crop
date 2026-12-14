@@ -4236,6 +4236,7 @@ def _validate_geometry(
                     cross_retained_proposal_basis in {
                         CrossRetainedProposalBasis.OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR.value,
                         CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR.value,
+                        CrossRetainedProposalBasis.ENCLOSED_STATISTICAL_ROLE_PAIR.value,
                     }
                 )
             )
@@ -5873,6 +5874,7 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
             retained_cross in {
                 CrossRetainedProposalBasis.OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR.value,
                 CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR.value,
+                CrossRetainedProposalBasis.ENCLOSED_STATISTICAL_ROLE_PAIR.value,
             }
         )
         if retained_cross is not None and (

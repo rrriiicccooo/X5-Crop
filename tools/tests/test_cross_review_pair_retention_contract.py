@@ -9,7 +9,7 @@ from x5crop.domain import FiniteInterval
 from x5crop.detection.photo_geometry.model import BoundaryRole
 from x5crop.detection.photo_geometry import template_cross as cross
 from x5crop.detection.photo_geometry.template_cross_model import (
-    CrossFitStatus, CrossLineProjectionBasis, CrossRetainedProposalBasis,
+    CrossFailureKind, CrossFitStatus, CrossLineProjectionBasis, CrossRetainedProposalBasis,
 )
 
 
@@ -72,6 +72,34 @@ class CrossReviewPairRetentionContractTest(unittest.TestCase):
         self.assertEqual(after.receipt, before.receipt)
         self.assertEqual(str(after.best.direct_bindings[0].observation_id), 'observation:top-1')
         self.assertEqual(after.best.line_projection_basis, CrossLineProjectionBasis.COMPLETE_PHYSICAL_DIRECTION)
+
+    def test_only_unanimous_outer_measurements_may_order_the_two_retained_pairs(self):
+        def outer(role, name, position):
+            return replace(binding(role, name, position, role_authorized=False),
+                           trace_position_intervals_px=(FiniteInterval.exact(position),) * 3)
+
+        def competition(offset):
+            supports = cross.fit_template_cross(aspect_input(
+                template=template(count=3), fixed_height_px=240.,
+                top_bindings=(outer(BoundaryRole.TOP, 'first', offset-5),
+                              outer(BoundaryRole.TOP, 'second', offset-3)),
+                bottom_bindings=(outer(BoundaryRole.BOTTOM, 'lower', offset+245),)))
+            self.assertEqual(len(supports.enclosing_support_fits), 2)
+            return replace(cross.fit_template_cross(_inputs()), support_output_eligible=True,
+                           failure_kind=CrossFailureKind.NON_EQUIVALENT_FITS,
+                           enclosing_support_fits=supports.enclosing_support_fits,
+                           support_pair_bindings=supports.support_pair_bindings)
+
+        original = competition(900.)
+        after = cross._prefer_enclosed_review_pair(original)
+        self.assertEqual(after, replace(original, best=original.runner_up, runner_up=original.best,
+                         retained_proposal_basis=CrossRetainedProposalBasis.ENCLOSED_STATISTICAL_ROLE_PAIR))
+        self.assertIsNone(after.winner_basis)
+        self.assertIs(cross._prefer_enclosed_review_pair(after), after)
+        for unchanged in (competition(500.), competition(904.), replace(original, support_output_eligible=False)):
+            self.assertIs(cross._prefer_enclosed_review_pair(unchanged), unchanged)
+        reverse = replace(competition(500.), best=original.runner_up, runner_up=original.best)
+        self.assertEqual(cross._prefer_enclosed_review_pair(reverse).best, original.best)
 
     def test_unique_full_only_physical_winner_does_not_enter_review_selection(self):
         inputs = _inputs(spanning=True)

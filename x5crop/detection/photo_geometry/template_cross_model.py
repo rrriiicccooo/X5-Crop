@@ -131,6 +131,7 @@ class CrossRetainedProposalBasis(str, Enum):
     STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR = (
         "statistical_height_priority_registered_role_pair"
     )
+    ENCLOSED_STATISTICAL_ROLE_PAIR = "enclosed_statistical_role_pair"
     CALIBRATED_HEIGHT_FROM_OUTERMOST_REGISTERED_ROLE = (
         "calibrated_height_from_outermost_registered_role"
     )
@@ -1725,6 +1726,7 @@ class CrossFitCompetition:
                 self.retained_proposal_basis in {
                     CrossRetainedProposalBasis.OUTERMOST_ADMISSIBLE_REGISTERED_ROLE_PAIR,
                     CrossRetainedProposalBasis.STATISTICAL_HEIGHT_PRIORITY_REGISTERED_ROLE_PAIR,
+                    CrossRetainedProposalBasis.ENCLOSED_STATISTICAL_ROLE_PAIR,
                 }
             )
             if not isinstance(
@@ -1734,6 +1736,11 @@ class CrossFitCompetition:
                 raise ValueError("retained cross proposal basis is invalid")
             if pair_basis != self.best.direct_pair:
                 raise ValueError("retained cross proposal basis is invalid")
+            if self.retained_proposal_basis == CrossRetainedProposalBasis.ENCLOSED_STATISTICAL_ROLE_PAIR and (
+                    self.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
+                    or self.runner_up is None or not self.runner_up.direct_pair
+                    or not self.support_output_eligible or not self.enclosing_support_fits):
+                raise ValueError("enclosed Cross Review requires both unresolved pairs and the support ledger")
             if pair_basis and (
                 self.best.single_side_inferred
                 or self.best.height_inference_basis is not None

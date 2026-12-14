@@ -372,7 +372,7 @@ def exact_exterior_anchor(trace, profile, cuts, broad):
     return NativeContactExteriorAnchor(trace, tuple(map(int, profile[0])), prefix)
 
 
-def _neighboring_rail_cuts(rgb, ends, active, local, broad, gap):
+def _neighboring_rail_cuts(rgb, ends, active, local, broad, gap, *, check_bridge=False):
     cuts_by_row = {}
     block_rows = 12
     for first in range(0, len(rgb), block_rows):
@@ -393,18 +393,27 @@ def _neighboring_rail_cuts(rgb, ends, active, local, broad, gap):
         for row, anchor in zip(rows, anchors, strict=True):
             inside = (anchor - gap <= positions) & (positions <= anchor + gap)
             cuts_by_row[first + row] = positions[supported[:, row] & inside]
+    if check_bridge:
+        # The connected color component may end inside the stock-to-scanner
+        # response. Only look outward, within the existing bridge kernel.
+        for index, cuts in cuts_by_row.items():
+            if not cuts.size:
+                anchor = int(ends[index])
+                cuts_by_row[index] = outward_stock_contacts(
+                    rgb[index], local, broad, gap, cut_limits=(anchor + gap + 1, anchor + local))
     return cuts_by_row
 
 
-def observed_stock_rail_contacts(plan, rgb, component, *, retain_depths=False):
+def observed_stock_rail_contacts(plan, rgb, component, *, retain_depths=False, check_bridge=False):
     local, broad, gap = plan.exterior_kernels
     transverse = plan.source_shape[1]
     first = component.argmax(axis=1)
     last = transverse - 1 - component[:, ::-1].argmax(axis=1)
     active = ((broad + gap < first) & (first < transverse // 2)
               & (transverse // 2 <= last) & (last < transverse - broad - gap))
-    left = _neighboring_rail_cuts(rgb[:, ::-1], transverse - first, active, local, broad, gap)
-    right = _neighboring_rail_cuts(rgb, last + 1, active, local, broad, gap)
+    left = _neighboring_rail_cuts(rgb[:, ::-1], transverse - first, active, local, broad, gap,
+                                  check_bridge=check_bridge)
+    right = _neighboring_rail_cuts(rgb, last + 1, active, local, broad, gap, check_bridge=check_bridge)
     rows = []
     for index in np.flatnonzero(active):
         cuts = left[index], right[index]
