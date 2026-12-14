@@ -50,6 +50,7 @@ class NativeOrdinalRoleEvidence:
     original_scene_rays: tuple[GuardedSceneRay, ...] = ()
     overlap_partner_exclusions: tuple[NativeOverlapPartnerExclusion, ...] = ()
     require_all_terminal_regions: bool = False
+    paired_stock_faces: tuple[tuple[int, ObservationId, ObservationId, ObservationId], ...] = ()
 
     @cached_property
     def excluded_overlap_keys(self):

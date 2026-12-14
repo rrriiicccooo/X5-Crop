@@ -28,6 +28,7 @@ from .native_optical_compartments import OpticalStockCorePlan, optical_compartme
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan, registered_stock_pairs
 from .native_divider_terminal_scene import DividerTerminalSceneRead, measure_divider_terminal_scenes
+from .native_divider_stock_face import DividerStockFaceRead, measure_stock_faces
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import (
@@ -61,6 +62,11 @@ class SourceDividerRead:
     barrier_mask_hex: str
     used_optical_rails: bool
     exterior_anchor: NativeContactExteriorAnchor | None
+    full_stock_barrier: bool = False
+
+    def __post_init__(self):
+        if self.full_stock_barrier and (self.used_optical_rails or self.exterior_anchor is not None):
+            raise ValueError("an unextended stock barrier does not establish scanner contacts")
 
 
 @dataclass(frozen=True)
@@ -80,6 +86,7 @@ class DividerOrdinalMeasurement:
     connected_optical: ConnectedDividerOrdinalRead | None = None
     paired_scenes: NativePartitionSceneRead | None = None
     terminal_scenes: tuple[DividerTerminalSceneRead, ...] = ()
+    stock_faces: tuple[DividerStockFaceRead, ...] = ()
 
     @property
     def width_evidence(self):
@@ -102,6 +109,10 @@ class DividerOrdinalMeasurement:
 
     def __post_init__(self) -> None:
         optical = self.clipped_optical if self.clipped_optical is not None else self.connected_optical
+        if (self.stock_faces and self.paired_scenes is None
+                or tuple((face.role_index, face.edge_id, face.partner_id, face.face_id)
+                         for face in self.stock_faces if face.common_cuts) != self.roles.paired_stock_faces):
+            raise ValueError("divider roles lost their independent original stock faces")
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis)
                 or sum(item is not None for item in (self.stock, self.clipped_optical, self.connected_optical)) != 1
@@ -328,10 +339,17 @@ def measure_divider_barrier(original, plan, face_pairs, planes, query, work, lim
         return None
     if verify_stock_mask is not None:
         verify_stock_mask(original, planes, classified)
-    wall = optical_stock_wall(plan, original, classified, work, include_exact_rails=True)
+    full_stock = []
+    wall = optical_stock_wall(plan, original, classified, work, include_exact_rails=True,
+                              full_stock_out=full_stock)
+    full = False
     if wall is not None:
         mask = wall.material
         anchor = wall.exact_anchor
+    elif full_stock:
+        mask, = full_stock
+        anchor = None
+        full = True
     else:
         transverse = original.shape[1]
         bounds = RasterDividerPlan(first, past, (first,) * transverse, (past,) * transverse, (), None)
@@ -350,7 +368,7 @@ def measure_divider_barrier(original, plan, face_pairs, planes, query, work, lim
             rails = None if connected is None else _both_rails_reach_exterior(plan, original, connected)
             anchor = None if rails is None else rails[1]
     record = SourceDividerRead(face_pairs, plan, np.asarray(original, dtype="<u2").tobytes().hex(),
-                               color, _pack(mask), wall is not None, anchor)
+                               color, _pack(mask), wall is not None, anchor, full)
     return record, mask
 
 
@@ -360,6 +378,12 @@ def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work, *,
     registration = 512 * (len(raw_bands) + len(resolutions) + len(sequence_edges))
     return work.reserve(NativeCompartmentStage.STOCK_OPTICAL_PLAN, metadata + registration,
                         8192 + 256 * len(sequence_edges) + 48 * pair_count + registration)
+
+
+def complete_registered_sequence(plans, registered, count):
+    return (len(plans) == count - 1 and bool(registered)
+            and all(left.core_interval[1] < right.core_interval[0]
+                    for (_, left), (_, right) in zip(plans, plans[1:])))
 
 
 def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges, raw, raw_bands,
@@ -373,7 +397,10 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     source_end_rgb = source[np.array([0, len(source) - 1])[:, None], traces]
     clipped_plan = clipped_optical_terminal_plan(source_end_rgb, source.shape[:2], query, occupancy,
                                                 sequence_edges, raw, template)
-    if clipped_plan is not None:
+    maximum_gap = template.gap_prior_px.maximum
+    plans, registered = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap,
+                                             raw_bands=raw_bands, resolutions=resolutions)
+    if clipped_plan is not None and not complete_registered_sequence(plans, registered, template.count):
         result = measure_clipped_optical_compartments(source, source_end_rgb, clipped_plan, source.shape[:2], query,
             occupancy, sequence_edges, all_edges, raw, raw_bands, measurements, template, work)
         if result is None:
@@ -381,9 +408,6 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         clipped, colors, partition, roles = result
         return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                         source.shape[:2], None, "", (), colors, partition, roles, clipped)
-    maximum_gap = template.gap_prior_px.maximum
-    plans, registered = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap,
-                                             raw_bands=raw_bands, resolutions=resolutions)
     if len(plans) < template.count - 1:
         result = measure_connected_divider_ordinals(source, source.shape[:2], query, occupancy,
             sequence_edges, raw, measurements, template, work, all_edges=all_edges, bands=raw_bands,
@@ -452,6 +476,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     exclusions = measure_overlap_exclusions(overlap_pairs, sequence_edges, records, roles, query, source.shape[1],
                                             GuardedDividerEvidenceWork(work, *scope_work))
     roles = replace(roles, overlap_partner_exclusions=exclusions)
+    faces, roles = measure_stock_faces(source, records, registered, all_edges, raw, roles, query,
+                                       GuardedDividerEvidenceWork(work, *scope_work))
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
-                                    paired_scenes=scenes, terminal_scenes=terminal_reads)
+                                    paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces)

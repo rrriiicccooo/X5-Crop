@@ -141,7 +141,7 @@ def _bridge_column(rgb, stock, side, upper, kernels):
     return edge if bridge is not None else None
 
 
-def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False,
+def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False, full_stock_out=None,
                        retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False):
     sites = classified.size
     original_ray_sites = sum(max(0, min(past, plan.core_interval[1]) - max(first, plan.core_interval[0]))
@@ -166,6 +166,10 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
     witness = _both_rails_reach_exterior(
         plan, rgb, stock, include_optical_limits=include_exact_rails, observed_contacts=contacts)
     if witness is None or not witness[2]:
+        # Reuse the paid component only if it spans both scan edges without
+        # extension. This does not imply that either optical rail was found.
+        if full_stock_out is not None and stock[:, 0].all() and stock[:, -1].all():
+            full_stock_out.append(stock)
         if ordinal_raster_contact:
             from .native_raster_divider_contact import measure_raster_divider
             return measure_raster_divider(plan, rgb, stock, work)

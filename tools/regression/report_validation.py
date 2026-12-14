@@ -4733,6 +4733,29 @@ def _validate_connected_source_width_provenance(lane, production_lane, query_rec
         if (end is not None and start is not None
                 and (end.observation_id, start.observation_id) in ledger.source_wide_pairs):
             raw_bases.add(DirectRoleAuthorityBasis.SEPARATOR_PAIR)
+        if DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_FACE in fact.bases:
+            from x5crop.detection.photo_geometry.model import SPATIAL_SUPPORT_REGION_COUNT
+            from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
+            divider = _read_divider_ordinals(production_lane)
+            if (divider is None or divider.paired_scenes is None or phase_input.source_domain is None
+                    or divider.roles != phase_input.source_domain.native_ordinal_roles
+                    or divider.lane_id != lane["lane_id"]
+                    or (len(divider.roles.compartments), divider.roles.direction) != (proof.count, proof.direction)
+                    or end is None or start is None or fact.role_index in contact_roles
+                    or (end.observation_id, start.observation_id) not in ledger.partial_height_pairs
+                    or (end.observation_id, start.observation_id) in ledger.source_wide_pairs
+                    or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                    or fact.independent_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                    or fact.bases != (DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_FACE,)):
+                raise ValueError("connected source W face lost its original ordinal or direct pair")
+            peer = end if fact.role == BoundaryRole.START else start
+            sign = proof.direction if fact.role == BoundaryRole.START else -proof.direction
+            ids = tuple(face.face_id for face in divider.stock_faces if face.common_cuts
+                        and (face.role_index, face.edge_id, face.partner_id, face.raw_ids)
+                        == (fact.role_index, fact.observation_id, peer.observation_id, edge.transition_ids))
+            if edge.polarity != sign or len(ids) != 1 or ids != fact.supporting_native_compartment_face_ids:
+                raise ValueError("connected source W borrowed a stock face from another edge")
+            raw_bases.add(DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_FACE)
         declared = set(fact.bases) - {DirectRoleAuthorityBasis.SHARED_CONTACT_EDGE,
                                     DirectRoleAuthorityBasis.OUTER_MATERIAL_BOUNDARY}
         if (not declared or not declared <= raw_bases

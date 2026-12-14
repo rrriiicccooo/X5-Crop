@@ -57,6 +57,10 @@ When a seam in the film leader looks like a divider, the program checks the cont
 background, and image detail in the first photo. If a pair of edges could mark either the photo or the outer
 scan area, the same fixed crop must preserve the entire photo under both interpretations.
 
+If the end of the scan is opaque, the program can follow the continuous film base between photos and check
+where it meets each image. Automatic TIFF export requires verified photo order, full image protection, and
+the fixed margins for every frame.
+
 When two edges appear close together at the end of a strip, the program can use the film base color on that
 strip to distinguish the photo edge from the outer edge of the scan. If a measured divider shows that an edge
 faces the wrong way, photo width alone cannot establish it as a missing boundary. Automatic TIFF export

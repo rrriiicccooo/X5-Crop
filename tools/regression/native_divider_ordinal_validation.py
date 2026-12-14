@@ -18,11 +18,12 @@ from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import (
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentWork
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
     DividerOrdinalMeasurement, divider_stock_limits, divider_stock_trace_intervals, match_divider_stock_runs,
-    measure_divider_barrier, measure_divider_ordinals,
+    complete_registered_sequence, measure_divider_barrier, measure_divider_ordinals,
     plan_divider_stock, registered_stock_attached, reserve_divider_ordinal_plan, source_divider_plans,
 )
 from x5crop.detection.photo_geometry.native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan
 from x5crop.detection.photo_geometry.native_divider_terminal_scene import measure_divider_terminal_scenes
+from x5crop.detection.photo_geometry.native_divider_stock_face import measure_stock_faces
 from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_divider_width import guarded_wall_id, guarded_width_evidence
 from x5crop.detection.photo_geometry.native_partition_scene_inventory import measure_partition_scene_inventory
@@ -226,8 +227,12 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     budget=_RasterWorkReplay(work_data)
     resolutions = (*data.cross_resolutions, *data.broad_resolutions)
     reserve_divider_ordinal_plan(data.query, edges, data.points, data.raw_bands, budget, resolutions=resolutions)
+    source_plans, registered = source_divider_plans(data.query, shape, edges, data.points,
+        template.gap_prior_px.maximum, raw_bands=data.raw_bands, resolutions=resolutions)
     optical = proof.clipped_optical
     if optical is not None:
+        if complete_registered_sequence(source_plans, registered, template.count):
+            raise ValueError("terminal clipping bypassed a complete original stock plan")
         ends = read_optical_rgb(optical.source_end_rgb_hex, (2, len(data.query.trace_positions_px)))
         source_plan = clipped_optical_terminal_plan(ends, shape, data.query, occupancy, edges, data.points, template)
         if source_plan is None:
@@ -238,8 +243,6 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         if measured != (optical, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('clipped optical compartments changed their complete original photo association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
-    source_plans, registered = source_divider_plans(data.query, shape, edges, data.points,
-        template.gap_prior_px.maximum, raw_bands=data.raw_bands, resolutions=resolutions)
     connected = proof.connected_optical
     if connected is not None:
         if len(source_plans) >= template.count - 1:
@@ -310,6 +313,11 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     exclusions = measure_overlap_exclusions(_original_overlaps(lane, read_proof), edges, proof.dividers, roles,
         data.query, shape[1], GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)))
     roles = replace(roles, overlap_partner_exclusions=exclusions)
+    faces, roles = measure_stock_faces(None, proof.dividers, registered, all_edges, data.points, roles, data.query,
+                                      GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)),
+                                      replay=proof.stock_faces)
+    if faces != proof.stock_faces:
+        raise ValueError("divider faces changed the paid RGB rows or the common cut")
     if roles!=proof.roles:
         raise ValueError('divider proof changed the registered original role evidence')
     return _finish_replay(proof, budget, work_data, lane, read_proof)

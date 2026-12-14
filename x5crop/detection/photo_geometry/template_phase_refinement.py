@@ -39,6 +39,7 @@ from .template_lattice_authority import (
 )
 from .template_direct_role_authority import (
     assess_direct_role_binding_authority,
+    confirmed_stock_face_authority,
     intrinsic_direct_role_authority_bases,
 )
 from .template_outer_frame_authority import assess_outer_frame_observation_authority
@@ -734,6 +735,10 @@ def _attach_selected_candidate_authorities(
             ),
         )
     )
+    if direct_role_authority is not None and phase_input.source_domain is not None:
+        direct_role_authority = confirmed_stock_face_authority(
+            direct_role_authority, result.best, phase_input.source_domain.native_ordinal_roles,
+        )
     authority = (
         None
         if result.best is None
