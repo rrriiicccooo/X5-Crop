@@ -1889,6 +1889,7 @@ def prepare_template_lane(
             and cross.registered_top_run_count <= limits.max_registered_runs_per_role
             and cross.registered_bottom_run_count <= limits.max_registered_runs_per_role):
         cross = register_cross_membership(cross, top_measurement=top_measurement,
+            divider_ordinals=divider_ordinals,
             bottom_measurement=bottom_measurement, width_axis=width_axis, height_axis=height_axis,
             height_scale_px_per_mm=scales.height_axis_px_per_mm,
             lane_reference_trace_px=width_authority.center, maximum_runs_per_role=limits.max_registered_runs_per_role,

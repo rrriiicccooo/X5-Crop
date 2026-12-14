@@ -506,9 +506,11 @@ def _replay_full_exterior(attempt, query, edges, work):
     width = plan.source_shape[1]
     original = np.frombuffer(_strict_hex(evidence.original_rgb_hex, byte_count=6 * (past - first) * width,
                             label="full terminal exterior RGB"), dtype="<u2").reshape(past - first, width, 3)
-    earlier_first = plan.outer_read_interval[0]
+    earlier_first, earlier_past = plan.outer_read_interval
+    lo, hi = max(first, earlier_first), min(past, earlier_past)
     traces = [ray.trace_px for ray in plan.outer_face.rays]
-    if not np.array_equal(original[:, traces].transpose(1, 0, 2), profiles[:, first - earlier_first:past - earlier_first]):
+    if lo >= hi or not np.array_equal(original[lo-first:hi-first, traces].transpose(1, 0, 2),
+                                      profiles[:, lo-earlier_first:hi-earlier_first]):
         raise ValueError("full terminal exterior changed the original registered rays")
     result = terminal_exterior_extent(plan, edges[plan.outer_face.observation_id], original, interval, scale)
     if result != evidence.measured_front:
@@ -642,6 +644,20 @@ def _validate_terminal_colors(window, plan, read):
     return material
 
 
+def _validate_full_exterior_pixels(ordered, increasing, saved):
+    # Typed replay fixed the depth from the face and the stock box. Compare
+    # every original column, including those between registered rays.
+    stride = 12 * ordered.shape[1]
+    depth, remainder = divmod(len(saved), stride)
+    if remainder or not 0 < depth <= len(ordered):
+        raise ValueError("invalid full terminal exterior length")
+    original = ordered[-depth:] if increasing else ordered[:depth]
+    for first in range(0, depth, 64):
+        block = np.asarray(original[first:first+64], dtype='<u2').tobytes().hex()
+        if not saved.startswith(block, first * stride):
+            raise ValueError("full terminal exterior differs from the original TIFF")
+
+
 def validate_terminal_stock_source_pixels(source, lane, *, read_proof):
     payload = lane.get("native_terminal_stock_faces")
     if not payload:
@@ -658,6 +674,8 @@ def validate_terminal_stock_source_pixels(source, lane, *, read_proof):
         outer = ordered[first:past, traces].transpose(1, 0, 2)
         if not np.array_equal(outer, _decode_outer_rgb(plan, attempt.original_outer_rgb_hex)):
             raise ValueError("terminal exterior differs from the original TIFF")
+        if attempt.full_exterior is not None:
+            _validate_full_exterior_pixels(ordered, plan.increasing, attempt.full_exterior.original_rgb_hex)
         box = plan.source_box
         window = ordered[box.top:box.bottom, box.left:box.right]
         if attempt.original_clipped_exterior_rgb_hex:

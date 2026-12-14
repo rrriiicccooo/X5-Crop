@@ -1112,6 +1112,8 @@ class PreparedTemplateLane(RegisteredTemplateLane):
             raise ValueError('prepared Cross dropped its coherent role producer bound')
         if self.native_continuity is not None and self.base_cross_registration is None:
             raise ValueError("native continuity lost its candidate-independent parent registration")
+        from .native_rim_membership import validate_rim_membership
+        validate_rim_membership(self.base_cross_registration, divider, self.measurement_plan)
         constraints = {} if self.native_continuity is None else {
             item.observation_id: item.constraint for item in self.native_continuity.assessments if item.constraint is not None}
         if any(binding.native_continuity_constraint != (
@@ -1627,6 +1629,8 @@ def template_pre_frame_live_temporary_bytes(lane):
     membership = work.membership
     membership_retained = (0 if membership is None else
         sum(scope.retained_bytes for scope in membership.scopes))
+    if membership is not None and membership.rim_reduction is not None:
+        membership_retained += membership.rim_reduction.retained_bytes
     base = lane.base_cross_registration
     base_retained = 0 if base is None else cross_registration_retained_byte_bound(base)
     current_retained = cross_registration_components_retained_byte_bound(

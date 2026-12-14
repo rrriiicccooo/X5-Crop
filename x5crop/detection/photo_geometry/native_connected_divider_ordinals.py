@@ -45,7 +45,7 @@ from .native_raster_divider_contact import RasterDividerContact, RasterDividerWa
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
 from .native_stock_partition import (
-    _stock_interval_registration, _stock_trace_sampling, reserve_stock_interval_registration,
+    _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes, reserve_stock_interval_registration,
     stock_candidate_runs, stock_divider_core_interval,
 )
 from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity
@@ -270,7 +270,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                                        template, work, *, all_edges, bands, resolutions, scope_work=(0, 0), replay=None,
                                        replay_scene_colors=None, original_scene_colors=(), replay_width=None,
                                        terminal_stock=None, cross_traces=(), replay_band=None, replay_wall_faces=None,
-                                       verify_stock_mask=None):
+                                       verify_stock_mask=None, replay_scene_rays=()):
     scale = query.boundary_axis_scale_px_per_mm.maximum
     local = SPEC.local_window_px(scale)
     short = SPEC.transition_gap_px(scale)
@@ -329,7 +329,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         return None
 
     stock = DividerOpticalStockRead(identity, windows, _rgb_bytes(stock_colors), planes)
-    if replay is None:
+    if literal_origins:
+        registered = intersect_stock_stripes(source, shape, query, stock, work, minimum_length=minimum_length,
+            row_intervals=stripe_intervals, replay=None if replay is None else replay.stripe_medians_hex)
+        if registered is None:
+            return None
+        runs, stripe_medians = registered
+    elif replay is None:
         registered = _stock_interval_registration(source, query, stock, work, minimum_length=minimum_length,
                                                   row_intervals=stripe_intervals)
         if registered is None:
@@ -415,14 +421,19 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         end_height = measure_terminal_partition_height(source, shape, query, template, cross_traces,
             terminal_stock, walls, end_width, all_edges, hull, additional,
             replay=None if replay is None else replay.terminal_height)
+        from .native_guarded_scene_rays import measure_partition_scene_rays
+
+        anchors = tuple(wall.exact_anchor for wall in walls if wall.exact_anchor is not None)
+        rays = measure_partition_scene_rays(source, query, scene_read, occupancy, shape, stock, end_width,
+                                            anchors, additional, replay_scene_rays)
         roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
             tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
-            allow_scene_role_refutation=False,
+            allow_scene_role_refutation=False, original_scene_rays=rays,
             verified_terminal_scenes=terminal_photo_witnesses(end_width, terminal_stock, template.count))
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
-            exact_exterior_anchors=tuple(wall.exact_anchor for wall in walls if wall.exact_anchor is not None))
+            exact_exterior_anchors=anchors)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

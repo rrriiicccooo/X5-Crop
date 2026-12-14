@@ -320,7 +320,7 @@ def _rim_ray(pixels, x, side, rail, references, work, replay, medians):
 
 def _connected_rim_contact(trace, increasing, read, rail, references, planes, work):
     """Follow raw stock from every admissible rail anchor to a literal scene flank."""
-    from .native_aperture_rim import native_rim_rgb_profiles
+    from .native_aperture_rim import _RimConnectionWorkBound, native_rim_rgb_profiles
     from .native_clipped_optical_ordinals import _read_rgb
     from .native_contact_spectral_faces import spectral_face_contrast
     from .native_film_material import _distance
@@ -338,7 +338,7 @@ def _connected_rim_contact(trace, increasing, read, rail, references, planes, wo
     keep = 4096 + 128*depth
     if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_CONNECTION, visits,
                         keep + 128*rows + 96*width*depth + (96+24*len(planes))*sites, retain=keep):
-        return None
+        raise _RimConnectionWorkBound
     tile = trace // plan.cell_stride - first_cell
     limit = slice(tile - 1, tile + 2)
     near, far = int(lower[limit].min()) - gap, int(upper[limit].max()) + gap
@@ -390,16 +390,24 @@ def _connected_rim_contact(trace, increasing, read, rail, references, planes, wo
     return GuardedRimConnection(trace, increasing, anchors, tuple(attached), contact)
 
 
-def _guarded_rim_supplement(rays, low, high):
+def _guarded_rim_supplement(rays, low, high, *, pending_only=False):
     holes = tuple(index for index, ray in enumerate(rays) if ray.top.contact is None or ray.bottom.contact is None)
-    if len(holes) != SPEC.maximum_missing_lattice_steps + 1:
+    if not pending_only and len(holes) <= SPEC.maximum_missing_lattice_steps:
         return ()
+    if len(holes) > SPEC.maximum_missing_lattice_steps + 1:
+        # The combined plan needs an original pair and an observed opposite
+        # face at every hole. It cannot reconstruct a wholly missing ray.
+        if len(holes) == len(rays) or any(
+                (ray.top.contact is None and ray.bottom.contact is None)
+                or any(not read.original_patch_hex for read in (ray.top, ray.bottom) if read.contact is None)
+                for ray in rays):
+            return ()
     traces = tuple(ray.trace for ray in rays)
     steps = tuple(b-a for a, b in zip(traces, traces[1:]))
     stride = min(steps) // 8
     if not stride or max(steps) - min(steps) > 1:
         return ()
-    cells = {peer for index in holes for peer in (index-1, index, index+1) if 0 <= peer < len(traces)}
+    cells = holes if pending_only else {peer for index in holes for peer in (index-1, index, index+1) if 0 <= peer < len(traces)}
     return tuple(sorted({traces[cell] + offset * stride for cell in cells for offset in (-2, -1, 1, 2)
                          if low <= traces[cell] + offset * stride <= high}))
 
@@ -415,6 +423,26 @@ def _guarded_measured_rim_height(original, extra, original_traces, template, pla
             or max(b-a for a, b in zip(paired, paired[1:])) > max(b-a for a, b in zip(original_traces, original_traces[1:]))):
         return None
     return _fit_rim_height(rays, original_traces, template, plan)
+
+
+def _measure_missing_rim_contacts(rays, missing, rails, references, planes, work, connections, *, allow_partial):
+    """Keep each verified original contact. A budget refusal is never a negative measurement."""
+    from .native_aperture_rim import _RimConnectionWorkBound
+
+    repaired = {}
+    for trace, side, read in missing:
+        try:
+            link = _connected_rim_contact(trace, bool(side), read, rails[side], references, planes, work)
+        except _RimConnectionWorkBound:
+            return None
+        if link is None:
+            if not allow_partial:
+                return None
+            continue
+        connections.append(link)
+        repaired[trace, side] = replace(read, contact=link.contact)
+    return tuple(NativeRimRayPair(ray.trace, repaired.get((ray.trace, 0), ray.top),
+                                  repaired.get((ray.trace, 1), ray.bottom)) for ray in rays)
 
 
 def _delineated_photos(face_read, pairs, count):
@@ -512,27 +540,29 @@ def measure_signed_rim_scopes(pixels, query, cross_traces, template, work, scope
                 height = _paired_rim_height(rays, traces, template, rails[0][0],
                                             require_unpaired_consistency=True)
                 planned = () if height is not None else _guarded_rim_supplement(rays, low, high)
-                if planned and work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_PLAN,
-                        4096 + 256 * len(planned)**2, 4096 + 256 * len(planned)):
-                    extra = measure_ray_set(planned, None if saved is None else saved.supplemental_rays)
-                    height = _guarded_measured_rim_height(rays, extra, traces, template, rails[0][0])
                 missing = tuple((ray.trace, side, r) for ray in rays for side, r in enumerate((ray.top, ray.bottom))
                                 if r.contact is None)
-                if (height is None and not planned and missing and all(r.original_patch_hex for _, _, r in missing)
-                        and not work.exhausted):
-                    repaired = {}
-                    for x, side, r in missing:
-                        link = _connected_rim_contact(x, bool(side), r, rails[side], references,
-                                                      np.asarray(stock_planes), work)
-                        if link is None:
-                            break
-                        connections.append(link)
-                        repaired[x, side] = replace(r, contact=link.contact)
-                    if len(connections) == len(missing):
-                        complete = tuple(NativeRimRayPair(ray.trace, repaired.get((ray.trace, 0), ray.top),
-                                         repaired.get((ray.trace, 1), ray.bottom)) for ray in rays)
-                        height = _paired_rim_height(complete, traces, template, rails[0][0],
+                # Preserve the existing small-gap plan. For longer stretches of
+                # one-sided hits, recheck the original columns before extra rays.
+                combined = bool(planned) and sum(ray.top.contact is None or ray.bottom.contact is None
+                                                for ray in rays) > SPEC.maximum_missing_lattice_steps + 1
+                measured = rays
+                if (height is None and (not planned or combined) and missing and not work.exhausted
+                        and all(r.original_patch_hex for _, _, r in missing)):
+                    measured = _measure_missing_rim_contacts(rays, missing, rails, references,
+                        np.asarray(stock_planes), work, connections, allow_partial=combined)
+                    if measured is not None and len(connections) == len(missing):
+                        height = _paired_rim_height(measured, traces, template, rails[0][0],
                                                     require_unpaired_consistency=True)
+                        planned = ()
+                    elif combined and measured is not None:
+                        planned = _guarded_rim_supplement(measured, low, high, pending_only=True)
+                fit_count = len(planned) + (len(rays) if combined else 0)
+                if (planned and measured is not None and not work.exhausted
+                        and work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_PLAN,
+                                         4096 + 256 * fit_count**2, 4096 + 256 * fit_count)):
+                    extra = measure_ray_set(planned, None if saved is None else saved.supplemental_rays)
+                    height = _guarded_measured_rim_height(measured, extra, traces, template, rails[0][0])
         attempts.append(GuardedRasterHeightAttempt(ordinal, records, rays, height, extra, tuple(connections)))
     qualified = tuple(attempt for attempt in attempts if attempt.height_px is not None)
     if len(qualified) == 1 and not work.exhausted:

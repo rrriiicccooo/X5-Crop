@@ -137,9 +137,15 @@ def _projected_cell(envelope, slope, scene):
                           max(high_minus + right, high_plus - left))
 
 
+def measured_partition_roles(source):
+    from .native_divider_ordinal import DividerOrdinalMeasurement
+    return source.roles if isinstance(source, DividerOrdinalMeasurement) else source.ordinal_roles
+
+
 def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
     """Enclose every raw peak, correlated line, binding and model, in the original image."""
-    raw = guarded.ordinal_roles.positions_by_transition
+    roles = measured_partition_roles(guarded)
+    raw = roles.positions_by_transition
     if (not edge.transition_ids or any(identity not in raw for identity in edge.transition_ids)
             or len(set(edge.transition_ids)) != len(edge.transition_ids)
             or {raw[t][0] for t in edge.transition_ids} != set(edge.trace_coordinates_px)):
@@ -173,7 +179,7 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
         return ()
     slope = max(math.tan(math.radians(angle)), *map(abs, slopes))
     envelope = _angular_envelope(options, slope)
-    increasing = bool(index % 2) == (guarded.direction > 0)
+    increasing = bool(index % 2) == (roles.direction > 0)
     selected = {}
     for scene in rays:
         if scene.region in selected or not scene.separate_from_stock:
@@ -190,29 +196,29 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
 
 
 def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px, work_limit):
-    if not variants or not guarded.original_scene_rays:
+    roles = measured_partition_roles(guarded)
+    if not variants or not roles.original_scene_rays:
         return None, 0
     spent = 4 * len(variants)
     if spent > work_limit:
         return None, 0
     count = len(guarded.partition.compartments)
-    if any(fit.template.direction != guarded.direction or fit.template.count != count for fit in variants):
+    if any(fit.template.direction != roles.direction or fit.template.count != count for fit in variants):
         return None, spent
-    roles = guarded.ordinal_roles
     for index, binding in enumerate(variants[0].role_bindings):
         if spent + 8 > work_limit:
             break
         spent += 8
         if binding is None:
             continue
-        ordinal = index // 2 + 1 if guarded.direction > 0 else count - index // 2
+        ordinal = index // 2 + 1 if roles.direction > 0 else count - index // 2
         edge = edges.get(binding.observation_id)
         frontier = roles.scene_ray_frontiers.get(ordinal)
         if (frontier is None or edge is None or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
                 or edge.full_direction_interval_degrees is None or edge.sequence_connection_constraint is not None
                 or edge.physical_line_region is None):
             continue
-        increasing = bool(index % 2) == (guarded.direction > 0)
+        increasing = bool(index % 2) == (roles.direction > 0)
         base = edge.full_position_interval_px
         if (base.maximum + transition_guard_px >= frontier[1] - .5 if increasing
                 else base.minimum - transition_guard_px <= frontier[0] - .5):
@@ -225,7 +231,7 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
         spent += cost
         witnesses = guarded_bound_role_witnesses(guarded, index, variants, edge, rays, transition_guard_px)
         if witnesses:
-            return GuardedBoundRoleRefutation(index, guarded.direction, transition_guard_px,
+            return GuardedBoundRoleRefutation(index, roles.direction, transition_guard_px,
                 edge.observation_id, edge.transition_ids, len(variants), witnesses), spent
     return None, spent
 

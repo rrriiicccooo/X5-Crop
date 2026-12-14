@@ -144,7 +144,7 @@ class NativeOrdinalRoleEvidence:
 
     def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
                        target_role_indices=None, interior_scene_sides=(), confirmed_divider_faces=None,
-                       check_measured_trace_domains=False):
+                       check_measured_trace_domains=False, paired_terminal_partition=False):
         if not variants or any(fit.template.direction != self.direction
                                or fit.template.count != len(self.compartments) for fit in variants):
             return (), 0
@@ -177,7 +177,7 @@ class NativeOrdinalRoleEvidence:
             position = index // 2
             part = self.compartments[position if self.direction > 0 else -position-1]
             rays = self.scene_rays_by_ordinal.get(part.ordinal, ())
-            if (rays and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            if ((rays or paired_terminal_partition) and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
                     and edge.full_direction_interval_degrees is None and edge.sequence_connection_constraint is None
                     and all(binding.line_evidence is None for binding in shapes)):
                 cost = 32 * (len(rays) + len(part.original_trace_bounds) + len(edge.transition_ids) + len(shapes))
@@ -185,12 +185,17 @@ class NativeOrdinalRoleEvidence:
                     break
                 spent += cost
                 original = original_role_intervals(edge, self.positions_by_transition, shapes)
-                fact = refute_same_trace_scene_role(index, identity, self.direction, rays, original, transition_guard_px)
-                if fact is not None:
-                    return (fact,), spent
-                outside = refuted_same_trace_compartment_sites(part.original_trace_bounds, original, transition_guard_px)
-                if outside is not None:
-                    return (NativeCompartmentRoleRefutation(index, identity, *outside),), spent
+                if rays:
+                    fact = refute_same_trace_scene_role(index, identity, self.direction, rays, original, transition_guard_px)
+                    if fact is not None:
+                        return (fact,), spent
+                # A certified barrier bounds its own trace even when no
+                # separate RGB scene ray was read at that location.
+                if rays or (len(original) == len(edge.trace_coordinates_px)
+                            and sum(len(ids) for ids, _ in original.values()) == len(edge.transition_ids)):
+                    outside = refuted_same_trace_compartment_sites(part.original_trace_bounds, original, transition_guard_px)
+                    if outside is not None:
+                        return (NativeCompartmentRoleRefutation(index, identity, *outside),), spent
             face = None if confirmed_divider_faces is None else confirmed_divider_faces.get(index)
             if face is not None and not face[1].contains(edge.canonical_position_px):
                 traces = self.raw_positions_for(edge)

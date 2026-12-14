@@ -3783,14 +3783,6 @@ def _validate_geometry(
                                          guarded=guarded_ordinals, leading=leading, separator_face=face,
                                          terminal_stock=terminal, optical_ordinals=optical_ordinals,
                                          single_aperture=single)
-        if complete is not None:
-            from .phase_output_validation import validate_guarded_model_scene_sources
-
-            views = None if guarded_ordinals is None else lane["sequence_polarity_views"]
-            validate_guarded_model_scene_sources(complete, guarded_ordinals, read_proof=_read_common_proof,
-                original_edges=(() if views is None else views["baseline_observations"]),
-                width_scale=(None if views is None else views["source"]["normalization_baseline"]
-                             ["query"]["boundary_axis_scale_px_per_mm"]["maximum"]))
         from .native_terminal_stock_report import validate_terminal_stock_report
 
         protected_terminals, separator_reads = validate_terminal_stock_report(terminal, lane,
@@ -3800,6 +3792,20 @@ def _validate_geometry(
         divider_ordinals = validate_divider_ordinals_report(
             lane, record["measurement"], measurement_plans[lane_id], read_proof=_read_common_proof,
             independent_order=independent_order)
+        if complete is not None:
+            from .phase_output_validation import validate_guarded_model_scene_sources
+
+            views = lane.get("sequence_polarity_views") if guarded_ordinals or divider_ordinals else None
+            validate_guarded_model_scene_sources(complete, guarded_ordinals, divider=divider_ordinals, read_proof=_read_common_proof,
+                original_edges=(() if views is None else views["baseline_observations"]),
+                width_scale=(None if views is None else views["source"]["normalization_baseline"]
+                             ["query"]["boundary_axis_scale_px_per_mm"]["maximum"]))
+        base_cross = lane.get("base_cross_registration")
+        if base_cross and (base_cross.get("membership_receipt") or {}).get("rim_reduction") is not None:
+            from x5crop.detection.photo_geometry.native_rim_membership import validate_rim_membership
+
+            validate_rim_membership(_read_common_proof(base_cross, RegisteredCrossEvidence),
+                                    divider_ordinals, measurement_plans[lane_id])
         aperture_roles = ()
         if single is not None:
             from .native_single_aperture_validation import validate_single_aperture

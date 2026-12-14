@@ -240,6 +240,10 @@ between photos. If two weak edges appear in separate parts of the scan and neith
 their spacing alone cannot establish that they belong to the same photo.
 When filling in a missing edge, X5 Crop checks the photo width against the original edge measurements.
 The crop may include part of the gap between photos, but that gap does not count toward the photo width.
+If part of the upper or lower edge is unclear, X5 Crop checks the film base and takes more measurements near
+the gap. Measurements from an end frame can rule out short lines inside the photo. X5 Crop also checks color
+and texture at several points between two dividers to catch parts of a photo assigned to a neighboring frame.
+It checks each remaining layout frame by frame and keeps the original scan for Review if it cannot confirm the crop.
 Two pairs of upper and lower boundaries may both fit the expected photo height. If one pair extends beyond every
 measured outer frame on the same side and the other fits inside all of them, Review shows the enclosed pair first.
 Both choices remain available for you to check.

@@ -93,11 +93,12 @@ def _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_p
             raise ValueError("opposite face lost its original peak, orientation, geometry or trace separation")
 
 
-def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, original_edges=(), read_proof=None):
+def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, original_edges=(), read_proof=None,
+                                         divider=None):
+    from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+
     _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof)
     if guarded is not None:
-        from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
-
         faces = guarded.confirmed_divider_faces
         for member in proof.members:
             for conflict in member.compartment_role_conflicts:
@@ -119,20 +120,23 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
                    if isinstance(conflict, (GuardedUnboundRoleRefutation, GuardedBoundRoleRefutation)))
     if not claims:
         return
-    if guarded is None:
+    if guarded is None and (divider is None or any(
+            isinstance(claim, GuardedUnboundRoleRefutation) for _, claim in claims)):
         raise ValueError("guarded role conflicts require the original independent source")
-    native_rays = frozenset(guarded.original_scene_rays)
+    owner = guarded if guarded is not None else divider
+    roles = owner.ordinal_roles if guarded is not None else divider.roles
+    native_rays = frozenset(roles.original_scene_rays)
     original_members = {(scope.scope_id, member.record_ordinal): member
                         for scope in proof.scopes for member in scope.members}
-    count = len(guarded.partition.compartments)
+    count = len(owner.partition.compartments)
     wanted = {str(conflict.observation_id) for _, conflict in claims if isinstance(conflict, GuardedBoundRoleRefutation)}
     edges = {row["observation_id"]: read_proof(row, BoundaryEdgeObservation)
              for row in original_edges if row["observation_id"] in wanted}
     for member, conflict in claims:
         source = original_members[member.scope_id, member.record_ordinal]
         index = conflict.role_index // 2
-        ordinal = index + 1 if guarded.direction > 0 else count - index
-        if (not 0 <= index < count or conflict.direction != guarded.direction
+        ordinal = index + 1 if roles.direction > 0 else count - index
+        if (not 0 <= index < count or conflict.direction != roles.direction
                 or any(item.scene not in native_rays or item.scene.ordinal != ordinal for item in conflict.witnesses)):
             raise ValueError("guarded role conflict changed its original member or original scene rays")
         if isinstance(conflict, GuardedBoundRoleRefutation):
@@ -145,7 +149,7 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
                     or edge.full_direction_interval_degrees is None or edge.physical_line_region is None
                     or edge.sequence_connection_constraint is not None or edge.transition_ids != conflict.transition_ids):
                 raise ValueError("guarded bound role lost its original edge, peaks or guard")
-            minimum = guarded_bound_role_witnesses(guarded, conflict.role_index, (source.input_fit,), edge,
+            minimum = guarded_bound_role_witnesses(owner, conflict.role_index, (source.input_fit,), edge,
                 tuple(item.scene for item in conflict.witnesses), conflict.guard_px)
             if (not minimum or any(stated.projected_role_px.minimum > raw.projected_role_px.minimum
                     or stated.projected_role_px.maximum < raw.projected_role_px.maximum
@@ -860,6 +864,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                     <= cross_input.maximum_registered_runs_per_role):
                 replay_registered = register_cross_membership(
                     replay_registered,
+                    divider_ordinals=divider,
                     top_measurement=top,
                     bottom_measurement=bottom,
                     width_axis=width_axis,

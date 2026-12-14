@@ -1,0 +1,69 @@
+from types import SimpleNamespace as Row
+import unittest
+
+import numpy as np
+
+from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
+from x5crop.detection.photo_geometry.native_guarded_scene_rays import _interior_scene_plan
+from x5crop.detection.photo_geometry.native_stock_partition import (
+    _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes,
+)
+
+
+class StripeIntersectionTests(unittest.TestCase):
+    def setUp(self):
+        scale = PositiveInterval(45., 50.)
+        self.query = Row(trace_positions_px=(24, 68, 112, 156),
+                         boundary_axis_scale_px_per_mm=scale, trace_axis_scale_px_per_mm=scale)
+        self.stock = Row(planes=paired_stock_color_planes(np.full((2, 3), 8000.)))
+        radius, self.step, _ = _stock_trace_sampling(self.query, (512, 184))
+        self.pixels = np.full((36*self.step, 184, 3), 8000, dtype=np.uint16)
+        for trace, rows in zip(self.query.trace_positions_px,
+                               (range(0, 20, 2), (3, 6, 10, 19), (20, 21), (26, 30)), strict=True):
+            for y in rows:
+                self.pixels[y*self.step:(y+1)*self.step, trace-radius:trace+radius+1, 1] = 14000
+        self.params = dict(minimum_length=self.step, row_intervals=((0, 16), (18, 36)))
+
+    @staticmethod
+    def budget(limit=10**9):
+        return NativeCompartmentBudget('source', 'lane', available_value_visits=limit,
+                                       maximum_temporary_bytes=10**8, persistent_input_bytes=0)
+
+    def _read(self, work, replay=None):
+        return intersect_stock_stripes(self.pixels if replay is None else None, self.pixels.shape[:2],
+                                       self.query, self.stock, work, replay=replay, **self.params)
+
+    def test_original_row_numbers_and_every_surviving_or_first_failing_median_replay(self):
+        expected, dense = _stock_interval_registration(self.pixels, self.query, self.stock, self.budget(),
+                                                      **self.params)
+        work = self.budget()
+        runs, encoded = self._read(work)
+        self.assertTrue(runs)
+        self.assertEqual(runs, expected)
+        self.assertLess(len(encoded), len(dense))
+        replay = self.budget()
+        self.assertEqual(self._read(replay, encoded), (runs, encoded))
+        self.assertEqual(work.steps, replay.steps)
+        for invalid in (encoded[:-24], encoded+'0'*24, 'f'*24+encoded[24:]):
+            with self.assertRaises(ValueError):
+                self._read(self.budget(), invalid)
+        cost = sum(step.value_visit_bound for step in work.steps)
+        self.assertIsNone(self._read(self.budget(cost-1)))
+
+    def test_all_supported_or_all_rejected_and_mixed_width_stripes(self):
+        random = np.random.default_rng(185)
+        for array in (8000, 15000, random.integers(6800, 9200, self.pixels.shape, dtype=np.uint16)):
+            self.pixels[:] = array
+            runs, _ = _stock_interval_registration(self.pixels, self.query, self.stock, self.budget(),
+                                                   **self.params)
+            self.assertEqual(self._read(self.budget())[0], runs)
+
+    def test_only_registered_wholly_assigned_scene_cells_covering_the_trace_are_measured(self):
+        part = Row(ordinal=2, source_normal_extent_px=FiniteInterval(0., 800.), witness_indices=(0, 1, 2, 3))
+        cells = tuple((ObservationId(f'cell:{i}'), Box(60, y, 77, y + 18))
+                      for i, y in enumerate((50, 20, 740, 770, 230)))
+        plan = _interior_scene_plan((part,), cells, self.query.trace_positions_px)
+        self.assertEqual([(ordinal, trace, identity) for ordinal, trace, identity, *_ in plan],
+                         [(2, 68, cells[1][0]), (2, 68, cells[3][0])])

@@ -592,6 +592,60 @@ def membership_fit_batch_admitted(budgets, source_raw_pool_sizes):
             and planned_raw <= original_raw_allowance)
 
 
+@dataclass(frozen=True, slots=True)
+class RimMembershipReduction:
+    """Counterevidence for individual weak roles, never an authority for a surviving group."""
+
+    source_id: str
+    lane_id: str
+    query_id: str
+    physical_ordinal: int
+    rim_ids: tuple[ObservationId, ...]
+    collisions: tuple[tuple[ObservationId, tuple[int, ...]], ...]
+    projected_groups: tuple[tuple[tuple[ObservationId, ...], ...], ...]
+    peak_temporary_bytes: int
+
+    @property
+    def retained_bytes(self):
+        return (4096 + sum(256 + 8*len(traces) for _, traces in self.collisions)
+                + sum(128 + sum(96 + 8*len(group) for group in groups) for groups in self.projected_groups))
+
+    def validate_scopes(self, scopes):
+        rejected = {key for key, _ in self.collisions}
+        if (not self.source_id or not self.lane_id or not self.query_id or self.physical_ordinal < 1
+                or len(set(self.rim_ids)) != 2 or len(self.rim_ids) != 2
+                or not rejected or len(rejected) != len(self.collisions)
+                or any(len(traces) < 2 or tuple(sorted(set(traces))) != traces for _, traces in self.collisions)
+                or not scopes or self.peak_temporary_bytes > max(scope.cache_temporary_bytes for scope in scopes)
+                or self.peak_temporary_bytes < self.retained_bytes
+                or any(scope.anchor_policy != MembershipAnchorPolicy.FIXED_ALL
+                       or scope.state != MembershipState.COMPLETE
+                       or rejected.intersection(scope.anchor_observation_ids) for scope in scopes)
+                or not rejected.issubset(key for scope in scopes for group in scope.maximal_member_groups for key in group)
+                or self.projected_groups != project_rim_groups(scopes, rejected)):
+            raise ValueError("rim counterevidence lost its original fixed anchors or maximal groups")
+
+
+def project_rim_groups(scopes, rejected):
+    """Restrict a downward-closed feasible set without another physical oracle."""
+    def maxima(scope):
+        # Every feasible survivor extends to an original maximum. Removing
+        # forbidden atoms there can uncover a new maximum, or a strict subset.
+        unique = dict.fromkeys(tuple(i for i in group if i not in rejected)
+                               for group in scope.maximal_member_groups)
+        by_member = {}
+        for index, group in enumerate(unique):
+            for identity in group:
+                by_member[identity] = by_member.get(identity, 0) | (1 << index)
+        for group in unique:
+            supersets = by_member[group[0]]
+            for identity in group[1:]:
+                supersets &= by_member[identity]
+            if supersets.bit_count() == 1:
+                yield group
+    return tuple(tuple(maxima(scope)) for scope in scopes)
+
+
 @dataclass(frozen=True)
 class MembershipReceipt:
     state: MembershipState
@@ -602,8 +656,14 @@ class MembershipReceipt:
     initial_retained_scope_prefix_bytes: int = 0
     native_fit_prefix: NativeMembershipFitPrefix | None = None
     source_raw_pool_sizes: tuple[int, int] | None = None
+    rim_reduction: RimMembershipReduction | None = None
 
     def __post_init__(self) -> None:
+        if self.rim_reduction is not None:
+            if (not isinstance(self.rim_reduction, RimMembershipReduction)
+                    or self.source_raw_pool_sizes is None or self.state != MembershipState.COMPLETE):
+                raise ValueError("rim counterevidence requires a complete whole-source membership batch")
+            self.rim_reduction.validate_scopes(self.scopes)
         exhausted = any(scope.state == MembershipState.SEARCH_BOUND_EXCEEDED for scope in self.scopes)
         if (type(self.initial_visit_budget) is not int or not 0 <= self.initial_visit_budget <= MAXIMUM_MEMBERSHIP_VISITS
                 or type(self.initial_retained_scope_prefix_bytes) is not int
@@ -663,11 +723,13 @@ class MembershipProjectionCoverage:
 def new_membership_groups(
     scopes: tuple[MembershipScope, ...], atoms: dict[ObservationId, MembershipAtom],
     existing_unions: set[tuple[BoundaryRole, tuple[ObservationId, ...]]],
+    reduction: RimMembershipReduction | None = None,
 ) -> dict[tuple[BoundaryRole, tuple[ObservationId, ...], tuple[ObservationId, ...]], tuple[str, ...]]:
     """Deduplicate geometry without discarding distinct member provenance."""
     groups: dict[tuple[BoundaryRole, tuple[ObservationId, ...], tuple[ObservationId, ...]], set[str]] = {}
-    for scope in scopes:
-        for members in scope.maximal_member_groups:
+    for index, scope in enumerate(scopes):
+        interpretations = scope.maximal_member_groups if reduction is None else reduction.projected_groups[index]
+        for members in interpretations:
             union = tuple(sorted({identity for member in members for identity in atoms[member].transition_ids}, key=str))
             if len(members) < 2 or (scope.role, union) in existing_unions:
                 continue

@@ -25,14 +25,18 @@ def terminal_exterior_read_interval(plan, scale):
     positions = tuple(ray.position_px for ray in plan.outer_face.rays)
     if not positions:
         return None
+    # The registered outer rays must cover their padded transition. The
+    # independently registered stock-to-photo component can extend farther
+    # inward. Read both in full so the component mask can be verified.
+    box = plan.source_box
+    if not 0 <= box.top < box.bottom <= normal:
+        return None
     if plan.increasing and high == normal:
-        first = min(plan.source_box.top,
-                    math.floor(min(interval.minimum for interval in positions)) - padding)
-        return (first, high) if low <= first < high else None
+        first = math.floor(min(interval.minimum for interval in positions)) - padding
+        return (min(box.top, first), high) if low <= first < high else None
     if not plan.increasing and low == 0:
-        past = max(plan.source_box.bottom,
-                   math.ceil(max(interval.maximum for interval in positions)) + padding)
-        return (low, past) if low < past <= high else None
+        past = math.ceil(max(interval.maximum for interval in positions)) + padding
+        return (low, max(box.bottom, past)) if low < past <= high else None
     return None
 
 

@@ -182,6 +182,19 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
         self.assertLessEqual(scope.work.maximality_extension_check_count,
                              scope.work.maximality_variable_visit_count)
 
+    def test_rim_projection_matches_reenumerating_all_surviving_atoms(self):
+        # Two disjoint trace conflicts. A projected maximal set can be a
+        # duplicate, a strict subset, or a new maximum with no former match.
+        groups = {'H': (1, 2), 'A': (3, 4), 'B': (3, 5), 'C': (4, 6), 'D': (7, 8), 'E': (7, 9)}
+        scope = enumerate_membership_scope(**_problem(groups, {'H'}))
+        for size in range(1, len(groups)):
+            for removed in itertools.combinations(sorted(set(groups) - {'H'}), size):
+                original = {key: traces for key, traces in groups.items() if key not in removed}
+                expected = enumerate_membership_scope(**_problem(original, {'H'}))
+                projected, = membership.project_rim_groups((scope,), set(map(ObservationId, removed)))
+                self.assertCountEqual(projected, expected.maximal_member_groups)
+        self.assertEqual(len(scope.maximal_member_groups), 4)
+
     def test_deterministic_small_scopes_match_independent_exhaustive_lp(self):
         random_source = random.Random(210024)
         for case in range(8):

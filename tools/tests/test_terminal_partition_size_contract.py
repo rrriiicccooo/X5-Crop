@@ -3,6 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace as Row
 import unittest
+from unittest.mock import patch
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
 import numpy as np
@@ -10,11 +11,97 @@ import numpy as np
 from x5crop.detection.photo_geometry.native_terminal_partition_size import (
     _end_width, _terminal_core, _terminal_pair, _wall_pair, terminal_photo_witnesses,
 )
+from x5crop.detection.photo_geometry import native_guarded_raster_height as rim
 from x5crop.detection.photo_geometry.native_guarded_raster_height import _connected_exterior_departures
+from x5crop.detection.photo_geometry.native_aperture_rim import _RimConnectionWorkBound
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_rim_types import NativeApertureRimContact, NativeRimRead
+from x5crop.detection.photo_geometry.native_terminal_exterior_prefix import terminal_exterior_read_interval
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import TerminalStockFaceEvidence
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 from x5crop.detection.photo_geometry.robust_line_fit import physical_line_region
 from tools.regression.native_divider_ordinal_validation import _verify_wall_mask
+from tools.regression.native_terminal_stock_faces_validation import _validate_full_exterior_pixels
+
+
+class TerminalFullExteriorTest(unittest.TestCase):
+    def test_full_stock_box_may_extend_inward_beyond_the_registered_face_rays(self):
+        for high in (False, True):
+            x = 949 if high else 50
+            plan = Row(increasing=high, source_shape=(1000, 45),
+                outer_read_interval=(800, 1000) if high else (0, 200),
+                source_box=Box(1, 700, 39, 998) if high else Box(1, 2, 39, 300),
+                outer_face=Row(rays=(Row(position_px=FiniteInterval.exact(x)),)))
+            self.assertEqual(terminal_exterior_read_interval(plan, 50.), (700, 1000) if high else (0, 300))
+            plan.outer_read_interval = (x, 1000) if high else (0, x)
+            self.assertIsNone(terminal_exterior_read_interval(plan, 50.))
+
+    def test_every_column_including_the_last_partial_block_matches_the_original_tiff(self):
+        pixels = np.arange(180 * 9 * 3, dtype='<u2').reshape(9, 180, 3).transpose(1, 0, 2)
+        for high in (False, True):
+            block = (pixels[-73:] if high else pixels[:73]).copy()
+            _validate_full_exterior_pixels(pixels, high, block.tobytes().hex())
+            block[-1, 4, 2] ^= 1
+            with self.assertRaises(ValueError):
+                _validate_full_exterior_pixels(pixels, high, block.tobytes().hex())
+            with self.assertRaises(ValueError):
+                _validate_full_exterior_pixels(pixels, high, 'ffff')
+
+
+class TerminalPartitionHeightTest(unittest.TestCase):
+    traces = (100, 180, 260, 340, 420, 500, 580)
+
+    def _measure(self, *, fail_first=False, conflict=False, budget_failure=False, absent=False, replay=None):
+        plan = Row(kernels=(4, 8, 2))
+        query = Row(query_id="registered")
+        template = Row(frame_height_px=FiniteInterval(90, 110))
+        work = NativeCompartmentBudget("source", "lane", available_value_visits=10**8,
+                                       maximum_temporary_bytes=10**8, persistent_input_bytes=0)
+
+        def contact(x, side):
+            y = (140 if side else 40) + (30 if conflict and x == 180 else 0)
+            return NativeApertureRimContact(FiniteInterval.exact(y), (y-5, y), (), 5.)
+
+        def read_ray(_pixels, x, side, *args):
+            missing = (x, side) in {(100, 1), (180, 0), (260, 1), (420, 1)} or absent and x == 180
+            return NativeRimRead("column", "patch", None if missing else contact(x, side))
+
+        def connection(x, side, *args):
+            if x == 260 and budget_failure:
+                raise _RimConnectionWorkBound
+            if x != 100 or fail_first:
+                return None
+            return rim.GuardedRimConnection(x, side, (1,), ((1, x),), contact(x, side))
+
+        def rail(*_args):
+            return rim.GuardedRasterRailRead(("", ""), ()), (plan,)
+
+        with patch.object(rim, "_rim_ray", side_effect=read_ray), patch.object(
+                rim, "_connected_rim_contact", side_effect=connection):
+            return rim.measure_signed_rim_scopes(None if replay else object(), query, self.traces, template, work,
+                ((3, 79, 601, None, None),), rail, (Row(radius_px=1, planes=()),), (), plan.kernels, replay)
+
+    def test_combined_fit_preserves_original_missing_faces_and_replays_every_link(self):
+        result = self._measure()
+        self.assertTrue(result.measured_height_px.contains(100))
+        attempt, = result.attempts
+        self.assertIsNone(attempt.rays[0].bottom.contact)
+        self.assertEqual([link.trace for link in attempt.original_connections], [100])
+        self.assertGreater(len(attempt.supplemental_rays), 0)
+        self.assertEqual(tuple(ray.trace for ray in attempt.supplemental_rays),
+                         tuple(x + delta for x in (180, 260, 420) for delta in (-20, -10, 10, 20)))
+        self.assertEqual(self._measure(replay=result), result)
+        with self.assertRaises(ValueError):
+            self._measure(replay=replace(result, attempts=(replace(attempt, original_connections=()),)))
+
+    def test_no_fit_for_open_end_conflicting_one_sided_hit_missing_ray_or_unpaid_work(self):
+        for failure in ("fail_first", "conflict", "absent", "budget_failure"):
+            with self.subTest(failure=failure):
+                result = self._measure(**{failure: True})
+                self.assertIsNone(result.measured_height_px)
+                self.assertFalse(result.observation_ids)
+                if failure in ("absent", "budget_failure"):
+                    self.assertFalse(result.attempts[0].supplemental_rays)
 
 
 class TerminalPartitionWidthTest(unittest.TestCase):

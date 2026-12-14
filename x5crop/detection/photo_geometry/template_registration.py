@@ -135,9 +135,11 @@ def membership_projection_coverage(
     represented = {key: (tuple(sorted(key[1], key=str)), tuple(sorted(identities, key=str)))
                    for key, identities in represented.items()}
     coverage = []
-    for scope in receipt.scopes:
+    reduction = receipt.rim_reduction
+    for index, scope in enumerate(receipt.scopes):
         anchors = set(scope.anchor_observation_ids)
-        for members in scope.maximal_member_groups:
+        interpretations = scope.maximal_member_groups if reduction is None else reduction.projected_groups[index]
+        for members in interpretations:
             if any(identity not in by_id for identity in members):
                 return None
             raw = frozenset(transition for identity in members for transition in by_id[identity].transition_ids)
@@ -470,7 +472,15 @@ def validate_membership_registration(
         return
     existing = {(roles[key], atoms[key].transition_ids) for key in frozen}
     existing.update((family.role, family.member_transition_ids) for family in original)
-    groups = new_membership_groups(receipt.scopes, atoms, existing)
+    if receipt.rim_reduction is not None:
+        original_groups = new_membership_groups(receipt.scopes, atoms, existing)
+        original_budgets = _membership_union_counts(receipt.fit_budgets, original_groups)
+        if (membership_fit_batch_admitted(original_budgets, receipt.source_raw_pool_sizes)
+                or any(atoms[key].independent_support_region_count != 1
+                       for key, _ in receipt.rim_reduction.collisions)):
+            raise ValueError("rim reduction requires a withheld batch and weak original atoms")
+        del original_groups
+    groups = new_membership_groups(receipt.scopes, atoms, existing, receipt.rim_reduction)
     unions = {(role, union) for role, _members, union in groups}
     expected_budgets = []
     for role in (BoundaryRole.TOP, BoundaryRole.BOTTOM):
@@ -1605,6 +1615,12 @@ def source_cross_fit_pool_sizes(top_measurement, bottom_measurement):
     return (len(top_measurement.transitions), len(bottom_measurement.transitions)) if same_lattice else None
 
 
+def _membership_union_counts(budgets, groups):
+    unions = {(role, union) for role, _members, union in groups}
+    return tuple(replace(budget, additional_union_count=sum(role == budget.role for role, _ in unions))
+                 for budget in budgets)
+
+
 def register_cross_membership(
     registered: RegisteredCrossEvidence, *,
     top_measurement: PhotoBoundaryMeasurementSet, bottom_measurement: PhotoBoundaryMeasurementSet,
@@ -1615,6 +1631,7 @@ def register_cross_membership(
     initial_retained_scope_prefix_bytes: int = 0,
     photo_frame_scope: PhotoFrameMeasurementScope | None = None,
     native_fit_prefix: NativeMembershipFitPrefix | None = None,
+    divider_ordinals=None,
 ) -> RegisteredCrossEvidence:
     """Add the complete finite interpretation batch after canonical identity freezes."""
     if not isinstance(registered, RegisteredCrossEvidence):
@@ -1686,7 +1703,6 @@ def register_cross_membership(
     existing = {(item.role, item.transition_ids) for item in registered.observations}
     existing.update((family.role, family.member_transition_ids) for family in registered.family_resolutions)
     groups = new_membership_groups(scope_records, atoms, existing)
-    new_unions = {(role, union) for role, _members, union in groups}
     budgets = []
     for role, count in ((BoundaryRole.TOP, registered.registered_top_run_count),
                         (BoundaryRole.BOTTOM, registered.registered_bottom_run_count)):
@@ -1695,16 +1711,32 @@ def register_cross_membership(
         budgets.append(MembershipFitBudget(
             role, count, len(original),
             path_count + sum(family.refit_receipt.constrained_evaluation is not None for family in original.values()),
-            sum(union_role == role for union_role, _union in new_unions),
+            0,
             native_fit_prefix, original_native_path_fit_count=path_count,
         ))
+    budgets = _membership_union_counts(budgets, groups)
     if registered.fit_attempt_count != sum(item.original_fit_count for item in budgets):
         raise ValueError("membership preflight lost original fit attempts")
     admitted = membership_fit_batch_admitted(budgets, source_pool_sizes)
+    reduction = None
+    if (not admitted and source_pool_sizes is not None and divider_ordinals is not None
+            and divider_ordinals.lane_id == top_measurement.query.lane_id
+            and divider_ordinals.width_axis == width_axis and top_measurement.query.boundary_axis == height_axis
+            and top_measurement.query.boundary_axis_scale_px_per_mm == height_scale_px_per_mm):
+        from .native_rim_membership import measured_rim_reduction
+
+        del groups
+        proposed = measured_rim_reduction(divider_ordinals, scope_records, frozen_ids, registered,
+            height_scale_px_per_mm.maximum, top_measurement.query.trace_positions_px)
+        if proposed is not None:
+            groups = new_membership_groups(scope_records, atoms, existing, proposed)
+            reduced_budgets = _membership_union_counts(budgets, groups)
+            if membership_fit_batch_admitted(reduced_budgets, source_pool_sizes):
+                reduction, budgets, admitted = proposed, reduced_budgets, True
     receipt = MembershipReceipt(MembershipState.COMPLETE if admitted else MembershipState.FIT_BOUND_EXCEEDED,
                                 scope_records, tuple(budgets), frozen_ids,
                                 maximum_membership_visits, initial_retained_scope_prefix_bytes, native_fit_prefix,
-                                source_pool_sizes)
+                                source_pool_sizes, reduction)
     if not admitted:
         return replace(registered, membership_receipt=receipt)
     cache = {}

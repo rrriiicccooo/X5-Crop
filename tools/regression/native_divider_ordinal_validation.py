@@ -262,6 +262,7 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         measured = measure_connected_divider_ordinals(None, shape, data.query, occupancy, edges, data.points,
             original, template, budget, all_edges=all_edges, bands=data.raw_bands, resolutions=resolutions,
             replay=connected, replay_scene_colors=replay_measured_scene_cells,
+            replay_scene_rays=proof.roles.original_scene_rays,
             original_scene_colors=proof.original_scene_colors, replay_width=_replay_guarded_width,
             scope_work=_remaining_scope_work(work_data), terminal_stock=_original_terminal_stock(lane, read_proof),
             cross_traces=compiled.projected_queries.cross_trace_positions_px, replay_band=_replay_guarded_band,

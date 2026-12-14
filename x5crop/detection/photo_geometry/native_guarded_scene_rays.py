@@ -75,8 +75,6 @@ def _read_scene_ray(rgb, planes, exterior_floor, short, long):
 
 def measure_guarded_scene_rays(pixels, query, partition, cells, stock, faces, terminals, dividers, work, *, replay=None):
     """Measure fixed inside cells with actual RGB on the original trace itself."""
-    from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
-
     if faces is None or any(reference is None for reference in faces.references):
         return ()
     traces = query.trace_positions_px
@@ -90,9 +88,59 @@ def measure_guarded_scene_rays(pixels, query, partition, cells, stock, faces, te
             or not work.reserve(stage, planning, scratch)):
         return ()
     plan = _plan_scene_rays(parts, cells, traces)
+    exterior = (*(terminal.exterior.rgb_minimum for terminal in terminals),
+                *(join.exterior_rgb_minimum for divider in dividers for join in divider.joins))
+    return _measure_scene_plan(pixels, query, plan, (stock, *faces.references), exterior, work, scratch, replay)
+
+
+def _interior_scene_plan(parts, cells, traces):
+    """Keep the outermost occupied cell in each eighth of a measured compartment on each trace."""
+    plan = []
+    for part in parts:
+        extent = part.source_normal_extent_px
+        choices = {}
+        for index in part.witness_indices:
+            parent, box = cells[index]
+            bucket = int(8 * ((box.top + box.bottom - 1) * .5 - extent.minimum)
+                         / (extent.maximum - extent.minimum))
+            for trace in traces[bisect_left(traces, box.left):bisect_left(traces, box.right)]:
+                key = (trace, bucket)
+                depth = box.bottom if bucket < 4 else -box.top
+                if key not in choices or depth < choices[key][0]:
+                    choices[key] = depth, parent, box
+        for (trace, _), (_, parent, box) in sorted(choices.items()):
+            plan.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
+    return tuple(plan)
+
+
+def measure_partition_scene_rays(pixels, query, inventory, occupancy, shape, stock, width, anchors, work, replay):
+    """Only the interior components between two measured stock walls supply these rays."""
+    from .native_aperture_raster import _scene_candidate_cells
+
+    parts = inventory.geometry.compartments
+    if (width is None or width.evidence is None or not width.references or len(parts) < 3
+            or len(anchors) != len(parts)-1 or len({item.exterior_rgb for item in anchors}) != 1):
+        return ()
+    n = occupancy.occupied_cell_count
+    traces = query.trace_positions_px
+    visits = 8192 + 128 * (n * (len(traces) + 2) + len(parts) * len(traces))
+    scratch = 8192 + 512 * n + 4096 * len(parts) * len(traces)
+    if not work.reserve(NativeCompartmentStage.GUARDED_SCENE_RAYS, visits, scratch):
+        return ()
+    cells = _scene_candidate_cells(occupancy, (), query, source_limits=(0, shape[0]))
+    # Same indexed raw inventory that defined the full partition. Only
+    # wholly assigned cells enter its per-component witness indices.
+    plan = _interior_scene_plan(parts[1:-1], cells, traces)
+    return _measure_scene_plan(pixels, query, plan, (stock, *width.references),
+                               (anchors[0].exterior_rgb,), work, scratch, replay)
+
+
+def _measure_scene_plan(pixels, query, plan, references, exterior, work, scratch, replay):
+    from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+
     if not plan:
         return ()
-    references = (stock, *faces.references)
+    stage = NativeCompartmentStage.GUARDED_SCENE_RAYS
     facets = sum(len(reference.planes) for reference in references)
     scale = query.boundary_axis_scale_px_per_mm.maximum
     short, long = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)//2
@@ -104,8 +152,6 @@ def measure_guarded_scene_rays(pixels, query, partition, cells, stock, faces, te
         return ()
     readings = []
     planes = tuple(np.asarray(reference.planes) for reference in references)
-    exterior = (*(terminal.exterior.rgb_minimum for terminal in terminals),
-                *(join.exterior_rgb_minimum for divider in dividers for join in divider.joins))
     exterior_floor = np.min(np.asarray(exterior, dtype=np.int32), axis=0) - NATIVE_CODE
     saved = (None,) * len(plan) if pixels is not None else replay
     for (ordinal, trace, parent, box, region), row in zip(plan, saved, strict=True):

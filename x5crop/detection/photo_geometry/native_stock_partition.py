@@ -138,6 +138,10 @@ def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex
     support = np.ones(rows, dtype=bool)
     for median in original.reshape(trace_count, rows, 3):
         support &= _distance(median * .5, planes) == 0
+    return _stock_runs(query, support, step, row_count, intervals, minimum_length)
+
+
+def _stock_runs(query, support, step, row_count, intervals, minimum_length):
     if minimum_length is None:
         minimum_length = 2 * SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)
     result = []
@@ -151,6 +155,59 @@ def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex
                 result.append((int((first + start) * step), int((first + end) * step)))
         cursor += length
     return tuple(result)
+
+
+def intersect_stock_stripes(source, shape, query, reference, budget, *, minimum_length, row_intervals,
+                            replay=None):
+    """Record each original row through its first failed trace, or through the entire lattice."""
+    sampling = _stock_trace_sampling(query, shape)
+    if sampling is None:
+        return None
+    radius, step, row_count = sampling
+    intervals = _stock_row_intervals(row_count, row_intervals)
+    total = sum(past-first for first, past in intervals)
+    traces = query.trace_positions_px
+    width = 2 * radius + 1
+    facets = len(reference.planes)
+    stage = NativeCompartmentStage.STOCK_STRIPE_PLAN
+    # Keep the original dense output allowance, including the final join.
+    keep = 4096 + 24 * total * len(traces)
+    index_bytes = 8192 + 128 * total + 64 * (facets + len(intervals) + len(traces))
+    scratch = index_bytes + keep + 64 * total * (step * width + facets + step)
+    planning = 4096 + 64 * (total + len(intervals) + len(traces)) + 16 * total * len(traces)
+    if not budget.reserve(stage, planning, keep + scratch, retain=keep):
+        return None
+    rows = np.concatenate([np.arange(first, past, dtype=np.intp) for first, past in intervals])
+    support = np.ones(total, dtype=bool)
+    planes = np.asarray(reference.planes)
+    records = []
+    cursor = 0
+    for trace in traces:
+        count = int(support.sum())
+        if not count:
+            break
+        visits = count * (64 * step * width + 48 + 16 * facets + 8 * step)
+        if not budget.reserve(stage, visits, scratch):
+            return None
+        active = np.flatnonzero(support)
+        if source is not None:
+            indices = rows[active, None] * step + np.arange(step)
+            stripe = source[indices, trace-radius:trace+radius+1]
+            median = _twice_stripe_medians(stripe, count, step, width)
+            records.append(median.tobytes().hex())
+        else:
+            encoded = replay[cursor:cursor + 24*count]
+            if len(encoded) != 24*count or encoded.strip('0123456789abcdef'):
+                raise ValueError("stock intersection lost an original stripe")
+            median = np.frombuffer(bytes.fromhex(encoded), dtype='<u4').reshape(count, 3)
+            if np.any(median > 2 * 65535):
+                raise ValueError("stock intersection has invalid RGB medians")
+        cursor += 24 * count
+        support[active] = _distance(median * .5, planes) == 0
+    if source is None and cursor != len(replay):
+        raise ValueError("stock intersection retained unplanned medians")
+    saved = replay if source is None else ''.join(records)
+    return _stock_runs(query, support, step, row_count, intervals, minimum_length), saved
 
 
 def stock_divider_core_interval(query, span):
