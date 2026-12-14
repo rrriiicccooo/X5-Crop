@@ -25,6 +25,25 @@ _REGISTERED_DIFFERENCE_LAST_BIN = (
 )
 
 
+def measurement_median(values: np.ndarray) -> float:
+    """Median of small float64 fit vectors, retaining NumPy's other cases."""
+    if (values.dtype == np.float64 and values.ndim == 1 and 0 < values.size <= 64):
+        ordered = values.tolist()
+        if all(map(math.isfinite, ordered)):
+            ordered.sort()
+            middle = len(ordered) // 2
+            if len(ordered) % 2:
+                return 0.0 + ordered[middle]
+            total = ordered[middle - 1] + ordered[middle]
+            if math.isfinite(total):
+                return (0.0 + total) / 2.0
+    return float(np.median(values))
+
+
+def measurement_mad(values: np.ndarray) -> float:
+    return measurement_median(np.abs(values - measurement_median(values)))
+
+
 def positive_mad_z(
     values: np.ndarray,
     *,

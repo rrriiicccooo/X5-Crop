@@ -530,6 +530,9 @@ def _track_transition_regions(
                 + 32 * point_count * max(1, point_count.bit_length())
                 + 64
             )
+        charge(64 * max(1, len(track.points)))
+        if len(track.points) < minimum_support:
+            continue
         points = tuple(
             sorted(
                 track.points,
@@ -540,7 +543,6 @@ def _track_transition_regions(
                 ),
             )
         )
-        charge(64 * max(1, len(points)))
         traces = tuple(point.trace for point in points)
         independent_regions = independent_spatial_support_count(
             trace_extent,

@@ -13,10 +13,12 @@ from unittest.mock import patch
 
 from tools.tests.template_test_support import phase_sequence_measurement
 from x5crop.app_info import REPORT_JSONL_NAME
-from x5crop.domain import FiniteInterval, PositiveInterval
+from x5crop.domain import FiniteInterval, PositiveInterval, WorkspaceExtent
+from x5crop.detection.photo_geometry.measurement_model import NativeBackgroundTextureQuery
+from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.report import outputs
 from x5crop.report.outputs import append_report_jsonl
-from x5crop.report.read_models import _report_write_view, typed_read_model
+from x5crop.report.read_models import _report_write_view, _report_write_view_with_marker_presence, typed_read_model
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,17 @@ def _json_text(value):
 
 
 class ReportWriteViewContractTest(unittest.TestCase):
+    def test_measurement_rows_keep_public_fields_markers_and_cached_property_isolation(self):
+        query = NativeBackgroundTextureQuery("original", BoundaryAxis.X, 30, 32, WorkspaceExtent(96, 64), 4, 2, 2)
+        expected = typed_read_model(query)
+        self.assertTrue(query.observable)
+        self.assertIn("requested_box", vars(query))
+        for member, model in ((BoundaryAxis.X, _PickleNode), (BoundaryAxis.Y, type(query))):
+            actual, seen = _report_write_view_with_marker_presence(query, member, model)
+            self.assertTrue(seen)
+            self.assertEqual(_json_text(actual), _json_text(expected))
+            self.assertNotIn("requested_box", actual)
+
     def test_public_copies_branches_while_write_view_reuses_frozen_template(self):
         @dataclass(frozen=True)
         class FrozenFacts:

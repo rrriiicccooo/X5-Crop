@@ -943,6 +943,13 @@ def _group_local_noise(
             # exactly count(d_j-j <= k). Both original median order statistics
             # survive, including ties and even/odd cardinality.
             middle += np.searchsorted(removed, middle, side="right")
+            if values.dtype == np.float64:
+                first = float(statistics.sorted_values[middle[0]])
+                if outside_count % 2:
+                    return 0.0 + first
+                total = first + float(statistics.sorted_values[middle[1]])
+                if math.isfinite(total):
+                    return (0.0 + total) / 2.0
             return float(np.mean(statistics.sorted_values[middle]))
         # Preserve the original NaN/Inf behavior; these are not independent
         # finite order statistics and must not take the indexed shortcut.

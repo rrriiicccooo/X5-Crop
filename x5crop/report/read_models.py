@@ -7,7 +7,11 @@ from functools import lru_cache
 from typing import Any
 
 from ..detection.gate_checks import GateCheck
-from ..detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
+from ..detection.photo_geometry.measurement_model import (
+    BroadMaterialTraceObservation, CrossHeightTransitionRegionObservation, NativeBackgroundTexture,
+    NativeBackgroundTextureQuery, PhotoBoundaryMeasurementSet, PhotoBoundaryTransition,
+)
+from ..detection.photo_geometry.transition_peak_source import TransitionPeakGroupSource, TransitionPeakReference
 from ..detection.photo_geometry.template_measurement_plan_model import MAX_REGISTERED_QUERIES
 from ..domain import FiniteInterval, ObservationId, PositiveInterval
 
@@ -15,6 +19,10 @@ from ..domain import FiniteInterval, ObservationId, PositiveInterval
 _SCALAR_TYPES = frozenset((str, int, float, bool, type(None), ObservationId))
 _INTERVAL_TYPES = frozenset((FiniteInterval, PositiveInterval))
 _CONTAINER_TYPES = frozenset((dict, list))
+_MEASUREMENT_ROWS = frozenset((
+    PhotoBoundaryTransition, CrossHeightTransitionRegionObservation, BroadMaterialTraceObservation,
+    NativeBackgroundTextureQuery, NativeBackgroundTexture, TransitionPeakGroupSource, TransitionPeakReference,
+))
 
 
 @lru_cache(maxsize=256)
@@ -107,6 +115,13 @@ def _convert_read_model(
             if isinstance(item,type):return item
             if item_type is watched_model:
                 marker_seen = True
+            # Registered measurements are already memoized as a whole.
+            # Thousands of distinct rows would evict the shared parents.
+            # Only project declared fields, never cached properties.
+            if share_frozen_templates and item_type in _MEASUREMENT_ROWS:
+                values = item.__dict__
+                return {name: child if type(child := values[name]) in _SCALAR_TYPES else convert(child)
+                        for name in names}
             key = id(item)
             registered = share_frozen_templates and item_type is PhotoBoundaryMeasurementSet
             if registered:

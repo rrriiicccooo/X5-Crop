@@ -11,6 +11,7 @@ from scipy.optimize import least_squares
 
 from ...domain import FiniteInterval
 from ...geometry.convex import convex_hull
+from ..robust_statistics import measurement_median
 from .measurement_points import TransitionPoint
 from .line_observations import (
     CompleteTransitionLineEvaluation,
@@ -749,9 +750,9 @@ def fit_transition_line(
     coordinates = np.asarray(
         [point.coordinate for point in points], dtype=np.float64
     )
-    coordinate_reference = float(np.median(coordinates))
+    coordinate_reference = measurement_median(coordinates)
     coordinates -= coordinate_reference
-    trace_reference = float(np.median(traces))
+    trace_reference = measurement_median(traces)
     centered_traces = traces - trace_reference
     trace_scale = max(1.0, float(np.ptp(traces)))
     centered_traces /= trace_scale

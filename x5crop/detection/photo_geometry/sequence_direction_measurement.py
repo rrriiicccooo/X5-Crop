@@ -8,6 +8,7 @@ import math
 import numpy as np
 
 from ...domain import FiniteInterval, ObservationId
+from ..robust_statistics import measurement_mad
 from .measurement_points import TransitionPoint
 from .measurement_model import SequenceTransitionObservation
 from .line_observations import PhysicalLineRegion
@@ -256,15 +257,14 @@ def _direction_from_fit(
     physical_slopes: FiniteInterval | None,
     *,
     spec: PhotoBoundaryMeasurementSpec,
+    residual_mad: float | None = None,
 ) -> tuple[float, FiniteInterval, FiniteInterval]:
     retained = fitted.selected_points
     retained_traces = tuple(item.trace for item in retained)
     slope = fitted.slope
     residuals = tuple(float(value) for value in fitted.residuals)
-    residual_center = float(np.median(residuals))
-    residual_mad = float(
-        np.median(np.abs(np.asarray(residuals) - residual_center))
-    )
+    if residual_mad is None:
+        residual_mad = measurement_mad(np.asarray(residuals, dtype=np.float64))
     numeric = spec.transition_coordinate_sampling_uncertainty_px
     fit_endpoint_error = residual_mad / math.sqrt(len(retained)) + numeric
     maximum_endpoint_error = max(
@@ -331,10 +331,7 @@ def sequence_run_line_measurement(
     if len(retained) < 2 or max(retained_traces) <= min(retained_traces):
         return None
     residuals = tuple(float(value) for value in fitted.residuals)
-    residual_center = float(np.median(residuals))
-    residual_mad = float(
-        np.median(np.abs(np.asarray(residuals) - residual_center))
-    )
+    residual_mad = measurement_mad(np.asarray(residuals, dtype=np.float64))
     numeric = spec.transition_coordinate_sampling_uncertainty_px
     fit_uncertainty = residual_mad / math.sqrt(len(retained)) + numeric
     full_uncertainty = max(
@@ -371,6 +368,7 @@ def sequence_run_line_measurement(
             fitted,
             physical_slopes,
             spec=spec,
+            residual_mad=residual_mad,
         )
     selected_traces = tuple(
         int(point.transition.trace_coordinate_px) for point in retained

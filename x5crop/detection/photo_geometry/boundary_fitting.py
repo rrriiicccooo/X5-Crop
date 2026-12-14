@@ -8,6 +8,7 @@ import math
 import numpy as np
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInterval
+from ..robust_statistics import measurement_mad, measurement_median
 from .measurement_points import TransitionPoint
 from .model import (
     BoundaryAxis,
@@ -438,11 +439,7 @@ def _observe_boundary_fit(
         spec=spec,
     )
     location_uncertainty = (
-        float(
-            np.median(
-                np.abs(inlier_residuals - np.median(inlier_residuals))
-            )
-        )
+        measurement_mad(inlier_residuals)
         / math.sqrt(len(inliers))
         + spec.transition_coordinate_sampling_uncertainty_px
     )
@@ -455,14 +452,9 @@ def _observe_boundary_fit(
         support,
     )
     normalized_uncertainty = location_uncertainty / math.hypot(1.0, slope)
-    transition_width_uncertainty = float(
-        np.median(
-            [
-                point.transition.localization_interval_px.width / 2.0
-                for point in inliers
-            ]
-        )
-    )
+    transition_width_uncertainty = measurement_median(np.asarray(
+        [point.transition.localization_interval_px.width / 2.0 for point in inliers], dtype=np.float64))
+    fit_residual = measurement_median(np.abs(inlier_residuals))
     fit_angle_uncertainty = math.degrees(
         math.atan2(
             spec.angle_endpoint_uncertainty_multiplier
@@ -475,7 +467,7 @@ def _observe_boundary_fit(
             spec.angle_endpoint_uncertainty_multiplier
             * (
                 location_uncertainty
-                + float(np.median(np.abs(inlier_residuals)))
+                + fit_residual
                 + transition_width_uncertainty
             ),
             max(spec.paired_sampling_uncertainty_px, support.width),
@@ -539,7 +531,7 @@ def _observe_boundary_fit(
             line.offset_px - normalized_uncertainty,
             line.offset_px + normalized_uncertainty,
         ),
-        fit_residual_px=float(np.median(np.abs(inlier_residuals))),
+        fit_residual_px=fit_residual,
         angle_interval_degrees=full_angle,
         trace_support_count=len(inliers),
         queried_trace_count=len(queried_traces),

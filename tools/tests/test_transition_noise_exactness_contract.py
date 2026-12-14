@@ -5,6 +5,7 @@ import numpy as np
 from x5crop.domain import FiniteInterval
 from x5crop.detection.photo_geometry import registered_transition_measurement as owner
 from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from x5crop.detection.robust_statistics import measurement_mad, measurement_median
 
 
 def original_noise(values, group, _statistics=None, *, contiguous=False):
@@ -14,6 +15,29 @@ def original_noise(values, group, _statistics=None, *, contiguous=False):
 
 
 class TransitionNoiseExactnessTest(TestCase):
+    def test_small_measurement_medians_are_bit_exact_including_ties_and_signed_zero(self):
+        rng = np.random.default_rng(1733)
+        maximum = np.finfo(np.float64).max
+        for sample in ([-0.], [-0., -0.], [-5e-324, 0.], [maximum, maximum], [np.nan, 1.],
+                       [np.inf, -np.inf], *[rng.normal(size=n) for n in range(1, 67)]):
+            with self.subTest(size=len(sample)), np.errstate(over="ignore", invalid="ignore"):
+                values = np.asarray(sample, dtype=np.float64)[::-1]
+                before = values.tobytes()
+                center = np.median(values)
+                mad = np.median(np.abs(values - center))
+                self.assertEqual(measurement_median(values).hex(), float(center).hex())
+                self.assertEqual(measurement_mad(values).hex(), float(mad).hex())
+                self.assertEqual(values.tobytes(), before)
+
+    def test_group_middle_ranks_preserve_odd_even_sign_and_overflow(self):
+        maximum = np.finfo(np.float64).max
+        with np.errstate(over="ignore", invalid="ignore"):
+            for sample in ([-5e-324, 0.], [-0., -0.], [maximum, maximum], [-2., 3., 4.]):
+                values = np.asarray([1., *sample])
+                group = np.array([0])
+                result = owner._group_local_noise(values, group, owner._zero_median_statistics(values))
+                self.assertEqual(result.hex(), original_noise(values, group).hex())
+
     def test_one_sorted_row_exactly_serves_all_complement_groups(self):
         rng = np.random.default_rng(32011)
         for size in (31,32,511,512):
