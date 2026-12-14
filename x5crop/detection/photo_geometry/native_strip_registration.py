@@ -9,11 +9,79 @@ from .model import (
     NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count, spatial_support_region_index,
 )
-from .native_aperture_raster import _material_bands
+from .native_aperture_raster import _material_bands, stock_reference_sampling
 from .native_compartment_work import NativeCompartmentStage
 from .native_divider_leader import _aliases
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels
 from .observation_types import BoundaryEdgeMeasurementBasis as Edge, SeparatorBandMeasurementBasis as Band
+
+
+def paired_stock_origins(shape, query, template, bands, edges, raw, maximum_gap, work):
+    """Schedule one original color read from the interior of a single paired dark band."""
+    traces = query.trace_positions_px
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    local = SPEC.local_window_px(scale)
+    width = template.frame_width_px.minimum
+    n = len(bands)
+    size = (1 + len(traces)) * n + len(raw)
+    if (not n or not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE,
+            8192 + 256 * size + 32 * n * n.bit_length(), 16384 + 512 * size)):
+        return ()
+    registered = frozenset(traces)
+    candidates = []
+    for band in _material_bands(bands):
+        if (band.measurement_basis != Band.DIRECT_TRACE
+                or band.material_support_region_count != SPATIAL_SUPPORT_REGION_COUNT
+                or not 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap):
+            continue
+        left, right = (edges.get(key) for key in (band.left_edge_observation_id, band.right_edge_observation_id))
+        if (left is None or right is None or (left.polarity, right.polarity) != (-1, 1)
+                or any(edge.measurement_basis not in (Edge.DIRECT_TRACE, Edge.DIRECT_WITH_AGGREGATE)
+                       or edge.physical_line_region is None for edge in (left, right))):
+            continue
+        planned = stock_reference_sampling(shape, band, edges, raw, traces, 0)
+        if planned is None:
+            continue
+        slots = planned[0]
+        if (any(not width <= first < past <= shape[0] - width or past - first < local
+                or trace not in registered for _, _, trace, first, past in slots)
+                or len({raw[str(key)].query_id for a, b, *_ in slots for key in (a, b)}) != 1
+                or any((raw[str(a)].polarity, raw[str(b)].polarity) != (-1, 1) for a, b, *_ in slots)):
+            continue
+        windows = []
+        for _, _, trace, first, past in slots:
+            start = (first + past - local) // 2
+            windows.append((trace, start, start + local))
+        candidates.append((band, tuple(windows)))
+    # Rank before reading any colors. No alternate material fit is tried.
+    return tuple(sorted(candidates, key=lambda pair: (-len(pair[1]), -pair[0].material_contrast_interval.minimum,
+                                                       str(pair[0].observation_id))))
+
+
+def paired_stock_cores(spans, windows, template, local, short, maximum_gap):
+    """A nearby stripe can locate a sloping wall but cannot repair any of its pixels."""
+    if len(spans) != template.count - 1:
+        return ()
+    first = min(start for _, start, _ in windows)
+    past = max(end for _, _, end in windows)
+    cores = []
+    lower, upper = template.frame_width_px.minimum, template.frame_width_px.maximum
+    donors = 0
+    for a, b in spans:
+        middle = (a + b) // 2
+        left, right = middle - local, middle + local
+        if a <= first < past <= b:
+            left, right = min(left, first), max(right, past)
+            donors += 1
+        core = left - short, right + short
+        if cores:
+            start, end = cores[-1]
+            if end >= core[0]:
+                return ()
+            lower = max(lower, core[0] - end - 2 * maximum_gap)
+            upper = min(upper, core[1] - start)
+        cores.append(core)
+    return tuple(cores) if donors == 1 and lower <= upper else ()
 
 
 def missing_stock_windows(query, shape, edges, raw, bands, resolutions, plans, maximum_gap):

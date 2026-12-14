@@ -35,6 +35,15 @@ class RasterDividerContactTest(unittest.TestCase):
         return optical_stock_wall(replace(self.plan, core_interval=(first, first + 8)),
             self.rgb, self.mask, _budget(), ordinal_raster_contact=True)
 
+    def test_paired_reference_must_lie_entirely_in_the_measured_stock_component(self):
+        def wall(start):
+            return optical_stock_wall(self.plan, self.rgb, self.mask, _budget(), ordinal_raster_contact=True,
+                original_ray_windows=((14, start, 607),), require_complete_ray_windows=True)
+        self.assertIsNotNone(wall(601))
+        self.assertIsNone(wall(599))
+        self.mask[4, 14] = False
+        self.assertIsNone(wall(601))
+
     def test_direct_contact_is_not_a_second_exterior_or_a_terminal(self):
         self.assertIsNone(optical_stock_wall(self.plan, self.rgb, self.mask, _budget()))
         wall = self._wall()

@@ -142,7 +142,8 @@ def _bridge_column(rgb, stock, side, upper, kernels):
 
 
 def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False, full_stock_out=None,
-                       retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False):
+                       retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False,
+                       require_complete_ray_windows=False):
     sites = classified.size
     original_ray_sites = sum(max(0, min(past, plan.core_interval[1]) - max(first, plan.core_interval[0]))
                              for _, first, past in original_ray_windows)
@@ -160,6 +161,9 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
         left, right = max(start, first), min(stop, past)
         if (left >= right or not 0 <= trace < stock.shape[1]
                 or not stock[left - start:right - start, trace].any()):
+            return None
+        if require_complete_ray_windows and ((left, right) != (first, past)
+                or not stock[left - start:right - start, trace].all()):
             return None
     contacts = (observed_stock_rail_contacts(plan, rgb, stock, retain_depths=True)
                 if retain_connected_contacts else None)

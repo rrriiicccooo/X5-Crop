@@ -8,7 +8,7 @@ from x5crop.detection.photo_geometry.native_compartment_work import NativeCompar
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import _interior_scene_plan
 from x5crop.detection.photo_geometry.native_stock_partition import (
-    _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes,
+    _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes, stock_candidate_runs,
 )
 
 
@@ -59,6 +59,23 @@ class StripeIntersectionTests(unittest.TestCase):
             runs, _ = _stock_interval_registration(self.pixels, self.query, self.stock, self.budget(),
                                                    **self.params)
             self.assertEqual(self._read(self.budget())[0], runs)
+
+    def test_a_sloping_band_only_schedules_reads_and_cannot_span_an_unseen_row(self):
+        values = np.full((4, 36, 3), 48000, dtype='<u4')
+        for i, first in enumerate((8, 9, 10, 11)):
+            values[i, first:first+3] = 16000
+        def runs(radius):
+            return stock_candidate_runs(self.query, self.pixels.shape[:2], self.stock, values.tobytes().hex(),
+                minimum_length=self.step, trace_search_radius=radius)
+        self.assertFalse(runs(0))
+        self.assertEqual(runs(2), ((9*self.step, 13*self.step),))
+        values[:, 11] = 48000
+        self.assertTrue(all(not a <= 11*self.step < b for a, b in runs(2)))
+        values[2] = 48000
+        self.assertFalse(runs(2))
+        with self.assertRaises(ValueError):
+            stock_candidate_runs(self.query, self.pixels.shape[:2], self.stock, values[:, :32].tobytes().hex(),
+                row_intervals=((0, 16), (18, 34)), trace_search_radius=2)
 
     def test_only_registered_wholly_assigned_scene_cells_covering_the_trace_are_measured(self):
         part = Row(ordinal=2, source_normal_extent_px=FiniteInterval(0., 800.), witness_indices=(0, 1, 2, 3))

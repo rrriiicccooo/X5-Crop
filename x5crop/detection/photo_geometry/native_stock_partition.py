@@ -120,7 +120,7 @@ def reserve_stock_interval_registration(source_shape, query, reference, budget, 
 
 
 def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex, *, minimum_length=None,
-                         row_intervals=None):
+                         row_intervals=None, trace_search_radius=0):
     sampling = _stock_trace_sampling(query, source_shape)
     if sampling is None:
         raise ValueError("stock stripe read has no original trace domain")
@@ -136,8 +136,22 @@ def stock_candidate_runs(query, source_shape, reference, original_median_rgb_hex
         raise ValueError("stock stripe read lost its original RGB medians")
     planes = np.asarray(reference.planes)
     support = np.ones(rows, dtype=bool)
+    if trace_search_radius:
+        # These neighborhoods only schedule original component reads. Never
+        # join across an unmeasured interval or label a synthetic stock pixel.
+        from scipy.ndimage import maximum_filter1d
+
+        if len(intervals) != 1 or trace_search_radius < 0:
+            raise ValueError('a local stripe search needs a single continuous read')
+        observed = np.zeros(rows, dtype=bool)
     for median in original.reshape(trace_count, rows, 3):
-        support &= _distance(median * .5, planes) == 0
+        direct = _distance(median * .5, planes) == 0
+        if trace_search_radius:
+            observed |= direct
+            direct = maximum_filter1d(direct, 2 * trace_search_radius + 1, mode='constant')
+        support &= direct
+    if trace_search_radius:
+        support &= observed
     return _stock_runs(query, support, step, row_count, intervals, minimum_length)
 
 
@@ -240,7 +254,8 @@ def _twice_stripe_medians(stripe, rows, step, width):
     return medians.astype("<u4", copy=False)
 
 
-def _stock_interval_registration(pixels, query, reference, budget, *, minimum_length=None, row_intervals=None):
+def _stock_interval_registration(pixels, query, reference, budget, *, minimum_length=None, row_intervals=None,
+                                 trace_search_radius=0):
     source_shape = pixels.shape[:2]
     if not reserve_stock_interval_registration(source_shape, query, reference, budget, row_intervals=row_intervals):
         return None
@@ -255,7 +270,7 @@ def _stock_interval_registration(pixels, query, reference, budget, *, minimum_le
         medians.append(blocks[0] if len(blocks) == 1 else np.concatenate(blocks))
     original = np.stack(medians).tobytes().hex()
     return stock_candidate_runs(query, source_shape, reference, original, minimum_length=minimum_length,
-                                row_intervals=row_intervals), original
+                                row_intervals=row_intervals, trace_search_radius=trace_search_radius), original
 
 
 def observe_native_stock_partition(field, query, content, measurements, original_edges,

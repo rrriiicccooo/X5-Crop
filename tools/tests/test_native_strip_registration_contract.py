@@ -12,7 +12,8 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidence
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_divider_terminal_scene import _attached_terminal_scenes
 from x5crop.detection.photo_geometry.native_strip_registration import (
-    closed_dark_bands, missing_stock_windows, register_strip_windows, shared_width_possible,
+    closed_dark_bands, missing_stock_windows, paired_stock_cores, paired_stock_origins,
+    register_strip_windows, shared_width_possible,
 )
 from x5crop.detection.photo_geometry.observation_types import (
     BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity,
@@ -49,6 +50,46 @@ class StripRegistrationTest(TestCase):
     def windows(self, plans=()):
         return missing_stock_windows(self.query, self.shape, self.edges, self.raw, (self.band,),
                                      self.aliases, plans, 40.)
+
+    def test_local_reference_keeps_all_paired_rays_and_rejects_inconsistent_origins(self):
+        band = self.band
+        band.measurement_basis = SeparatorBandMeasurementBasis.DIRECT_TRACE
+        band.observation_id = 'stock'
+        band.material_contrast_interval = FiniteInterval(10, 14)
+        band.gap_interval_px = FiniteInterval(26, 34)
+        band.left_edge_observation_id, band.right_edge_observation_id = (e.observation_id for e in self.edges)
+        band.transition_ids = tuple(self.raw)
+        for key, ray in self.raw.items():
+            ray.trace_coordinate_px = int(key[1:])
+            ray.physical_position_interval_px = FiniteInterval.exact(105 if ray.polarity < 0 else 135)
+            ray.transition_id = key
+        def origins(limit=10**6):
+            budget = NativeCompartmentBudget("source", "lane", available_value_visits=limit,
+                persistent_input_bytes=0, maximum_temporary_bytes=10**6)
+            return paired_stock_origins((420, 60), self.query, Record(frame_width_px=FiniteInterval(80, 106)),
+                (band,), {e.observation_id: e for e in self.edges}, self.raw, 40, budget)
+        self.assertFalse(origins(0))
+        chosen, = origins()
+        self.assertEqual(tuple(t for t, _, _ in chosen[1]), self.query.trace_positions_px)
+        self.assertTrue(all(105 < x < y <= 135 for _, x, y in chosen[1]))
+        self.raw['b30'].query_id = 'other'
+        self.assertFalse(origins())
+        self.raw['b30'].query_id = 'anchor'
+        self.raw['b30'].polarity = -1
+        self.assertFalse(origins())
+        self.raw['b30'].polarity = 1
+        band.material_support_region_count = 2
+        self.assertFalse(origins())
+
+    def test_scheduled_cores_must_cover_the_reference_once_and_allow_a_shared_width(self):
+        template = Record(frame_width_px=FiniteInterval(80, 100), count=3)
+        windows = ((10, 93, 103), (30, 100, 110))
+        def cores(other, donor=windows):
+            return paired_stock_cores(((90, 111), other), donor, template, 10, 2, 25)
+        self.assertEqual(cores((192, 208)), ((88, 112), (188, 212)))
+        self.assertFalse(cores((120, 129)))
+        self.assertFalse(cores((392, 408)))
+        self.assertFalse(cores((192, 208), ((10, 80, 103),)))
 
     def test_unobserved_closure_single_channel_and_zone_loss_do_not_schedule(self):
         self.assertEqual(closed_dark_bands(self.rgb, self.groups, 2, 30), ((104, 136, 104, 136),))

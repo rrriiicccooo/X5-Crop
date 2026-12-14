@@ -106,6 +106,23 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         pixels[ambiguous.top:ambiguous.bottom, ambiguous.left:ambiguous.right] = 5000
         self.assertIsNone(measure_partition_scene_inventory(
             pixels, shape, (wall,), content, query, self._STOCK_BOUNDS, template, self._budget()))
+        args = shape, (wall,), content, query, self._STOCK_BOUNDS, template
+        proof = measure_partition_scene_inventory(pixels, *args, self._budget(), retain_wall_contacts=True)
+        saved, observed, final = proof
+        self.assertEqual(saved.shared_wall_cells, ((len(cells)-1, 1),))
+        pending, = final.unassigned
+        self.assertEqual(observed[pending.witness_index][0], ambiguous)
+        self.assertTrue(all(pending.witness_index not in part.witness_indices for part in final.compartments))
+        self.assertEqual(final.compartments[0].source_normal_extent_px.maximum, 51.5)
+        self.assertEqual(final.compartments[1].source_normal_extent_px.minimum, 48.5)
+        self.assertEqual(proof, measure_partition_scene_inventory(None, *args, self._budget(),
+            retain_wall_contacts=True, replay=saved, replay_colors=replay_measured_scene_cells))
+        with self.assertRaises(ValueError):
+            measure_partition_scene_inventory(None, *args, self._budget(), retain_wall_contacts=True,
+                replay=replace(saved, shared_wall_cells=()), replay_colors=replay_measured_scene_cells)
+        for conflict in (Box(8, 49, 9, 55), Box(8, 51, 9, 53)):
+            content.observations[0].source_cells = (*cells[:-1], conflict)
+            self.assertIsNone(measure_partition_scene_inventory(pixels, *args, self._budget(), retain_wall_contacts=True))
 
     def test_blank_centre_finishes_only_the_missing_region_without_repeated_reads(self):
         shape = (104, 40)

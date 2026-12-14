@@ -240,6 +240,9 @@ Review shows it first. Both layouts remain available. This check alone cannot au
 X5 Crop checks where a dark band lies to avoid sampling the film leader or a bright stripe as the film base
 between photos. If two weak edges appear in separate parts of the scan and neither can be located independently,
 their spacing alone cannot establish that they belong to the same photo.
+For a narrow gap at an angle, X5 Crop looks for matching film base colors along several scan lines and
+checks the whole divider against the original pixels. If a small patch of image detail touches the divider
+and its ownership is uncertain, X5 Crop protects that area in both adjacent frames.
 When filling in a missing edge, X5 Crop checks the photo width against the original edge measurements.
 The crop may include part of the gap between photos, but that gap does not count toward the photo width.
 If part of the upper or lower edge is unclear, X5 Crop checks the film base and takes more measurements near

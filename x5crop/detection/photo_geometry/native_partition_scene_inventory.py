@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from ...domain import Box, ObservationId
+from ...domain import Box, FiniteInterval, ObservationId
 from .model import SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index
 from .native_aperture_raster import (
     _measure_scene_cells, _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
@@ -17,6 +17,7 @@ class NativePartitionSceneRead:
     representative_indices: tuple[tuple[int, ...], ...]
     measured_indices: tuple[int, ...]
     original_medians: tuple[tuple[Box, ObservationId, tuple[float, float, float]], ...]
+    shared_wall_cells: tuple[tuple[int, int], ...] = ()
 
 
 def _scene_representatives(geometry, cells, footprints, traces):
@@ -44,7 +45,29 @@ def _scene_representatives(geometry, cells, footprints, traces):
     return tuple(result)
 
 
-def _retain_measured_scenes(geometry, cells, indices, observed, work):
+def _shared_wall_cells(geometry, cells, verified, barriers, work):
+    """A cell touching one wall and one open side is uncertain for both photos."""
+    size = len(geometry.unassigned)
+    count = len(barriers)
+    visits = 4096 + 64 * size * (1 + count) + 128 * sum(len(p.original_trace_bounds) for p in geometry.compartments)
+    retained = 4096 + 512 * (size + count) + 128 * sum(len(p.original_trace_bounds) for p in geometry.compartments)
+    if not work.reserve(NativeCompartmentStage.APERTURE_COMPONENTS, visits, 2 * retained, retain=retained):
+        return None
+    shared = []
+    for row in geometry.unassigned:
+        if cells[row.witness_index] not in verified:
+            continue
+        box = cells[row.witness_index][1]
+        touched = tuple(i for i, (first, mask) in enumerate(barriers, 1)
+                        if box.top < first + len(mask) and first < box.bottom)
+        if (len(touched) != 1 or len(row.intersected_ordinals) != 1
+                or row.intersected_ordinals[0] not in (touched[0], touched[0] + 1)):
+            return None
+        shared.append((row.witness_index, touched[0]))
+    return tuple(shared)
+
+
+def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=()):
     """Restrict scene witnesses in the already classified original components."""
     visits = 8192 + 96 * len(cells)
     memory = 8192 + 128 * len(observed) + 512 * len(geometry.compartments)
@@ -52,20 +75,33 @@ def _retain_measured_scenes(geometry, cells, indices, observed, work):
         return None
     source_indices = {cells[index]: index for index in indices}
     positions = {source_indices[parent, box]: index for index, (box, _, parent) in enumerate(observed)}
-    if any(item.witness_index in positions for item in geometry.unassigned):
+    unassigned = tuple(replace(item, witness_index=positions[item.witness_index])
+                       for item in geometry.unassigned if item.witness_index in positions)
+    if len(unassigned) != len(shared):
         return None
+    margins = {}
+    for index, wall in shared:
+        box = cells[index][1]
+        for ordinal in (wall, wall + 1):
+            margins.setdefault(ordinal, []).extend((box.top - .5, box.bottom - .5))
     parts = []
     expected = set(range(SPATIAL_SUPPORT_REGION_COUNT))
     for part in geometry.compartments:
         retained = tuple(sorted(positions[index] for index in part.witness_indices if index in positions))
         if {observed[index][1] for index in retained} != expected:
             return None
+        if part.ordinal in margins:
+            lower, upper = min(margins[part.ordinal]), max(margins[part.ordinal])
+            def enclose(bound):
+                return FiniteInterval(min(lower, bound.minimum), max(upper, bound.maximum))
+            part = replace(part, source_normal_extent_px=enclose(part.source_normal_extent_px),
+                           original_trace_bounds=tuple((t, enclose(bound)) for t, bound in part.original_trace_bounds))
         parts.append(replace(part, witness_indices=retained))
-    return NativeMaterialPartition(tuple(parts), ())
+    return NativeMaterialPartition(tuple(parts), unassigned)
 
 
 def measure_partition_scene_inventory(source, shape, barriers, occupancy, query, planes, template, work, *,
-                                      replay=None, replay_colors=None):
+                                      replay=None, replay_colors=None, retain_wall_contacts=False):
     """Read all uncertain cells and confirm independent scenes within each proved compartment."""
     if not reserve_scene_inventory(work, occupancy.occupied_cell_count, retain_inventory=True):
         return None
@@ -114,8 +150,13 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
     # compartment. Finish only the unsupported photo/region pairs, without
     # moving their borders, re-reading a cell or choosing a template.
     verified.update((parent, box) for box, _, parent in observed)
+    shared = ()
     if any(cells[index] in verified for index in ambiguous):
-        return None
+        if not retain_wall_contacts:
+            return None
+        shared = _shared_wall_cells(geometry, cells, verified, barriers, work)
+        if not shared:
+            return None
     missing = {divmod(i, SPATIAL_SUPPORT_REGION_COUNT) for i, bank in enumerate(representatives)
                if not any(cells[index] in verified for index in bank)}
     if missing:
@@ -132,10 +173,10 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
         indices += remaining
         if len(colors) != len(indices):
             return None
-    partition = _retain_measured_scenes(geometry, cells, indices, observed, work)
+    partition = _retain_measured_scenes(geometry, cells, indices, observed, work, shared)
     if partition is None:
         return None
-    recorded = NativePartitionSceneRead(geometry, representatives, indices, tuple(colors))
+    recorded = NativePartitionSceneRead(geometry, representatives, indices, tuple(colors), shared)
     if source is None and recorded != replay:
         raise ValueError("native stock partition changed its original RGB scheduling or geometry")
     return recorded, observed, partition
