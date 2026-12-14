@@ -1256,12 +1256,18 @@ def _refine_local_role_bindings(
 
     # Keep every original candidate in the uniqueness tests. Check the
     # selected assignment as a unit, without promoting a different line.
-    original_edges = None if ordinal_roles is None else {e.observation_id: e for e in registered_observations}
+    original_edges = None
+    partition_attempts = 0
 
     def blocked(index, fact):
-        return (ordinal_roles is not None and bindings[index] is None
-                and ordinal_roles.contradicts_local_binding(fit.template, index, original_edges.get(fact.observation_id),
-                                                            binding_for(fact), transition_guard_px))
+        nonlocal original_edges, partition_attempts
+        if ordinal_roles is None or bindings[index] is not None:
+            return False
+        if original_edges is None:
+            original_edges = {e.observation_id: e for e in registered_observations}
+        partition_attempts += 1
+        return ordinal_roles.contradicts_local_binding(fit.template, index, original_edges.get(fact.observation_id),
+                                                       binding_for(fact), transition_guard_px)
 
     # A source-spanning separator is an atomic END -> material -> START fact.
     # Apply it before individual frame closure so its two sides cannot be
@@ -1513,6 +1519,7 @@ def _refine_local_role_bindings(
             width_interval_work,
             width_interval_peak,
             sum(raw_group_work),max(raw_group_peak,default=0),
+            partition_attempts,
         )
     added_ids = {item.observation_id for item in added}
     role_intervals = list(fit.model_role_intervals_px)
@@ -1557,4 +1564,5 @@ def _refine_local_role_bindings(
         width_interval_work,
         width_interval_peak,
         sum(raw_group_work),max(raw_group_peak,default=0),
+        partition_attempts,
     )

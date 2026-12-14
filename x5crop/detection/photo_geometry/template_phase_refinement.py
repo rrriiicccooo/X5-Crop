@@ -176,10 +176,8 @@ def _with_local_role_refinement(
         if sequence_measurement_sets
         else frozenset()
     )
-    domain = None if ordinal_input is None else ordinal_input.source_domain
-    ordinals = None if domain is None else domain.native_ordinal_roles
-    guard = (None if ordinals is None or ordinal_input.scale_px_per_mm is None else
-             PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(ordinal_input.scale_px_per_mm.maximum) // 2)
+    from .native_ordinal_role_evidence import local_binding_partition
+    ordinals, guard = local_binding_partition(ordinal_input)
     refinements = tuple(
         _observations._refine_local_role_bindings(
             candidate,

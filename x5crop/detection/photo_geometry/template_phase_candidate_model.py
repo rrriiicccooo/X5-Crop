@@ -86,6 +86,7 @@ class _LocalRoleRefinement:
     width_interval_peak_temporary_bytes: int = 0
     raw_group_resolution_work_bound: int = 0
     raw_group_peak_temporary_bytes: int = 0
+    partition_attempt_count: int = 0
 
 
 @dataclass(frozen=True, eq=False)

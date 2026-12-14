@@ -17,6 +17,7 @@ from x5crop.detection.photo_geometry.template_phase_output import (
     CompletePhaseOutputProof, PhaseMemberOutputProof, PhaseMemberOutputGap, PhaseMemberOutputWork,
     MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS,
     _member_registration_ids,
+    _member_work_units,
     _build_complete_phase_output,
     _contained_ordinal_witness_counts,
 )
@@ -38,6 +39,24 @@ from x5crop.formats import FramePhysicalSpec
 
 
 class CompletePhaseOutputContractTest(unittest.TestCase):
+    def test_local_partition_uses_the_measured_source_and_its_own_member_work(self):
+        from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+        from x5crop.detection.photo_geometry.native_ordinal_role_evidence import local_binding_partition
+
+        roles = NativeOrdinalRoleEvidence(1, (), (), (), ())
+        inputs = SimpleNamespace(source_domain=SimpleNamespace(native_ordinal_roles=roles),
+                                 scale_px_per_mm=PositiveInterval(24., 40.))
+        evidence, guard = local_binding_partition(inputs)
+        self.assertIs(evidence, roles)
+        self.assertEqual(guard, spec.local_window_px(40.) // 2)
+        inputs.scale_px_per_mm = None
+        self.assertEqual(local_binding_partition(inputs), (None, None))
+        self.assertEqual(local_binding_partition(None), (None, None))
+        work = PhaseMemberOutputWork(native_compartment_check_work_units=23, local_partition_work_bound=521)
+        self.assertEqual(_member_work_units(work, 6), 544)
+        with self.assertRaises(ValueError):
+            replace(work, local_partition_work_bound=-1)
+
     def test_registered_line_conflict_covers_every_peak_variant_and_original_scene(self):
         identity = ObservationId("boundary-edge:1")
         peaks = tuple(ObservationId(f"photo-transition:{n}") for n in range(3))

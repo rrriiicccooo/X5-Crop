@@ -227,8 +227,9 @@ and checks photo order against the image content between them. The first and las
 edges. X5 Crop excludes only independently verified scanner background and keeps the transition next to it.
 Each crop must still pass the content protection and margin checks.
 If a gap appears to be missing, X5 Crop can compare dark bands at several brightness levels across the strip.
-It checks the original colors, the continuity of the film base, and the images at the ends. Any edge added later
-must still belong to its photo. Dark bands alone cannot authorize output, change the confirmed count, or remove a blank exposure.
+It checks the original colors, the continuity of the film base, and the images at the ends. For both the first
+choice and every alternative, any edge added later must belong to that photo. Dark bands alone cannot authorize
+output, change the confirmed count, or remove a blank exposure.
 For a single exposure, the same edge may look like either the beginning or the end of the photo. X5 Crop can check
 the original colors and image texture on both sides. The scan stays in Review if other boundaries remain uncertain.
 When several edge pairs point to the same gap, X5 Crop checks the area they share for a continuous strip of film

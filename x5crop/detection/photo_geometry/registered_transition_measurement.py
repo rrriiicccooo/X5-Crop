@@ -1031,6 +1031,15 @@ def _gradient_polarity_runs(reliable, signed_gradient):
     return tuple(reliable[first:past] for first, past in zip((0, *splits), (*splits, reliable.size), strict=True))
 
 
+def _contiguous_groups(indices, split_at):
+    """Visit the original nonempty index runs without copying the split list."""
+    first = 0
+    for past in split_at:
+        yield indices[first:past]
+        first = past
+    yield indices[first:]
+
+
 def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_source_capture,side_statistics,
                              prepared_support=None):
     coordinates = measurement.coordinates
@@ -1042,13 +1051,11 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
     if indices.size == 0:
         return ()
     split_at = np.flatnonzero(np.diff(indices) > 1) + 1
-    groups = (indices[first:past] for first, past in
-              zip((0, *split_at), (*split_at, indices.size), strict=True))
     gradient_supported = gradient_supported & (signed_gradient != 0.0)
     noise_statistics = {}
     records = []
     unit_lattice = None
-    for group in groups:
+    for group in _contiguous_groups(indices, split_at):
         if group.size == 1:
             reliable_gradient = group if gradient_supported[group[0]] else group[:0]
         else:
@@ -1057,18 +1064,22 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
         if reliable_gradient.size:
             polarity_runs = (_gradient_polarity_runs(reliable_gradient, signed_gradient)
                              if split_gradient_reversals else (reliable_gradient,))
-        if polarity_runs:
-            peak_candidates = tuple(int(run[0] if run.size == 1 else run[np.argmax(measurement.gradient_z[run])])
+        if len(polarity_runs) == 1:
+            run = polarity_runs[0]
+            peak_candidates = (int(run[0] if run.size == 1 else run[measurement.gradient_z[run].argmax()]),)
+        elif polarity_runs:
+            peak_candidates = tuple(int(run[0] if run.size == 1 else run[measurement.gradient_z[run].argmax()])
                                     for run in polarity_runs)
         else:
-            peak_candidates = (int(group[0] if group.size == 1 else group[np.argmax(secondary[group])]),)
+            first = int(group[0])
+            peak_candidates = (first if group.size == 1 else first + int(secondary[first:first+group.size].argmax()),)
         group_first, group_last = int(group[0]), int(group[-1])
         single_lobe = len(peak_candidates) == 1
         if not single_lobe and unit_lattice is None:
             unit_lattice = (coordinates.dtype == np.int32
                             and int(coordinates[-1]) - int(coordinates[0]) == coordinates.size - 1
                             and np.all(np.diff(coordinates) == 1))
-        partitions = tuple(
+        partitions = () if single_lobe else tuple(
             math.floor(
                 (
                     float(coordinates[left_peak])
@@ -1100,6 +1111,7 @@ def _select_transition_peaks(measurement,spec,*,split_gradient_reversals,peak_so
                     credible_group_domain_px=(int(coordinates[group[0]]), int(coordinates[group[-1]])),
                     reliable_gradient_partitions=tuple((
                         1 if signed_gradient[run[0]] > 0 else -1,
+                        (int(coordinates[run[0]]),) if run.size == 1 else
                         tuple(map(int, coordinates[run]))) for run in natural_runs),
                     candidate_peak_coordinates_px=tuple(int(coordinates[index]) for index in peak_candidates),
                     selection_basis="gradient" if polarity_runs else "secondary",
@@ -1224,15 +1236,13 @@ def measured_broad_material_peaks(
             != material.background_side[indices[:-1]]
         )
     ) + 1
-    groups = np.split(indices, split_at)
     noise_statistics = _zero_median_statistics(material.contrast_z)
     records: list[MeasuredBroadMaterialPeak] = []
-    for group in groups:
-        if group.size == 0:
-            continue
-        peak_index = int(
-            group[int(np.argmax(material.contrast_z[group]))]
-        )
+    for group in _contiguous_groups(indices, split_at):
+        # Each gap in the index lattice is a split, even if the signed
+        # material on both sides agrees. Work in the original array indices.
+        first, last = int(group[0]), int(group[-1])
+        peak_index = first if first == last else first + int(material.contrast_z[first:last+1].argmax())
         local_noise = _group_local_noise(material.contrast_z, group, noise_statistics, contiguous=True)
         prominence = max(
             0.0,
@@ -1242,9 +1252,6 @@ def measured_broad_material_peaks(
             local_noise
             + PEAK_LOCALIZATION_PROMINENCE_FRACTION * prominence
         )
-        peak_position = int(np.flatnonzero(group == peak_index)[0])
-        left_position = peak_position
-        right_position = peak_position
         peak_polarity = int(material.polarity[peak_index])
         peak_background = int(material.background_side[peak_index])
 
@@ -1256,17 +1263,12 @@ def measured_broad_material_peaks(
                 == peak_background
             )
 
-        while left_position > 0 and same_peak(
-            int(group[left_position - 1])
-        ):
-            left_position -= 1
-        while right_position + 1 < group.size and same_peak(
-            int(group[right_position + 1])
-        ):
-            right_position += 1
-        peak_members = group[left_position : right_position + 1]
-        observed_left = int(peak_members[0])
-        observed_right = int(peak_members[-1])
+        peak_left = peak_right = peak_index
+        while peak_left > first and same_peak(peak_left - 1):
+            peak_left -= 1
+        while peak_right < last and same_peak(peak_right + 1):
+            peak_right += 1
+        observed_left, observed_right = peak_left, peak_right
         while (
             observed_left > 0
             and material.observable[observed_left - 1]
@@ -1289,19 +1291,19 @@ def measured_broad_material_peaks(
             # trace. Masked zeroes beyond it are not observed peak flanks.
             continue
         peak_minimum = (
-            float(measurement.coordinates[int(peak_members[0])])
+            float(measurement.coordinates[peak_left])
             - PIXEL_CENTER_HALF_EXTENT_PX
         )
         peak_maximum = (
-            float(measurement.coordinates[int(peak_members[-1])])
+            float(measurement.coordinates[peak_right])
             + PIXEL_CENTER_HALF_EXTENT_PX
         )
         physical_minimum = (
-            float(measurement.coordinates[int(group[0])])
+            float(measurement.coordinates[first])
             - PIXEL_CENTER_HALF_EXTENT_PX
         )
         physical_maximum = (
-            float(measurement.coordinates[int(group[-1])])
+            float(measurement.coordinates[last])
             + PIXEL_CENTER_HALF_EXTENT_PX
         )
         records.append(

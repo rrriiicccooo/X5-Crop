@@ -1,6 +1,6 @@
 """Call-local prefix reuse preserves the original scalar and native formulas."""
 
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +35,27 @@ def _original_window_means(values, coordinates, window, gap, *, preparation=None
 
 
 class RegisteredPrefixReuseContractTest(unittest.TestCase):
+    def test_broad_runs_keep_first_tied_maximum_and_separate_gaps_and_signed_sides(self):
+        trace = owner.measure_trace(np.zeros(257, dtype=np.uint8), FiniteInterval(0., 256.),
+                                    20., SPEC, include_broad_material=True)
+        size = trace.coordinates.size
+        contrast = np.zeros(size, dtype=np.float64)
+        level = SPEC.tone_or_texture_z_minimum + 2.
+        contrast[82:86] = (level, 2 * level, 2 * level, level)
+        contrast[87:91] = 2 * level
+        polarity = np.ones(size, dtype=np.int8)
+        polarity[88:] = -1
+        side = np.ones(size, dtype=np.int8)
+        side[90:] = -1
+        material = replace(trace.broad_material, observable=np.ones(size, dtype=bool),
+                           supported=contrast > 0, contrast_z=contrast, polarity=polarity, background_side=side)
+        peaks = owner.measured_broad_material_peaks(replace(trace, broad_material=material), SPEC)
+        self.assertEqual([p.coordinate_index for p in peaks], [83, 87, 88, 90])
+        for peak, (first, last) in zip(peaks, ((82, 85), (87, 87), (88, 89), (90, 90)), strict=True):
+            interval = FiniteInterval(float(trace.coordinates[first]) - .5, float(trace.coordinates[last]) + .5)
+            self.assertEqual(peak.physical_position_interval, interval)
+            self.assertEqual(peak.localization_interval, interval)
+
     def assert_exact(self, actual, expected):
         if isinstance(expected, np.ndarray):
             self.assertEqual(actual.shape, expected.shape)

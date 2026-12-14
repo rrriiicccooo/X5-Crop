@@ -30,6 +30,7 @@ from .native_guarded_lattice_scene import (
 from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
+from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
@@ -226,6 +227,7 @@ class PhaseMemberOutputWork:
     raw_group_resolution_work_bound: int = 0
     native_frame_output_work_units: int = 0
     native_compartment_check_work_units: int = 0
+    local_partition_work_bound: int = 0
     native_removed_face_work_units: int = 0
     stock_band_completion_work_units: int = 0
     guarded_coverage_work_units: int = 0
@@ -284,6 +286,7 @@ def _member_work_units(work, role_count):
         + work.late_nominal_grid_solve_count + work.late_nominal_grid_solve_success_count
         + work.physical_refutation_check_count + work.native_frame_output_work_units
         + work.native_compartment_check_work_units + work.native_removed_face_work_units
+        + work.local_partition_work_bound
         + work.stock_band_completion_work_units + work.guarded_coverage_work_units)
 
 
@@ -844,7 +847,18 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         from .local_width_intervals import local_width_interval_stage_work_bound
         refine_bound += local_width_interval_stage_work_bound(
             len(phase_input.observations) + 2 * len(phase_input.separator_bands), len(fit.role_bindings))
-    if current_work_units() + refine_bound + pending_group_work(fit.template) > available_work_units:
+    local_partition, local_guard = local_binding_partition(phase_input)
+    traces = partition_scan = partition_bytes = 0
+    if local_partition is not None:
+        # A role may be attempted as a separator endpoint and in its frame.
+        # Reuse the frozen source partition, never a selected placement.
+        partition_scan = len(local_partition.compartments)
+        traces = max((len(part.original_trace_bounds) for part in local_partition.compartments), default=0)
+        partition_bytes = 8192 + 128 * (len(phase_input.observations) + traces)
+        refine_bound += partition_scan + len(phase_input.observations) + 2 * ordinal_role_check_work(
+            len(fit.role_bindings), traces)
+    if (current_work_units() + refine_bound + pending_group_work(fit.template) > available_work_units
+            or maximum_photo_support_temporary_bytes is not None and partition_bytes > maximum_photo_support_temporary_bytes):
         gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         detail = "complete phase native refinement work bound exceeded"
         return result()
@@ -852,13 +866,20 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if direct_role_input_preparation is None else direct_role_input_preparation.intrinsic_bases())
     refined = _refine_local_role_bindings(fit, phase_input.observations, phase_input.separator_bands,
         intrinsic_coordinate_authority_ids=frozenset(intrinsic),
+        ordinal_roles=local_partition, transition_guard_px=local_guard,
         direct_role_input_preparation=direct_role_input_preparation)
     local = refined.fit
     local_group_work = refined.raw_group_resolution_work_bound
-    work = replace(work, role_lookup_count=refined.role_lookup_count,
+    attempts = refined.partition_attempt_count
+    if attempts > 2 * len(fit.role_bindings):
+        raise ValueError("local divider checks exceeded the two original role passes")
+    charged = partition_scan
+    if attempts:
+        charged += len(phase_input.observations) + ordinal_role_check_work(attempts, traces)
+    work = replace(work, role_lookup_count=refined.role_lookup_count, local_partition_work_bound=charged,
         local_binding_count=refined.binding_count,
         local_width_interval_index_work_bound=refined.width_interval_index_work_bound,
-        peak_temporary_bytes=max(work.peak_temporary_bytes, refined.width_interval_peak_temporary_bytes,
+        peak_temporary_bytes=max(work.peak_temporary_bytes, partition_bytes + refined.width_interval_peak_temporary_bytes,
                                  refined.raw_group_peak_temporary_bytes))
     registered_fact_bound = _registered_fact_work_bound(fit, phase_input)
     terminal_limit = None if compartment is None else compartment.terminal_grid_limit(local, phase_input.outer_material_boundaries)
@@ -946,13 +967,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             refit_bound = candidate_projection_work_bound(fit, len(phase_input.observations), len(phase_input.separator_bands))
             completion_work = refine_bound + refit_bound + 2 * registered_fact_bound + 64 * len(fit.role_bindings)
             group_bound = pending_group_work()
-            extra_bytes = 16384 + 2048 * len(fit.role_bindings) + 1024 * (
+            extra_bytes = partition_bytes + 16384 + 2048 * len(fit.role_bindings) + 1024 * (
                 len(phase_input.observations) + len(phase_input.separator_bands))
             if (current_work_units() + completion_work + group_bound + _pre_cross_work_reserve(fit, phase_input)
                     <= available_work_units and (maximum_photo_support_temporary_bytes is None
                         or work.peak_temporary_bytes + extra_bytes <= maximum_photo_support_temporary_bytes)):
                 candidate = _refine_local_role_bindings(fit, phase_input.observations, phase_input.separator_bands,
                     intrinsic_coordinate_authority_ids=frozenset(intrinsic),
+                    ordinal_roles=local_partition, transition_guard_px=local_guard,
                     direct_role_input_preparation=direct_role_input_preparation)
                 completed, recovered = restore_compartment_local_roles(fit, candidate.fit, wanted)
                 work = replace(work, stock_band_completion_work_units=completion_work + (

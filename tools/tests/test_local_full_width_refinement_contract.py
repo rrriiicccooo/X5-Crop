@@ -304,9 +304,14 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
             roles = NativeOrdinalRoleEvidence(1, parts, (), (), points, allow_scene_role_refutation=False)
             return _refine_local_role_bindings(fit, (start, end), (), ordinal_roles=roles, transition_guard_px=2)
 
-        self.assertEqual(complete(115.).fit, fit)
-        self.assertEqual(complete(102.).binding_count, 2)
+        blocked = complete(115.)
+        self.assertEqual(blocked.fit, fit)
+        self.assertEqual(blocked.partition_attempt_count, 1)
+        accepted = complete(102.)
+        self.assertEqual(accepted.binding_count, 2)
+        self.assertEqual(accepted.partition_attempt_count, 2)
         self.assertEqual(complete(115., ()).binding_count, 2)
+        self.assertEqual(_refine_local_role_bindings(fit, (start, end), ()).partition_attempt_count, 0)
 
     def test_unique_both_missing_pair_uses_full_native_width(self):
         fit = _fit(count=2, missing=(0, 1))

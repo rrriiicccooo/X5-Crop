@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ...domain import Box, FiniteInterval, ObservationId
-from .model import SPATIAL_SUPPORT_REGION_COUNT
+from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC, SPATIAL_SUPPORT_REGION_COUNT
 from .native_guarded_scene_rays import (
     GuardedSceneRay, original_role_intervals, refute_same_trace_scene_role, refuted_same_trace_compartment_sites,
 )
@@ -22,6 +22,15 @@ from .observation_types import BoundaryEdgeMeasurementBasis
 def ordinal_role_check_work(role_count, trace_count):
     """Bound original and projected geometry checks for one phase record."""
     return role_count * (32 + 80 * trace_count)
+
+
+def local_binding_partition(phase_input):
+    """Only the measured phase source can veto a newly selected local role."""
+    domain = None if phase_input is None else phase_input.source_domain
+    roles = None if domain is None else domain.native_ordinal_roles
+    if roles is None or phase_input.scale_px_per_mm is None:
+        return None, None
+    return roles, PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(phase_input.scale_px_per_mm.maximum) // 2
 
 
 def divider_scope_work(record_count, observation_count, observation_limit, role_count, trace_count, *, prior_members=0):
