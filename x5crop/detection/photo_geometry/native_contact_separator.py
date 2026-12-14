@@ -351,6 +351,10 @@ def _same_stock_full_core(plan, local, core):
 
 
 def _exact_exterior_anchor(plan, index, profile, cuts):
+    return exact_exterior_anchor(plan.core_interval[0] + index, profile, cuts, plan.exterior_kernels[1])
+
+
+def exact_exterior_anchor(trace, profile, cuts, broad):
     if not np.array_equal(profile[0], profile[-1]):
         return None
     outside = np.all(profile == profile[0], axis=1)
@@ -361,12 +365,11 @@ def _exact_exterior_anchor(plan, index, profile, cuts):
     # The exact exterior may stop before the optically measured stock. Keep
     # every intervening RGB code. The prefix must end on the measured
     # outward flank of that same material contact.
-    broad = plan.exterior_kernels[1]
     for length, signed in zip(prefix, cuts, strict=True):
         outward = len(profile) - length - signed
         if not np.any((0 <= outward) & (outward <= broad)):
             return None
-    return NativeContactExteriorAnchor(plan.core_interval[0] + index, tuple(map(int, profile[0])), prefix)
+    return NativeContactExteriorAnchor(trace, tuple(map(int, profile[0])), prefix)
 
 
 def _neighboring_rail_cuts(rgb, ends, active, local, broad, gap):

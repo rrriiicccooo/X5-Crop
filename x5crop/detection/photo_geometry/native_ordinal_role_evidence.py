@@ -160,12 +160,15 @@ class NativeOrdinalRoleEvidence:
             identity = None if shapes[0] is None else shapes[0].observation_id
             if self.single_scene_contact is not None:
                 contact, scene_after = self.single_scene_contact
-                if (len(self.compartments) != 1 or contact != identity
-                        or scene_after != (bool(index % 2) == (self.direction > 0))):
+                if len(self.compartments) != 1 or not self.allow_scene_role_refutation and (
+                        contact != identity or scene_after != (bool(index % 2) == (self.direction > 0))):
                     continue
             if identity is None or any(shape is None or shape.observation_id != identity for shape in shapes):
                 continue
             edge = edges.get(identity)
+            if (self.single_scene_contact is not None and edge is not None
+                    and edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE):
+                continue
             if edge is None or not (edge.measurement_basis in (
                     BoundaryEdgeMeasurementBasis.DIRECT_TRACE, BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
                     or edge.measurement_basis == BoundaryEdgeMeasurementBasis.NATIVE_FILM_MATERIAL

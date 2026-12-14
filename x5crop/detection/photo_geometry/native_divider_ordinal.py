@@ -115,7 +115,7 @@ class DividerOrdinalMeasurement:
         scene = self.single_scene
         if (self.roles.single_scene_contact != (None if scene is None else (scene.edge_id, scene.scene_after))
                 or scene is not None and (self.dividers or self.stripe_medians_hex or self.original_scene_colors
-                    or self.partition.unassigned or self.roles.allow_scene_role_refutation
+                    or self.partition.unassigned or self.roles.allow_scene_role_refutation != bool(scene.exterior_anchors)
                     or len(self.partition.compartments) != 1
                     or len(self.roles.verified_terminal_scenes) != SPATIAL_SUPPORT_REGION_COUNT)):
             raise ValueError("single exposure lost its original scene or edge")

@@ -231,7 +231,9 @@ It checks the original colors, the continuity of the film base, and the images a
 choice and every alternative, any edge added later must belong to that photo. Dark bands alone cannot authorize
 output, change the confirmed count, or remove a blank exposure.
 For a single exposure, the same edge may look like either the beginning or the end of the photo. X5 Crop can check
-the original colors and image texture on both sides. The scan stays in Review if other boundaries remain uncertain.
+the original colors and image texture on both sides. If the image signal continues through two distinct areas of
+texture, X5 Crop checks the scan background above and below both areas. It checks each column for pixels that may
+belong to the photo. Automatic output requires one fixed crop that protects every remaining possible photo area.
 When several edge pairs point to the same gap, X5 Crop checks the area they share for a continuous strip of film
 base. If the central samples show only blank film, it checks the remaining locations in that region. The entire
 scan stays in Review if the program cannot confirm which photo the boundaries belong to.

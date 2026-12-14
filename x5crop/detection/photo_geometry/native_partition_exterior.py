@@ -261,10 +261,15 @@ def divider_anchored_exterior_plan(assessment, scope, protected_trace, *, source
             or len(assessment.roles.compartments) != len(domain.role_observation_ids)//2):
         return None
     anchors = divider_exterior_anchors(assessment)
+    if assessment.single_scene is not None:
+        guard = SPEC.transition_gap_px(scope.original_top_query.boundary_axis_scale_px_per_mm.maximum)
+        return exact_exterior_columns(anchors, protected_trace, shape, guard, require_both=True)
     return _anchored_exterior_columns(anchors,scope,protected_trace,shape)
 
 
 def divider_exterior_anchors(assessment):
+    if assessment.single_scene is not None:
+        return assessment.single_scene.exterior_anchors
     connected = assessment.connected_optical
     if connected is not None:
         return connected.exact_exterior_anchors
@@ -276,7 +281,7 @@ def _anchored_exterior_columns(anchors, scope, protected_trace, shape):
     return exact_exterior_columns(anchors, protected_trace, shape, guard)
 
 
-def exact_exterior_columns(anchors, protected_trace, shape, guard):
+def exact_exterior_columns(anchors, protected_trace, shape, guard, *, require_both=False):
     if (len({anchor.trace_px for anchor in anchors}) < 2
             or len({anchor.exterior_rgb for anchor in anchors}) != 1):
         return None
@@ -285,12 +290,18 @@ def exact_exterior_columns(anchors, protected_trace, shape, guard):
     past = min(trace_length, math.ceil(protected_trace.maximum + .5))
     if not 0 <= first < past <= trace_length:
         return None
-    anchor = min(anchors, key=lambda item: (abs(item.trace_px - protected_trace.center), item.trace_px))
-    first, past = min(first, anchor.trace_px), max(past, anchor.trace_px + 1)
-    sides = tuple(PartitionExteriorSide(length + guard + 1, ((anchor.trace_px, length),))
-                  for length in anchor.prefix_lengths)
+    if require_both:
+        if len(anchors) != 2 or not all(protected_trace.contains(item.trace_px) for item in anchors):
+            return None
+        selected = anchors
+    else:
+        anchor = min(anchors, key=lambda item: (abs(item.trace_px - protected_trace.center), item.trace_px))
+        first, past = min(first, anchor.trace_px), max(past, anchor.trace_px + 1)
+        selected = (anchor,)
     try:
-        return PartitionExteriorPlan(normal_length, (first, past), protected_trace, anchor.exterior_rgb, guard, sides)
+        sides = tuple(PartitionExteriorSide(max(a.prefix_lengths[i] for a in selected) + guard + 1,
+                        tuple((a.trace_px, a.prefix_lengths[i]) for a in selected)) for i in range(2))
+        return PartitionExteriorPlan(normal_length, (first, past), protected_trace, selected[0].exterior_rgb, guard, sides)
     except ValueError:
         return None
 

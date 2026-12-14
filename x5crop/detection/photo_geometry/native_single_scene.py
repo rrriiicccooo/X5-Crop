@@ -15,7 +15,11 @@ from .model import (
 from .native_aperture_raster import _scene_candidate_cells
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
+from .native_contact_separator import exact_exterior_anchor
+from .native_contact_separator_model import NativeContactExteriorAnchor
+from .native_exterior_contrast import outward_stock_contacts
 from .native_material_compartments import NativeMaterialCompartment, NativeMaterialPartition
+from .native_optical_compartments import optical_compartment_kernels
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_photo_material_membership import _native_luma
 from .native_separator_face_extension import _original_face
@@ -29,6 +33,15 @@ class SingleSceneRead:
     uniform_interval: tuple[int, int]
     trace_rgb_hex: str
     textures: tuple[tuple[ObservationId, Box, str], ...]
+    transverse_rgb_hex: str = ""
+    exterior_anchors: tuple[NativeContactExteriorAnchor, ...] = ()
+
+    def __post_init__(self):
+        anchors = self.exterior_anchors
+        if anchors and (not self.transverse_rgb_hex or len(anchors) != 2
+                or anchors[0].trace_px >= anchors[1].trace_px
+                or anchors[0].exterior_rgb != anchors[1].exterior_rgb):
+            raise ValueError("single exposure lost its two original exterior contacts")
 
 
 def _scene_columns(occupancy, query, length):
@@ -90,8 +103,67 @@ def _contact(face, rgb, span, after, gap, window):
     return True
 
 
+def _connected_traces(rgb, span, face, after, traces, first, past, gap, window, broad):
+    """Each successive pair of positions needs a common lit ray in each original region."""
+    if after:
+        starts = tuple(math.ceil(ray.position_px.maximum) + gap for ray in face.rays)
+        low, high = min(starts), past
+        if max(starts) + window > first:
+            return False
+    else:
+        starts = tuple(math.floor(ray.position_px.minimum) - gap for ray in face.rays)
+        low, high = first, max(starts) + 1
+        if min(starts) - window + 1 < past:
+            return False
+    if high - low < max(2, broad):
+        return False
+    body = rgb[low:high]
+    floor = rgb[span[0], 0].astype(np.int32)
+    active = np.all(body > floor + NATIVE_CODE, axis=2)
+    if not np.all(np.any(active[1:] & active[:-1], axis=1)):
+        return False
+    # Even at shadow detail, every region must remain distinct from the
+    # exact uniform field on a common ray across every adjacent pair.
+    above = np.all(body > floor, axis=2)
+    linked = above[1:] & above[:-1]
+    regions = np.array([spatial_support_region_index(traces, t) for t in traces])
+    # Check the mean signal of every registered broad material window as
+    # well. A few nonzero codes cannot establish continuity in a region.
+    sums = np.empty((len(body) + 1, len(traces), 3), dtype=np.int64)
+    sums[0] = 0
+    np.cumsum(body, axis=0, dtype=np.int64, out=sums[1:])
+    lit = np.all(sums[broad:] - sums[:-broad] > broad * (floor + NATIVE_CODE), axis=2)
+    return all(np.all(np.any(support[:, regions == region], axis=1))
+               for region in range(SPATIAL_SUPPORT_REGION_COUNT) for support in (linked, lit))
+
+
+def _scene_exterior(source, replay, shape, query, reads, rgb):
+    """Join the two original texture columns to both edges of the scanner background."""
+    traces = query.trace_positions_px
+    n = SPATIAL_SUPPORT_REGION_COUNT
+    columns = tuple((box.top + box.bottom - 1) // 2 for _, box, _ in reads[::n])
+    rows = source[list(columns)] if source is not None else _read_rgb(replay.transverse_rgb_hex, (2, shape[1]))
+    encoded = _rgb_bytes(rows)
+    if not np.array_equal(rows[:, traces], rgb[list(columns)]):
+        raise ValueError("single exposure changed the original crossing pixels")
+    kernels = optical_compartment_kernels(query)
+    anchors = []
+    for i, (x, row) in enumerate(zip(columns, rows, strict=True)):
+        for _, box, saved in reads[n*i:n*(i+1)]:
+            patch = _read_rgb(saved, (box.height, box.width))
+            if not np.array_equal(row[box.left:box.right], patch[x - box.top]):
+                raise ValueError("single exposure changed its original transverse texture")
+        cuts = tuple(outward_stock_contacts(ray, *kernels, cut_limits=(len(ray) - depth, len(ray)))
+                     for ray, depth in ((row[::-1], min(traces)), (row, len(row) - max(traces) - 1)))
+        anchor = exact_exterior_anchor(x, row, cuts, kernels[1])
+        if anchor is None or anchors and anchor.exterior_rgb != anchors[0].exterior_rgb:
+            return encoded, ()
+        anchors.append(anchor)
+    return encoded, tuple(anchors)
+
+
 def measure_single_scene(source, shape, query, occupancy, edges, raw, template, work, *, replay=None):
-    """Only refute the opposite role of the contacted edge. Never measure W, H or a crop here."""
+    """Refute incompatible roles only. Never measure W, H or a crop here."""
     traces = query.trace_positions_px
     if (template.count != 1 or not traces or occupancy is None or occupancy.lane_id != query.lane_id
             or len({spatial_support_region_index(traces, t) for t in traces}) != SPATIAL_SUPPORT_REGION_COUNT):
@@ -162,14 +234,22 @@ def measure_single_scene(source, shape, query, occupancy, edges, raw, template, 
                 or fraction.item() < CONTENT.minimum_second_eigenvalue_fraction):
             return None
         reads.append((parent, box, _rgb_bytes(patch)))
-    measured = SingleSceneRead(face.observation_id, after, span, _rgb_bytes(rgb), tuple(reads))
+    transverse, anchors = "", ()
+    sites = 2 * shape[1]
+    keep = 4096 + 12 * sites
+    if (work.reserve(NativeCompartmentStage.SOURCE_EXTERIOR, 8192 + 128 * pixels + 512 * sites + 64 * area,
+            keep + 65536 + 128 * pixels + 512 * sites + 32 * area, retain=keep)
+            and _connected_traces(rgb, span, face, after, traces, first, past, gap, window,
+                                  SPEC.broad_material_window_px(scale))):
+        transverse, anchors = _scene_exterior(source, replay, shape, query, reads, rgb)
+    measured = SingleSceneRead(face.observation_id, after, span, _rgb_bytes(rgb), tuple(reads), transverse, anchors)
     # One user-confirmed exposure, no internal wall and no truncated source domain.
     extent = FiniteInterval(-.5, length - .5)
     photo = NativeMaterialCompartment(1, extent, tuple((trace, extent) for trace in traces), tuple(range(len(reads))))
     near = selected[:SPATIAL_SUPPORT_REGION_COUNT] if after else selected[-SPATIAL_SUPPORT_REGION_COUNT:]
     roles = NativeOrdinalRoleEvidence(template.direction, (photo,),
         tuple((box, i % SPATIAL_SUPPORT_REGION_COUNT) for i, (_, box) in enumerate(selected)),
-        tuple(key for key, _ in selected), (), allow_scene_role_refutation=False,
+        tuple(key for key, _ in selected), (), allow_scene_role_refutation=bool(anchors),
         verified_terminal_scenes=tuple((1, box, key) for key, box in near), require_all_terminal_regions=True,
         single_scene_contact=(face.observation_id, after))
     return measured, NativeMaterialPartition((photo,), ()), roles
