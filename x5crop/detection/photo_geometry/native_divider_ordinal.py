@@ -40,6 +40,7 @@ from .native_connected_divider_ordinals import (
 from .native_overlap_partner import measure_overlap_exclusions
 from .native_stock_color_index import reserve_wall_stock_index, stock_blue_limits
 from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling
+from .native_strip_registration import missing_stock_windows, register_strip_windows, shared_width_possible
 from .observation_types import BoundaryEdgeMeasurementBasis
 from .template_photo_support import native_sequence_projection
 
@@ -375,7 +376,7 @@ def measure_divider_barrier(original, plan, face_pairs, planes, query, work, lim
 def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work, *, resolutions=()):
     pair_count = len(sequence_edges)**2
     metadata = 8192 + 128 * len(raw) + 256 * len(raw_bands) + 96 * pair_count * len(query.trace_positions_px)
-    registration = 512 * (len(raw_bands) + len(resolutions) + len(sequence_edges))
+    registration = 1024 * (len(raw_bands) + len(resolutions) + len(sequence_edges)) + 64 * pair_count
     return work.reserve(NativeCompartmentStage.STOCK_OPTICAL_PLAN, metadata + registration,
                         8192 + 256 * len(sequence_edges) + 48 * pair_count + registration)
 
@@ -417,10 +418,14 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         optical, colors, partition, roles = result
         return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
             source.shape[:2], None, "", (), colors, partition, roles, connected_optical=optical)
+    requests = missing_stock_windows(query, source.shape[:2], sequence_edges, raw, raw_bands, resolutions,
+                                     plans, maximum_gap)
     entrance = entrance_plan(plans, raw_bands, resolutions, all_edges, maximum_gap)
     intervals = divider_stock_trace_intervals(query, source.shape[:2], plans, maximum_gap, entrance=entrance)
     if not intervals:
         return None
+    if requests:
+        intervals = ((0, _stock_trace_sampling(query, source.shape[:2])[2]),)
     stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, raw_bands, maximum_gap, work,
                                registered=registered)
     if stock is None:
@@ -437,12 +442,14 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     if registration is None:
         return None
     runs, medians = registration
+    plans = register_strip_windows(query, source.shape[:2], template, medians, plans, requests, work)
     local = SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)
     plans = match_divider_stock_runs(plans, runs, maximum_gap, local)
     contact = entrance_contact(entrance, query, runs, medians, intervals, plans, template, work)
     if contact is not None:
         plans = plans[1:]
     if (len(plans) != template.count - 1
+            or requests and not shared_width_possible(plans, template)
             or not registered_stock_attached(registered, plans, runs, reference)
             or any(a[1].core_interval[1] >= b[1].core_interval[0] for a, b in zip(plans, plans[1:]))):
         return None
@@ -471,7 +478,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments, witnesses,
         tuple(identity for _, _, identity in cells), positions, allow_scene_role_refutation=False)
     terminal_reads, witnesses = measure_divider_terminal_scenes(source, source.shape[:2], query, sequence_edges,
-        raw, roles, occupancy, scenes.geometry, maximum_gap, rgb, GuardedDividerEvidenceWork(work, *scope_work))
+        raw, roles, occupancy, scenes.geometry, maximum_gap, rgb, GuardedDividerEvidenceWork(work, *scope_work),
+        terminal_stock=terminal_stock)
     roles = replace(roles, verified_terminal_scenes=witnesses, require_all_terminal_regions=bool(witnesses))
     exclusions = measure_overlap_exclusions(overlap_pairs, sequence_edges, records, roles, query, source.shape[1],
                                             GuardedDividerEvidenceWork(work, *scope_work))

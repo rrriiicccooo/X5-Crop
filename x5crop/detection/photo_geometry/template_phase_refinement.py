@@ -155,6 +155,7 @@ def _with_local_role_refinement(
     *,
     frame_width_authority_px: FiniteInterval | None = None,
     additional_fit_pass: bool = False,
+    ordinal_input: TemplatePhaseInput | None = None,
     excluded_role_bindings: frozenset[
         tuple[int, ObservationId]
     ] = frozenset(),
@@ -175,6 +176,10 @@ def _with_local_role_refinement(
         if sequence_measurement_sets
         else frozenset()
     )
+    domain = None if ordinal_input is None else ordinal_input.source_domain
+    ordinals = None if domain is None else domain.native_ordinal_roles
+    guard = (None if ordinals is None or ordinal_input.scale_px_per_mm is None else
+             PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(ordinal_input.scale_px_per_mm.maximum) // 2)
     refinements = tuple(
         _observations._refine_local_role_bindings(
             candidate,
@@ -183,6 +188,7 @@ def _with_local_role_refinement(
             intrinsic_coordinate_authority_ids=authority_ids,
             frame_width_authority_px=frame_width_authority_px,
             excluded_role_bindings=excluded_role_bindings,
+            ordinal_roles=ordinals, transition_guard_px=guard,
         )
         for candidate in candidates
     )
@@ -251,6 +257,7 @@ def _refine_selected_roles_with_candidate_elimination(
             phase_input.sequence_measurement_sets,
             additional_fit_pass=candidate_index > 0,
             excluded_role_bindings=exclusions,
+            ordinal_input=phase_input,
         )
         if (
             current.status != PhaseFitStatus.RESOLVED
@@ -668,6 +675,7 @@ def refine_template_phase_with_source_frame_width(
     observations: Sequence[BoundaryEdgeObservation],
     separator_bands: Sequence[SeparatorBandObservation],
     sequence_measurement_sets: Sequence[PhotoBoundaryMeasurementSet],
+    *, ordinal_input: TemplatePhaseInput | None = None,
 ) -> PhaseFitResult:
     """Bind only roles uniquely selected by an independent source-level W.
 
@@ -699,6 +707,7 @@ def refine_template_phase_with_source_frame_width(
         sequence_measurement_sets,
         frame_width_authority_px=authority.width_px,
         additional_fit_pass=True,
+        ordinal_input=ordinal_input,
         excluded_role_bindings=_eliminated_candidate_role_bindings(result),
     )
 

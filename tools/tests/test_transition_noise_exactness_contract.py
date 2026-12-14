@@ -15,6 +15,23 @@ def original_noise(values, group, _statistics=None, *, contiguous=False):
 
 
 class TransitionNoiseExactnessTest(TestCase):
+    def test_short_reliable_runs_keep_the_original_noncontiguous_indices_and_signs(self):
+        signals = np.resize([0., -2., 4., -0., 7., np.nan, np.inf, -np.inf], 100)
+        for size in range(1, 35):
+            reliable = np.arange(1, 2 * size, 2)
+            positive = signals[reliable] > 0.
+            expected = np.split(reliable, np.flatnonzero(positive[1:] != positive[:-1]) + 1)
+            actual = owner._gradient_polarity_runs(reliable, signals)
+            self.assertEqual(tuple(map(tuple, actual)), tuple(map(tuple, expected)))
+
+    def test_short_deleted_ranks_keep_adjacent_middles_and_signed_zero(self):
+        for size in (31, 32, 33):
+            for outside in ((-0.,), (-0., 0.), (-3., 2.), (-2., 0., 4.)):
+                values = np.array([*outside, *np.resize([-1., -1., 0., 1.], size)])
+                group = np.arange(len(outside), len(values))
+                noise = owner._group_local_noise(values, group, owner._zero_median_statistics(values), contiguous=True)
+                self.assertEqual(noise.hex(), original_noise(values, group).hex())
+
     def test_small_measurement_medians_are_bit_exact_including_ties_and_signed_zero(self):
         rng = np.random.default_rng(1733)
         maximum = np.finfo(np.float64).max

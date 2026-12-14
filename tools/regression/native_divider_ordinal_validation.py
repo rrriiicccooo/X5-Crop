@@ -38,7 +38,12 @@ from x5crop.detection.photo_geometry.template_overlap import OverlapEdgePairObse
 from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import guarded_direct_positions, reserve_guarded_ordinal_membership
 from x5crop.detection.photo_geometry.native_terminal_stock_faces import NativeTerminalStockFaces
-from x5crop.detection.photo_geometry.native_stock_partition import reserve_stock_interval_registration, stock_candidate_runs
+from x5crop.detection.photo_geometry.native_stock_partition import (
+    _stock_trace_sampling, reserve_stock_interval_registration, stock_candidate_runs,
+)
+from x5crop.detection.photo_geometry.native_strip_registration import (
+    missing_stock_windows, register_strip_windows, shared_width_possible,
+)
 from x5crop.detection.photo_geometry.observation_types import SeparatorBandMeasurementBasis
 from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence, apply_sequence_connections
 from x5crop.io.tiff import read_tiff
@@ -269,16 +274,23 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         raise ValueError('divider reference changed its original full RGB color hull')
     intervals = divider_stock_trace_intervals(data.query, shape, source_plans, template.gap_prior_px.maximum,
                                               entrance=entrance)
+    requests = missing_stock_windows(data.query, shape, edges, data.points, data.raw_bands, resolutions,
+                                     source_plans, template.gap_prior_px.maximum)
+    if requests:
+        intervals = ((0, _stock_trace_sampling(data.query, shape)[2]),)
     reserve_stock_interval_registration(shape,data.query,stock,budget,row_intervals=intervals)
     short=SPEC.transition_gap_px(data.query.boundary_axis_scale_px_per_mm.maximum)
     runs=stock_candidate_runs(data.query,shape,stock,proof.stripe_medians_hex,minimum_length=2*short,
                              row_intervals=intervals)
+    source_plans = register_strip_windows(data.query, shape, template, proof.stripe_medians_hex,
+                                          source_plans, requests, budget)
     local = SPEC.local_window_px(data.query.boundary_axis_scale_px_per_mm.maximum)
     plans = match_divider_stock_runs(source_plans, runs, template.gap_prior_px.maximum, local)
     contact = entrance_contact(entrance, data.query, runs, proof.stripe_medians_hex, intervals, plans, template, budget)
     if contact is not None:
         plans = plans[1:]
-    if (len(plans) != template.count - 1 or not registered_stock_attached(registered, plans, runs, stock)
+    if (len(plans) != template.count - 1 or requests and not shared_width_possible(plans, template)
+            or not registered_stock_attached(registered, plans, runs, stock)
             or plans != tuple((read.original_face_pairs, read.plan) for read in proof.dividers)):
         raise ValueError('divider ordinal proof changed its original ordered read zones')
     masks=[]
@@ -306,7 +318,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         tuple(parent for _,_,parent in cells),positions,allow_scene_role_refutation=False)
     terminal_reads, terminal_cells = measure_divider_terminal_scenes(None, shape, data.query, edges, data.points,
         roles, occupancy, proof.paired_scenes.geometry, template.gap_prior_px.maximum, rgb,
-        GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), replay=proof.terminal_scenes)
+        GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), replay=proof.terminal_scenes,
+        terminal_stock=_original_terminal_stock(lane, read_proof))
     if terminal_reads != proof.terminal_scenes:
         raise ValueError('divider proof changed terminal scenes or their work')
     roles = replace(roles, verified_terminal_scenes=terminal_cells, require_all_terminal_regions=bool(terminal_cells))

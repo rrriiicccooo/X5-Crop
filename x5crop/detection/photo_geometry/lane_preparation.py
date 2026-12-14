@@ -1736,6 +1736,7 @@ def prepare_template_lane(
         placement_sequence_edges,
         separator_bands,
         phase_input.sequence_measurement_sets,
+        ordinal_input=phase_input,
     )
     phase_candidate = replace(
         phase_candidate,

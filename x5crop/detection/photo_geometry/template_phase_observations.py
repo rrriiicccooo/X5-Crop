@@ -1060,6 +1060,8 @@ def _refine_local_role_bindings(
     *,
     intrinsic_coordinate_authority_ids: frozenset[ObservationId] = frozenset(),
     direct_role_input_preparation=None,
+    ordinal_roles=None,
+    transition_guard_px=None,
     frame_width_authority_px: FiniteInterval | None = None,
     excluded_role_bindings: frozenset[
         tuple[int, ObservationId]
@@ -1252,6 +1254,15 @@ def _refine_local_role_bindings(
         bindings[role_index] = binding_for(fact)
         bound_ids.add(fact.observation_id)
 
+    # Keep every original candidate in the uniqueness tests. Check the
+    # selected assignment as a unit, without promoting a different line.
+    original_edges = None if ordinal_roles is None else {e.observation_id: e for e in registered_observations}
+
+    def blocked(index, fact):
+        return (ordinal_roles is not None and bindings[index] is None
+                and ordinal_roles.contradicts_local_binding(fit.template, index, original_edges.get(fact.observation_id),
+                                                            binding_for(fact), transition_guard_px))
+
     # A source-spanning separator is an atomic END -> material -> START fact.
     # Apply it before individual frame closure so its two sides cannot be
     # mixed with another band interpretation.
@@ -1344,6 +1355,8 @@ def _refine_local_role_bindings(
         left_id, right_id = next(iter(pairs))
         left_role = 2 * adjacency_index + 1
         right_role = left_role + 1
+        if blocked(left_role, by_id[left_id]) or blocked(right_role, by_id[right_id]):
+            continue
         if bindings[left_role] is None:
             bind(left_role, by_id[left_id])
         if bindings[right_role] is None:
@@ -1434,6 +1447,8 @@ def _refine_local_role_bindings(
                     remaining_ends,
                 )
             if pair is not None:
+                if blocked(start_index, pair[0]) or blocked(end_index, pair[1]):
+                    continue
                 bind(start_index, pair[0])
                 bind(end_index, pair[1])
             elif frame_width_authority_px is not None:
@@ -1446,12 +1461,14 @@ def _refine_local_role_bindings(
                     len(intrinsic_starts) == 1
                     and not registered_candidate_ids_by_role[end_index]
                     and (intrinsic_starts[0].observation_id, BoundaryRole.START) not in opposed
+                    and not blocked(start_index, intrinsic_starts[0])
                 ):
                     bind(start_index, intrinsic_starts[0])
                 elif (
                     len(intrinsic_ends) == 1
                     and not registered_candidate_ids_by_role[start_index]
                     and (intrinsic_ends[0].observation_id, BoundaryRole.END) not in opposed
+                    and not blocked(end_index, intrinsic_ends[0])
                 ):
                     bind(end_index, intrinsic_ends[0])
         elif start is None:
@@ -1466,7 +1483,7 @@ def _refine_local_role_bindings(
                     other=end,
                     missing_start=True,
                 )
-            if candidate is not None:
+            if candidate is not None and not blocked(start_index, candidate):
                 bind(start_index, candidate)
         elif end is None:
             candidate = unique_missing(
@@ -1480,7 +1497,7 @@ def _refine_local_role_bindings(
                     other=start,
                     missing_start=False,
                 )
-            if candidate is not None:
+            if candidate is not None and not blocked(end_index, candidate):
                 bind(end_index, candidate)
 
     added = tuple(

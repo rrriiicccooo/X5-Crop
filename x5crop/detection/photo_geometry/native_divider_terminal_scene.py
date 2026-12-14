@@ -159,12 +159,53 @@ def _read_terminal(plan, pixels, stock_upper, saved, work, planning_bytes):
     return DividerTerminalSceneRead(plan, profiles, _pack(outside), _pack(scene), confirmed)
 
 
+def _attached_terminal_scenes(attempts, source_id, shape, query, direction, cells, part, reverse):
+    """Reassociate a paid terminal component only with its exact original compartment."""
+    same_end = tuple(row for row in attempts if row.supported and row.plan.increasing == reverse)
+    if len(same_end) != 1:
+        return ()
+    row, = same_end
+    plan = row.plan
+    if ((plan.source_id, plan.query_id, plan.lane_id, plan.source_shape, plan.width_axis, plan.direction)
+            != (source_id, query.query_id, query.lane_id, shape, query.boundary_axis, direction)
+            or plan.role != (BoundaryRole.END if reverse == (direction > 0) else BoundaryRole.START)
+            or plan.recovery is not None or row.full_exterior is None
+            or row.original_exterior_mask_hex or row.original_clipped_exterior_rgb_hex):
+        return ()
+    members = {cells[i] for i in part.witness_indices}
+    registered = {(cell.content_observation_id, cell.box, cell.spatial_region) for cell in plan.scene_cells}
+    confirmed = ()
+    for item in row.stock_reads:
+        proof = item.evidence
+        if proof is None:
+            continue
+        if (len(proof.scene_components) != 1 or len(proof.attached_scene_boxes) != SPATIAL_SUPPORT_REGION_COUNT
+                or len(proof.original_scene_ids) != SPATIAL_SUPPORT_REGION_COUNT
+                or len(set(proof.original_scene_ids)) != SPATIAL_SUPPORT_REGION_COUNT):
+            return ()
+        current = []
+        for region, (parent, box) in enumerate(zip(proof.original_scene_ids, proof.attached_scene_boxes, strict=True)):
+            if ((parent, box) not in members or (parent, box, region) not in registered
+                    or spatial_support_region_index(query.trace_positions_px, (box.left + box.right - 1) / 2) != region):
+                return ()
+            current.append((part.ordinal, box, parent))
+        if confirmed and tuple(current) != confirmed:
+            return ()
+        confirmed = tuple(current)
+    return confirmed
+
+
 def measure_divider_terminal_scenes(source, shape, query, edges, raw, roles, occupancy, geometry, reach,
-                                    stock, work, *, replay=()):
+                                    stock, work, *, replay=(), terminal_stock=None):
     """Retain independent terminal witnesses only inside their actual compartment."""
     count = occupancy.occupied_cell_count
     planning = 8192 + 256 * count + 512 * len(edges) * len(query.trace_positions_px) + 16 * stock.size
     memory = 8192 + 768 * count + 512 * len(roles.raw_position_records) + 8 * stock.size
+    attempts = () if terminal_stock is None else terminal_stock.attempts
+    if attempts:
+        items = sum(1 + len(row.plan.scene_cells) + len(row.stock_reads) for row in attempts)
+        planning += 256 * (items + count)
+        memory += 512 * (items + count)
     if not work.reserve(NativeCompartmentStage.TERMINAL_CONTENT, planning, memory):
         return (), ()
     cells = _scene_candidate_cells(occupancy, (), query, source_limits=(0, shape[0]))
@@ -175,6 +216,9 @@ def measure_divider_terminal_scenes(source, shape, query, edges, raw, roles, occ
         plan = _terminal_plan(shape, query, edges, roles.positions_by_transition, raw, cells,
                               part, reach, work.source_id, reverse)
         if plan is None:
+            if attempts:
+                evidence.extend(_attached_terminal_scenes(attempts, work.source_id, shape, query, roles.direction,
+                                                          cells, part, reverse))
             continue
         retained = 8192 + 512 * len(plan.occupied_cells) + 384 * plan.profile_row_count
         samples = (2 * plan.radius + 1) * plan.profile_row_count

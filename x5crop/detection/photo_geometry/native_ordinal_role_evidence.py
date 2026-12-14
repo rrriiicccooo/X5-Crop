@@ -30,7 +30,12 @@ def divider_scope_work(record_count, observation_count, observation_limit, role_
     # A short strip can also have a separately projected two-band hypothesis.
     # Recheck each terminal at most once, including original and projected variants.
     prior_records = 2 * prior_members
-    visits = (record_count + following_records + prior_records) * ordinal_role_check_work(role_count, trace_count)
+    # At most two retained fits per phase pass and one after an independent
+    # width read. A local role may be tried in a separator and in its frame.
+    selected = 2 * (2 + 2 + 1)
+    scans = record_count + following_records + prior_records + selected
+    visits = scans * ordinal_role_check_work(role_count, trace_count)
+    visits += selected * (observation_count + role_count)
     temporary = 8192 + 128 * observation_count + 72 * max(record_count, following_records)
     return visits, temporary
 
@@ -89,6 +94,16 @@ class NativeOrdinalRoleEvidence:
         return {trace: position for identity in edge.transition_ids
                 if (row := self.positions_by_transition.get(identity)) is not None
                 for trace, position in (row,)}
+
+    def contradicts_local_binding(self, template, index, edge, binding, guard):
+        """A later local completion cannot place a raw edge across its original stock wall."""
+        if (edge is None or guard is None or template.direction != self.direction
+                or template.count != len(self.compartments) or edge.observation_id != binding.observation_id):
+            return False
+        return refute_material_compartment_role(
+            self.compartments, self.direction, index, edge, self.raw_positions_for(edge), (binding,),
+            native_transition_guard_px=guard, certified_material_edge_ids=self.certified_material_edge_ids,
+        ) is not None
 
     @cached_property
     def extreme_scene_witnesses(self):

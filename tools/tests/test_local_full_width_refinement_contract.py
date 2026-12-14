@@ -10,6 +10,8 @@ from tools.tests.template_test_support import (
     placement_sequence,
 )
 from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
+from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.template_model import (
     SequenceBindingUse,
     adjacency_prefix_positions,
@@ -288,6 +290,23 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
 
         self.assertEqual(refined.fit, fit)
         self.assertEqual(refined.binding_count, 0)
+
+    def test_local_pair_cannot_reattach_a_start_across_a_proven_wall(self):
+        fit = _fit(count=2, missing=(0, 1))
+        start = _local_line("local:start", 100., BoundaryRole.START)
+        end = _local_line("local:end", 200., BoundaryRole.END)
+        raw = ((start.transition_ids[0], 10, start.full_position_interval_px),)
+
+        def complete(first, points=raw):
+            extent = FiniteInterval(first, 210.)
+            parts = (NativeMaterialCompartment(1, extent, ((10, extent),), ()),
+                     NativeMaterialCompartment(2, FiniteInterval(215., 340.), (), ()))
+            roles = NativeOrdinalRoleEvidence(1, parts, (), (), points, allow_scene_role_refutation=False)
+            return _refine_local_role_bindings(fit, (start, end), (), ordinal_roles=roles, transition_guard_px=2)
+
+        self.assertEqual(complete(115.).fit, fit)
+        self.assertEqual(complete(102.).binding_count, 2)
+        self.assertEqual(complete(115., ()).binding_count, 2)
 
     def test_unique_both_missing_pair_uses_full_native_width(self):
         fit = _fit(count=2, missing=(0, 1))

@@ -935,6 +935,26 @@ def _group_local_noise(
                 ranks[order] = np.arange(values.size, dtype=np.intp)
                 statistics.sorted_values = values[order]
                 statistics.ranks = ranks
+            if values.dtype == np.float64 and group.size <= 32:
+                # Walk the deleted ranks in order. A deletion at or below
+                # either middle rank shifts that rank up by one.
+                left, right = (outside_count - 1) // 2, outside_count // 2
+                ranks = (statistics.ranks[group[0]:group[-1] + 1] if contiguous and group.size
+                         else statistics.ranks[group])
+                removed = ranks.tolist()
+                removed.sort()
+                for rank in removed:
+                    if rank > right:
+                        break
+                    left += rank <= left
+                    right += 1
+                first = float(statistics.sorted_values[left])
+                if left == right:
+                    return 0.0 + first
+                total = first + float(statistics.sorted_values[right])
+                if math.isfinite(total):
+                    return (0.0 + total) / 2.0
+                return float(np.mean(statistics.sorted_values[[left, right]]))
             removed = np.sort(statistics.ranks[group])
             removed -= np.arange(group.size, dtype=np.intp)
             middle = (np.asarray((outside_count//2,), dtype=np.intp) if outside_count % 2
@@ -989,6 +1009,21 @@ def measured_transition_peak_geometry(measurement: TraceMeasurement | TracePeakS
 def _gradient_polarity_runs(reliable, signed_gradient):
     if reliable.size < 2:
         return (reliable,) if reliable.size else ()
+    if reliable.size <= 16:
+        # The reliable positions need not be consecutive. Compare their
+        # original signs, preserving the subarrays and their parent indices.
+        values = signed_gradient[reliable].tolist()
+        positive = values[0] > 0.0
+        start, runs = 0, []
+        for i in range(1, len(values)):
+            current = values[i] > 0.0
+            if current != positive:
+                runs.append(reliable[start:i])
+                start, positive = i, current
+        if not runs:
+            return (reliable,)
+        runs.append(reliable[start:])
+        return tuple(runs)
     sign = signed_gradient[reliable] > 0.0
     splits = np.flatnonzero(sign[1:] != sign[:-1]) + 1
     if not splits.size:

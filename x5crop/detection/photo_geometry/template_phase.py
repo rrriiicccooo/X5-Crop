@@ -359,6 +359,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
             observations,
             separator_bands,
             phase_input.sequence_measurement_sets,
+            ordinal_input=phase_input,
         )
         normal = _refinement._project_retained_late_local_refinements(
             normal,

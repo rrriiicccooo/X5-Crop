@@ -226,6 +226,9 @@ When the actual gaps differ from the nominal spacing, X5 Crop also looks for con
 and checks photo order against the image content between them. The first and last compartments extend to the TIFF
 edges. X5 Crop excludes only independently verified scanner background and keeps the transition next to it.
 Each crop must still pass the content protection and margin checks.
+If a gap appears to be missing, X5 Crop can compare dark bands at several brightness levels across the strip.
+It checks the original colors, the continuity of the film base, and the images at the ends. Any edge added later
+must still belong to its photo. Dark bands alone cannot authorize output, change the confirmed count, or remove a blank exposure.
 When several edge pairs point to the same gap, X5 Crop checks the area they share for a continuous strip of film
 base. If the central samples show only blank film, it checks the remaining locations in that region. The entire
 scan stays in Review if the program cannot confirm which photo the boundaries belong to.
