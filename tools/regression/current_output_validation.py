@@ -94,6 +94,14 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
         raise ValueError('current primary geometry borrowed a different proposal or output set')
     evidence = qualification.evidence
     stock = qualification.scanner_stock_attempt
+    rim = qualification.inferred_rim_review
+    if qualification.work.inferred_rim_work_bound and (
+            lane['selected_placement_id'] is not None or lane['phase_status'] != 'ambiguous'
+            or common is None or common['photo_frame_cross'] is None
+            or lane['fixed_window_center_review'] is None or lane['global_common_size_recovery'] is not None
+            or rim is not None and any(group.source.source_id != source_id or group.source.source_extent != source_extent
+                                       for group in rim.measurement.peak_source_groups)):
+        raise ValueError('inferred short-edge Review lost its source or acquired selection authority')
     if stock is not None:
         from .native_scanner_stock_validation import validate_scanner_stock_attempt
 
@@ -253,6 +261,30 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     if qualification is None:
         return
     work = qualification.work
+    if work.inferred_rim_work_bound:
+        from x5crop.detection.photo_geometry.native_inferred_rim import (
+            inferred_rim_purpose, measure_inferred_rim, rim_cost,
+        )
+        from x5crop.detection.photo_geometry.output_model import OutputFootprint
+        from x5crop.detection.photo_geometry.template_common_output import CommonHOutput
+
+        common = read_proof(production['common_h_output'], CommonHOutput)
+        parent = common.outer_placement
+        if (parent is None or parent.sequence_fit != prepared.phase_competition.best
+                or parent.cross_fit != prepared.cross_competition.best):
+            raise ValueError('inferred rim Review borrowed a different phase or Cross')
+        original = tuple(item for item in prepared.measurement_sets
+                         if item.query.purpose == inferred_rim_purpose(parent))
+        rim = qualification.inferred_rim_review
+        if len(original) != 1 or rim is not None and original[0] != rim.measurement:
+            raise ValueError('inferred rim Review changed its original short-axis query')
+        if rim is None:
+            outputs = tuple(read_proof(row, OutputFootprint) for row in production['placement_proposal']['output_footprints'])
+            groups = original[0].peak_source_groups
+            if (rim_cost(original[0], outputs)[0] != work.inferred_rim_work_bound
+                    or groups and measure_inferred_rim(parent, common.photo_frame_cross.frame_scopes, outputs,
+                                                      original[0], groups[0].source.source_id) is not None):
+                raise ValueError('inferred rim Review omitted registered protection or changed its work')
     reserve = prepared.measurement_plan.work_bounds.primary_output_qualification_work_units
     available = max(0, prepared.measurement_plan.pixel_bounds.max_peak_temporary_bytes
                     - current_output_parent_live_temporary_bytes(prepared))

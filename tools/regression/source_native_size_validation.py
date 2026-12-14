@@ -45,9 +45,48 @@ def _compare(expected, actual, preserved):
         preserved_ids=preserved)
 
 
-def assert_original_review_output_protection(parent, native, expected_source_extent):
+def _assert_inferred_rim(parent, native, projection, lane, read_proof):
+    from x5crop.detection.photo_geometry.native_inferred_rim import measure_inferred_rim, protect_review_outputs, rim_cost
+    from x5crop.detection.photo_geometry.template_current_output import CurrentOutputQualification
+    from x5crop.detection.photo_geometry.template_acceptability_features import build_placement_acceptability_features
+    from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry
+    from x5crop.detection.photo_geometry.template_runtime_model import photo_frame_post_gate_retained_byte_bound
+
+    qualification = read_proof(lane['primary_output_qualification'], CurrentOutputQualification)
+    proof = qualification.inferred_rim_review
+    batch, attempt = read_photo_frame_output_records(lane, source_output_count=len(native), read_proof=read_proof)
+    if (attempt is None or attempt.common_output is None or attempt.common_output.outer_placement != parent
+            or not batch.complete or not proof.measurement.peak_source_groups):
+        raise ValueError('inferred rim Review lost its original frame domains')
+    projection = replace(projection, projection_id=native[0].envelope.projection_id)
+    originals = tuple(replace(_output_footprint_from_geometry(parent, projection, frame=frame,
+        envelope=joint_placement_envelope(parent, projection, frame.lane_ordinal),
+        source_extent=output.source_extent, authority=output.sampling_authority_box,
+        authority_profile_id=output.authority_profile_id), geometry_id=output.geometry_id)
+        for frame, output in zip(parent.frames, native, strict=True))
+    units, temporary, retained = rim_cost(proof.measurement, originals)
+    work = qualification.work
+    if (work.inferred_rim_work_bound != units or work.retained_byte_bound != retained
+            or work.peak_temporary_byte_bound < photo_frame_post_gate_retained_byte_bound(batch, attempt) + temporary):
+        raise ValueError('inferred rim Review changed its charged frame or peak work')
+    measured = measure_inferred_rim(parent, batch.frame_scopes, originals, proof.measurement,
+                                   proof.measurement.peak_source_groups[0].source.source_id)
+    if measured is None or measured[0] != proof:
+        raise ValueError('inferred rim Review changed a registered peak or omitted a trace')
+    expected, budgets = protect_review_outputs(parent, originals, measured[1])
+    proposal = lane['placement_proposal']
+    if (expected != native or typed_read_model(budgets) != proposal['direct_use_budget_assessments']
+            or typed_read_model(build_placement_acceptability_features(parent, expected, budgets))
+                != proposal['acceptability_features']):
+        raise ValueError('inferred rim Review changed original protection, fixed windows or budgets')
+
+
+def assert_original_review_output_protection(parent, native, expected_source_extent, *, lane, read_proof):
     """Rebuild the unchanged physical proposal before any derived window."""
     projection = project_format_placement(parent)
+    if (lane.get('primary_output_qualification') or {}).get('inferred_rim_review') is not None:
+        _assert_inferred_rim(parent, native, projection, lane, read_proof)
+        return
     for ordinal, output in enumerate(native, 1):
         expected_envelope = joint_placement_envelope(parent, projection, ordinal)
         expected_envelope = replace(expected_envelope, projection_id=output.envelope.projection_id)
@@ -85,7 +124,7 @@ def validate_source_native_size_review(lane, *, source_output_count, source_geom
         raise ValueError('source-size Review changed its original whole-source parent or output authority')
     preserved=_identities(typed_read_model(batch),typed_read_model(parent),proposal)
     with source_identity_scope(reserved_ids=preserved):
-        assert_original_review_output_protection(parent, native, expected_source_extent)
+        assert_original_review_output_protection(parent, native, expected_source_extent, lane=lane, read_proof=read_proof)
         plan=source_native_size_review_plan(parent,batch,native,
             prior_source_value_visit_bound=review.work.plan.prior_source_value_visit_bound,
             prior_peak_temporary_bytes=review.work.plan.prior_peak_temporary_bytes,

@@ -249,6 +249,10 @@ It checks each remaining layout frame by frame and keeps the original scan for R
 Two pairs of upper and lower boundaries may both fit the expected photo height. If one pair extends beyond every
 measured outer frame on the same side and the other fits inside all of them, Review shows the enclosed pair first.
 Both choices remain available for you to check.
+When the first proposal estimates the top or bottom edge from the photo's aspect ratio, X5 Crop checks the
+image, dark film base, and scanner background at several positions. If every position shows both transitions,
+it protects the additional picture area and fits the same size crop around it. If the photo order is still
+uncertain, the original scan stays in the Review folder.
 For a single exposure, the same edge may look like either the beginning or the end of the photo. X5 Crop can check
 the original colors and image texture on both sides. If the image signal continues through two distinct areas of
 texture, X5 Crop checks the scan background above and below both areas. It checks each column for pixels that may

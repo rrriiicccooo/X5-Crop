@@ -16,6 +16,7 @@ from .native_compartment_output import (
     cover_registered_optical_compartments,
 )
 from .native_compartment_work import NativeCompartmentBudget
+from .native_inferred_rim import InferredRimReview
 from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
 from .native_scoped_optical_coverage import (
@@ -107,6 +108,7 @@ class CurrentOutputQualificationWork:
     peak_temporary_byte_bound: int = 0
     maximum_temporary_bytes: int = 0
     evaluated: bool = False
+    inferred_rim_work_bound: int = 0
     work_units: int = field(init=False)
 
     def __post_init__(self):
@@ -117,7 +119,7 @@ class CurrentOutputQualificationWork:
         units = (self.input_capture_work_bound + self.planning_work_bound
             + self.membership_check_work_bound + self.admission_check_work_bound
             + self.native_grid_projection_work_bound + self.native_grid_lp_solve_count
-            + self.geometry_check_work_bound)
+            + self.geometry_check_work_bound + self.inferred_rim_work_bound)
         if (units > self.maximum_work_units
                 or self.peak_temporary_byte_bound > self.maximum_temporary_bytes
                 or self.retained_byte_bound > self.peak_temporary_byte_bound
@@ -234,6 +236,7 @@ class CurrentOutputQualification:
     work: CurrentOutputQualificationWork
     _prepared_parent: object | None = field(default=None, repr=False, compare=False)
     scanner_stock_attempt: ScannerStockPartitionAttempt | None = None
+    inferred_rim_review: InferredRimReview | None = None
     state: EvidenceState = field(init=False)
     geometry_state: EvidenceState = field(init=False)
     gap: PhaseMemberOutputGap | None = field(init=False)
@@ -241,7 +244,7 @@ class CurrentOutputQualification:
 
     @property
     def pre_frame_retained_byte_bound(self):
-        return self.work.retained_byte_bound if self.scanner_stock_attempt is None else 0
+        return 0 if self.scanner_stock_attempt is not None or self.inferred_rim_review is not None else self.work.retained_byte_bound
 
     def __post_init__(self):
         if (not self.lane_id or len(set(self.proposal_geometry_ids)) != len(self.proposal_geometry_ids)
@@ -251,6 +254,12 @@ class CurrentOutputQualification:
             raise ValueError('current output qualification lost its actual proposal or evaluated scope')
         evidence = self.evidence
         attempt = self.scanner_stock_attempt
+        if (self.work.inferred_rim_work_bound and (evidence is not None or attempt is not None)
+                or self.inferred_rim_review is not None and (
+                    not self.work.inferred_rim_work_bound or not self.work.retained_byte_bound
+                    or len(self.inferred_rim_review.frame_pairs) != len(self.proposal_geometry_ids)
+                    or not any(self.inferred_rim_review.frame_pairs))):
+            raise ValueError('inferred short-edge Review cannot carry output authority or lose its charged parents')
         raster = None if evidence is None else evidence.raster_axis_coverage
         measured = None if raster is None else raster.scanner_stock
         if (attempt is not None and (not isinstance(attempt, ScannerStockPartitionAttempt)

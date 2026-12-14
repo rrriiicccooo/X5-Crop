@@ -1290,6 +1290,21 @@ def reprotect_with_carrier(placement, projection, original, carrier, *, limits=N
     frame = _frame(placement, original.envelope.lane_ordinal)
     mandatory = _carrier_protected_footprint(placement, frame, original.mandatory_source_footprint,
                                               carrier, limits=limits)
+    return _rebuild_protected_window(placement, projection, frame, original, mandatory)
+
+
+def protect_inferred_rim(placement, original, contacts):
+    """Only enlarge the original aperture protection, before fitting the fixed rectangle."""
+    _assert_selected_output(placement, original)
+    if (placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or original.native_compartment_protection is not None or not contacts):
+        raise ValueError('inferred rim requires an unbounded aperture and measured contacts')
+    frame = _frame(placement, original.envelope.lane_ordinal)
+    mandatory = convex_hull((*original.mandatory_source_footprint, *contacts))
+    return _rebuild_protected_window(placement, None, frame, original, mandatory)
+
+
+def _rebuild_protected_window(placement, projection, frame, original, mandatory):
     requested, required, saturation = _fixed_source_window(
         placement, frame, mandatory, original.source_extent, original.sampling_authority_box)
     boundaries = _canonical_boundaries(frame)

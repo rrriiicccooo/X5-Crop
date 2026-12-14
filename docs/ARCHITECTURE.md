@@ -3743,6 +3743,22 @@ competition、alternatives、source proposal、共同 H、selected output 与两
 上限为十二、六、十二份。前三类完成后，原三十份总量有空位时，最多追加两份原 projection input 的
 独立 Review。追加记录不挤占前三类，不改变 canonical／Gate，也不触发 intrinsic 重拟合。
 
+当单通道的相位仍有歧义、选择失败、已有完整逐格测量，且原首选仅按宽高比推算一条短边时，
+`native_inferred_rim.py` 可为该首选补充强制保护。原首选须是同一逐格集合的外层排列，推算高度只具
+Review 权限。每格按原查询、实际边界角色、锚点、格序偏移和共同内部范围取全部登记测线，至少三条。
+每条线须完整保留原峰候选。沿推算边向外的最后两个峰须分别由至少三个梯度采样支持，先负后正，
+位置区间内部不相交，来源、方向和原始极性分段均可核对。外峰内侧、内峰内侧、外峰外侧的亮度依次
+上升，相邻差均超过一个灰阶。外侧原生一致纹理须比两处内侧均低一个量化单位以上。这些同源读数
+组成一份保护依据。任一测线缺证，整格不补。该证据没有独立的照片序号、高度或自动输出权限。
+
+原 mandatory 与各内峰完整物理区间及其像素单元取凸包，再用原中心偏好、固定尺寸和采样权限重算
+请求框、实际框、保护距离、饱和事实、逐格预算及特征。预算不足时保留失败。两级 Gate 和备选不变。
+报告用原首选重建未补测的完整投影，逐格复核所有峰对、保护凸包、裁切和预算。开发验证另对原查询。
+设 N 为照片数、T 为原过渡数、G 为原峰组数、R 为查询测线数、V 为原保护顶点总数。原首选资格余额
+须可预付 `8192+(96+4×bit_length(T))T+64G+256(N²+R+V)+8192N` 次工作。共用原查询及端点，
+保留上限为 `4096+2048(N+R)` 字节，峰值再计 `32768+512(T+G+V)+65536N` 字节和仍在使用的逐格
+父级。无新增原图取样、投影求解、排列或输出槽位。报告 schema 为 309。
+
 原始解释不会因一次 authority projection 成功而自动获得物理反证。追加来源仅扫描当前 template 的
 完整既有 `competition_scopes`，要求该 scope 已完成 projection、未超界且有真实 source domain；
 原成员必须 holder/source-domain admitted、raw residual compatible，并至少有一个同 role/observation 的
@@ -5842,6 +5858,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_runtime_model.py`、`detector.py` | `TemplatePlacementProposal` / `TemplateSourceProposal`、eligibility/selection handoff 与顶层编排；proposal 不授权正式输出 |
 | `photo_geometry/template_retained_proposal_capacity.py`、`source_native_size_review.py` | 原三十五份总保留容量内的身份计数、独立单 parent 尺寸 recipe、准入及原生保护／工作重放；不驱逐原提案或授予自动权限 |
 | `photo_geometry/native_member_review.py` | 原完整 Common 中覆盖全部 requested slots 的已有原生成员引用、独立自身预算、空余容量与原工作池核验；仅供 Review，不复制几何或参与自动选择 |
+| `photo_geometry/native_inferred_rim.py` | 人工检查首选中推算短边的原峰对、逐格追加保护及工作上限 |
 | `photo_geometry/template_source_domain.py` | 已登记 lane 与真实 TIFF 外缘的 phase 源域及终端截断判定；不授予裁切权限 |
 | `photo_geometry/template_native_retention.py`、`template_source_clipped.py` | 从既有 projection 记录按十二个原生依据/端点类与六个源截断类保留完整解释及分类工作量 |
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |

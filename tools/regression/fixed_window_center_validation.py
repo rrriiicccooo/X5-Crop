@@ -52,7 +52,7 @@ def validate_fixed_window_center_review(lane, *, source_output_count, source_geo
                read_proof(lane['native_member_review'], NativeMemberReviewPortfolio))
     preserved = _identities(typed_read_model(parent), proposal)
     with source_identity_scope(reserved_ids=preserved):
-        assert_original_review_output_protection(parent, native, expected_source_extent)
+        assert_original_review_output_protection(parent, native, expected_source_extent, lane=lane, read_proof=read_proof)
         plan = fixed_window_center_plan(parent, native,
             prior_retained_proposal_count=fixed_window_center_prior_count(context,
                 independent=context.independent_phase_review, sized=context.source_native_size_review,

@@ -712,6 +712,12 @@ def reconstruct_photo_geometry(
                 cross_runner_proposal_placement_id=None if cross_runner is None else cross_runner.placement_id,
                 conditional_proposal_placement_id=None if family_proposal is None else family_proposal.placement_id,
             )
+        if (len(prepared) == 1 and competition.selected_placement_id is None and common_h_output is not None
+                and global_size_recovery is None and lane.phase_competition.status == PhaseFitStatus.AMBIGUOUS):
+            from .native_inferred_rim import review_inferred_rim
+
+            primary_qualification, proposal = review_inferred_rim(primary_qualification, proposal, common_h_output,
+                photo_frame_output_attempt, lane.measurement_sets, field.source_id)
         if proposal is None:
             proposal = TemplatePlacementProposal(
                 lane_id=lane.lane.domain.lane_id, state=TemplateProposalState.UNAVAILABLE,
