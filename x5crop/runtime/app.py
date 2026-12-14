@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import concurrent.futures
+from contextlib import contextmanager
+import gc
 from pathlib import Path
 import sys
+import threading
 from typing import Any
 
 from ..app_info import SCRIPT_NAME, VERSION
@@ -47,17 +50,33 @@ def print_report_result(result: dict[str, Any], artifacts: RuntimeArtifacts) -> 
             print(f"    {Path(output).name}")
 
 
+@contextmanager
+def _source_collection_scope():
+    """Batch cyclic scans of the live graph in a single-threaded CLI worker."""
+    original = gc.get_threshold()
+    if (sys.implementation.name != "cpython" or threading.active_count() != 1
+            or not gc.isenabled() or not 0 < original[0] < 16384):
+        yield
+        return
+    try:
+        gc.set_threshold(16384, *original[1:])
+        yield
+    finally:
+        gc.set_threshold(*original)
+
+
 def _process_source(
     source: PlannedSource,
     invocation: RuntimeInvocation,
     output_root: Path,
 ) -> InputProcessingOutcome:
-    return process_one(
-        source,
-        invocation.config,
-        invocation.configuration,
-        output_root,
-    )
+    with _source_collection_scope():
+        return process_one(
+            source,
+            invocation.config,
+            invocation.configuration,
+            output_root,
+        )
 
 
 def _process_all(

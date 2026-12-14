@@ -111,7 +111,9 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
         yxs = rng.integers(0, 65536, size=(257, 131, 3), dtype=np.uint16)
         params = BaseGrayParameters(maximum_percentile_samples=10_000)
 
-        for source in (yxs, yxs[::-1, ::-1], yxs.transpose(1, 0, 2), np.rot90(yxs)):
+        for source in (yxs, yxs[::-1, ::-1], yxs.transpose(1, 0, 2), np.rot90(yxs),
+                       yxs[:, ::-1], np.rot90(yxs, -1), yxs[..., ::-1],
+                       yxs.transpose(2, 0, 1).copy().transpose(1, 2, 0)):
             with self.subTest(strides=source.strides):
                 rgb = source.astype(np.float32)
                 reference = (

@@ -104,6 +104,11 @@ def make_base_gray_u8(
     )
     if arr.flags.c_contiguous:
         sampled_rgb = arr.reshape(-1, RGB_CHANNEL_COUNT)[::sample_step]
+    elif type(arr) is np.ndarray and arr.strides[2] == arr.itemsize:
+        # RGB is one contiguous record even if rows/columns run backwards
+        # or the spatial axes were transposed. Sample each record only once.
+        pixels = arr.view(np.dtype((np.void, RGB_CHANNEL_COUNT * arr.itemsize)))[..., 0]
+        sampled_rgb = pixels.flat[::sample_step].view(arr.dtype).reshape(-1, RGB_CHANNEL_COUNT)
     else:
         sampled_rgb = np.column_stack(tuple(
             arr[..., channel].flat[::sample_step]

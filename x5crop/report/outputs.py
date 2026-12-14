@@ -190,8 +190,13 @@ def _encode_shared_report_sections(result: dict[str, Any]) -> list[bytes] | None
                 encode(child, branch.get(index))
             chunks.append(b"]")
 
-    encode(result, paths)
-    return chunks
+    try:
+        encode(result, paths)
+        return chunks
+    finally:
+        # The mutually recursive functions close over the encoded proof
+        # cache and the exact byte chunks, which may span many megabytes.
+        del encode, encode_children
 
 
 def _append_report_write_view_jsonl(path: Path, result: dict[str, Any]) -> None:

@@ -31,6 +31,7 @@ from tools.regression.report_validation import (
     validate_current_report_record,
 )
 from x5crop.run_config import RunConfig
+from x5crop.runtime import app
 from x5crop.runtime.invocation import PlannedSource
 from x5crop.runtime.bootstrap import run_options
 from x5crop.runtime.options import RuntimeOptions
@@ -74,6 +75,31 @@ def _run_config(
 def _rgb16(pixels: np.ndarray) -> np.ndarray:
     normalized = np.asarray(pixels, dtype=np.uint16)
     return np.repeat(normalized[..., np.newaxis], 3, axis=2)
+
+
+class SourceCollectionContractTest(unittest.TestCase):
+    def test_source_scope_restores_thresholds_even_on_failure(self):
+        with (mock.patch.object(app, "gc") as collector,
+              mock.patch.object(app.threading, "active_count", return_value=1)):
+            collector.get_threshold.return_value = (700, 8, 11)
+            collector.isenabled.return_value = True
+            with self.assertRaisesRegex(RuntimeError, "source failed"):
+                with app._source_collection_scope():
+                    raise RuntimeError("source failed")
+            self.assertEqual(collector.set_threshold.call_args_list,
+                             [mock.call(16384, 8, 11), mock.call(700, 8, 11)])
+            collector.disable.assert_not_called()
+
+    def test_source_scope_preserves_disabled_large_or_concurrent_settings(self):
+        for threads, enabled, threshold in ((2, True, 700), (1, False, 700), (1, True, 0), (1, True, 32000)):
+            with (self.subTest(threads=threads, enabled=enabled, threshold=threshold),
+                  mock.patch.object(app, "gc") as collector,
+                  mock.patch.object(app.threading, "active_count", return_value=threads)):
+                collector.isenabled.return_value = enabled
+                collector.get_threshold.return_value = (threshold, 10, 10)
+                with app._source_collection_scope():
+                    collector.set_threshold.assert_not_called()
+                collector.set_threshold.assert_not_called()
 
 
 class PhaseSourceDomainFactoryContractTest(unittest.TestCase):

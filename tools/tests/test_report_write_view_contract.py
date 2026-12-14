@@ -1,10 +1,13 @@
 """The report write view reuses immutable facts without changing the JSON tree."""
 
+import gc
 import json
 import math
 import os
 import pickle
+import sys
 import unittest
+import weakref
 from dataclasses import dataclass
 from enum import Enum, IntEnum
 from pathlib import Path
@@ -13,7 +16,7 @@ from unittest.mock import patch
 
 from tools.tests.template_test_support import phase_sequence_measurement
 from x5crop.app_info import REPORT_JSONL_NAME
-from x5crop.domain import FiniteInterval, PositiveInterval, WorkspaceExtent
+from x5crop.domain import Box, FiniteInterval, PositiveInterval, WorkspaceExtent
 from x5crop.detection.photo_geometry.measurement_model import NativeBackgroundTextureQuery
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.report import outputs
@@ -33,6 +36,49 @@ def _json_text(value):
 
 
 class ReportWriteViewContractTest(unittest.TestCase):
+    @unittest.skipUnless(sys.implementation.name == "cpython", "checks prompt reference release")
+    def test_recursive_helpers_release_input_and_encoding_memos_before_collection(self):
+        class Label(str):
+            pass
+
+        enabled = gc.isenabled()
+        try:
+            gc.disable()
+            for project in (typed_read_model, _report_write_view):
+                node = _PickleNode(3, {"box": Box(2, 3, 4, 5)})
+                source = weakref.ref(node)
+                projected = project((node, node))
+                del node
+                self.assertIsNone(source())
+                self.assertEqual(projected[0]["facts"]["box"]["bottom"], 5)
+
+            label = Label("shared")
+            original = weakref.ref(label)
+            measurement = {"text": label}
+            chunks = outputs._encode_shared_report_sections({"photo_geometry": {"lanes": [{
+                "sequence_connections": {"measurements": [measurement, measurement]},
+            }]}})
+            del label, measurement
+            self.assertIsNone(original())
+            self.assertEqual(b"".join(chunks).count(b'"shared"'), 2)
+        finally:
+            if enabled:
+                gc.enable()
+
+    def test_box_leaf_keeps_markers_public_independence_and_non_integer_fields(self):
+        @dataclass(frozen=True)
+        class TaggedBox(Box):
+            tag: str
+
+        box = Box(1, 2, 3, 4)
+        public = typed_read_model((box, box))
+        self.assertIsNot(public[0], public[1])
+        view, seen = _report_write_view_with_marker_presence(box, BoundaryAxis.X, Box)
+        self.assertTrue(seen)
+        self.assertEqual(view, vars(box))
+        self.assertEqual(_report_write_view(TaggedBox(1, 2, 3, 4, "kept"))["tag"], "kept")
+        self.assertEqual(typed_read_model(Box(BoundaryAxis.X, 2, 3, 4))["left"], BoundaryAxis.X.value)
+
     def test_measurement_rows_keep_public_fields_markers_and_cached_property_isolation(self):
         query = NativeBackgroundTextureQuery("original", BoundaryAxis.X, 30, 32, WorkspaceExtent(96, 64), 4, 2, 2)
         expected = typed_read_model(query)

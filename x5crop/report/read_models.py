@@ -13,7 +13,7 @@ from ..detection.photo_geometry.measurement_model import (
 )
 from ..detection.photo_geometry.transition_peak_source import TransitionPeakGroupSource, TransitionPeakReference
 from ..detection.photo_geometry.template_measurement_plan_model import MAX_REGISTERED_QUERIES
-from ..domain import FiniteInterval, ObservationId, PositiveInterval
+from ..domain import Box, FiniteInterval, ObservationId, PositiveInterval
 
 
 _SCALAR_TYPES = frozenset((str, int, float, bool, type(None), ObservationId))
@@ -88,6 +88,11 @@ def _convert_read_model(
         item_type = type(item)
         if item_type in _SCALAR_TYPES:
             return item
+        if item_type is Box and (type(item.left) is int and type(item.top) is int
+                                 and type(item.right) is int and type(item.bottom) is int):
+            if item_type is watched_model:
+                marker_seen = True
+            return {"left": item.left, "top": item.top, "right": item.right, "bottom": item.bottom}
         if item_type in _INTERVAL_TYPES:
             # Fixed value objects have only these two public fields. A fresh
             # leaf dict is cheaper than occupying a frozen graph memo slot.
@@ -150,8 +155,13 @@ def _convert_read_model(
             return [child if type(child) in _SCALAR_TYPES else convert(child) for child in item]
         return item
 
-    converted = convert(value)
-    return converted, marker_seen
+    try:
+        converted = convert(value)
+        return converted, marker_seen
+    finally:
+        # Recursive closures would otherwise pin both the typed inputs and
+        # their projected trees until a cyclic collection, even on success.
+        del convert, copy_tree
 
 
 def gate_check_read_model(check: GateCheck) -> dict[str, Any]:
