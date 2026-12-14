@@ -298,6 +298,7 @@ class DirectRoleInputPreparation:
         self._ledgers = {}
         self._projection_facts = {}
         self._intrinsic = None
+        self._registered_edges = None
         self.lookup_count = self.preparation_count = self.retained_bytes = 0
         self.group_resolution_work_bound = 0
         self.group_resolution_peak_temporary_bytes = 0
@@ -306,12 +307,13 @@ class DirectRoleInputPreparation:
         if guarded_ordinals is not None:
             self.ledger_bytes += 1024 * len(guarded_ordinals.material_face_role_ids)
         self.intrinsic_bytes = 1024 * len(observations)
+        self.registered_edge_bytes = 4096 + 128 * len(observations)
         self.projection_facts_bytes = 4096 + 4096 * len(observations) + 1024 * len(separator_bands)
         if separator_bands or any(item.raw_evidence_group_id is not None for item in observations):
             # Include complete material aliases, correlation members, and
             # construction scratch for at most two aggregate facts per band.
             self.projection_facts_bytes += 3072 * len(separator_bands)
-        self.reserved_bytes = (MAX_TEMPLATE_FIT_PASSES * self.ledger_bytes + self.intrinsic_bytes
+        self.reserved_bytes = (MAX_TEMPLATE_FIT_PASSES * self.ledger_bytes + self.intrinsic_bytes + self.registered_edge_bytes
             + (MAX_TEMPLATE_FIT_PASSES + 1) * self.projection_facts_bytes)
 
     def pending_group_work_bound(self, template):
@@ -342,6 +344,17 @@ class DirectRoleInputPreparation:
     def local_facts_for(self, fit, observations, separator_bands):
         self._check_inputs(observations, separator_bands, self.inputs[2], self.inputs[3])
         return self._projection_facts_for_template(fit.template)
+
+    def local_registered_edges(self):
+        """Share only the unmodified input observations across the checked local fits."""
+        self.lookup_count += 1
+        cost = 0
+        if self._registered_edges is None:
+            self._registered_edges = MappingProxyType({edge.observation_id: edge for edge in self.inputs[0]})
+            self.preparation_count += 1
+            self.retained_bytes += self.registered_edge_bytes
+            cost = 2 * len(self.inputs[0])
+        return self._registered_edges, cost
 
     def _projection_facts_for_template(self, template):
         self.lookup_count += 1

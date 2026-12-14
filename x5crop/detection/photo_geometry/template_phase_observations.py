@@ -1266,8 +1266,13 @@ def _refine_local_role_bindings(
     def original(observation_id: ObservationId) -> BoundaryEdgeObservation | None:
         nonlocal original_edges, width_interval_work, width_interval_peak
         if original_edges is None:
-            original_edges = {e.observation_id: e for e in registered_observations}
-            width_interval_work += 2 * len(registered_observations)
+            if direct_role_input_preparation is None:
+                original_edges = {e.observation_id: e for e in registered_observations}
+                width_interval_work += 2 * len(registered_observations)
+            else:
+                # local_facts_for verified this exact registration before refinement.
+                original_edges, build_work = direct_role_input_preparation.local_registered_edges()
+                width_interval_work += build_work
             width_interval_peak = max(width_interval_peak, width_interval_base_bytes)
         return original_edges.get(observation_id)
 

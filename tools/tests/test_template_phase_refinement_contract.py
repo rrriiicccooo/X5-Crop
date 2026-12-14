@@ -74,6 +74,21 @@ class TemplatePhaseRefinementContractTest(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(actual.binding_count, 1)
         self.assertEqual(actual.fit.role_bindings[5].use, SequenceBindingUse.LOCAL_REFINEMENT)
+        before = preparation.preparation_count, preparation.retained_bytes
+        repeated = owner._refine_local_role_bindings(fit, inputs.observations, inputs.separator_bands,
+            direct_role_input_preparation=preparation, **arguments)
+        self.assertEqual(repeated, replace(actual, width_interval_index_work_bound=(
+            actual.width_interval_index_work_bound - 2 * len(inputs.observations))))
+        self.assertEqual((preparation.preparation_count, preparation.retained_bytes), before)
+        self.assertLessEqual(preparation.retained_bytes, preparation.reserved_bytes)
+        index, cost = preparation.local_registered_edges()
+        self.assertEqual(cost, 0)
+        self.assertIs(index[edges[0].observation_id], edges[0])
+        with self.assertRaises(TypeError):
+            index[edges[0].observation_id] = edges[-1]
+        with self.assertRaisesRegex(ValueError, "different registered facts"):
+            owner._refine_local_role_bindings(fit, inputs.observations[::-1], inputs.separator_bands,
+                direct_role_input_preparation=preparation, **arguments)
         facts, _pairs, _support = preparation.projection_facts_for(inputs)
         self.assertTrue(any(fact.source_spanning_direct_line for fact in facts))
         self.assertFalse(any(fact.source_spanning_direct_line for fact in owner._facts(inputs.observations)))
