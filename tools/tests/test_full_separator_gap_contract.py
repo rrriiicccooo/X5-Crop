@@ -131,7 +131,9 @@ def _parent_records(case):
         'source_frame_width_authority':typed_read_model(width),
         'observations':{'sequence_edges':typed_read_model(case.edges),'separator_bands':typed_read_model((case.band,)),
             'overlap_edge_pair_observations':[],'outer_material_boundaries':[]}}
-    production = {'retained_adjacency_assessments':deepcopy(lane['phase_competition']['retained_adjacency_assessments'])}
+    production = {'retained_adjacency_assessments':deepcopy(lane['phase_competition']['retained_adjacency_assessments']),
+                  'terminal_frame_review':typed_read_model(phase.terminal_frame_review),
+                  'terminal_review_work_bound':phase.receipt.terminal_review_work_bound}
     return lane,production,[typed_read_model(case.measurement)]
 
 
@@ -330,6 +332,12 @@ class FullSeparatorGapContractTest(unittest.TestCase):
         for value in (None,fact.signed_gap_interval_px.maximum+1.0):
             with self.subTest(value=value),self.assertRaises(ValueError):
                 report_validation._read_common_proof({**raw,'canonical_signed_gap_px':value},AdjacencyContinuityObservation)
+
+    def test_terminal_order_and_work_require_original_parent_evidence(self):
+        lane, production, queries = _parent_records(self.case)
+        for changed in (dict(terminal_frame_review={}), dict(terminal_review_work_bound=1)):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "terminal Review"):
+                report_validation._validate_retained_adjacency_assessments(lane, {**production, **changed}, queries)
 
     def test_in_range_full_midpoint_requires_real_parent_replay(self):
         lane,production,queries = _parent_records(self.case)
