@@ -53,6 +53,10 @@ On a three-photo scan, the two gaps alone may leave the spacing uncertain. The p
 using the continuous film base in both gaps and image detail at one end of the strip. Automatic TIFF export
 requires verified positions, full image protection, and the fixed margins for all three photos.
 
+When a seam in the film leader looks like a divider, the program checks the continuous film base, the scanner
+background, and image detail in the first photo. If a pair of edges could mark either the photo or the outer
+scan area, the same fixed crop must preserve the entire photo under both interpretations.
+
 When only one side of a film-base divider is registered, the program can measure its color in the original TIFF and
 verify photo order by checking that the dividers reach the same scanner edges. Automatic TIFF output still requires
 each crop to pass the boundary, content protection, and margin checks.

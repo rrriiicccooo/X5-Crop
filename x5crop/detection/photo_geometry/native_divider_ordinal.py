@@ -26,6 +26,7 @@ from .native_material_compartments import NativeMaterialPartition
 from .native_material_direct_rails import GuardedRasterColorRead, observe_guarded_raster_divider_crop
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels, optical_stock_wall
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from .native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan, registered_stock_pairs
 from .native_divider_terminal_scene import DividerTerminalSceneRead, measure_divider_terminal_scenes
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_photo_material_membership import _pack
@@ -148,10 +149,11 @@ class DividerOrdinalMeasurement:
                 raise ValueError('source divider evidence lost its original stock walls or lane')
 
 
-def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work):
-    donors = tuple(band for band in guarded_stock_donors(raw_bands)
+def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work, *, registered=()):
+    candidates = tuple(band for _, band in registered) if registered else raw_bands
+    donors = tuple(band for band in guarded_stock_donors(candidates)
                    if 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap)
-    radius = (SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) - 1) // 2
+    radius = 0 if registered else (SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) - 1) // 2
     width = SPEC.broad_material_window_px(query.boundary_axis_scale_px_per_mm.maximum)
     for band in donors:
         planned = stock_reference_sampling(shape, band, edges, raw, query.trace_positions_px, radius)
@@ -179,7 +181,9 @@ def divider_stock_rgb(source, radius, windows):
                                 for trace, first, past in windows))
 
 
-def source_divider_plans(query, shape, edges, raw, maximum_gap):
+def source_divider_plans(query, shape, edges, raw, maximum_gap, *, raw_bands=(), resolutions=()):
+    registered = registered_stock_pairs(raw_bands, resolutions, maximum_gap)
+    supplemental = set()
     traces = query.trace_positions_px
     trace_domain = FiniteInterval(traces[0] - .5, traces[-1] + .5)
     scale = query.boundary_axis_scale_px_per_mm.maximum
@@ -190,8 +194,12 @@ def source_divider_plans(query, shape, edges, raw, maximum_gap):
         if (edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
                                           BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
                 or edge.physical_line_region is None or edge.full_direction_interval_degrees is None
-                or edge.polarity not in (-1, 1)
-                or independent_spatial_support_count(traces, edge.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT):
+                or edge.polarity not in (-1, 1)):
+            continue
+        regions = independent_spatial_support_count(traces, edge.trace_coordinates_px)
+        if regions == SPATIAL_SUPPORT_REGION_COUNT - 1:
+            supplemental.add(edge.observation_id)
+        elif regions != SPATIAL_SUPPORT_REGION_COUNT:
             continue
         rays = tuple(raw.get(identity) for identity in edge.transition_ids)
         if not rays or any(ray is None for ray in rays) or len({ray.query_id for ray in rays}) != 1:
@@ -205,6 +213,7 @@ def source_divider_plans(query, shape, edges, raw, maximum_gap):
             edge.physical_line_region, trace_domain)
         by_query.setdefault((rays[0].query_id, edge.polarity), []).append((edge, projected))
     plans = []
+    donors = []
     for (query_id, sign), starts in by_query.items():
         if sign != -1:
             continue
@@ -215,9 +224,13 @@ def source_divider_plans(query, shape, edges, raw, maximum_gap):
                 first = math.ceil(before.maximum) + short
                 past = math.floor(after.minimum) - short + 1
                 if 0 <= first < past <= shape[0] and past - first >= 2 * short:
-                    plans.append(((left.observation_id, right.observation_id),
-                                  OpticalStockCorePlan(shape, (first, past), traces, short, kernels)))
-    return tuple(sorted(plans, key=lambda item: item[1].core_interval))
+                    pair = left.observation_id, right.observation_id
+                    if left.observation_id in supplemental or right.observation_id in supplemental:
+                        if pair not in registered:
+                            continue
+                        donors.append((pair, registered[pair]))
+                    plans.append((pair, OpticalStockCorePlan(shape, (first, past), traces, short, kernels)))
+    return tuple(sorted(plans, key=lambda item: item[1].core_interval)), tuple(donors)
 
 
 def match_divider_stock_runs(plans, runs, maximum_gap, local):
@@ -261,13 +274,29 @@ def match_divider_stock_runs(plans, runs, maximum_gap, local):
     return tuple(result)
 
 
+def registered_stock_attached(registered, plans, runs, stock):
+    """Each supplemental pair must land on a wall. Its donor must sample that same run."""
+    if not registered:
+        return True
+    locations = {pair: plan.core_interval for pairs, plan in plans for pair in pairs}
+    for pair, band in registered:
+        if pair not in locations:
+            return False
+        if band.observation_id == stock.band_id:
+            first, past = locations[pair]
+            if not any(a <= first < past <= b and all(a <= low < high <= b
+                       for _, low, high in stock.normal_windows) for a, b in runs):
+                return False
+    return any(band.observation_id == stock.band_id for _, band in registered)
+
+
 def divider_stock_limits(work, plans, transverse, samples, planes):
     intervals = tuple(plan.core_interval for _, plan in plans)
     box = reserve_wall_stock_index(work, intervals, transverse, samples, planes)
     return None if box is None else stock_blue_limits(planes, box)
 
 
-def divider_stock_trace_intervals(query, shape, plans, maximum_gap):
+def divider_stock_trace_intervals(query, shape, plans, maximum_gap, *, entrance=None):
     sampling = _stock_trace_sampling(query, shape)
     if sampling is None:
         return ()
@@ -282,6 +311,8 @@ def divider_stock_trace_intervals(query, shape, plans, maximum_gap):
             intervals[-1] = intervals[-1][0], max(intervals[-1][1], high)
         else:
             intervals.append((low, high))
+    if entrance is not None:
+        intervals[0] = 0, intervals[0][1]
     return tuple(intervals)
 
 
@@ -323,18 +354,19 @@ def measure_divider_barrier(original, plan, face_pairs, planes, query, work, lim
     return record, mask
 
 
-def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work):
+def reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work, *, resolutions=()):
     pair_count = len(sequence_edges)**2
     metadata = 8192 + 128 * len(raw) + 256 * len(raw_bands) + 96 * pair_count * len(query.trace_positions_px)
-    return work.reserve(
-        NativeCompartmentStage.STOCK_OPTICAL_PLAN, metadata, 8192 + 256 * len(sequence_edges) + 48 * pair_count)
+    registration = 512 * (len(raw_bands) + len(resolutions) + len(sequence_edges))
+    return work.reserve(NativeCompartmentStage.STOCK_OPTICAL_PLAN, metadata + registration,
+                        8192 + 256 * len(sequence_edges) + 48 * pair_count + registration)
 
 
 def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges, raw, raw_bands,
                             measurements, template, work, *, resolutions=(), scope_work=(0, 0), terminal_stock=None,
                             cross_traces=(), overlap_pairs=()):
     if (occupancy is None or template.count < 2 or field.source_rgb.dtype != np.uint16
-            or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work)):
+            or not reserve_divider_ordinal_plan(query, sequence_edges, raw, raw_bands, work, resolutions=resolutions)):
         return None
     source = field.source_rgb if query.boundary_axis == BoundaryAxis.Y else field.source_rgb.transpose(1, 0, 2)
     traces = np.asarray(query.trace_positions_px)
@@ -350,7 +382,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                         source.shape[:2], None, "", (), colors, partition, roles, clipped)
     maximum_gap = template.gap_prior_px.maximum
-    plans = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap)
+    plans, registered = source_divider_plans(query, source.shape[:2], sequence_edges, raw, maximum_gap,
+                                             raw_bands=raw_bands, resolutions=resolutions)
     if len(plans) < template.count - 1:
         result = measure_connected_divider_ordinals(source, source.shape[:2], query, occupancy,
             sequence_edges, raw, measurements, template, work, all_edges=all_edges, bands=raw_bands,
@@ -360,10 +393,12 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         optical, colors, partition, roles = result
         return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
             source.shape[:2], None, "", (), colors, partition, roles, connected_optical=optical)
-    intervals = divider_stock_trace_intervals(query, source.shape[:2], plans, maximum_gap)
+    entrance = entrance_plan(plans, raw_bands, resolutions, all_edges, maximum_gap)
+    intervals = divider_stock_trace_intervals(query, source.shape[:2], plans, maximum_gap, entrance=entrance)
     if not intervals:
         return None
-    stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, raw_bands, maximum_gap, work)
+    stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, raw_bands, maximum_gap, work,
+                               registered=registered)
     if stock is None:
         return None
     donor, radius, windows = stock
@@ -380,7 +415,11 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     runs, medians = registration
     local = SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)
     plans = match_divider_stock_runs(plans, runs, maximum_gap, local)
+    contact = entrance_contact(entrance, query, runs, medians, intervals, plans, template, work)
+    if contact is not None:
+        plans = plans[1:]
     if (len(plans) != template.count - 1
+            or not registered_stock_attached(registered, plans, runs, reference)
             or any(a[1].core_interval[1] >= b[1].core_interval[0] for a, b in zip(plans, plans[1:]))):
         return None
     planes = np.asarray(reference.planes)
@@ -399,6 +438,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     if scene_read is None:
         return None
     scenes, cells, partition = scene_read
+    if not entrance_confirmed(contact, records, cells, partition):
+        return None
     witnesses = tuple((box, region) for box, region, _ in cells)
     positions = guarded_direct_positions(sequence_edges, measurements)
     if not reserve_guarded_ordinal_membership(work, cells, positions):

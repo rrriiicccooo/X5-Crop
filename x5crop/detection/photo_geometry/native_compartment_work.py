@@ -40,6 +40,7 @@ class NativeCompartmentStage(StrEnum):
     STOCK_EXTERIOR_PALETTE = "stock_exterior_palette"
     SEPARATOR_FACE_EXTENSION_PLAN = "separator_face_extension_plan"
     SEPARATOR_FACE_EXTENSION_READ = "separator_face_extension_read"
+    STOCK_ENTRANCE = "stock_entrance"
     STOCK_STRIPE_PLAN = "stock_stripe_plan"
     STOCK_OPTICAL_PLAN = "stock_optical_plan"
     STOCK_OPTICAL_ORIGIN_PLAN = "stock_optical_origin_plan"

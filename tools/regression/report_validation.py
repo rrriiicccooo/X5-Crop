@@ -2665,6 +2665,11 @@ def _common_authority_record(lane: dict[str, Any]) -> CommonHOutputAuthority | N
     if common is None:
         return None
     result = _read_common_proof(authority, CommonHOutputAuthority)
+    if common["photo_frame_cross"] is None:
+        expected = tuple(p["cross_fit"]["boundary_use"] for p in common["placements"]) if (
+            common["enclosing_member_indices"]) else ()
+        if result.member_boundary_uses != expected:
+            raise ValueError("global common H authority changed a member boundary use")
     if (result.placement_id != common["placement_id"]
             or list(result.member_placement_ids) != [p["placement_id"] for p in common["placements"]]):
         raise ValueError("common H authority changed member identities")

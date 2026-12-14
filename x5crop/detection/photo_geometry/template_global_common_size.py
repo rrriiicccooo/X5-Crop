@@ -81,6 +81,7 @@ class GlobalCommonSizeRecovery:
 def global_common_size_recovery_required(prepared,original,authority,*,source_output_count):
     """The complete global member proof precedes output sizing and content checks."""
     return (isinstance(original,CommonHOutput) and original.photo_frame_cross is None
+        and not original.enclosing_member_indices
         and original.native_photo_output_size_proof is None and original.failure is None
         and isinstance(authority,CommonHOutputAuthority) and authority.state==EvidenceState.SUPPORTED
         and authority.placement_id==original.placement_id

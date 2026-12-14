@@ -19,8 +19,9 @@ from x5crop.detection.photo_geometry.native_compartment_work import NativeCompar
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
     DividerOrdinalMeasurement, divider_stock_limits, divider_stock_trace_intervals, match_divider_stock_runs,
     measure_divider_barrier, measure_divider_ordinals,
-    plan_divider_stock, reserve_divider_ordinal_plan, source_divider_plans,
+    plan_divider_stock, registered_stock_attached, reserve_divider_ordinal_plan, source_divider_plans,
 )
+from x5crop.detection.photo_geometry.native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan
 from x5crop.detection.photo_geometry.native_divider_terminal_scene import measure_divider_terminal_scenes
 from x5crop.detection.photo_geometry.native_film_material import _distance, paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_divider_width import guarded_wall_id, guarded_width_evidence
@@ -223,7 +224,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         if not partition_order_agrees(*independent_order, proof, edges):
             raise ValueError('broad phase lost independent terminal and partition order')
     budget=_RasterWorkReplay(work_data)
-    reserve_divider_ordinal_plan(data.query,edges,data.points,data.raw_bands,budget)
+    resolutions = (*data.cross_resolutions, *data.broad_resolutions)
+    reserve_divider_ordinal_plan(data.query, edges, data.points, data.raw_bands, budget, resolutions=resolutions)
     optical = proof.clipped_optical
     if optical is not None:
         ends = read_optical_rgb(optical.source_end_rgb_hex, (2, len(data.query.trace_positions_px)))
@@ -236,9 +238,9 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         if measured != (optical, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('clipped optical compartments changed their complete original photo association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
-    source_plans = source_divider_plans(data.query, shape, edges, data.points, template.gap_prior_px.maximum)
+    source_plans, registered = source_divider_plans(data.query, shape, edges, data.points,
+        template.gap_prior_px.maximum, raw_bands=data.raw_bands, resolutions=resolutions)
     connected = proof.connected_optical
-    resolutions = (*data.cross_resolutions, *data.broad_resolutions)
     if connected is not None:
         if len(source_plans) >= template.count - 1:
             raise ValueError('connected divider proof replaced a complete registered divider plan')
@@ -252,7 +254,9 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         if measured != (connected, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
-    selected=plan_divider_stock(shape,data.query,all_edges,data.points,data.raw_bands,template.gap_prior_px.maximum,budget)
+    entrance = entrance_plan(source_plans, data.raw_bands, resolutions, all_edges, template.gap_prior_px.maximum)
+    selected = plan_divider_stock(shape, data.query, all_edges, data.points, data.raw_bands,
+                                  template.gap_prior_px.maximum, budget, registered=registered)
     stock=proof.stock
     if selected!=(stock.band_id,stock.sample_radius,stock.normal_windows):
         raise ValueError('divider reference changed its original dark stock read plan')
@@ -260,14 +264,19 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     rgb = _raw_rgb(stock.original_rgb_hex,(samples,1))
     if paired_stock_color_planes(rgb.reshape(-1,3).astype(float))!=stock.planes:
         raise ValueError('divider reference changed its original full RGB color hull')
-    intervals = divider_stock_trace_intervals(data.query, shape, source_plans, template.gap_prior_px.maximum)
+    intervals = divider_stock_trace_intervals(data.query, shape, source_plans, template.gap_prior_px.maximum,
+                                              entrance=entrance)
     reserve_stock_interval_registration(shape,data.query,stock,budget,row_intervals=intervals)
     short=SPEC.transition_gap_px(data.query.boundary_axis_scale_px_per_mm.maximum)
     runs=stock_candidate_runs(data.query,shape,stock,proof.stripe_medians_hex,minimum_length=2*short,
                              row_intervals=intervals)
     local = SPEC.local_window_px(data.query.boundary_axis_scale_px_per_mm.maximum)
     plans = match_divider_stock_runs(source_plans, runs, template.gap_prior_px.maximum, local)
-    if (len(plans)!=template.count-1 or plans!=tuple((read.original_face_pairs,read.plan) for read in proof.dividers)):
+    contact = entrance_contact(entrance, data.query, runs, proof.stripe_medians_hex, intervals, plans, template, budget)
+    if contact is not None:
+        plans = plans[1:]
+    if (len(plans) != template.count - 1 or not registered_stock_attached(registered, plans, runs, stock)
+            or plans != tuple((read.original_face_pairs, read.plan) for read in proof.dividers)):
         raise ValueError('divider ordinal proof changed its original ordered read zones')
     masks=[]
     planes=np.asarray(stock.planes)
@@ -285,6 +294,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     if scene_read is None or scene_read[2] != proof.partition:
         raise ValueError('divider proof changed its measured compartment or original scene association')
     _, cells, partition = scene_read
+    if not entrance_confirmed(contact, proof.dividers, cells, partition):
+        raise ValueError("divider proof lost the scanner entrance or its independent scene witnesses")
     witnesses=tuple((box,region) for box,region,_ in cells)
     positions=guarded_direct_positions(edges,original)
     reserve_guarded_ordinal_membership(budget,cells,positions)

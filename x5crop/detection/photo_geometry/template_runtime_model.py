@@ -1393,6 +1393,8 @@ class TemplatePlacementCompetition:
             or authority.member_placement_ids != tuple(p.placement_id for p in common.placements)
             or authority.photo_frame_scope_ids != (() if common.photo_frame_cross is None
                 else tuple(scope.scope_id for scope in common.photo_frame_cross.frame_scopes))
+            or common.photo_frame_cross is None and authority.member_boundary_uses != (
+                tuple(p.cross_fit.boundary_use for p in common.placements) if common.enclosing_member_indices else ())
             or common.placement_id in ids
         ):
             raise ValueError("common output and its member authority disagree")

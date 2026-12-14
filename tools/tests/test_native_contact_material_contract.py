@@ -20,6 +20,7 @@ from x5crop.detection.photo_geometry.native_contact_material import (
     NativeContactTextureObservation,
     _dense_texture_windows,
     _observe_dense_texture,
+    _registered_dense_plan,
     _validate_dense_texture_read,
     _validate_texture_read,
 )
@@ -111,6 +112,21 @@ class DenseContactMaterialTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete registered line"):
             _validate_dense_texture_read((first, replace(second, window=wrong)),
                                          self.plan, self.edge, self.traces)
+
+    def test_dense_plan_reserves_full_line_then_accounts_for_every_legal_alignment(self):
+        planned = _registered_dense_plan(self.plan, self.edge, self.traces)
+        spans = tuple(w.normal_stop - w.normal_start
+                      for _, w in _dense_texture_windows(self.plan, self.edge, self.traces))
+        self.assertTrue(spans)
+        self.assertEqual(planned.registered_normal_span, sum(spans))
+        maximum = self.plan.window_count_bound * (self.plan.normal_interval[1] - self.plan.normal_interval[0])
+        self.assertLess(planned.value_visits, self.plan.value_visits)
+        self.assertEqual(self.plan.value_visits - planned.value_visits,
+                         128 * 4 * self.plan.trace_step * (maximum - sum(spans)))
+        self.assertEqual(self.plan.temporary_bytes, planned.temporary_bytes)
+        for bad in (-1, True, maximum + 1):
+            with self.assertRaises(ValueError):
+                _ = replace(planned, registered_normal_span=bad).value_visits
 
     def test_actual_separator_breaks_dense_texture_even_with_photo_content(self):
         pixels = np.full((170, 260, 3), 2000, dtype=np.uint16)

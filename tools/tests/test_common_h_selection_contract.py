@@ -103,11 +103,41 @@ class CommonHSelectionContractTest(unittest.TestCase):
             self.assertEqual(singleton.best.boundary_use.value, "aperture_pair")
         # A uniquely authorized native aperture keeps its measured H, but
         # removing its competitors does not prove uniqueness in the full set.
-        authority = _authority(case)
+        # A support ledger with no canonical permission cannot be borrowed.
+        withheld = replace(cross, support_output_eligible=False)
+        members, views = common_h_fit_members(withheld, registration())
+        aperture = materialize_common_h_output(common.placements[:len(members)], views,
+                                               lane=_lane(), layout="horizontal")
+        partial = _phase, withheld, inputs, aperture
+        authority = _authority(partial)
         self.assertTrue(all(s.status == SupportFitStatus.RESOLVED
                             for s in authority.enclosing_support_competitions))
         self.assertEqual(authority.failure.gap, GateGap.CROSS_AUTHORITY_UNAVAILABLE)
-        self.assertIsNone(_select(case, authority, _clear_content(common)).selected_placement_id)
+        self.assertIsNone(_select(partial, authority, _clear_content(aperture)).selected_placement_id)
+        with self.assertRaisesRegex(ValueError, "retained fits"):
+            _authority((_phase, cross, inputs, aperture))
+
+    def test_full_source_common_window_covers_both_uses_of_each_measured_pair(self):
+        case = _case(support_pair=True)
+        _, cross, _, common = case
+        self.assertEqual(common.enclosing_member_indices, (2, 3))
+        self.assertEqual(tuple(common.placements[i].cross_fit for i in (2, 3)), cross.enclosing_support_fits)
+        self.assertEqual((common.work.projection_count, common.work.reused_projection_count), (4, 0))
+        authority = _authority(case)
+        self.assertEqual(authority.state, EvidenceState.SUPPORTED)
+        self.assertEqual(authority.boundary_use.value, "enclosing_support_pair")
+        for output in common.output_footprints:
+            self.assertEqual(tuple(item.assessment.boundary_use for item in output.member_budgets),
+                             authority.member_boundary_uses)
+            self.assertEqual(output.boundary_use, authority.boundary_use)
+        self.assertEqual(_select(case, authority, _clear_content(common)).selected_placement_id, common.placement_id)
+        with self.assertRaises(ValueError):
+            replace(common, enclosing_member_indices=(3, 2))
+        with self.assertRaises(ValueError):
+            replace(common, group_member_indices=((0, 1, 2), (0, 1)))
+        with self.assertRaises(ValueError):
+            replace(authority, member_boundary_uses=authority.member_boundary_uses[:-1])
+        self.assertIsNone(_select(case, _authority(case, coverage=None), _clear_content(common)).selected_placement_id)
 
     def test_aggregate_complete_with_unsearched_scope_has_no_coverage_or_winner(self):
         scope = enumerate_membership_scope(**_problem({"A": (0, 10), "B": (20, 30)}, ()))

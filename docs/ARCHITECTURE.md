@@ -1929,7 +1929,10 @@ containment 与完整输出预算；完整测量 receipt 不能代替该 adjacen
 读取。整段原生可行位置与角度决定读窗，沿原物理纹理单元的子格取窗，至少两个原采样区域须各有一列同号
 纹理贯穿完整线域且每个单元都有二维内容。真实 TIFF 外缘为同次加密读取提供统一响应门槛；新测位置的身份
 绑定原线，原峰及原线均继续保留。加密测量只使用先完成的材料和纹理读之后的余量，整带响应计一次，另按
-完整候选窗数、线域顶点和最大窗面积预留工作与内存。已开始的读取与相位保留共用原上限。普通报告重放
+完整候选窗数、线域顶点和最大窗面积预留工作与内存。准入后按原线、三区和两种网格对齐重建全部合法读窗，
+累计法向长度为 S。沿用整段响应和原线投影费用，每个预留候选按每个顶点 512 次访问核算两遍几何，
+窗口像素工作为 `128 × 4 × 测线步长 × S`。提前找到纹理也按全部合法窗计费。首次预检和内存峰值
+仍按全宽上限，只有读完后释放未用余量。已开始的读取与相位保留共用原上限。普通报告重放
 原查询、暗色连通、原测线和加密纹理窗口及费用；开发报告核对原候选范围和追加前的相位保留预算。
 接缝追加预留使用此时仍存活的上游测量与相位对象。已释放的测量临时峰值作为同一源的独立历史峰值，
 与追加测量峰值取最大，影响整源记录和上限核验。
@@ -3116,17 +3119,17 @@ holder 准入排除、权限缺口、连续吸收与相对选择须分别保留�
 自己的 Cross 状态、保护与固定裁切预算。
 
 `template_output.common_h_output_footprint` 在同一输出 owner 内核算固定 W 归属下的共同
-同一边界用途的需求。输入为各 H 解释自己的 placement 和完整 native output，保留独立 envelope、保护量与
+裁切需求。输入为各 H 解释自己的 placement 和完整 native output，保留独立 envelope、保护量与
 身份；逐帧合并全部 mandatory hull，requested 始终是同一 source 尺寸的一个固定矩形。
 共同中心取可见 mandatory 并集的轴对齐包围框中心，成员换序不改变框。每个成员分别重算实际共同
 窗口对其完整可见 mandatory 的包含，不复用 native 评价、不删除无法容纳的成员，也不扩大输出尺寸。
 源域、TIFF 截断和内部 lane 越界复用 native output 的同一合同。
-输入数量受原 `MAX_CROSS_PAIRS` 限制，缺项、重复、不同 W/slot/source 权限均拒绝。全图共同解释
-仍保持单一边界用途；逐照片集合可以保留同一照片的完整 aperture／enclosing 竞争，各成员预算保留
+输入数量受原 `MAX_CROSS_PAIRS` 限制，缺项、重复、不同 W/slot/source 权限均拒绝。全图及逐照片集合
+可在各自权限下保留同一照片的完整 aperture／enclosing 竞争，各成员预算保留
 自身边界用途，摘要只要包含 enclosing 就使用 enclosing，不能借首成员的 aperture 语义。
 该核算只证明所给集合的需求与预算。`template_common_output` 现从同一 Cross 求解器的两种完整分组
 视图生成共同输出：固定已确定的 W，完整 `CrossFit` 相同才复用；任一组支持不足、归属搜索未完整
-结束或边界用途不一致时不生成共同解释集。`local_refinement_scope_count` 记录实际进入的精修作用域，
+结束或边界用途无法完整核对时不生成共同解释集。`local_refinement_scope_count` 记录实际进入的精修作用域，
 即使该作用域没有拟合出新线也计数；零次不代表全部物理解释已穷尽。每个局部作用域保存原 anchor、
 完整 query 与逐 trace 的唯一最近选择、歧义或无候选状态，以及实际拟合和已登记 raw 覆盖。
 只有完整查询、无歧义、所有选择点已被原 raw 观察覆盖，且真实拟合被原角色/方向条件结构性拒绝时，
@@ -3142,6 +3145,15 @@ Cross 输入；未搜索的作用域或数值拟合失败不能因总 receipt �
 比例与直接 H 相容性、局部 aperture domain 和原 enclosing-support owner；后者使用原 Cross input 的
 fixed/canonical H，逐 pair 至多一次核验。存在 enclosing-support 解释时，普通 aperture 共同输出保持
 不可批准，不能借用其预算语义。逐成员检查数量受原 `MAX_CROSS_PAIRS` 限制，不新增像素查询。
+若全图直接边集合中同一对边还可以解释为扫描外框，且原 Cross 明确允许外框输出，
+则在两种原 aperture 映射之外按原序附上全部 `enclosing_support_fits`，以独立的
+`enclosing_member_indices` 标记。两类均须有无条件成员。依赖条件归属的外框只能与集合中
+完全相同的直接边对共同受保护。每对候选外框按原位置、测线、方向、覆盖和投影逐项复核，
+只有同一测量可覆盖该解释。保留独立的边界用途及成员预算，集合总数仍受原上限约束。
+这种全图集合不得仅用 aperture 成员收紧源高度、借用逐照片域、单成员投影或后置尺寸恢复。
+各成员按原尺寸和完整物理中心范围重新投影，所有格的共同窗口须逐一通过全体成员核验。
+普通与开发报告均保留原映射、外框索引、边界用途及费用，开发报告从原竞争集合重建全部成员。
+
 共同 enclosing 输出另从 Cross 已完成的完整 support candidate 集物化 `enclosing_support_fits`，不重新配对。
 Canonical Cross 必须显式授予 `support_output_eligible`；仅 conditional 视图产生的 ledger 不能授予该资格，
 唯一直接 aperture 的比例冲突分支也不允许被替代。新共同路径还要求全部成员无 conditional 依赖、无独立
@@ -4277,6 +4289,19 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 存在部分相交或多组登记时，每段保留全部命中边对，在它们和色段的共同区间中央读取一个长轴局部核，
 两端各保留一个过渡核。无共同读区时停止，不能按距离或模板选边。每道分隔均须以原 RGB 验证贯通，
 色域索引与剩余像素分别在测量前付费。普通报告重建全部登记对、读区和掩码，并逐像素用完整色域复核索引。
+
+`native_divider_leader.py` 对仅有两区直接暗带支持的原边对，要求另有唯一一条三区跨高度暗带，
+两面各自唯一关联到相应原边，才调度原读区。所有已有三区读区继续参与。同一跨高度暗带的原测线
+各在严格内部供样，半径为零。每组补读边对都须命中真实分隔，全部供样窗口须落在对应分隔的同一实测色段。
+直接边支持区数和角色权限保持不变。分隔规划另按每条原边、原材料带及关联记录各 512 次访问与字节预留。
+
+低坐标端额外登记一组零区支持且材料相矛盾的直接边对，并有唯一跨高度长暗带同向关联内侧边时，
+把首段读区延伸到 TIFF 起点。在所有原测线上，从同色扫描背景逐通道单调过渡到同一精确色值的片基，
+平台长度须超过片间距上限。接缝须落在原过渡域内且不超过宽核，后一色段内端同时命中两份原内侧边域，
+整体短于一格的最小宽度。只有完整登记恰好多一道且该道唯一对应上述接缝，才按片头核查。
+至少两道保留分隔必须分别接回同一精确外域，首张的全部实测画面证据均须在片头之后。
+复核前按原条带总行数与测线数的乘积 N 另付 `4096+96N` 次访问与 `8192+64N` 字节。
+报告保留全部原色中位数及费用，重放首段与分隔关联，黄金另从原 TIFF 重测。报告 schema 为 295。
 
 `native_partition_scene_inventory.py` 对完整原内容格先做几何分区，复读所有归属不明的格和每张照片
 三个区域的代表格。代表格及其同区备选格均无实测画面时，只补读该分区该区域全部未读格。每个区域仍须
@@ -5489,7 +5514,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_terminal_exterior_prefix.py`、`native_scanner_stock_partition.py`、`native_stock_raster_boundary.py` | 真实扫描背景、原生片基分隔及各格可见范围的独立测量 |
 | `photo_geometry/native_single_aperture.py`、`native_terminal_fragment_contacts.py` | 同一画面连接实际分隔和扫描末端的独立长边，以及早期扫描域的完整照片反证 |
 | `photo_geometry/native_partition_exterior.py` | 绑定已证实分隔与同源 TIFF 外缘，逐列核验完整外侧和固定框保护范围 |
-| `photo_geometry/native_divider_ordinal.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 原始分隔边对、片基连通分区、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
+| `photo_geometry/native_divider_ordinal.py`、`native_divider_leader.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 原始分隔边对、片头接缝、片基连通分区、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_connected_divider_ordinals.py`、`native_raster_divider_contact.py`、`native_partition_scene_inventory.py` | 原生片基供样、实测分隔、扫描轨与 TIFF 边缘接点、按物理分区复测真实场景与照片序号 |
 | `photo_geometry/native_terminal_partition_size.py` | 由首末格的实测接面、原内容格和独立分隔核验宽度及端格上下边 |

@@ -93,6 +93,7 @@ class NativeContactDenseTexturePlan:
     trace_step: int
     normal_step: int
     physical_vertex_count: int
+    registered_normal_span: int | None = None
 
     @property
     def trace_sampling_step(self):
@@ -111,9 +112,15 @@ class NativeContactDenseTexturePlan:
     def value_visits(self):
         trace_span = self.trace_interval[1] - self.trace_interval[0]
         normal_span = self.normal_interval[1] - self.normal_interval[0]
-        # A single full response and at most two alignments per trace cell.
-        return (8192 + 96 * self.sites + 32 * trace_span * self.physical_vertex_count + self.window_count_bound * (
-            256 * self.physical_vertex_count + 128 * 4 * self.trace_step * normal_span))
+        # Preflight every alignment at full size. Charge both geometry passes
+        # and every admissible window, even after an early successful crossing.
+        bound = self.window_count_bound * normal_span
+        span = self.registered_normal_span
+        if span is not None and (type(span) is not int or not 0 <= span <= bound):
+            raise ValueError("dense texture window extent exceeds its original line")
+        return (8192 + 96 * self.sites + 32 * trace_span * self.physical_vertex_count
+                + 512 * self.window_count_bound * self.physical_vertex_count
+                + 128 * 4 * self.trace_step * (bound if span is None else span))
 
     @property
     def temporary_bytes(self):
@@ -546,6 +553,12 @@ def _dense_texture_windows(plan, edge, lattice):
                 yield region, NativePhotoMaterialTextureWindow(plan.line_id, start, stop, first, last, depth)
 
 
+def _registered_dense_plan(plan, edge, lattice):
+    span = sum(window.normal_stop - window.normal_start
+               for _, window in _dense_texture_windows(plan, edge, lattice))
+    return replace(plan, registered_normal_span=span)
+
+
 def _dense_crossing_columns(response, plan, edge, cutoff):
     start, stop = plan.trace_interval
     first, last = plan.normal_interval
@@ -753,6 +766,7 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
         if (plan is None or spent + plan.value_visits > maximum_visits
                 or retained + plan.temporary_bytes > maximum_bytes):
             continue
+        plan = _registered_dense_plan(plan, edge, baseline.trace_positions_px)
         dense = read_dense_texture(plan, edge, baseline.trace_positions_px)
         read = NativeContactDenseTextureRead(plan, dense)
         dense_reads.append(read)
@@ -801,6 +815,7 @@ def _contact_stage(source_id, source_extent, width_range, direction, contacts, e
                     if (read_photo_span_dense is not None and dense_plan is not None
                             and spent + dense_plan.value_visits <= maximum_visits
                             and live + dense_plan.temporary_bytes <= maximum_bytes):
+                        dense_plan = _registered_dense_plan(dense_plan, edge, baseline.trace_positions_px)
                         dense = read_photo_span_dense(dense_plan, edge, baseline.trace_positions_px)
                         read = NativeContactDenseTextureRead(dense_plan, dense)
                         span_dense.append(read)

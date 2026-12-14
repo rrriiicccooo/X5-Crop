@@ -145,15 +145,18 @@ def _validate_common_h_output(value, extent, cross, registration, phase, native_
         if phase is not None and placement["sequence_fit"] != phase:
             raise ValueError("common H changed the retained phase fit")
     mapping = value["group_member_indices"]
+    enclosing = value["enclosing_member_indices"]
     if (not isinstance(mapping, list) or len(mapping) != 2
             or any(not isinstance(view, list) for view in mapping)
             or any(type(i) is not int or not 0 <= i < len(placements) for view in mapping for i in view)
-            or {i for view in mapping for i in view} != set(range(len(placements)))):
+            or not isinstance(enclosing, list)
+            or any(type(i) is not int or not 0 <= i < len(placements) for i in enclosing)
+            or {i for view in mapping for i in view} | set(enclosing) != set(range(len(placements)))):
         raise ValueError("common H lost its complete group mapping")
     if cross is not None:
         if not isinstance(cross, dict):
             raise ValueError("common H Cross competition is invalid")
-        if first["cross_fit"]["boundary_use"] == "enclosing_support_pair":
+        if enclosing or first["cross_fit"]["boundary_use"] == "enclosing_support_pair":
             from .report_validation import _read_common_proof
             from x5crop.detection.photo_geometry.template_cross_model import CrossFitCompetition
             from x5crop.detection.photo_geometry.template_common_output import common_h_fit_members

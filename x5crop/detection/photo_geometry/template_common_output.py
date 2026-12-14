@@ -361,7 +361,7 @@ class CommonHOutput:
                 or self.work.native_partial_projection_visit_bound or self.work.native_partial_projection_retained_byte_bound
                 or self.work.native_height_pair_evaluation_count
                 or self.native_photo_height_calibration is not None or self.outer_placement is not None
-                or self.enclosing_member_indices or isinstance(self.native_photo_output_size_proof,NativePhotoFrameOutputSizeProof)
+                or isinstance(self.native_photo_output_size_proof,NativePhotoFrameOutputSizeProof)
                 or self.work.native_output_size_measurement_visit_bound
                 or self.work.native_output_size_measurement_retained_byte_bound
                 or self.work.native_output_size_pair_evaluation_count
@@ -383,8 +383,13 @@ class CommonHOutput:
                or p.global_lattice_authority != first.global_lattice_authority
                for p in self.placements):
             raise ValueError("common H output requires fixed W and shared source authority")
-        if not frame_mode and any(p.cross_fit.boundary_use!=first.cross_fit.boundary_use for p in self.placements):
-            raise ValueError('global common output cannot borrow mixed Frame boundary membership')
+        if not frame_mode:
+            groups = set(i for view in self.group_member_indices for i in view)
+            if (self.enclosing_member_indices != _global_enclosing_indices(self.placements)
+                    or groups.intersection(self.enclosing_member_indices)
+                    or self.enclosing_member_indices and (self.native_photo_output_size_proof is not None
+                        or self.exterior_cross_stage is not None or self.work.reused_projection_count)):
+                raise ValueError("global common output changed its enclosing member scope")
         if self.failure is None:
             if (len(self.output_footprints) != first.output_slot_count
                     or self.work.common_output_evaluation_count != first.output_slot_count
@@ -468,6 +473,7 @@ class CommonHOutputAuthority:
     def __post_init__(self) -> None:
         count = len(self.member_placement_ids)
         frame_mode=bool(self.photo_frame_scope_ids)
+        mixed = bool(self.member_boundary_uses) and not frame_mode
         if (not self.placement_id or not (1 if frame_mode else 2) <= count <= MAX_CROSS_PAIRS
                 or len(set(self.member_placement_ids)) != count
                 or any(not isinstance(identity, str) or not identity for identity in self.member_placement_ids)
@@ -478,8 +484,10 @@ class CommonHOutputAuthority:
                 or not isinstance(self.boundary_use, OutputBoundaryUse)
                 or len(self.enclosing_support_aperture_authorities) != count
                 or len(self.enclosing_support_competitions) != (
+                    self.member_boundary_uses.count(OutputBoundaryUse.APERTURE_PAIR) if mixed else
                     count if self.boundary_use == OutputBoundaryUse.APERTURE_PAIR and not frame_mode else 0)
-                or self.member_boundary_uses and (not frame_mode or len(self.member_boundary_uses)!=count
+                or mixed and (len(set(self.member_boundary_uses)) != 2 or len(self.enclosing_support_competitions) < 2)
+                or self.member_boundary_uses and (len(self.member_boundary_uses)!=count
                     or any(not isinstance(use,OutputBoundaryUse) for use in self.member_boundary_uses)
                     or self.boundary_use!=(OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
                         if OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR in self.member_boundary_uses
@@ -495,15 +503,69 @@ class CommonHOutputAuthority:
             raise ValueError("common H authority lost its complete member proof")
         if self.state == EvidenceState.SUPPORTED and (
             self.membership_coverage is None
-            or any(item.status != SupportFitStatus.UNRESOLVED or item.best is not None
-                   for item in self.enclosing_support_competitions)
-            or ((self.boundary_use == OutputBoundaryUse.APERTURE_PAIR or frame_mode)
+            or any(item.status == SupportFitStatus.BOUND_EXCEEDED or not mixed and (
+                item.status != SupportFitStatus.UNRESOLVED or item.best is not None)
+                for item in self.enclosing_support_competitions)
+            or ((self.boundary_use == OutputBoundaryUse.APERTURE_PAIR or frame_mode or mixed)
                 and any(item.blocks_cross_resolution for item in self.aperture_aspect_ratio_authorities))
             or any(item.state == EvidenceState.CONTRADICTED for item in self.enclosing_support_aperture_authorities)
             or any(item is not None and item.state != EvidenceState.SUPPORTED
                    for item in self.direct_role_aperture_domain_authorities)
         ):
             raise ValueError("common H authority does not cover all interpretations")
+
+
+def _global_enclosing_indices(placements):
+    """A separate suffix preserves both original aperture group maps."""
+    uses = tuple(p.cross_fit.boundary_use for p in placements)
+    if len(set(uses)) == 1:
+        return ()
+    first = uses.index(OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR)
+    if first < 2 or any(use != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR for use in uses[first:]):
+        raise ValueError("global common output cannot borrow mixed Frame boundary membership")
+    return tuple(range(first, len(uses)))
+
+
+def _mixed_enclosing_members(cross, aperture):
+    # A direct pair can bound the whole carrier as well as the aperture.
+    # Include every original support fit in that case. Conditional members
+    # may enlarge the protected union, never supply either positive anchor.
+    support = cross.enclosing_support_fits
+    if (not cross.support_output_eligible or not support
+            or len(aperture) + len(support) > MAX_CROSS_PAIRS
+            or not any(not fit.conditional_family_ids for fit in aperture)
+            or not any(not fit.conditional_family_ids for fit in support)
+            or tuple(fit.direct_bindings for fit in support) != cross.support_pair_bindings):
+        return ()
+    pairs = {fit.direct_bindings for fit in aperture}
+    if (not any(fit.direct_bindings in pairs for fit in support)
+            or any(fit.conditional_family_ids and fit.direct_bindings not in pairs for fit in support)):
+        return ()
+    return support
+
+
+def _covered_enclosures(competitions, supports):
+    by_pair = {fit.direct_bindings: fit for fit in supports}
+    if len(by_pair) != len(supports) or supports and not any(item.best is not None for item in competitions):
+        return False
+    for item in competitions:
+        if (item.status == SupportFitStatus.UNRESOLVED and item.best is None
+                and item.runner_up is None and not item.candidates):
+            continue
+        candidate = item.best
+        if (item.status != SupportFitStatus.RESOLVED or candidate is None or item.candidates != (candidate,)
+                or item.evaluated_candidate_count != 1):
+            return False
+        fit = by_pair.get((candidate.top_binding, candidate.bottom_binding))
+        if (fit is None or fit.enclosing_support_pair != candidate.pair
+                or fit.shared_trace_support_count != candidate.shared_trace_support_count
+                or fit.independent_support_region_count != candidate.independent_support_region_count
+                or fit.selected_direction != replace(candidate.selected_direction,
+                    direction_id=fit.selected_direction.direction_id)
+                or fit.longitudinal_projection_authority != replace(candidate.longitudinal_projection_authority,
+                    authority_id=fit.longitudinal_projection_authority.authority_id)):
+            return False
+    return True
 
 
 def assess_common_h_output_authority(
@@ -521,13 +583,15 @@ def assess_common_h_output_authority(
     direct = phase.direct_role_binding_authority
     requires_domain = direct is not None and bool(direct.aperture_domain_required_role_indices)
     support_mode = common.placements[0].cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+    uses = tuple(p.cross_fit.boundary_use for p in common.placements)
+    enclosing = tuple(common.placements[i].cross_fit for i in common.enclosing_member_indices)
     centers = tuple(p.enclosing_support_aperture_authority for p in common.placements)
     if not all(common_member_center_authority_matches(p) for p in common.placements):
         raise ValueError("common H member center authority changed its physical support")
     aspects = tuple(reconcile_direct_aperture_height(
         cross.aperture_aspect_ratio_authority, placement.cross_fit.height_compatibility_px,
-    ) for placement in common.placements) if not support_mode else tuple(
-        cross_input.aperture_aspect_ratio_authority for _ in common.placements)
+    ) if placement.cross_fit.boundary_use == OutputBoundaryUse.APERTURE_PAIR else
+        cross_input.aperture_aspect_ratio_authority for placement in common.placements)
     domains = tuple(assess_direct_role_aperture_domain_authority(
         phase.best, placement.cross_fit, direct,
     ) if requires_domain else None for placement in common.placements)
@@ -545,7 +609,7 @@ def assess_common_h_output_authority(
         longitudinal_support_domain_groups_px=cross_input.longitudinal_support_domain_groups_px,
         minimum_shared_trace_support=cross_input.minimum_shared_trace_support,
         maximum_evaluated_candidates=1,
-    ) for p in common.placements)
+    ) for p in common.placements if p.cross_fit.boundary_use == OutputBoundaryUse.APERTURE_PAIR)
     failure = None
     state = EvidenceState.SUPPORTED
     if membership_coverage is None:
@@ -558,7 +622,7 @@ def assess_common_h_output_authority(
     elif not support_mode and any(item.blocks_cross_resolution for item in aspects):
         state = EvidenceState.CONTRADICTED
         failure = failure_fact(GateGap.APERTURE_ASPECT_RATIO_DIRECT_CONFLICT)
-    elif any(item.status != SupportFitStatus.UNRESOLVED or item.best is not None for item in support):
+    elif not _covered_enclosures(support, enclosing):
         state = EvidenceState.UNAVAILABLE
         failure = failure_fact(GateGap.CROSS_AUTHORITY_UNAVAILABLE,
                                detail="common aperture output does not cover an enclosing-support interpretation")
@@ -573,7 +637,8 @@ def assess_common_h_output_authority(
             )
     return CommonHOutputAuthority(
         common.placement_id, tuple(p.placement_id for p in common.placements), membership_coverage,
-        aspects, domains, support, common.placements[0].cross_fit.boundary_use, centers, state, failure,
+        aspects, domains, support, OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR if enclosing else uses[0],
+        centers, state, failure, member_boundary_uses=uses if enclosing else (),
     )
 
 
@@ -617,7 +682,7 @@ def common_h_fit_members(
         mapping.append(tuple(view_indices))
     if not 1 < len(members) <= MAX_CROSS_PAIRS:
         return None
-    return tuple(members), (mapping[0], mapping[1])
+    return (*members, *_mixed_enclosing_members(cross, members)), (mapping[0], mapping[1])
 
 
 def materialize_common_h_output(
@@ -629,7 +694,8 @@ def materialize_common_h_output(
     """Compose no candidates and read no pixels; share existing native outputs."""
     if not 1 < len(placements) <= MAX_CROSS_PAIRS:
         raise ValueError("common H materialization requires a bounded complete set")
-    support_mode = placements[0].cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
+    enclosing_indices = _global_enclosing_indices(placements)
+    support_mode = bool(enclosing_indices) or placements[0].cross_fit.boundary_use == OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
     if support_mode:
         placements = tuple(replace(p, enclosing_support_aperture_authority=common_member_center_authority(p.cross_fit))
                            for p in placements)
@@ -663,13 +729,14 @@ def materialize_common_h_output(
             common_outputs.append(common_h_output_footprint(placements, tuple(member[i] for member in native),
                 projections=tuple(member_projections) if support_mode else ()))
         outputs = tuple(common_outputs)
-        if support_mode and capture_projections is not None and any(not output.budget_supported for output in outputs):
+        if (support_mode and not enclosing_indices and capture_projections is not None
+                and any(not output.budget_supported for output in outputs)):
             capture_projections(tuple(member_projections))
     except ValueError as error:
         failure = failure_fact(GateGap.OUTPUT_FOOTPRINT_UNAVAILABLE, detail=str(error))
     return CommonHOutput(
         placement_id=run_local_id("common-h-output", tuple(p.placement_id for p in placements)),
-        placements=placements, group_member_indices=group_member_indices,
+        placements=placements, group_member_indices=group_member_indices, enclosing_member_indices=enclosing_indices,
         output_footprints=outputs, failure=failure,
         work=CommonHOutputWork(len(placements), reused, projections, evaluations,
                               common_evaluations, len(placements) * common_evaluations),
