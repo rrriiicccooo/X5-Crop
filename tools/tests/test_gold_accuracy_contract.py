@@ -32,8 +32,10 @@ from tools.regression.gold_analysis import (
 from tools.regression.diagnostic_cohort import DIAGNOSTIC_COHORT_PATH
 from tools.regression.gold_geometry import (
     GOLD_ACCEPTANCE_CONTRACT,
+    _has_frame_overlap,
     gold_frame_diagnostics,
     ordered_gold_mapping,
+    placement_proposal_gold_diagnostics,
     validate_approved_geometry,
     validate_proposal_coverage,
     validate_selected_candidate_coverage,
@@ -623,6 +625,44 @@ class GoldAccuracyContractTest(unittest.TestCase):
             validate_release_gold_task_result(_basis_aware_record(), _approved_report(output)),
             "approved_auto",
         )
+
+    def test_estimated_side_cannot_hide_an_entirely_missed_slot(self) -> None:
+        record = _basis_aware_record()
+        for first in (560.0, 640.0):
+            with self.subTest(first=first):
+                output = _output([[first, 0], [first + 560, 0], [first + 560, 560], [first, 560]])
+                proposal = {"placement_id": "runner", "state": "generated", "output_footprints": [output]}
+                report = {
+                    "photo_geometry": {
+                        "source_placement_proposal": {"state": "generated", "placement_ids": ["runner"]},
+                        "lanes": [{"placement_proposal": proposal, "alternative_placement_proposals": [],
+                                   "output_footprints": [output]}],
+                    },
+                    "output": {"finalization": {"output_footprints": [output]}},
+                }
+                for compare in (validate_proposal_coverage, validate_selected_candidate_coverage,
+                                validate_approved_geometry):
+                    with self.assertRaisesRegex(ValueError, "slot 1 has no area in common"):
+                        compare(record, report)
+                label = placement_proposal_gold_diagnostics(record, proposal)
+                self.assertEqual(label["geometry_conformance"], "unsafe")
+                frame, = label["frame_diagnostics"]
+                self.assertFalse(frame["has_frame_overlap"])
+                self.assertEqual(frame["inward_failure_sides"], [])
+                self.assertEqual(frame["inward_failure_witnesses"], [])
+
+    def test_frame_correspondence_uses_both_polygons_without_a_minimum_fraction(self) -> None:
+        box = [[0, 0], [10, 0], [10, 10], [0, 10]]
+        for first, expected in ((13, ()), (12, ()), (11.9999, (0,))):
+            # Its bounding box overlaps, but the oblique edge may separate the interiors.
+            clipped = [[8, first], [first, 8], [15, 8], [15, 15], [8, 15]]
+            with self.subTest(first=first):
+                self.assertEqual(_has_frame_overlap(clipped, box), bool(expected))
+                self.assertEqual(_has_frame_overlap(box, clipped[::-1]), bool(expected))
+                self.assertEqual(
+                    ordered_gold_mapping([_frame(box)], [_output(clipped)], "horizontal", [frozenset()]),
+                    expected,
+                )
 
     def test_directly_visible_gold_requires_safe_crop_not_detector_line_match(
         self,

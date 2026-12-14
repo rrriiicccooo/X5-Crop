@@ -63,8 +63,8 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v46"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v48"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v47"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v49"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -2978,6 +2978,10 @@ def _analysis_identity() -> dict[str, Any]:
     }
 
 
+def _unsafe_frame(frame: dict[str, Any]) -> bool:
+    return not frame["has_frame_overlap"] or bool(frame["inward_failure_sides"])
+
+
 def _count_variant_diagnostics(
     records: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -2992,12 +2996,12 @@ def _count_variant_diagnostics(
         proposal_frame_states: dict[str, dict[str, str]] = defaultdict(dict)
         for member in members:
             for frame in member["frame_candidate_geometry_diagnostics"]:
-                unsafe = bool(frame["inward_failure_sides"])
+                unsafe = _unsafe_frame(frame)
                 frame_states[str(frame["physical_frame_id"])][
                     str(member["sample_id"])
                 ] = "unsafe" if unsafe else "safe"
             for frame in member["frame_proposal_geometry_diagnostics"]:
-                unsafe = bool(frame["inward_failure_sides"])
+                unsafe = _unsafe_frame(frame)
                 proposal_frame_states[str(frame["physical_frame_id"])][
                     str(member["sample_id"])
                 ] = "unsafe" if unsafe else "safe"
@@ -3151,7 +3155,7 @@ def _summary(
             "unsafe_frame_diagnostics": [
                 frame
                 for frame in record["frame_candidate_geometry_diagnostics"]
-                if frame["inward_failure_sides"]
+                if _unsafe_frame(frame)
             ],
         }
         for record in completed

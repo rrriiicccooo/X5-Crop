@@ -408,6 +408,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
                 {
                     "frame_index": 1,
                     "physical_frame_id": physical_frame_id,
+                    "has_frame_overlap": True,
                     "inward_failure_sides": (
                         ["sequence_start"] if proposal_frame_unsafe else []
                     ),
@@ -417,6 +418,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
                 {
                     "frame_index": 1,
                     "physical_frame_id": physical_frame_id,
+                    "has_frame_overlap": True,
                     "inward_failure_sides": (
                         ["sequence_start"] if frame_unsafe else []
                     ),
@@ -475,6 +477,20 @@ class GoldAnalysisContractTest(unittest.TestCase):
         self.assertEqual(task["complete_common_output_count"], 0)
         self.assertEqual([task[group + "_count"] for group in (
             "coordinate_or_coverage_members", "mixed_sign_members", "unbound_holder_terminal_members")], [1, 1, 1])
+
+    def test_missed_slot_survives_unsafe_summary_and_count_comparison(self) -> None:
+        records = [self._analysis_record(
+            name, source_sha256="a" * 64, role="nominal", decision="approved_auto",
+            candidate=state, proposal=state, unsafe_auto=state == "unsafe", physical_frame_id="B1|B2",
+        ) for name, state in (("miss", "unsafe"), ("hit", "safe"))]
+        for kind in ("candidate", "proposal"):
+            frame, = records[0][f"frame_{kind}_geometry_diagnostics"]
+            frame.update(has_frame_overlap=False, inward_failure_sides=[])
+        summary = _summary(records, {"fixture": True})
+        failure, = summary["unsafe_approved_auto_diagnostics"]
+        self.assertEqual(failure["unsafe_frame_diagnostics"], records[0]["frame_candidate_geometry_diagnostics"])
+        self.assertEqual(summary["count_variant_candidate_safety_mismatch_count"], 1)
+        self.assertEqual(summary["count_variant_proposal_safety_mismatch_count"], 1)
 
     def test_summary_separates_unsafe_auto_from_review_candidate(self) -> None:
         shared_sha = "a" * 64

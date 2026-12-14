@@ -5694,7 +5694,11 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
   Orientation-normalized canonical 坐标。`tools/regression/gold_geometry.py` 是验收映射的唯一 owner，必须
   用冻结的 `raw_to_canonical` affine 将全部人工几何恰好转换一次，再进行 proposal、candidate 或正式输出
   比较。源截断 polygon 可能不是四边形；真实人工 boundary line 确定物理轴与逐侧权限，不能按 polygon
-  顶点序号猜测 START/END/TOP/BOTTOM。完整包含确认 polygon 时，各种权限组合均通过向内检查；否则
+  顶点序号猜测 START/END/TOP/BOTTOM。对每个有人工几何的格位，先验证同一序号的实际源内裁切与
+  确认 polygon 有正面积交集。沿两个凸多边形的全部非零边法向分别检查投影，只有接点、共边或
+  外接矩形相交均不够。不设覆盖率下限，不把人工估计边升级为保护边，也不从相邻格借用画面。
+  黄金分析 record v47 的 `has_frame_overlap` 独立记录这一结果，summary v49 的危险逐格诊断和同源
+  不同格数比较同时检查对应关系与逐侧保护。完整包含确认 polygon 时，各种权限组合均通过向内检查；否则
   逐条检查属于受保护侧的输出边半平面是否包含全部实际确认顶点，且每个受保护侧都必须实际参与检查。
   未裁剪的人工物理线可以延伸到 TIFF 外，不能因此要求输出超出已冻结的源内 polygon。判定与逐侧诊断
   使用同一检查，不修改确认坐标、不补齐源外内容，也不增加亚像素容差。

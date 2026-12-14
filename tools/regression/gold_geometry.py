@@ -359,6 +359,33 @@ def _contains_polygon(
     return all(_contains_point(outer, point) for point in inner)
 
 
+def _has_frame_overlap(
+    output: Sequence[Sequence[float]],
+    gold: Sequence[Sequence[float]],
+) -> bool:
+    """Require common interior of the two source-clipped convex polygons.
+
+    Test normals from both polygons. Project relative to each edge origin
+    so collinear contact alone cannot count as a photographed area.
+    This is independent of which inward half-planes are protected.
+    """
+    for polygon in (output, gold):
+        if len(polygon) < 3 or not all(math.isfinite(v) for point in polygon for v in point):
+            return False
+        if all(x == polygon[0][0] and y == polygon[0][1] for x, y in polygon):
+            return False
+        for start, end in zip(polygon, (*polygon[1:], polygon[0]), strict=True):
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            if dx == dy == 0:
+                continue
+            normal = (-dy, dx)
+            lo, hi = _projection_bounds(output, normal, origin=start)
+            lower, upper = _projection_bounds(gold, normal, origin=start)
+            if max(lo, lower) >= min(hi, upper):
+                return False
+    return True
+
+
 def _respects_blocking_sides(
     output: Sequence[Sequence[float]],
     gold: Sequence[Sequence[float]],
@@ -533,8 +560,10 @@ def _mean_edge_axis(
 def _projection_bounds(
     polygon: Sequence[Sequence[float]],
     axis: tuple[float, float],
+    *,
+    origin: Sequence[float] = (0.0, 0.0),
 ) -> tuple[float, float]:
-    values = tuple(point[0] * axis[0] + point[1] * axis[1] for point in polygon)
+    values = tuple((x - origin[0]) * axis[0] + (y - origin[1]) * axis[1] for x, y in polygon)
     return min(values), max(values)
 
 
@@ -735,7 +764,8 @@ def ordered_gold_mapping(
         matches = tuple(
             index
             for index in range(next_output, len(output_geometries))
-            if _respects_blocking_sides(
+            if _has_frame_overlap(output_geometries[index]["required_source_footprint"], polygon)
+            and _respects_blocking_sides(
                 output_geometries[index]["required_source_footprint"],
                 polygon,
                 strip_orientation,
@@ -797,6 +827,11 @@ def _slot_aware_gold_mapping(
         if not blocking_sides.issubset(FRAME_SIDES):
             return ()
         output_index = ordinal - 1
+        if not _has_frame_overlap(
+            output_geometries[output_index]["required_source_footprint"],
+            frame["polygon_source_pixel_center_coordinates"],
+        ):
+            raise ValueError(f"slot {ordinal} has no area in common with its corresponding frame")
         if not _respects_blocking_sides(
             output_geometries[output_index]["required_source_footprint"],
             frame["polygon_source_pixel_center_coordinates"],
@@ -823,11 +858,10 @@ def _validate_directional_geometry(
     frames = gold["frames"]
     accuracy_sides = _accuracy_sides_by_frame(gold, frames)
     _validate_fixed_size_outputs(gold, outputs)
-    mapping = _slot_aware_gold_mapping(
-        gold,
-        outputs,
-        accuracy_sides,
-    )
+    try:
+        mapping = _slot_aware_gold_mapping(gold, outputs, accuracy_sides)
+    except ValueError as error:
+        raise ValueError(f"{sample_id} {subject} {error}") from error
     if len(mapping) != len(frames):
         raise ValueError(
             f"{sample_id} {subject} crosses user-confirmed inward baseline"
@@ -952,6 +986,7 @@ def _gold_frame_diagnostics(
         diagnostics.append(
             {
                 "frame_index": frame_index,
+                "has_frame_overlap": _has_frame_overlap(output, polygon),
                 "inward_failure_sides": list(inward_failures),
                 "inward_failure_witnesses": list(_blocking_half_plane_failures(
                     output, polygon, frozenset(inward_failures),
