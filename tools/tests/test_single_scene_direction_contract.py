@@ -32,7 +32,8 @@ class SingleSceneDirectionTest(TestCase):
                 self.rgb[top:top + 16, left:left + 16] = tile[:, :, None]
                 self.cells.append(Row(observation_id=ObservationId(f"body:{left}:{top}"), source_cells=(box,)))
         self.occupancy = Row(lane_id="lane", occupied_cell_count=len(self.cells), observations=self.cells)
-        self.raw = {ObservationId(str(t)): Row(query_id="query", trace_coordinate_px=t, peak_source=object(),
+        self.raw = {ObservationId(str(t)): Row(transition_id=ObservationId(str(t)), query_id="query",
+            trace_coordinate_px=t, peak_source=object(),
             polarity=1, physical_position_interval_px=FiniteInterval(143., 146.)) for t in self.query.trace_positions_px}
         self.edge = Row(observation_id=ObservationId("opening"), transition_ids=tuple(self.raw), polarity=1,
             trace_coordinates_px=self.query.trace_positions_px, measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
