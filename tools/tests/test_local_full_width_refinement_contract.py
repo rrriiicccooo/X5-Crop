@@ -164,6 +164,36 @@ def _widen_binding_full(fit, role_index: int, full: FiniteInterval):
 
 
 class LocalFullWidthRefinementContractTest(unittest.TestCase):
+    def test_local_separator_protection_cannot_supply_the_missing_width(self):
+        for direction in (1, -1):
+            for missing in (0, 1):
+                with self.subTest(direction=direction, missing=missing):
+                    fit = _fit(missing=(missing,), direction=direction)
+                    fixed = 1 - missing
+                    positions = fit.model_role_positions_px
+                    delta = direction * (4 if missing == 0 else -4)
+                    original = positions[fixed]
+                    protected = FiniteInterval(min(original, original + delta), max(original, original + delta))
+                    fit = _widen_binding_full(fit, fixed, protected)
+                    roles = (BoundaryRole.START, BoundaryRole.END)
+                    anchor = _line(f"sequence:{fixed}", original, roles[fixed])
+                    short = _line("short", positions[missing] + delta, roles[missing])
+                    actual = _line("measured", positions[missing], roles[missing])
+                    # The protection span admits both. Do not use the veto
+                    # to promote the other line from an ambiguous set.
+                    for candidates in ((anchor, short), (anchor, actual, short)):
+                        result = _refine_local_role_bindings(fit, candidates, ())
+                        self.assertEqual(result.fit, fit)
+                        self.assertEqual(result.binding_count, 0)
+                    accepted = _refine_local_role_bindings(fit, (anchor, actual), ())
+                    self.assertEqual(accepted.binding_count, 1)
+                    self.assertEqual(accepted.fit.role_bindings[fixed].full_position_interval_px, protected)
+                    # A genuine full native interval may independently reach
+                    # the same position. Preserve that uncertainty too.
+                    wide = replace(anchor, full_position_interval_px=FiniteInterval(
+                        protected.minimum - 1., protected.maximum + 1.))
+                    self.assertEqual(_refine_local_role_bindings(fit, (wide, short), ()).binding_count, 1)
+
     def test_unique_missing_end_uses_full_native_width_for_both_directions(self):
         for direction in (1, -1):
             with self.subTest(direction=direction):

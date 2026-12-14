@@ -29,13 +29,15 @@ def local_width_interval_stage_work_bound(observation_count: int, role_count: in
 
     Each eligible observation belongs to at most one role.  Its intrinsic
     and complete candidate views index it at most twice; a pair query scans
-    starts only, never a start/end product.
+    starts only, never a start/end product. A single original-edge map
+    supports at most one separator and one frame check per role.
     """
     if (type(observation_count) is not int or observation_count < 0
             or type(role_count) is not int or role_count <= 0 or role_count % 2):
         raise ValueError("local width work requires bounded observation/role counts")
     depth = max(1, observation_count.bit_length())
-    return (256 * role_count + 32 * observation_count * depth
+    return (2 * observation_count + 64 * role_count
+            + 256 * role_count + 32 * observation_count * depth
             + (2 * observation_count + 2 * role_count) * (16 + 4 * depth))
 
 

@@ -233,6 +233,8 @@ output, change the confirmed count, or remove a blank exposure.
 X5 Crop checks where a dark band lies to avoid sampling the film leader or a bright stripe as the film base
 between photos. If two weak edges appear in separate parts of the scan and neither can be located independently,
 their spacing alone cannot establish that they belong to the same photo.
+When filling in a missing edge, X5 Crop checks the photo width against the original edge measurements.
+The crop may include part of the gap between photos, but that gap does not count toward the photo width.
 For a single exposure, the same edge may look like either the beginning or the end of the photo. X5 Crop can check
 the original colors and image texture on both sides. If the image signal continues through two distinct areas of
 texture, X5 Crop checks the scan background above and below both areas. It checks each column for pixels that may

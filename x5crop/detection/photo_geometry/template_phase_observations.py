@@ -1263,14 +1263,35 @@ def _refine_local_role_bindings(
     original_edges = None
     partition_attempts = 0
 
-    def blocked(index, fact):
-        nonlocal original_edges, partition_attempts
-        if ordinal_roles is None or bindings[index] is not None:
-            return False
+    def original(observation_id: ObservationId) -> BoundaryEdgeObservation | None:
+        nonlocal original_edges, width_interval_work, width_interval_peak
         if original_edges is None:
             original_edges = {e.observation_id: e for e in registered_observations}
+            width_interval_work += 2 * len(registered_observations)
+            width_interval_peak = max(width_interval_peak, width_interval_base_bytes)
+        return original_edges.get(observation_id)
+
+    def measured_interval(item: SequenceRoleBinding | _candidate_model._AnchorFact) -> FiniteInterval:
+        edge = original(item.observation_id)
+        if edge is not None:
+            return edge.effective_full_position_interval_px
+        # A fixed anchor may be outside this local registration. Keep its
+        # existing full interval and still check the newly proposed side.
+        return item.full_position_interval_px if isinstance(item, SequenceRoleBinding) else item.full_interval_px
+
+    def native_pair_possible(left, right) -> bool:
+        # A local separator centre protects output. After uniqueness, require
+        # that the registered edges themselves can still bound one photo.
+        nonlocal width_interval_work
+        width_interval_work += 32
+        return width_compatible(measured_interval(left), measured_interval(right))
+
+    def blocked(index, fact):
+        nonlocal partition_attempts
+        if ordinal_roles is None or bindings[index] is not None:
+            return False
         partition_attempts += 1
-        return ordinal_roles.contradicts_local_binding(fit.template, index, original_edges.get(fact.observation_id),
+        return ordinal_roles.contradicts_local_binding(fit.template, index, original(fact.observation_id),
                                                        binding_for(fact), transition_guard_px)
 
     # A source-spanning separator is an atomic END -> material -> START fact.
@@ -1365,6 +1386,12 @@ def _refine_local_role_bindings(
         left_id, right_id = next(iter(pairs))
         left_role = 2 * adjacency_index + 1
         right_role = left_role + 1
+        left_start, right_end = bindings[left_role - 1], bindings[right_role + 1]
+        if ((bindings[left_role] is None and left_start is not None
+             and not native_pair_possible(left_start, by_id[left_id]))
+                or (bindings[right_role] is None and right_end is not None
+                    and not native_pair_possible(by_id[right_id], right_end))):
+            continue
         if blocked(left_role, by_id[left_id]) or blocked(right_role, by_id[right_id]):
             continue
         if bindings[left_role] is None:
@@ -1468,7 +1495,7 @@ def _refine_local_role_bindings(
                     if (left.last_direct_trace_px < right.first_direct_trace_px
                             or right.last_direct_trace_px < left.first_direct_trace_px):
                         continue
-                if blocked(start_index, pair[0]) or blocked(end_index, pair[1]):
+                if not native_pair_possible(left, right) or blocked(start_index, left) or blocked(end_index, right):
                     continue
                 bind(start_index, pair[0])
                 bind(end_index, pair[1])
@@ -1504,7 +1531,7 @@ def _refine_local_role_bindings(
                     other=end,
                     missing_start=True,
                 )
-            if candidate is not None and not blocked(start_index, candidate):
+            if candidate is not None and native_pair_possible(candidate, end) and not blocked(start_index, candidate):
                 bind(start_index, candidate)
         elif end is None:
             candidate = unique_missing(
@@ -1518,7 +1545,7 @@ def _refine_local_role_bindings(
                     other=start,
                     missing_start=False,
                 )
-            if candidate is not None and not blocked(end_index, candidate):
+            if candidate is not None and native_pair_possible(start, candidate) and not blocked(end_index, candidate):
                 bind(end_index, candidate)
 
     added = tuple(
