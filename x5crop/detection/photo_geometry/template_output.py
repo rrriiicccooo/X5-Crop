@@ -722,11 +722,9 @@ def _frame_boundary_residuals(
                 extrapolation = direction_departure(role, state_slope, sequence_span)
                 signed_departures[role] = departure
                 base[role] += departure + extrapolation
-                observed = _support_observed_direction(binding)
-                state_slopes[role] = 0.0 if observed is None else max(
-                    abs(math.tan(math.radians(angle)) - state_slope)
-                    for angle in (observed.minimum, observed.maximum)
-                )
+                limits = support_limits[role]
+                state_slopes[role] = 0.0 if limits is None else max(
+                    abs(limits[2] - state_slope), abs(limits[3] - state_slope))
             elif cross_positions[role]:
                 positions = cross_positions[role]
                 departure = (source_position - min(positions) if role == BoundaryRole.TOP
@@ -767,27 +765,21 @@ def _frame_boundary_residuals(
             if denominator <= 0.0:
                 raise ValueError("support protection has no bounded two-axis closure")
             support_closure = ((rx + m * ry) / denominator, (ry + n * rx) / denominator)
+            # Validate the common outer span once. Only START/END determine
+            # admission below. Cross is projected at each state's actual ends
+            # after the ledger closes, including newly admitted raw traces.
+            FiniteInterval(sequence_span.minimum - support_closure[0],
+                           sequence_span.maximum + support_closure[0])
         expansions = []
-        for state, base, slope, signed in zip(states, bases, slopes, departures, strict=True):
+        for slope, signed in zip(slopes, departures, strict=True):
             if support_closure is None:
-                dx, dy = _aperture_protection_closure(signed, slope)
+                _, dy = _aperture_protection_closure(signed, slope)
             else:
-                dx, dy = support_closure
-            expansion = {role: PIXEL_CENTER_EXTENT_PX + max(
-                0.0, signed[role] + slope[role] * (
-                    dy if role in {BoundaryRole.START, BoundaryRole.END} else dx
-                ),
-            ) for role in _ROLES}
-            if enclosing:
-                # Shared slope already rotates the output line. Only the
-                # observed direction outside its measured trace domain adds
-                # intercept protection; in-domain slope is never added twice.
-                expanded_support = FiniteInterval(sequence_span.minimum - dx, sequence_span.maximum + dx)
-                for role in bindings:
-                    expansion[role] = PIXEL_CENTER_EXTENT_PX + signed[role] + direction_departure(
-                        role, float(state.enclosing_support_slope), expanded_support,
-                    )
-            expansions.append(expansion)
+                dy = support_closure[1]
+            expansions.append({
+                role: PIXEL_CENTER_EXTENT_PX + max(0.0, signed[role] + slope[role] * dy)
+                for role in (BoundaryRole.START, BoundaryRole.END)
+            })
         endpoints = tuple(
             value for state, expansion in zip(states, expansions, strict=True)
             for value in (state.sequence_start_px - direction * expansion[BoundaryRole.START],

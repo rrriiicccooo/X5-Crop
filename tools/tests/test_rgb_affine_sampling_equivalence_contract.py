@@ -477,6 +477,8 @@ class RgbAffineSamplingEquivalenceContractTest(unittest.TestCase):
             self.assertEqual(output.shape, (height, 29, 3))
             # The only advanced-index temporary is one uint16 channel gather.
             indices = next((buffer for buffer in scratch if buffer.dtype == np.dtype("intp")), None)
+            if indices is not None:
+                self.assertEqual(indices.shape[0], 2)
             gather = 0 if indices is None else np.dtype("uint16").itemsize * indices[0].size
             self.assertLessEqual(
                 sum(buffer.nbytes for buffer in scratch) + gather,

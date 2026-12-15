@@ -64,8 +64,8 @@ from .gold_native_association import native_association_diagnostic
 from .gold_native_connections import native_local_connection_diagnostic
 
 
-ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v47"
-ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v49"
+ANALYSIS_RECORD_SCHEMA = "x5crop_development_gold_analysis_record_v48"
+ANALYSIS_SUMMARY_SCHEMA = "x5crop_development_gold_analysis_summary_v50"
 RETAINED_PLACEMENT_SCOPE = "retained_canonical_conditional_independent_phase_source_size_review_native_member_review_complete_common_output_and_window_center_review"
 STAGE_INDEX_CONTRACT = "x5crop_gold_optimization_stage_index_v1"
 STAGE_ONE_MAX_LATTICE_RESIDUAL_FRACTION = 0.02
@@ -1152,6 +1152,15 @@ def _frame_diagnostics_with_physical_identity(
     return results
 
 
+def _reference_frame_ordinals(record: dict[str, Any]) -> dict[str, int]:
+    """Keep the reference slot even when there is no candidate to compare."""
+    frames = _frame_diagnostics_with_physical_identity(record, record["confirmed_geometry"]["frames"])
+    result = {frame["physical_frame_id"]: frame["frame_index"] for frame in frames}
+    if len(result) != len(frames):
+        raise ValueError("duplicate physical frame in count variant")
+    return result
+
+
 def _retained_placement_gold_labels(
     record: dict[str, Any], lane: dict[str, Any],
 ) -> list[dict[str, Any]]:
@@ -1687,6 +1696,7 @@ def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | N
     ]["state"]
     return {
         "record_schema": ANALYSIS_RECORD_SCHEMA,
+        "reference_frame_ordinals": _reference_frame_ordinals(record),
         "sample_id": record["sample_id"],
         "source_sha256": record["source_sha256"],
         "format_id": record["format_id"],
@@ -2985,6 +2995,54 @@ def _unsafe_frame(frame: dict[str, Any]) -> bool:
     return not frame["has_frame_overlap"] or bool(frame["inward_failure_sides"])
 
 
+def _shared_frame_audit(members: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compare outcomes by reference pair, never by matching slot numbers."""
+    groups = defaultdict(dict)
+    for member in sorted(members, key=lambda item: (item["count"], item["sample_id"])):
+        task = member["sample_id"]
+        for identity, ordinal in member["reference_frame_ordinals"].items():
+            groups[identity][task] = {"frame_index": ordinal, "proposal": None, "candidate": None}
+        for kind in ("proposal", "candidate"):
+            for frame in member[f"frame_{kind}_geometry_diagnostics"]:
+                row = groups[frame["physical_frame_id"]].get(task)
+                if row is None or row["frame_index"] != frame["frame_index"] or row[kind] is not None:
+                    raise ValueError("count variant lost the unique reference ordinal")
+                row[kind] = {
+                    "state": "unsafe" if _unsafe_frame(frame) else "safe",
+                    "has_frame_overlap": frame["has_frame_overlap"],
+                    "inward_failure_sides": frame["inward_failure_sides"],
+                    "expansion_px_by_side": frame.get("expansion_px_by_side", {}),
+                }
+
+    comparisons = []
+    for identity, rows in sorted(groups.items()):
+        if len(rows) < 2:
+            continue
+        # The smallest count is a reporting origin only. Neither its ordinal
+        # nor its chosen crop constrains any other task.
+        first = next(iter(rows.values()))["frame_index"]
+        for row in rows.values():
+            row["ordinal_offset"] = row["frame_index"] - first
+        comparison = {"physical_frame_id": identity, "tasks": rows}
+        for kind in ("proposal", "candidate"):
+            observed = [row[kind] for row in rows.values() if row[kind] is not None]
+            comparison[f"{kind}_unsafe_task_ids"] = [
+                task for task, row in rows.items()
+                if row[kind] is not None and row[kind]["state"] == "unsafe"
+            ]
+            sides = defaultdict(list)
+            for observation in observed:
+                for side, value in observation["expansion_px_by_side"].items():
+                    if value is not None:
+                        sides[side].append(value)
+            comparison[f"{kind}_expansion_spread_px"] = {
+                side: max(values) - min(values) for side, values in sides.items()
+                if len(values) >= 2
+            }
+        comparisons.append(comparison)
+    return comparisons
+
+
 def _count_variant_diagnostics(
     records: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -2995,38 +3053,23 @@ def _count_variant_diagnostics(
     for source_sha, members in sorted(by_source.items()):
         if len(members) < 2:
             continue
-        frame_states: dict[str, dict[str, str]] = defaultdict(dict)
-        proposal_frame_states: dict[str, dict[str, str]] = defaultdict(dict)
-        for member in members:
-            for frame in member["frame_candidate_geometry_diagnostics"]:
-                unsafe = _unsafe_frame(frame)
-                frame_states[str(frame["physical_frame_id"])][
-                    str(member["sample_id"])
-                ] = "unsafe" if unsafe else "safe"
-            for frame in member["frame_proposal_geometry_diagnostics"]:
-                unsafe = _unsafe_frame(frame)
-                proposal_frame_states[str(frame["physical_frame_id"])][
-                    str(member["sample_id"])
-                ] = "unsafe" if unsafe else "safe"
-        mismatches = [
-            {
-                "physical_frame_id": identity,
-                "task_states": dict(sorted(states.items())),
-            }
-            for identity, states in sorted(frame_states.items())
-            if len(states) > 1 and set(states.values()) == {"safe", "unsafe"}
-        ]
-        proposal_mismatches = [
-            {
-                "physical_frame_id": identity,
-                "task_states": dict(sorted(states.items())),
-            }
-            for identity, states in sorted(proposal_frame_states.items())
-            if len(states) > 1 and set(states.values()) == {"safe", "unsafe"}
-        ]
+        shared = _shared_frame_audit(members)
+
+        def mismatches(kind):
+            result = []
+            for comparison in shared:
+                states = {task: row[kind]["state"]
+                          for task, row in sorted(comparison["tasks"].items()) if row[kind] is not None}
+                if set(states.values()) == {"safe", "unsafe"}:
+                    result.append({"physical_frame_id": comparison["physical_frame_id"], "task_states": states})
+            return result
+
+        candidate_mismatches = mismatches("candidate")
+        proposal_mismatches = mismatches("proposal")
         diagnostics.append(
             {
                 "source_sha256": source_sha,
+                "shared_frames": shared,
                 "tasks": [
                     {
                         "sample_id": member["sample_id"],
@@ -3048,7 +3091,7 @@ def _count_variant_diagnostics(
                         key=lambda item: str(item["sample_id"]),
                     )
                 ],
-                "shared_frame_safety_mismatches": mismatches,
+                "shared_frame_safety_mismatches": candidate_mismatches,
                 "shared_frame_proposal_safety_mismatches": proposal_mismatches,
                 "proposal_safety_mismatch": bool(proposal_mismatches),
                 "proposal_availability_mismatch": len(
@@ -3058,7 +3101,7 @@ def _count_variant_diagnostics(
                     }
                 )
                 > 1,
-                "candidate_safety_mismatch": bool(mismatches),
+                "candidate_safety_mismatch": bool(candidate_mismatches),
                 "candidate_availability_mismatch": len(
                     {
                         member["candidate_geometry_conformance"]
@@ -3332,6 +3375,11 @@ def _summary(
         "count_variant_candidate_safety_mismatch_count": sum(
             item["candidate_safety_mismatch"] for item in variants
         ),
+        "count_variant_shared_frame_count": sum(len(v["shared_frames"]) for v in variants),
+        "count_variant_shared_frame_unsafe_counts": {
+            kind: sum(bool(frame[f"{kind}_unsafe_task_ids"]) for v in variants for frame in v["shared_frames"])
+            for kind in ("proposal", "candidate")
+        },
         "count_variant_diagnostics": variants,
         "physical_prior_calibration_ready": (
             not physical_prior_calibration_failures
@@ -3601,6 +3649,7 @@ def _collect_gold_records(gold, report_directory, executor=None):
                 }
             result = {
                 "record_schema": ANALYSIS_RECORD_SCHEMA,
+                "reference_frame_ordinals": _reference_frame_ordinals(record),
                 "sample_id": record["sample_id"],
                 "source_sha256": record["source_sha256"],
                 "format_id": record["format_id"],

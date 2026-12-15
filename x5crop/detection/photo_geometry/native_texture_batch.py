@@ -69,7 +69,9 @@ class _ProfileRun:
         length = self.axis_stop-self.axis_start
         count = (length-2)//self.tile_values+1
         complete = max(0, (length-self.maximum_height)//self.tile_values+1)
-        visits = complete*self._profile_visits(self.maximum_height)
+        visits = complete*self._profile_visits(self.maximum_height) if complete else 0
+        if complete == count:
+            return visits
         # K is smaller than the original query stride, so at most two tail
         # tiles are clipped by the registered union's far edge.
         return visits + sum(self._profile_visits(min(self.maximum_height, length-index*self.tile_values))
@@ -125,15 +127,20 @@ def _source_key(query: NativeBackgroundTextureQuery) -> tuple[object, ...]:
 
 def _splice_value_visits(run: _ProfileRun, query: NativeBackgroundTextureQuery) -> int:
     start, stop = _axis_bounds(query)
-    first = (start - run.axis_start) // run.tile_values
-    last = (stop - 2 - run.axis_start) // run.tile_values
+    kernel = run.kernel_px
+    stride = run.maximum_height - kernel
+    first = (start - run.axis_start) // stride
+    last = (stop - 2 - run.axis_start) // stride
+    if first == last:
+        # A valid coherent response is a subset of the raw differences.
+        return 0
     # Concatenation reads and writes each copied float64 value. It is charged
     # per original query, even for repeated identical windows in one tile pair.
-    visits = 0 if first == last else 2*(stop-start-1)
+    visits = 2*(stop-start-1)
     if query.coherent_observable:
-        last_coherent = (stop-run.kernel_px-1-run.axis_start)//run.tile_values
+        last_coherent = (stop-kernel-1-run.axis_start)//stride
         if first != last_coherent:
-            visits += 2*(stop-start-run.kernel_px)
+            visits += 2*(stop-start-kernel)
     return visits
 
 

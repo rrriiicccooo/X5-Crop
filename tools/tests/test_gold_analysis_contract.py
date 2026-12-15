@@ -310,6 +310,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
         )
         return {
             "record_schema": ANALYSIS_RECORD_SCHEMA,
+            "reference_frame_ordinals": {physical_frame_id: 1},
             "sample_id": sample_id,
             "source_sha256": source_sha256,
             "format_id": "135",
@@ -523,6 +524,36 @@ class GoldAnalysisContractTest(unittest.TestCase):
         self.assertEqual(failure["unsafe_frame_diagnostics"], records[0]["frame_candidate_geometry_diagnostics"])
         self.assertEqual(summary["count_variant_candidate_safety_mismatch_count"], 1)
         self.assertEqual(summary["count_variant_proposal_safety_mismatch_count"], 1)
+
+    def test_same_source_shared_error_keeps_blank_offset_and_absent_candidate(self):
+        small, large = (self._analysis_record(
+            task, source_sha256="a" * 64, role="challenge", decision="needs_review",
+            candidate=candidate, proposal="unsafe", unsafe_auto=False, physical_frame_id="B1|B2",
+        ) for task, candidate in (("short", "unsafe"), ("long", "not_available")))
+        large.update(count=2, reference_frame_ordinals={"B1|B2": 2})
+        small["frame_proposal_geometry_diagnostics"][0].update(
+            expansion_px_by_side={"sequence_start": -1.5, "cross_low": None})
+        larger_frame = large["frame_proposal_geometry_diagnostics"][0]
+        larger_frame.update(frame_index=2, expansion_px_by_side={"sequence_start": -1.25, "cross_low": 3.0})
+        summary = _summary((large, small), {"fixture": True})
+        self.assertEqual(summary["count_variant_shared_frame_count"], 1)
+        self.assertEqual(summary["count_variant_shared_frame_unsafe_counts"], {"proposal": 1, "candidate": 1})
+        variant, = summary["count_variant_diagnostics"]
+        self.assertFalse(variant["proposal_safety_mismatch"])
+        self.assertFalse(variant["candidate_safety_mismatch"])
+        shared, = variant["shared_frames"]
+        self.assertEqual(shared["proposal_unsafe_task_ids"], ["short", "long"])
+        self.assertEqual(shared["candidate_unsafe_task_ids"], ["short"])
+        self.assertEqual(shared["tasks"]["long"]["ordinal_offset"], 1)
+        self.assertIsNone(shared["tasks"]["long"]["candidate"])
+        self.assertEqual(shared["proposal_expansion_spread_px"], {"sequence_start": 0.25})
+        for wrong in (dict(larger_frame, frame_index=1), dict(larger_frame, physical_frame_id="other")):
+            large["frame_proposal_geometry_diagnostics"] = [wrong]
+            with self.assertRaisesRegex(ValueError, "unique reference ordinal"):
+                gold_analysis._count_variant_diagnostics((small, large))
+        large["frame_proposal_geometry_diagnostics"] = [larger_frame, larger_frame]
+        with self.assertRaisesRegex(ValueError, "unique reference ordinal"):
+            gold_analysis._count_variant_diagnostics((small, large))
 
     def test_summary_separates_unsafe_auto_from_review_candidate(self) -> None:
         shared_sha = "a" * 64

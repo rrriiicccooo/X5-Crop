@@ -15,8 +15,9 @@ import math
 
 import numpy as np
 
-from ...image.gray import BaseGrayParameters, _luma_u16
+from ...image.gray import _luma_u16
 from .native_texture_profile import (
+    _NATIVE_GRAY,
     _positive_dimension,
     _texture_profile_from_luma,
     profile_peak_bytes,
@@ -135,7 +136,9 @@ def _luma_to_fixed(luma: np.ndarray) -> np.ndarray:
     # 2**-27. The extrema then establish finiteness, range and alignment.
     if (luma.dtype == np.float32 and luma.min() >= MIN_GRID_ALIGNED_FLOAT32_LUMA
             and luma.max() <= 1 << 16):
-        return np.ldexp(luma, FIXED_FRACTION_BITS).astype(np.int64)
+        # The power of two is exact, and the checked exponent range rules
+        # out overflow, underflow and a fractional fixed-point result.
+        return np.multiply(luma, np.float32(1 << FIXED_FRACTION_BITS)).astype(np.int64)
     scaled = np.empty(luma.shape, dtype=np.float64)
     np.ldexp(luma, FIXED_FRACTION_BITS, out=scaled)
     minimum = float(scaled.min())
@@ -159,28 +162,26 @@ def _luma_to_fixed(luma: np.ndarray) -> np.ndarray:
 
 
 def _trace_window_sums(fixed: np.ndarray, kernel: int) -> np.ndarray:
-    """Exact K-wide sums along trace, retaining only valid windows."""
+    """Consume the owned fixed-point plane to form exact K-wide sums."""
     height, trace_width = fixed.shape
     output_width = trace_width - kernel + 1
-    prefix = np.cumsum(fixed, axis=1, dtype=np.int64)
+    np.add.accumulate(fixed, axis=1, dtype=np.int64, out=fixed)
     windows = np.empty((height, output_width), dtype=np.int64)
-    windows[...] = prefix[:, kernel - 1 :]
+    windows[:, 0] = fixed[:, kernel - 1]
     if output_width > 1:
-        windows[:, 1:] -= prefix[:, : -kernel]
-    del prefix
+        np.subtract(fixed[:, kernel:], fixed[:, :-kernel], out=windows[:, 1:])
     return windows
 
 
 def _axis_window_sums(trace_windows: np.ndarray, kernel: int) -> np.ndarray:
-    """Exact K-high sums along axis, retaining only valid windows."""
+    """Consume the owned trace sums to form exact K-high sums."""
     height, trace_width = trace_windows.shape
     output_height = height - kernel + 1
-    prefix = np.cumsum(trace_windows, axis=0, dtype=np.int64)
+    np.add.accumulate(trace_windows, axis=0, dtype=np.int64, out=trace_windows)
     windows = np.empty((output_height, trace_width), dtype=np.int64)
-    windows[...] = prefix[kernel - 1 :, :]
+    windows[0] = trace_windows[kernel - 1]
     if output_height > 1:
-        windows[1:, :] -= prefix[: -kernel, :]
-    del prefix
+        np.subtract(trace_windows[kernel:], trace_windows[:-kernel], out=windows[1:])
     return windows
 
 
@@ -232,7 +233,7 @@ def paired_native_texture_profiles(
     # numerical work, allowing planners to reject an over-cap tile cheaply.
     luma = np.empty((height, trace_width), dtype=np.float32)
     scratch = np.empty_like(luma)
-    _luma_u16(rgb_axis_trace, luma, scratch, BaseGrayParameters())
+    _luma_u16(rgb_axis_trace, luma, scratch, _NATIVE_GRAY)
     raw = _texture_profile_from_luma(luma)
     # Scratch is needed only by _luma_u16; do not retain it during fixed-point
     # conversion or integer prefix work.

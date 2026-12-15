@@ -699,6 +699,8 @@ class TemplateOutputSupportContractTest(unittest.TestCase):
         ) for w in (0.1, 0.5, 0.9) for weights in ((0.2, 0.3, 0.5), (0.5, 0.5, 0.0), (0.0, 0.4, 0.6)))
         residuals = _frame_boundary_residuals(placement, frame, vertices)
         all_residuals = _frame_boundary_residuals(placement, frame, vertices + mixed)
+        self.assertEqual(all_residuals, _frame_boundary_residuals(
+            placement, frame, vertices + mixed, reuse_support_departures=True))
         self.assertEqual(residuals, all_residuals[:len(vertices)])
         polygons = tuple(_state_footprint(
             placement, frame, state, apply_residual=True, residuals=residual,

@@ -11,6 +11,9 @@ import numpy as np
 from ...image.gray import BaseGrayParameters, _luma_u16
 
 
+_NATIVE_GRAY = BaseGrayParameters()
+
+
 def _positive_dimension(name: str, value: object) -> int:
     """Return a Python integer after validating a positive dimension."""
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
@@ -39,8 +42,17 @@ def _texture_profile_from_luma(luma: np.ndarray) -> np.ndarray:
             "native texture luma profile requires float32 [axis, trace] "
             "with both dimensions >= 2"
         )
-    longitudinal = np.abs(np.diff(luma, axis=1)).mean(axis=1, dtype=np.float64)
-    cross = np.abs(np.diff(luma, axis=0)).mean(axis=1, dtype=np.float64)
+    # Each difference plane is private. Keep float32 subtraction and the
+    # original float64 add reduction followed by division by the row width.
+    differences = np.subtract(luma[:, 1:], luma[:, :-1])
+    np.abs(differences, out=differences)
+    longitudinal = np.add.reduce(differences, axis=1, dtype=np.float64)
+    longitudinal /= differences.shape[1]
+    del differences
+    differences = np.subtract(luma[1:], luma[:-1])
+    np.abs(differences, out=differences)
+    cross = np.add.reduce(differences, axis=1, dtype=np.float64)
+    cross /= differences.shape[1]
     return 0.5 * (longitudinal[:-1] + longitudinal[1:]) + cross
 
 
@@ -63,7 +75,7 @@ def native_texture_profile(rgb_axis_trace: np.ndarray) -> np.ndarray:
 
     luma = np.empty(rgb_axis_trace.shape[:2], dtype=np.float32)
     scratch = np.empty_like(luma)
-    _luma_u16(rgb_axis_trace, luma, scratch, BaseGrayParameters())
+    _luma_u16(rgb_axis_trace, luma, scratch, _NATIVE_GRAY)
     return _texture_profile_from_luma(luma)
 
 

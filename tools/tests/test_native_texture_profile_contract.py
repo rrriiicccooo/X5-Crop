@@ -66,6 +66,15 @@ class NativeTextureProfileContractTest(unittest.TestCase):
                 self.assertFalse(np.shares_memory(actual, values))
                 self.assertEqual(actual.shape, (values.shape[0] - 1,))
 
+    def test_difference_means_retain_numpy_order_across_wide_rows(self):
+        rng = np.random.default_rng(92137)
+        for width in (2, 33, 128, 129, 257, 8193):
+            with self.subTest(width=width):
+                values = rng.integers(0, 65536, (13, width, 3), dtype=np.uint16)
+                values[::4, ::2] = 0
+                values[1::4, 1::2] = 65535
+                self.assert_exact(native_texture_profile(values), _original_native_texture_profile(values))
+
     def test_every_axis_subdomain_matches_independent_kernel_byte_for_byte(self):
         values = np.random.default_rng(20261203).integers(
             0, 65536, size=(7, 8, 3), dtype=np.uint16

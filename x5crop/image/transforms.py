@@ -15,9 +15,8 @@ AFFINE_ROW_CHUNK_SIZE = 256
 # rotated, already-safe source polygon; deskew never changes crop authority.
 AFFINE_BACKGROUND_VALUE = 0
 
-# The shared-weight kernel reuses its coordinate storage after weights and
-# indices are frozen.  Include the temporary uint16 advanced-index gather in
-# the bound, although it exists only during a single multiplication.
+# Keep the original block divisions and border modes. The working set fits
+# this conservative bound with two of the four index planes now eliminated.
 _AFFINE_RGB_ROW_CHUNK_SIZE = 64
 _AFFINE_RGB_BLOCK_BYTES = 6 * 1024 * 1024
 _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL = (
@@ -86,23 +85,24 @@ def _sample_interior_rgb(
     indices[0] *= row_step
     indices[1] *= column_step
     indices[0] += indices[1]
-    indices[0] += origin
-    np.add(indices[0], column_step, out=indices[1])
-    np.add(indices[0], row_step, out=indices[2])
-    np.add(indices[0], row_step + column_step, out=indices[3])
+    # All four taps are interior. Anchor each index at the lowest storage
+    # address, so even flipped/transposed input needs only forward slices.
+    low = min(row_step, 0) + min(column_step, 0)
+    indices[0] += origin + low
+    gather = indices[0]
     value = coordinates[0]
     remaining_taps = (
-        (indices[1], weights[0], weights[3]),
-        (indices[2], weights[2], weights[1]),
-        (indices[3], weights[2], weights[3]),
+        (column_step - low, weights[0], weights[3]),
+        (row_step - low, weights[2], weights[1]),
+        (row_step + column_step - low, weights[2], weights[3]),
     )
     for channel, plane in enumerate(planes):
         # Preserve source * row weight * column weight, then the C-order tap
         # sum.  Combining weights first changes truncation at integer ties.
-        np.multiply(plane[indices[0]], weights[0], out=value)
+        np.multiply(plane[-low:][gather], weights[0], out=value)
         value *= weights[1]
-        for tap, row_weight, column_weight in remaining_taps:
-            np.multiply(plane[tap], row_weight, out=term)
+        for offset, row_weight, column_weight in remaining_taps:
+            np.multiply(plane[offset:][gather], row_weight, out=term)
             term *= column_weight
             value += term
         output[..., channel] = value
@@ -237,7 +237,7 @@ def sample_affine_roi(
     weights = indices = None
     if flat_rgb is not None:
         weights = np.empty((4, maximum_chunk_rows, box.width), dtype=np.float64)
-        indices = np.empty((4, maximum_chunk_rows, box.width), dtype=np.intp)
+        indices = np.empty((2, maximum_chunk_rows, box.width), dtype=np.intp)
         planes, row_step, column_step, origin = flat_rgb
         origin += (
             sampling_authority_box.top * row_step
