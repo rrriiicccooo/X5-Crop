@@ -100,7 +100,7 @@ class GuardedOppositeFaceTest(unittest.TestCase):
         result, cost = self.run_case()
         parent = NS(input_fit=self.fit, projected_fit=self.fit, record_ordinal=0)
         scope = NS(scope_id="a", members=(parent,))
-        member = NS(scope_id="a", record_ordinal=0, local_fit=None, phase_assessment=None,
+        member = NS(scope_id="a", record_ordinal=0, local_fit=None, phase_assessment=None, cross_context=None,
             compartment_role_conflicts=(result,), work=NS(native_compartment_check_work_units=cost))
         proof = NS(scopes=(scope,), members=(member,))
         args = dict(original_edges=({"observation_id": str(self.identity)},), read_proof=lambda row, model: self.edge,
