@@ -3582,12 +3582,25 @@ format/count 有效且固定模板已编译
 或自动批准，不应反向删除已经形成的 proposal；坐标非法、format/count 无效或根本无法形成完整 footprint
 时才保留 typed proposal unavailable。
 
-Source proposal 按 lane 引用已经物化的完整几何：优先保留 canonical primary；primary 无完整 footprint 而
+Source proposal 按 lane 引用已经物化的完整几何。通常保留 canonical primary。primary 无完整 footprint 而
 canonical runner 已完整时，引用该 runner 的原 placement ID。Lane 的 primary、runner、原失败与各自
 黄金标签保持原身份，每份 retained placement 仍恰好物化一次；conditional proposal 不替代 canonical
 runner。任一 lane 无完整方案或共享 source geometry 不可用时，source proposal 仍为 unavailable。
 普通 report、Debug 的 proposal 完整性摘要与黄金比较读取这份明确引用；它不选择 winner、不取得
 eligibility、不增加投影或预算计算，也不改变 selected-only 输出复用 primary 的合同。
+
+相位有歧义且未选中输出时，`native_divider_review.py` 可用与两侧扫描轨连续相接的完整片基分区
+复核这两份提案。每个原画面单元须唯一归属，逐格保留所有单元的外接矩形，横向三区都须有实测内容。
+每区取最早的单元止点和最晚的单元起点，三区分别取最大止点和最小起点。沿原图长轴检查同一格同一侧，
+若 primary 可见窗口起点不早于前者，或止点不晚于后者，则三区各有至少一个完整单元落在窗外。
+按像素单元边缘换算半像素。只有在此情况下，且 runner 逐格覆盖全部单元的完整外接矩形，
+整源提案才改引原 runner。二者须为同源同方向同尺寸、无饱和、逐格预算通过的完整方案，按实际
+照片顺序检查 TIFF 内的矩形采样范围。任一格缺证即保留原顺序。所有原保护、几何、竞争和资格保持。
+Debug 标明整源提案改引 runner，原排列和次选标识不变。此比较仅用于人工检查，不能排除解释或批准输出。
+
+N 格、C 个原场景单元在分区及原角色工作量之外预付 `8192 + 64C + 4096N` 次访问，
+保留 `4096 + 1024N` 字节，另用 8192 字节临时空间。复用原单元和两份窗口，不再采样或求解。
+普通报告复算分区摘要和整源引用，黄金验证另从原 TIFF 复核分区。报告 schema 为 323。
 
 长轴 phase 同样遵守这项分层。`template_phase.py` 中的 `PhaseRetainedProposalBasis` 只记录一份有 absolute
 anchor、已形成全部 role 坐标，但尚无 eligibility 的完整 phase proposal。它可以是随后被 local evidence
@@ -4634,12 +4647,15 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 64 次访问，稠密读区按面积 A 与原内容格数 C 另付 `512A+192C` 次访问，峰值和两份掩码计入原分区预算。
 普通报告重放逐线读数、掩码、原始成员和分区。黄金验证另从原 TIFF 逐项复测。报告 schema 为 294。
 
-成对登记边的分隔读区不足时，`native_connected_divider_ordinals.py` 可从唯一一条贯穿原测线的内部
+分隔读区不足，或仅有未登记的边对且没有可供取色的暗带时，使用同一条连通分隔测量路径。
+在原计划额度内按原规则只筛选一次供样带，要求暗片基得到三区支持、间距区间为正且不超过上限。
+已登记边对和截断端部的优先关系不变。取色前确定唯一路径，读数失败及预算不足均不改走另一条路径。
+`native_connected_divider_ordinals.py` 可从唯一一条贯穿原测线的内部
 有符号原生边，在各条测线的暗侧量取片基颜色。供样读区须全数属于同一道实测连通分隔，并接近原接面。
 原登记条带用该颜色在可容纳两侧照片的内部范围核验整个片基色段，同读两端的整格以核验色段闭合。
 每道分隔读取同一色段的有界核心，供样分隔的核心须容纳全部原供样窗口。每个实测核心须接到同一对连续扫描边轨，
 分隔数量须符合已确认的格数，所有核验的原场景均须各归一格且支持每个分区。首末分区保留至真实 TIFF 边缘。
-该分区只用于原生边的照片序号核验。宽高、短轴、首末实际范围、内容、固定窗口余量和两级 Gate 分别按
+该分区用于原生边的照片序号核验及人工检查提案的逐格覆盖比较。宽高、短轴、首末实际范围、内容、固定窗口余量和两级 Gate 分别按
 原流程核验。所有供样、分隔、边轨、场景和关联先由同一长轴竞争账本预付。普通与开发报告复算全部读数
 和费用，黄金验证另从原 TIFF 复测。
 
@@ -6026,6 +6042,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_divider_ordinal.py`、`native_strip_registration.py`、`native_single_scene.py`、`native_divider_leader.py`、`native_divider_stock_face.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 整条片带曲线、单格画面方向、原始分隔边对、片头接缝、贯通片基与实测接面、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_connected_divider_ordinals.py`、`native_raster_divider_contact.py`、`native_partition_scene_inventory.py`、`native_paired_partition_texture.py` | 原生片基供样、实测分隔、扫描轨与 TIFF 边缘接点、按物理分区复测真实场景与照片序号 |
+| `photo_geometry/native_divider_review.py` | 贯通分隔内的逐格场景范围、原整源提案与次选的实际覆盖比较 |
 | `photo_geometry/native_paired_terminal.py` | 端格纹理与扫描背景之间的片基连通、原生接面及扫描外沿误用反证 |
 | `photo_geometry/native_raster_local_face.py` | 沿原拟合方向逐线核对从实测片基到未分配角色的照片边界的连续接面 |
 | `photo_geometry/native_terminal_partition_size.py`、`native_terminal_partition_coverage.py` | 由首末格的实测接面、原内容格和独立分隔核验宽高，逐列核验分区外域与完整保护范围 |

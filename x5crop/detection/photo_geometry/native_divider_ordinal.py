@@ -291,16 +291,25 @@ def _signed_stock_pair(band, edges, raw, query):
     return True
 
 
-def plan_divider_stock(shape, query, edges, raw, raw_bands, maximum_gap, work, *, minimum_width, intervals,
+def divider_reference_bands(plans, registered, raw_bands, maximum_gap, count):
+    """Choose a measurement before sampling. A free pair alone supplies no stock color."""
+    if len(plans) < count - 1:
+        return None
+    candidates = tuple(band for _, band in registered) if registered else raw_bands
+    donors = tuple(band for band in guarded_stock_donors(_material_bands(candidates))
+                   if 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap)
+    # A registered pair retains its obligation even when its donor is invalid.
+    # Only an unregistered roster without a color source needs a connected read.
+    return donors if registered or donors else None
+
+
+def plan_divider_stock(shape, query, edges, raw, donors, work, *, minimum_width, intervals,
                        registered=()):
     # A 3-D hull needs at least four planes. The exact constant-color
     # representation uses six. The actual registration is still charged in full.
     minimum = stock_registration_bounds(shape, query, 4, intervals)
     if minimum is None:
         return None
-    candidates = tuple(band for _, band in registered) if registered else raw_bands
-    donors = tuple(band for band in guarded_stock_donors(_material_bands(candidates))
-                   if 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap)
     signed = {band.observation_id for band in donors if not registered and _signed_stock_pair(band, edges, raw, query)}
     scale = query.trace_axis_scale_px_per_mm.maximum
     regular = 0 if registered else (SPEC.local_window_px(scale) - 1) // 2
@@ -579,7 +588,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         clipped, colors, partition, roles = result
         return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                         source.shape[:2], None, "", (), colors, partition, roles, clipped)
-    if len(plans) < template.count - 1:
+    donors = divider_reference_bands(plans, registered, raw_bands, maximum_gap, template.count)
+    if donors is None:
         result = measure_connected_divider_ordinals(source, source.shape[:2], query, occupancy,
             sequence_edges, raw, measurements, template, work, all_edges=all_edges, bands=raw_bands,
             resolutions=resolutions, scope_work=scope_work, terminal_stock=terminal_stock, cross_traces=cross_traces)
@@ -596,7 +606,7 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         return None
     if requests:
         intervals = ((0, _stock_trace_sampling(query, source.shape[:2])[2]),)
-    stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, raw_bands, maximum_gap, work,
+    stock = plan_divider_stock(source.shape[:2], query, all_edges, raw, donors, work,
                                minimum_width=template.frame_width_px.minimum, intervals=intervals, registered=registered)
     if stock is None:
         return None

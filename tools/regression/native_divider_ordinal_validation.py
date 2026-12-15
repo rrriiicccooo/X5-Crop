@@ -18,7 +18,7 @@ from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import (
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage, NativeCompartmentWork
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
     DividerOrdinalMeasurement, divider_stock_limits, divider_stock_trace_intervals, match_divider_stock_runs,
-    complete_registered_sequence, measure_divider_barrier, measure_divider_ordinals,
+    complete_registered_sequence, divider_reference_bands, measure_divider_barrier, measure_divider_ordinals,
     plan_divider_stock, registered_stock_attached, reserve_divider_ordinal_plan, source_divider_plans,
 )
 from x5crop.detection.photo_geometry.native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan
@@ -256,8 +256,10 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
             raise ValueError('clipped optical compartments changed their complete original photo association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
     connected = proof.connected_optical
+    donors = divider_reference_bands(source_plans, registered, data.raw_bands,
+                                     template.gap_prior_px.maximum, template.count)
     if connected is not None:
-        if len(source_plans) >= template.count - 1:
+        if donors is not None:
             raise ValueError('connected divider proof replaced a complete registered divider plan')
         measured = measure_connected_divider_ordinals(None, shape, data.query, occupancy, edges, data.points,
             original, template, budget, all_edges=all_edges, bands=data.raw_bands, resolutions=resolutions,
@@ -270,6 +272,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         if measured != (connected, proof.original_scene_colors, proof.partition, proof.roles):
             raise ValueError('connected divider proof changed its original stock wall or ordinal association')
         return _finish_replay(proof, budget, work_data, lane, read_proof)
+    if donors is None:
+        raise ValueError('pair-based divider proof lacks a planned stock reference')
     entrance = entrance_plan(source_plans, data.raw_bands, resolutions, all_edges, template.gap_prior_px.maximum)
     intervals = divider_stock_trace_intervals(data.query, shape, source_plans, template.gap_prior_px.maximum,
                                               entrance=entrance)
@@ -277,8 +281,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
                                      source_plans, template.gap_prior_px.maximum)
     if requests:
         intervals = ((0, _stock_trace_sampling(data.query, shape)[2]),)
-    selected = plan_divider_stock(shape, data.query, all_edges, data.points, data.raw_bands,
-                                  template.gap_prior_px.maximum, budget, minimum_width=template.frame_width_px.minimum,
+    selected = plan_divider_stock(shape, data.query, all_edges, data.points, donors, budget,
+                                  minimum_width=template.frame_width_px.minimum,
                                   intervals=intervals, registered=registered)
     stock=proof.stock
     if selected!=(stock.band_id,stock.sample_radius,stock.normal_windows):

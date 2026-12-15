@@ -757,8 +757,10 @@ def reconstruct_photo_geometry(
         source_lane_proposal(
             item.proposal, item.alternatives,
             runner_id=item.competition.runner_up_placement_id,
+            review_divider=(lane.native_divider_ordinals if item.competition.selected_placement_id is None
+                and lane.phase_competition.status == PhaseFitStatus.AMBIGUOUS else None),
         )
-        for item in provisional
+        for lane, item in zip(prepared, provisional, strict=True)
     )
     source_proposal_failure = next(
         (

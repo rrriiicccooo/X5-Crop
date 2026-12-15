@@ -1507,17 +1507,28 @@ def source_lane_proposal(
     alternatives: tuple[TemplatePlacementProposal, ...],
     *,
     runner_id: str | None,
+    review_divider: DividerOrdinalMeasurement | None = None,
 ) -> TemplatePlacementProposal:
     """Reference existing complete geometry without changing its eligibility."""
 
-    if primary.state == TemplateProposalState.GENERATED:
+    if primary.state == TemplateProposalState.GENERATED and review_divider is None:
         return primary
-    return next(
+    runner = next(
         (item for item in alternatives
          if item.placement_id == runner_id
          and item.state == TemplateProposalState.GENERATED),
-        primary,
+        None,
     )
+    if runner is None:
+        return primary
+    if primary.state != TemplateProposalState.GENERATED:
+        return runner
+    from .native_divider_review import divider_prefers_runner
+
+    if (all(b.state == EvidenceState.SUPPORTED for p in (primary, runner) for b in p.direct_use_budget_assessments)
+            and divider_prefers_runner(review_divider, primary.output_footprints, runner.output_footprints)):
+        return runner
+    return primary
 
 
 @dataclass(frozen=True)
@@ -1778,6 +1789,9 @@ class TemplateLaneReconstruction:
         return source_lane_proposal(
             self.placement_proposal, self.alternative_placement_proposals,
             runner_id=self.placement_competition.runner_up_placement_id,
+            review_divider=(self.prepared.native_divider_ordinals
+                if self.placement_competition.selected_placement_id is None
+                and self.prepared.phase_competition.status == PhaseFitStatus.AMBIGUOUS else None),
         )
 
     def __post_init__(self) -> None:

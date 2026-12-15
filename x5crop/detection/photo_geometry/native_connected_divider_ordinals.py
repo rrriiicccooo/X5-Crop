@@ -19,6 +19,7 @@ from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
 from .native_contact_separator_model import NativeContactExteriorAnchor
+from .native_divider_review import DividerSceneBounds, divider_scene_bounds
 from .native_divider_stock_face import DividerStockFaceRead, measure_interior_stock_faces
 from .native_film_material import paired_stock_color_planes
 from .native_guarded_divider_band import GuardedStockBandRead, measure_guarded_stock_band, plan_guarded_stock_band
@@ -90,8 +91,12 @@ class ConnectedDividerOrdinalRead:
     interior_stock_faces: tuple[DividerStockFaceRead, ...] = ()
     terminal_coverage: TerminalPartitionCoverage | None = None
     paired_texture: PairedPartitionTexture | None = None
+    scene_bounds: tuple[DividerSceneBounds, ...] = ()
 
     def __post_init__(self):
+        if self.scene_bounds and (self.connected_rails is None
+                or len(self.scene_bounds) != len(self.divider_rgb_hex) + 1):
+            raise ValueError('scene bounds lost their complete connected scan rails')
         if self.paired_texture is not None and (
                 not self.paired_origins or self.bounded_scene_read is None or self.raster_contacts
                 or any(not 1 <= ray.ordinal <= len(self.divider_rgb_hex)+1 for ray in self.paired_texture.confirmed)):
@@ -589,7 +594,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         scene_apertures = measure_guarded_scene_apertures(source, query, guards, roles, interior_scenes,
             whole_photo_coverage, stock_colors, rails, connected_depths, all_edges, bands, additional,
             replay=None if replay is None else replay.scene_apertures)
+    bounds = divider_scene_bounds(partition, witnesses, GuardedDividerEvidenceWork(work, *scope_work))
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
         tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals,
-        rim_height, stock_band, whole_photo_coverage, scene_apertures)
+        rim_height, stock_band, whole_photo_coverage, scene_apertures, scene_bounds=bounds)
     return read, tuple(colors), partition, roles

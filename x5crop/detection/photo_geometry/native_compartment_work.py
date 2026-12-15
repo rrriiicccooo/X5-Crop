@@ -31,6 +31,7 @@ class NativeCompartmentStage(StrEnum):
     INTERIOR_SCENE_PLAN = "interior_scene_plan"
     INTERIOR_SCENE_READ = "interior_scene_read"
     SOURCE_MEMBERSHIP = "source_membership"
+    DIVIDER_SCENE_BOUNDS = "divider_scene_bounds"
     APERTURE_FRONT_TRACES = "aperture_front_traces"
     APERTURE_FRONT_NEIGHBORHOOD = "aperture_front_neighborhood"
     APERTURE_FRONT_SCENE = "aperture_front_scene"

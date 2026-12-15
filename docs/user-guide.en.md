@@ -252,6 +252,11 @@ When two adjacent photos each have a missing edge, X5 Crop also checks the order
 of a gap to avoid assigning weak edges to the wrong photos.
 X5 Crop keeps the measured gaps when comparing layouts so that rounding the coordinates
 does not turn one layout into two alternatives.
+If pairs of edges provide no reliable film base color, X5 Crop checks the dividers along the strip.
+During manual review, the report can recommend the alternate layout if the original misses content
+in three regions along the same side of one photo. The alternate must cover all measured content
+in every photo, and both layouts must pass the margin checks. X5 Crop keeps the original layout
+and still requires manual review.
 For a narrow gap at an angle, X5 Crop looks for matching film base colors along several scan lines and
 checks the whole divider against the original pixels. If a small patch of image detail touches the divider
 and its ownership is uncertain, X5 Crop protects that area in both adjacent frames.

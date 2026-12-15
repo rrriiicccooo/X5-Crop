@@ -345,6 +345,9 @@ def competition_summary(detection: FinalDetection) -> str:
     else:
         basis = "NO UNIQUE SAFE SOURCE PLACEMENT"
         subject = "PRE-GATE PROPOSAL ONLY"
+        if any(lane.placement_proposal.output_footprints
+               and lane.source_proposal.placement_id != lane.placement_proposal.placement_id for lane in lanes):
+            subject = "REVIEW PROPOSAL · RUNNER COVERS MEASURED SCENES"
     runner = "NONE" if not differences else "/".join(sorted(differences))
     authority = (
         "UNAVAILABLE"

@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.native_divider_leader import (
     entrance_confirmed, entrance_contact, entrance_plan, registered_stock_pairs,
 )
 from x5crop.detection.photo_geometry.native_divider_ordinal import (
-    _signed_stock_pair, plan_divider_stock, registered_stock_attached,
+    _signed_stock_pair, divider_reference_bands, plan_divider_stock, registered_stock_attached,
 )
 from x5crop.detection.photo_geometry.native_stock_partition import stock_registration_bounds
 from x5crop.detection.photo_geometry.observation_types import (
@@ -36,6 +36,19 @@ def alias(source, target):
 
 
 class StockRegistrationTests(unittest.TestCase):
+    def test_free_pairs_need_a_stock_source_before_they_can_preempt_connected_measurement(self):
+        plans = (object(), object())
+        dark = band("a", "b", 3)
+        dark.material_contrast_interval = FiniteInterval.exact(3.)
+        outside = band("c", "d", 3, gap=21)
+        outside.material_contrast_interval = FiniteInterval.exact(4.)
+        incomplete = band("e", "f", 2)
+        self.assertIsNone(divider_reference_bands(plans, (), (incomplete, outside), 20, 3))
+        self.assertIsNone(divider_reference_bands(plans[:1], (), (dark,), 20, 3))
+        self.assertEqual(divider_reference_bands(plans, (), (incomplete, dark), 20, 3), (dark,))
+        self.assertEqual(divider_reference_bands(plans, ((0, outside),), (dark,), 20, 3), ())
+        self.assertEqual(divider_reference_bands(plans, ((0, dark),), (), 20, 3), (dark,))
+
     def test_signed_stock_pair_requires_both_original_flanks_on_every_ray(self):
         query = NS(query_id="other-window", trace_positions_px=(10, 50, 90))
         donor = band("left", "right", 3)
@@ -73,7 +86,8 @@ class StockRegistrationTests(unittest.TestCase):
             budget = NativeCompartmentBudget("source", "lane", available_value_visits=visits,
                                             persistent_input_bytes=0, maximum_temporary_bytes=4_000_000)
             with patch("x5crop.detection.photo_geometry.native_divider_ordinal.stock_reference_sampling", sample):
-                result = plan_divider_stock(shape, query, {}, {}, candidates, 20, budget, minimum_width=100,
+                donors = divider_reference_bands((object(),), (), candidates, 20, 2)
+                result = plan_divider_stock(shape, query, {}, {}, donors, budget, minimum_width=100,
                                             intervals=intervals)
             return result, budget
         result, budget = choose(1_000_000)

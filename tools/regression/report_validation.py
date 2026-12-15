@@ -4021,6 +4021,20 @@ def _validate_geometry(
              and item["placement_id"] in {proposal["placement_id"], runner_id}),
             proposal,
         )
+        if (divider_ordinals is not None and divider_ordinals.connected_optical is not None
+                and divider_ordinals.connected_optical.scene_bounds and lane.get("selected_placement_id") is None
+                and lane.get("phase_status") == PhaseFitStatus.AMBIGUOUS.value
+                and proposal["state"] == "generated" and runner_id is not None):
+            from x5crop.detection.photo_geometry.native_divider_review import divider_prefers_runner
+
+            runner = next(item for item in alternatives if item["placement_id"] == runner_id)
+            if (runner["state"] == "generated" and all(
+                    b["state"] == EvidenceState.SUPPORTED.value
+                    for item in (proposal, runner) for b in item["direct_use_budget_assessments"])
+                    and divider_prefers_runner(divider_ordinals, *(
+                        tuple(_read_common_proof(o, OutputFootprint) for o in item["output_footprints"])
+                        for item in (proposal, runner)))):
+                source_lane_proposal = runner
         lane_proposal_ids.append(
             source_lane_proposal["placement_id"]
             if source_lane_proposal["state"] == "generated"
