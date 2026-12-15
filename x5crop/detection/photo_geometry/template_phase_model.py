@@ -444,6 +444,7 @@ class PhaseWinnerBasis(str, Enum):
 class PhaseRetainedProposalBasis(str, Enum):
     """Why an unresolved phase still carries one complete proposal fit."""
 
+    CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL = "calibrated_nominal_grid_at_clipped_terminal"
     CALIBRATED_NOMINAL_GRID_BEFORE_LOCAL_COUNTEREVIDENCE = (
         "calibrated_nominal_grid_before_local_counterevidence"
     )
@@ -1279,6 +1280,7 @@ class PhaseFitResult:
                 and self.best.calibrated_nominal_grid_fit_state is not None
             )
             calibrated_bases = {
+                PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL,
                 PhaseRetainedProposalBasis
                 .CALIBRATED_NOMINAL_GRID_BEFORE_LOCAL_COUNTEREVIDENCE,
                 PhaseRetainedProposalBasis

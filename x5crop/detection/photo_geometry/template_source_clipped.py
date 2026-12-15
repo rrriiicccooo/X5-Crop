@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from ...domain import EvidenceState, ObservationId
 from .template_direct_role_authority import DirectRoleAuthorityBasis
-from .template_model import SequenceBindingUse, SequenceFit, TemplateSpec
+from .template_model import SeparatorRelation, SequenceBindingUse, SequenceFit, TemplateSpec
 from .template_source_domain import PhaseSourceDomain, source_clipped_terminal_roles
 from .template_phase_candidate_model import _BoundFit, _rank
 
@@ -51,6 +51,82 @@ def _intrinsic_phase_roles(
         and binding.use == SequenceBindingUse.PHASE_ANCHOR
         and binding.observation_id == fact.observation_id
     )
+
+
+def _fits_short_terminal(member, domain, clipped, parts, low_end):
+    fit = member.projected_fit
+    if (member.holder_admitted or member.padded_terminal_admission is not None
+            or not member.input_residual_compatible or not member.projected_residual_compatible
+            or not member.phase_anchor_ceiling_satisfied or not member.source_domain_admitted
+            or member.source_terminal_role_indices != (clipped,)
+            or fit is None or fit.calibrated_nominal_grid_fit_state is None
+            or member.projection is None or not member.projection.eligible
+            or member.projection.outcome != phase_model.PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID
+            or member.input_fit.role_bindings[clipped] is not None or fit.role_bindings[clipped] is not None
+            or source_clipped_terminal_roles(fit, domain) != (clipped,)
+            or any(not isinstance(r, SeparatorRelation)
+                   for variant in (member.input_fit, fit) for r in variant.adjacency_relations)):
+        return False
+    opposite = clipped ^ 1
+    far = len(fit.role_bindings) - 1 - clipped
+    intrinsic = _intrinsic_phase_roles(fit, member.projection)
+    if (opposite not in intrinsic or far not in intrinsic
+            or not any(2 <= role < len(fit.role_bindings) - 2 for role in intrinsic)
+            or len({fit.role_bindings[i].evidence_group_id for i in intrinsic}) < 3):
+        return False
+    # The inner edge alone must put the outside edge beyond the physical
+    # scan even at minimum W. The Grid's entire missing interval must agree.
+    inner = fit.role_bindings[opposite].full_position_interval_px
+    missing = fit.model_full_role_intervals_px[clipped]
+    terminal = parts[clipped // 2].source_normal_extent_px
+    width = fit.template.frame_width_px.minimum
+    if low_end:
+        if max(missing.maximum, inner.maximum - width) >= terminal.minimum:
+            return False
+    elif min(missing.minimum, inner.minimum + width) <= terminal.maximum:
+        return False
+    return all(i == clipped or parts[i // 2].source_normal_extent_px.contains(position)
+               for i, position in enumerate(fit.model_role_positions_px))
+
+
+def clipped_grid_review(scope):
+    """Return an unchanged projection for Review only, never a holder admission."""
+    from .template_measurement_plan_model import MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES, MAX_WORK_UNITS
+
+    domain = scope.source_domain
+    roles = None if domain is None else domain.native_ordinal_roles
+    count = scope.template.count
+    if (roles is None or not roles.terminal_strip_spans or len(roles.terminal_strip_spans) != count - 1
+            or count < 3 or len(roles.compartments) != count or roles.direction != scope.template.direction
+            or scope.holder_span_px is None or scope.bound_exceeded or not scope.projection_evaluated
+            or domain.terminal_stock_protections or domain.interior_start_boundaries):
+        return None, 0, 0
+    # One linear ledger scan. Fits and the existing partition remain shared.
+    work = 1024 + 128 * count + (256 + 512 * count) * len(scope.members)
+    peak = 8192 + 2048 * count
+    if work > MAX_WORK_UNITS or peak > MAXIMUM_PEAK_TEMPORARY_FIXED_ALLOWANCE_BYTES:
+        return None, 0, 0
+    parts = roles.compartments[::roles.direction]
+    short = tuple(i for i, part in enumerate(parts) if
+                  part.source_normal_extent_px.maximum - part.source_normal_extent_px.minimum
+                  < scope.template.frame_width_px.minimum)
+    if short not in ((0,), (count - 1,)):
+        return None, work, peak
+    clipped = 0 if short == (0,) else 2 * count - 1
+    low_end = (clipped == 0) == (roles.direction > 0)
+    extent = parts[short[0]].source_normal_extent_px
+    if (low_end and extent.minimum != scope.holder_span_px.minimum - .5
+            or not low_end and extent.maximum != scope.holder_span_px.maximum + .5):
+        return None, work, peak
+    chosen = None
+    for member in scope.members:
+        if not _fits_short_terminal(member, domain, clipped, parts, low_end):
+            continue
+        if chosen is None:
+            chosen = member
+        elif chosen.projected_fit != member.projected_fit:
+            return None, work, peak
+    return chosen, work, peak
 
 
 def _outer_material_terminal(

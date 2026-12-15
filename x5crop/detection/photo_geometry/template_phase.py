@@ -19,7 +19,7 @@ from .template_phase_model import (
     _TerminalPhaseDiagnostic,
 )
 from .template_native_retention import carry_native_phase_retention
-from .template_source_clipped import carry_source_clipped_phase_retention
+from .template_source_clipped import carry_source_clipped_phase_retention, clipped_grid_review
 from .template_terminal_review import terminal_review_order
 from . import (
     template_phase_candidate_model as _candidate_model,
@@ -293,6 +293,28 @@ def retain_pre_local_phase_proposal(
     )
 
 
+def _retain_clipped_grid_for_review(result: PhaseFitResult) -> PhaseFitResult:
+    projection = result.best_phase_candidate_authority_projection
+    if (result.status != PhaseFitStatus.UNRESOLVED
+            or result.failure_kind != PhaseFailureKind.NOMINAL_GRID_PHASE_ANCHOR_UNAVAILABLE
+            or result.best is None or result.runner_up is not None or result.retained_proposal_basis is not None
+            or projection is None or projection.eligible or result.current_competition_scope_id is None):
+        return result
+    scope = next(s for s in result.competition_scopes if s.scope_id == result.current_competition_scope_id)
+    member, work, peak = clipped_grid_review(scope)
+    if not work:
+        return result
+    receipt = replace(result.receipt, terminal_review_work_bound=result.receipt.terminal_review_work_bound + work,
+                      peak_temporary_bytes=result.receipt.peak_temporary_bytes + peak)
+    if member is None:
+        return replace(result, receipt=receipt)
+    return replace(result, best=member.projected_fit, runner_up=result.best,
+        receipt=replace(receipt, inferred_role_count=len(member.projected_fit.unbound_role_indices)),
+        best_phase_candidate_authority_projection=member.projection,
+        runner_phase_candidate_authority_projection=projection,
+        retained_proposal_basis=PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL)
+
+
 def _prefer_terminal_frame_for_review(result: PhaseFitResult, phase_input: TemplatePhaseInput) -> PhaseFitResult:
     if not result.accepts_terminal_review:
         return result
@@ -390,6 +412,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
             allow_direct_rank=True,
         )
         normal = _prefer_terminal_frame_for_review(normal, phase_input)
+        normal = _retain_clipped_grid_for_review(normal)
         assessed = _refinement._attach_selected_candidate_authorities(
             normal,
             phase_input,

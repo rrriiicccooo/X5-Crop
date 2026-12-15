@@ -125,6 +125,7 @@ from x5crop.detection.photo_geometry.coherent_cross_roles import (
     CoherentCrossRoleWork,
 )
 from x5crop.detection.photo_geometry.template_terminal_review import TerminalFrameReview, terminal_review_order
+from x5crop.detection.photo_geometry.template_source_clipped import clipped_grid_review
 from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
     PhaseFitStatus,
@@ -179,7 +180,9 @@ from x5crop.detection.photo_geometry.template_adjacency_topology import (
     AdjacencyContinuityObservation, observe_adjacency_continuity,
     assess_phase_candidate_adjacency, PhaseCandidateAdjacencyAssessment,
 )
-from x5crop.detection.photo_geometry.template_frame_width import SourceFrameWidthAuthority
+from x5crop.detection.photo_geometry.template_frame_width import (
+    SourceFrameWidthAuthority, apply_correlated_frame_width_inference, apply_placement_source_frame_width,
+)
 from x5crop.detection.photo_geometry.outer_material import OuterMaterialBoundaryObservation
 from x5crop.detection.photo_geometry.template_adjacency_coverage import AdjacencyObservationCoverage
 from x5crop.detection.photo_geometry.template_overlap import OverlapEdgePairObservation
@@ -3881,6 +3884,15 @@ def _validate_geometry(
                     or len(assessed) != 2 or proof.frame_ordinal not in (1, current_template.count)
                     or not proof.matches_open_end(assessed[0].fit) or proof.matches_open_end(assessed[1].fit)):
                 raise ValueError("terminal Review preference changed phase authority or proposal identity")
+        if lane.get("phase_retained_proposal_basis") == (
+                PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL.value):
+            scope = next((s for s in scopes if s.scope_id == current_scope_id), None)
+            member, work, _ = (None, 0, 0) if scope is None else clipped_grid_review(scope)
+            if (member is None or work > terminal_work or len(assessed) != 2
+                    or lane.get("phase_status") != PhaseFitStatus.UNRESOLVED.value
+                    or lane.get("phase_failure_kind") != PhaseFailureKind.NOMINAL_GRID_PHASE_ANCHOR_UNAVAILABLE.value
+                    or assessed[0].fit.binding_observation_ids != member.projected_fit.binding_observation_ids):
+                raise ValueError("clipped terminal Review changed the measured source or phase authority")
         from .native_optical_compartment_validation import read_optical_topology, validate_optical_compartment_attempt
         from x5crop.detection.photo_geometry.native_optical_compartments import OpticalCompartmentAttempt
 
@@ -4835,6 +4847,39 @@ def _validate_retained_adjacency_assessments(lane, production_lane, query_record
     proof, work, peak = (terminal_review_order(phase.best, phase.runner_up, source_domain, edges, bands, measurements)
                          if phase.accepts_terminal_review else (None, 0, 0))
     charged = phase.receipt.terminal_review_work_bound
+    clipped = phase.retained_proposal_basis == PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL
+    if clipped != (production_lane.get("phase_retained_proposal_basis") ==
+                   PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL.value):
+        raise ValueError("clipped terminal Review differs from production")
+    if (phase.status == PhaseFitStatus.UNRESOLVED
+            and phase.failure_kind == PhaseFailureKind.NOMINAL_GRID_PHASE_ANCHOR_UNAVAILABLE
+            and phase.current_competition_scope_id is not None
+            and (clipped or phase.runner_up is None and phase.retained_proposal_basis is None
+                 and phase.best_phase_candidate_authority_projection is not None
+                 and not phase.best_phase_candidate_authority_projection.eligible)):
+        scope = next(s for s in phase.competition_scopes if s.scope_id == phase.current_competition_scope_id)
+        member, work, peak = clipped_grid_review(scope)
+        if (clipped != (member is not None) or clipped and (
+                member.projection != phase.best_phase_candidate_authority_projection
+                or phase.runner_up is None or phase.runner_phase_candidate_authority_projection is None
+                or phase.runner_phase_candidate_authority_projection.eligible)):
+            raise ValueError("clipped terminal Review lost its original partition or projection")
+        if clipped:
+            fit = member.projected_fit
+            if source_w.state == EvidenceState.SUPPORTED:
+                # The selected projection precedes placement-bound W and the
+                # final adjacency ledger. Replay both width operations exactly.
+                before = replace(phase, best=fit, retained_adjacency_assessments=())
+                narrowed = apply_placement_source_frame_width(before, source_w)
+                fit = apply_correlated_frame_width_inference(
+                    narrowed.best, source_frame_width_authority=source_w,
+                    direct_role_authority=phase.direct_role_binding_authority, sequence_edges=edges,
+                    projected_counterevidence_role_indices=tuple(sorted({
+                        binding.role_index for binding in member.projection.projected_out_bindings})))
+            if fit != phase.best:
+                raise ValueError("clipped terminal Review changed the projected placement")
+    elif clipped:
+        raise ValueError("clipped terminal Review requires an unresolved original scope")
     if (phase.terminal_frame_review != proof or production_lane["terminal_frame_review"] != typed_read_model(proof)
             or charged != production_lane["terminal_review_work_bound"] or charged < work
             or (phase.receipt.fit_pass_count == 1 and charged != work) or phase.receipt.peak_temporary_bytes < peak):
@@ -4897,6 +4942,7 @@ def _validate_phase_competition(value: object) -> None:
             and best.get("calibrated_nominal_grid_fit_state") is not None
         )
         calibrated_bases = {
+            PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL.value,
             PhaseRetainedProposalBasis
             .CALIBRATED_NOMINAL_GRID_BEFORE_LOCAL_COUNTEREVIDENCE.value,
             PhaseRetainedProposalBasis

@@ -203,6 +203,10 @@ class DividerOrdinalMeasurement:
         optical = self.clipped_optical if self.clipped_optical is not None else self.connected_optical
         scene = self.single_scene
         raster_faces = () if self.connected_optical is None else self.connected_optical.raster_local_faces
+        terminal_spans = () if self.connected_optical is None else self.connected_optical.terminal_strip_spans
+        if (self.roles.terminal_strip_spans != terminal_spans or terminal_spans and (
+                self.partition.unassigned or len(terminal_spans) + 1 != len(self.partition.compartments))):
+            raise ValueError("terminal stock roles lost their original partition")
         if ((raster_faces and self.partition.unassigned)
                 or self.roles.raster_local_roles != tuple((f.role_index, f.edge_id) for f in raster_faces if f.complete)):
             raise ValueError("local role lost its complete raster face")

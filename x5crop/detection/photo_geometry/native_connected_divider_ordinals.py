@@ -92,8 +92,19 @@ class ConnectedDividerOrdinalRead:
     terminal_coverage: TerminalPartitionCoverage | None = None
     paired_texture: PairedPartitionTexture | None = None
     scene_bounds: tuple[DividerSceneBounds, ...] = ()
+    terminal_strip_spans: tuple[tuple[int, int], ...] = ()
 
     def __post_init__(self):
+        if self.terminal_strip_spans and (
+                self.ordered_literal_origins or self.paired_origins or self.raster_contacts
+                or len(self.terminal_strip_spans) < 2
+                or any(a[1] >= b[0] for a, b in zip(self.terminal_strip_spans, self.terminal_strip_spans[1:]))
+                or len(self.terminal_strip_spans) != len(self.divider_rgb_hex)
+                or len(self.exact_exterior_anchors) != len(self.divider_rgb_hex)
+                or len({a.exterior_rgb for a in self.exact_exterior_anchors}) != 1
+                or any(not first <= anchor.trace_px < past for (first, past), anchor in
+                       zip(self.terminal_strip_spans, self.exact_exterior_anchors, strict=True))):
+            raise ValueError('terminal dividers need a common exact scan exterior and every original anchor')
         if self.scene_bounds and (self.connected_rails is None
                 or len(self.scene_bounds) != len(self.divider_rgb_hex) + 1):
             raise ValueError('scene bounds lost their complete connected scan rails')
@@ -119,7 +130,8 @@ class ConnectedDividerOrdinalRead:
             raise ValueError('terminal height needs independent measured end photos')
         if self.terminal_width is not None and self.bounded_scene_read is None:
             raise ValueError('terminal width needs an independent bounded stock partition')
-        origins = self.ordered_literal_origins or self.paired_origins
+        origins = self.ordered_literal_origins or self.paired_origins or (
+            (self.stock.observation_id,) if self.terminal_strip_spans else ())
         if ((self.connected_rails is None) != (self.bounded_scene_read is not None)
                 or self.ordered_literal_origins and self.paired_origins
                 or bool(origins) != (self.bounded_scene_read is not None)
@@ -235,6 +247,28 @@ def _interior_stripe_intervals(query, shape, width):
     return ((first, past),) if first < past else ()
 
 
+def terminal_strip_spans(runs, template, measured_length):
+    """Plan a whole strip when a true TIFF end can contain less than one photo."""
+    if (any(not 0 <= a < b <= measured_length for a, b in runs)
+            or any(prev[1] >= curr[0] for prev, curr in zip(runs, runs[1:]))):
+        return ()
+    width = template.frame_width_px.minimum
+    gap = max(template.gap_prior_px.maximum, template.pitch_px.maximum - width)
+    spans = tuple((a, b) for a, b in runs if b - a <= gap)
+    if (len(spans) < 2 or len(spans) != template.count - 1
+            or spans[0][0] <= 0 or spans[-1][1] >= measured_length
+            or spans[0][0] >= width and measured_length - spans[-1][1] >= width
+            or any(spans[0][0] < a < spans[-1][1] and b - a > gap for a, b in runs)):
+        return ()
+    # Each full intervening exposure must fit the same physical width.
+    # The two stock runs locate material inside the gaps, never precise cuts.
+    lower, upper = width, template.frame_width_px.maximum
+    for (a, b), (c, d) in zip(spans, spans[1:]):
+        lower = max(lower, c - b - 2 * gap)
+        upper = min(upper, d - a)
+    return spans if lower <= upper else ()
+
+
 def _optical_core_intervals(query, spans, short, windows, *, protect_contacts=False):
     seed_first = min(first for _, first, _ in windows)
     seed_past = max(past for _, _, past in windows)
@@ -321,6 +355,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         face, windows = origin
         identity = face.observation_id
         minimum_length = 2 * SPEC.broad_material_window_px(scale)
+        stripe_intervals = ((0, shape[0] // short),)
     else:
         guarded = _guarded_stock_origin(shape, query, all_edges, raw, measurements, bands, resolutions, template, work)
         if guarded is None:
@@ -395,6 +430,14 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                                     row_intervals=stripe_intervals, trace_search_radius=search_radius)
     spans = tuple((first, past) for first, past in runs
                   if width <= first < past <= shape[0] - width and past - first <= maximum_gap)
+    end_spans = ()
+    if origin is not None and len(spans) < template.count - 1:
+        if not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE,
+                8192 + 64 * len(runs) + 256 * template.count,
+                16384 + 256 * len(runs) + 512 * template.count, retain=256 * template.count):
+            return None
+        end_spans = terminal_strip_spans(runs, template, stripe_intervals[0][1] * short)
+        spans = end_spans
     if len(spans) != template.count - 1 or replay is not None and len(replay.divider_rgb_hex) != len(spans):
         return None
     kernels = optical_compartment_kernels(query)
@@ -415,7 +458,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     hull = np.asarray(planes)
     walls, divider_rgbs = [], []
     stock_limits = None
-    bounded_scene = bool(literal_origins or paired_origins)
+    bounded_scene = bool(literal_origins or paired_origins or end_spans)
     if bounded_scene:
         from .native_stock_color_index import reserve_wall_stock_index, stock_blue_limits
         box = reserve_wall_stock_index(work, cores, shape[1], stock_colors, hull)
@@ -438,8 +481,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             raw_windows = windows
         wall = None if classified is None else optical_stock_wall(core, rgb, classified, work,
             include_exact_rails=True, retain_connected_contacts=not guards, original_ray_windows=raw_windows,
-            ordinal_raster_contact=bounded_scene, require_complete_ray_windows=bool(paired_origins))
-        if wall is None:
+            ordinal_raster_contact=bounded_scene and not end_spans, require_complete_ray_windows=bool(paired_origins))
+        if wall is None or end_spans and (wall.exact_anchor is None or walls
+                and wall.exact_anchor.exterior_rgb != walls[0].exact_anchor.exterior_rgb):
             return None
         walls.append(wall)
         if guards:
@@ -463,6 +507,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if scene is None:
             return None
         scene_read, cells, partition = scene
+        if end_spans and partition.unassigned:
+            return None
         positions = guarded_direct_positions(edges, measurements)
         if not reserve_guarded_ordinal_membership(additional, cells, positions):
             return None
@@ -487,7 +533,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 bands, all_edges, raw, kernels, additional, replay=None if replay is None else replay.raster_local_faces)
         roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
             tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
-            allow_scene_role_refutation=False, original_scene_rays=rays,
+            allow_scene_role_refutation=False, original_scene_rays=rays, terminal_strip_spans=end_spans,
             raster_local_roles=tuple((face.role_index, face.edge_id) for face in local_faces if face.complete),
             verified_terminal_scenes=terminal_photo_witnesses(end_width, terminal_stock, template.count))
         interior = ()
@@ -508,7 +554,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
-            terminal_coverage=coverage, paired_texture=texture)
+            terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,
