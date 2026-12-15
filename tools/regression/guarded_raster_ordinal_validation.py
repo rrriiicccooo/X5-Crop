@@ -24,6 +24,7 @@ from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     observe_guarded_material_faces,
 )
 from x5crop.detection.photo_geometry.native_guarded_raster_height import measure_guarded_raster_height
+from x5crop.detection.photo_geometry.native_guarded_terminal_height import measure_guarded_terminal_height
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import measure_guarded_scene_rays
 from x5crop.detection.photo_geometry.native_guarded_source_protection import measure_guarded_source_protection
 from x5crop.detection.photo_geometry.native_guarded_leader import measure_guarded_leader
@@ -397,6 +398,11 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
             original_bands, inputs.physical_width, _GuardedReadReplay(work))
         if terminal != evidence.terminal_width_evidence:
             raise ValueError('guarded terminal widths changed the original two independent photos')
+        last_height = measure_guarded_terminal_height(rim_source, evidence, query, inputs.source_edges,
+            compiled.projected_queries.cross_trace_positions_px, compiled.template_spec, _GuardedReadReplay(work),
+            replay=evidence.terminal_rim_height if rim_source is None else None)
+        if last_height != evidence.terminal_rim_height:
+            raise ValueError('guarded terminal height changed the original rails, paired contacts or height')
     if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
         raise ValueError('guarded source ordinals lost or repeated an original source stage')
 
@@ -480,7 +486,7 @@ def validate_guarded_source_pixels(source, lane, measurement, extent, compiled, 
         if (_rgb_bytes(pixels[box.top:box.bottom, ray.trace]) != ray.original_rgb_hex
                 or colors.get((box, ray.scene_parent_id)) != tuple(np.median(actual.reshape(-1, 3), axis=0))):
             raise ValueError("guarded scene ray did not replay the original TIFF pixels")
-    if evidence.aperture_rim_height is not None or (evidence.face_read is not None
+    if evidence.aperture_rim_height is not None or evidence.terminal_rim_height is not None or (evidence.face_read is not None
             and any(attempt.connected_rgb_hex for attempt in evidence.face_read.divider_attempts)):
         work = read_proof(lane["native_compartment_work"], NativeCompartmentWork)
         validate_guarded_raster_summary(evidence, work, lane, measurement, extent, compiled,

@@ -262,7 +262,7 @@ def _verify_overlapping_rail_medians(patch, patch_first, x, plan, rows, first_ce
             raise ValueError("original rail medians contradict their shared aperture pixels")
 
 
-def _rim_ray(pixels, x, side, rail, references, work, replay, medians):
+def _rim_ray(pixels, x, side, rail, references, work, replay, medians, *, terminal_planes=None):
     from .native_aperture_rim import _RimConnectionWorkBound, compare_native_rim_anchors
     from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 
@@ -292,7 +292,8 @@ def _rim_ray(pixels, x, side, rail, references, work, replay, medians):
     if not anchors or not radius <= x < plan.source_trace_length - radius:
         return NativeRimRead(encoded, '', None)
     length = plan.source_normal_length
-    first, past = max(0, min(anchors)-short-2*gap), min(length, max(anchors)+3*short)
+    reach = short if terminal_planes is None else broad
+    first, past = max(0, min(anchors)-short-2*gap), min(length, max(anchors)+3*reach)
     sites = (past-first) * (2*radius+1)
     facets = sum(len(planes) for _, planes in references)
     keep = 4096 + 12*sites
@@ -310,6 +311,12 @@ def _rim_ray(pixels, x, side, rail, references, work, replay, medians):
         _verify_overlapping_rail_medians(patch, first, x, plan, rows, first_cell, len(lower), medians)
     scanner_floor = np.min(np.asarray(tuple(side.outward_rgb_minimum for side in plan.rails), dtype=np.int32),
                            axis=0) - NATIVE_CODE
+    if terminal_planes is not None:
+        from .native_guarded_terminal_height import terminal_rim_contact
+
+        contact, limited = terminal_rim_contact(column, patch, first, anchors, references, terminal_planes,
+                                               plan, bool(side), scanner_floor, work)
+        return NativeRimRead(encoded, patch_hex, contact, budget_limited=limited)
     try:
         contact = compare_native_rim_anchors(column, patch, first, anchors, references, plan.kernels,
             increasing=bool(side), normal_length=length, scanner_floor=scanner_floor, work=work)

@@ -21,6 +21,7 @@ from .native_guarded_material_faces import (
 )
 from .native_guarded_raster_height import GuardedRasterHeightRead, measure_guarded_raster_height
 from .native_guarded_terminal_width import measure_guarded_terminal_width
+from .native_guarded_terminal_height import measure_guarded_terminal_height
 from .native_guarded_scene_rays import GuardedSceneRay, measure_guarded_scene_rays
 from .native_guarded_source_protection import GuardedSourceProtection, measure_guarded_source_protection
 from .native_guarded_leader import GuardedLeaderSequence, measure_guarded_leader
@@ -116,11 +117,17 @@ class GuardedRasterOrdinalEvidence:
     source_protection: GuardedSourceProtection | None = None
     measured_leader: GuardedLeaderSequence | None = None
     terminal_width_evidence: NativeCompartmentWidthEvidence | None = None
+    terminal_rim_height: GuardedRasterHeightRead | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
         leader = self.measured_leader
         terminal = self.terminal_width_evidence
+        if self.terminal_rim_height is not None and (
+                terminal is None or not isinstance(self.terminal_rim_height, GuardedRasterHeightRead)
+                or len(self.terminal_rim_height.attempts) != 1
+                or self.terminal_rim_height.attempts[0].physical_ordinal != len(parts)):
+            raise ValueError('terminal aperture height lost its original width or photo ordinal')
         if terminal is not None and (
                 not isinstance(terminal, NativeCompartmentWidthEvidence)
                 or leader is None or self.width_evidence is not None or len(self.divider_reads) < 2
@@ -625,6 +632,11 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         evidence = replace(evidence, measured_leader=measure_guarded_leader(evidence, query, edges, raw, budget))
         terminal = measure_guarded_terminal_width(evidence, query, edges, raw, original_bands,
                                                   template.frame_width_px, budget)
-        return evidence if terminal is None else replace(evidence, terminal_width_evidence=terminal)
+        if terminal is None:
+            return evidence
+        evidence = replace(evidence, terminal_width_evidence=terminal)
+        height = measure_guarded_terminal_height(pixels.transpose(1, 0, 2), evidence, query, edges, cross_traces,
+                                                 template, budget)
+        return replace(evidence, terminal_rim_height=height)
     protection = measure_guarded_source_protection(pixels, evidence, query, edges, raw, budget)
     return replace(evidence, source_protection=protection)
