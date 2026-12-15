@@ -106,8 +106,13 @@ def _cell_means(
     prefix = np.empty(lane.shape[1] + 1, dtype=np.float64)
     prefix[0] = 0.0
     integer_sums = None
+    packed_rows = (
+        lane.dtype == np.uint8 and lane.strides[1] == 1
+        and lane.shape[1] <= lane.strides[0] <= np.iinfo(np.int32).max
+        and 255 * lane.shape[0] <= np.iinfo(np.int32).max
+    )
     if lane.dtype == np.uint8 and 255 * lane.shape[0] <= np.iinfo(np.uint32).max:
-        integer_sums = np.empty(lane.shape[1], dtype=np.uint32)
+        integer_sums = np.empty(lane.shape[1], dtype=np.int32 if packed_rows else np.uint32)
         strip_mean = np.empty(lane.shape[1], dtype=np.float64)
     for row, (cross_start, cross_stop) in enumerate(
         zip(cross_indices, cross_indices[1:])
@@ -118,7 +123,13 @@ def _cell_means(
         else:
             # uint8 sums fit the prechecked integer range. The division
             # and the horizontal prefix retain the original float64 order.
-            np.sum(strip, axis=0, dtype=np.uint32, out=integer_sums)
+            if packed_rows:
+                # The source row can include padding between adjacent lanes.
+                # Accumulate in the existing column buffer without transposing
+                # the raster or rounding any subcell means to whole codes.
+                cv2.reduce(strip, 0, cv2.REDUCE_SUM, integer_sums[None, :], dtype=cv2.CV_32S)
+            else:
+                np.sum(strip, axis=0, dtype=np.uint32, out=integer_sums)
             np.divide(integer_sums, len(strip), out=strip_mean)
         np.cumsum(strip_mean, dtype=np.float64, out=prefix[1:])
         means[row] = np.diff(prefix[long_indices]) / widths

@@ -206,11 +206,22 @@ def _support_point(
     first: _LinearExpression,
     second: _LinearExpression,
     direction: tuple[float, float],
-) -> tuple[float, float]:
+    width_solutions: dict[bytes, np.ndarray] | None,
+) -> tuple[tuple[float, float], int]:
     objective = -(
         direction[0] * first.coefficients
         + direction[1] * second.coefficients
     )
+    # At opposite unit weights the shared phase, pitch and local advances
+    # cancel. Reuse only the identical LP in this placement. Its solution
+    # still has to be projected through *this* frame's two expressions.
+    key = None
+    if (width_solutions is not None and objective.size <= 16
+            and direction in ((1.0, -1.0), (-1.0, 1.0))):
+        key = objective.tobytes()
+        solution = width_solutions.get(key)
+        if solution is not None:
+            return (first.value(solution), second.value(solution)), 0
     result = linprog(
         objective,
         A_ub=system.inequalities[0],
@@ -221,13 +232,17 @@ def _support_point(
     if not result.success or result.x is None:
         raise ValueError("selected placement has no joint feasible state")
     solution = np.asarray(result.x, dtype=np.float64)
-    return first.value(solution), second.value(solution)
+    if key is not None and len(width_solutions) < 2:
+        width_solutions[key] = solution
+    return (first.value(solution), second.value(solution)), 1
 
 
 def _project_pair_vertices(
     system: _FeasibleSystem,
     first: _LinearExpression,
     second: _LinearExpression,
+    *,
+    width_solutions: dict[bytes, np.ndarray] | None = None,
 ) -> tuple[tuple[tuple[float, float], ...], int]:
     points: dict[tuple[int, int], tuple[float, float]] = {}
     supports: dict[tuple[float, float], tuple[float, float]] = {}
@@ -237,11 +252,11 @@ def _project_pair_vertices(
         nonlocal evaluations
         if direction in supports:
             return supports[direction]
-        if evaluations >= _MAX_SUPPORT_EVALUATIONS:
+        if len(supports) >= _MAX_SUPPORT_EVALUATIONS:
             raise ValueError("joint feasible projection exceeded its work bound")
-        point = _support_point(system, first, second, direction)
+        point, solved = _support_point(system, first, second, direction, width_solutions)
         supports[direction] = point
-        evaluations += 1
+        evaluations += solved
         return point
 
     for direction in _INITIAL_SUPPORT_DIRECTIONS:
@@ -820,6 +835,8 @@ def project_format_placement(
         else tuple(range(1, placement.output_slot_count + 1))
     )
     frames: list[tuple[JointFrameState, ...]] = []
+    # Never carry an LP solution into a different system or placement.
+    width_solutions = {} if frame_sequence is None and len(projected_ordinals) > 1 else None
     for ordinal in projected_ordinals:
         sequence_index = ordinal - 1
         direct_solutions = _direct_sequence_solutions(placement, sequence_index)
@@ -830,6 +847,7 @@ def project_format_placement(
                 sequence_system,
                 roles[2 * sequence_index],
                 roles[2 * sequence_index + 1],
+                width_solutions=width_solutions,
             )
         else:
             direct_positions, evaluations = direct_solutions

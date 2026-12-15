@@ -44,6 +44,21 @@ from tools.tests.template_test_support import (
 
 
 class TemplateFeasibleGeometryContractTest(unittest.TestCase):
+    def test_shared_width_solution_is_reprojected_per_slot_and_scoped_to_placement(self) -> None:
+        template = _template(5)
+        placement = _compose(template, _sequence(template, missing=(2, 3, 4, 5, 6, 7)),
+                             _cross(template, direction=_direction()))
+        # Three unobserved frames share W. The outer two use direct domains.
+        for _ in range(2):
+            with patch("x5crop.detection.photo_geometry.template_feasible_geometry.linprog",
+                       wraps=linprog) as solve:
+                projection = project_format_placement(placement)
+            self.assertEqual(solve.call_count, 3 * 8 - 2 * 2)
+            self.assertEqual(projection.extreme_evaluation_count, solve.call_count + 3 * 12)
+            for index, states in enumerate(projection.frame_states):
+                self.assertEqual({(s.sequence_start_px, s.sequence_end_px) for s in states},
+                                 {(100.0 + 120.0 * index, 200.0 + 120.0 * index)})
+
     def test_repeated_support_directions_are_local_to_one_projection(self) -> None:
         first = _LinearExpression(np.asarray((1.0, 0.0)), 0.0)
         second = _LinearExpression(np.asarray((0.0, 1.0)), 0.0)

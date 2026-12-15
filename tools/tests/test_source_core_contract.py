@@ -14,7 +14,7 @@ from x5crop.detection.evidence.scan_canvas import (
     ScanCanvasOutcome,
     observe_scan_canvas,
 )
-from x5crop.detection.evidence.content_occupancy import observe_content_occupancy
+from x5crop.detection.evidence.content_occupancy import _cell_means, observe_content_occupancy
 from x5crop.detection.evidence.content_occupancy_model import (
     ContentOccupancyObservation,
     ContentOccupancyObservationSet,
@@ -105,6 +105,24 @@ class PhysicalAuthorityContractTest(unittest.TestCase):
                 configuration = get_detection_configuration(format_id)
                 self.assertEqual(configuration.physical_spec.format_id, format_id)
                 self.assertTrue(configuration.scan_canvas.profiles)
+
+    def test_content_subcell_averages_keep_original_column_order_and_precision(self) -> None:
+        rng = np.random.default_rng(823)
+        raster = rng.integers(0, 256, size=(521, 179), dtype=np.uint8)
+        raster[8:, 5] = 255
+        raster.flags.writeable = False
+        for lane in (raster, raster[:, 5:173], raster.T, raster[::-1], raster[:, ::-1],
+                     raster[:, ::2], raster.astype(np.float32)):
+            with self.subTest(strides=lane.strides, dtype=lane.dtype):
+                columns = np.array([0, 1, 6, 13, 60, lane.shape[1]])
+                rows = np.array([0, 1, 3, 8, lane.shape[0]])
+                expected = []
+                for start, stop in zip(rows[:-1], rows[1:], strict=True):
+                    means = lane[start:stop].mean(axis=0, dtype=np.float64)
+                    prefix = np.concatenate(([0.0], means.cumsum()))
+                    expected.append(np.diff(prefix[columns]) / np.diff(columns))
+                np.testing.assert_array_equal(_cell_means(lane, columns, rows),
+                                              np.asarray(expected, dtype=np.float32))
 
     def test_registered_gray_matches_full_array_reference(self) -> None:
         rng = np.random.default_rng(42)
