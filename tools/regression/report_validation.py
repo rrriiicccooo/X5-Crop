@@ -4131,7 +4131,9 @@ def _validate_geometry(
                 SourceFrameWidthAuthority, _assess_source_frame_width_topology,
             )
 
-            if (stock is None and optical is None) or not assessed:
+            from x5crop.detection.photo_geometry.native_literal_stock import literal_stock_partition
+            literal = literal_stock_partition(divider_ordinals)
+            if sum(owner is not None for owner in (stock, optical, literal)) != 1 or not assessed:
                 raise ValueError("source W stock topology lacks its original photo and divider measurements")
             native_roles = assessed[0]
             proved = _read_common_proof(source_width_topology, SourceFrameWidthTopologyAssessment)
@@ -4142,6 +4144,10 @@ def _validate_geometry(
 
                 original, _ = optical_role_inputs(_read_common_proof(lane["sequence_polarity_views"], SequencePolarityProof))
                 partition = optical_stock_partition(optical, native_roles.fit.template.direction)
+            elif literal is not None:
+                from .native_divider_ordinal_validation import _read_source_inputs
+                original = _read_source_inputs(lane, record["measurement"], read_proof=_read_common_proof)[2]
+                partition = literal
             else:
                 original, partition = stock_inputs.sequence_edges, stock
             expected = _assess_source_frame_width_topology(native_roles.fit, width, native_stock_partition=partition,

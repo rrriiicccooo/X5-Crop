@@ -671,6 +671,7 @@ def _validate_source_frame_width_topology_assessment(value: object) -> None:
         if stock is not None:
             if not isinstance(stock, dict) or set(stock) != {
                 "source_id", "query_id", "divider_interval", "opposite_observation_ids", "original_signed_gap_interval_px",
+                "observed_seam_role_index",
             }:
                 raise ValueError("source-W stock adjacency proof schema is invalid")
             divider = stock["divider_interval"]
@@ -681,7 +682,8 @@ def _validate_source_frame_width_topology_assessment(value: object) -> None:
                     or any(type(item) is not int for item in divider) or not 0 < divider[0] < divider[1]
                     or not isinstance(opposite, list) or len(opposite) != 2
                     or any(not isinstance(item, str) or not item for item in opposite) or opposite[0] == opposite[1]
-                    or len(inferred) != 2 or not _valid_interval(original) or original["minimum"] >= 0
+                    or stock["observed_seam_role_index"] != (None if len(inferred) == 2 else 4*ordinal-1-inferred[0])
+                    or not _valid_interval(original) or original["minimum"] >= 0
                     or interval["minimum"] != 0 or original["maximum"] != interval["maximum"]):
                 raise ValueError("source-W stock adjacency changed its complete original proof")
         ordinals.append(ordinal)

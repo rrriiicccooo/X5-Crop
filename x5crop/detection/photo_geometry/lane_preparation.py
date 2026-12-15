@@ -1793,11 +1793,13 @@ def prepare_template_lane(
         optical_stock = attempt.protection
         return optical_stock_partition(optical_stock, selected.best.template.direction)
 
+    from .native_literal_stock import literal_stock_partition
+
     phase = finalize_template_phase_candidate(
         phase_candidate,
         phase_input,
         source_frame_width_authority=source_frame_width_authority,
-        native_stock_partition=native_stock_partition,
+        native_stock_partition=native_stock_partition or literal_stock_partition(divider_ordinals),
         observe_stock=observe_stock,
     )
     from .template_partition_order import independent_partition_confirms_order

@@ -215,13 +215,13 @@ def _write_signed_cuts(masks, medians, first, row_count, kernels):
         masks[row_count - cuts, column] = True
 
 
-def _signed_cuts(source, plan, row_count, *, observed_medians=None, cell_interval=None):
+def _signed_cuts(source, plan, row_count, *, observed_medians=None, cell_interval=None, subdivisions=4):
     short, long, gap = plan.kernels
     stride = plan.cell_stride
     first_cell, past_cell = (0, plan.cell_count) if cell_interval is None else cell_interval
     cells = past_cell - first_cell
     masks = np.zeros((row_count, cells), dtype=bool)
-    offsets = np.arange(1, 4) * stride // 4
+    offsets = np.arange(1, subdivisions) * stride // subdivisions
     for first in range(0, cells, 32):
         past = min(first + 32, cells)
         original = source[:row_count, (first + first_cell) * stride:(past + first_cell) * stride]

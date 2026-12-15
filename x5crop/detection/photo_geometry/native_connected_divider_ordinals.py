@@ -30,6 +30,7 @@ from .native_guarded_divider_width import (
 from .native_guarded_raster_height import GuardedRasterHeightRead
 from .native_guarded_optical_coverage import GuardedOpticalCoverage, measure_guarded_optical_coverage
 from .native_guarded_scene_aperture import GuardedSceneApertureRead, measure_guarded_scene_apertures
+from .native_literal_stock import LiteralStockCoverage, measure_literal_coverage, plan_literal_leader
 from .native_material_compartments import observe_material_partition
 from .native_optical_compartments import (
     OpticalStockCorePlan, optical_compartment_kernels, optical_compartment_rail_connections,
@@ -94,8 +95,13 @@ class ConnectedDividerOrdinalRead:
     paired_texture: PairedPartitionTexture | None = None
     scene_bounds: tuple[DividerSceneBounds, ...] = ()
     terminal_strip_spans: tuple[tuple[int, int], ...] = ()
+    literal_coverage: LiteralStockCoverage | None = None
 
     def __post_init__(self):
+        if self.literal_coverage is not None and (
+                len(self.ordered_literal_origins) != 1 or self.raster_contacts
+                or len(self.literal_coverage.divider_intervals) != len(self.divider_rgb_hex)):
+            raise ValueError('leader coverage requires one independent donor and the complete optical sequence')
         if self.terminal_strip_spans and (
                 self.ordered_literal_origins or self.paired_origins or self.raster_contacts
                 or len(self.terminal_strip_spans) < 2
@@ -390,6 +396,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             donor, windows, stripe_intervals, guards, donor_index = guarded
             identity = donor.observation_id
             minimum_length = 2 * short
+    leader = None
+    if len(literal_origins) == 1:
+        leader = plan_literal_leader(query, edges, raw, template, GuardedDividerEvidenceWork(work, *scope_work))
+        if leader is not None:
+            stripe_intervals = ((0, stripe_intervals[0][1]),)
     samples = sum(past - first for _, first, past in windows)
     # The planning tables have been released. Keep only the selected raw
     # guards, their original IDs/rays, and the same source color read.
@@ -554,11 +565,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             if texture is not None:
                 roles = replace(roles, paired_scanner_boundaries=paired_scanner_boundaries(texture.terminal_reads),
                     paired_scene_parents=paired_scene_parents(texture, partition.compartments))
+        literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
+            hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
-            terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans)
+            terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

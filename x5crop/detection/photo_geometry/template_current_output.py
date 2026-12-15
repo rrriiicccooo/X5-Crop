@@ -645,6 +645,7 @@ def _membership_plan(lane, *, maximum_work_units, maximum_temporary_bytes):
 def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_reconciliation, *,
                                        phase_resolved, optical_adjacency=None):
     """Bind the selected long-axis roles to their own complete measured photos."""
+    from .native_literal_stock import literal_role_position, literal_stock_partition
     from .native_optical_compartments import NativeOpticalCompartmentProtection
 
     if (guarded is None
@@ -660,9 +661,12 @@ def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_
             or phase.direct_role_binding_authority is None):
         return (), ()
     direction = phase.best.template.direction
-    if isinstance(guarded, NativeOpticalCompartmentProtection):
-        topology = guarded.topology
-        if (topology is None or guarded.exterior.plan.width_axis != placement.width_axis
+    ordinary = isinstance(guarded, NativeOpticalCompartmentProtection)
+    literal = None if ordinary else literal_stock_partition(guarded)
+    if ordinary or literal is not None:
+        topology = guarded.topology if ordinary else literal.coverage
+        axis = guarded.exterior.plan.width_axis if ordinary else guarded.width_axis
+        if (topology is None or axis != placement.width_axis
                 or cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
                 or cross.runner_up is None or cross.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR
                 or optical_adjacency is None or optical_adjacency.state != EvidenceState.SUPPORTED):
@@ -674,12 +678,19 @@ def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_
                 or (item.source_id, item.query_id, item.divider_interval)
                 != (guarded.source_id, guarded.query_id, walls[ordinal - 1]) for ordinal, item in supports):
             return (), ()
-        front = topology.front
+        front = topology.front if ordinary else None
         if front is not None:
             terminal = phase.best.role_bindings[-1 if front.increasing_side == (direction > 0) else 0]
             if terminal is None or terminal.observation_id != front.source_edge_id:
                 return (), ()
-        intervals, reads = guarded.photo_intervals, topology.aperture_reads
+        if ordinary:
+            intervals, reads = guarded.photo_intervals, topology.aperture_reads
+        else:
+            opening = phase.best.role_bindings[0]
+            if (direction != literal.direction or opening is None or opening.observation_id != topology.first_photo_id
+                    or phase.direct_role_binding_authority.aperture_domain_required_role_indices):
+                return (), ()
+            intervals, reads = topology.intervals, ()
     else:
         if (not guarded.guarded_aperture_ready or optical_adjacency is not None
                 or guarded.width_axis != placement.width_axis or guarded.roles.direction != direction
@@ -691,10 +702,14 @@ def resolved_guarded_optical_intervals(guarded, phase, cross, placement, source_
         return (), ()
     ordered = intervals[::direction]
     for index, (long, _) in enumerate(ordered):
-        for binding in phase.best.role_bindings[2 * index:2 * index + 2]:
+        for role, binding in enumerate(phase.best.role_bindings[2 * index:2 * index + 2], 2 * index):
             if binding is None:
                 continue
             own = binding.full_position_interval_px
+            if literal is not None:
+                own = literal_role_position(phase.best, role, long, literal)
+                if own is None:
+                    return (), ()
             if (max(own.minimum, long.minimum) > min(own.maximum, long.maximum)
                     or any(max(own.minimum, other.minimum) <= min(own.maximum, other.maximum)
                            for j, (other, _) in enumerate(ordered) if j != index)):
@@ -798,13 +813,15 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
                 guarded_intervals, guarded_faces = resolved_guarded_optical_intervals(divider,
                     phase, cross, placement, source_reconciliation, phase_resolved=phase.status == PhaseFitStatus.RESOLVED)
         stock = getattr(lane, 'optical_stock_topology', None)
-        if (physical_cross_candidate and stock is not None and divider is None
+        from .native_literal_stock import literal_stock_partition
+        if (physical_cross_candidate and (stock is not None and divider is None
+                or stock is None and literal_stock_partition(divider) is not None)
                 and raster_proof is None and scanner_stock_attempt is None):
             extent = source_domain.source_extent
             box = Box(0, 0, extent.width, extent.height)
             if all(output.source_extent == extent and output.sampling_authority_box == box for output in outputs):
                 optical_adjacency = phase.source_frame_width_topology_assessment
-                guarded_intervals, guarded_faces = resolved_guarded_optical_intervals(stock, phase, cross, placement,
+                guarded_intervals, guarded_faces = resolved_guarded_optical_intervals(stock or divider, phase, cross, placement,
                     source_reconciliation, phase_resolved=True, optical_adjacency=optical_adjacency)
         if raster_proof is None and not physical_cross_candidate and not guarded_intervals:
             return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')

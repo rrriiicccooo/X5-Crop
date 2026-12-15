@@ -156,10 +156,14 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
 
         guarded = divider_ordinals
         if evidence.optical_adjacency is not None:
-            guarded = read_optical_topology(lane, read_proof)
-            if (divider_ordinals is not None or evidence.optical_adjacency != read_proof(
+            from x5crop.detection.photo_geometry.native_literal_stock import literal_stock_partition
+            optical = read_optical_topology(lane, read_proof)
+            if ((optical is None) == (divider_ordinals is None)
+                    or optical is None and literal_stock_partition(divider_ordinals) is None
+                    or evidence.optical_adjacency != read_proof(
                     lane["source_frame_width_topology_assessment"], SourceFrameWidthTopologyAssessment)):
                 raise ValueError("signed optical output changed its source adjacency")
+            guarded = optical or divider_ordinals
         expected = resolved_guarded_optical_intervals(guarded, evidence.phase,
             evidence.cross_context.competition, evidence.placement, reconciliation,
             phase_resolved=lane['phase_status'] == 'resolved', optical_adjacency=evidence.optical_adjacency)

@@ -82,6 +82,10 @@ TIFFs automatically once every fixed crop preserves the whole photo and passes t
 When photo order is confirmed and more than one short-axis interpretation remains, the program can verify scanner
 background column by column from the measured dividers. It writes fixed-size TIFF crops when every window protects
 each viable photo extent and passes the content protection and margin checks.
+When a long blank area precedes the first photo, the program checks where that photo begins. Your confirmed frame
+count stays the same, including any blank exposure you counted. If estimated photo areas overlap, the program can
+trace a divider across the original scan to verify their positions. If the positions remain uncertain, it keeps the
+original scan for review.
 
 Boundaries found by different measurement methods are checked for a common physical line. Overlapping protection
 margins alone do not merge distinct measured boundaries. An incomplete check requires review; retained observations

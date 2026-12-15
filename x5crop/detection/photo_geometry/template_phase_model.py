@@ -473,18 +473,22 @@ class SourceFrameWidthTopologyFailureKind(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class SourceStockAdjacencySupport:
-    """Two observed outer roles separated by the same native film-stock wall."""
+    """Two observed roles on opposite sides of the same native film-stock wall."""
 
     source_id: str
     query_id: str
     divider_interval: tuple[int, int]
     opposite_observation_ids: tuple[ObservationId, ObservationId]
     original_signed_gap_interval_px: FiniteInterval
+    observed_seam_role_index: int | None = None
 
     def __post_init__(self):
         first, past = self.divider_interval
         if (not self.source_id or not self.query_id or type(first) is not int or type(past) is not int
-                or not 0 < first < past or len(set(self.opposite_observation_ids)) != 2
+                or not 0 < first < past or len(self.opposite_observation_ids) != 2
+                or len(set(self.opposite_observation_ids)) != 2
+                or self.observed_seam_role_index is not None and (
+                    type(self.observed_seam_role_index) is not int or self.observed_seam_role_index < 1)
                 or any(not isinstance(item, ObservationId) for item in self.opposite_observation_ids)
                 or not isinstance(self.original_signed_gap_interval_px, FiniteInterval)
                 or not self.original_signed_gap_interval_px.minimum < 0 <= self.original_signed_gap_interval_px.maximum):
@@ -531,7 +535,9 @@ class SourceFrameWidthTopologyFact:
             or self.state != expected_state
             or self.stock_adjacency_support is not None and (
                 not isinstance(self.stock_adjacency_support, SourceStockAdjacencySupport)
-                or len(self.inferred_role_indices) != 2
+                or self.stock_adjacency_support.observed_seam_role_index != (
+                    None if len(self.inferred_role_indices) == 2
+                    else 4*self.relation_ordinal-1-self.inferred_role_indices[0])
                 or self.signed_gap_interval_px != FiniteInterval(
                     0.0, self.stock_adjacency_support.original_signed_gap_interval_px.maximum))
         ):

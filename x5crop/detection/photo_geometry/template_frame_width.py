@@ -1162,6 +1162,80 @@ def _source_width_boundary(
     return interval, canonical, True
 
 
+def _literal_stock_anchors(stock, fit, native_edges, direct_roles):
+    """Require the original photographed side of the leader and a native anchor in every slot."""
+    if (direct_roles is None or fit.template.count != len(stock.partition.compartments)
+            or fit.template.direction != stock.direction):
+        return {}
+    facts = {f.role_index: f for f in direct_roles.facts}
+    positions = {identity: (trace, point) for identity, trace, point in stock.raw_positions}
+    edges = {edge.observation_id: edge for edge in native_edges}
+    first = fit.role_bindings[0]
+    if (stock.direction != 1 or first is None or first.use != SequenceBindingUse.PHASE_ANCHOR
+            or first.observation_id != stock.coverage.first_photo_id or _topology_frame_ordinals(fit)):
+        return {}
+    parents, anchors = set(), {}
+    signed = frozenset(stock.coverage.signed_full_edges)
+    for i, part in enumerate(stock.partition.compartments):
+        anchored = False
+        at_trace = dict(part.original_trace_bounds)
+        for index in (2*i, 2*i+1):
+            binding = fit.role_bindings[index]
+            if binding is None:
+                continue
+            fact = facts.get(index)
+            edge = edges.get(binding.observation_id)
+            if (fact is None or fact.state != EvidenceState.SUPPORTED or fact.observation_id != binding.observation_id
+                    or edge is None or not edge.transition_ids or not parents.isdisjoint(edge.transition_ids)
+                    or len(set(edge.transition_ids)) != len(edge.transition_ids)
+                    or len(edge.transition_ids) != len(edge.trace_coordinates_px)
+                    or binding.observation_id == stock.coverage.scanner_id
+                    or not stock.coverage.intervals[i][0].contains(binding.canonical_position_px)):
+                return {}
+            line = binding.line_evidence
+            native = edge.effective_full_position_interval_px
+            extent = stock.coverage.intervals[i][0]
+            if (line is None or line.observation_id != binding.observation_id
+                    or line.physical_line_region is None or line.physical_line_region != edge.physical_line_region
+                    or line.reference_trace_px != edge.reference_trace_px
+                    or line.sequence_connection_constraint is not None
+                    or line.physical_position_offset_px != FiniteInterval.exact(0.)
+                    or not extent.contains(native.minimum) or not extent.contains(native.maximum)):
+                return {}
+            parents.update(edge.transition_ids)
+            if binding.use == SequenceBindingUse.PHASE_ANCHOR:
+                anchored = True
+                full = (edge.observation_id in signed
+                        and edge.polarity == (-1 if index % 2 else 1)
+                        and edge.trace_coordinates_px == tuple(at_trace))
+                anchors[index] = (binding.observation_id, full)
+            for key, trace in zip(edge.transition_ids, edge.trace_coordinates_px, strict=True):
+                point = positions.get(key)
+                if (point is None or point[0] != trace or trace not in at_trace
+                        or not at_trace[trace].contains(point[1].minimum)
+                        or not at_trace[trace].contains(point[1].maximum)):
+                    return {}
+        if not anchored:
+            return {}
+    return anchors
+
+
+def _literal_stock_support(ordinal, gap, stock, fit, anchors):
+    # A missing seam face owns the exterior anchor of that same photo. A
+    # present seam face must itself be signed on the entire source lattice.
+    identities, observed = [], None
+    for index in (2*ordinal-1, 2*ordinal):
+        direct = fit.role_bindings[index] is not None
+        anchor = anchors.get(index if direct else index ^ 1)
+        if anchor is None or direct and (not anchor[1] or observed is not None):
+            return None
+        if direct:
+            observed = index
+        identities.append(anchor[0])
+    return SourceStockAdjacencySupport(stock.source_id, stock.query_id, stock.divider_intervals[ordinal-1],
+                                       tuple(identities), gap, observed)
+
+
 def source_stock_adjacency_support(fit, ordinal, gap, stock, native_edges, direct_roles):
     if (fit.template.count != len(stock.partition.compartments) or fit.template.direction != stock.direction
             or direct_roles is None):
@@ -1235,6 +1309,11 @@ def _assess_source_frame_width_topology(
         relation.relation_ordinal: relation
         for relation in fit.adjacency_relations
     }
+    literal_anchors = None
+    if native_stock_partition is not None:
+        from .native_literal_stock import LiteralStockPartition
+        if isinstance(native_stock_partition, LiteralStockPartition):
+            literal_anchors = _literal_stock_anchors(native_stock_partition, fit, original_edges, direct_roles)
     direction = fit.template.direction
     for relation_ordinal in range(1, fit.template.count):
         relation = relations.get(relation_ordinal)
@@ -1301,10 +1380,14 @@ def _assess_source_frame_width_topology(
             start_canonical - end_canonical
         )
         stock_support = None
-        if (native_stock_partition is not None and len(inferred_indices) == 2
+        if (native_stock_partition is not None
                 and signed_gap.minimum < 0.0 <= canonical_signed_gap):
-            stock_support = source_stock_adjacency_support(fit, relation_ordinal, signed_gap,
-                native_stock_partition, original_edges, direct_roles)
+            if literal_anchors is not None:
+                stock_support = _literal_stock_support(relation_ordinal, signed_gap,
+                                                        native_stock_partition, fit, literal_anchors)
+            elif len(inferred_indices) == 2:
+                stock_support = source_stock_adjacency_support(fit, relation_ordinal, signed_gap,
+                    native_stock_partition, original_edges, direct_roles)
         if stock_support is not None:
             signed_gap = FiniteInterval(0.0, signed_gap.maximum)
         state = (
