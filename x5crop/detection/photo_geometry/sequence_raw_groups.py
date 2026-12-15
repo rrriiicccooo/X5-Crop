@@ -21,19 +21,9 @@ def sequence_raw_identity_temporary_bytes(observations: tuple[BoundaryEdgeObserv
             + 128 * sum(len(edge.transition_ids) for edge in observations))
 
 
-def sequence_raw_identity_groups(
-    observations: tuple[BoundaryEdgeObservation, ...],
-) -> tuple[SequenceRawIdentityGroup, ...]:
-    """Return every connected alias component of original peak identities.
-
-    This establishes covariance only.  It does not prove that two lines are
-    one physical boundary, intersect their geometry, or discard either view.
-    Callers reserve the complete work and storage bounds before entry.
-    """
-    if (not isinstance(observations, tuple)
-            or any(not isinstance(edge, BoundaryEdgeObservation) for edge in observations)
-            or len({edge.observation_id for edge in observations}) != len(observations)):
-        raise ValueError("native raw groups require unique typed observations")
+def raw_identity_roots(observations: tuple[BoundaryEdgeObservation, ...], *,
+                       include_registered_groups: bool) -> tuple[int, ...]:
+    """Compute source-local connectivity without allocating new observation IDs."""
     parents = list(range(len(observations)))
     sizes = [1] * len(observations)
 
@@ -53,15 +43,35 @@ def sequence_raw_identity_groups(
         sizes[left] += sizes[right]
 
     owner: dict[ObservationId, int] = {}
+    assigned: dict[ObservationId, int] = {}
     for index, edge in enumerate(observations):
+        if include_registered_groups and edge.raw_evidence_group_id is not None:
+            union(assigned.setdefault(edge.raw_evidence_group_id, index), index)
         if len(set(edge.transition_ids)) != len(edge.transition_ids):
             raise ValueError("native observation repeated an original peak")
         for identity in edge.transition_ids:
             previous = owner.setdefault(identity, index)
             union(previous, index)
+    return tuple(find(index) for index in range(len(observations)))
+
+
+def sequence_raw_identity_groups(
+    observations: tuple[BoundaryEdgeObservation, ...],
+) -> tuple[SequenceRawIdentityGroup, ...]:
+    """Return every connected alias component of original peak identities.
+
+    This establishes covariance only.  It does not prove that two lines are
+    one physical boundary, intersect their geometry, or discard either view.
+    Callers reserve the complete work and storage bounds before entry.
+    """
+    if (not isinstance(observations, tuple)
+            or any(not isinstance(edge, BoundaryEdgeObservation) for edge in observations)
+            or len({edge.observation_id for edge in observations}) != len(observations)):
+        raise ValueError("native raw groups require unique typed observations")
+    roots = raw_identity_roots(observations, include_registered_groups=False)
     components = {}
     for index, edge in enumerate(observations):
-        components.setdefault(find(index), []).append(edge)
+        components.setdefault(roots[index], []).append(edge)
     result = []
     for members in components.values():
         if len(members) == 1:

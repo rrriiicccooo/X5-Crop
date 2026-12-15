@@ -10,7 +10,7 @@ from scipy.ndimage import label
 from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
 from x5crop.detection.photo_geometry.model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
 from x5crop.detection.photo_geometry.native_aperture_raster import (
-    _material_bands, _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
+    _material_bands, _read_stock, _scene_candidate_cells, reserve_scene_color_reads, reserve_scene_inventory,
 )
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_connected_stock_face import connected_stock_face
@@ -21,6 +21,7 @@ from x5crop.detection.photo_geometry.native_guarded_exterior import (
 )
 from x5crop.detection.photo_geometry.native_guarded_material_faces import (
     guarded_face_core_inputs, guarded_face_identity, guarded_material_face_plans, measure_guarded_raster_width,
+    observe_guarded_material_faces,
 )
 from x5crop.detection.photo_geometry.native_guarded_raster_height import measure_guarded_raster_height
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import measure_guarded_scene_rays
@@ -172,9 +173,19 @@ class _GuardedReadReplay:
 def _validate_guarded_faces(evidence, inputs, donor, resolutions, work, source_pixels):
     replay = _GuardedReadReplay(work)
     edges, raw, query = inputs.source_edges, inputs.points, inputs.query
+    measured = any(isinstance(terminal.front, GuardedMeasuredTerminalFront) for terminal in evidence.terminal_reads)
+    if source_pixels is not None:
+        # Recreate all attempts, including failed cores, against the actual
+        # TIFF. A legal line region does not verify a recorded RGB contrast.
+        with source_identity_scope():
+            actual = observe_guarded_material_faces(source_pixels, query, evidence.divider_reads, donor,
+                evidence.stock_reference, edges, raw, resolutions, direction=evidence.direction, budget=replay,
+                allow_cross_material=measured)
+        if actual != evidence.face_read:
+            raise ValueError('guarded material faces changed the original TIFF connections or contrast')
+        return
     plans = guarded_material_face_plans(evidence.divider_reads, edges, resolutions, evidence.direction, budget=replay,
-        allow_cross_material=any(isinstance(terminal.front, GuardedMeasuredTerminalFront)
-                                 for terminal in evidence.terminal_reads), traces=query.trace_positions_px)
+        allow_cross_material=measured, traces=query.trace_positions_px)
     read = evidence.face_read
     if not plans:
         if read is not None:
@@ -226,7 +237,7 @@ def _validate_guarded_faces(evidence, inputs, donor, resolutions, work, source_p
                             link = next(links, missing)
                             if stored is missing or link is missing:
                                 raise ValueError("guarded divider omitted an original connected face strip")
-                            expected = connected_stock_face(source_pixels, parent, identity, original, broad, raw,
+                            expected = connected_stock_face(None, parent, identity, original, broad, raw,
                                 read.references, query, plan.increasing_side_dark, replay, stored=stored)
                             if (expected != (link, stored) or link is not None
                                     and _face_region(link, edges, positions, traces) != link.shared_native_region):
@@ -323,9 +334,14 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     donors = guarded_stock_donors(registered)[:len(attempts)]
     if tuple(band.observation_id for band in donors) != attempts:
         raise ValueError('guarded ordinal lost the complete original ordered stock donors')
+    source_pixels = None if rim_source is None else rim_source.transpose(1, 0, 2)
     for band in donors:
         reference = evidence.stock_reference if band.observation_id == evidence.stock_band_id else None
-        _replay_stock_work(band, reference, 0, evidence, inputs, work, NativeCompartmentStage.BARRIER_REFERENCE)
+        if source_pixels is None:
+            _replay_stock_work(band, reference, 0, evidence, inputs, work, NativeCompartmentStage.BARRIER_REFERENCE)
+        elif _read_stock(source_pixels, band, inputs.source_edges, raw, traces, 0,
+                         NativeCompartmentStage.BARRIER_REFERENCE, _GuardedReadReplay(work)) != reference:
+            raise ValueError('guarded divider stock reference changed its original TIFF pixels')
     scale = query.trace_axis_scale_px_per_mm.maximum
     short_kernel,long_kernel = SPEC.transition_gap_px(scale),SPEC.local_window_px(scale)//2
     planes = np.asarray(evidence.stock_reference.planes)
@@ -346,7 +362,6 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     if positions != evidence.original_direct_positions:
         raise ValueError('guarded source ordinals changed the complete original role peak coordinates')
     reserve_guarded_ordinal_membership(work, expected_cells, positions)
-    source_pixels = None if rim_source is None else rim_source.transpose(1, 0, 2)
     _validate_guarded_faces(evidence, inputs, donors[-1], resolutions, work, source_pixels)
     width = measure_guarded_raster_width(source_id, query, evidence.divider_reads, evidence.face_read,
         inputs.source_edges, direction, inputs.physical_width, _GuardedReadReplay(work))

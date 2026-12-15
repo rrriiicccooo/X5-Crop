@@ -10,6 +10,7 @@ from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage
 from .native_film_material import _distance
 from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis
+from .sequence_raw_groups import raw_identity_roots
 from .template_frame_width import DirectFrameWidthObservation, NativeCompartmentWidthEvidence
 
 
@@ -95,6 +96,30 @@ def _width_pair(start, end, left_group, right_group, physical, *, curve=None):
                                        left_group, right_group, FiniteInterval(low, high))
 
 
+def _independent_parents(edges, head, first, last, band):
+    # Include all aliases before looking up the four parents. A third view
+    # can share different peaks with both, even if the two sets are disjoint.
+    originals = tuple(edges.values())
+    roots = raw_identity_roots(originals, include_registered_groups=True)
+    by_edge = {edge.observation_id: root for root, edge in zip(roots, originals, strict=True)}
+    by_peak = {key: root for root, edge in zip(roots, originals, strict=True) for key in edge.transition_ids}
+    def wall_parents(face):
+        return ((face.original_edge_id, face.material_edge_id),
+                tuple(key for sample in face.samples for key in sample.source_transition_ids))
+
+    groups = (((head.observation_id,), ()), wall_parents(first), wall_parents(last),
+              ((band.left_edge_observation_id, band.right_edge_observation_id), band.transition_ids))
+    used = set()
+    for identities, peaks in groups:
+        if any(key not in by_edge for key in identities) or any(key not in by_peak for key in peaks):
+            return False
+        parents = {by_edge[key] for key in identities} | {by_peak[key] for key in peaks}
+        if not parents.isdisjoint(used):
+            return False
+        used.update(parents)
+    return True
+
+
 def measure_guarded_terminal_width(guarded, query, edges, raw, bands, physical, work):
     """Never count the two sides of a single divider, or the scanner edge, as two widths."""
     leader = guarded.measured_leader
@@ -143,12 +168,7 @@ def measure_guarded_terminal_width(guarded, query, edges, raw, bands, physical, 
             or len({head.observation_id, end.observation_id, start.observation_id, tail.observation_id, outer}) != 5):
         return None
     groups = (head.observation_id, first.material_group_id, last.material_group_id, band.observation_id)
-    parents = (set(head.transition_ids),
-               set(end.transition_ids).union(*(sample.source_transition_ids for sample in first.samples)),
-               set(start.transition_ids).union(*(sample.source_transition_ids for sample in last.samples)),
-               set(tail.transition_ids).union(band.transition_ids))
-    if (len(set(groups)) != 4 or any(not group or any(group & peer for peer in parents[:i])
-                                    for i, group in enumerate(parents))):
+    if len(set(groups)) != 4 or not _independent_parents(edges, head, first, last, band):
         return None
     left = _width_pair(head, end, *groups[:2], physical, curve=leader.frames[0].start)
     right = _width_pair(start, tail, *groups[2:], physical)

@@ -27,7 +27,7 @@ class GuardedTerminalWidthTest(unittest.TestCase):
             key = ObservationId(name)
             interval = FiniteInterval(base-1, base+1)
             ids = tuple(ObservationId(f'{name}-{trace}') for trace in self.traces)
-            self.edges[key] = Row(observation_id=key, polarity=sign, transition_ids=ids,
+            self.edges[key] = Row(observation_id=key, polarity=sign, transition_ids=ids, raw_evidence_group_id=None,
                 measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE, effective_full_position_interval_px=interval)
             self.points.update((pid, Row(polarity=sign, trace_coordinate_px=x, physical_position_interval_px=interval))
                                for pid, x in zip(ids, self.traces, strict=True))
@@ -52,7 +52,8 @@ class GuardedTerminalWidthTest(unittest.TestCase):
             samples = tuple(Row(trace=x, source_transition_ids=(item,))
                             for x, item in zip(self.traces, self.edges[key].transition_ids, strict=True))
             return (Row(role_index=lambda count, direction: index, original_edge_id=key),
-                    Row(original_edge_id=key, material_group_id=ObservationId(f'wall-{index}'), samples=samples))
+                    Row(original_edge_id=key, material_edge_id=key,
+                        material_group_id=ObservationId(f'wall-{index}'), samples=samples))
 
         self.first, self.last = face(1, end), face(4, start)
         roles = Row(plans=(self.first[0], self.last[0]), connected_faces=(self.first, self.last),
@@ -91,6 +92,14 @@ class GuardedTerminalWidthTest(unittest.TestCase):
         self.assertIsNone(self.measure())
         del self.edges['other']
         self.points['head-4'].physical_position_interval_px = FiniteInterval(23, 24)
+        self.assertIsNone(self.measure())
+
+    def test_indirect_alias_and_registered_outer_group_do_not_count_twice(self):
+        self.edges['bridge'] = Row(observation_id=ObservationId('bridge'), polarity=-1, raw_evidence_group_id=None,
+            transition_ids=('end-3', 'start-4'), measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE)
+        self.assertIsNone(self.measure())
+        del self.edges['bridge']
+        self.edges['head'].raw_evidence_group_id = self.edges['scan'].raw_evidence_group_id = ObservationId('shared')
         self.assertIsNone(self.measure())
 
     def test_missing_scene_and_changed_original_rgb(self):
