@@ -15,7 +15,7 @@ from .native_guarded_lattice_scene import GuardedBoundRoleRefutation, GuardedUnb
 from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
-from .native_paired_terminal import PairedExteriorConflict
+from .native_paired_roles import PairedExteriorConflict, PairedInteriorWidthConflict
 from .native_terminal_stock_protection import TerminalStockRoleRefutation
 from .template_adjacency_topology import (
     PhaseCandidateAdjacencyAssessment, RegisteredAdjacencyRoleAssociation,
@@ -30,7 +30,7 @@ class PhaseMemberPhysicalRefutation:
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
-                                      | GuardedBoundRoleRefutation | PairedExteriorConflict, ...] = ()
+                                      | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict, ...] = ()
 
     def __post_init__(self) -> None:
         if (not (self.registered_partner_conflicts or self.native_grid_conflicts or self.compartment_role_conflicts)
@@ -38,7 +38,7 @@ class PhaseMemberPhysicalRefutation:
                 or any(not isinstance(fact, (NativeCompartmentRoleRefutation, NativeTerminalRoleRefutation,
                                              NativeSceneRoleRefutation, NativeSameTraceSceneRoleRefutation,
                                              TerminalStockRoleRefutation, GuardedUnboundRoleRefutation,
-                                             GuardedBoundRoleRefutation, PairedExteriorConflict))
+                                             GuardedBoundRoleRefutation, PairedExteriorConflict, PairedInteriorWidthConflict))
                        for fact in self.compartment_role_conflicts)
                 or len(set(self.registered_partner_conflicts)) != len(self.registered_partner_conflicts)
                 or len(set(self.native_grid_conflicts)) != len(self.native_grid_conflicts)
@@ -58,7 +58,7 @@ def phase_member_physical_refutation(
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
-                                      | GuardedBoundRoleRefutation | PairedExteriorConflict, ...] = (),
+                                      | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict, ...] = (),
 ) -> PhaseMemberPhysicalRefutation | None:
     """Consume the member's own already evaluated physical owners, once.
 

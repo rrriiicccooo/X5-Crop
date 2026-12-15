@@ -231,6 +231,10 @@ which photo the texture belongs to. A lack of texture alone never rules out a la
 When several bright lines appear near the end of a strip, X5 Crop checks whether a continuous strip of film
 base separates the image from the scanner background. If so, it can rule out layouts that mistake the scan
 edge for a photo edge. The photo boundary still needs independent confirmation.
+When the scan confirms both strip ends, all dividers and the image in every frame, X5 Crop also checks
+proposed edges for interior photos. It can rule out a layout if the space between an edge and the opposite
+divider is too narrow for the smallest photo allowed by the format. Any remaining layout must still pass
+the image protection and margin checks before automatic output.
 Once all dividers are confirmed, X5 Crop keeps them and checks any additional measurements at the ends of
 the strip. Conflicting measurements require manual review.
 Each crop must still pass the content protection and margin checks.

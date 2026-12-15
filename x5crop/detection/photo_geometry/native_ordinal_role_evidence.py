@@ -12,6 +12,7 @@ from .native_material_compartments import (
     NativeCompartmentRoleRefutation, NativeMaterialCompartment, refute_material_compartment_role,
 )
 from .native_overlap_partner import NativeOverlapPartnerExclusion
+from .native_paired_roles import PairedScannerBoundary, interior_width_conflict, registered_exterior_conflict
 from .native_terminal_content import (
     NativeSceneRoleRefutation, NativeTerminalContent, project_role_at_cell, raw_role_projection_regions,
     refute_terminal_role,
@@ -68,6 +69,17 @@ class NativeOrdinalRoleEvidence:
     single_scene_contact: tuple[ObservationId, bool] | None = None
     raster_local_roles: tuple[tuple[int, ObservationId], ...] = ()
     terminal_strip_spans: tuple[tuple[int, int], ...] = ()
+    paired_scanner_boundaries: tuple[PairedScannerBoundary, ...] = ()
+    paired_scene_parents: tuple[ObservationId, ...] = ()
+
+    def __post_init__(self):
+        if (len(self.paired_scanner_boundaries) > 2
+                or len({b.high for b in self.paired_scanner_boundaries}) != len(self.paired_scanner_boundaries)):
+            raise ValueError("stock crossing requires at most one verified scanner edge per end")
+        parents = self.paired_scene_parents
+        if parents and (len(parents) != len(self.compartments) * SPATIAL_SUPPORT_REGION_COUNT
+                or len(set(parents)) != len(parents) or not all(isinstance(p, ObservationId) for p in parents)):
+            raise ValueError("paired partition needs three distinct original scene identities per photo")
 
     @cached_property
     def excluded_overlap_keys(self):
@@ -276,6 +288,32 @@ class NativeOrdinalRoleEvidence:
                 certified_material_edge_ids=self.certified_material_edge_ids)
             if fact is not None:
                 return (fact,), spent
+        # Check additional stock evidence only with the remaining budget.
+        # Targeted/retired bindings cannot stand in for the full member.
+        if target_role_indices is not None or unowned_roles:
+            return (), spent
+        if self.paired_scanner_boundaries:
+            conflict, charge = registered_exterior_conflict(
+                self.paired_scanner_boundaries, variants, edges, work_limit=work_limit-spent)
+            spent += charge
+            if conflict is not None:
+                return (conflict,), spent
+        if self.paired_scene_parents:
+            for index in range(2, 2 * len(self.compartments) - 2):
+                if spent + 8 > work_limit:
+                    break
+                spent += 8
+                binding = variants[0].role_bindings[index]
+                if binding is None or variants[0].role_bindings[index ^ 1] is not None:
+                    continue
+                edge = edges.get(binding.observation_id)
+                if edge is None:
+                    continue
+                conflict, charge = interior_width_conflict(self, variants, edge, index,
+                    guard=transition_guard_px, work_limit=work_limit-spent)
+                spent += charge
+                if conflict is not None:
+                    return (conflict,), spent
         return (), spent
 
     def refute_removed_faces(self, fits, removed, edges, *, transition_guard_px, work_limit):

@@ -1,6 +1,6 @@
 """Verify divider order from original stock and connected scan rails."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -38,6 +38,7 @@ from .native_optical_compartments import (
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
+from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_raster_guarded_partition import (
     _ordered_guards, _original_pairs, _raw_aliases, guarded_direct_positions, guarded_planning_bounds,
@@ -550,6 +551,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             texture = measure_paired_partition_texture(source, shape, query, occupancy, scene_read, walls, cores,
                 divider_rgbs, stock, additional, template=template, edges=edges, raw=raw, all_edges=all_edges, bands=bands,
                 replay=None if replay is None else replay.paired_texture)
+            if texture is not None:
+                roles = replace(roles, paired_scanner_boundaries=paired_scanner_boundaries(texture.terminal_reads),
+                    paired_scene_parents=paired_scene_parents(texture, partition.compartments))
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,

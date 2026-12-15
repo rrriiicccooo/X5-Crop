@@ -25,6 +25,7 @@ from .native_contact_separator import (
 from .native_contact_separator_model import NativeContactExteriorAnchor
 from .native_film_material import paired_stock_color_planes
 from .native_material_compartments import NativeMaterialPartition
+from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_material_direct_rails import GuardedRasterColorRead, _connected_raster_stock, reserve_guarded_color_raster
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels, optical_stock_wall
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
@@ -204,6 +205,12 @@ class DividerOrdinalMeasurement:
         scene = self.single_scene
         raster_faces = () if self.connected_optical is None else self.connected_optical.raster_local_faces
         terminal_spans = () if self.connected_optical is None else self.connected_optical.terminal_strip_spans
+        texture = None if self.connected_optical is None else self.connected_optical.paired_texture
+        reads = () if texture is None else texture.terminal_reads
+        if self.roles.paired_scanner_boundaries != paired_scanner_boundaries(reads):
+            raise ValueError("scanner boundary roles lost their original paired stock crossing")
+        if self.roles.paired_scene_parents != paired_scene_parents(texture, self.partition.compartments):
+            raise ValueError("interior width roles lost their original three-region photo witnesses")
         if (self.roles.terminal_strip_spans != terminal_spans or terminal_spans and (
                 self.partition.unassigned or len(terminal_spans) + 1 != len(self.partition.compartments))):
             raise ValueError("terminal stock roles lost their original partition")

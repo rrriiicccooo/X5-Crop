@@ -1,0 +1,108 @@
+"""Source-only role rejection in the complete current phase competition."""
+
+from dataclasses import replace
+from types import SimpleNamespace as Record
+import unittest
+
+from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
+from x5crop.detection.photo_geometry.model import BoundaryEvidenceState
+from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
+from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from x5crop.detection.photo_geometry.native_paired_roles import (
+    PairedExteriorConflict, PairedInteriorWidthConflict, PairedScannerBoundary, paired_scene_parents,
+)
+from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
+from x5crop.detection.photo_geometry.template_model import ContactRelation, SequenceBindingUse
+
+
+class PairedRoleTest(unittest.TestCase):
+    def setUp(self):
+        self.traces = (10, 20, 30)
+        self.key = ObservationId("direct")
+        area = FiniteInterval(100., 220.)
+        self.parts = tuple(NativeMaterialCompartment(i, area, tuple((t, area) for t in self.traces), ())
+                           for i in range(1, 4))
+        self.rays = tuple(Record(ordinal=i, trace=t, region=r, separate_from_stock=True,
+                                 scene_parent_id=ObservationId(f"scene:{i}:{r}"))
+                          for i in range(1, 4) for r, t in enumerate(self.traces))
+        self.texture = Record(confirmed=self.rays, ends=tuple(
+            Record(exterior_edge=ObservationId(side)) for side in ("head", "tail")))
+        self.ids = tuple(ObservationId(f"peak:{t}") for t in self.traces)
+        self.extent = FiniteInterval(175., 185.)
+        self.positions = tuple((key, t, self.extent) for key, t in zip(self.ids, self.traces, strict=True))
+        self.roles = NativeOrdinalRoleEvidence(1, self.parts, (), (), self.positions,
+            allow_scene_role_refutation=False, paired_scene_parents=paired_scene_parents(self.texture, self.parts))
+        self.line = Record(observation_id=self.key, physical_line_region=PhysicalLineRegion(20., ((180., 0.),)),
+            reference_trace_px=20., sequence_connection_constraint=None, physical_position_offset_px=FiniteInterval.exact(0.),
+            fit_direction_interval_degrees=FiniteInterval(-1., 1.))
+        self.edge = Record(**vars(self.line), trace_coordinates_px=self.traces, transition_ids=self.ids,
+            full_direction_interval_degrees=FiniteInterval(-1., 1.), measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+            evidence_state=BoundaryEvidenceState.SUPPORT, full_position_interval_px=self.extent,
+            effective_full_position_interval_px=self.extent, position_protection_interval_px=None, canonical_position_px=180.)
+
+    def fit(self, *, direction=1, width=100., index=3, use=SequenceBindingUse.PHASE_ANCHOR, relations=()):
+        binding = Record(observation_id=self.key, line_evidence=self.line, use=use, full_position_interval_px=self.extent)
+        roles = [None]*6
+        roles[index] = binding
+        return Record(template=Record(count=3, direction=direction, frame_width_px=PositiveInterval(width, 120.)),
+                      role_bindings=tuple(roles[::direction]), adjacency_relations=relations)
+
+    def check(self, *fits, roles=None, limit=10000, **options):
+        return (roles or self.roles).role_conflicts(fits, {self.key: self.edge},
+            transition_guard_px=5, work_limit=limit, **options)
+
+    def test_complete_interiors_only_in_both_source_directions(self):
+        for sign, expected in ((1, 3), (-1, 2)):
+            roles = replace(self.roles, direction=sign)
+            fit = self.fit(direction=sign)
+            (fact,), cost = self.check(fit, fit, roles=roles)
+            self.assertIsInstance(fact, PairedInteriorWidthConflict)
+            self.assertEqual(fact.role_index, expected)
+            self.assertGreater(fact.native_reference_px.maximum, self.extent.maximum)
+            self.assertFalse(self.check(fit, fit, roles=roles, limit=cost-1)[0])
+            self.assertFalse(self.check(fit, roles=roles, target_role_indices=(expected,))[0])
+            self.assertFalse(self.check(self.fit(direction=sign, index=5), roles=roles)[0])
+            self.assertFalse(self.check(fit, roles=replace(roles, paired_scene_parents=()))[0])
+
+    def test_missing_or_reused_original_parent_and_midpoint_do_not_confirm_order(self):
+        for change in (dict(trace=15), dict(scene_parent_id=self.rays[1].scene_parent_id),
+                       dict(separate_from_stock=False)):
+            altered = Record(**(vars(self.rays[0]) | change))
+            self.texture.confirmed = (altered, *self.rays[1:])
+            self.assertFalse(paired_scene_parents(self.texture, self.parts))
+
+    def test_all_peaks_and_protection_must_be_strictly_short(self):
+        fit = self.fit()
+        self.assertFalse(self.check(fit, roles=replace(self.roles, raw_position_records=self.positions[:-1]))[0])
+        raw = ((self.ids[0], 10, FiniteInterval(175., 195.)), *self.positions[1:])
+        self.assertFalse(self.check(fit, roles=replace(self.roles, raw_position_records=raw))[0])
+        self.edge.position_protection_interval_px = FiniteInterval(175., 195.)
+        self.assertFalse(self.check(fit)[0])
+        self.edge.position_protection_interval_px = FiniteInterval(175., 195. - 5e-8)
+        self.assertFalse(self.check(fit)[0])
+        self.edge.position_protection_interval_px = FiniteInterval(175., 195. - 1e-5)
+        self.assertTrue(self.check(fit)[0])
+
+    def test_ambiguous_binding_contact_and_altered_member_cannot_refute(self):
+        fit = self.fit()
+        self.assertFalse(self.check(fit, self.fit(use=SequenceBindingUse.LOCAL_REFINEMENT))[0])
+        self.assertFalse(self.check(fit, self.fit(width=102.))[0])
+        self.assertFalse(self.check(fit, self.fit(index=2))[0])
+        relation = ContactRelation(1, ObservationId("shared"), self.key, self.key,
+                                   FiniteInterval.exact(-10.), -10., (self.key,))
+        self.assertFalse(self.check(self.fit(relations=(relation,)))[0])
+        self.line.physical_position_offset_px = FiniteInterval.exact(1.)
+        self.assertFalse(self.check(fit)[0])
+
+    def test_scanner_disproof_reaches_complete_role_scan_only(self):
+        scanner = PairedScannerBoundary(True, ObservationId("band"), ObservationId("inner"), self.key)
+        roles = replace(self.roles, paired_scanner_boundaries=(scanner,))
+        fit = self.fit(index=5)
+        (fact,), _ = self.check(fit, fit, roles=roles)
+        self.assertIsInstance(fact, PairedExteriorConflict)
+        self.assertFalse(self.check(fit, roles=roles, target_role_indices=(5,))[0])
+        self.assertFalse(self.check(fit, self.fit(index=4), roles=roles)[0])
+        self.assertFalse(self.check(fit, roles=roles, unowned_roles=(5,))[0])
+        self.line.physical_position_offset_px = FiniteInterval.exact(.5)
+        self.assertFalse(self.check(fit, roles=roles)[0])

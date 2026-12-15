@@ -93,16 +93,20 @@ def _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_p
             raise ValueError("opposite face lost its original peak, orientation, geometry or trace separation")
 
 
-def _validate_paired_exteriors(proof, divider, original_edges, read_proof):
-    from x5crop.detection.photo_geometry.native_paired_terminal import PairedExteriorConflict, paired_exterior_conflict
+def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_scale=None):
+    from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+    from x5crop.detection.photo_geometry.native_paired_roles import (
+        PairedExteriorConflict, PairedInteriorWidthConflict, interior_width_conflict,
+        paired_scanner_boundaries, registered_exterior_conflict,
+    )
 
     claims = [(member, item) for member in proof.members for item in member.compartment_role_conflicts
-              if isinstance(item, PairedExteriorConflict)]
+              if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict))]
     if not claims:
         return
     optical = None if divider is None else divider.connected_optical
     if optical is None or optical.paired_texture is None:
-        raise ValueError("scanner role conflict lost its paired terminal reads")
+        raise ValueError("paired role conflict lost its original texture and stock reads")
     reads = optical.paired_texture.terminal_reads
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     wanted = {item.observation_id for _, item in claims}
@@ -118,11 +122,18 @@ def _validate_paired_exteriors(proof, divider, original_edges, read_proof):
                   None if stock is None else stock.propagation.input_fit,
                   None if member.phase_assessment is None else member.phase_assessment.best)
         fits = tuple(state for state in states if state is not None)
-        expected, _ = paired_exterior_conflict(reads, fits, edges,
-            work_limit=member.work.native_compartment_check_work_units)
+        limit = member.work.native_compartment_check_work_units
+        if isinstance(claim, PairedInteriorWidthConflict):
+            edge = edges.get(claim.observation_id)
+            if edge is None or width_scale is None:
+                raise ValueError("interior width requires the original native anchor and source scale")
+            expected, _ = interior_width_conflict(divider.roles, fits, edge, claim.role_index,
+                guard=spec.local_window_px(width_scale) // 2, work_limit=limit)
+        else:
+            expected, _ = registered_exterior_conflict(paired_scanner_boundaries(reads), fits, edges, work_limit=limit)
         if (expected != claim or claim.direction != divider.roles.direction
                 or fits[0].template.count != len(divider.partition.compartments)):
-            raise ValueError("scanner role conflict changed its registered terminal, direction or original binding")
+            raise ValueError("paired stock conflict changed its registered photo, direction or original binding")
 
 
 def _validate_terminal_protection(proof, guarded):
@@ -165,7 +176,7 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
 
     _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof)
-    _validate_paired_exteriors(proof, divider, original_edges, read_proof)
+    _validate_paired_roles(proof, divider, original_edges, read_proof, width_scale=width_scale)
     with source_identity_scope():
         _validate_terminal_protection(proof, guarded)
     if guarded is not None:

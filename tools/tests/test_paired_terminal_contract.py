@@ -4,15 +4,16 @@ import unittest
 
 import numpy as np
 
-from tools.regression.phase_output_validation import _validate_paired_exteriors
+from tools.regression.phase_output_validation import _validate_paired_roles
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_paired_partition_texture import PairedScanEnd
+from x5crop.detection.photo_geometry.native_paired_roles import paired_scanner_boundaries, registered_exterior_conflict
 from x5crop.detection.photo_geometry.native_paired_terminal import (
-    PairedTerminalRead, _at_departure, _crossing, _verify, paired_exterior_conflict,
+    PairedTerminalRead, _at_departure, _crossing, _verify,
 )
 
 
@@ -85,7 +86,8 @@ class PairedTerminalContract(unittest.TestCase):
                           role_bindings=((None,)*5 + (bound,))[::direction])
 
         def check(*members, limit=2000, strip=read):
-            return paired_exterior_conflict((strip,), members, {scanner: line}, work_limit=limit)
+            return registered_exterior_conflict(paired_scanner_boundaries((strip,)), members,
+                                                {scanner: line}, work_limit=limit)
         conflict, cost = check(fit(), fit())
         self.assertEqual(conflict.role_index, 5)
         self.assertEqual(check(fit(-1))[0].role_index, 0)
@@ -101,7 +103,7 @@ class PairedTerminalContract(unittest.TestCase):
         divider = Record(connected_optical=Record(paired_texture=Record(terminal_reads=(read,))),
                          roles=Record(direction=1), partition=Record(compartments=(1, 2, 3)))
         def replay():
-            _validate_paired_exteriors(proof, divider, ({"observation_id": scanner},), lambda row, cls: line)
+            _validate_paired_roles(proof, divider, ({"observation_id": scanner},), lambda row, cls: line)
         replay()
         member.compartment_role_conflicts = (replace(conflict, role_index=0),)
         with self.assertRaises(ValueError):

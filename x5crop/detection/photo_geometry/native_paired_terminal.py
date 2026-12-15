@@ -39,15 +39,6 @@ class PairedTerminalRead:
             raise ValueError('terminal stock lost its distinct original faces, scan edge or paid read')
 
 
-@dataclass(frozen=True, slots=True)
-class PairedExteriorConflict:
-    role_index: int
-    observation_id: ObservationId
-    band_id: ObservationId
-    inner_edge_id: ObservationId
-    direction: int
-
-
 def _points(edge, raw, sign, lattice):
     if (edge is None or edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.polarity != sign
             or edge.physical_line_region is None or edge.sequence_connection_constraint is not None
@@ -257,38 +248,3 @@ def measure_paired_terminals(source, shape, query, lattice, count, ends, confirm
                                        outer.observation_id, end.exterior_edge, box, encoded, contacts))
         del window
     return tuple(reads)
-
-
-def paired_exterior_conflict(reads, variants, edges, *, work_limit):
-    """Only the identical unshifted raw scanner edge in every variant can be contradicted."""
-    if not reads or not variants:
-        return None, 0
-    count = variants[0].template.count
-    direction = variants[0].template.direction
-    spent = 0
-    for read in reads:
-        edge = edges.get(read.exterior_edge_id)
-        if not read.inner_contacts or edge is None or edge.physical_line_region is None:
-            continue
-        cost = 16 + (32 + 4*len(edge.physical_line_region.vertices))*len(variants)
-        if spent + cost > work_limit:
-            break
-        spent += cost
-        index = 2*count-1 if read.high == (direction > 0) else 0
-        for fit in variants:
-            if fit.template.count != count or fit.template.direction != direction:
-                break
-            binding = fit.role_bindings[index]
-            if binding is None or binding.observation_id != read.exterior_edge_id:
-                break
-            line = binding.line_evidence
-            if (line is None or line.observation_id != edge.observation_id
-                    or line.reference_trace_px != edge.reference_trace_px
-                    or line.physical_line_region != edge.physical_line_region
-                    or line.sequence_connection_constraint is not None
-                    or line.physical_position_offset_px != FiniteInterval.exact(0.0)):
-                break
-        else:
-            return PairedExteriorConflict(index, edge.observation_id, read.band_id,
-                                          read.inner_edge_id, direction), spent
-    return None, spent
