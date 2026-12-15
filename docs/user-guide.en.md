@@ -228,6 +228,9 @@ edges. X5 Crop excludes only independently verified scanner background and keeps
 When texture in three separate areas of the same photo extends past a proposed edge, X5 Crop can rule out
 the layout that would cut into the image. For the first and last frames it also checks the scan edges and
 which photo the texture belongs to. A lack of texture alone never rules out a layout or a blank exposure.
+When several bright lines appear near the end of a strip, X5 Crop checks whether a continuous strip of film
+base separates the image from the scanner background. If so, it can rule out layouts that mistake the scan
+edge for a photo edge. The photo boundary still needs independent confirmation.
 Once all dividers are confirmed, X5 Crop keeps them and checks any additional measurements at the ends of
 the strip. Conflicting measurements require manual review.
 Each crop must still pass the content protection and margin checks.

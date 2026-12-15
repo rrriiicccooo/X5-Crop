@@ -93,11 +93,44 @@ def _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_p
             raise ValueError("opposite face lost its original peak, orientation, geometry or trace separation")
 
 
+def _validate_paired_exteriors(proof, divider, original_edges, read_proof):
+    from x5crop.detection.photo_geometry.native_paired_terminal import PairedExteriorConflict, paired_exterior_conflict
+
+    claims = [(member, item) for member in proof.members for item in member.compartment_role_conflicts
+              if isinstance(item, PairedExteriorConflict)]
+    if not claims:
+        return
+    optical = None if divider is None else divider.connected_optical
+    if optical is None or optical.paired_texture is None:
+        raise ValueError("scanner role conflict lost its paired terminal reads")
+    reads = optical.paired_texture.terminal_reads
+    sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
+    wanted = {item.observation_id for _, item in claims}
+    edges = {row["observation_id"]: read_proof(row, BoundaryEdgeObservation)
+             for row in original_edges if row["observation_id"] in wanted}
+    for member, claim in claims:
+        parent = sources[member.scope_id, member.record_ordinal]
+        refit = member.adjacency_propagation
+        stock = member.stock_band_completion
+        states = (parent.input_fit, parent.projected_fit, member.local_fit,
+                  None if member.projection_snapshot is None else member.projection_snapshot.checked_fit,
+                  None if refit is None else refit.input_fit, None if refit is None else refit.output_fit,
+                  None if stock is None else stock.propagation.input_fit,
+                  None if member.phase_assessment is None else member.phase_assessment.best)
+        fits = tuple(state for state in states if state is not None)
+        expected, _ = paired_exterior_conflict(reads, fits, edges,
+            work_limit=member.work.native_compartment_check_work_units)
+        if (expected != claim or claim.direction != divider.roles.direction
+                or fits[0].template.count != len(divider.partition.compartments)):
+            raise ValueError("scanner role conflict changed its registered terminal, direction or original binding")
+
+
 def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, original_edges=(), read_proof=None,
                                          divider=None):
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
 
     _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof)
+    _validate_paired_exteriors(proof, divider, original_edges, read_proof)
     if guarded is not None:
         faces = guarded.confirmed_divider_faces
         for member in proof.members:

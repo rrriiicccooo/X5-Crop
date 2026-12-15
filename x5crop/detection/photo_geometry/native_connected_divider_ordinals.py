@@ -497,7 +497,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         texture = None
         if paired_origins and not raster_contacts and not rays and not roles.verified_terminal_scenes:
             texture = measure_paired_partition_texture(source, shape, query, occupancy, scene_read, walls, cores,
-                divider_rgbs, stock, additional, template=template, edges=edges, raw=raw,
+                divider_rgbs, stock, additional, template=template, edges=edges, raw=raw, all_edges=all_edges, bands=bands,
                 replay=None if replay is None else replay.paired_texture)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,

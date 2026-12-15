@@ -4829,6 +4829,29 @@ R 个原峰，端部计 `8192+256S+512(EL+R)`。对 C 格、总面积 U、测线
 `8192+128Q+512J`。原 RGB 按每点 12 字节留存，附加保留上限分别为 `8192+1024L`、
 `8192+2048C` 和 `8192+512J`。规划数组、色域、解码和逐格计算峰值在读取前一并核算。
 
+两端扫描离开点和端格三区纹理均已取得时，`native_paired_terminal.py` 另核验扫描外沿是否被当作
+照片边。只核验原登记暗带，内外两面要有相同的三区测线，且与片基供样带分开。外面和独立登记的
+扫描边必须逐峰同向，所有对应峰都落在扫描离开包络中，原物理峰域要包含整个包络。若有多道符合的
+暗带，该端保持未决。外面与扫描边可以来自同一过渡，两者只用来确认身份。
+
+在各区最靠近扫描端的合格纹理格至 TIFF 端部之间，读完整测线横向范围及接面核，复核重叠的原测线、
+中点和纹理格读数。原片基色域内须只有一条四连通分量横贯读区。对内面逐列投影完整位置、方向和
+联合物理直线域，包括横向搜索半径与像素单元。仅取完全越过内面、仍在所有扫描离开包络以内的整像素，
+同一片基分量仍须唯一贯通首末测线，每条原测线及中点都须有至少一个过渡核长的连续片基。扣去该分量，
+三区整格须同属一个画面分量，全部扫描外沿峰和扫描背景须同属另一分量。内面全部原测线的原峰范围内
+还须有接回同一片基与画面的双尺度逐通道有符号接点，接点须符合实测列的物理直线域。
+
+仅在完整历史检查中排除全部原始、投影和局部状态均将同一零位移扫描外沿绑定为对应端格照片边的解释。
+不把片基外的首条亮线当成扫描背景，不补照片边、不收窄保护、不推断另一个端点或照片宽度。读区、原图、
+内面接点和费用由普通报告重放，黄金另从原 TIFF 重建。报告 schema 为 319。
+
+原分区余额内，令 S 为测线含中点、合格纹理、原边、原带及其峰数之和，L 为含中点测线数，
+计划计 `8192+512S(1+L)`。令 A 为读区面积，B 为横向列数，F 为色域面数，V 为内面直线域顶点数，
+C 为原峰区间可选切点与测列组合上限，G、W 为短长核。每端预付
+`65536+(512+16F)A+256(1+V)B+(128+16V+32(G+W))C`。原图按每点 12 字节、每条内面测线
+512 字节另加 8192 字节留存，峰值另计规划、连通、色域及每批最多 16 行的计算空间。每份历史解释
+另按变体和扫描边顶点数预付核验，额度不足保留原结论。
+
 分隔两侧均接到实测外域时沿用原双轨证明。一侧没有完整外域时，`native_raster_divider_contact.py`
 只复核贯穿全部原测线的同一四连通片基分量。连续一个核的原列须在同一侧接到 TIFF 边缘，在另一侧
 通过完整双尺度检验接到同色外域。至少两道不同分隔须直接触边，所有这类分隔的朝向和外域颜色须一致。
@@ -5985,6 +6008,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_divider_ordinal.py`、`native_strip_registration.py`、`native_single_scene.py`、`native_divider_leader.py`、`native_divider_stock_face.py`、`native_divider_terminal_scene.py`、`template_partition_order.py` | 整条片带曲线、单格画面方向、原始分隔边对、片头接缝、贯通片基与实测接面、终端画面、扫描外缘接点与两点竞争的独立序号核验 |
 | `photo_geometry/native_clipped_optical_ordinals.py` | 原 TIFF 边缘处不透光引片、同源扫描边轨、另一端外域和全格光学分区 |
 | `photo_geometry/native_connected_divider_ordinals.py`、`native_raster_divider_contact.py`、`native_partition_scene_inventory.py`、`native_paired_partition_texture.py` | 原生片基供样、实测分隔、扫描轨与 TIFF 边缘接点、按物理分区复测真实场景与照片序号 |
+| `photo_geometry/native_paired_terminal.py` | 端格纹理与扫描背景之间的片基连通、原生接面及扫描外沿误用反证 |
 | `photo_geometry/native_raster_local_face.py` | 沿原拟合方向逐线核对从实测片基到未分配角色的照片边界的连续接面 |
 | `photo_geometry/native_terminal_partition_size.py`、`native_terminal_partition_coverage.py` | 由首末格的实测接面、原内容格和独立分隔核验宽高，逐列核验分区外域与完整保护范围 |
 | `photo_geometry/native_guarded_divider_width.py` | 从四道独立原图分隔的接面量取两个完整照片宽度，供共有原生尺寸检查 |

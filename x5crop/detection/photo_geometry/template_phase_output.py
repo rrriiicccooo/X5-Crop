@@ -32,6 +32,7 @@ from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
+from .native_paired_terminal import PairedExteriorConflict, paired_exterior_conflict
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
 from .source_geometry import SourceScanGeometry
@@ -325,6 +326,7 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, GuardedUnboundRoleRefutation))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedBoundRoleRefutation))
+        + sum(1024 for item in proof.compartment_role_conflicts if isinstance(item, PairedExteriorConflict))
         + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
 
 
@@ -406,7 +408,7 @@ class PhaseMemberOutputProof:
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
-                                      | GuardedBoundRoleRefutation, ...] = ()
+                                      | GuardedBoundRoleRefutation | PairedExteriorConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -695,6 +697,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if conflicts or ordinal_roles is None:
             return conflicts, spent
         raw_edges = {edge.observation_id: edge for edge in observations}
+        if texture_partition is not None:
+            reads = texture_partition.connected_optical.paired_texture.terminal_reads
+            conflict, charge = paired_exterior_conflict(reads, variants, raw_edges, work_limit=work_limit-spent)
+            spent += charge
+            if conflict is not None:
+                return (conflict,), spent
         transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scale) // 2
         conflicts, ordinal_work = ordinal_roles.role_conflicts(variants, raw_edges,
             transition_guard_px=transition_guard, work_limit=work_limit - spent,

@@ -18,6 +18,7 @@ from .native_film_material import _distance, paired_stock_color_planes
 from .native_guarded_divider_scenes import _verified_texture
 from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _read_scene_ray
 from .native_optical_compartments import optical_compartment_kernels
+from .native_paired_terminal import PairedTerminalRead, measure_paired_terminals
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 
 
@@ -111,11 +112,15 @@ class PairedPartitionTexture:
     original_cells: tuple[str, ...]
     confirmed: tuple[GuardedSceneRay, ...]
     links: tuple[str, ...] = ()
+    terminal_reads: tuple[PairedTerminalRead, ...] = ()
 
     def __post_init__(self):
         if (len(self.ends) not in (0, 2) or not (self.original_cells or self.ends)
                 or len(self.confirmed) > len(self.original_cells) or len(self.links) > len(self.original_cells)
-                or any(not ray.separate_from_stock for ray in self.confirmed)):
+                or any(not ray.separate_from_stock for ray in self.confirmed)
+                or len({r.high for r in self.terminal_reads}) != len(self.terminal_reads)
+                or any(len(self.ends) != 2 or r.exterior_edge_id != self.ends[int(r.high)].exterior_edge
+                       or not self.confirmed for r in self.terminal_reads)):
             raise ValueError("partition texture lost its measured cell or stock separation")
 
 
@@ -262,7 +267,7 @@ def _texture_supported(patch, column, color, planes, stock_limit, scanner_limit,
 
 
 def measure_paired_partition_texture(source, shape, query, occupancy, inventory, walls, cores,
-                                     blocks, stock, work, *, template, edges, raw, replay=None):
+                                     blocks, stock, work, *, template, edges, raw, all_edges, bands, replay=None):
     """Read and replay independent positive texture. Never infer a boundary from an empty cell."""
     parts = inventory.geometry.compartments
     if (len(parts) < 3 or len(walls) != len(parts)-1 or any(len(w.sides) != 2 for w in walls)):
@@ -324,7 +329,10 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
             target.append(GuardedSceneRay(ordinal, trace, parent, box, region, _rgb_bytes(column), True))
     links, attached = _linked_texture(source, confirmed, candidates, stock_ceiling, scanner_limit,
                                       guard, work, scratch, () if replay is None else replay.links)
-    result = PairedPartitionTexture(ends, tuple(samples), (*confirmed, *attached), links)
+    observations = (*confirmed, *attached)
+    terminals = measure_paired_terminals(source, shape, query, lattice, len(parts), ends, observations, all_edges,
+        bands, raw, stock, work, scratch, replay=() if replay is None else replay.terminal_reads)
+    result = PairedPartitionTexture(ends, tuple(samples), observations, links, terminals)
     if source is None and result != replay:
         raise ValueError("paired photo partition changed its complete texture evidence")
     return result
