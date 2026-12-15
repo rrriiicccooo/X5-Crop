@@ -265,6 +265,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     "native_raster_content": core.content_occupancy,
                 }
                    if lane.prepared.native_stock_partition is not None or lane.prepared.guarded_raster_ordinals is not None
+                   or lane.prepared.phase_competition.terminal_sequence_review is not None
                    or lane.prepared.native_optical_ordinals is not None
                    or lane.prepared.native_divider_ordinals is not None
                    or lane.prepared.optical_stock_topology is not None
@@ -298,6 +299,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                     lane.prepared.phase_competition.retained_adjacency_assessments
                 ),
                 "terminal_frame_review": lane.prepared.phase_competition.terminal_frame_review,
+                "terminal_sequence_review": lane.prepared.phase_competition.terminal_sequence_review,
                 "terminal_review_work_bound": lane.prepared.phase_competition.receipt.terminal_review_work_bound,
                 "separator_pitch_input": reported_separator_pitch_input(
                     lane.prepared.template_spec, lane.prepared.sequence_edges, lane.prepared.separator_bands,

@@ -260,6 +260,9 @@ and still requires manual review.
 If the scan shows only part of the first or last photo, X5 Crop also checks for dividers near the scan edge.
 When measurements across the strip agree on a layout, the report can show it first for manual review.
 The frame count stays the same. Parts of a photo outside the scan cannot be recovered.
+When two layouts both miss image detail at one end, X5 Crop checks the edges and texture of each photo
+for a shift of one frame. If boundaries remain uncertain, the revised layout still needs manual review.
+A region with no texture may be a blank exposure.
 For a narrow gap at an angle, X5 Crop looks for matching film base colors along several scan lines and
 checks the whole divider against the original pixels. If a small patch of image detail touches the divider
 and its ownership is uncertain, X5 Crop protects that area in both adjacent frames.

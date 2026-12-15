@@ -21,6 +21,7 @@ from .template_phase_model import (
 from .template_native_retention import carry_native_phase_retention
 from .template_source_clipped import carry_source_clipped_phase_retention, clipped_grid_review
 from .template_terminal_review import terminal_review_order
+from .template_terminal_sequence import prefer_terminal_sequence
 from . import (
     template_phase_candidate_model as _candidate_model,
     template_phase_competition as _competition,
@@ -338,6 +339,7 @@ def _prefer_terminal_frame_for_review(result: PhaseFitResult, phase_input: Templ
 def fit_template_phase_candidate_with_adjacency_relations(
     phase_input: TemplatePhaseInput,
     *, projection_snapshot_capture=None, observe_competing_contacts=None, observe_native_ordinals=None,
+    review_occupancy=None,
 ) -> TemplatePhaseCandidateCompetition:
     """Resolve discrete/local competition before placement-bound source W."""
 
@@ -413,6 +415,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
         )
         normal = _prefer_terminal_frame_for_review(normal, phase_input)
         normal = _retain_clipped_grid_for_review(normal)
+        normal = prefer_terminal_sequence(normal, phase_input.sequence_measurement_sets, review_occupancy)
         assessed = _refinement._attach_selected_candidate_authorities(
             normal,
             phase_input,

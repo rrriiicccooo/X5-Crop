@@ -1653,6 +1653,7 @@ def prepare_template_lane(
             phase_input, projection_snapshot_capture=snapshot_capture,
             observe_competing_contacts=observe_competing_contacts,
             observe_native_ordinals=observe_native_ordinals,
+            review_occupancy=content_observations if full_source_lane else None,
         )
     )
     phase_projection_snapshots = None if snapshot_capture is None else snapshot_capture.finish()

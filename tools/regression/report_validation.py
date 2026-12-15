@@ -125,6 +125,9 @@ from x5crop.detection.photo_geometry.coherent_cross_roles import (
     CoherentCrossRoleWork,
 )
 from x5crop.detection.photo_geometry.template_terminal_review import TerminalFrameReview, terminal_review_order
+from x5crop.detection.photo_geometry.template_terminal_sequence import (
+    TerminalSequenceReview, sequence_review_cost, terminal_sequence_review,
+)
 from x5crop.detection.photo_geometry.template_source_clipped import clipped_grid_review
 from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
@@ -2577,7 +2580,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
     from x5crop.detection.photo_geometry.template_contact import ContactEdgeObservation
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
-                     TerminalFrameReview,
+                     TerminalFrameReview, TerminalSequenceReview,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
                      SourceScanGeometry, HolderFillAssessment, FormatPlacement, ExteriorRegionMeasurement,
@@ -3874,7 +3877,7 @@ def _validate_geometry(
         terminal_work = lane.get("terminal_review_work_bound")
         from x5crop.detection.photo_geometry.template_measurement_plan_model import MAX_WORK_UNITS
         from x5crop.detection.photo_geometry.template_model import MAX_TEMPLATE_FIT_PASSES
-        if ("terminal_frame_review" not in lane or type(terminal_work) is not int
+        if ("terminal_frame_review" not in lane or "terminal_sequence_review" not in lane or type(terminal_work) is not int
                 or not 0 <= terminal_work <= MAX_TEMPLATE_FIT_PASSES * MAX_WORK_UNITS):
             raise ValueError("source lane lost its terminal Review work")
         if lane["terminal_frame_review"] is not None:
@@ -3884,6 +3887,27 @@ def _validate_geometry(
                     or len(assessed) != 2 or proof.frame_ordinal not in (1, current_template.count)
                     or not proof.matches_open_end(assessed[0].fit) or proof.matches_open_end(assessed[1].fit)):
                 raise ValueError("terminal Review preference changed phase authority or proposal identity")
+        sequence = lane["terminal_sequence_review"]
+        if (sequence is not None) != (lane.get("phase_retained_proposal_basis") ==
+                                      PhaseRetainedProposalBasis.DIRECT_SEPARATOR_AT_CLIPPED_TERMINAL.value):
+            raise ValueError("terminal sequence Review lost its placement basis")
+        if sequence is not None:
+            from x5crop.detection.evidence.content_occupancy_model import ContentOccupancyObservationSet
+
+            sequence = _read_common_proof(sequence, TerminalSequenceReview)
+            scope = next((s for s in scopes if s.scope_id == current_scope_id), None)
+            records = lane.get("native_raster_content", ())
+            if (scope is None or len(records) != 1 or len(assessed) != 2
+                    or lane.get("phase_status") != PhaseFitStatus.AMBIGUOUS.value
+                    or lane.get("phase_failure_kind") != PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS.value):
+                raise ValueError("terminal sequence Review changed the source domain or phase authority")
+            occupancy = _read_common_proof(records[0], ContentOccupancyObservationSet)
+            if (terminal_sequence_review(scope, sequence.original_records, sequence.trace_span, occupancy) != sequence
+                    or terminal_work < sequence_review_cost(scope, len(occupancy.observations))[0]
+                    or assessed[1].fit != scope.members[sequence.original_records[0]].projected_fit
+                    or assessed[0].fit.binding_observation_ids !=
+                       scope.members[sequence.proposed_record].projected_fit.binding_observation_ids):
+                raise ValueError("terminal sequence Review differs from the measured photos")
         if lane.get("phase_retained_proposal_basis") == (
                 PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL.value):
             scope = next((s for s in scopes if s.scope_id == current_scope_id), None)
@@ -4826,7 +4850,24 @@ def _validate_connected_source_width_provenance(lane, production_lane, query_rec
             raise ValueError("connected source W changed its original measured adjacency scope")
 
 
-def _validate_retained_adjacency_assessments(lane, production_lane, query_records) -> None:
+def _validate_terminal_projection(phase, member, source_w, edges):
+    # The selected projection precedes placement-bound W and the final
+    # adjacency ledger. Replay both width operations from the original fit.
+    fit = member.projected_fit
+    if source_w.state == EvidenceState.SUPPORTED:
+        before = replace(phase, best=fit, retained_adjacency_assessments=())
+        fit = apply_placement_source_frame_width(before, source_w).best
+    if source_w.state == EvidenceState.SUPPORTED or fit.calibrated_nominal_grid_fit_state is None:
+        fit = apply_correlated_frame_width_inference(
+            fit, source_frame_width_authority=source_w,
+            direct_role_authority=phase.direct_role_binding_authority, sequence_edges=edges,
+            projected_counterevidence_role_indices=tuple(sorted({
+                binding.role_index for binding in member.projection.projected_out_bindings})))
+    if fit != phase.best:
+        raise ValueError("clipped terminal Review changed the projected placement")
+
+
+def _validate_retained_adjacency_assessments(lane, production_lane, query_records, content=()) -> None:
     """Replay every final retained mapping with its own native role ledger."""
 
     phase = _read_common_proof(lane["phase_competition"], PhaseFitResult)
@@ -4847,6 +4888,23 @@ def _validate_retained_adjacency_assessments(lane, production_lane, query_record
     proof, work, peak = (terminal_review_order(phase.best, phase.runner_up, source_domain, edges, bands, measurements)
                          if phase.accepts_terminal_review else (None, 0, 0))
     charged = phase.receipt.terminal_review_work_bound
+    sequence = phase.terminal_sequence_review
+    if production_lane.get("terminal_sequence_review") != typed_read_model(sequence):
+        raise ValueError("terminal sequence Review changed between production and development")
+    if (phase.failure_kind == PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS
+            and charged and phase.current_competition_scope_id is not None):
+        scope = next(s for s in phase.competition_scopes if s.scope_id == phase.current_competition_scope_id)
+        occupancy = next((c for c in content if c["lane_id"] == lane["lane_id"]), None)
+        if occupancy is None:
+            raise ValueError("terminal sequence Review lost its original content measurements")
+        work, peak = sequence_review_cost(scope, len(occupancy["observations"]))
+        if sequence is not None:
+            if (not measurements or any(not m.coverage.complete or len(m.query.trace_positions_px) < 2
+                    or m.query.trace_positions_px != measurements[0].query.trace_positions_px
+                    or (m.query.trace_positions_px[0], m.query.trace_positions_px[-1]) != sequence.trace_span
+                    for m in measurements) or production_lane.get("native_raster_content") != content):
+                raise ValueError("terminal sequence Review lost its measured occupancy or traces")
+            _validate_terminal_projection(phase, scope.members[sequence.proposed_record], source_w, edges)
     clipped = phase.retained_proposal_basis == PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL
     if clipped != (production_lane.get("phase_retained_proposal_basis") ==
                    PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL.value):
@@ -4865,19 +4923,7 @@ def _validate_retained_adjacency_assessments(lane, production_lane, query_record
                 or phase.runner_phase_candidate_authority_projection.eligible)):
             raise ValueError("clipped terminal Review lost its original partition or projection")
         if clipped:
-            fit = member.projected_fit
-            if source_w.state == EvidenceState.SUPPORTED:
-                # The selected projection precedes placement-bound W and the
-                # final adjacency ledger. Replay both width operations exactly.
-                before = replace(phase, best=fit, retained_adjacency_assessments=())
-                narrowed = apply_placement_source_frame_width(before, source_w)
-                fit = apply_correlated_frame_width_inference(
-                    narrowed.best, source_frame_width_authority=source_w,
-                    direct_role_authority=phase.direct_role_binding_authority, sequence_edges=edges,
-                    projected_counterevidence_role_indices=tuple(sorted({
-                        binding.role_index for binding in member.projection.projected_out_bindings})))
-            if fit != phase.best:
-                raise ValueError("clipped terminal Review changed the projected placement")
+            _validate_terminal_projection(phase, member, source_w, edges)
     elif clipped:
         raise ValueError("clipped terminal Review requires an unresolved original scope")
     if (phase.terminal_frame_review != proof or production_lane["terminal_frame_review"] != typed_read_model(proof)
@@ -4926,6 +4972,7 @@ def _validate_phase_competition(value: object) -> None:
         "source_frame_width_topology_assessment",
         "retained_adjacency_assessments",
         "terminal_frame_review",
+        "terminal_sequence_review",
         "competition_scopes",
         "competition_scope_evaluations",
         "current_competition_scope_id",
@@ -6041,7 +6088,8 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
                 expected["observation_id"] = actual["observation_id"]
         if replayed != recorded:
             raise ValueError("adjacency continuity changed its registered physical evidence")
-        _validate_retained_adjacency_assessments(lane, production_lane, development["measurement"]["queries"])
+        _validate_retained_adjacency_assessments(lane, production_lane, development["measurement"]["queries"],
+                                                 development["measurement"]["content_occupancy"])
         _validate_complete_height_provenance(lane, production_lane)
         if cross_competition["receipt"]["fitted_observation_count"] != sum(
             _read_common_proof(item,CrossRoleBinding).has_independent_spatial_support

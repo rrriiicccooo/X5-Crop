@@ -28,6 +28,8 @@ from .template_direct_role_authority import (
 from .template_outer_frame_authority import OuterFrameObservationAuthority
 from .template_model import SequenceFit, TemplateSearchReceipt, TemplateSpec
 from .template_terminal_review import TerminalFrameReview
+from .template_terminal_sequence import TerminalSequenceReview
+from .model import SPATIAL_SUPPORT_REGION_COUNT
 from .template_nominal_grid_model import (
     CalibratedNominalGridEvidence,
     CalibratedNominalGridPrior,
@@ -445,6 +447,7 @@ class PhaseRetainedProposalBasis(str, Enum):
     """Why an unresolved phase still carries one complete proposal fit."""
 
     CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL = "calibrated_nominal_grid_at_clipped_terminal"
+    DIRECT_SEPARATOR_AT_CLIPPED_TERMINAL = "direct_separator_at_clipped_terminal"
     CALIBRATED_NOMINAL_GRID_BEFORE_LOCAL_COUNTEREVIDENCE = (
         "calibrated_nominal_grid_before_local_counterevidence"
     )
@@ -1129,6 +1132,7 @@ class PhaseFitResult:
     competition_scope_evaluations: tuple[str, ...] = ()
     current_competition_scope_id: str | None = None
     terminal_frame_review: TerminalFrameReview | None = None
+    terminal_sequence_review: TerminalSequenceReview | None = None
     # Transient handoff, not a third retained/output candidate. The report
     # read model excludes private fields; if consumed, the original fit and
     # failed projection become the ordinary runner and are reported there.
@@ -1175,6 +1179,22 @@ class PhaseFitResult:
         elif not isinstance(self.competition_scopes, tuple):
             raise TypeError("phase competition scopes must be a tuple")
         by_scope = {scope.scope_id: scope for scope in self.competition_scopes}
+        sequence = self.terminal_sequence_review
+        if (sequence is not None) != (
+                self.retained_proposal_basis == PhaseRetainedProposalBasis.DIRECT_SEPARATOR_AT_CLIPPED_TERMINAL):
+            raise ValueError("terminal sequence Review lost its basis")
+        if sequence is not None:
+            scope = by_scope.get(self.current_competition_scope_id)
+            if (not isinstance(sequence, TerminalSequenceReview) or proof is not None
+                    or self.status != PhaseFitStatus.AMBIGUOUS or self.winner_basis is not None
+                    or self.failure_kind != PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS
+                    or scope is None or scope.scope_id != sequence.scope_id or not self.receipt.terminal_review_work_bound
+                    or max(*sequence.original_records, sequence.proposed_record) >= len(scope.members)
+                    or self.runner_up != scope.members[sequence.original_records[0]].projected_fit
+                    or self.runner_phase_candidate_authority_projection != scope.members[sequence.original_records[0]].projection
+                    or self.best_phase_candidate_authority_projection != scope.members[sequence.proposed_record].projection
+                    or len(sequence.scene_parents) != SPATIAL_SUPPORT_REGION_COUNT * self.template.count):
+                raise ValueError("terminal sequence Review changed original records or phase authority")
         if (not isinstance(self.competition_scope_evaluations, tuple)
                 or any(identity not in by_scope for identity in self.competition_scope_evaluations)
                 or set(self.competition_scope_evaluations) != set(by_scope)
@@ -1412,6 +1432,8 @@ class PhaseFitResult:
 
 def best_placement_lattice_authority(phase):
     """Use the best fit's existing projection permission in every consumer."""
+    if getattr(phase, "terminal_sequence_review", None) is not None:
+        return None
     authority = getattr(phase, 'global_lattice_authority', None)
     if authority is None or authority.state != EvidenceState.SUPPORTED:
         return None
