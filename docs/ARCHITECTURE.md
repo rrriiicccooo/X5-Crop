@@ -3632,6 +3632,25 @@ N 格、C 个原场景单元在分区及原角色工作量之外预付 `8192 + 6
 竞争账本，开发报告另核对测线、宽度与最终坐标。N 格、M 份原记录、C 个纹理分量，沿用端格复核预算，
 预付 `4096 + (256 + 512N)M + (64 + 32N)C` 次访问与 `16384 + 4096N` 字节。失败同样计费。
 
+如果两套排列各把一处不同的间隙解释为接触，且次选无法重拟合，便无法用两份完整投影复核整格错位。
+此时改由 `template_contact_gap_review.py` 复核两处接触。按原锚点和接触身份回查同轮账本，
+在次选原绑定中仅撤销重复的末边主张，查找与该绑定序列完全一致的唯一已有标定网格投影。
+原记录和投影须分别满足残差、片夹、原图域及相位权限，不能依赖截断。除争议两处外，须至少有
+一道实测分隔，且其余各处都有实测分隔。原首选未涉争议的锚点保持一致。第一处起边可以使用
+已登记的同组原边复核，同组不计作独立支持。用整条片带各边的完整区间、同片共同宽度及各次独立
+过片范围检验可行性，沿用端格复核的宽度传播。该区间只用于定位复核，不能标定输出宽度。
+
+第一处在已登记的两条边上查找原峰。第二处以本格起边与可行宽度定位末边搜索区，保留次格原起边。
+只读已有完整测线。每对必须在同一查询的同一测线上，顺行由明转暗再转明，两侧的梯度和色调都需
+达到登记阈值，两个内侧均值均低于任一外侧。原峰完整物理区间不接触，中心距离不超过最大物理间隙。
+同一测线若有多个合格末边，不给该线计数。两处各须覆盖过半测线，且横向首末两区各至少两条，
+两处不得重复计峰。只把通过复核的已有投影列为人工检查首选，原首选保留作次选。保留全部历史解释、
+邻接歧义和各自的保护义务。此证据不授权网格、边界、尺寸、排除竞争或自动批准。
+`contact_gap_review` 保存三份记录编号、宽度可行域和两组逐线原峰。普通报告核对账本和提案身份，
+开发验证另从原测量重放两处边对、宽度传播、最终投影与计费。对 N 格、M 份记录、E 条原边、
+P 个过渡、R 条测线及 Q 份查询，预付 `8192 + (128 + 128N)M + 64E + 64P + 256R(N + R + Q)`
+次访问和 `65536 + 512(E + M + N) + 4096R` 字节。两类邻接复核互斥，沿用端格工作上限与跨轮计费。
+
 长轴 phase 同样遵守这项分层。`template_phase.py` 中的 `PhaseRetainedProposalBasis` 只记录一份有 absolute
 anchor、已形成全部 role 坐标，但尚无 eligibility 的完整 phase proposal。它可以是随后被 local evidence
 否决的 pre-local direct/calibrated-Grid fit，也可以是全部有界 fit 都超过 direct residual compatibility
@@ -3862,7 +3881,7 @@ Review 权限。每格按原查询、实际边界角色、锚点、格序偏移�
 令 I 为登记边、原片基带、前沿列、接面计划及测线总数，P 为计划数，T 为测线数，
 F 为片基色平面数，S 为 I、全部原峰引用、片尾测线像素、P×T 和 F 之和。原材料预算先预留
 `4096+256I` 次访问和 `8192+512I` 字节，再预留 `8192+512S+256FT` 次访问和
-`32768+512S` 字节，其中保留 8192 字节。报告 schema 为 326。
+`32768+512S` 字节，其中保留 8192 字节。报告 schema 为 327。
 
 仅在原首格完全未绑定、已有画面超出原请求框、正向校准 Grid 没有独立邻接修正且完整长轴保护
 位于源内时使用。原绑定格保留全部原保护。完全未观察的 Grid 格可用已证实的前置片基限定起点
@@ -6131,6 +6150,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_phase.py`、`template_pitch.py`、`template_residual.py` | 跨 pass receipt/carry、pre-local proposal provenance 与 adjacency/finalization 编排，以及 source pitch/residual |
 | `photo_geometry/template_terminal_review.py` | 两份同证据、错开一格的人工检查方案的首末格复核与共同宽度约束 |
 | `photo_geometry/template_terminal_sequence.py` | 两套错开一格的原生分隔、截断终端和全序列画面纹理复核 |
+| `photo_geometry/template_contact_gap_review.py` | 两处接触歧义的同测线明暗变化、共同宽度及原排列复核 |
 | `photo_geometry/template_direct_role_authority.py` | 每个 bounded phase candidate 与最终已选 START/END 的 native-coordinate 权限证明及共享 evidence ledger |
 | `photo_geometry/template_direct_role_aperture_domain.py` | partial-height separator role 在全部可行 cross 状态中的两侧 aperture-domain containment；不读取像素或创建 placement |
 | `photo_geometry/template_lattice_authority.py` | `(phase, W, pitch)` 的全部 retained direct 约束矩阵、native coordinate interval 与独立 rank 闭合证明；只证明全局未知量是否闭合，不消费、选择或重登记 canonical source W |

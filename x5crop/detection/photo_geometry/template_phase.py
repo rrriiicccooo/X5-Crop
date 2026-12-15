@@ -415,7 +415,8 @@ def fit_template_phase_candidate_with_adjacency_relations(
         )
         normal = _prefer_terminal_frame_for_review(normal, phase_input)
         normal = _retain_clipped_grid_for_review(normal)
-        normal = prefer_terminal_sequence(normal, phase_input.sequence_measurement_sets, review_occupancy)
+        normal = prefer_terminal_sequence(normal, phase_input.sequence_measurement_sets, review_occupancy,
+                                          observations)
         assessed = _refinement._attach_selected_candidate_authorities(
             normal,
             phase_input,

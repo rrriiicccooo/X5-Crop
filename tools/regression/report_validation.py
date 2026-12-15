@@ -129,6 +129,9 @@ from x5crop.detection.photo_geometry.template_terminal_sequence import (
     TerminalSequenceReview, sequence_review_cost, terminal_sequence_review,
 )
 from x5crop.detection.photo_geometry.template_source_clipped import clipped_grid_review
+from x5crop.detection.photo_geometry.template_contact_gap_review import (
+    ContactGapReview, competing_contacts, contact_gap_review, matches_gap_review,
+)
 from x5crop.detection.photo_geometry.template_phase_model import (
     PhaseFailureKind,
     PhaseFitStatus,
@@ -2580,7 +2583,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
     from x5crop.detection.photo_geometry.native_terminal_padding_model import NativeSourceTerminalWork
     from x5crop.detection.photo_geometry.template_contact import ContactEdgeObservation
     if model not in (OutputFootprint, CommonHOutput, CommonHOutputAuthority, CompleteCrossHeightCalibration, PhaseFitResult,
-                     TerminalFrameReview, TerminalSequenceReview,
+                     TerminalFrameReview, TerminalSequenceReview, ContactGapReview,
                      CrossFitCompetition, CrossRoleBinding, PhotoBoundaryObservation, CrossBoundaryFamilyResolution,
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
                      SourceScanGeometry, HolderFillAssessment, FormatPlacement, ExteriorRegionMeasurement,
@@ -3888,6 +3891,19 @@ def _validate_geometry(
                     or not proof.matches_open_end(assessed[0].fit) or proof.matches_open_end(assessed[1].fit)):
                 raise ValueError("terminal Review preference changed phase authority or proposal identity")
         sequence = lane["terminal_sequence_review"]
+        gaps = lane.get("contact_gap_review")
+        if ("contact_gap_review" not in lane or (gaps is not None) != (
+                lane.get("phase_retained_proposal_basis") ==
+                PhaseRetainedProposalBasis.CALIBRATED_GRID_WITH_PAIRED_GAPS.value)):
+            raise ValueError("paired gap Review lost its placement basis")
+        if gaps is not None:
+            gaps = _read_common_proof(gaps, ContactGapReview)
+            scope = next((s for s in scopes if s.scope_id == current_scope_id), None)
+            if (sequence is not None or not terminal_work or len(assessed) != 2
+                    or lane.get("phase_status") != PhaseFitStatus.AMBIGUOUS.value
+                    or lane.get("phase_failure_kind") != PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS.value
+                    or not matches_gap_review(scope, gaps, assessed[0].fit, assessed[1].fit)):
+                raise ValueError("paired gap Review lost its original records")
         if (sequence is not None) != (lane.get("phase_retained_proposal_basis") ==
                                       PhaseRetainedProposalBasis.DIRECT_SEPARATOR_AT_CLIPPED_TERMINAL.value):
             raise ValueError("terminal sequence Review lost its placement basis")
@@ -4889,6 +4905,9 @@ def _validate_retained_adjacency_assessments(lane, production_lane, query_record
                          if phase.accepts_terminal_review else (None, 0, 0))
     charged = phase.receipt.terminal_review_work_bound
     sequence = phase.terminal_sequence_review
+    gaps = phase.contact_gap_review
+    if production_lane.get("contact_gap_review") != typed_read_model(gaps):
+        raise ValueError("paired gap Review changed between production and development")
     if production_lane.get("terminal_sequence_review") != typed_read_model(sequence):
         raise ValueError("terminal sequence Review changed between production and development")
     if (phase.failure_kind == PhaseFailureKind.ADJACENCY_TOPOLOGY_AMBIGUOUS
@@ -4898,6 +4917,15 @@ def _validate_retained_adjacency_assessments(lane, production_lane, query_record
         if occupancy is None:
             raise ValueError("terminal sequence Review lost its original content measurements")
         work, peak = sequence_review_cost(scope, len(occupancy["observations"]))
+        if gaps is not None or competing_contacts(phase.best, phase.runner_up,
+                                                  phase.runner_phase_candidate_authority_projection):
+            previous = ((phase.runner_up, scope.members[gaps.original_records[1]].input_fit)
+                        if gaps is not None else (phase.best, phase.runner_up))
+            expected_gaps, work, peak = contact_gap_review(scope, *previous, edges, measurements)
+            if expected_gaps != gaps:
+                raise ValueError("paired gap Review differs from the original signed transitions")
+            if gaps is not None:
+                _validate_terminal_projection(phase, scope.members[gaps.proposed_record], source_w, edges)
         if sequence is not None:
             if (not measurements or any(not m.coverage.complete or len(m.query.trace_positions_px) < 2
                     or m.query.trace_positions_px != measurements[0].query.trace_positions_px
@@ -4973,6 +5001,7 @@ def _validate_phase_competition(value: object) -> None:
         "retained_adjacency_assessments",
         "terminal_frame_review",
         "terminal_sequence_review",
+        "contact_gap_review",
         "competition_scopes",
         "competition_scope_evaluations",
         "current_competition_scope_id",
@@ -4989,6 +5018,7 @@ def _validate_phase_competition(value: object) -> None:
             and best.get("calibrated_nominal_grid_fit_state") is not None
         )
         calibrated_bases = {
+            PhaseRetainedProposalBasis.CALIBRATED_GRID_WITH_PAIRED_GAPS.value,
             PhaseRetainedProposalBasis.CALIBRATED_NOMINAL_GRID_AT_CLIPPED_TERMINAL.value,
             PhaseRetainedProposalBasis
             .CALIBRATED_NOMINAL_GRID_BEFORE_LOCAL_COUNTEREVIDENCE.value,

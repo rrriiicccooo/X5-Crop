@@ -300,6 +300,7 @@ def _photo_geometry_facts(detection: object) -> dict[str, Any]:
                 ),
                 "terminal_frame_review": lane.prepared.phase_competition.terminal_frame_review,
                 "terminal_sequence_review": lane.prepared.phase_competition.terminal_sequence_review,
+                "contact_gap_review": lane.prepared.phase_competition.contact_gap_review,
                 "terminal_review_work_bound": lane.prepared.phase_competition.receipt.terminal_review_work_bound,
                 "separator_pitch_input": reported_separator_pitch_input(
                     lane.prepared.template_spec, lane.prepared.sequence_edges, lane.prepared.separator_bands,

@@ -175,7 +175,8 @@ def terminal_sequence_review(scope, original_records, traces, occupancy):
     return TerminalSequenceReview(scope.scope_id, original_records, chosen.record_ordinal, traces, parents)
 
 
-def prefer_terminal_sequence(result, measurements, occupancy):
+def prefer_terminal_sequence(result, measurements, occupancy, observations):
+    from .template_contact_gap_review import competing_contacts, prefer_contact_gap
     from .template_phase_model import PhaseFailureKind, PhaseFitStatus, PhaseRetainedProposalBasis
 
     if (occupancy is None or result.status != PhaseFitStatus.AMBIGUOUS
@@ -184,6 +185,10 @@ def prefer_terminal_sequence(result, measurements, occupancy):
             or not measurements or result.current_competition_scope_id is None):
         return result
     scope = next(s for s in result.competition_scopes if s.scope_id == result.current_competition_scope_id)
+    # An unavailable refit cannot participate in the two projected terminal
+    # sequences below. Spend this pass on its original registered faces only.
+    if competing_contacts(result.best, result.runner_up, result.runner_phase_candidate_authority_projection):
+        return prefer_contact_gap(result, scope, observations, measurements)
     work, peak = sequence_review_cost(scope, len(occupancy.observations))
     if not work:
         return result
