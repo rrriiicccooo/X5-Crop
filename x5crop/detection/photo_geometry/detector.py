@@ -659,7 +659,7 @@ def reconstruct_photo_geometry(
                 and lane.phase_competition.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
                 and lane.cross_competition.status != CrossFitStatus.BOUND_EXCEEDED):
             complete_live = (current_output_parent_live_temporary_bytes(lane)
-                + primary_qualification.work.retained_byte_bound
+                + primary_qualification.pre_complete_phase_retained_byte_bound
                 + photo_frame_post_gate_retained_byte_bound(photo_frame_cross, photo_frame_output_attempt))
             complete = build_complete_phase_output(lane, retained_review_bytes=complete_live,
                 native_measurement_parent=photo_frame_cross, source_output_count=resolved.output_slot_count)
@@ -724,7 +724,8 @@ def reconstruct_photo_geometry(
             from .native_leader_review import review_leading_sequence
 
             primary_qualification, proposal = review_leading_sequence(primary_qualification, proposal, best,
-                lane, photo_frame_cross, photo_frame_output_attempt, field.source_id)
+                lane, photo_frame_cross, photo_frame_output_attempt, field.source_id,
+                phase_bytes=0 if complete is None else complete.peak_temporary_bytes)
         if proposal is None:
             proposal = TemplatePlacementProposal(
                 lane_id=lane.lane.domain.lane_id, state=TemplateProposalState.UNAVAILABLE,

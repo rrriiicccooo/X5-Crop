@@ -75,7 +75,14 @@ def _assert_review_protection(parent, native, projection, lane, read_proof):
         expected, budgets = protect_review_outputs(parent, originals, measured[1])
     else:
         leader = qualification.leader_review
+        from x5crop.detection.photo_geometry.native_leader_review import original_leader_windows
+        from x5crop.detection.photo_geometry.template_output import template_direct_use_budget_assessment
+        initial = tuple(template_direct_use_budget_assessment(parent, o) for o in originals)
+        if original_leader_windows(originals, initial) != leader.originals:
+            raise ValueError('leader Review changed its initial protection or pre-Review budgets')
         units, temporary, retained = leader_cost(leader.query_count, leader.band_count, originals)
+        if lane.get('complete_phase_live_bytes') is not None:
+            temporary += lane['complete_phase_output']['peak_temporary_bytes']
         result = protect_leading_sequence(parent, originals, leader)
         if result is None:
             raise ValueError('leader Review lost its registered first end')

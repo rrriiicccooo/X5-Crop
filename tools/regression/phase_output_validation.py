@@ -948,7 +948,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         prepared.cross_registration_work = read_proof(lane["cross_registration_work"], CrossRegistrationWorkReceipt)
         prepared.measurement_work = read_proof(lane["measurement_work"], TemplateMeasurementWorkReceipt)
         prepared.photo_frame_registration_stage = early_registration
-        retained = (current_output_parent_live_temporary_bytes(prepared) + qualification.work.retained_byte_bound
+        retained = (current_output_parent_live_temporary_bytes(prepared) + qualification.pre_complete_phase_retained_byte_bound
                     + photo_frame_post_gate_retained_byte_bound(batch, attempt))
         if retained != production_live:
             raise ValueError("complete phase production replay changed its actual pre-Gate live parents")

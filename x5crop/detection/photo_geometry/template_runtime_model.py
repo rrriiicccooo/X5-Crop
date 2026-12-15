@@ -1788,6 +1788,10 @@ class TemplateLaneReconstruction:
             raise ValueError('current qualification and its paid work cannot be separated')
         if qualification is not None:
             proposal = self.placement_proposal
+            leader = qualification.leader_review
+            raster = self.prepared.guarded_raster_ordinals
+            if leader is not None and leader.guarded != (None if raster is None else raster.measured_leader):
+                raise ValueError('leader Review changed the source partition')
             if (any(o.leader_review_width != (qualification.leader_review is not None)
                     for o in proposal.output_footprints)
                     or qualification.leader_review is not None and self.selected_placement is not None):

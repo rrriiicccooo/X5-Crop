@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval
 from .measurement_model import CrossHeightTransitionRegionObservation
+from .native_guarded_leader import GuardedLeaderSequence, protect_guarded_leader
 from .model import (
     BoundaryAxis, BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
     QueryPurpose, SPATIAL_SUPPORT_REGION_COUNT,
@@ -24,12 +25,26 @@ class RegisteredDarkBand:
 
 
 @dataclass(frozen=True, slots=True)
+class OriginalLeaderWindow:
+    geometry_id: str
+    mandatory: tuple[tuple[float, float], ...]
+    budget: EvidenceState
+
+
+@dataclass(frozen=True, slots=True)
 class LeaderReviewInput:
     source_id: str
     origin_query_id: str
     query_count: int
     band_count: int
     bands: tuple[RegisteredDarkBand, ...]
+    guarded: GuardedLeaderSequence | None = None
+    originals: tuple[OriginalLeaderWindow, ...] = ()
+
+
+def original_leader_windows(outputs, budgets):
+    return tuple(OriginalLeaderWindow(o.geometry_id, o.mandatory_source_footprint, b.state)
+                 for o, b in zip(outputs, budgets, strict=True))
 
 
 def _registered(band):
@@ -40,7 +55,7 @@ def _registered(band):
             and len(band.transition_ids) == 2 * SPATIAL_SUPPORT_REGION_COUNT)
 
 
-def leader_input(prepared, source_id, materials, transitions):
+def leader_input(prepared, source_id, materials, transitions, *, guarded=None):
     queries = prepared.phase_input.sequence_measurement_sets
     origin = []
     for item in queries:
@@ -55,7 +70,7 @@ def leader_input(prepared, source_id, materials, transitions):
         return None
     bands = tuple(RegisteredDarkBand(band, tuple(transitions[str(i)] for i in band.transition_ids))
                   for band in materials if _registered(band))
-    return LeaderReviewInput(source_id, origin[0], len(queries), len(materials), bands)
+    return LeaderReviewInput(source_id, origin[0], len(queries), len(materials), bands, guarded)
 
 
 def _faces(record):
@@ -175,7 +190,7 @@ def protect_leading_sequence(parent, outputs, proof):
         return None
     path = leading_sequence(proof, parent.sequence_fit.template)
     if not path:
-        return None
+        return protect_guarded_leader(parent, outputs, proof.guarded, proof.source_id)
     axis = parent.width_axis
     k = 0 if axis == BoundaryAxis.X else 1
     # A registered first end must actually contradict the requested window,
@@ -198,11 +213,11 @@ def leader_cost(query_count, band_count, outputs):
     n = len(outputs)
     v = sum(len(o.mandatory_source_footprint) for o in outputs)
     units = 8192 + 1024 * query_count + (1024 + 256 * n) * band_count + 256 * (n*n + v) + 16384 * n
-    retained = 4096 + 1024 * band_count + 8192 * n
+    retained = 4096 + 1024 * band_count + 8192 * n + 128 * v
     return units, retained + 32768 + 1024 * (band_count + v) + 131072 * n, retained
 
 
-def review_leading_sequence(qualification, proposal, parent, prepared, batch, attempt, source_id):
+def review_leading_sequence(qualification, proposal, parent, prepared, batch, attempt, source_id, *, phase_bytes=0):
     from .template_acceptability_features import build_placement_acceptability_features
     from .template_runtime_model import photo_frame_post_gate_retained_byte_bound
 
@@ -217,15 +232,18 @@ def review_leading_sequence(qualification, proposal, parent, prepared, batch, at
     outputs = proposal.output_footprints
     units, temporary, retained = leader_cost(len(prepared.phase_input.sequence_measurement_sets),
                                               len(prepared.raw_material_bands), outputs)
-    peak = photo_frame_post_gate_retained_byte_bound(batch, attempt) + temporary
+    peak = photo_frame_post_gate_retained_byte_bound(batch, attempt) + phase_bytes + temporary
     if units + work.work_units > work.maximum_work_units or peak > work.maximum_temporary_bytes:
         return qualification, proposal
     work = replace(work, leader_work_bound=units, peak_temporary_byte_bound=max(work.peak_temporary_byte_bound, peak))
-    proof = leader_input(prepared, source_id, prepared.raw_material_bands, prepared.transition_by_id)
+    raster = prepared.guarded_raster_ordinals
+    proof = leader_input(prepared, source_id, prepared.raw_material_bands, prepared.transition_by_id,
+                         guarded=None if raster is None else raster.measured_leader)
     result = None if proof is None else protect_leading_sequence(parent, outputs, proof)
     if result is None:
         return replace(qualification, work=work), proposal
     updated, budgets = result
+    proof = replace(proof, originals=original_leader_windows(outputs, proposal.direct_use_budget_assessments))
     features = build_placement_acceptability_features(parent, updated, budgets)
     return (replace(qualification, work=replace(work, retained_byte_bound=retained), leader_review=proof),
             replace(proposal, output_footprints=updated, direct_use_budget_assessments=budgets,

@@ -251,6 +251,11 @@ class CurrentOutputQualification:
             return 0
         return self.work.retained_byte_bound
 
+    @property
+    def pre_complete_phase_retained_byte_bound(self):
+        # Leader protection is planned only after the common-output attempt.
+        return 0 if self.leader_review is not None else self.work.retained_byte_bound
+
     def __post_init__(self):
         if (not self.lane_id or len(set(self.proposal_geometry_ids)) != len(self.proposal_geometry_ids)
                 or (self.evidence is None) != (self.precondition_gap is not None)
@@ -261,7 +266,8 @@ class CurrentOutputQualification:
         attempt = self.scanner_stock_attempt
         if (self.work.leader_work_bound and (evidence is not None or attempt is not None
                 or self.work.inferred_rim_work_bound or bool(self.work.retained_byte_bound) != (self.leader_review is not None))
-                or self.leader_review is not None and not self.work.leader_work_bound):
+                or self.leader_review is not None and (not self.work.leader_work_bound
+                    or tuple(item.geometry_id for item in self.leader_review.originals) != self.proposal_geometry_ids)):
             raise ValueError('leader Review lost its charged inputs or acquired output authority')
         if (self.work.inferred_rim_work_bound and (evidence is not None or attempt is not None)
                 or self.inferred_rim_review is not None and (

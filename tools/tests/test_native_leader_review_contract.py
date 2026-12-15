@@ -5,7 +5,11 @@ from types import SimpleNamespace as Record
 import unittest
 
 from tools.tests.output_fixture_support import _lane, _placement
-from x5crop.domain import FiniteInterval
+from x5crop.domain import FiniteInterval, WorkspaceExtent
+from x5crop.detection.photo_geometry.native_guarded_leader import (
+    GuardedLeaderFrame, _measured_hull, protect_guarded_leader, shared_width_domain,
+)
+from x5crop.detection.photo_geometry.template_current_output import CurrentOutputQualification
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidenceState
 from x5crop.detection.photo_geometry.native_leader_review import (
     RegisteredDarkBand, LeaderReviewInput, _corners, leading_sequence, leader_cost, review_leading_sequence,
@@ -116,3 +120,57 @@ class NativeLeaderReviewTest(unittest.TestCase):
             qualification = Record(work=work, evidence=None, scanner_stock_attempt=None)
             self.assertEqual(review_leading_sequence(qualification, proposal, parent, prepared, None, None, 'source'),
                              (qualification, proposal))
+
+
+class GuardedLeaderTest(unittest.TestCase):
+    @staticmethod
+    def _frame(start, end):
+        return GuardedLeaderFrame(FiniteInterval.exact(start), FiniteInterval.exact(end),
+            FiniteInterval(start + 2, end - 2), FiniteInterval(15, 70), FiniteInterval(start - 4, end + 4))
+
+    def test_one_width_survives_distinct_advances_and_all_actual_scenes(self):
+        frames = (self._frame(50, 150), self._frame(190, 290), self._frame(305, 405))
+        width, pitch = FiniteInterval(95, 105), FiniteInterval(110, 141)
+        self.assertEqual(shared_width_domain(frames, width, pitch), FiniteInterval.exact(100))
+        self.assertIsNone(shared_width_domain(frames, width, FiniteInterval(116, 141)))
+        self.assertIsNone(shared_width_domain((*frames[:2], self._frame(305, 406)), width, pitch))
+        for bad in (replace(frames[1], scene=FiniteInterval(180, 275)),
+                    replace(frames[1], protection=FiniteInterval(185, 289))):
+            self.assertIsNone(shared_width_domain((frames[0], bad, frames[2]), width, pitch))
+
+    def test_prior_coordinates_survive_and_only_inferred_grid_prefix_can_be_bounded(self):
+        frame = self._frame(50, 150)
+        for axis in BoundaryAxis:
+            k = int(axis == BoundaryAxis.Y)
+            def orient(x, y):
+                return (y, x) if k else (x, y)
+
+            prior = tuple(orient(x, y) for x, y in ((3, 1), (127, 5), (130, 75), (6, 89)))
+            nominal = tuple(orient(x, y) for x, y in ((38, 8), (119, 8), (119, 72), (38, 72)))
+            output = Record(mandatory_source_footprint=prior, envelope=Record(canonical_source_footprint=nominal),
+                lane_id='lane', lane_ordinal=1, width_axis=axis, source_extent=WorkspaceExtent(200, 200))
+            direct = _measured_hull(output, frame, k, grid_only=False, minimum_start=27.)
+            inferred = _measured_hull(output, frame, k, grid_only=True, minimum_start=27.)
+            for hull, minimum in ((direct, 3), (inferred, 27)):
+                self.assertEqual(min(point[k] for point in hull), minimum)
+                self.assertEqual(max(point[k] for point in hull), 154)
+                self.assertEqual((min(p[1-k] for p in hull), max(p[1-k] for p in hull)), (1, 89))
+                self.assertEqual(convex_hull((*hull, *nominal)), hull)
+            self.assertEqual(convex_hull((*direct, *prior)), direct)
+            self.assertEqual(output.mandatory_source_footprint, prior)
+
+    def test_foreign_leader_or_any_first_role_cannot_override_the_fit(self):
+        fit = Record(template=Record(direction=1), calibrated_nominal_grid_fit_state=object(),
+                     adjacency_relations=(), role_bindings=(None, object()))
+        parent = Record(sequence_fit=fit, width_axis=BoundaryAxis.Y, lane_id='lane')
+        leader = Record(source_id='scan', lane_id='lane', width_axis=BoundaryAxis.Y, frames=(self._frame(50, 150),))
+        self.assertIsNone(protect_guarded_leader(parent, (object(),), leader, 'scan'))
+        fit.role_bindings = (None, None)
+        self.assertIsNone(protect_guarded_leader(parent, (object(),), leader, 'other'))
+
+    def test_complete_phase_replay_only_charges_already_retained_parents(self):
+        receipt = Record(leader_review=None, work=Record(retained_byte_bound=4096))
+        before = CurrentOutputQualification.pre_complete_phase_retained_byte_bound.fget
+        self.assertEqual(before(receipt), 4096)
+        receipt.leader_review = object()
+        self.assertEqual(before(receipt), 0)

@@ -22,6 +22,7 @@ from .native_guarded_material_faces import (
 from .native_guarded_raster_height import GuardedRasterHeightRead, measure_guarded_raster_height
 from .native_guarded_scene_rays import GuardedSceneRay, measure_guarded_scene_rays
 from .native_guarded_source_protection import GuardedSourceProtection, measure_guarded_source_protection
+from .native_guarded_leader import GuardedLeaderSequence, measure_guarded_leader
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
 from .native_material_direct_rails import GuardedRasterColorRead, NativeMaterialRasterJoin, observe_guarded_raster_divider
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
@@ -112,9 +113,17 @@ class GuardedRasterOrdinalEvidence:
     original_scene_rays: tuple[GuardedSceneRay, ...] = ()
     aperture_rim_height: GuardedRasterHeightRead | None = None
     source_protection: GuardedSourceProtection | None = None
+    measured_leader: GuardedLeaderSequence | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
+        leader = self.measured_leader
+        if leader is not None and (
+                self.leading_aperture is None or self.leading_aperture.read is None or self.direction != 1
+                or self.source_protection is not None or len(leader.frames) != len(parts)
+                or (leader.source_id, leader.lane_id, leader.width_axis, leader.source_shape)
+                != (self.source_id, self.lane_id, self.width_axis, self.source_shape)):
+            raise ValueError('guarded leader changed the ordered source or acquired output authority')
         labels = tuple(index for part in parts for index in part.witness_indices)
         unassigned = tuple(item.witness_index for item in self.partition.unassigned)
         if (not self.source_id or not self.lane_id or len(parts) != len(self.divider_reads)+1
@@ -600,10 +609,8 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         tuple(certificates), donors, reference, tuple(colors), cells, proof, direction, positions, face_read, aperture,
         width, scene_rays)
     rim = measure_guarded_raster_height(pixels.transpose(1, 0, 2), evidence, query, cross_traces, template, budget)
-    if rim is None:
-        return evidence
     evidence = replace(evidence, aperture_rim_height=rim)
-    if rim.measured_height_px is None:
-        return evidence
+    if rim is None or rim.measured_height_px is None:
+        return replace(evidence, measured_leader=measure_guarded_leader(evidence, query, edges, raw, budget))
     protection = measure_guarded_source_protection(pixels, evidence, query, edges, raw, budget)
     return replace(evidence, source_protection=protection)

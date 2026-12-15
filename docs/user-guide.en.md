@@ -263,6 +263,10 @@ If the first crop may cut off the end of a photo, X5 Crop checks the film leader
 distance between successive frames. When the measurements agree, it protects the additional image area and
 balances the margins at both ends of each fixed-size crop. This updates the Review proposal only.
 You still need to confirm the photo order.
+If an opaque film leader has a curved edge, X5 Crop can trace the start of the first image column by
+column and check the gaps that follow. If the original proposal may cut off part of a photo, it uses
+these measurements to reposition the fixed-size crops. The original scan stays in the Review folder
+when the photo height is uncertain.
 When X5 Crop can measure both end photos and verify every gap between frames, it also checks the scanner
 background above and below each photo, column by column. If several edge positions remain possible,
 automatic TIFF output requires one set of fixed-size crops that protects the full image in every case

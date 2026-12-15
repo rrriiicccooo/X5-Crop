@@ -96,6 +96,10 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
     stock = qualification.scanner_stock_attempt
     rim = qualification.inferred_rim_review
     leader = qualification.leader_review
+    if leader is not None:
+        measured = (lane.get('guarded_raster_ordinals') or {}).get('measured_leader')
+        if typed_read_model(leader.guarded) != measured:
+            raise ValueError('leader Review changed the registered film partition')
     if any(o.get('leader_review_width', False) != (leader is not None) for o in proposal['output_footprints']):
         raise ValueError('leader Review changed its complete primary positioning')
     if qualification.work.leader_work_bound and (
@@ -280,10 +284,16 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
         bands = tuple(read_proof(r, SeparatorBandObservation) for r in lane['observations']['raw_material_bands'])
         transitions = {str(t.transition_id): t for m in prepared.phase_input.sequence_measurement_sets
                        for t in m.cross_height_transitions}
-        original = leader_input(prepared, source_id, bands, transitions)
         leader = qualification.leader_review
+        # A retained summary has already been matched against the original
+        # partition. Rebuild that parent here only to test an omitted proposal.
+        guarded = None if leader is None else leader.guarded
+        if leader is None and (production.get('guarded_raster_ordinals') or {}).get('measured_leader') is not None:
+            from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
+            guarded = read_proof(production['guarded_raster_ordinals'], GuardedRasterOrdinalEvidence).measured_leader
+        original = leader_input(prepared, source_id, bands, transitions, guarded=guarded)
         if (parent.sequence_fit != prepared.phase_competition.best or parent.cross_fit != prepared.cross_competition.best
-                or leader is not None and original != leader):
+                or leader is not None and original != replace(leader, originals=())):
             raise ValueError('leader Review changed its primary or original registered bands')
         if leader is None:
             outputs = tuple(read_proof(r, OutputFootprint) for r in production['placement_proposal']['output_footprints'])

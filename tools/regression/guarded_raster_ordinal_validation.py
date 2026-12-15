@@ -25,6 +25,7 @@ from x5crop.detection.photo_geometry.native_guarded_material_faces import (
 from x5crop.detection.photo_geometry.native_guarded_raster_height import measure_guarded_raster_height
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import measure_guarded_scene_rays
 from x5crop.detection.photo_geometry.native_guarded_source_protection import measure_guarded_source_protection
+from x5crop.detection.photo_geometry.native_guarded_leader import measure_guarded_leader
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     extend_measured_material_at_traces,
@@ -367,6 +368,10 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
             inputs.points, _GuardedReadReplay(work), replay=evidence.source_protection if source_pixels is None else None)
         if protection != evidence.source_protection:
             raise ValueError('guarded source ordinals changed the exact source exterior or protected photo interval')
+    else:
+        leader = measure_guarded_leader(evidence, query, inputs.source_edges, inputs.points, _GuardedReadReplay(work))
+        if leader != evidence.measured_leader:
+            raise ValueError('guarded leader changed the original wall, aperture or content bounds')
     if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
         raise ValueError('guarded source ordinals lost or repeated an original source stage')
 
