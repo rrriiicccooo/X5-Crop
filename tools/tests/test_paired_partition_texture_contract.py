@@ -52,8 +52,10 @@ class PairedPartitionTextureTest(unittest.TestCase):
 
     def test_full_patch_needs_two_dimensional_texture_and_all_pixels_off_stock_and_scanner(self):
         hull = np.array(paired_stock_color_planes(np.full((3, 3), 100.)))
-        rng = np.random.default_rng(5)
-        rgb = rng.integers(12000, 30000, (21, 21, 3), dtype=np.uint16)
+        # A resolved corner on every central subcell survives the same
+        # four-by-four area averaging as an original occupied cell.
+        rgb = np.full((20, 20, 3), 9000, dtype=np.uint16)
+        rgb[5:15, 5:15] = 38000
 
         def check():
             return _texture_supported(rgb, rgb[:, 10], np.median(rgb, axis=(0, 1)), (hull,)*3,
