@@ -1792,10 +1792,15 @@ class TemplateLaneReconstruction:
             raster = self.prepared.guarded_raster_ordinals
             if leader is not None and leader.guarded != (None if raster is None else raster.measured_leader):
                 raise ValueError('leader Review changed the source partition')
-            if (any(o.leader_review_width != (qualification.leader_review is not None)
-                    for o in proposal.output_footprints)
-                    or qualification.leader_review is not None and self.selected_placement is not None):
-                raise ValueError('leader Review must protect the complete unselected primary')
+            window = qualification.long_window_review
+            balanced = leader is not None or window is not None and window.balanced
+            if (any(o.balanced_review_width != balanced for o in proposal.output_footprints)
+                    or (leader is not None or qualification.work.long_window_work_bound)
+                    and self.selected_placement is not None
+                    or window is not None and (
+                        window.runner.placement_id != self.placement_competition.runner_up_placement_id
+                        or window.runner not in self.placement_competition.placements)):
+                raise ValueError('long-axis Review must protect the complete unselected primary')
             if (qualification._prepared_parent is not self.prepared
                     or qualification.lane_id != self.lane_id
                     or qualification.proposal_placement_id != proposal.placement_id

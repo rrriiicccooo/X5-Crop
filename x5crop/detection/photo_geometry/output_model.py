@@ -481,7 +481,7 @@ def common_window_basis(members, mandatory, veto_indices):
 
 
 def native_window_preference(canonical, mandatory, axis, *, balance_width=False):
-    """Preserve Cross. Only a contradicted Review origin can lose its long-axis preference."""
+    """Keep the Cross preference while balancing an unselected Review's long axis."""
     k = int(axis == BoundaryAxis.Y)
     def center(j):
         polygon = mandatory if balance_width and j == k else canonical
@@ -503,7 +503,7 @@ def _validate_source_requirement(output: OutputFootprint | CommonOutputFootprint
     preferred = None
     if isinstance(output, OutputFootprint):
         preferred = native_window_preference(output.envelope.canonical_source_footprint,
-            output.mandatory_source_footprint, output.width_axis, balance_width=output.leader_review_width)
+            output.mandatory_source_footprint, output.width_axis, balance_width=output.balanced_review_width)
     if isinstance(output, OutputFootprint) and output.raster_axis_long_start_px is not None:
         preferred = raster_axis_window_center(output.fixed_size, output.width_axis,
             output.source_extent, output.raster_axis_long_start_px)
@@ -581,7 +581,7 @@ class OutputFootprint:
     raster_axis_long_start_px: FiniteInterval | None = None
     native_compartment_protection: NativeCompartmentOutputProtection | None = None
     compartment_window: NativeCompartmentFixedWindow | None = None
-    leader_review_width: bool = False
+    balanced_review_width: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.fixed_size, SourceFixedOutputSize):
@@ -590,11 +590,10 @@ class OutputFootprint:
             raise ValueError("fixed output requires source axis ownership")
         if not isinstance(self.envelope, JointPlacementEnvelope):
             raise ValueError("output footprint is invalid")
-        if type(self.leader_review_width) is not bool or self.leader_review_width and (
-                self.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR
-                or self.compartment_window is not None or self.native_compartment_protection is not None
+        if type(self.balanced_review_width) is not bool or self.balanced_review_width and (
+                self.compartment_window is not None or self.native_compartment_protection is not None
                 or self.raster_axis_long_start_px is not None):
-            raise ValueError("leader Review requires original aperture positioning")
+            raise ValueError("balanced Review requires original positioning")
         if self.raster_axis_long_start_px is not None and (
                 not isinstance(self.raster_axis_long_start_px, FiniteInterval)
                 or self.envelope.boundary_use != OutputBoundaryUse.APERTURE_PAIR

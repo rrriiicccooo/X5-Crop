@@ -726,6 +726,14 @@ def reconstruct_photo_geometry(
             primary_qualification, proposal = review_leading_sequence(primary_qualification, proposal, best,
                 lane, photo_frame_cross, photo_frame_output_attempt, field.source_id,
                 phase_bytes=0 if complete is None else complete.peak_temporary_bytes)
+        if (len(prepared) == 1 and competition.selected_placement_id is None
+                and common_phase_output is None and global_size_recovery is None
+                and lane.phase_competition.status == PhaseFitStatus.AMBIGUOUS):
+            from .review_long_window import review_long_windows
+
+            primary_qualification, proposal = review_long_windows(primary_qualification, proposal, best,
+                runner, alternatives, photo_frame_cross, photo_frame_output_attempt,
+                phase_bytes=0 if complete is None else complete.peak_temporary_bytes)
         if proposal is None:
             proposal = TemplatePlacementProposal(
                 lane_id=lane.lane.domain.lane_id, state=TemplateProposalState.UNAVAILABLE,

@@ -3798,6 +3798,24 @@ Review 权限。每格按原查询、实际边界角色、锚点、格序偏移�
 接面复核预付 `8192+1024(A+PT)+128R` 次访问，保留 `4096+2048N` 字节，峰值另计
 `1024A+128R` 字节和计划存活量。普通报告重放分区与调整前后预算，黄金复读原 TIFF。报告 schema 为 314。
 
+单片道整源仍有位置歧义且没有选中输出时，`review_long_window.py` 可复核普通首选与实际次选的
+固定窗口。已有独立输出证据、扫描片基尝试、片头或短边复核、全集共同输出或全局尺寸恢复时不叠加。
+两份排列须同源、同照片数、同方向、同尺寸且使用相同的 Cross，逐格依序绑定。任何原始保护超出
+扫描范围、已有截断、原预算失败或短轴必须移动，均保留原提案。已有可用次选时，逐格取两份完整
+保护的凸包，保留原首选的短轴位置，在共同可行区间内选择离原长轴位置最近的起点。首选原来就在
+区间内时无需移动。次选无法产生窗口时，仅将首选长轴余量平均分到两端。次选可用但合并失败时
+不改用居中。任一格失败均不替换整组。
+
+原生支撑外框按原共同斜率域的完整顶点重算倾斜风险。长轴投影与 Cross 的笛卡尔积保持，原联合状态
+数不变。普通报告重放原图域、两份原窗口或次选失败原因、保护和逐格预算，开发报告核对实际竞争身份。
+调整只用于人工检查，不能解决序号、赋予成员资格、撤销其他竞争者或触发 TIFF 裁切。连续窗口不先取整，
+栅格包围框不能代替保护核验。报告 schema 为 316。
+
+令 N 为格数，V 为两组保护顶点总数。每条外框边若有原生线域，按其顶点数加 4 计，否则按
+`4 + 2 × 原测线数` 计，两边之和为 T，普通孔径取零。沿用当前首选余额，整批预付
+`8192 + 32768N + 128V(1 + bit_length(V)) + 32T²`，保留 `4096 + 16384N + 128V` 字节，
+峰值另含 `131072 + 1024(V + T)` 和已存活的逐格与全集复核材料。该复核不再求解长轴或读原图。
+
 原始解释不会因一次 authority projection 成功而自动获得物理反证。追加来源仅扫描当前 template 的
 完整既有 `competition_scopes`，要求该 scope 已完成 projection、未超界且有真实 source domain；
 原成员必须 holder/source-domain admitted、raw residual compatible，并至少有一个同 role/observation 的
@@ -5976,6 +5994,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_member_review.py` | 原完整 Common 中覆盖全部 requested slots 的已有原生成员引用、独立自身预算、空余容量与原工作池核验；仅供 Review，不复制几何或参与自动选择 |
 | `photo_geometry/native_inferred_rim.py` | 人工检查首选中推算短边的原峰对、逐格追加保护及工作上限 |
 | `photo_geometry/native_leader_review.py`、`native_guarded_leader.py` | 人工检查首选的片头、实测分隔、共同宽度相容性、逐格长轴保护和原预算 |
+| `photo_geometry/review_long_window.py` | 仅供人工检查的同序号原生保护合并和固定长轴窗口复核 |
 | `photo_geometry/template_source_domain.py` | 已登记 lane 与真实 TIFF 外缘的 phase 源域及终端截断判定；不授予裁切权限 |
 | `photo_geometry/template_native_retention.py`、`template_source_clipped.py` | 从既有 projection 记录按十二个原生依据/端点类与六个源截断类保留完整解释及分类工作量 |
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |

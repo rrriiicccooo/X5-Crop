@@ -100,8 +100,16 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
         measured = (lane.get('guarded_raster_ordinals') or {}).get('measured_leader')
         if typed_read_model(leader.guarded) != measured:
             raise ValueError('leader Review changed the registered film partition')
-    if any(o.get('leader_review_width', False) != (leader is not None) for o in proposal['output_footprints']):
-        raise ValueError('leader Review changed its complete primary positioning')
+    window = qualification.long_window_review
+    balanced = leader is not None or window is not None and window.balanced
+    if any(o.get('balanced_review_width', False) != balanced for o in proposal['output_footprints']):
+        raise ValueError('long-axis Review changed its complete primary positioning')
+    if qualification.work.long_window_work_bound and (
+            lane['selected_placement_id'] is not None or lane['phase_status'] != 'ambiguous'
+            or lane['common_phase_selection'] is not None or lane['fixed_window_center_review'] is None
+            or lane['global_common_size_recovery'] is not None or lane['runner_up_placement_id'] is None
+            or window is not None and window.runner.placement_id != lane['runner_up_placement_id']):
+        raise ValueError('long-axis Review lost its own runner or acquired selection authority')
     if qualification.work.leader_work_bound and (
             lane['selected_placement_id'] is not None or lane['phase_status'] != 'ambiguous'
             or common is not None or lane['common_phase_selection'] is not None
@@ -274,6 +282,26 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     if qualification is None:
         return
     work = qualification.work
+    if work.long_window_work_bound:
+        from x5crop.detection.photo_geometry.output_model import OutputFootprint
+        from x5crop.detection.photo_geometry.review_long_window import reconcile_long_windows
+        from x5crop.detection.photo_geometry.template_placement import FormatPlacement
+
+        placements = {p['placement_id']: p for p in lane['placement_competition']['placements']}
+        primary = production['fixed_window_center_review']['parent_placement']
+        runner_id = production['runner_up_placement_id']
+        window = qualification.long_window_review
+        if (placements.get(primary['placement_id']) != primary or runner_id not in placements
+                or window is not None and typed_read_model(window.runner) != placements[runner_id]):
+            raise ValueError('long-axis Review changed a competing placement')
+        if window is None:
+            runner = read_proof(placements[runner_id], FormatPlacement)
+            parent = read_proof(primary, FormatPlacement)
+            original = tuple(read_proof(o, OutputFootprint) for o in production['placement_proposal']['output_footprints'])
+            alternate = next(p for p in production['alternative_placement_proposals'] if p['placement_id'] == runner_id)
+            other = tuple(read_proof(o, OutputFootprint) for o in alternate['output_footprints'])
+            if reconcile_long_windows(parent, original, runner, other) is not None:
+                raise ValueError('long-axis Review omitted the actual protected window')
     if work.leader_work_bound:
         from x5crop.detection.photo_geometry.native_leader_review import leader_cost, leader_input, protect_leading_sequence
         from x5crop.detection.photo_geometry.observation_types import SeparatorBandObservation

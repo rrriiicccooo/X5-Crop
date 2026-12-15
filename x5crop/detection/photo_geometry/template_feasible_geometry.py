@@ -775,6 +775,15 @@ def _shared_slope_polygon_vertices(
     return states, 4 * len(slopes)
 
 
+def enclosing_frame_vertices(placement, frame, vertices):
+    """Apply the frame's own reference offset to every shared support vertex."""
+    support = placement.cross_fit.enclosing_support_pair
+    assert support is not None
+    distance = frame.top.reference_trace_px - support.reference_trace_px
+    return tuple((top + slope * distance, bottom + slope * distance, slope)
+                 for top, bottom, slope in vertices)
+
+
 class FrameSequenceProjection:
     """Share one original long-axis system among a Frame batch's members."""
 
@@ -863,16 +872,7 @@ def project_format_placement(
                 for top, bottom, support_slope in aperture_states
             )
         else:
-            support = placement.cross_fit.enclosing_support_pair
-            assert support is not None
-            distance = (
-                placement.frames[sequence_index].top.reference_trace_px
-                - support.reference_trace_px
-            )
-            cross_states = tuple(
-                (top + slope * distance, bottom + slope * distance, slope)
-                for top, bottom, slope in support_vertices
-            )
+            cross_states = enclosing_frame_vertices(placement, placement.frames[sequence_index], support_vertices)
         states = []
         for start, end in sequence_solutions:
             states.extend(

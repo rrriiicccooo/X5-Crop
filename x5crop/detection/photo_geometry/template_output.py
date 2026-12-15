@@ -290,6 +290,26 @@ def _enclosing_support_aperture_risk(
     ):
         return None
     states = projection.states_for_frame(frame.lane_ordinal)
+    return _support_window_risk(placement, frame, _support_positions(states), requested, len(states))
+
+
+def _support_positions(states):
+    """Skip only the identical Cross factors of a Cartesian projection."""
+    first = states[0]
+    stride = next((i for i, state in enumerate(states)
+                   if state.sequence_start_px is not first.sequence_start_px
+                   or state.sequence_end_px is not first.sequence_end_px), len(states))
+    for i, state in enumerate(states):
+        if i >= stride:
+            previous = states[i % stride]
+            if (state.top_at_lane_reference_px is previous.top_at_lane_reference_px
+                    and state.bottom_at_lane_reference_px is previous.bottom_at_lane_reference_px
+                    and state.enclosing_support_slope is previous.enclosing_support_slope):
+                continue
+        yield state.top_at_lane_reference_px, state.bottom_at_lane_reference_px, state.enclosing_support_slope
+
+
+def _support_window_risk(placement, frame, positions, requested, state_count):
     canonical_height = (
         placement.cross_fit.bottom_canonical_px
         - placement.cross_fit.top_canonical_px
@@ -305,25 +325,8 @@ def _enclosing_support_aperture_risk(
     bottom_expansion = 0.0
     offset_minimum = math.inf
     offset_maximum = -math.inf
-    # Joint projection pairs each long-axis solution with the same support
-    # vertices. Only the two positions and slope enter this risk. Check the
-    # actual operands before sharing a previous evaluation, keeping signed
-    # zeros and the original feasible-state count even for irregular inputs.
-    first = states[0]
-    stride = next((i for i, state in enumerate(states)
-                   if state.sequence_start_px is not first.sequence_start_px
-                   or state.sequence_end_px is not first.sequence_end_px), len(states))
-    for i, state in enumerate(states):
-        if i >= stride:
-            previous = states[i % stride]
-            if (state.top_at_lane_reference_px is previous.top_at_lane_reference_px
-                    and state.bottom_at_lane_reference_px is previous.bottom_at_lane_reference_px
-                    and state.enclosing_support_slope is previous.enclosing_support_slope):
-                continue
-        span = (
-            state.bottom_at_lane_reference_px
-            - state.top_at_lane_reference_px
-        )
+    for top, bottom, slope in positions:
+        span = bottom - top
         if span < canonical_height - 1.0e-8:
             raise ValueError("enclosing support state does not contain H")
         slack = 0.5 * max(0.0, span - canonical_height)
@@ -334,11 +337,7 @@ def _enclosing_support_aperture_risk(
             )
         offset_minimum = min(offset_minimum, offset.minimum)
         offset_maximum = max(offset_maximum, offset.maximum)
-        support_midpoint = 0.5 * (
-            state.top_at_lane_reference_px
-            + state.bottom_at_lane_reference_px
-        )
-        slope = state.enclosing_support_slope
+        support_midpoint = 0.5 * (top + bottom)
         if slope is None:
             raise ValueError("enclosing support state lost its shared slope")
         top_line = boundary_line_at_state(
@@ -387,7 +386,7 @@ def _enclosing_support_aperture_risk(
         ),
         top_expansion_px=top_expansion,
         bottom_expansion_px=bottom_expansion,
-        feasible_state_count=len(states),
+        feasible_state_count=state_count,
     )
 
 
@@ -1306,16 +1305,29 @@ def protect_review_aperture(placement, original, contacts, *, balance_width=Fals
     return _rebuild_protected_window(placement, None, frame, original, mandatory, balance_width=balance_width)
 
 
-def _rebuild_protected_window(placement, projection, frame, original, mandatory, *, balance_width=False):
+def _rebuild_protected_window(placement, projection, frame, original, mandatory, *, balance_width=False,
+                              review_support_vertices=()):
     requested, required, saturation = _fixed_source_window(
         placement, frame, mandatory, original.source_extent, original.sampling_authority_box, balance_width=balance_width)
     boundaries = _canonical_boundaries(frame)
     protections = tuple(replace(fact, required_expansion_px=_expansion_px(boundaries[fact.role], mandatory))
                         for fact in original.boundary_protections)
+    if review_support_vertices:
+        from .template_feasible_geometry import enclosing_frame_vertices
+
+        # The unchanged long-axis states form a Cartesian product with the
+        # support vertices. Only Cross and the new window enter this risk.
+        positions = enclosing_frame_vertices(placement, frame, review_support_vertices)
+        count = original.enclosing_support_aperture_risk.feasible_state_count
+        if count % len(positions):
+            raise ValueError("Review lost the original support product")
+        risk = _support_window_risk(placement, frame, positions, requested, count)
+    else:
+        risk = _enclosing_support_aperture_risk(placement, frame, projection, requested=requested)
     return replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
-        leader_review_width=balance_width,
+        balanced_review_width=balance_width,
         required_source_footprint=required, boundary_protections=protections, saturation_facts=saturation,
-        enclosing_support_aperture_risk=_enclosing_support_aperture_risk(placement, frame, projection, requested=requested))
+        enclosing_support_aperture_risk=risk)
 
 
 def carrier_required_normal_interval(placement, frame, trace_span):

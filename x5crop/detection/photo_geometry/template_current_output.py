@@ -18,6 +18,7 @@ from .native_compartment_output import (
 from .native_compartment_work import NativeCompartmentBudget
 from .native_inferred_rim import InferredRimReview
 from .native_leader_review import LeaderReviewInput
+from .review_long_window import LongWindowReview
 from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
 from .native_scoped_optical_coverage import (
@@ -111,6 +112,7 @@ class CurrentOutputQualificationWork:
     evaluated: bool = False
     inferred_rim_work_bound: int = 0
     leader_work_bound: int = 0
+    long_window_work_bound: int = 0
     work_units: int = field(init=False)
 
     def __post_init__(self):
@@ -121,7 +123,8 @@ class CurrentOutputQualificationWork:
         units = (self.input_capture_work_bound + self.planning_work_bound
             + self.membership_check_work_bound + self.admission_check_work_bound
             + self.native_grid_projection_work_bound + self.native_grid_lp_solve_count
-            + self.geometry_check_work_bound + self.inferred_rim_work_bound + self.leader_work_bound)
+            + self.geometry_check_work_bound + self.inferred_rim_work_bound + self.leader_work_bound
+            + self.long_window_work_bound)
         if (units > self.maximum_work_units
                 or self.peak_temporary_byte_bound > self.maximum_temporary_bytes
                 or self.retained_byte_bound > self.peak_temporary_byte_bound
@@ -240,6 +243,7 @@ class CurrentOutputQualification:
     scanner_stock_attempt: ScannerStockPartitionAttempt | None = None
     inferred_rim_review: InferredRimReview | None = None
     leader_review: LeaderReviewInput | None = None
+    long_window_review: LongWindowReview | None = None
     state: EvidenceState = field(init=False)
     geometry_state: EvidenceState = field(init=False)
     gap: PhaseMemberOutputGap | None = field(init=False)
@@ -247,14 +251,17 @@ class CurrentOutputQualification:
 
     @property
     def pre_frame_retained_byte_bound(self):
-        if self.scanner_stock_attempt is not None or self.inferred_rim_review is not None or self.leader_review is not None:
+        if (self.scanner_stock_attempt is not None or self.inferred_rim_review is not None
+                or self.leader_review is not None or self.long_window_review is not None):
             return 0
         return self.work.retained_byte_bound
 
     @property
     def pre_complete_phase_retained_byte_bound(self):
-        # Leader protection is planned only after the common-output attempt.
-        return 0 if self.leader_review is not None else self.work.retained_byte_bound
+        # Long-axis Review runs only after the common-output attempt.
+        if self.leader_review is not None or self.long_window_review is not None:
+            return 0
+        return self.work.retained_byte_bound
 
     def __post_init__(self):
         if (not self.lane_id or len(set(self.proposal_geometry_ids)) != len(self.proposal_geometry_ids)
@@ -264,6 +271,16 @@ class CurrentOutputQualification:
             raise ValueError('current output qualification lost its actual proposal or evaluated scope')
         evidence = self.evidence
         attempt = self.scanner_stock_attempt
+        window = self.long_window_review
+        if (self.work.long_window_work_bound and (evidence is not None or attempt is not None
+                or self.work.inferred_rim_work_bound or self.work.leader_work_bound
+                or bool(self.work.retained_byte_bound) != (window is not None))
+                or window is not None and (not self.work.long_window_work_bound
+                    or window.runner.lane_id != self.lane_id
+                    or window.runner.placement_id == self.proposal_placement_id
+                    or tuple(o.geometry_id for o in window.originals) != self.proposal_geometry_ids
+                    or len(window.runner_budgets) not in (0, len(window.originals)))):
+            raise ValueError('long-axis Review changed its parents, work or selection authority')
         if (self.work.leader_work_bound and (evidence is not None or attempt is not None
                 or self.work.inferred_rim_work_bound or bool(self.work.retained_byte_bound) != (self.leader_review is not None))
                 or self.leader_review is not None and (not self.work.leader_work_bound

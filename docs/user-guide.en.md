@@ -267,6 +267,11 @@ If an opaque film leader has a curved edge, X5 Crop can trace the start of the f
 column and check the gaps that follow. If the original proposal may cut off part of a photo, it uses
 these measurements to reposition the fixed-size crops. The original scan stays in the Review folder
 when the photo height is uncertain.
+If two possible frame orders place a photo slightly differently, X5 Crop checks whether the original
+crop size can protect the image area required by both. If this works for every frame, it moves the
+crops only as far as needed along the film. If the second order cannot produce a full set of crops,
+the program can balance the first proposal's available margin along the film. The original TIFF stays
+in Review for you to confirm the frame order.
 When X5 Crop can measure both end photos and verify every gap between frames, it also checks the scanner
 background above and below each photo, column by column. If several edge positions remain possible,
 automatic TIFF output requires one set of fixed-size crops that protects the full image in every case

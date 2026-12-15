@@ -92,7 +92,7 @@ class NativeLeaderReviewTest(unittest.TestCase):
         x = max(p[0] for p in original.mandatory_source_footprint) + 2
         y = sum(p[1] for p in original.requested_source_footprint) / 4
         updated = protect_review_aperture(parent, original, ((x, y),), balance_width=True)
-        self.assertTrue(updated.leader_review_width)
+        self.assertTrue(updated.balanced_review_width)
         self.assertEqual(updated.mandatory_source_footprint,
                          convex_hull((*original.mandatory_source_footprint, (x, y))))
         self.assertEqual(updated.envelope, original.envelope)
@@ -101,7 +101,7 @@ class NativeLeaderReviewTest(unittest.TestCase):
                          {p[1] for p in original.requested_source_footprint})
         self.assertEqual(updated.geometry_id, original.geometry_id)
         with self.assertRaises(ValueError):
-            replace(updated, leader_review_width='yes')
+            replace(updated, balanced_review_width='yes')
 
     def test_preflight_refuses_before_visiting_bands(self):
         class Unread:

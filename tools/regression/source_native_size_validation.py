@@ -45,12 +45,23 @@ def _compare(expected, actual, preserved):
         preserved_ids=preserved)
 
 
+def _original_windows(parent, projection, native):
+    from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry
+
+    projection = replace(projection, projection_id=native[0].envelope.projection_id)
+    return tuple(replace(_output_footprint_from_geometry(parent, projection, frame=frame,
+        envelope=joint_placement_envelope(parent, projection, frame.lane_ordinal),
+        source_extent=output.source_extent, authority=output.sampling_authority_box,
+        authority_profile_id=output.authority_profile_id), geometry_id=output.geometry_id)
+        for frame, output in zip(parent.frames, native, strict=True))
+
+
 def _assert_review_protection(parent, native, projection, lane, read_proof):
     from x5crop.detection.photo_geometry.native_inferred_rim import measure_inferred_rim, protect_review_outputs, rim_cost
     from x5crop.detection.photo_geometry.native_leader_review import leader_cost, protect_leading_sequence
     from x5crop.detection.photo_geometry.template_current_output import CurrentOutputQualification
     from x5crop.detection.photo_geometry.template_acceptability_features import build_placement_acceptability_features
-    from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry
+    from x5crop.detection.photo_geometry.template_output import template_direct_use_budget_assessment
     from x5crop.detection.photo_geometry.template_runtime_model import photo_frame_post_gate_retained_byte_bound
 
     qualification = read_proof(lane['primary_output_qualification'], CurrentOutputQualification)
@@ -59,14 +70,45 @@ def _assert_review_protection(parent, native, projection, lane, read_proof):
     if proof is not None and (attempt is None or attempt.common_output is None or attempt.common_output.outer_placement != parent
             or not batch.complete or not proof.measurement.peak_source_groups):
         raise ValueError('inferred rim Review lost its original frame domains')
-    projection = replace(projection, projection_id=native[0].envelope.projection_id)
-    originals = tuple(replace(_output_footprint_from_geometry(parent, projection, frame=frame,
-        envelope=joint_placement_envelope(parent, projection, frame.lane_ordinal),
-        source_extent=output.source_extent, authority=output.sampling_authority_box,
-        authority_profile_id=output.authority_profile_id), geometry_id=output.geometry_id)
-        for frame, output in zip(parent.frames, native, strict=True))
+    originals = _original_windows(parent, projection, native)
     work = qualification.work
-    if proof is not None:
+    if work.long_window_work_bound:
+        from x5crop.detection.photo_geometry.review_long_window import reconcile_long_windows, review_window_cost
+
+        matches = [p for p in lane['alternative_placement_proposals']
+                   if p['placement_id'] == lane['runner_up_placement_id']]
+        if len(matches) != 1 or any(b['state'] != EvidenceState.SUPPORTED.value
+                for b in matches[0]['direct_use_budget_assessments']):
+            raise ValueError('long-axis Review requires its own runner and original budget')
+        other = tuple(read_proof(o, OutputFootprint) for o in matches[0]['output_footprints'])
+        units, temporary, retained = review_window_cost(parent, originals, other)
+        if lane.get('complete_phase_live_bytes') is not None:
+            temporary += lane['complete_phase_output']['peak_temporary_bytes']
+        window = qualification.long_window_review
+        if window is None:
+            retained = 0
+            expected = originals
+            budgets = tuple(template_direct_use_budget_assessment(parent, o) for o in originals)
+        else:
+            runner = window.runner
+            if other and _original_windows(runner, project_format_placement(runner), other) != other:
+                raise ValueError('long-axis Review changed the original runner protection')
+            if not other:
+                # Reconstruct the failed placement independently. A hidden
+                # usable runner must never turn paired protection into centering.
+                failure = matches[0]['failure']
+                try:
+                    _original_windows(runner, project_format_placement(runner), originals)
+                except ValueError as error:
+                    if failure['gap'] != 'output_footprint_unavailable' or failure['detail'] != str(error):
+                        raise ValueError('long-axis Review changed the runner failure') from error
+                else:
+                    raise ValueError('long-axis Review omitted a usable runner')
+            result = reconcile_long_windows(parent, originals, runner, other)
+            if result is None or result[2] != window:
+                raise ValueError('long-axis Review changed original windows or the paired budgets')
+            expected, budgets, _ = result
+    elif proof is not None:
         units, temporary, retained = rim_cost(proof.measurement, originals)
         measured = measure_inferred_rim(parent, batch.frame_scopes, originals, proof.measurement,
                                        proof.measurement.peak_source_groups[0].source.source_id)
@@ -76,7 +118,6 @@ def _assert_review_protection(parent, native, projection, lane, read_proof):
     else:
         leader = qualification.leader_review
         from x5crop.detection.photo_geometry.native_leader_review import original_leader_windows
-        from x5crop.detection.photo_geometry.template_output import template_direct_use_budget_assessment
         initial = tuple(template_direct_use_budget_assessment(parent, o) for o in originals)
         if original_leader_windows(originals, initial) != leader.originals:
             raise ValueError('leader Review changed its initial protection or pre-Review budgets')
@@ -87,7 +128,8 @@ def _assert_review_protection(parent, native, projection, lane, read_proof):
         if result is None:
             raise ValueError('leader Review lost its registered first end')
         expected, budgets = result
-    if (work.inferred_rim_work_bound + work.leader_work_bound != units or work.retained_byte_bound != retained
+    if (work.inferred_rim_work_bound + work.leader_work_bound + work.long_window_work_bound != units
+            or work.retained_byte_bound != retained
             or work.peak_temporary_byte_bound < photo_frame_post_gate_retained_byte_bound(batch, attempt) + temporary):
         raise ValueError('Review changed its charged frame or peak work')
     proposal = lane['placement_proposal']
@@ -101,7 +143,8 @@ def assert_original_review_output_protection(parent, native, expected_source_ext
     """Rebuild the unchanged physical proposal before any derived window."""
     projection = project_format_placement(parent)
     qualification = lane.get('primary_output_qualification') or {}
-    if qualification.get('inferred_rim_review') is not None or qualification.get('leader_review') is not None:
+    if (qualification.get('inferred_rim_review') is not None or qualification.get('leader_review') is not None
+            or qualification.get('work', {}).get('long_window_work_bound')):
         _assert_review_protection(parent, native, projection, lane, read_proof)
         return
     for ordinal, output in enumerate(native, 1):
