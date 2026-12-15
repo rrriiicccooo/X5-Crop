@@ -124,7 +124,7 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
             isinstance(claim, GuardedUnboundRoleRefutation) for _, claim in claims)):
         raise ValueError("guarded role conflicts require the original independent source")
     owner = guarded if guarded is not None else divider
-    roles = owner.ordinal_roles if guarded is not None else divider.roles
+    roles = owner.ordinal_roles if guarded is not None else divider.bound_scene_roles
     native_rays = frozenset(roles.original_scene_rays)
     original_members = {(scope.scope_id, member.record_ordinal): member
                         for scope in proof.scopes for member in scope.members}

@@ -139,7 +139,7 @@ def _projected_cell(envelope, slope, scene):
 
 def measured_partition_roles(source):
     from .native_divider_ordinal import DividerOrdinalMeasurement
-    return source.roles if isinstance(source, DividerOrdinalMeasurement) else source.ordinal_roles
+    return source.bound_scene_roles if isinstance(source, DividerOrdinalMeasurement) else source.ordinal_roles
 
 
 def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):

@@ -2,6 +2,7 @@
 
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
+from functools import cached_property
 import math
 
 import numpy as np
@@ -97,6 +98,16 @@ class DividerOrdinalMeasurement:
         optical = self.connected_optical
         width = None if optical is None else optical.width or optical.terminal_width
         return None if width is None else width.evidence
+
+    @cached_property
+    def bound_scene_roles(self):
+        """Extra texture is limited to the complete bound-role envelope, never a Grid or same-ray vote."""
+        texture = None if self.connected_optical is None else self.connected_optical.paired_texture
+        if texture is None:
+            return self.roles
+        if self.roles.original_scene_rays or self.roles.verified_terminal_scenes:
+            raise ValueError('paired stock partition mixed separate scene acquisitions')
+        return replace(self.roles, original_scene_rays=texture.confirmed)
 
     @property
     def interior_scene_sides(self):

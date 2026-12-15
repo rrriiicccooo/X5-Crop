@@ -225,6 +225,9 @@ still has to pass protection checks for the whole photo.
 When the actual gaps differ from the nominal spacing, X5 Crop also looks for continuous strips of unexposed film
 and checks photo order against the image content between them. The first and last compartments extend to the TIFF
 edges. X5 Crop excludes only independently verified scanner background and keeps the transition next to it.
+When texture in three separate areas of the same photo extends past a proposed edge, X5 Crop can rule out
+the layout that would cut into the image. For the first and last frames it also checks the scan edges and
+which photo the texture belongs to. A lack of texture alone never rules out a layout or a blank exposure.
 Once all dividers are confirmed, X5 Crop keeps them and checks any additional measurements at the ends of
 the strip. Conflicting measurements require manual review.
 Each crop must still pass the content protection and margin checks.

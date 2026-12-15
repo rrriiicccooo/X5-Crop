@@ -36,6 +36,7 @@ from .native_optical_compartments import (
 )
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_raster_guarded_partition import (
     _ordered_guards, _original_pairs, _raw_aliases, guarded_direct_positions, guarded_planning_bounds,
@@ -88,8 +89,13 @@ class ConnectedDividerOrdinalRead:
     raster_local_faces: tuple[RasterLocalFaceRead, ...] = ()
     interior_stock_faces: tuple[DividerStockFaceRead, ...] = ()
     terminal_coverage: TerminalPartitionCoverage | None = None
+    paired_texture: PairedPartitionTexture | None = None
 
     def __post_init__(self):
+        if self.paired_texture is not None and (
+                not self.paired_origins or self.bounded_scene_read is None or self.raster_contacts
+                or any(not 1 <= ray.ordinal <= len(self.divider_rgb_hex)+1 for ray in self.paired_texture.confirmed)):
+            raise ValueError('paired texture lost its measured optical stock partition')
         if self.terminal_coverage is not None and (
                 self.terminal_height is None or self.terminal_height.measured_height_px is None
                 or len(self.exact_exterior_anchors) != len(self.divider_rgb_hex)
@@ -488,11 +494,16 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 replay=None if replay is None else replay.interior_stock_faces)
             coverage = measure_terminal_coverage(source, shape, query, partition, terminal_stock, anchors, additional,
                 replay=None if replay is None else replay.terminal_coverage)
+        texture = None
+        if paired_origins and not raster_contacts and not rays and not roles.verified_terminal_scenes:
+            texture = measure_paired_partition_texture(source, shape, query, occupancy, scene_read, walls, cores,
+                divider_rgbs, stock, additional, template=template, edges=edges, raw=raw,
+                replay=None if replay is None else replay.paired_texture)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
-            terminal_coverage=coverage)
+            terminal_coverage=coverage, paired_texture=texture)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,
