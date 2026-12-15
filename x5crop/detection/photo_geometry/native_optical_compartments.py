@@ -143,7 +143,7 @@ def _bridge_column(rgb, stock, side, upper, kernels):
 
 def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False, full_stock_out=None,
                        retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False,
-                       require_complete_ray_windows=False):
+                       require_complete_ray_windows=False, recheck_optical_contacts=False):
     sites = classified.size
     original_ray_sites = sum(max(0, min(past, plan.core_interval[1]) - max(first, plan.core_interval[0]))
                              for _, first, past in original_ray_windows)
@@ -174,12 +174,15 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
         # extension. This does not imply that either optical rail was found.
         if full_stock_out is not None and stock[:, 0].all() and stock[:, -1].all():
             full_stock_out.append(stock)
-        if not ordinal_raster_contact:
+            if not ordinal_raster_contact:
+                return None
+        if ordinal_raster_contact:
+            from .native_raster_divider_contact import measure_raster_divider
+            raster = measure_raster_divider(plan, rgb, stock, work)
+            if raster is not None:
+                return raster
+        elif not recheck_optical_contacts:
             return None
-        from .native_raster_divider_contact import measure_raster_divider
-        raster = measure_raster_divider(plan, rgb, stock, work)
-        if raster is not None:
-            return raster
         # A wider search is only a measurement schedule. Require exactly the
         # same exterior, two signed flanks and every intervening RGB response
         # as for the first attempt. Do not infer a rail at a clipped edge.

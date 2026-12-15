@@ -482,8 +482,10 @@ def measure_divider_barrier(original, plan, face_pairs, planes, query, work, lim
     if verify_stock_mask is not None:
         verify_stock_mask(original, planes, classified)
     full_stock = []
+    # A registered pair needs both real exterior contacts. It may share
+    # the signed bridge recheck, never the clipped raster-edge substitute.
     wall = optical_stock_wall(plan, original, classified, work, include_exact_rails=True,
-                              full_stock_out=full_stock)
+                              full_stock_out=full_stock, recheck_optical_contacts=True)
     full = False
     if wall is not None:
         mask = wall.material

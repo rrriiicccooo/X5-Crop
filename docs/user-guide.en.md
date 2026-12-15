@@ -230,7 +230,8 @@ the strip. Conflicting measurements require manual review.
 Each crop must still pass the content protection and margin checks.
 If a gap appears to be missing, X5 Crop can compare dark bands at several brightness levels across the strip.
 Where the film base fades into the scanner background over a wider area, X5 Crop can trace that connection
-outward, checking each pixel in the transition.
+outward, checking each pixel in the transition. Even when both edges of a gap are visible, X5 Crop checks
+that the divider reaches both sides of the scan before using it to establish photo order.
 It checks the original colors, the continuity of the film base, and the images at the ends. For both the first
 choice and every alternative, any edge added later must belong to that photo. Dark bands alone cannot authorize
 output, change the confirmed count, or remove a blank exposure.

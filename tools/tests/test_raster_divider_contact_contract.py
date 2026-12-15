@@ -46,6 +46,10 @@ class RasterDividerContactTest(unittest.TestCase):
 
     def test_direct_contact_is_not_a_second_exterior_or_a_terminal(self):
         self.assertIsNone(optical_stock_wall(self.plan, self.rgb, self.mask, _budget()))
+        # A registered face pair may check wider optical contacts, but
+        # cannot close a clipped rail by treating it as a scanner exterior.
+        self.assertIsNone(optical_stock_wall(self.plan, self.rgb, self.mask, _budget(),
+                                            include_exact_rails=True, recheck_optical_contacts=True))
         wall = self._wall()
         self.assertIsInstance(wall, RasterDividerWall)
         self.assertIsNone(wall.exact_anchor)
@@ -75,6 +79,21 @@ class RasterDividerContactTest(unittest.TestCase):
                                       retain_connected_contacts=True, ordinal_raster_contact=ordinal)
 
         self.assertIsNone(wall(rgb, _budget(), False))
+
+        def registered(pixels, work):
+            return optical_stock_wall(plan, pixels, stock, work, include_exact_rails=True,
+                                      full_stock_out=[], recheck_optical_contacts=True)
+
+        paired_work = _budget()
+        paired = registered(rgb, paired_work)
+        self.assertIsNotNone(paired)
+        self.assertTrue(paired.material.all())
+        self.assertEqual([s.stage for s in paired_work.steps], [
+            NativeCompartmentStage.STOCK_OPTICAL_BRIDGE, NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK,
+        ])
+        unpaid = _budget(sum(s.value_visit_bound for s in paired_work.steps) - 1)
+        self.assertIsNone(registered(rgb, unpaid))
+        self.assertEqual(len(unpaid.steps), 1)
         work = _budget()
         observed = wall(rgb, work)
         self.assertIsNotNone(observed)
@@ -88,9 +107,11 @@ class RasterDividerContactTest(unittest.TestCase):
             interrupted = rgb.copy()
             interrupted[rows, 28, 1] = 65535
             self.assertIsNone(wall(interrupted, _budget()))
+            self.assertIsNone(registered(interrupted, _budget()))
         unrelated = rgb.copy()
         unrelated[:, :24, 2] = 0
         self.assertIsNone(wall(unrelated, _budget()))
+        self.assertIsNone(registered(unrelated, _budget()))
 
     def test_interrupted_component_or_unsupported_contact_keeps_the_raster_open(self):
         self.mask[:, 15] = False
