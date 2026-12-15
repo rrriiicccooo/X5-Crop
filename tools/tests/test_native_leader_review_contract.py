@@ -145,8 +145,8 @@ class GuardedLeaderTest(unittest.TestCase):
             def orient(x, y):
                 return (y, x) if k else (x, y)
 
-            prior = tuple(orient(x, y) for x, y in ((3, 1), (127, 5), (130, 75), (6, 89)))
-            nominal = tuple(orient(x, y) for x, y in ((38, 8), (119, 8), (119, 72), (38, 72)))
+            prior = convex_hull(tuple(orient(x, y) for x, y in ((3, 1), (127, 5), (130, 75), (6, 89))))
+            nominal = convex_hull(tuple(orient(x, y) for x, y in ((38, 8), (119, 8), (119, 72), (38, 72))))
             output = Record(mandatory_source_footprint=prior, envelope=Record(canonical_source_footprint=nominal),
                 lane_id='lane', lane_ordinal=1, width_axis=axis, source_extent=WorkspaceExtent(200, 200))
             direct = _measured_hull(output, frame, k, grid_only=False, minimum_start=27.)

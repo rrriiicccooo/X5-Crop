@@ -236,20 +236,19 @@ def validate_photo_frame_report(lane, production, measurement, *, layout, source
     if required_stage != (stage is not None):
         raise ValueError("native Frame report changed its applicable pre-membership registration ledger")
     proposal = lane['placement_proposal']
-    _, current = read_current_output_records(production, read_proof=read_proof)
-    leader = None if current is None else current.leader_review
     # The original collection precedes the unselected Review recomposition.
     # Initial footprints and budgets are independently rebuilt in the summary.
-    budget_states = ([item['state'] for item in proposal['direct_use_budget_assessments']] if leader is None
-                     else [item.budget.value for item in leader.originals])
-    native_budget_failed = (prepared.cross_competition.status == CrossFitStatus.RESOLVED
-        and proposal['state'] == 'generated' and any(state != EvidenceState.SUPPORTED.value for state in budget_states))
+    native_budget_failed = False
+    if prepared.cross_competition.status == CrossFitStatus.RESOLVED and proposal['state'] == 'generated':
+        leader = None if qualification is None else qualification.leader_review
+        native_budget_failed = (any(item['state'] != EvidenceState.SUPPORTED.value
+                                    for item in proposal['direct_use_budget_assessments']) if leader is None
+                                else any(item.budget != EvidenceState.SUPPORTED for item in leader.originals))
     recovery_source = read_current_cross_recovery_source(production,
         source_output_count=source_output_count, read_proof=read_proof)
     from x5crop.detection.photo_geometry.template_current_output import signed_stock_windows_complete
-    from .current_output_validation import read_current_output_records
 
-    required_collection = not signed_stock_windows_complete(current, phase, prepared.cross_competition,
+    required_collection = not signed_stock_windows_complete(qualification, phase, prepared.cross_competition,
         source_output_count=source_output_count) and photo_frame_collection_required(
         phase, prepared.cross_competition, native_budget_failed=native_budget_failed,
         native_cross_incomplete=recovery_source is not None)
