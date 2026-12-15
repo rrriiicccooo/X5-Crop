@@ -51,6 +51,7 @@ from .template_common_source_size import (
     prove_common_source_size, unavailable_common_source_size,
 )
 from .template_guarded_phase_output import GuardedEnclosingPhaseOutput
+from .template_terminal_exterior import terminal_cross_cost, terminal_cross_protection
 from .template_lattice_authority import global_lattice_authority_matches_fit
 from .template_measurement_plan_model import MAX_CROSS_PAIRS, MAX_WORK_UNITS
 from .template_model import (SequenceFit, SeparatorRelation, SourceFrameWidthAuthorityBasis,
@@ -319,6 +320,8 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.admission is None else admission_proof_bytes_bound(role_count))
         + (0 if proof.native_grid_association is None else 4096 + role_count * 2048)
         + (0 if proof.cross_context is None else proof.cross_context.competition.receipt.evaluated_fit_count * 1024)
+        + (0 if proof.cross_context is None or proof.cross_context.terminal_protection is None
+           else proof.cross_context.terminal_protection.cost_bytes)
         + proof.work.cross_photo_support_retained_bytes
         + width_bytes
         + (0 if proof.physical_refutation is None else 256 + role_count * 32)
@@ -1270,8 +1273,22 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         and cross.best.boundary_use == OutputBoundaryUse.APERTURE_PAIR
         and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
         and direct is not None and (not partial or scene_domain))
+    terminal = None
+    if (not gaps and not use_guarded_coverage and guarded is not None and guarded.terminal_exterior is not None
+            and propagation is None and stock_band_completion is None and not removed
+            and direct is not None and not partial and not member_cross_context.local_refinements_closed):
+        charge, space = terminal_cross_cost(guarded, member_cross_context)
+        if (current_work_units() + charge <= available_work_units and (maximum_photo_support_temporary_bytes is None
+                or space <= maximum_photo_support_temporary_bytes)):
+            work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units + charge,
+                           peak_temporary_bytes=max(work.peak_temporary_bytes, space))
+            terminal = terminal_cross_protection(guarded, member_cross_context, fit)
+            if terminal is not None and not terminal.preserves_anchors(member.input_fit, member.projected_fit, local):
+                terminal = None
+            if terminal is not None:
+                member_cross_context = replace(member_cross_context, terminal_protection=terminal)
     if (not member_cross_context.membership_projection_complete
-            or not member_cross_context.local_refinements_closed and not use_guarded_coverage):
+            or not member_cross_context.local_refinements_closed and not use_guarded_coverage and terminal is None):
         gaps.append(PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE)
     if partial and not (scene_domain and use_guarded_coverage):
         domain = assess_direct_role_aperture_domain_authority(fit, cross.best, direct)
@@ -1290,7 +1307,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = replace(work, composition_count=1)
     try:
         placement = compose_format_placement(lane_id=lane.lane.domain.lane_id,
-            frame_spec=source.frame_spec, source_scan_geometry=context.source_scan_geometry,
+            frame_spec=source.frame_spec, source_scan_geometry=member_cross_context.output_source_geometry,
             sequence_fit=fit, global_lattice_authority=lattice, cross_fit=cross.best,
             width_axis=lane.width_axis, height_axis=lane.height_axis,
             width_authority_px=lane.width_authority_px, height_authority_px=lane.height_authority_px,
@@ -1325,19 +1342,21 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         outputs = tuple(native)
         budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in outputs)
         work = replace(work, budget_evaluation_count=len(budgets))
-        if use_guarded_coverage:
+        if use_guarded_coverage or terminal is not None:
             vertices = tuple(len(output.mandatory_source_footprint) + 4 for output in outputs)
             visits = 4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices)
             temporary = 4096 * len(outputs) + 512 * sum(vertices)
             if (current_work_units() + visits <= available_work_units and (maximum_photo_support_temporary_bytes is None
                     or temporary <= maximum_photo_support_temporary_bytes)):
-                included = _cover_measured_intervals(placement, outputs, whole_photo_coverage.intervals)
+                included = (terminal.cover(placement, outputs) if terminal is not None else
+                            _cover_measured_intervals(placement, outputs, whole_photo_coverage.intervals))
                 work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units + visits,
                                peak_temporary_bytes=max(work.peak_temporary_bytes, temporary))
             else:
                 included = ()
             if included:
-                original_optical_outputs, guarded_optical_intervals = outputs, whole_photo_coverage.intervals
+                original_optical_outputs = outputs
+                guarded_optical_intervals = (terminal.intervals if terminal is not None else whole_photo_coverage.intervals)
                 guarded_scene_aperture_faces = own_scene_faces
                 outputs = included
                 budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in included)
@@ -1389,6 +1408,18 @@ class PhaseScopeOutputProof:
 
 
 def _validate_named_common_windows(outputs, members, size_proof, slots):
+    if size_proof is not None and not size_proof.placement_member_indices:
+        for index, member in enumerate(members):
+            context = member.cross_context
+            if context is None or context.terminal_protection is None:
+                continue
+            source = context.output_source_geometry
+            if (size_proof.state == EvidenceState.SUPPORTED or size_proof.conditional_extents[index] is not None) and (
+                    size_proof.conditional_extents[index] != (source.width_state.extent_projection_px(),
+                                                             source.height_state.extent_projection_px())
+                    or size_proof.measured_compartment_height != DirectFrameHeightObservation(
+                        context.terminal_protection.height_observation_ids, context.terminal_protection.measured_height_px)):
+                raise ValueError('phase size changed a member terminal height or its conditional state')
     if not outputs:
         return
     shared_size = size_proof if size_proof is not None and size_proof.state == EvidenceState.SUPPORTED else None
@@ -1502,6 +1533,10 @@ class CompletePhaseOutputProof:
         for proof, (producer_scope, producer) in zip(self.members,
                 ((s, m) for s in self.scopes for m in s.members), strict=True):
             if proof.cross_context is not None:
+                terminal = proof.cross_context.terminal_protection
+                if terminal is not None and (proof.adjacency_propagation is not None or proof.stock_band_completion is not None
+                        or not terminal.preserves_anchors(producer.input_fit, producer.projected_fit, proof.local_fit)):
+                    raise ValueError('terminal protection changed an original anchor or adjacency')
                 photo = proof.cross_context.photo_domain_support_work
                 if photo is not None and photo.negative_reuse is not None:
                     reuse = photo.negative_reuse
@@ -1546,6 +1581,8 @@ class CompletePhaseOutputProof:
                         None if member.placement is None else member.placement.placement_id for member in named)):
                 raise ValueError("scope common window changed its producer slots or placements")
             _validate_named_common_windows(proof.common_outputs, named, proof.source_size_proof, scope.template.count)
+        if not self.common_outputs and guarded is None and self.source_size_proof is not None:
+            _validate_named_common_windows((), active, self.source_size_proof, 0)
         if self.common_outputs and guarded is None:
             slots = active[0].placement.output_slot_count
             _validate_named_common_windows(self.common_outputs, active, self.source_size_proof, slots)
@@ -1630,6 +1667,10 @@ class CommonPhaseOutput:
 def _contained_ordinal_witness_counts(proof, evidence):
     intervals = ()
     checks = 0
+    if not isinstance(evidence, GuardedRasterOrdinalEvidence) and any(
+            member.cross_context is not None and member.cross_context.terminal_protection is not None
+            for member in proof.members if member.physical_refutation is None):
+        return None
     if proof.guarded_enclosing is not None:
         if not isinstance(evidence, GuardedRasterOrdinalEvidence):
             return None
@@ -1648,7 +1689,33 @@ def _contained_ordinal_witness_counts(proof, evidence):
         intervals = coverage.source_order_intervals
         compartments, witnesses, direction = evidence.partition.compartments, None, evidence.direction
     elif isinstance(evidence, GuardedRasterOrdinalEvidence):
-        return None
+        coverage = evidence.terminal_exterior
+        height = evidence.terminal_rim_height
+        width = evidence.terminal_width_evidence
+        size = proof.source_size_proof
+        if (coverage is None or height is None or width is None or size.measured_compartment_width != width
+                or coverage.common_width_px is None or coverage.aligned_width_px is None
+                or not coverage.aligned_width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
+                or size.measured_compartment_height != DirectFrameHeightObservation(
+                    height.observation_ids, height.measured_height_px)
+                or any(not pair.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
+                       for pair in width.pairs)):
+            return None
+        checks = 256*len(proof.members) + 128*len(evidence.original_content_cells)
+        if proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS:
+            return None
+        for member in proof.members:
+            if member.physical_refutation is not None:
+                continue
+            context = member.cross_context
+            if (context is None or context.terminal_protection is None
+                    or not context.terminal_protection.matches_source(evidence)
+                    or coverage.pitch_px != FiniteInterval(context.cross_input.template.pitch_px.minimum,
+                                                          context.cross_input.template.pitch_px.maximum)
+                    or member.guarded_optical_intervals != coverage.intervals):
+                return None
+        intervals = coverage.intervals
+        compartments, witnesses, direction = evidence.partition.compartments, None, evidence.direction
     elif isinstance(evidence, DividerOrdinalMeasurement):
         if not (evidence.guarded_aperture_ready or evidence.terminal_aperture_ready):
             return None
@@ -1703,11 +1770,13 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
         return compartments
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready):
         return divider
-    return guarded if guarded is not None and guarded.source_protection is not None else None
+    return guarded if guarded is not None and (
+        guarded.source_protection is not None or guarded.terminal_exterior is not None) else None
 
 
 def _common_phase_boundary_use(compartments):
     return (OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR if isinstance(compartments, GuardedRasterOrdinalEvidence)
+            and compartments.source_protection is not None
             else OutputBoundaryUse.APERTURE_PAIR)
 
 

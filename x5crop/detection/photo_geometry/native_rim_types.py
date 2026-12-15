@@ -22,6 +22,13 @@ class NativeRimRead:
 
 
 @dataclass(frozen=True, slots=True)
+class LiteralRailRead:
+    increasing_side: bool
+    coordinate: int
+    original_rgb_hex: str
+
+
+@dataclass(frozen=True, slots=True)
 class NativeRimRayPair:
     trace: int
     top: NativeRimRead

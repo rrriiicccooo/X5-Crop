@@ -125,12 +125,49 @@ def _validate_paired_exteriors(proof, divider, original_edges, read_proof):
             raise ValueError("scanner role conflict changed its registered terminal, direction or original binding")
 
 
+def _validate_terminal_protection(proof, guarded):
+    from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
+    from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry, joint_placement_envelope
+
+    original_rows, actual_rows = [], []
+    for member in proof.members:
+        context = member.cross_context
+        if context is None or context.terminal_protection is None:
+            continue
+        terminal = context.terminal_protection
+        if (guarded is None or member.phase_assessment is None or not terminal.matches_source(guarded)
+                or not terminal.supports_fit(member.phase_assessment.best)
+                or guarded.terminal_exterior.common_width_px is None or guarded.terminal_exterior.aligned_width_px is None
+                or guarded.terminal_exterior.pitch_px != FiniteInterval(
+                    context.cross_input.template.pitch_px.minimum, context.cross_input.template.pitch_px.maximum)):
+            raise ValueError('terminal protection lost its original scanner and frame identities')
+        if not member.optical_original_outputs:
+            continue
+        placement = member.placement
+        if placement is None or len(member.optical_original_outputs) != placement.output_slot_count:
+            raise ValueError('terminal protection lost an original output')
+        projection = project_format_placement(placement)
+        for original, frame in zip(member.optical_original_outputs, placement.frames, strict=True):
+            expected = _output_footprint_from_geometry(placement, projection, frame=frame,
+                envelope=joint_placement_envelope(placement, projection, frame.lane_ordinal),
+                source_extent=original.source_extent, authority=original.sampling_authority_box,
+                authority_profile_id=original.authority_profile_id)
+            if original.envelope.placement_id != placement.placement_id:
+                raise ValueError('terminal protection changed its original placement')
+            original_rows.append(typed_read_model(expected))
+            actual_rows.append(typed_read_model(original))
+    if original_rows:
+        assert_replayed_facts(original_rows, actual_rows)
+
+
 def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, original_edges=(), read_proof=None,
                                          divider=None):
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
 
     _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof)
     _validate_paired_exteriors(proof, divider, original_edges, read_proof)
+    with source_identity_scope():
+        _validate_terminal_protection(proof, guarded)
     if guarded is not None:
         faces = guarded.confirmed_divider_faces
         for member in proof.members:

@@ -25,6 +25,7 @@ from x5crop.detection.photo_geometry.native_guarded_material_faces import (
 )
 from x5crop.detection.photo_geometry.native_guarded_raster_height import measure_guarded_raster_height
 from x5crop.detection.photo_geometry.native_guarded_terminal_height import measure_guarded_terminal_height
+from x5crop.detection.photo_geometry.native_guarded_terminal_exterior import measure_terminal_exterior
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import measure_guarded_scene_rays
 from x5crop.detection.photo_geometry.native_guarded_source_protection import measure_guarded_source_protection
 from x5crop.detection.photo_geometry.native_guarded_leader import measure_guarded_leader
@@ -403,6 +404,10 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
             replay=evidence.terminal_rim_height if rim_source is None else None)
         if last_height != evidence.terminal_rim_height:
             raise ValueError('guarded terminal height changed the original rails, paired contacts or height')
+        coverage = measure_terminal_exterior(rim_source, evidence, query, compiled.template_spec,
+            inputs.source_edges, _GuardedReadReplay(work), replay=evidence.terminal_exterior if rim_source is None else None)
+        if coverage != evidence.terminal_exterior:
+            raise ValueError('guarded terminal exterior changed the original scanner cuts or visible film')
     if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
         raise ValueError('guarded source ordinals lost or repeated an original source stage')
 

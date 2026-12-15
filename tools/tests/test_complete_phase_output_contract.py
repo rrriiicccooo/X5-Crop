@@ -110,7 +110,7 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
             replace(fact, transition_ids=peaks + peaks)
 
         scope = SimpleNamespace(scope_id="scope", members=(SimpleNamespace(record_ordinal=2, input_fit=original),))
-        member = SimpleNamespace(scope_id="scope", record_ordinal=2, compartment_role_conflicts=(fact,))
+        member = SimpleNamespace(scope_id="scope", record_ordinal=2, compartment_role_conflicts=(fact,), cross_context=None)
         proof = SimpleNamespace(scopes=(scope,), members=(member,))
         guarded.confirmed_divider_faces = {}
         from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
@@ -171,7 +171,7 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         right = SimpleNamespace(member_budgets=(), required_source_footprint=((9.5, -.5), (19.5, -.5), (19.5, 9.5), (9.5, 9.5)))
         compartments = SimpleNamespace(compartments=(before, after), direction=1, width_axis=BoundaryAxis.X,
             original_witnesses=((Box(2, 2, 4, 4), 0), (Box(2, 12, 4, 14), 0)))
-        proof = SimpleNamespace(work_units=0, common_outputs=(left, right), guarded_enclosing=None)
+        proof = SimpleNamespace(work_units=0, common_outputs=(left, right), guarded_enclosing=None, members=())
         self.assertEqual(_contained_ordinal_witness_counts(proof, compartments), (1, 1))
         proof.common_outputs = (right, left)
         self.assertIsNone(_contained_ordinal_witness_counts(proof, compartments))

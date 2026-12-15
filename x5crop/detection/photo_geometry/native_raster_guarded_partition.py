@@ -22,6 +22,7 @@ from .native_guarded_material_faces import (
 from .native_guarded_raster_height import GuardedRasterHeightRead, measure_guarded_raster_height
 from .native_guarded_terminal_width import measure_guarded_terminal_width
 from .native_guarded_terminal_height import measure_guarded_terminal_height
+from .native_guarded_terminal_exterior import TerminalExteriorCoverage, measure_terminal_exterior
 from .native_guarded_scene_rays import GuardedSceneRay, measure_guarded_scene_rays
 from .native_guarded_source_protection import GuardedSourceProtection, measure_guarded_source_protection
 from .native_guarded_leader import GuardedLeaderSequence, measure_guarded_leader
@@ -118,11 +119,17 @@ class GuardedRasterOrdinalEvidence:
     measured_leader: GuardedLeaderSequence | None = None
     terminal_width_evidence: NativeCompartmentWidthEvidence | None = None
     terminal_rim_height: GuardedRasterHeightRead | None = None
+    terminal_exterior: TerminalExteriorCoverage | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
         leader = self.measured_leader
         terminal = self.terminal_width_evidence
+        if self.terminal_exterior is not None and (
+                not isinstance(self.terminal_exterior, TerminalExteriorCoverage)
+                or self.terminal_rim_height is None or self.terminal_rim_height.measured_height_px is None
+                or len(self.terminal_exterior.intervals) != len(parts) or self.source_protection is not None):
+            raise ValueError('terminal exterior lost the independently measured compartments')
         if self.terminal_rim_height is not None and (
                 terminal is None or not isinstance(self.terminal_rim_height, GuardedRasterHeightRead)
                 or len(self.terminal_rim_height.attempts) != 1
@@ -171,14 +178,29 @@ class GuardedRasterOrdinalEvidence:
         # The source protection pass already reserves and visits every original
         # cell. Bind that containment to the immutable evidence once. Downstream
         # windows need only prove containment of each complete bounding box.
-        if self.source_protection is not None:
-            intervals = self.source_protection.source_order_intervals
+        if self.source_protection is not None or self.terminal_exterior is not None:
+            intervals = (self.source_protection.source_order_intervals if self.terminal_exterior is None
+                         else self.terminal_exterior.intervals)
             for part, (normal, transverse) in zip(parts, intervals, strict=True):
                 for index in part.witness_indices:
                     box = self.original_content_cells[index][0]
                     if not (normal.minimum <= box.top - .5 and box.bottom - .5 <= normal.maximum
                             and transverse.minimum <= box.left - .5 and box.right - .5 <= transverse.maximum):
                         raise ValueError('guarded source protection lost an assigned original cell')
+            if self.terminal_exterior is not None:
+                gap = self.terminal_exterior.guard_px
+                for entry in self.partition.unassigned:
+                    box = self.original_content_cells[entry.witness_index][0]
+                    owners = {part.ordinal for part in parts
+                              if part.source_normal_extent_px.minimum-gap <= box.bottom-.5
+                              and box.top-.5 <= part.source_normal_extent_px.maximum+gap}
+                    if not owners:
+                        raise ValueError('terminal exterior lost an original scene cell')
+                    for ordinal in owners.union(entry.intersected_ordinals):
+                        normal, transverse = intervals[ordinal-1]
+                        if not (normal.minimum <= box.top-.5 and box.bottom-.5 <= normal.maximum
+                                and transverse.minimum <= box.left-.5 and box.right-.5 <= transverse.maximum):
+                            raise ValueError('terminal exterior lost a possible photo assignment')
 
     @property
     def stock_band_id(self):
@@ -637,6 +659,8 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
         evidence = replace(evidence, terminal_width_evidence=terminal)
         height = measure_guarded_terminal_height(pixels.transpose(1, 0, 2), evidence, query, edges, cross_traces,
                                                  template, budget)
-        return replace(evidence, terminal_rim_height=height)
+        evidence = replace(evidence, terminal_rim_height=height)
+        exterior = measure_terminal_exterior(pixels.transpose(1, 0, 2), evidence, query, template, edges, budget)
+        return replace(evidence, terminal_exterior=exterior)
     protection = measure_guarded_source_protection(pixels, evidence, query, edges, raw, budget)
     return replace(evidence, source_protection=protection)

@@ -168,11 +168,12 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
             missing = True
             height_complete = False
             continue
-        source = context.source_scan_geometry
+        terminal = getattr(context, 'terminal_protection', None)
+        source = context.source_scan_geometry if terminal is None else terminal.output_source
         extents.append((source.width_state.extent_projection_px(), source.height_state.extent_projection_px()))
         cross = context.competition
         fit = cross.best
-        if (cross.status != CrossFitStatus.RESOLVED or fit is None or not fit.direct_pair
+        if (terminal is not None or cross.status != CrossFitStatus.RESOLVED or fit is None or not fit.direct_pair
                 or fit.height_compatibility_px is None
                 or len(fit.bound_observation_ids) != 2
                 or fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR

@@ -26,6 +26,7 @@ from .template_phase_model import GlobalLatticeAuthority, SourceFrameWidthTopolo
 from .template_aspect_ratio_model import ApertureAspectRatioAuthority
 from .template_cross_model import CrossFailureKind, CrossFit, CrossFitStatus, CrossSearchReceipt
 from .template_family_membership import MembershipState
+from .template_terminal_exterior import TerminalCrossProtection
 from .template_model import SeparatorRelation, TemplateSpec, SequenceFit
 from .template_photo_support import PhotoDomainSupportWork
 from .template_registration import local_cross_refinements_closed, membership_projection_coverage
@@ -175,6 +176,12 @@ class PhaseMemberCrossContext:
     solver_bottom_observation_ids: tuple[ObservationId, ...]
     registration_observation_ids: tuple[ObservationId, ...]
     photo_domain_support_work: PhotoDomainSupportWork | None = None
+    terminal_protection: TerminalCrossProtection | None = None
+
+    @property
+    def output_source_geometry(self):
+        return (self.source_scan_geometry if self.terminal_protection is None
+                else self.terminal_protection.output_source)
 
     def __post_init__(self) -> None:
         if (self.photo_domain_support_work is not None
@@ -196,6 +203,10 @@ class PhaseMemberCrossContext:
             initial, self.competition.aperture_aspect_ratio_authority), self.competition)
         if replace(expected, geometry_id=self.source_scan_geometry.geometry_id) != self.source_scan_geometry:
             raise ValueError('member H borrowed another Cross result')
+        if self.terminal_protection is not None and (
+                not isinstance(self.terminal_protection, TerminalCrossProtection)
+                or not self.terminal_protection.matches_context(self)):
+            raise ValueError('member H lost the measured separation of both scanner rails')
 
     @classmethod
     def from_context(cls, context: TemplateCrossContext, *, retain_guarded_enclosing=False):
@@ -384,7 +395,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         raise ValueError('phase member native/Grid proof changed its own state')
     relation_count = _check_native_grid_relations(fit, native_grid, qualified=False)
     if placement is not None:
-        expected_source = None if cross_context is None else cross_context.source_scan_geometry
+        expected_source = None if cross_context is None else cross_context.output_source_geometry
         if source_reconciliation is not None:
             if (not isinstance(source_reconciliation, SourceGeometryReconciliation)
                     or source_reconciliation.source_for_lane(placement.lane_id) != expected_source):
@@ -445,7 +456,23 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or fact.state != EvidenceState.SUPPORTED):
                 return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
                     'qualified output lacks its own direct-role authority')
-        if native_output is not None:
+        if cross_context is not None and cross_context.terminal_protection is not None:
+            from .template_output import template_direct_use_budget_assessment
+
+            terminal = cross_context.terminal_protection
+            if (source_reconciliation is not None or native_output is not None or placement is None
+                    or not optical_original_outputs or len(outputs) != fit.template.count
+                    or any(not output.source_authority_supported for output in outputs)
+                    or raster_axis_coverage is not None or measured_optical_windows is not None
+                    or optical_compartment_protection is not None or optical_ordinal_protection is not None
+                    or resolved_guarded_optical_intervals or scoped_optical_coverage is not None
+                    or guarded_scene_aperture_faces or direct.aperture_domain_required_role_indices
+                    or terminal.intervals != guarded_optical_intervals
+                    or terminal.cover(placement, optical_original_outputs) != outputs
+                    or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
+                return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                    'terminal protection lost an original scanner edge, measured aperture or visible photo')
+        elif native_output is not None:
             if native_output.state != EvidenceState.SUPPORTED:
                 return unavailable(PhaseMemberOutputGap.OUTPUT_UNAVAILABLE,
                     'qualified phase member lacks complete safe output')

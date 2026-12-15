@@ -160,6 +160,10 @@ def _supplement(rays, low, high, radius):
                          if low <= t+j*radius <= high} - original))
 
 
+def terminal_column(end, exterior):
+    return math.floor((end.maximum + exterior.minimum) / 2)
+
+
 def measure_guarded_terminal_height(pixels, guarded, query, edges, cross_traces, template, work, *, replay=None):
     """Read the last aperture only when two independent terminal widths are certified."""
     from .native_optical_compartments import optical_compartment_kernels
@@ -182,7 +186,7 @@ def measure_guarded_terminal_height(pixels, guarded, query, edges, cross_traces,
     exterior = edges[outer].effective_full_position_interval_px
     if not start.maximum < end.minimum or end.maximum + 2*gap >= exterior.minimum:
         return None
-    terminal = math.floor((end.maximum + exterior.minimum) / 2)
+    terminal = terminal_column(end, exterior)
     begin, past = guarded.terminal_reads[-1].front.plan.normal_interval
     if not 0 <= begin <= terminal < past <= guarded.source_shape[0]:
         return None

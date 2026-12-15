@@ -10,6 +10,7 @@ from .model import BoundaryAxis
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage, NativeCompartmentWork
 from .native_exterior_contrast import outward_stock_contacts
+from .native_rim_types import LiteralRailRead
 from .native_optical_compartments import reserve_optical_compartment_prefixes
 from .native_optical_exterior import (
     OpticalExteriorPlan, _original_prefix_lengths, _trace_window, replay_optical_prefix_lengths,
@@ -20,13 +21,6 @@ from .native_optical_exterior import (
 class ConnectedOpticalRails:
     plan: OpticalExteriorPlan
     first_connected_cuts_hex: tuple[str, str]
-
-
-@dataclass(frozen=True, slots=True)
-class LiteralRailRead:
-    increasing_side: bool
-    coordinate: int
-    original_rgb_hex: str
 
 
 @dataclass(frozen=True, slots=True)

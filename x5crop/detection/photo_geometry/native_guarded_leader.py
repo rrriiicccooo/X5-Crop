@@ -30,13 +30,17 @@ class GuardedLeaderSequence:
     frames: tuple[GuardedLeaderFrame, ...]
 
 
-def shared_width_domain(frames, width, pitch):
+def shared_width_domain(frames, width, pitch, *, scenes=None):
     """Propagate both bounds on S and S+W, retaining one W and separate advances."""
     low, high = width.minimum, width.maximum
     previous = None
-    for frame in frames:
-        a, b = frame.start.minimum, min(frame.start.maximum, frame.scene.minimum)
-        c = max(frame.end.minimum, frame.scene.maximum)
+    for index, frame in enumerate(frames):
+        scene = frame.scene if scenes is None else scenes.get(index)
+        a, b = frame.start.minimum, frame.start.maximum
+        c = frame.end.minimum
+        if scene is not None:
+            b = min(b, scene.minimum)
+            c = max(c, scene.maximum)
         d = min(frame.end.maximum, frame.protection.maximum)
         if previous:
             x, y, u, v = previous
