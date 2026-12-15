@@ -245,8 +245,9 @@ If two layouts use the same boundaries but differ by one frame, X5 Crop checks t
 both ends, along with photo width and frame spacing across the strip. If only one layout fits this evidence,
 Review shows it first. Both layouts remain available. This check alone cannot authorize automatic output.
 X5 Crop checks where a dark band lies to avoid sampling the film leader or a bright stripe as the film base
-between photos. If two weak edges appear in separate parts of the scan and neither can be located independently,
-their spacing alone cannot establish that they belong to the same photo.
+between photos. If neither edge can be located independently, X5 Crop checks whether both edges appear
+together on at least two different scan lines. A single shared line cannot locate the photo, even if
+the distance between the edges matches the photo width.
 For a narrow gap at an angle, X5 Crop looks for matching film base colors along several scan lines and
 checks the whole divider against the original pixels. If a small patch of image detail touches the divider
 and its ownership is uncertain, X5 Crop protects that area in both adjacent frames.

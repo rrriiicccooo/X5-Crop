@@ -12,6 +12,12 @@ from dataclasses import dataclass, field
 from ...domain import FiniteInterval
 
 
+# At most two index builds per frame, each with a fixed cost of 128.
+# The remaining fixed allowance pays for one joint trace check per frame.
+JOINT_TRACE_WORK_PER_FRAME = 256
+JOINT_TRACE_SCRATCH_BYTES = 4096
+
+
 def local_width_interval_index_peak_bytes(interval_count: int) -> int:
     """Bound endpoint arrays, prefix identities, sorting and normalization.
 
@@ -37,7 +43,8 @@ def local_width_interval_stage_work_bound(observation_count: int, role_count: in
         raise ValueError("local width work requires bounded observation/role counts")
     depth = max(1, observation_count.bit_length())
     return (2 * observation_count + 64 * role_count
-            + 256 * role_count + 32 * observation_count * depth
+            + (2 * 128 + JOINT_TRACE_WORK_PER_FRAME) * (role_count // 2)
+            + 32 * observation_count * depth
             + (2 * observation_count + 2 * role_count) * (16 + 4 * depth))
 
 

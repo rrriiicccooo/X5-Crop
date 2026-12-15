@@ -394,7 +394,7 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
             ),
         )
 
-    def test_two_unqualified_lines_on_disjoint_trace_spans_do_not_locate_a_photo(self):
+    def test_two_unqualified_lines_need_extent_on_actual_shared_rays(self):
         for direction in (1, -1):
             fit = _fit(count=2, missing=(0, 1), direction=direction)
             a = replace(_line("disjoint-start", 100., BoundaryRole.START), trace_coordinates_px=(42, 35, 38))
@@ -404,15 +404,30 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
             self.assertEqual(result.fit, fit)
             self.assertEqual(result.binding_count, 0)
             self.assertGreater(result.width_interval_index_work_bound, 0)
-            for endpoints in ((5, 35, 21), (37, 24, 16)):
-                other = replace(b, trace_coordinates_px=endpoints)
-                paired = _refine_local_role_bindings(fit, (a, other), ())
-                self.assertEqual(paired.binding_count, 2)
+            for endpoints in ((5, 35, 21), (37, 24, 16), (35, 35, 35), (41, 36, 39)):
+                with self.subTest(direction=direction, endpoints=endpoints):
+                    other = replace(b, trace_coordinates_px=endpoints)
+                    paired = _refine_local_role_bindings(fit, (a, other), ())
+                    self.assertEqual(paired.fit, fit)
+                    self.assertEqual(paired.binding_count, 0)
+            for endpoints in ((38, 6, 42), (42, 38), (35, 35, 2, 38)):
+                with self.subTest(direction=direction, endpoints=endpoints):
+                    other = replace(b, trace_coordinates_px=endpoints)
+                    paired = _refine_local_role_bindings(fit, (a, other), ())
+                    self.assertEqual(paired.binding_count, 2)
             # Independent coordinate evidence remains available; it must
             # still pass width compatibility and the subsequent projection.
             independent = _refine_local_role_bindings(fit, (a, b), (),
                 intrinsic_coordinate_authority_ids=frozenset((a.observation_id,)))
             self.assertEqual(independent.binding_count, 2)
+
+    def test_joint_trace_check_does_not_truncate_inputs_to_fit_its_reservation(self):
+        fit = _fit(count=2, missing=(0, 1))
+        a = replace(_line("left", 100., BoundaryRole.START), trace_coordinates_px=tuple(range(63)))
+        b = replace(_line("right", 200., BoundaryRole.END), trace_coordinates_px=tuple(range(63)))
+        self.assertEqual(_refine_local_role_bindings(fit, (a, b), ()).binding_count, 2)
+        extra = replace(b, trace_coordinates_px=tuple(range(64)))
+        self.assertEqual(_refine_local_role_bindings(fit, (a, extra), ()).fit, fit)
 
     def test_nonoverlap_cannot_make_a_different_width_pair_unique(self):
         fit = _fit(count=2, missing=(0, 1))

@@ -24,6 +24,8 @@ from .observation_types import (
 )
 from .trace_support import source_spanning_continuous_trace_support
 from .local_width_intervals import (
+    JOINT_TRACE_SCRATCH_BYTES,
+    JOINT_TRACE_WORK_PER_FRAME,
     LocalWidthIntervalIndex,
     local_width_interval_index_peak_bytes,
     local_width_interval_stage_base_bytes,
@@ -108,8 +110,7 @@ def _facts(
         result.append(
             _candidate_model._AnchorFact(
                 observation_id=observation.observation_id,
-                first_direct_trace_px=min(direct_traces) if direct_traces else None,
-                last_direct_trace_px=max(direct_traces) if direct_traces else None,
+                direct_trace_coordinates_px=direct_traces,
                 evidence_group_id=grouped_support_ids.get(
                     observation.observation_id,
                     observation.observation_id,
@@ -1057,6 +1058,21 @@ def prepare_projection_facts(
     return facts, pairs, support
 
 
+def _has_joint_trace_span(a: tuple[int, ...], b: tuple[int, ...]) -> bool:
+    # The caller reserves space for one set of at most 63 trace coordinates.
+    # Sampling order and repeated observations cannot create a second ray.
+    if len(a) > len(b):
+        a, b = b, a
+    positions = set(a)
+    first = None
+    for trace in b:
+        if trace in positions:
+            if first is not None and first != trace:
+                return True
+            first = trace
+    return False
+
+
 def _refine_local_role_bindings(
     fit: SequenceFit,
     observations: Sequence[BoundaryEdgeObservation],
@@ -1497,14 +1513,19 @@ def _refine_local_role_bindings(
             if pair is not None:
                 # The complete uniqueness test precedes this check. A nominal
                 # width cannot associate two otherwise unqualified edges seen
-                # only on disjoint parts of the photo. Neither is replaced.
+                # together on at most one ray. Neither is replaced.
                 left, right = pair
-                if (left.first_direct_trace_px is not None and right.first_direct_trace_px is not None
+                if (left.direct_trace_coordinates_px and right.direct_trace_coordinates_px
                         and left.observation_id not in intrinsic_coordinate_authority_ids
                         and right.observation_id not in intrinsic_coordinate_authority_ids):
-                    width_interval_work += 4
-                    if (left.last_direct_trace_px < right.first_direct_trace_px
-                            or right.last_direct_trace_px < left.first_direct_trace_px):
+                    a, b = left.direct_trace_coordinates_px, right.direct_trace_coordinates_px
+                    trace_work = 4 + 2 * (len(a) + len(b))
+                    width_interval_work += min(trace_work, JOINT_TRACE_WORK_PER_FRAME)
+                    if (trace_work > JOINT_TRACE_WORK_PER_FRAME
+                            or JOINT_TRACE_SCRATCH_BYTES > width_interval_available_bytes):
+                        continue
+                    width_interval_peak = max(width_interval_peak, width_interval_base_bytes + JOINT_TRACE_SCRATCH_BYTES)
+                    if not _has_joint_trace_span(a, b):
                         continue
                 if not native_pair_possible(left, right) or blocked(start_index, left) or blocked(end_index, right):
                     continue

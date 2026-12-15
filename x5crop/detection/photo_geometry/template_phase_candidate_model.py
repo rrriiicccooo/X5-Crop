@@ -43,8 +43,7 @@ class _AnchorFact:
     potential_coordinate_role_mask: int | None = None
     binding_group_id: ObservationId | None = None
     correlated_binding_group_ids: tuple[ObservationId, ...] = ()
-    first_direct_trace_px: int | None = None
-    last_direct_trace_px: int | None = None
+    direct_trace_coordinates_px: tuple[int, ...] = ()
 
     @property
     def binding_support_id(self) -> ObservationId:
