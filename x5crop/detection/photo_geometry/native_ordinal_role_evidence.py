@@ -12,7 +12,9 @@ from .native_material_compartments import (
     NativeCompartmentRoleRefutation, NativeMaterialCompartment, refute_material_compartment_role,
 )
 from .native_overlap_partner import NativeOverlapPartnerExclusion
-from .native_paired_roles import PairedScannerBoundary, interior_width_conflict, registered_exterior_conflict
+from .native_paired_roles import (
+    DividerScenePair, PairedScannerBoundary, divider_span_conflict, interior_width_conflict, registered_exterior_conflict,
+)
 from .native_terminal_content import (
     NativeSceneRoleRefutation, NativeTerminalContent, project_role_at_cell, raw_role_projection_regions,
     refute_terminal_role,
@@ -71,8 +73,13 @@ class NativeOrdinalRoleEvidence:
     terminal_strip_spans: tuple[tuple[int, int], ...] = ()
     paired_scanner_boundaries: tuple[PairedScannerBoundary, ...] = ()
     paired_scene_parents: tuple[ObservationId, ...] = ()
+    divider_scene_pairs: tuple[DividerScenePair, ...] = ()
 
     def __post_init__(self):
+        ordinals = tuple(pair.divider for pair in self.divider_scene_pairs)
+        if ordinals and (ordinals != tuple(sorted(set(ordinals))) or ordinals[-1] >= len(self.compartments)
+                         or self.allow_scene_role_refutation):
+            raise ValueError("two-sided scene evidence requires distinct original stock walls")
         if (len(self.paired_scanner_boundaries) > 2
                 or len({b.high for b in self.paired_scanner_boundaries}) != len(self.paired_scanner_boundaries)):
             raise ValueError("stock crossing requires at most one verified scanner edge per end")
@@ -140,14 +147,25 @@ class NativeOrdinalRoleEvidence:
             frontiers.append((starting, ending))
         return tuple(frontiers)
 
-    def scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing, *, require_all=False):
+    def scene_role_conflict(self, role_index, edge, shapes, witnesses, source_increasing, *, require_all=False, guard=0,
+                            include_original_peaks=False):
         regions = raw_role_projection_regions(edge, shapes)
         if not regions:
             return None
+        if include_original_peaks:
+            peaks = tuple(self.positions_by_transition.get(key) for key in edge.transition_ids)
+            if (not peaks or any(raw is None for raw in peaks) or edge.sequence_connection_constraint is not None
+                    or tuple(r[0] for r in peaks) != edge.trace_coordinates_px
+                    or any(b.line_evidence.sequence_connection_constraint is not None
+                           or b.line_evidence.physical_position_offset_px != FiniteInterval.exact(0.)
+                           or b.line_evidence.physical_line_region != edge.physical_line_region for b in shapes)):
+                return None
+            angle = FiniteInterval(min(r[1].minimum for r in regions), max(r[1].maximum for r in regions))
+            regions += tuple((pos, angle, trace, None) for trace, pos in peaks)
         conflict = None
         for box, parent in witnesses:
             interval = project_role_at_cell(regions, box)
-            if (interval.maximum < box.top-.5 if source_increasing else interval.minimum > box.bottom-.5):
+            if (interval.maximum + guard < box.top-.5 if source_increasing else interval.minimum - guard > box.bottom-.5):
                 if conflict is None:
                     conflict = NativeSceneRoleRefutation(role_index, edge.observation_id, parent, box, interval)
                 if not require_all:
@@ -223,6 +241,29 @@ class NativeOrdinalRoleEvidence:
                 if conflict is not None:
                     return (conflict,), spent
             inside = part.source_normal_extent_px.contains(edge.canonical_position_px)
+            if inside and self.divider_scene_pairs and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE:
+                increasing = bool(index % 2) == (self.direction > 0)
+                cost = 16*len(self.divider_scene_pairs) + 32*SPATIAL_SUPPORT_REGION_COUNT*(
+                    2+len(shapes)+len(edge.transition_ids))
+                if cost > work_limit-spent:
+                    break
+                spent += cost
+                for pair in self.divider_scene_pairs:
+                    if part.ordinal not in (pair.divider, pair.divider+1):
+                        continue
+                    before = part.ordinal == pair.divider
+                    witnesses = pair.before if before else pair.after
+                    if before == increasing:
+                        conflict = self.scene_role_conflict(index, edge, shapes, witnesses, increasing,
+                            require_all=True, guard=transition_guard_px, include_original_peaks=True)
+                    elif target_role_indices is None and not unowned_roles:
+                        conflict, charged = divider_span_conflict(self, variants, edges, edge, index, witnesses,
+                            transition_guard_px, work_limit-spent)
+                        spent += charged
+                    else:
+                        continue
+                    if conflict is not None:
+                        return (conflict,), spent
             if (inside
                     and (self.allow_scene_role_refutation or self.verified_terminal_scenes or interior_scene_sides)):
                 source_increasing = bool(index % 2) == (self.direction > 0)

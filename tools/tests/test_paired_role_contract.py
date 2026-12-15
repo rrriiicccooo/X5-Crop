@@ -4,12 +4,13 @@ from dataclasses import replace
 from types import SimpleNamespace as Record
 import unittest
 
-from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
+from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState
 from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.native_paired_roles import (
+    DividerScenePair, DividerSpanConflict,
     PairedExteriorConflict, PairedInteriorWidthConflict, PairedScannerBoundary, paired_scene_parents,
 )
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
@@ -51,6 +52,51 @@ class PairedRoleTest(unittest.TestCase):
     def check(self, *fits, roles=None, limit=10000, **options):
         return (roles or self.roles).role_conflicts(fits, {self.key: self.edge},
             transition_guard_px=5, work_limit=limit, **options)
+
+    def divider_roles(self, sign, before=350):
+        def cells(y):
+            return tuple((Box(x, y, x+2, y+2), ObservationId(f"photo:{x}:{y}")) for x in (10, 20, 28))
+        pair = DividerScenePair(1, (ObservationId("fall"), ObservationId("rise")), cells(before), cells(400))
+        return replace(self.roles, paired_scene_parents=(), direction=sign, divider_scene_pairs=(pair,))
+
+    def test_two_sided_scenes_need_distinct_cells_and_a_real_pair(self):
+        roles = self.divider_roles(1)
+        pair, = roles.divider_scene_pairs
+        for change in (dict(after=pair.after[:2]), dict(after=pair.before),
+                       dict(edge_ids=(pair.edge_ids[0],)*2), dict(before=pair.before[:1]*3)):
+            with self.assertRaises(ValueError):
+                replace(pair, **change)
+        with self.assertRaises(ValueError):
+            replace(roles, divider_scene_pairs=(pair, pair))
+
+    def test_raw_peaks_and_projected_variants_have_veto_over_an_apparent_interior_cut(self):
+        for sign in (1, -1):
+            roles = self.divider_roles(sign, 212)
+            fit = self.fit(direction=sign, index=1)
+            (fact,), _ = self.check(fit, fit, roles=roles)
+            self.assertEqual(fact.observation_id, self.key)
+            self.assertFalse(self.check(fit, self.fit(direction=sign, index=0), roles=roles)[0])
+            self.assertFalse(self.check(fit, roles=self.divider_roles(sign, 190))[0])
+            expanded = ((self.ids[0], 10, FiniteInterval(175., 210.)), *self.positions[1:])
+            self.assertFalse(self.check(fit, roles=replace(roles, raw_position_records=expanded))[0])
+            self.assertFalse(self.check(fit, roles=replace(roles, raw_position_records=self.positions[:-1]))[0])
+
+    def test_far_scene_requires_full_width_and_all_role_variants_to_fall_short(self):
+        for sign in (1, -1):
+            roles = self.divider_roles(sign)
+            fit = self.fit(direction=sign, index=0)
+            fit.model_full_role_intervals_px = (self.extent,)*6
+            fit.pitch_fit = Record(frame_width_px=fit.template.frame_width_px)
+            (fact,), spent = self.check(fit, fit, roles=roles)
+            self.assertIsInstance(fact, DividerSpanConflict)
+            self.assertTrue(fact.increasing)
+            self.assertFalse(self.check(fit, fit, roles=roles, limit=spent-1)[0])
+            self.assertFalse(self.check(fit, roles=roles, target_role_indices=(fact.role_index,))[0])
+            enlarged = Record(**vars(fit))
+            enlarged.model_full_role_intervals_px = (FiniteInterval(175., 360.),)*6
+            self.assertFalse(self.check(fit, enlarged, roles=roles)[0])
+            fit.pitch_fit.frame_width_px = PositiveInterval(100., 168.)
+            self.assertFalse(self.check(fit, roles=roles)[0])
 
     def test_complete_interiors_only_in_both_source_directions(self):
         for sign, expected in ((1, 3), (-1, 2)):

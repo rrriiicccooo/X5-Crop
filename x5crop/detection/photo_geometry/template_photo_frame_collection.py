@@ -64,6 +64,15 @@ class PhotoFrameInterpretationScope(str, Enum):
     CONDITIONAL_MEMBER = 'conditional_member'
 
 
+def resolved_frame_dividers(batch, divider):
+    """Only a complete resolved Frame batch can restrict its inferred Grid projection."""
+    if (divider is None or not batch.complete
+            or batch.interpretation_scope != PhotoFrameInterpretationScope.RESOLVED_PHASE
+            or not divider.roles.divider_scene_pairs):
+        return None
+    return divider
+
+
 def photo_frame_interpretation_scope(phase):
     """Measurement under a retained fit never confirms that interpretation."""
     if phase.best is None:

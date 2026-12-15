@@ -804,8 +804,58 @@ class FrameSequenceProjection:
         return self.last_solutions
 
 
+def _divider_scene_limits(placement, divider):
+    """Necessary conditions on a wholly inferred Frame at its own reference trace."""
+    from .model import BoundaryAxis
+
+    scope = placement.photo_frame_measurement_scope
+    fit = placement.sequence_fit
+    if (divider is None or scope is None or not divider.roles.divider_scene_pairs
+            or fit.calibrated_nominal_grid_fit_state is None or fit.adjacency_relations
+            or placement.global_lattice_authority is not None):
+        return ()
+    extent = scope.domain.source_extent
+    shape = (extent.width, extent.height) if placement.width_axis == BoundaryAxis.X else (extent.height, extent.width)
+    direction = fit.template.direction
+    n = placement.output_slot_count
+    if (divider.lane_id != placement.lane_id or divider.width_axis != placement.width_axis
+            or divider.source_shape != shape or direction != divider.roles.direction
+            or len(divider.partition.compartments) != n or divider.partition.unassigned):
+        raise ValueError("Frame Grid scene limits lost their original ordered source")
+    ordinal = scope.domain.frame_ordinal
+    frame = placement.frames[ordinal-1]
+    if (any(fit.role_bindings[2*ordinal-2:2*ordinal])
+            or any(b.position_source != PositionSource.INFERRED_SEQUENCE or b.line_evidence is not None
+                   for b in (frame.start, frame.end))):
+        return ()
+    physical = ordinal if direction > 0 else n+1-ordinal
+    limits = []
+    for pair in divider.roles.divider_scene_pairs:
+        if physical not in (pair.divider, pair.divider+1):
+            continue
+        before = physical == pair.divider
+        cells = pair.before if before else pair.after
+        end = before == (direction > 0)
+        boundary = frame.end if end else frame.start
+        reference = boundary.reference_trace_px
+        # Bracket the reference with entire, non-overlapping measured cells.
+        # A straight edge excluding all three cannot contain the photo there.
+        if not (cells[0][0].right-.5 < reference < cells[-1][0].left-.5
+                and all(boundary.line.support_projection_px.minimum <= box.left-.5
+                        and box.right-.5 <= boundary.line.support_projection_px.maximum for box, _ in cells)):
+            continue
+        guard = divider.dividers[pair.divider-1].plan.exterior_kernels[0] // 2
+        limit = (min(box.top for box, _ in cells)-.5-guard if before else
+                 max(box.bottom for box, _ in cells)-.5+guard)
+        sign = -1. if before else 1.
+        if sign*boundary.canonical_position_px > sign*limit:
+            raise ValueError("canonical Grid edge excludes the measured divider scene")
+        limits.append((0. if end else sign, sign if end else 0., sign*limit))
+    return tuple(limits)
+
+
 def project_format_placement(
-    placement: FormatPlacement, *, frame_sequence: FrameSequenceProjection | None = None,
+    placement: FormatPlacement, *, frame_sequence: FrameSequenceProjection | None = None, divider_ordinals=None,
 ) -> FeasiblePlacementProjection:
     """Project one placement into bounded same-state frame geometry."""
 
@@ -838,6 +888,7 @@ def project_format_placement(
         support_vertices, evaluation_count = _support_cross_vertices(placement)
         aperture_states = ()
     scope = placement.photo_frame_measurement_scope
+    scene_limits = _divider_scene_limits(placement, divider_ordinals) if divider_ordinals is not None else ()
     projected_ordinals = (
         (scope.domain.frame_ordinal,)
         if scope is not None
@@ -861,6 +912,12 @@ def project_format_placement(
         else:
             direct_positions, evaluations = direct_solutions
             sequence_solutions = direct_positions
+        # Intersect this member's projected (start, end) polygon. The
+        # shared LP, other photos and the native role intervals stay intact.
+        for limit in scene_limits:
+            sequence_solutions = _clip_line_region(sequence_solutions, *limit)
+            if not sequence_solutions or len(sequence_solutions) > _MAX_PROJECTED_VERTICES:
+                raise ValueError("photo scene has no bounded joint Grid projection")
         evaluation_count += evaluations
         if not enclosing:
             cross_shift = (
@@ -895,6 +952,7 @@ def project_format_placement(
             constraint_basis.value,
             constraint_ids,
             *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
+            *(() if not scene_limits else (scene_limits,)),
             *(() if not placement.native_support_connections else
               (tuple(item.connection_id for item in placement.native_support_connections),)),
         ),

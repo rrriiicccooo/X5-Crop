@@ -281,7 +281,10 @@ def _validate_photo_frame_common_output(value, extent, phase, native_stock_parti
         raise ValueError("Frame common output changed a native member center authority")
     if typed.failure is not None:
         return
-    projections = tuple(project_format_placement(placement) for placement in typed.placements)
+    from x5crop.detection.photo_geometry.template_photo_frame_collection import resolved_frame_dividers
+    scene_dividers = resolved_frame_dividers(typed.photo_frame_cross, divider_ordinals)
+    projections = tuple(project_format_placement(placement, divider_ordinals=scene_dividers)
+                        for placement in typed.placements)
     exterior_members = _replay_frame_exterior_stage(
         typed, extent, projections, native_stock_partition, native_contact_separator_reads, divider_ordinals,
     )

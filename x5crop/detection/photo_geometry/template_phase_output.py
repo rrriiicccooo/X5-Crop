@@ -32,7 +32,7 @@ from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
-from .native_paired_roles import PairedExteriorConflict, PairedInteriorWidthConflict
+from .native_paired_roles import DividerSpanConflict, PairedExteriorConflict, PairedInteriorWidthConflict
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
 from .source_geometry import SourceScanGeometry
@@ -329,7 +329,7 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, GuardedUnboundRoleRefutation))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedBoundRoleRefutation))
-        + sum(1024 for item in proof.compartment_role_conflicts if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict)))
+        + sum(1024 for item in proof.compartment_role_conflicts if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, DividerSpanConflict)))
         + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
 
 
@@ -411,7 +411,7 @@ class PhaseMemberOutputProof:
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
-                                      | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict, ...] = ()
+                                      | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict | DividerSpanConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()

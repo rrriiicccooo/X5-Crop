@@ -44,6 +44,8 @@ from x5crop.detection.photo_geometry.native_support_connections import (
 from x5crop.detection.photo_geometry.native_stock_partition import NativeStockPartition
 from x5crop.detection.photo_geometry.native_contact_separator import NativeContactSeparatorRead
 from x5crop.detection.photo_geometry.native_terminal_stock_protection import terminal_stock_protections
+from x5crop.detection.photo_geometry.template_feasible_geometry import _divider_scene_limits
+from x5crop.detection.photo_geometry.template_photo_frame_collection import resolved_frame_dividers
 from x5crop.detection.photo_geometry.template_registration import cross_membership_storage_bound
 from x5crop.run_local_identity import source_identity_scope
 
@@ -135,7 +137,7 @@ def _geometry_key(geometry: SourceScanGeometry):
             geometry.height_state.observation_ids)
 
 
-def _registered_keys(prepared, collection, attempt, source_geometry, outer_placement):
+def _registered_keys(prepared, collection, attempt, source_geometry, outer_placement, divider_ordinals=None):
     """Restore names only for independently recomputable production keys.
 
     Reserving original names also prevents a missing saved member from gaining
@@ -214,6 +216,7 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
                 placement.placement_id)
         add("photo-frame-common-output", (tuple(placement.placement_id for placement in common.placements),),
             common.placement_id)
+        scene_dividers = resolved_frame_dividers(collection, divider_ordinals)
         for output in common.output_footprints:
             for native in output.members:
                 placement = placements[native.envelope.placement_id]
@@ -223,8 +226,10 @@ def _registered_keys(prepared, collection, attempt, source_geometry, outer_place
                          else SequenceProjectionConstraintBasis.GLOBAL_LATTICE_AUTHORITY)
                 constraints = (() if authority is None
                     else tuple(item.constraint_id for item in authority.constraints))
+                scene_limits = _divider_scene_limits(placement, scene_dividers)
                 add("joint-placement-projection", (placement.placement_id, basis.value, constraints,
                     *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
+                    *(() if not scene_limits else (scene_limits,)),
                     *(() if not placement.native_support_connections else
                       (tuple(c.connection_id for c in placement.native_support_connections),))), native.envelope.projection_id)
                 add("template-output-footprint", (placement.placement_id, native.envelope.lane_ordinal),
@@ -354,7 +359,7 @@ def validate_photo_frame_output_replay(
         validate_photo_frame_collection_parent(prepared, saved_collection,
             additional_retained_temporary_bytes=additional_retained_temporary_bytes)
         reserved, keys = _registered_keys(prepared, saved_collection, saved_attempt,
-                                          source_geometry, outer_placement)
+                                          source_geometry, outer_placement, divider_ordinals)
         with source_identity_scope(reserved_ids=reserved, registered_keys=keys):
             saved_stage = saved_collection.early_registration_stage
             prepared_stage = getattr(prepared, "photo_frame_registration_stage", None)

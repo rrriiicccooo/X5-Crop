@@ -344,6 +344,13 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
                                       replay=proof.stock_faces)
     if faces != proof.stock_faces:
         raise ValueError("divider faces changed the paid RGB rows or the common cut")
+    from x5crop.detection.photo_geometry.native_divider_scene_pair import measure_divider_scene_pairs
+
+    scenes, roles = measure_divider_scene_pairs(None, data.query, occupancy, proof.paired_scenes,
+        proof.dividers, masks, data.raw_bands, all_edges, data.points, planes, template.gap_prior_px.maximum, roles,
+        GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), replay=proof.divider_scenes)
+    if scenes != proof.divider_scenes:
+        raise ValueError("divider proof changed its original two-sided scenes")
     if roles!=proof.roles:
         raise ValueError('divider proof changed the registered original role evidence')
     return _finish_replay(proof, budget, work_data, lane, read_proof)

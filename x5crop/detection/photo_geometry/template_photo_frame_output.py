@@ -29,7 +29,7 @@ from .template_photo_frame_height import (
     native_photo_frame_height_measurement_bounds,
     native_photo_frame_partial_projection_bounds,
 )
-from .template_photo_frame_collection import photo_frame_interpretation_scope
+from .template_photo_frame_collection import photo_frame_interpretation_scope, resolved_frame_dividers
 from .template_phase_model import best_placement_lattice_authority
 from .template_placement import compose_format_placement
 from .template_photo_frame_output_size import (
@@ -435,12 +435,14 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         try:
             placements = retain_compatible_frame_support(placements, member_ordinals)
             frame_sequence = FrameSequenceProjection(placements[0])
+            scene_dividers = resolved_frame_dividers(batch, divider_ordinals)
             for placement,ordinal in zip(placements,member_ordinals,strict=True):
                 projection_count+=1
                 if numeric_work is not None:
                     numeric_work.charge(photo_frame_projection_work_bound(placement), 'materialization')
                     numeric_work.projection_count += 1
-                projection=project_format_placement(placement, frame_sequence=frame_sequence)
+                projection=project_format_placement(placement, frame_sequence=frame_sequence,
+                    divider_ordinals=scene_dividers)
                 if numeric_work is not None:
                     numeric_work.projection_extreme_count += projection.extreme_evaluation_count
                 projections.append(projection)

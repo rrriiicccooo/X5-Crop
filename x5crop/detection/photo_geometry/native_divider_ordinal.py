@@ -32,6 +32,7 @@ from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_divider_leader import entrance_confirmed, entrance_contact, entrance_plan, registered_stock_pairs
 from .native_divider_terminal_scene import DividerTerminalSceneRead, measure_divider_terminal_scenes
 from .native_divider_stock_face import DividerStockFaceRead, measure_stock_faces
+from .native_divider_scene_pair import DividerSceneRead, measure_divider_scene_pairs
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
 from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import (
@@ -93,6 +94,7 @@ class DividerOrdinalMeasurement:
     terminal_scenes: tuple[DividerTerminalSceneRead, ...] = ()
     stock_faces: tuple[DividerStockFaceRead, ...] = ()
     single_scene: SingleSceneRead | None = None
+    divider_scenes: tuple[DividerSceneRead, ...] = ()
 
     @property
     def width_evidence(self):
@@ -224,6 +226,13 @@ class DividerOrdinalMeasurement:
                     or len(self.roles.verified_terminal_scenes) != SPATIAL_SUPPORT_REGION_COUNT)):
             raise ValueError("single exposure lost its original scene or edge")
         interior = () if self.connected_optical is None else self.connected_optical.interior_stock_faces
+        if (tuple(item.pair for item in self.divider_scenes if item.pair is not None) != self.roles.divider_scene_pairs
+                or self.divider_scenes and (self.paired_scenes is None or not all(r.used_optical_rails for r in self.dividers)
+                    or any(not 1 <= item.divider <= len(self.dividers) or item.pair is not None and (
+                        item.pair.divider != item.divider
+                        or (item.pair.edge_ids,) != self.dividers[item.divider-1].original_face_pairs)
+                        for item in self.divider_scenes))):
+            raise ValueError("original divider scenes changed the measured stock pair")
         if (self.stock_faces and self.paired_scenes is None
                 or interior and (self.partition.unassigned or not self.roles.verified_terminal_scenes)
                 or tuple((face.role_index, face.edge_id, face.partner_id, face.face_id)
@@ -677,6 +686,9 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     roles = replace(roles, overlap_partner_exclusions=exclusions)
     faces, roles = measure_stock_faces(source, records, registered, all_edges, raw, roles, query,
                                        GuardedDividerEvidenceWork(work, *scope_work))
+    divider_scenes, roles = measure_divider_scene_pairs(source, query, occupancy, scenes, records, masks,
+        raw_bands, all_edges, raw, planes, maximum_gap, roles, GuardedDividerEvidenceWork(work, *scope_work))
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
-                                    paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces)
+                                    paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces,
+                                    divider_scenes=divider_scenes)

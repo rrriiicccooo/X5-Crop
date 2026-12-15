@@ -79,6 +79,9 @@ each crop to pass the boundary, content protection, and margin checks.
 When two photos are close together, their estimated edges may overlap. The program can check for a continuous
 divider across the strip and verify the image on each side against the scan edges. It can write the full set of
 TIFFs automatically once every fixed crop preserves the whole photo and passes the margin checks.
+When a dark line inside a photo looks like a divider, the program checks image detail on both sides of the
+measured film gap. Once photo order is clear, this detail can also help locate indistinct edges. Each fixed-size
+crop must still preserve the whole photo and pass the margin checks.
 When photo order is confirmed and more than one short-axis interpretation remains, the program can verify scanner
 background column by column from the measured dividers. It writes fixed-size TIFF crops when every window protects
 each viable photo extent and passes the content protection and margin checks.
