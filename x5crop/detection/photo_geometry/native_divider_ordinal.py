@@ -103,6 +103,83 @@ class DividerOrdinalMeasurement:
         scenes = None if self.connected_optical is None else self.connected_optical.interior_scenes
         return () if scenes is None else scenes.supported_sides
 
+    def terminal_grid_inputs(self, fit):
+        from .native_guarded_divider_width import guarded_wall_key
+        from .template_native_grid_association import compartment_grid_bounds
+
+        optical = self.connected_optical
+        parts = self.partition.compartments
+        if (optical is None or self.partition.unassigned or not self.roles.verified_terminal_scenes
+                or optical.terminal_width is None or optical.terminal_width.evidence is None
+                or optical.bounded_scene_read is None or len(optical.exact_exterior_anchors) != len(parts) - 1
+                or fit.template.direction != self.roles.direction or fit.template.count != len(parts)):
+            return (), None
+        width = optical.terminal_width.evidence
+        walls = tuple(guarded_wall_key(self.query_id, i) for i in range(len(parts) - 1))
+        if (len(walls) < 3 or len(width.pairs) != 2 or width != self.width_evidence
+                or (width.source_id, width.lane_id) != (self.source_id, self.lane_id)
+                or (width.pairs[0].end_evidence_group_id, width.pairs[1].start_evidence_group_id)
+                != (walls[0], walls[-1])[::self.roles.direction]):
+            return (), None
+        for i, binding in enumerate(fit.role_bindings):
+            if binding is None:
+                continue
+            extent = parts[i // 2 if self.roles.direction > 0 else -(1 + i // 2)].source_normal_extent_px
+            if not (extent.contains(binding.full_position_interval_px.minimum)
+                    and extent.contains(binding.full_position_interval_px.maximum)):
+                return (), None
+        return compartment_grid_bounds(parts, walls, self.roles.direction), width
+
+    def confirms_terminal_grid(self, member):
+        """Bind the actual foreign keys and signed limits, including in ordinary reports."""
+        grid = member.native_grid_association
+        if grid is None:
+            return True
+        bounds, width = self.terminal_grid_inputs(member.phase_assessment.best)
+        if grid.terminal_width is not None and grid.terminal_width != width:
+            return False
+        return all(1 <= limit.role_index <= len(bounds) and bounds[limit.role_index - 1] == limit
+                   for limit in grid.native_compartment_bounds)
+
+    @property
+    def terminal_aperture_ready(self):
+        optical = self.connected_optical
+        return (optical is not None and optical.terminal_coverage is not None and bool(optical.terminal_coverage.intervals)
+                and self.width_evidence is not None and bool(self.roles.verified_terminal_scenes)
+                and not self.partition.unassigned)
+
+    def terminal_output_limits(self, variants, edges, ordinal):
+        """Only the independently measured end photos can bound inferred extensions."""
+        count = len(self.partition.compartments)
+        if (not self.terminal_aperture_ready or ordinal not in (1, count)
+                or len(self.width_evidence.pairs) != 2 or not variants):
+            return None
+        direction = self.roles.direction
+        physical = ordinal if direction > 0 else count + 1 - ordinal
+        interval, _ = self.connected_optical.terminal_coverage.intervals[physical - 1]
+        pair = self.width_evidence.pairs[0 if ordinal == 1 else -1]
+        start = 2 * (ordinal - 1)
+        required = []
+        for role, key in enumerate((pair.start_observation_id, pair.end_observation_id), start):
+            edge = edges.get(key)
+            if edge is None or not edge.transition_ids:
+                return None
+            positions = self.roles.raw_positions_for(edge)
+            if len(positions) != len(edge.transition_ids):
+                return None
+            required.extend((edge.full_position_interval_px, edge.effective_full_position_interval_px, *positions.values()))
+            for variant in variants:
+                if variant.template.direction != direction or variant.template.count != count:
+                    return None
+                binding = variant.role_bindings[role]
+                if binding is not None:
+                    if binding.observation_id != key:
+                        return None
+                    required.append(binding.full_position_interval_px)
+        if any(not (interval.contains(i.minimum) and interval.contains(i.maximum)) for i in required):
+            return None
+        return interval, tuple(required)
+
     @property
     def guarded_aperture_ready(self):
         optical = self.connected_optical
@@ -124,9 +201,11 @@ class DividerOrdinalMeasurement:
                     or len(self.partition.compartments) != 1
                     or len(self.roles.verified_terminal_scenes) != SPATIAL_SUPPORT_REGION_COUNT)):
             raise ValueError("single exposure lost its original scene or edge")
+        interior = () if self.connected_optical is None else self.connected_optical.interior_stock_faces
         if (self.stock_faces and self.paired_scenes is None
+                or interior and (self.partition.unassigned or not self.roles.verified_terminal_scenes)
                 or tuple((face.role_index, face.edge_id, face.partner_id, face.face_id)
-                         for face in self.stock_faces if face.common_cuts) != self.roles.paired_stock_faces):
+                         for face in (*self.stock_faces, *interior) if face.common_cuts) != self.roles.paired_stock_faces):
             raise ValueError("divider roles lost their independent original stock faces")
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis)

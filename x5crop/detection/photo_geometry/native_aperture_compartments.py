@@ -27,7 +27,7 @@ from .native_aperture_scene import _observed_strip_roles
 from .template_frame_width import (
     DirectFrameWidthObservation, NativeCompartmentWidthEvidence, independent_frame_width_pairs,
 )
-from .template_native_grid_association import NativeCompartmentGridBound
+from .template_native_grid_association import compartment_grid_bounds
 from .template_nominal_grid_model import NativeNominalGridTerminalLimit
 from .native_terminal_content import NativeTerminalContent, measure_native_terminal_content
 
@@ -167,16 +167,7 @@ class NativeApertureCompartmentEvidence:
     def grid_role_bounds(self, fit):
         if fit.template.direction != self.direction or fit.template.count != len(self.compartments):
             return ()
-        ordered = self.compartments if self.direction > 0 else self.compartments[::-1]
-        material = self.ordered_material_ids if self.direction > 0 else self.ordered_material_ids[::-1]
-        values = []
-        for ordinal, (identity, before, after) in enumerate(zip(material, ordered[:-1], ordered[1:], strict=True), 1):
-            left, right = before.source_normal_extent_px, after.source_normal_extent_px
-            before_limit, after_limit = ((left.maximum, -right.minimum) if self.direction > 0
-                                         else (-left.minimum, right.maximum))
-            values.extend((NativeCompartmentGridBound(2*ordinal-1, identity, before_limit),
-                           NativeCompartmentGridBound(2*ordinal, identity, after_limit)))
-        return tuple(values)
+        return compartment_grid_bounds(self.compartments, self.ordered_material_ids, self.direction)
 
     def terminal_grid_limit(self, fit, outer_boundaries):
         if (fit.template.direction != self.direction or fit.template.count != len(self.compartments)

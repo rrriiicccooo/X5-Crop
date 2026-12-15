@@ -263,6 +263,10 @@ If the first crop may cut off the end of a photo, X5 Crop checks the film leader
 distance between successive frames. When the measurements agree, it protects the additional image area and
 balances the margins at both ends of each fixed-size crop. This updates the Review proposal only.
 You still need to confirm the photo order.
+When X5 Crop can measure both end photos and verify every gap between frames, it also checks the scanner
+background above and below each photo, column by column. If several edge positions remain possible,
+automatic TIFF output requires one set of fixed-size crops that protects the full image in every case
+and meets the margin requirements for each frame. X5 Crop keeps your frame count and blank exposures.
 For a single exposure, the same edge may look like either the beginning or the end of the photo. X5 Crop can check
 the original colors and image texture on both sides. If the image signal continues through two distinct areas of
 texture, X5 Crop checks the scan background above and below both areas. It checks each column for pixels that may

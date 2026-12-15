@@ -19,6 +19,7 @@ from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
 from .native_contact_separator_model import NativeContactExteriorAnchor
+from .native_divider_stock_face import DividerStockFaceRead, measure_interior_stock_faces
 from .native_film_material import paired_stock_color_planes
 from .native_guarded_divider_band import GuardedStockBandRead, measure_guarded_stock_band, plan_guarded_stock_band
 from .native_guarded_divider_scenes import GuardedDividerSceneRead, measure_guarded_divider_scenes
@@ -49,6 +50,7 @@ from .native_stock_partition import (
     _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes, reserve_stock_interval_registration,
     stock_candidate_runs, stock_divider_core_interval,
 )
+from .native_terminal_partition_coverage import TerminalPartitionCoverage, measure_terminal_coverage
 from .native_strip_registration import paired_stock_cores, paired_stock_origins
 from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity
 
@@ -84,8 +86,19 @@ class ConnectedDividerOrdinalRead:
     raster_contacts: tuple[RasterDividerContact, ...] = ()
     paired_origins: tuple[ObservationId, ...] = ()
     raster_local_faces: tuple[RasterLocalFaceRead, ...] = ()
+    interior_stock_faces: tuple[DividerStockFaceRead, ...] = ()
+    terminal_coverage: TerminalPartitionCoverage | None = None
 
     def __post_init__(self):
+        if self.terminal_coverage is not None and (
+                self.terminal_height is None or self.terminal_height.measured_height_px is None
+                or len(self.exact_exterior_anchors) != len(self.divider_rgb_hex)
+                or len(self.terminal_coverage.masks) != len(self.divider_rgb_hex) + 1
+                or self.terminal_coverage.intervals and len(self.terminal_coverage.intervals) != len(self.terminal_coverage.masks)):
+            raise ValueError('terminal coverage requires the complete measured source partition')
+        if self.interior_stock_faces and (len(self.exact_exterior_anchors) != len(self.divider_rgb_hex)
+                or self.terminal_width is None or self.terminal_width.evidence is None):
+            raise ValueError('interior stock faces require independent end frames and all physical walls')
         if self.raster_local_faces and len(self.raster_contacts) != len(self.divider_rgb_hex):
             raise ValueError('local faces need the complete raster wall sequence')
         if self.raster_contacts and (self.bounded_scene_read is None
@@ -466,10 +479,20 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             allow_scene_role_refutation=False, original_scene_rays=rays,
             raster_local_roles=tuple((face.role_index, face.edge_id) for face in local_faces if face.complete),
             verified_terminal_scenes=terminal_photo_witnesses(end_width, terminal_stock, template.count))
+        interior = ()
+        coverage = None
+        if (roles.verified_terminal_scenes and not partition.unassigned and len(anchors) == len(walls)
+                and end_height is not None and end_height.measured_height_px is not None):
+            interior, roles = measure_interior_stock_faces(source, shape, walls, cores, divider_rgbs,
+                template, kernels, bands, all_edges, raw, roles, query, additional,
+                replay=None if replay is None else replay.interior_stock_faces)
+            coverage = measure_terminal_coverage(source, shape, query, partition, terminal_stock, anchors, additional,
+                replay=None if replay is None else replay.terminal_coverage)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
-            exact_exterior_anchors=anchors, raster_local_faces=local_faces)
+            exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
+            terminal_coverage=coverage)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

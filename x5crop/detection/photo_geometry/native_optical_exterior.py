@@ -253,7 +253,11 @@ def _prefix_lengths_for_columns(outward_columns):
 
 def _original_prefix_lengths(pixels, side, maximum, windows, reverse, *, observed_masks=None):
     minimum = side.outward_rgb_minimum
-    n = side.prefix_depth
+    return read_optical_prefixes(pixels, minimum, maximum, side.prefix_depth, windows, reverse,
+                                 observed_masks=observed_masks)
+
+
+def read_optical_prefixes(pixels, minimum, maximum, n, windows, reverse, *, observed_masks=None):
     cap = pixels[-n:] if reverse else pixels[:n]
     lengths = np.zeros(pixels.shape[1], dtype="<u4")
     for start, stop in windows:
@@ -269,11 +273,14 @@ def _original_prefix_lengths(pixels, side, maximum, windows, reverse, *, observe
 
 
 def replay_optical_prefix_lengths(groups, side, plan):
-    lengths = np.zeros(plan.source_trace_length, dtype="<u4")
-    windows = ((first, min(first + 64, stop)) for start, stop in plan.protected_trace_windows
-               for first in range(start, stop, 64))
+    return decode_optical_prefixes(groups, plan.source_trace_length, side.prefix_depth, plan.protected_trace_windows)
+
+
+def decode_optical_prefixes(groups, length, depth, spans):
+    lengths = np.zeros(length, dtype="<u4")
+    windows = ((first, min(first + 64, stop)) for start, stop in spans for first in range(start, stop, 64))
     for (first, past), encoded in zip(windows, groups, strict=True):
-        exterior = _unpack(encoded, (side.prefix_depth, past - first))
+        exterior = _unpack(encoded, (depth, past - first))
         lengths[first:past] = _prefix_lengths_for_columns(exterior)
     return lengths
 

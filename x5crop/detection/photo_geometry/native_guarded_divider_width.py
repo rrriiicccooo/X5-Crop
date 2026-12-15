@@ -98,15 +98,19 @@ def plan_guarded_divider_width(guards, walls, query, template, edges, resolution
                  for second in photos[index + 1:] if first[1][0] < second[0][0]), ())
 
 
+def guarded_wall_key(query_id, index):
+    return ObservationId(f"{query_id}:guarded-stock-wall:{index}")
+
+
 def guarded_wall_id(query, index):
-    return ObservationId(f"{query.query_id}:guarded-stock-wall:{index}")
+    return guarded_wall_key(query.query_id, index)
 
 
 def guarded_width_role_faces(width, guards, query_id, direction, count):
     """Locate each of the four signed original faces in its entire wall read."""
     if width is None or width.evidence is None or len(guards) != count - 1:
         return {}
-    wall_indices = {ObservationId(f'{query_id}:guarded-stock-wall:{index}'): index for index in range(len(guards))}
+    wall_indices = {guarded_wall_key(query_id, index): index for index in range(len(guards))}
     roles = {}
     for face in width.faces:
         index = wall_indices.get(face.material_group_id)

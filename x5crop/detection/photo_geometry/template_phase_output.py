@@ -616,7 +616,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                         and len(optical.exact_exterior_anchors) == len(divider.partition.compartments) - 1):
                     end_partition = divider
                 confirmed_exterior = optical.terminals
-                whole_photo_coverage = optical.whole_photo_coverage
+                whole_photo_coverage = (optical.terminal_coverage if divider.terminal_aperture_ready
+                                        else optical.whole_photo_coverage)
                 scene_apertures = tuple(row.face for row in optical.scene_apertures if row.face is not None)
                 confirmed_divider_faces = guarded_width_role_faces(optical.width, optical.raw_guards,
                     divider.query_id, divider.roles.direction, len(divider.partition.compartments))
@@ -1128,13 +1129,23 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     ordinals = native_grid_relation_ordinals(fit)
     if ordinals:
         compartment_grid_bounds = () if compartment is None else compartment.grid_role_bounds(fit)
+        terminal_width = None
+        if end_partition is not None:
+            checks = 256 + 64 * len(fit.role_bindings)
+            if current_work_units() + pending_work + checks > available_work_units:
+                gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+                detail = "terminal compartment Grid input work bound exceeded"
+                return result()
+            work = replace(work, native_grid_input_scan_bound=work.native_grid_input_scan_bound + checks)
+            compartment_grid_bounds, terminal_width = end_partition.terminal_grid_inputs(fit)
         projection_bound = native_grid_work_bound(len(fit.role_bindings), len(compartment_grid_bounds))
         if (current_work_units() + pending_work
                 + projection_bound + len(ordinals) * 3 > available_work_units):
             gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
             detail = "native/Grid association projection work bound exceeded"
             return result()
-        native_grid = assess_native_grid_association(assessed, width, compartment_bounds=compartment_grid_bounds)
+        native_grid = assess_native_grid_association(assessed, width, compartment_bounds=compartment_grid_bounds,
+                                                     terminal_width=terminal_width)
         applied_compartment_count = len(native_grid.native_compartment_bounds)
         work = replace(work, native_grid_relation_check_count=len(ordinals),
             native_grid_projection_work_bound=native_grid_work_bound(len(fit.role_bindings), applied_compartment_count),
@@ -1283,9 +1294,18 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         raw_edges = ({} if compartment is None else
                      {edge.observation_id: edge for edge in phase_input.observations})
         source_extent = (None if phase_input.source_domain is None else phase_input.source_domain.source_extent)
+        end_limits = {}
+        if use_guarded_coverage and end_partition is not None and end_partition.terminal_aperture_ready:
+            checks = (2048 + 128 * len(variants) + 64 * len(end_partition.roles.raw_position_records)
+                      + 32 * len(phase_input.observations))
+            if current_work_units() + checks <= available_work_units:
+                work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units + checks)
+                raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
+                end_limits = {i: end_partition.terminal_output_limits(variants, raw_edges, i)
+                              for i in (1, placement.output_slot_count)}
         for ordinal in range(1, placement.output_slot_count + 1):
             work = replace(work, output_evaluation_count=work.output_evaluation_count + 1)
-            limits = None if compartment is None else compartment.output_limits(
+            limits = end_limits.get(ordinal) if compartment is None else compartment.output_limits(
                 lane_id=placement.lane_id, fit=fit, source_extent=source_extent, direct=assessed.direct_role_binding_authority,
                 edges=raw_edges, lane_ordinal=ordinal)
             native.append(_output_footprint_from_template_placement(placement, projection,
@@ -1597,6 +1617,7 @@ class CommonPhaseOutput:
 
 def _contained_ordinal_witness_counts(proof, evidence):
     intervals = ()
+    checks = 0
     if proof.guarded_enclosing is not None:
         if not isinstance(evidence, GuardedRasterOrdinalEvidence):
             return None
@@ -1617,11 +1638,16 @@ def _contained_ordinal_witness_counts(proof, evidence):
     elif isinstance(evidence, GuardedRasterOrdinalEvidence):
         return None
     elif isinstance(evidence, DividerOrdinalMeasurement):
-        if not evidence.guarded_aperture_ready:
+        if not (evidence.guarded_aperture_ready or evidence.terminal_aperture_ready):
             return None
         optical = evidence.connected_optical
-        height = optical.aperture_rim_height
-        intervals = optical.whole_photo_coverage.intervals
+        if evidence.terminal_aperture_ready:
+            checks = (256 + 128 * len(evidence.partition.compartments)) * len(proof.members)
+            if proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS or any(
+                    not evidence.confirms_terminal_grid(m) for m in proof.members if m.physical_refutation is None):
+                return None
+        height = optical.terminal_height if evidence.terminal_aperture_ready else optical.aperture_rim_height
+        intervals = (optical.terminal_coverage if evidence.terminal_aperture_ready else optical.whole_photo_coverage).intervals
         faces = frozenset(row.face for row in optical.scene_apertures if row.face is not None)
         if (proof.source_size_proof.measured_compartment_width != evidence.width_evidence
                 or proof.source_size_proof.measured_compartment_height
@@ -1632,7 +1658,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         compartments, witnesses, direction = evidence.partition.compartments, evidence.roles.original_witnesses, evidence.roles.direction
     else:
         compartments, witnesses, direction = evidence.compartments, evidence.original_witnesses, evidence.direction
-    ordinal_work = 16 * (len(compartments) if witnesses is None else len(witnesses))
+    ordinal_work = checks + 16 * (len(compartments) if witnesses is None else len(witnesses))
     budget_work = 8 * sum(len(output.member_budgets) for output in proof.common_outputs)
     if (len(compartments) != len(proof.common_outputs)
             or intervals and len(intervals) != len(compartments)
@@ -1663,7 +1689,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
 def phase_output_ordinal_source(compartments, divider, guarded=None):
     if compartments is not None and (compartments.width_evidence is not None or compartments.raster_measurement is not None):
         return compartments
-    if divider is not None and divider.guarded_aperture_ready:
+    if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready):
         return divider
     return guarded if guarded is not None and guarded.source_protection is not None else None
 

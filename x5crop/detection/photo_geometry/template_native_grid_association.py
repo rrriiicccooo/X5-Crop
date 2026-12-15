@@ -17,6 +17,7 @@ import numpy as np
 from scipy.optimize import linprog
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
+from .template_frame_width import NativeCompartmentWidthEvidence
 from .template_lattice_authority import global_lattice_authority_matches_fit
 from .template_model import ContactRelation, SeparatorRelation, SequenceBindingUse, SequenceFit
 from .template_phase_model import GlobalLatticeConstraintKind, PhaseFitResult
@@ -31,6 +32,7 @@ class NativeGridBoundaryBasis(str, Enum):
     NATIVE_ANCHOR = "existing_native_grid_anchor"
     NATIVE_WIDTH = "native_and_shared_width"
     ANCHOR_GRID_WIDTH = "existing_anchor_and_joint_grid_width"
+    TERMINAL_WIDTH = "native_and_measured_terminal_width"
 
 
 @dataclass(frozen=True)
@@ -58,7 +60,8 @@ class NativeGridBoundarySource:
         if not native and any(value is not None for value in (
                 self.native_role_index, self.observation_id, self.native_full_interval_px)):
             raise ValueError("Grid boundary cannot invent a native input")
-        if self.basis in (NativeGridBoundaryBasis.NATIVE_WIDTH, NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH):
+        if self.basis in (NativeGridBoundaryBasis.NATIVE_WIDTH, NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH,
+                          NativeGridBoundaryBasis.TERMINAL_WIDTH):
             if self.native_role_index != self.role_index ^ 1:
                 raise ValueError("shared-W inference changed the opposite role")
         elif native and self.native_role_index != self.role_index:
@@ -117,6 +120,18 @@ class NativeCompartmentGridBound:
             raise ValueError('native compartment Grid bound lost its material divider')
 
 
+def compartment_grid_bounds(compartments, material_ids, direction):
+    ordered, material = compartments[::direction], material_ids[::direction]
+    values = []
+    for ordinal, (identity, before, after) in enumerate(zip(material, ordered[:-1], ordered[1:], strict=True), 1):
+        left, right = before.source_normal_extent_px, after.source_normal_extent_px
+        before_limit, after_limit = ((left.maximum, -right.minimum) if direction > 0
+                                     else (-left.minimum, right.maximum))
+        values.extend((NativeCompartmentGridBound(2*ordinal-1, identity, before_limit),
+                       NativeCompartmentGridBound(2*ordinal, identity, after_limit)))
+    return tuple(values)
+
+
 @dataclass(frozen=True)
 class NativeGridIndependentConstraint:
     kind: NativeGridConstraintKind
@@ -156,10 +171,17 @@ class NativeGridAssociationProof:
     unqualified_native_role_indices: tuple[int, ...] = ()
     uncompiled_grid_anchor_role_indices: tuple[int, ...] = ()
     native_compartment_bounds: tuple[NativeCompartmentGridBound, ...] = ()
+    terminal_width: NativeCompartmentWidthEvidence | None = None
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
         ordinals = tuple(f.relation_ordinal for f in self.facts)
+        inferred = any(s.basis == NativeGridBoundaryBasis.TERMINAL_WIDTH
+                       for f in self.facts for s in (f.end, f.next_start))
+        if inferred != (self.terminal_width is not None) or inferred and (
+                not isinstance(self.terminal_width, NativeCompartmentWidthEvidence)
+                or len(self.terminal_width.pairs) != 2 or not self.native_compartment_bounds):
+            raise ValueError('native/Grid terminal width requires both end frames and measured partitions')
         for indices in (self.unqualified_grid_anchor_role_indices, self.unqualified_native_role_indices,
                         self.uncompiled_grid_anchor_role_indices):
             if (not isinstance(indices, tuple) or any(type(i) is not int or i < 0 for i in indices)
@@ -197,7 +219,7 @@ class NativeGridAssociationProof:
 
     def matches_inputs(self, phase, source_frame_width_authority) -> bool:
         return self.input_fingerprint == _input_fingerprint(phase, source_frame_width_authority,
-                                                            self.native_compartment_bounds)
+                                                            self.native_compartment_bounds, self.terminal_width)
 
 
 def _qualified_global(phase):
@@ -206,7 +228,7 @@ def _qualified_global(phase):
             and global_lattice_authority_matches_fit(authority, phase.best) else None)
 
 
-def _input_fingerprint(phase, width, compartment_bounds=()):
+def _input_fingerprint(phase, width, compartment_bounds=(), terminal_width=None):
     fit = phase.best
     if fit is None:
         raise ValueError("native/Grid proof requires its own fit")
@@ -231,6 +253,8 @@ def _input_fingerprint(phase, width, compartment_bounds=()):
             width.observation_ids, width.matches_placement(fit),
             inference is not None and inference.authority_id == width.authority_id))
     payload = key if not compartment_bounds else (*key, compartment_bounds)
+    if terminal_width is not None:
+        payload = (*payload, terminal_width)
     return sha256(repr(payload).encode("utf-8")).hexdigest()
 
 
@@ -367,7 +391,8 @@ def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds
             native_expressions, native_ids, tuple(constraints))
 
 
-def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_authority=None, *, compartment_bounds=()):
+def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_authority=None, *,
+                                   compartment_bounds=(), terminal_width=None):
     """Project a conservative actual gap without assuming its desired sign."""
     fit = phase.best
     if fit is None:
@@ -400,6 +425,12 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
     width_authorized = bool(inference is not None and inference.state == EvidenceState.SUPPORTED
         and width is not None and width.state == EvidenceState.SUPPORTED and width.matches_placement(fit)
         and inference.authority_id == width.authority_id)
+    limits = {item.role_index for item in selected_bounds}
+    terminals = set()
+    if (terminal_width is not None and len(terminal_width.pairs) == 2 and grid_authorized
+            and all(pair.width_px.contains(fit.pitch_fit.canonical_frame_width_px) for pair in terminal_width.pairs)):
+        terminals = {identity for pair in terminal_width.pairs
+                     for identity in (pair.start_observation_id, pair.end_observation_id)}
 
     def endpoint(index):
         binding = fit.role_bindings[index]
@@ -415,7 +446,15 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
         inferred = binding is None
         anchor_width = inferred and native_index in anchors and grid_authorized
         authorized_width = bool(anchor_width or inferred and width_authorized and index in inference.inferred_role_indices)
+        # Use the same full joint W domain. The independent end measurements
+        # establish the shared dimension, never a narrower fitted coordinate.
+        peer = index - 1 if index % 2 == 0 else index + 1
+        from_ends = (inferred and not authorized_width and native_authorized and len(terminals) == 4
+                     and native.observation_id not in terminals and 2 <= index < len(fit.role_bindings) - 2
+                     and peer in limits)
+        authorized_width |= from_ends
         basis = (NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH if anchor_width else
+                 NativeGridBoundaryBasis.TERMINAL_WIDTH if from_ends else
                  NativeGridBoundaryBasis.NATIVE_WIDTH if inferred else
                  NativeGridBoundaryBasis.NATIVE_ANCHOR if native_index in anchors else NativeGridBoundaryBasis.NATIVE)
         source = NativeGridBoundarySource(index, basis, native_index, native.observation_id,
@@ -433,7 +472,8 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
         coordinates = native_expressions[source.native_role_index]
         coefficients = coordinates[0].copy()
         offset = FiniteInterval.exact(coordinates[1])
-        if source.basis in (NativeGridBoundaryBasis.NATIVE_WIDTH, NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH):
+        if source.basis in (NativeGridBoundaryBasis.NATIVE_WIDTH, NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH,
+                            NativeGridBoundaryBasis.TERMINAL_WIDTH):
             coefficients[1] += fit.template.direction * (1 if source.role_index % 2 else -1)
         return coefficients, offset
 
@@ -487,8 +527,10 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
                 bounds = FiniteInterval(min(minimum, maximum), max(minimum, maximum))
         facts.append(NativeGridGapFact(ordinal, end, start, bounds, canonical, not infeasible))
     applied = () if system is None else selected_bounds
-    return NativeGridAssociationProof(_input_fingerprint(phase, width, applied), tuple(facts),
+    measured = terminal_width if any(s.basis == NativeGridBoundaryBasis.TERMINAL_WIDTH
+                                     for f in facts for s in (f.end, f.next_start)) else None
+    return NativeGridAssociationProof(_input_fingerprint(phase, width, applied, measured), tuple(facts),
         0 if system is None else len(system.bounds),
         0 if system is None else len(system.inequalities[1]), solve_count,
         native_ids, independent_constraints, grid_failure, unqualified_anchors, unqualified_native,
-        uncompiled_grid_anchor_role_indices=uncompiled_anchors, native_compartment_bounds=applied)
+        uncompiled_grid_anchor_role_indices=uncompiled_anchors, native_compartment_bounds=applied, terminal_width=measured)

@@ -7,10 +7,10 @@ import numpy as np
 
 from ...domain import ObservationId
 from .line_observations import PhysicalLineRegion
-from .model import NATIVE_CODE
+from .model import BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, NATIVE_CODE
 from .native_compartment_work import NativeCompartmentStage
 from .native_exterior_contrast import outward_stock_contacts
-from .observation_types import BoundaryEdgeMeasurementBasis
+from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis
 from .physical_identity import physical_fact_id
 from .robust_line_fit import intersect_physical_line_regions
 
@@ -60,16 +60,66 @@ def _common_native_cuts(rows, intervals, kernels, edge, first, past, increasing)
 
 
 def measure_stock_faces(source, records, registered, edges, raw, roles, query, work, *, replay=None):
+    pairs = dict(registered)
+    plans = ((i, read.original_face_pairs[0], read.plan, read.original_rgb_hex)
+             for i, read in enumerate(records, 1)
+             if read.full_stock_barrier and len(read.original_face_pairs) == 1 and read.original_face_pairs[0] in pairs)
+    return _measure_faces(source, plans, edges, raw, roles, query, work, replay)
+
+
+def measure_interior_stock_faces(source, shape, walls, cores, colors, template, kernels, bands, edges, raw, roles,
+                                 query, work, *, replay=None):
+    """Register conditional pairs strictly inside the two independently measured end frames."""
+    from .native_aperture_raster import _material_bands
+    from .native_optical_compartments import OpticalStockCorePlan
+
+    n, traces = len(walls), query.trace_positions_px
+    size = (n + 2 * len(traces) + 1) * len(bands) + n * (1 + len(traces))
+    scratch = 16384 + 512 * size
+    if not work.reserve(NativeCompartmentStage.MATERIAL_FACE_PLAN, 8192 + 256 * size, scratch):
+        return (), roles
+    by_wall = {}
+    maximum = max(template.gap_prior_px.maximum, template.pitch_px.maximum - template.frame_width_px.minimum)
+    for band in _material_bands(bands):
+        if (band.measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE
+                or band.material_support_region_count < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+                or not 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum):
+            continue
+        pair = band.left_edge_observation_id, band.right_edge_observation_id
+        left, right = (edges[key] for key in pair)
+        if ((left.polarity, right.polarity) != (-1, 1)
+                or any(e.evidence_state != BoundaryEvidenceState.SUPPORT or e.sequence_connection_constraint is not None
+                       or e.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                                                     BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
+                       for e in (left, right))):
+            continue
+        hits = [i for i, (start, stop) in enumerate(cores)
+                if left.effective_full_position_interval_px.maximum < start - .5
+                and right.effective_full_position_interval_px.minimum > stop - .5]
+        if len(hits) == 1:
+            by_wall.setdefault(hits[0], []).append(pair)
+    plans = []
+    for i in range(1, n - 1):
+        if len(by_wall.get(i, ())) != 1:
+            continue
+        wall = walls[i]
+        x = wall.exact_anchor.trace_px
+        low, high = wall.original_stock_columns
+        if (not cores[i][0] <= x < cores[i][1] or not wall.support.contains(x)
+                or not all(low <= t < high and wall.material[x - wall.first, t] for t in traces)):
+            continue
+        pair, = by_wall[i]
+        if any(any(raw[key].polarity != edges[edge].polarity for key in edges[edge].transition_ids) for edge in pair):
+            continue
+        plan = OpticalStockCorePlan(shape, cores[i], traces, kernels[0], kernels)
+        plans.append((i + 1, pair, plan, colors[i]))
+    return _measure_faces(source, plans, edges, raw, roles, query, work, replay, scratch=scratch)
+
+
+def _measure_faces(source, plans, edges, raw, roles, query, work, replay, *, scratch=0):
     measured, facts = [], []
     count = len(roles.compartments)
-    registered = dict(registered)
-    for index, read in enumerate(records, 1):
-        if not read.full_stock_barrier or len(read.original_face_pairs) != 1:
-            continue
-        pair, = read.original_face_pairs
-        if pair not in registered:
-            continue
-        plan = read.plan
+    for index, pair, plan, original_rgb_hex in plans:
         native = index if roles.direction > 0 else count - index
         for increasing, edge_id, partner in ((False, *pair), (True, *pair[::-1])):
             edge = edges[edge_id]
@@ -103,7 +153,7 @@ def measure_stock_faces(source, records, registered, edges, raw, roles, query, w
             retained = 4096 + 16 * pixels + 256 * len(points) + 128 * (high - low + 1)
             if not work.reserve(NativeCompartmentStage.MATERIAL_FACE_SAMPLE,
                     8192 + 256 * pixels + 128 * (high - low + 1) * (1 + lines)**2,
-                    retained + 256 * pixels + 512 * lines, retain=retained):
+                    scratch + retained + 256 * pixels + 512 * lines, retain=retained):
                 continue
             if replay is not None:
                 if len(measured) >= len(replay):
@@ -118,7 +168,7 @@ def measure_stock_faces(source, records, registered, edges, raw, roles, query, w
             # when the report is replayed without access to the full TIFF.
             for trace, row in zip(query.trace_positions_px, rows, strict=True):
                 offsets = (12 * (i * plan.source_shape[1] + trace) for i in range(stop - start))
-                core = "".join(read.original_rgb_hex[offset:offset + 12] for offset in offsets)
+                core = "".join(original_rgb_hex[offset:offset + 12] for offset in offsets)
                 if core != np.asarray(row[start - first:stop - first], dtype="<u2").tobytes().hex():
                     raise ValueError("divider face RGB does not match the registered stock barrier")
             cuts = _common_native_cuts(rows, intervals, plan.exterior_kernels, edge, first, past, increasing)

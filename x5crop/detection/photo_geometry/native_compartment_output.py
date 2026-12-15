@@ -200,14 +200,28 @@ def _cover_measured_intervals(placement, outputs, intervals):
             return ()
         rectangle = ((left, y) if axis_index == 0 else (y, left)
                      for left in (long.minimum, long.maximum) for y in (normal.minimum, normal.maximum))
-        mandatory = convex_hull((*original.mandatory_source_footprint, *rectangle))
+        bound = original.native_compartment_protection
+        parent = original.mandatory_source_footprint
+        if bound is not None:
+            if (bound.native_interval != long or original.lane_ordinal not in (1, len(outputs))
+                    or not bound.independent_aperture_positions):
+                return ()
+            # Only propagated length is bounded. Keep the complete original
+            # short-axis extent, even at a tilted corner beyond the end wall.
+            corners = []
+            for point in bound.original_mandatory:
+                value = min(long.maximum, max(long.minimum, point[axis_index]))
+                corners.append((point[0], value) if axis_index else (value, point[1]))
+            parent = (*parent, *corners)
+        mandatory = convex_hull((*parent, *rectangle))
         requested, required, saturation = _fixed_source_window(placement, frame, mandatory, extent,
                                                               original.sampling_authority_box)
         boundaries = _canonical_boundaries(frame)
         protections = tuple(BoundaryProtectionFact(fact.role, fact.measurement_expansion_px,
             fact.local_boundary_residual_px, _expansion_px(boundaries[fact.role], mandatory))
             for fact in original.boundary_protections)
-        rebuilt.append(replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
+        rebuilt.append(replace(original, native_compartment_protection=None,
+            mandatory_source_footprint=mandatory, requested_source_footprint=requested,
             required_source_footprint=required, saturation_facts=saturation, boundary_protections=protections))
     return tuple(rebuilt)
 

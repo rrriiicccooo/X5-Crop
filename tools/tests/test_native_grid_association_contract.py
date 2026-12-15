@@ -21,6 +21,8 @@ from x5crop.detection.photo_geometry.template_feasible_geometry import (
     sequence_feasible_system,
 )
 from x5crop.detection.photo_geometry.template_frame_width import (
+    DirectFrameWidthObservation,
+    NativeCompartmentWidthEvidence,
     SourceFrameWidthAuthority,
     SourceFrameWidthAuthorityFailureKind,
     SourceFrameWidthAuthorityPlacementScope,
@@ -418,6 +420,40 @@ def _typed_source(
 
 
 class NativeGridAssociationContractTests(unittest.TestCase):
+    def test_independent_end_width_requires_this_unobserved_neighbours_own_wall(self):
+        fit = placement_sequence(phase_template(4), missing=(3, 4, 5))
+        bindings = list(fit.role_bindings)
+        bindings[2] = replace(bindings[2], use=SequenceBindingUse.LOCAL_REFINEMENT)
+        phase = _phase(replace(fit, role_bindings=tuple(bindings)), anchors=(0, 1, 6, 7), direct_roles=(0, 1, 2, 6, 7))
+        groups = tuple(ObservationId(f'original:{i}') for i in range(4))
+        pairs = tuple(DirectFrameWidthObservation(bindings[k].observation_id, bindings[k+1].observation_id,
+            groups[i], groups[i+1], FiniteInterval(95., 107.)) for i, k in ((0, 0), (2, 6)))
+        width = NativeCompartmentWidthEvidence('source', 'lane', groups, pairs)
+        bounds = (native.NativeCompartmentGridBound(4, groups[1], -330.),
+                  native.NativeCompartmentGridBound(5, groups[2], 450.))
+        proof = native.assess_native_grid_association(phase, compartment_bounds=bounds, terminal_width=width)
+        self.assertEqual(proof.state, EvidenceState.SUPPORTED)
+        self.assertEqual(proof.facts[0].end.basis, native.NativeGridBoundaryBasis.TERMINAL_WIDTH)
+        self.assertEqual(proof.facts[0].signed_gap_interval_px, FiniteInterval.exact(20.0))
+        self.assertTrue(proof.matches_inputs(phase, None))
+        self.assertFalse(replace(proof, terminal_width=replace(width, source_id='other')).matches_inputs(phase, None))
+        with self.assertRaises(ValueError):
+            replace(proof, terminal_width=None)
+        for supplied, walls in ((None, bounds), (width, bounds[1:]),
+                (replace(width, pairs=(pairs[0], replace(pairs[1], width_px=FiniteInterval(101., 110.)))), bounds),
+                (replace(width, pairs=(replace(pairs[0], end_observation_id=bindings[2].observation_id), pairs[1])), bounds)):
+            missing = native.assess_native_grid_association(phase, compartment_bounds=walls, terminal_width=supplied)
+            self.assertIsNone(missing.terminal_width)
+            self.assertFalse(missing.facts[0].end.coordinate_authorized)
+
+    def test_reversed_compartment_limits_keep_boundary_sign_and_actual_wall_order(self):
+        parts = tuple(SimpleNamespace(source_normal_extent_px=FiniteInterval(a, b))
+                      for a, b in ((2., 14.), (17., 23.), (27., 40.)))
+        walls = (ObservationId('first'), ObservationId('second'))
+        limits = native.compartment_grid_bounds(parts, walls, -1)
+        self.assertEqual([(r.role_index, r.source_material_id, r.signed_role_limit_px) for r in limits],
+                         [(1, walls[1], -27.), (2, walls[1], 23.), (3, walls[0], -17.), (4, walls[0], 14.)])
+
     def test_supported_gap_matches_an_independent_lp_oracle(self) -> None:
         phase = _base_phase()
         proof = native.assess_native_grid_association(phase)

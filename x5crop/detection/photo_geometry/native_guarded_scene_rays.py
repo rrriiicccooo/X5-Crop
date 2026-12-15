@@ -135,6 +135,50 @@ def measure_partition_scene_rays(pixels, query, inventory, occupancy, shape, sto
                                (anchors[0].exterior_rgb,), work, scratch, replay)
 
 
+def _scene_samples(rgb, short, long):
+    return (rgb, *(np.median(np.lib.stride_tricks.sliding_window_view(rgb, width, axis=0), axis=-1)
+                   for width in (short, long)))
+
+
+def _separation_index(rows, planes, exterior_floor, short, long):
+    """A single facet may prove the maximum is above the threshold.
+
+    Try the three most positive axial normals in each original hull. Use
+    a full extra native code as a numerical guard on this cheap proof.
+    Anything else must pay for the original maximum over every facet.
+    """
+    samples, owners = [], []
+    supported = np.zeros(len(rows), dtype=bool)
+    for i, rgb in enumerate(rows):
+        if len(rgb) < long or not np.all(rgb < exterior_floor):
+            continue
+        supported[i] = True
+        for values in _scene_samples(rgb, short, long):
+            samples.append(values)
+            owners.extend([i] * len(values))
+    if not samples:
+        return supported, (), 0
+    values = np.concatenate(samples)
+    owners = np.asarray(owners)
+    pending = []
+    visits = 0
+    for hull in planes:
+        subset = hull[np.argmax(hull[:, :3], axis=0)]
+        unknown = ~(_distance(values, subset) > 2 * NATIVE_CODE)
+        if np.any(unknown):
+            pending.append((hull, values[unknown], owners[unknown]))
+            visits += 32 * len(hull) * len(pending[-1][1])
+    return supported, pending, visits
+
+
+def _complete_separation(supported, pending):
+    for hull, values, owners in pending:
+        for i in range(0, len(values), 64):
+            failed = _distance(values[i:i+64], hull) <= NATIVE_CODE
+            supported[owners[i:i+64][failed]] = False
+    return supported
+
+
 def _measure_scene_plan(pixels, query, plan, references, exterior, work, scratch, replay):
     from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 
@@ -148,9 +192,16 @@ def _measure_scene_plan(pixels, query, plan, references, exterior, work, scratch
     keep = 4096 + 512 * len(plan) + 12 * sum(lengths)
     visits = 8192 + (208 + 96 * facets + 64 * long) * sum(lengths)
     memory = scratch + keep + (256 + 32 * facets + 32 * long) * max(lengths)
+    indexed = 8192 + 64 * facets + (512 + 288 * len(references) + 64 * long) * sum(lengths)
+    temporary = memory + 4096 * facets + 512 * len(references) * sum(lengths) + 512 * len(plan)
+    use_index = (len(references) == 3 and all(len(reference.planes) for reference in references)
+                 and visits > indexed and indexed + 96 * facets * sum(lengths) <= work.remaining_visits
+                 and temporary <= work.remaining_bytes)
+    if use_index:
+        visits, memory = indexed, temporary
     if visits > work.remaining_visits or memory > work.remaining_bytes or not work.reserve(stage, visits, memory, retain=keep):
         return ()
-    readings = []
+    rows, colors, states = [], [], []
     planes = tuple(np.asarray(reference.planes) for reference in references)
     exterior_floor = np.min(np.asarray(exterior, dtype=np.int32), axis=0) - NATIVE_CODE
     saved = (None,) * len(plan) if pixels is not None else replay
@@ -161,9 +212,18 @@ def _measure_scene_plan(pixels, query, plan, references, exterior, work, scratch
         else:
             rgb = pixels[box.top:box.bottom, trace]
             encoded = _rgb_bytes(rgb)
-        readings.append(GuardedSceneRay(ordinal, trace, parent, box, region, encoded,
-                                       _read_scene_ray(rgb, planes, exterior_floor, short, long)))
-    result = tuple(readings)
+        if use_index:
+            rows.append(rgb)
+        else:
+            states.append(_read_scene_ray(rgb, planes, exterior_floor, short, long))
+        colors.append(encoded)
+    if use_index:
+        supported, pending, visits = _separation_index(rows, planes, exterior_floor, short, long)
+        if visits and not work.reserve(stage, visits, memory - keep):
+            raise ValueError('scene ray remainder exceeded its prepaid all-facet bound')
+        states = _complete_separation(supported, pending)
+    result = tuple(GuardedSceneRay(*item, encoded, bool(state))
+                   for item, encoded, state in zip(plan, colors, states, strict=True))
     if pixels is None and result != replay:
         raise ValueError("guarded original scene replay changed its paid RGB rays")
     return result
