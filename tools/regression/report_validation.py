@@ -17,6 +17,7 @@ from .photo_frame_report_validation import (
     validate_photo_frame_membership_initial_state, validate_photo_frame_report,
 )
 from x5crop.detection.gate_checks import DetectionFailureFact, GateGap
+from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (
     PhotoFrameCrossCollection, PhotoFrameCrossRegistrationStage, PhotoFrameRegistrationCheckpoint,
 )
@@ -6106,7 +6107,10 @@ def validate_report_source_extent(record: dict[str, Any]) -> WorkspaceExtent:
 def validate_current_report_record(record: dict[str, Any]) -> None:
     token = _PROOF_READ_CACHE.set({})
     try:
-        _validate_current_report_record(record)
+        # Replaying original measurements allocates physical fact names just
+        # like production. Never inherit the previous report's counters.
+        with source_identity_scope():
+            _validate_current_report_record(record)
     finally:
         _PROOF_READ_CACHE.reset(token)
 

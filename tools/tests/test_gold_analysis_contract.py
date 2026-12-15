@@ -47,6 +47,38 @@ from x5crop.formats import (
 
 
 class GoldAnalysisContractTest(unittest.TestCase):
+    def test_each_report_and_tiff_replay_restores_the_callers_fact_counters_even_on_failure(self):
+        from tools.regression import report_validation
+        from x5crop.run_local_identity import run_local_id, source_identity_scope
+
+        def allocate(key):
+            return run_local_id('stock-divider-face', key)
+
+        def report(record):
+            self.assertEqual(allocate(record), 'stock-divider-face:1')
+            self.assertEqual(allocate(record), 'stock-divider-face:1')
+            self.assertEqual(allocate((record, 'other')), 'stock-divider-face:2')
+            if record == 'invalid':
+                raise ValueError('unrelated failure')
+
+        def task(record):
+            self.assertEqual(allocate(record), 'stock-divider-face:1')
+            report_validation.validate_current_report_record('nested')
+            self.assertEqual(allocate((record, 'other')), 'stock-divider-face:2')
+            raise ValueError('stop before CLI')
+
+        with (source_identity_scope(),
+              patch.object(report_validation, '_validate_current_report_record', side_effect=report),
+              patch.object(gold_analysis, '_physical_prior_diagnostic', side_effect=task)):
+            self.assertEqual(allocate('parent'), 'stock-divider-face:1')
+            with self.assertRaisesRegex(ValueError, 'unrelated failure'):
+                report_validation.validate_current_report_record('invalid')
+            for key in ('first', 'second'):
+                report_validation.validate_current_report_record(key)
+                with self.assertRaisesRegex(ValueError, 'stop before CLI'):
+                    gold_analysis.run_gold_analysis_task(key)
+            self.assertEqual(allocate('following'), 'stock-divider-face:2')
+
     def test_runtime_budget_uses_its_receipt_not_gold_or_decision(self) -> None:
         self.assertEqual(_runtime_budget_state([], expected_count=2), "not_evaluated")
         self.assertEqual(

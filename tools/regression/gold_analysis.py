@@ -23,6 +23,7 @@ from x5crop.configuration.scan_canvas import (
     ScanCanvasDetectionConfiguration,
 )
 from x5crop.detection.evidence.scan_canvas import observe_scan_canvas
+from x5crop.run_local_identity import source_identity_scope
 from x5crop.detection.photo_geometry.template_measurement_plan import (
     compile_template_measurement_plan,
 )
@@ -1477,7 +1478,9 @@ def _runtime_budget_gate_state(check: dict[str, Any]) -> str:
     raise ValueError("Runtime budget Gate receipt has an invalid state")
 
 
+@source_identity_scope()
 def run_gold_analysis_task(record: dict[str, Any], *, report_directory: Path | None = None) -> dict[str, Any]:
+    """Replay the source TIFF with fresh physical identity counters on each worker task."""
     physical_prior = _physical_prior_diagnostic(record)
     source = (PROJECT_ROOT / record["source_relative_path"]).resolve()
     before = source.stat()

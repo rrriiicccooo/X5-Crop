@@ -6033,6 +6033,10 @@ identity、task mapping、Frame 语义或相邻关系；只有用户完成原生
 
 ## 14. 验证边界
 
+- 每一次外部报告核验和每一项黄金任务分别建立独立的 `source_identity_scope`。同一份报告内，
+  相同物理键仍对应同一编号，原图复测独立重建这些编号。进程复用、任务顺序、失败和嵌套验证都不能
+  让另一份原图占用本次编号。保留身份、原读数、共同切点及费用的逐项比较。
+
 - `x5crop_fixed_output_directional_minimum_acceptable_crop_v2` 是全部当前与以后用户确认黄金共用的
   accuracy 合同。用户确认 polygon 是尽量贴近该 source 真实有效成像边界的最内侧可接受无 bleed
   基准，基本可视为该 source 的 aperture 尺寸；它仍不是实验室级绝对测量，也不限定 detector 只能产生
