@@ -3846,6 +3846,21 @@ Review 权限。每格按原查询、实际边界角色、锚点、格序偏移�
 量，末格保留到 TIFF 边。未归属格保留在所有可能的分区内。以共同 W、各处实际过片区间、
 实测起末范围和原内容检查是否存在同一排列；这一检查只否决不相容的建议，不授予实测 W。
 
+在上述分区已闭合的正向扫描中，`native_guarded_terminal_width.py` 可另行核验首格与末格的
+完整原生宽度。首格的原生起边须唯一匹配弯曲前沿，原峰逐条与对应列接面相交且三区支持成立。
+首格末边和末格起边须各自唯一对应一道不同的贯通分隔，接面覆盖全部原测线。片尾用原始深色带全集，
+内部取色仍限于内部供样。外缘须与唯一的同向扫描接面对应，原生负向内边与同带全部原峰关联。
+每条原测线都须在内外两面之间留出两个尺度的片基色窗口，画面侧双尺度色差须达到三区多数，
+最多缺一条。外侧扫描边只定位片基，量宽使用画面侧原边。
+
+四条边的身份、证据组和原峰须分离。首格起边保留弯曲前沿的完整外包，两对宽度分别与物理范围
+相交并检查相容性。共同尺寸核验保留两份完整区间，沿用原外包代表。该证据仅在缺少内部独立宽度时
+提供共同 W，不授予内部墙面的角色、历史排除、H 或自动资格。黄金另按原 TIFF 重测前沿、核对片尾
+全部 RGB 测线。令 I 为登记边、原片基带、前沿列、接面计划及测线总数，P 为计划数，T 为测线数，
+F 为片基色平面数，S 为 I、全部原峰引用、片尾测线像素、P×T 和 F 之和。原材料预算先预留
+`4096+256I` 次访问和 `8192+512I` 字节，再预留 `8192+512S+256FT` 次访问和
+`32768+512S` 字节，其中保留 8192 字节。报告 schema 为 326。
+
 仅在原首格完全未绑定、已有画面超出原请求框、正向校准 Grid 没有独立邻接修正且完整长轴保护
 位于源内时使用。原绑定格保留全部原保护。完全未观察的 Grid 格可用已证实的前置片基限定起点
 推算的外扩，保留原拟合四角、完整短轴范围、原末端外扩及整格实测范围。首格另保留从最早实测末边
@@ -6112,6 +6127,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_phase_refinement.py` | local/late correction、selected-only 权限、placement-bound source-W 消费、最终 lattice 合同与两份 retained fit 的最终邻接重放 |
 | `photo_geometry/template_phase.py`、`template_pitch.py`、`template_residual.py` | 跨 pass receipt/carry、pre-local proposal provenance 与 adjacency/finalization 编排，以及 source pitch/residual |
 | `photo_geometry/template_terminal_review.py` | 两份同证据、错开一格的人工检查方案的首末格复核与共同宽度约束 |
+| `photo_geometry/template_terminal_sequence.py` | 两套错开一格的原生分隔、截断终端和全序列画面纹理复核 |
 | `photo_geometry/template_direct_role_authority.py` | 每个 bounded phase candidate 与最终已选 START/END 的 native-coordinate 权限证明及共享 evidence ledger |
 | `photo_geometry/template_direct_role_aperture_domain.py` | partial-height separator role 在全部可行 cross 状态中的两侧 aperture-domain containment；不读取像素或创建 placement |
 | `photo_geometry/template_lattice_authority.py` | `(phase, W, pitch)` 的全部 retained direct 约束矩阵、native coordinate interval 与独立 rank 闭合证明；只证明全局未知量是否闭合，不消费、选择或重登记 canonical source W |
@@ -6137,6 +6153,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_member_review.py` | 原完整 Common 中覆盖全部 requested slots 的已有原生成员引用、独立自身预算、空余容量与原工作池核验；仅供 Review，不复制几何或参与自动选择 |
 | `photo_geometry/native_inferred_rim.py` | 人工检查首选中推算短边的原峰对、逐格追加保护及工作上限 |
 | `photo_geometry/native_leader_review.py`、`native_guarded_leader.py` | 人工检查首选的片头、实测分隔、共同宽度相容性、逐格长轴保护和原预算 |
+| `photo_geometry/native_guarded_terminal_width.py` | 弯曲片头、两道独立分隔与片尾原始暗带的首末格独立量宽 |
 | `photo_geometry/review_long_window.py` | 仅供人工检查的同序号原生保护合并和固定长轴窗口复核 |
 | `photo_geometry/template_source_domain.py` | 已登记 lane 与真实 TIFF 外缘的 phase 源域及终端截断判定；不授予裁切权限 |
 | `photo_geometry/template_native_retention.py`、`template_source_clipped.py` | 从既有 projection 记录按十二个原生依据/端点类与六个源截断类保留完整解释及分类工作量 |

@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.native_aperture_raster import (
 )
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_connected_stock_face import connected_stock_face
-from x5crop.detection.photo_geometry.native_curved_aperture import validate_curved_aperture_attempt
+from x5crop.detection.photo_geometry.native_curved_aperture import observe_curved_aperture, validate_curved_aperture_attempt
 from x5crop.detection.photo_geometry.native_exterior_cross_support import NATIVE_CODE
 from x5crop.detection.photo_geometry.native_guarded_exterior import (
     GuardedMeasuredTerminalFront, guarded_exterior_edge_plans, guarded_exterior_read, reserve_guarded_exterior_read,
@@ -26,6 +26,7 @@ from x5crop.detection.photo_geometry.native_guarded_raster_height import measure
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import measure_guarded_scene_rays
 from x5crop.detection.photo_geometry.native_guarded_source_protection import measure_guarded_source_protection
 from x5crop.detection.photo_geometry.native_guarded_leader import measure_guarded_leader
+from x5crop.detection.photo_geometry.native_guarded_terminal_width import measure_guarded_terminal_width
 from x5crop.detection.photo_geometry.native_material_compartments import observe_material_partition
 from x5crop.detection.photo_geometry.native_material_direct_rails import (
     extend_measured_material_at_traces,
@@ -276,6 +277,7 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     plans = _terminal_plans(query, normal)
     reserve_guarded_palettes(work, plans, transverse)
     registered = _material_bands(inputs.raw_bands)
+    original_bands = registered
     metadata, map_bytes = guarded_planning_bounds(inputs.sequence_edges, inputs.cross_edges, inputs.broad_edges,
                                                   registered, resolutions, measurements, len(traces))
     work.reserve(NativeCompartmentStage.GUARDED_PARTITION_PLAN, metadata, map_bytes, retain=map_bytes)
@@ -351,8 +353,12 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
     if evidence.width_evidence != width:
         raise ValueError('guarded source widths changed their complete original faces and material groups')
     if isinstance(fronts[0], GuardedMeasuredTerminalFront):
-        validate_curved_aperture_attempt(evidence.leading_aperture, query, evidence.terminal_reads[0],
-            evidence.divider_reads[0], content, transverse, work=_GuardedReadReplay(work))
+        if source_pixels is None:
+            validate_curved_aperture_attempt(evidence.leading_aperture, query, evidence.terminal_reads[0],
+                evidence.divider_reads[0], content, transverse, work=_GuardedReadReplay(work))
+        elif observe_curved_aperture(source_pixels, query, evidence.terminal_reads[0], evidence.divider_reads[0],
+                                     content, work=_GuardedReadReplay(work)) != evidence.leading_aperture:
+            raise ValueError('curved aperture changed the original TIFF contact or opaque lead')
     scene_rays = measure_guarded_scene_rays(None, query, evidence.partition, expected_cells,
         evidence.stock_reference, evidence.face_read, evidence.terminal_reads, evidence.divider_reads,
         _GuardedReadReplay(work), replay=evidence.original_scene_rays)
@@ -372,6 +378,10 @@ def validate_guarded_raster_ordinal(evidence, inputs, content, actual_work, *, s
         leader = measure_guarded_leader(evidence, query, inputs.source_edges, inputs.points, _GuardedReadReplay(work))
         if leader != evidence.measured_leader:
             raise ValueError('guarded leader changed the original wall, aperture or content bounds')
+        terminal = measure_guarded_terminal_width(evidence, query, inputs.source_edges, inputs.points,
+            original_bands, inputs.physical_width, _GuardedReadReplay(work))
+        if terminal != evidence.terminal_width_evidence:
+            raise ValueError('guarded terminal widths changed the original two independent photos')
     if work.index != len(work.steps) or work.budget.retained_bytes != actual_work.retained_bytes:
         raise ValueError('guarded source ordinals lost or repeated an original source stage')
 
@@ -424,6 +434,16 @@ def _validate_indexed_colors(evidence, pixels):
                 raise ValueError('guarded material disagrees with the full original TIFF facet test')
 
 
+def _verify_exterior_rays(front, pixels):
+    if not isinstance(front, GuardedMeasuredTerminalFront) or front.relative_read is None:
+        return
+    first, past = front.plan.normal_interval
+    traces = tuple(trace for trace, _ in front.contacts)
+    expected = pixels[first:past, traces].astype('<u2', copy=False).tobytes().hex()
+    if front.relative_read.rgb_hex != expected:
+        raise ValueError('guarded exterior rays changed their original TIFF pixels')
+
+
 def validate_guarded_source_pixels(source, lane, measurement, extent, compiled, *, read_proof):
     from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
     from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentWork
@@ -435,6 +455,8 @@ def validate_guarded_source_pixels(source, lane, measurement, extent, compiled, 
         pixels = pixels.transpose(1, 0, 2)
     if pixels.shape[:2] != evidence.source_shape:
         raise ValueError("guarded original scene rays left the source extent")
+    for terminal in evidence.terminal_reads:
+        _verify_exterior_rays(terminal.front, pixels)
     _validate_indexed_colors(evidence, pixels)
     colors = {(box, parent): color for box, parent, color in evidence.original_cell_colors}
     for ray in evidence.original_scene_rays:

@@ -20,6 +20,7 @@ from .native_guarded_material_faces import (
     GuardedMaterialFaceRead, measure_guarded_raster_width, observe_guarded_material_faces,
 )
 from .native_guarded_raster_height import GuardedRasterHeightRead, measure_guarded_raster_height
+from .native_guarded_terminal_width import measure_guarded_terminal_width
 from .native_guarded_scene_rays import GuardedSceneRay, measure_guarded_scene_rays
 from .native_guarded_source_protection import GuardedSourceProtection, measure_guarded_source_protection
 from .native_guarded_leader import GuardedLeaderSequence, measure_guarded_leader
@@ -114,13 +115,22 @@ class GuardedRasterOrdinalEvidence:
     aperture_rim_height: GuardedRasterHeightRead | None = None
     source_protection: GuardedSourceProtection | None = None
     measured_leader: GuardedLeaderSequence | None = None
+    terminal_width_evidence: NativeCompartmentWidthEvidence | None = None
 
     def __post_init__(self):
         parts = self.partition.compartments
         leader = self.measured_leader
+        terminal = self.terminal_width_evidence
+        if terminal is not None and (
+                not isinstance(terminal, NativeCompartmentWidthEvidence)
+                or leader is None or self.width_evidence is not None or len(self.divider_reads) < 2
+                or (terminal.source_id, terminal.lane_id) != (self.source_id, self.lane_id)
+                or len(terminal.pairs) != 2):
+            raise ValueError('guarded terminal widths lost the two separate outside photos')
         if leader is not None and (
                 self.leading_aperture is None or self.leading_aperture.read is None or self.direction != 1
                 or self.source_protection is not None or len(leader.frames) != len(parts)
+                or self.aperture_rim_height is not None and self.aperture_rim_height.measured_height_px is not None
                 or (leader.source_id, leader.lane_id, leader.width_axis, leader.source_shape)
                 != (self.source_id, self.lane_id, self.width_axis, self.source_shape)):
             raise ValueError('guarded leader changed the ordered source or acquired output authority')
@@ -497,6 +507,7 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     if not plans or not traces or not plans[0].exterior_rail_width <= traces[0] < traces[-1] < transverse - plans[0].exterior_rail_width:
         return None
     bands = _material_bands(raw_bands)
+    original_bands = bands
     full, local = _original_pairs(bands)
     if not full:
         return None
@@ -611,6 +622,9 @@ def observe_guarded_raster_ordinal(field, query, content, sequence_edges, raw_ba
     rim = measure_guarded_raster_height(pixels.transpose(1, 0, 2), evidence, query, cross_traces, template, budget)
     evidence = replace(evidence, aperture_rim_height=rim)
     if rim is None or rim.measured_height_px is None:
-        return replace(evidence, measured_leader=measure_guarded_leader(evidence, query, edges, raw, budget))
+        evidence = replace(evidence, measured_leader=measure_guarded_leader(evidence, query, edges, raw, budget))
+        terminal = measure_guarded_terminal_width(evidence, query, edges, raw, original_bands,
+                                                  template.frame_width_px, budget)
+        return evidence if terminal is None else replace(evidence, terminal_width_evidence=terminal)
     protection = measure_guarded_source_protection(pixels, evidence, query, edges, raw, budget)
     return replace(evidence, source_protection=protection)
