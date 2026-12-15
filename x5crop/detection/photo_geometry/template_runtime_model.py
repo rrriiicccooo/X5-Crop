@@ -1788,6 +1788,10 @@ class TemplateLaneReconstruction:
             raise ValueError('current qualification and its paid work cannot be separated')
         if qualification is not None:
             proposal = self.placement_proposal
+            if (any(o.leader_review_width != (qualification.leader_review is not None)
+                    for o in proposal.output_footprints)
+                    or qualification.leader_review is not None and self.selected_placement is not None):
+                raise ValueError('leader Review must protect the complete unselected primary')
             if (qualification._prepared_parent is not self.prepared
                     or qualification.lane_id != self.lane_id
                     or qualification.proposal_placement_id != proposal.placement_id

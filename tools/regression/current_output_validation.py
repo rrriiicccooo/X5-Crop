@@ -95,6 +95,15 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
     evidence = qualification.evidence
     stock = qualification.scanner_stock_attempt
     rim = qualification.inferred_rim_review
+    leader = qualification.leader_review
+    if any(o.get('leader_review_width', False) != (leader is not None) for o in proposal['output_footprints']):
+        raise ValueError('leader Review changed its complete primary positioning')
+    if qualification.work.leader_work_bound and (
+            lane['selected_placement_id'] is not None or lane['phase_status'] != 'ambiguous'
+            or common is not None or lane['common_phase_selection'] is not None
+            or lane['fixed_window_center_review'] is None or lane['global_common_size_recovery'] is not None
+            or leader is not None and leader.source_id != source_id):
+        raise ValueError('leader Review changed source or acquired selection authority')
     if qualification.work.inferred_rim_work_bound and (
             lane['selected_placement_id'] is not None or lane['phase_status'] != 'ambiguous'
             or common is None or common['photo_frame_cross'] is None
@@ -248,7 +257,7 @@ def _validate_measured_optical_crop(evidence):
         raise ValueError('optical windows changed their original placement requirements')
 
 
-def validate_current_output_context(lane, production, prepared, *, layout, read_proof):
+def validate_current_output_context(lane, production, prepared, *, layout, read_proof, source_id):
     """Replay actual registry/fees, retaining the recorded native/Grid result."""
     for name in ('initial_cross_source_input', 'initial_cross_source_input_work_bound',
                  'primary_output_qualification'):
@@ -261,6 +270,28 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     if qualification is None:
         return
     work = qualification.work
+    if work.leader_work_bound:
+        from x5crop.detection.photo_geometry.native_leader_review import leader_cost, leader_input, protect_leading_sequence
+        from x5crop.detection.photo_geometry.observation_types import SeparatorBandObservation
+        from x5crop.detection.photo_geometry.output_model import OutputFootprint
+        from x5crop.detection.photo_geometry.template_placement import FormatPlacement
+
+        parent = read_proof(production['fixed_window_center_review']['parent_placement'], FormatPlacement)
+        bands = tuple(read_proof(r, SeparatorBandObservation) for r in lane['observations']['raw_material_bands'])
+        transitions = {str(t.transition_id): t for m in prepared.phase_input.sequence_measurement_sets
+                       for t in m.cross_height_transitions}
+        original = leader_input(prepared, source_id, bands, transitions)
+        leader = qualification.leader_review
+        if (parent.sequence_fit != prepared.phase_competition.best or parent.cross_fit != prepared.cross_competition.best
+                or leader is not None and original != leader):
+            raise ValueError('leader Review changed its primary or original registered bands')
+        if leader is None:
+            outputs = tuple(read_proof(r, OutputFootprint) for r in production['placement_proposal']['output_footprints'])
+            units = leader_cost(len(prepared.phase_input.sequence_measurement_sets),
+                                len(bands), outputs)[0]
+            if (units != work.leader_work_bound
+                    or original is not None and protect_leading_sequence(parent, outputs, original) is not None):
+                raise ValueError('leader Review changed work or omitted a measured end')
     if work.inferred_rim_work_bound:
         from x5crop.detection.photo_geometry.native_inferred_rim import (
             inferred_rim_purpose, measure_inferred_rim, rim_cost,

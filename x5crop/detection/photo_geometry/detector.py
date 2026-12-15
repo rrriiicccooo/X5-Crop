@@ -718,6 +718,13 @@ def reconstruct_photo_geometry(
 
             primary_qualification, proposal = review_inferred_rim(primary_qualification, proposal, common_h_output,
                 photo_frame_output_attempt, lane.measurement_sets, field.source_id)
+        elif (len(prepared) == 1 and competition.selected_placement_id is None and common_h_output is None
+                and common_phase_output is None and global_size_recovery is None
+                and lane.phase_competition.status == PhaseFitStatus.AMBIGUOUS):
+            from .native_leader_review import review_leading_sequence
+
+            primary_qualification, proposal = review_leading_sequence(primary_qualification, proposal, best,
+                lane, photo_frame_cross, photo_frame_output_attempt, field.source_id)
         if proposal is None:
             proposal = TemplatePlacementProposal(
                 lane_id=lane.lane.domain.lane_id, state=TemplateProposalState.UNAVAILABLE,

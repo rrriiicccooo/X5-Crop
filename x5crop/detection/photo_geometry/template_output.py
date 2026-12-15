@@ -41,6 +41,7 @@ from .output_model import (
     common_window_basis,
     fixed_output_rectangle,
     fixed_output_coverage,
+    native_window_preference,
     footprint_outside_authority_sides,
     footprint_overflow_px,
     sampling_authority_bounds,
@@ -1270,10 +1271,9 @@ def _output_footprint_from_geometry(
     )
 
 
-def _fixed_source_window(placement, frame, mandatory, source_extent, authority):
-    polygon = frame.canonical_source_polygon
-    preferred_center = ((min(x for x, _ in polygon) + max(x for x, _ in polygon)) / 2.0,
-                        (min(y for _, y in polygon) + max(y for _, y in polygon)) / 2.0)
+def _fixed_source_window(placement, frame, mandatory, source_extent, authority, *, balance_width=False):
+    preferred_center = native_window_preference(frame.canonical_source_polygon, mandatory, placement.width_axis,
+                                                 balance_width=balance_width)
     requested = fixed_output_rectangle(placement.source_scan_geometry.fixed_output_size,
         placement.width_axis, mandatory, source_extent, preferred_center=preferred_center)
     saturation = _saturation_facts(requested, mandatory, authority, source_extent)
@@ -1293,24 +1293,27 @@ def reprotect_with_carrier(placement, projection, original, carrier, *, limits=N
     return _rebuild_protected_window(placement, projection, frame, original, mandatory)
 
 
-def protect_inferred_rim(placement, original, contacts):
+def protect_review_aperture(placement, original, contacts, *, balance_width=False):
     """Only enlarge the original aperture protection, before fitting the fixed rectangle."""
     _assert_selected_output(placement, original)
     if (placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
-            or original.native_compartment_protection is not None or not contacts):
-        raise ValueError('inferred rim requires an unbounded aperture and measured contacts')
+            or original.native_compartment_protection is not None or not contacts and not balance_width):
+        raise ValueError('Review requires an unbounded aperture and measured contacts')
     frame = _frame(placement, original.envelope.lane_ordinal)
-    mandatory = convex_hull((*original.mandatory_source_footprint, *contacts))
-    return _rebuild_protected_window(placement, None, frame, original, mandatory)
+    mandatory = original.mandatory_source_footprint
+    if contacts:
+        mandatory = convex_hull((*mandatory, *contacts))
+    return _rebuild_protected_window(placement, None, frame, original, mandatory, balance_width=balance_width)
 
 
-def _rebuild_protected_window(placement, projection, frame, original, mandatory):
+def _rebuild_protected_window(placement, projection, frame, original, mandatory, *, balance_width=False):
     requested, required, saturation = _fixed_source_window(
-        placement, frame, mandatory, original.source_extent, original.sampling_authority_box)
+        placement, frame, mandatory, original.source_extent, original.sampling_authority_box, balance_width=balance_width)
     boundaries = _canonical_boundaries(frame)
     protections = tuple(replace(fact, required_expansion_px=_expansion_px(boundaries[fact.role], mandatory))
                         for fact in original.boundary_protections)
     return replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
+        leader_review_width=balance_width,
         required_source_footprint=required, boundary_protections=protections, saturation_facts=saturation,
         enclosing_support_aperture_risk=_enclosing_support_aperture_risk(placement, frame, projection, requested=requested))
 

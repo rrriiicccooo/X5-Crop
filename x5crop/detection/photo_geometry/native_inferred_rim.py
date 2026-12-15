@@ -154,9 +154,9 @@ def measure_inferred_rim(placement, scopes, outputs, measurement, source_id):
 
 
 def protect_review_outputs(placement, outputs, points):
-    from .template_output import protect_inferred_rim, template_direct_use_budget_assessment
+    from .template_output import protect_review_aperture, template_direct_use_budget_assessment
 
-    updated = tuple(protect_inferred_rim(placement, output, contacts) if contacts else output
+    updated = tuple(protect_review_aperture(placement, output, contacts) if contacts else output
                     for output, contacts in zip(outputs, points, strict=True))
     budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in updated)
     return updated, budgets

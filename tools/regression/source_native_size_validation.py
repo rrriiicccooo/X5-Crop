@@ -45,8 +45,9 @@ def _compare(expected, actual, preserved):
         preserved_ids=preserved)
 
 
-def _assert_inferred_rim(parent, native, projection, lane, read_proof):
+def _assert_review_protection(parent, native, projection, lane, read_proof):
     from x5crop.detection.photo_geometry.native_inferred_rim import measure_inferred_rim, protect_review_outputs, rim_cost
+    from x5crop.detection.photo_geometry.native_leader_review import leader_cost, protect_leading_sequence
     from x5crop.detection.photo_geometry.template_current_output import CurrentOutputQualification
     from x5crop.detection.photo_geometry.template_acceptability_features import build_placement_acceptability_features
     from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry
@@ -55,7 +56,7 @@ def _assert_inferred_rim(parent, native, projection, lane, read_proof):
     qualification = read_proof(lane['primary_output_qualification'], CurrentOutputQualification)
     proof = qualification.inferred_rim_review
     batch, attempt = read_photo_frame_output_records(lane, source_output_count=len(native), read_proof=read_proof)
-    if (attempt is None or attempt.common_output is None or attempt.common_output.outer_placement != parent
+    if proof is not None and (attempt is None or attempt.common_output is None or attempt.common_output.outer_placement != parent
             or not batch.complete or not proof.measurement.peak_source_groups):
         raise ValueError('inferred rim Review lost its original frame domains')
     projection = replace(projection, projection_id=native[0].envelope.projection_id)
@@ -64,28 +65,37 @@ def _assert_inferred_rim(parent, native, projection, lane, read_proof):
         source_extent=output.source_extent, authority=output.sampling_authority_box,
         authority_profile_id=output.authority_profile_id), geometry_id=output.geometry_id)
         for frame, output in zip(parent.frames, native, strict=True))
-    units, temporary, retained = rim_cost(proof.measurement, originals)
     work = qualification.work
-    if (work.inferred_rim_work_bound != units or work.retained_byte_bound != retained
+    if proof is not None:
+        units, temporary, retained = rim_cost(proof.measurement, originals)
+        measured = measure_inferred_rim(parent, batch.frame_scopes, originals, proof.measurement,
+                                       proof.measurement.peak_source_groups[0].source.source_id)
+        if measured is None or measured[0] != proof:
+            raise ValueError('inferred rim Review changed a registered peak or omitted a trace')
+        expected, budgets = protect_review_outputs(parent, originals, measured[1])
+    else:
+        leader = qualification.leader_review
+        units, temporary, retained = leader_cost(leader.query_count, leader.band_count, originals)
+        result = protect_leading_sequence(parent, originals, leader)
+        if result is None:
+            raise ValueError('leader Review lost its registered first end')
+        expected, budgets = result
+    if (work.inferred_rim_work_bound + work.leader_work_bound != units or work.retained_byte_bound != retained
             or work.peak_temporary_byte_bound < photo_frame_post_gate_retained_byte_bound(batch, attempt) + temporary):
-        raise ValueError('inferred rim Review changed its charged frame or peak work')
-    measured = measure_inferred_rim(parent, batch.frame_scopes, originals, proof.measurement,
-                                   proof.measurement.peak_source_groups[0].source.source_id)
-    if measured is None or measured[0] != proof:
-        raise ValueError('inferred rim Review changed a registered peak or omitted a trace')
-    expected, budgets = protect_review_outputs(parent, originals, measured[1])
+        raise ValueError('Review changed its charged frame or peak work')
     proposal = lane['placement_proposal']
     if (expected != native or typed_read_model(budgets) != proposal['direct_use_budget_assessments']
             or typed_read_model(build_placement_acceptability_features(parent, expected, budgets))
                 != proposal['acceptability_features']):
-        raise ValueError('inferred rim Review changed original protection, fixed windows or budgets')
+        raise ValueError('Review changed original protection, fixed windows or budgets')
 
 
 def assert_original_review_output_protection(parent, native, expected_source_extent, *, lane, read_proof):
     """Rebuild the unchanged physical proposal before any derived window."""
     projection = project_format_placement(parent)
-    if (lane.get('primary_output_qualification') or {}).get('inferred_rim_review') is not None:
-        _assert_inferred_rim(parent, native, projection, lane, read_proof)
+    qualification = lane.get('primary_output_qualification') or {}
+    if qualification.get('inferred_rim_review') is not None or qualification.get('leader_review') is not None:
+        _assert_review_protection(parent, native, projection, lane, read_proof)
         return
     for ordinal, output in enumerate(native, 1):
         expected_envelope = joint_placement_envelope(parent, projection, ordinal)

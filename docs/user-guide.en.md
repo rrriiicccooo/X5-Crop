@@ -259,6 +259,10 @@ When the first proposal estimates the top or bottom edge from the photo's aspect
 image, dark film base, and scanner background at several positions. If every position shows both transitions,
 it protects the additional picture area and fits the same size crop around it. If the photo order is still
 uncertain, the original scan stays in the Review folder.
+If the first crop may cut off the end of a photo, X5 Crop checks the film leader, gaps, photo width and
+distance between successive frames. When the measurements agree, it protects the additional image area and
+balances the margins at both ends of each fixed-size crop. This updates the Review proposal only.
+You still need to confirm the photo order.
 For a single exposure, the same edge may look like either the beginning or the end of the photo. X5 Crop can check
 the original colors and image texture on both sides. If the image signal continues through two distinct areas of
 texture, X5 Crop checks the scan background above and below both areas. It checks each column for pixels that may
