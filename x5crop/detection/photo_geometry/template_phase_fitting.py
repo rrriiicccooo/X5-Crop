@@ -37,7 +37,6 @@ from .template_model import (
     most_constrained_lattice_parameter_fit_basis,
     phase_lattice_fit_from_absolute,
     realize_adjacency_relations,
-    realize_adjacency_relations_at_role_positions,
     template_role_refinement_radius_px,
 )
 from .template_pitch import refine_placement_pitch_interval
@@ -1353,13 +1352,18 @@ def _fit_seed(
     )
     if lattice_fit is None:
         return None
-    relations = realize_adjacency_relations_at_role_positions(
-        relations,
-        model_role_positions_px=canonical_positions,
-        direction=template.direction,
-        frame_width_px=width,
-        pitch_px=pitch,
-    )
+    # These coordinates were generated from the realized prefixes above.
+    # Subtracting absolute positions again would make the very same measured
+    # gap depend on the phase origin. Check the original interval bounds
+    # without replacing the measurement. SequenceFit checks the forward model.
+    for relation in relations:
+        if isinstance(relation, ContactRelation) or relation.signed_gap_interval_px is None:
+            continue
+        start = 2 * relation.relation_ordinal
+        distance = template.direction * (canonical_positions[start] - canonical_positions[start - 1])
+        if (not relation.signed_gap_interval_px.contains(distance, epsilon=1.0e-9)
+                or not relation.delta_interval_px.contains(width - pitch + distance, epsilon=1.0e-9)):
+            raise ValueError("fixed prefix left its measured adjacency interval")
     fit = SequenceFit(
         template=template,
         phase_lattice_fit=lattice_fit,

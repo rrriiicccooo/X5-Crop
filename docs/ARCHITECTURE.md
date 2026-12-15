@@ -2103,6 +2103,13 @@ physical edge identity；
 `OverlapRelation` 保存两条独立、角色相反且顺序反转的 edge 与 overlap interval。同一 contact 共用线
 只能计作一份 rank support。
 
+直接拟合按固定的实测邻接关系生成各格坐标。共享 W 与过片距离确定后，在
+`template_phase_fitting.py` 中保留生成前缀的原有符号间距及对应修正量。相邻绝对坐标作差只复核
+原间距和修正量的区间，沿用原代表值入区间的 `1e-9` 像素精度。`SequenceFit` 继续检查身份、
+方向和前向几何一致性。避免不同相位下绝对坐标相减的舍入差异将同一实测关系拆成两项竞争。
+校准 Grid 联合求解可在完整范围内给出自己的实现位置，仍由 `realize_adjacency_relations_at_role_positions`
+回写该状态。连续性比较不增加近似相等条件，完整历史记录和区间并集规则不变。报告 schema 为 322。
+
 材料登记的 `SeparatorBandObservation.gap_interval_px` 保留原统计拟合间距，用于原 material 分类和代表；
 它不能作为两个 native 完整坐标的全部物理约束。`separator_material.separator_full_gap_interval` 按同一
 原参考坐标、当前 direction 计算 END／START 完整位置区间的有向差，并与原 band 区间取 hull；独立连接

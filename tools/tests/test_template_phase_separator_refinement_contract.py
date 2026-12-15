@@ -44,6 +44,32 @@ from tools.tests.phase_test_support import _phase_candidate_group
 
 
 class TemplatePhaseSeparatorRefinementContractTest(unittest.TestCase):
+    def test_fixed_measured_gap_does_not_depend_on_absolute_phase_roundoff(self):
+        gap = 19.3
+        delta = gap - 20.
+        relation = SeparatorRelation(
+            relation_ordinal=1,
+            kind=SeparatorRelationKind.NARROW,
+            delta_interval_px=FiniteInterval(-1., 0.),
+            canonical_delta_px=delta,
+            separator_band_observation_id=ObservationId("gap:1"),
+            end_edge_observation_id=ObservationId("edge:1"),
+            next_start_edge_observation_id=ObservationId("edge:2"),
+            signed_gap_interval_px=FiniteInterval(19., 20.),
+            canonical_signed_gap_px=gap,
+        )
+        for phase in (10., 1010.):
+            observations = tuple(edge(f"edge:{index}", phase + offset) for index, offset in enumerate(
+                (0., 100., 100. + gap, 200. + gap, 220. + gap, 320. + gap)))
+            result = fit_template_phase(observations, template(3), adjacency_relations=(relation,))
+            self.assertIsNotNone(result.best)
+            fit = result.best
+            measured, = fit.adjacency_relations
+            self.assertEqual(measured.canonical_signed_gap_px, gap)
+            self.assertEqual(measured.canonical_delta_px, delta)
+            self.assertEqual(measured.signed_gap_interval_px, relation.signed_gap_interval_px)
+            self.assertAlmostEqual(fit.model_role_positions_px[2] - fit.model_role_positions_px[1], gap)
+
     def test_measured_gap_fits_width_without_collapsing_unobserved_pitch(self) -> None:
         pitch = PositiveInterval(115.0, 125.0)
         spec = template(3)

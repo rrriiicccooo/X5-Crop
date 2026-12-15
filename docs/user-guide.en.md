@@ -250,6 +250,8 @@ together on at least two different scan lines. A single shared line cannot locat
 the distance between the edges matches the photo width.
 When two adjacent photos each have a missing edge, X5 Crop also checks the order of the two sides
 of a gap to avoid assigning weak edges to the wrong photos.
+X5 Crop keeps the measured gaps when comparing layouts so that rounding the coordinates
+does not turn one layout into two alternatives.
 For a narrow gap at an angle, X5 Crop looks for matching film base colors along several scan lines and
 checks the whole divider against the original pixels. If a small patch of image detail touches the divider
 and its ownership is uncertain, X5 Crop protects that area in both adjacent frames.
