@@ -248,6 +248,8 @@ X5 Crop checks where a dark band lies to avoid sampling the film leader or a bri
 between photos. If neither edge can be located independently, X5 Crop checks whether both edges appear
 together on at least two different scan lines. A single shared line cannot locate the photo, even if
 the distance between the edges matches the photo width.
+When two adjacent photos each have a missing edge, X5 Crop also checks the order of the two sides
+of a gap to avoid assigning weak edges to the wrong photos.
 For a narrow gap at an angle, X5 Crop looks for matching film base colors along several scan lines and
 checks the whole divider against the original pixels. If a small patch of image detail touches the divider
 and its ownership is uncertain, X5 Crop protects that area in both adjacent frames.

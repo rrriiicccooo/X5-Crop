@@ -394,6 +394,41 @@ class LocalFullWidthRefinementContractTest(unittest.TestCase):
             ),
         )
 
+    def test_two_single_side_completions_cannot_reverse_one_partial_separator(self):
+        for direction in (1, -1):
+            fit = _fit(missing=(1, 2), width=(90., 110.), pitch=(104., 104.),
+                       nominal_gap=(4., 4.), direction=direction)
+            end = _line("end", 100. + 103. * direction, BoundaryRole.END)
+            start = _line("start", 100. + 101. * direction, BoundaryRole.START)
+            ordered = (start, end)[::direction]
+            band = separator("partial", *ordered, FiniteInterval(1.8, 2.2), region_count=2)
+            for observations in (ordered, ordered[::-1]):
+                self.assertEqual(_refine_local_role_bindings(fit, observations, ()).binding_count, 2)
+                result = _refine_local_role_bindings(fit, observations, (band,))
+                self.assertEqual(result.fit, fit)
+                self.assertEqual(result.binding_count, 0)
+                # An independent edge must go to the regular contradiction
+                # check, even when its proposed neighbour has no authority.
+                for edge in observations:
+                    retained = _refine_local_role_bindings(fit, observations, (band,),
+                        intrinsic_coordinate_authority_ids=frozenset((edge.observation_id,)))
+                    self.assertEqual(retained.binding_count, 2)
+            normal = (_line("a", 100. + 101. * direction, BoundaryRole.END),
+                      _line("b", 100. + 103. * direction, BoundaryRole.START))
+            material = separator("normal", *normal[::direction], FiniteInterval(1.8, 2.2), region_count=2)
+            self.assertEqual(_refine_local_role_bindings(fit, normal, (material,)).binding_count, 2)
+
+    def test_reverse_guard_preserves_measured_overlap_and_its_original_bindings(self):
+        from tools.tests.output_fixture_support import _overlap_placement
+
+        fit = _overlap_placement().sequence_fit
+        end = _line("sequence:1", 200., BoundaryRole.END)
+        start = _line("sequence:2", 195., BoundaryRole.START)
+        band = separator("partial", start, end, FiniteInterval(4.8, 5.2), region_count=2)
+        actual = _refine_local_role_bindings(fit, (end, start), (band,))
+        self.assertEqual(actual.fit, fit)
+        self.assertEqual(actual.binding_count, 0)
+
     def test_two_unqualified_lines_need_extent_on_actual_shared_rays(self):
         for direction in (1, -1):
             fit = _fit(count=2, missing=(0, 1), direction=direction)

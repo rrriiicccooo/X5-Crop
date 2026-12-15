@@ -1321,6 +1321,27 @@ def _refine_local_role_bindings(
         return ordinal_roles.contradicts_local_binding(fit.template, index, original(fact.observation_id),
                                                        binding_for(fact), transition_guard_px)
 
+    def reversed_partial_pair(index: int, start: _candidate_model._AnchorFact) -> bool:
+        # Two independent single-side completions may try to use the same
+        # partial band backwards. Neither assignment belongs to the input
+        # fit. Never undo a pre-existing role, atomic pair or explicit gap.
+        nonlocal width_interval_work
+        width_interval_work += 32
+        # SequenceFit already requires both bindings for every measured
+        # adjacency, including contact and overlap.
+        if (not index or fit.role_bindings[index - 1] is not None
+                or fit.role_bindings[index - 2] is None or fit.role_bindings[index + 1] is None):
+            return False
+        end = bindings[index - 1]
+        if (end is None or end.binding_support_id != start.binding_support_id
+                or end.observation_id in intrinsic_coordinate_authority_ids
+                or start.observation_id in intrinsic_coordinate_authority_ids):
+            return False
+        component = component_by_band_id.get(start.binding_support_id)
+        pair = (start.observation_id, end.observation_id)[::fit.template.direction]
+        return (component is not None and component.role_authority_state == EvidenceState.UNAVAILABLE
+                and component.pair_edge_observation_ids == (pair,))
+
     # A source-spanning separator is an atomic END -> material -> START fact.
     # Apply it before individual frame closure so its two sides cannot be
     # mixed with another band interpretation.
@@ -1564,6 +1585,12 @@ def _refine_local_role_bindings(
                     missing_start=True,
                 )
             if candidate is not None and native_pair_possible(candidate, end) and not blocked(start_index, candidate):
+                if reversed_partial_pair(start_index, candidate):
+                    # Each line has only one candidate role. Keep the raw
+                    # evidence and do not retry either completed search.
+                    bound_ids.remove(bindings[start_index - 1].observation_id)
+                    bindings[start_index - 1] = None
+                    continue
                 bind(start_index, candidate)
         elif end is None:
             candidate = unique_missing(
