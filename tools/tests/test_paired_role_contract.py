@@ -10,7 +10,7 @@ from x5crop.detection.photo_geometry.model import BoundaryEvidenceState
 from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from x5crop.detection.photo_geometry.native_paired_roles import (
-    DividerScenePair, DividerSpanConflict,
+    DividerScenePair, DividerSpanConflict, InteriorSceneSideRead,
     PairedExteriorConflict, PairedInteriorWidthConflict, PairedScannerBoundary, paired_scene_parents,
 )
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
@@ -58,6 +58,26 @@ class PairedRoleTest(unittest.TestCase):
             return tuple((Box(x, y, x+2, y+2), ObservationId(f"photo:{x}:{y}")) for x in (10, 20, 28))
         pair = DividerScenePair(1, (ObservationId("fall"), ObservationId("rise")), cells(before), cells(400))
         return replace(self.roles, paired_scene_parents=(), direction=sign, divider_scene_pairs=(pair,))
+
+    def test_connected_scenes_require_every_region_and_keep_each_native_peak(self):
+        cells = tuple((Box(x, y, x+2, y+2), r) for y in (110, 210)*3 for r, x in enumerate((10, 20, 28)))
+        parts = tuple(replace(p, witness_indices=tuple(range(6*i, 6*i+6))) for i, p in enumerate(self.parts))
+        sides = tuple(InteriorSceneSideRead(i//2+1, bool(i%2), (3*i, 3*i+1, 3*i+2)) for i in range(6))
+        for sign in (1, -1):
+            roles = replace(self.roles, direction=sign, compartments=parts, paired_scene_parents=(),
+                original_witnesses=cells, connected_scene_sides=sides,
+                original_scene_parents=tuple(ObservationId(f"cell:{i}") for i in range(len(cells))))
+            fit = self.fit(direction=sign, index=5)
+            (fact,), spent = self.check(fit, fit, roles=roles)
+            self.assertEqual(fact.role_index, 5 if sign > 0 else 0)
+            self.assertFalse(self.check(fit, fit, roles=roles, limit=spent-1)[0])
+            self.assertFalse(self.check(fit, self.fit(direction=sign, index=4), roles=roles)[0])
+            expanded = ((self.ids[0], 10, FiniteInterval(175., 212.)), *self.positions[1:])
+            self.assertFalse(self.check(fit, roles=replace(roles, raw_position_records=expanded))[0])
+            moved = (*cells[:-1], (Box(28, 189, 30, 191), 2))
+            self.assertFalse(self.check(fit, roles=replace(roles, original_witnesses=moved))[0])
+            with self.assertRaises(ValueError):
+                replace(roles, connected_scene_sides=sides[:-1])
 
     def test_two_sided_scenes_need_distinct_cells_and_a_real_pair(self):
         roles = self.divider_roles(1)

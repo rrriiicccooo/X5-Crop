@@ -15,6 +15,9 @@ from .native_aperture_rim import NativeRimHeightRead, measure_native_rim_height
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
 from .native_connected_optical_terminals import ConnectedOpticalTerminalRead, measure_connected_optical_terminals
+from .native_connected_partition_scenes import (
+    ConnectedPartitionSceneRead, complete_scene_sides, measure_connected_partition_scenes,
+)
 from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
@@ -96,8 +99,12 @@ class ConnectedDividerOrdinalRead:
     scene_bounds: tuple[DividerSceneBounds, ...] = ()
     terminal_strip_spans: tuple[tuple[int, int], ...] = ()
     literal_coverage: LiteralStockCoverage | None = None
+    partition_scenes: ConnectedPartitionSceneRead | None = None
 
     def __post_init__(self):
+        if self.partition_scenes is not None and (
+                self.connected_rails is None or self.raw_guards or len(self.divider_rgb_hex) < 2):
+            raise ValueError('partition scenes require the original unguarded optical wall sequence')
         if self.literal_coverage is not None and (
                 len(self.ordered_literal_origins) != 1 or self.raster_contacts
                 or len(self.literal_coverage.divider_intervals) != len(self.divider_rgb_hex)):
@@ -658,7 +665,15 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             whole_photo_coverage, stock_colors, rails, connected_depths, all_edges, bands, additional,
             replay=None if replay is None else replay.scene_apertures)
     bounds = divider_scene_bounds(partition, witnesses, GuardedDividerEvidenceWork(work, *scope_work))
+    scenes = None
+    if not guards:
+        scenes = measure_connected_partition_scenes(source, walls, divider_rgbs, roles, colors, stock_colors,
+            hull, rails, connected_depths, GuardedDividerEvidenceWork(work, *scope_work),
+            replay=None if replay is None else replay.partition_scenes)
+        sides = complete_scene_sides(scenes, roles)
+        if sides:
+            roles = replace(roles, connected_scene_sides=sides)
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
         tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals,
-        rim_height, stock_band, whole_photo_coverage, scene_apertures, scene_bounds=bounds)
+        rim_height, stock_band, whole_photo_coverage, scene_apertures, scene_bounds=bounds, partition_scenes=scenes)
     return read, tuple(colors), partition, roles

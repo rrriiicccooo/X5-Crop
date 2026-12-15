@@ -13,7 +13,8 @@ from .native_material_compartments import (
 )
 from .native_overlap_partner import NativeOverlapPartnerExclusion
 from .native_paired_roles import (
-    DividerScenePair, PairedScannerBoundary, divider_span_conflict, interior_width_conflict, registered_exterior_conflict,
+    DividerScenePair, InteriorSceneSideRead, PairedScannerBoundary, divider_span_conflict, interior_width_conflict,
+    registered_exterior_conflict,
 )
 from .native_terminal_content import (
     NativeSceneRoleRefutation, NativeTerminalContent, project_role_at_cell, raw_role_projection_regions,
@@ -74,8 +75,16 @@ class NativeOrdinalRoleEvidence:
     paired_scanner_boundaries: tuple[PairedScannerBoundary, ...] = ()
     paired_scene_parents: tuple[ObservationId, ...] = ()
     divider_scene_pairs: tuple[DividerScenePair, ...] = ()
+    connected_scene_sides: tuple[InteriorSceneSideRead, ...] = ()
 
     def __post_init__(self):
+        if self.connected_scene_sides and (self.allow_scene_role_refutation or self.divider_scene_pairs
+                or self.verified_terminal_scenes or self.complete_optical_compartments
+                or len(self.compartments) < 3
+                or tuple((s.ordinal, s.increasing_side) for s in self.connected_scene_sides)
+                    != tuple((p.ordinal, high) for p in self.compartments for high in (False, True))
+                or any(len(s.witnesses) != SPATIAL_SUPPORT_REGION_COUNT for s in self.connected_scene_sides)):
+            raise ValueError("connected scenes require both original sides of every photo")
         ordinals = tuple(pair.divider for pair in self.divider_scene_pairs)
         if ordinals and (ordinals != tuple(sorted(set(ordinals))) or ordinals[-1] >= len(self.compartments)
                          or self.allow_scene_role_refutation):
@@ -241,6 +250,20 @@ class NativeOrdinalRoleEvidence:
                 if conflict is not None:
                     return (conflict,), spent
             inside = part.source_normal_extent_px.contains(edge.canonical_position_px)
+            if (inside and self.connected_scene_sides
+                    and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE):
+                increasing = bool(index % 2) == (self.direction > 0)
+                side = self.connected_scene_sides[2 * (part.ordinal - 1) + int(increasing)]
+                cost = 32 * SPATIAL_SUPPORT_REGION_COUNT * (2 + len(shapes) + len(edge.transition_ids))
+                if cost > work_limit - spent:
+                    break
+                spent += cost
+                cells = tuple((self.original_witnesses[i][0], self.original_scene_parents[i])
+                              for i in side.witnesses)
+                conflict = self.scene_role_conflict(index, edge, shapes, cells, increasing,
+                    require_all=True, guard=transition_guard_px, include_original_peaks=True)
+                if conflict is not None:
+                    return (conflict,), spent
             if inside and self.divider_scene_pairs and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE:
                 increasing = bool(index % 2) == (self.direction > 0)
                 cost = 16*len(self.divider_scene_pairs) + 32*SPATIAL_SUPPORT_REGION_COUNT*(

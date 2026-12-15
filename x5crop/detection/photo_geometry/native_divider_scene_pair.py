@@ -12,8 +12,7 @@ from .model import (
 from .native_aperture_raster import _scene_candidate_cells
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
-from .native_film_material import _distance
-from .native_guarded_divider_scenes import InteriorSceneCellRead, _verified_texture
+from .native_guarded_divider_scenes import InteriorSceneCellRead, _positive_scene
 from .native_paired_roles import DividerScenePair
 from .observation_types import SeparatorBandMeasurementBasis, SeparatorMaterialPolarity
 from .template_photo_support import native_sequence_projection
@@ -45,14 +44,6 @@ def _candidates(edge, before, part, cells, traces, guard, reach):
             region = spatial_support_region_index(traces, (box.left+box.right-1)*.5)
             groups[region].append((depth, i))
     return tuple(tuple(i for _, i in sorted(group)) for group in groups)
-
-
-def _positive_scene(pixels, stock, scanner, planes):
-    # Every pixel has to leave the shared RGB hull, brighten relative to
-    # material in its own column and remain below both exterior rails.
-    median = np.median(pixels.reshape(-1, 3), axis=0)
-    return (np.all(pixels < scanner) and _verified_texture(pixels, median, planes, stock, scanner)
-            and np.all(_distance(pixels.reshape(-1, 3).astype(float), planes) > NATIVE_CODE))
 
 
 def measure_divider_scene_pairs(source, query, occupancy, inventory, records, masks, bands, edges, raw,
@@ -141,9 +132,10 @@ def measure_divider_scene_pairs(source, query, occupancy, inventory, records, ma
                     patch = _read_rgb(saved[len(reads)].original_rgb_hex, (box.height, box.width))
                 reads.append(InteriorSceneCellRead(i, _rgb_bytes(patch)))
                 original = medians.get((box, parent))
-                if original is not None and not np.array_equal(np.median(patch.reshape(-1, 3), axis=0), original):
+                median = np.median(patch.reshape(-1, 3), axis=0)
+                if original is not None and not np.array_equal(median, original):
                     raise ValueError("divider scene disagrees with original cell color")
-                if _positive_scene(patch, ceiling[columns], scanner, planes):
+                if _positive_scene(patch, ceiling[columns], scanner, planes, original_color=median):
                     selected.append((box, parent))
                     break
             else:

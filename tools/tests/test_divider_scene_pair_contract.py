@@ -7,7 +7,7 @@ import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis, PositionSource
-from x5crop.detection.photo_geometry.native_divider_scene_pair import _positive_scene
+from x5crop.detection.photo_geometry.native_guarded_divider_scenes import _positive_scene
 from x5crop.detection.photo_geometry.native_paired_roles import DividerScenePair
 from x5crop.detection.photo_geometry.template_feasible_geometry import _divider_scene_limits
 from x5crop.detection.photo_geometry.template_photo_frame_collection import (

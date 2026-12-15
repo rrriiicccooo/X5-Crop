@@ -1,0 +1,74 @@
+"""Tail continuity, measured original cells and complete evidence on both sides."""
+
+from dataclasses import replace
+from types import SimpleNamespace as Record
+import unittest
+
+import numpy as np
+
+from x5crop.domain import Box, ObservationId
+from x5crop.detection.photo_geometry.native_connected_partition_scenes import (
+    ConnectedPartitionSceneRead, _tail_depths, complete_scene_sides, measure_connected_partition_scenes,
+)
+from x5crop.detection.photo_geometry.native_guarded_divider_scenes import (
+    GuardedDividerSceneRead, _inside_original_rails,
+)
+from x5crop.detection.photo_geometry.native_paired_roles import InteriorSceneSideRead
+
+
+class ConnectedPartitionSceneTest(unittest.TestCase):
+    def setUp(self):
+        self.plan = Record(kernels=(4, 8, 2), cell_stride=16, cell_count=4, source_trace_length=78,
+                           row_counts=(48, 48), source_normal_length=128)
+        self.source = np.full((78, 128, 3), 9000, dtype=np.uint16)
+        self.source[:, :20] = 65000
+        self.source[:, -20:] = 65000
+        self.depths = tuple(np.full(4, 20, dtype='<u4') for _ in range(2))
+        self.cell = Box(30, 64, 46, 72)
+
+    def test_read_the_last_full_tile_and_replay_both_rails(self):
+        self.assertFalse(_inside_original_rails(self.cell, self.plan, self.depths))
+        blocks, depths = _tail_depths(self.source, self.plan, self.depths, ())
+        self.assertEqual(len(blocks), 2)
+        self.assertTrue(_inside_original_rails(self.cell, self.plan, depths))
+        saved, replay = _tail_depths(None, self.plan, self.depths, blocks)
+        self.assertEqual(blocks, saved)
+        np.testing.assert_array_equal(replay, depths)
+        with self.assertRaises(ValueError):
+            _tail_depths(None, self.plan, self.depths, blocks[:1])
+
+    def test_no_extrapolation_if_a_single_cut_is_missing_or_moved(self):
+        for position in (0, 23):
+            pixels = self.source.copy()
+            pixels[-14:, :40] = 9000
+            pixels[-14:, :position] = 65000
+            blocks, depths = _tail_depths(pixels, self.plan, self.depths, ())
+            self.assertEqual(len(blocks), 2)
+            self.assertFalse(_inside_original_rails(self.cell, self.plan, depths))
+        for size in (64, 65, 75):
+            self.plan.source_trace_length = size
+            self.assertEqual(_tail_depths(None, self.plan, self.depths, ())[0], ())
+
+    def test_all_regions_and_distinct_parents_must_belong_to_their_own_photo(self):
+        sides = tuple(InteriorSceneSideRead(1 + i//2, bool(i%2), (3*i, 3*i+1, 3*i+2)) for i in range(6))
+        def read(items):
+            return ConnectedPartitionSceneRead((), GuardedDividerSceneRead((), items))
+        roles = Record(compartments=tuple(Record(ordinal=i+1, witness_indices=tuple(range(6*i, 6*i+6)))
+                                         for i in range(3)),
+                       original_witnesses=tuple((Box(4, y, 6, y+2), r) for y in range(0, 60, 10) for r in range(3)),
+                       original_scene_parents=tuple(ObservationId(f"original:{i}") for i in range(18)))
+        self.assertEqual(complete_scene_sides(read(sides), roles), sides)
+        for changed in (sides[:-1], sides[::-1], (*sides[:-1], replace(sides[-1], witnesses=(15, 16))),
+                        (*sides[:-1], replace(sides[-1], witnesses=(0, 16, 17))),
+                        (*sides[:-1], replace(sides[-1], witnesses=(17, 16, 15)))):
+            self.assertFalse(complete_scene_sides(read(changed), roles))
+        roles.original_scene_parents = (*roles.original_scene_parents[:-1], roles.original_scene_parents[0])
+        self.assertFalse(complete_scene_sides(read(sides), roles))
+
+    def test_different_exteriors_or_unpaid_work_cannot_read_any_scene(self):
+        wall = Record(exact_anchor=Record(exterior_rgb=(1, 2, 3)), material=np.ones((2, 128), dtype=bool))
+        other = Record(exact_anchor=Record(exterior_rgb=(1, 2, 4)))
+        roles = Record(compartments=(1, 2, 3), original_witnesses=())
+        for walls in ((wall,), (wall, other), (wall, wall)):
+            self.assertIsNone(measure_connected_partition_scenes(None, walls, (), roles, (), None, None,
+                Record(plan=self.plan), self.depths, Record(reserve=lambda *a, **kw: False)))

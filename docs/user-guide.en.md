@@ -82,6 +82,9 @@ TIFFs automatically once every fixed crop preserves the whole photo and passes t
 When a dark line inside a photo looks like a divider, the program checks image detail on both sides of the
 measured film gap. Once photo order is clear, this detail can also help locate indistinct edges. Each fixed-size
 crop must still preserve the whole photo and pass the margin checks.
+For photos near the end of a scan, the program can check the last few rows or columns for image detail.
+If the image continues past a sharp change in brightness, it can rule out a crop that ends there.
+When the photo position remains uncertain, it keeps the original scan for review.
 When photo order is confirmed and more than one short-axis interpretation remains, the program can verify scanner
 background column by column from the measured dividers. It writes fixed-size TIFF crops when every window protects
 each viable photo extent and passes the content protection and margin checks.

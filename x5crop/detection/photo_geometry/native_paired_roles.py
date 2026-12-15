@@ -185,6 +185,13 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit):
     return PairedInteriorWidthConflict(index, identity, direction, native, extent, width.minimum, guard), visits
 
 @dataclass(frozen=True, slots=True)
+class InteriorSceneSideRead:
+    ordinal: int
+    increasing_side: bool
+    witnesses: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class DividerScenePair:
     """Separate original content cells on the two sides of one confirmed stock wall."""
     divider: int

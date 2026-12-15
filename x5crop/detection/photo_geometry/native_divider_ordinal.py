@@ -18,6 +18,7 @@ from .native_clipped_optical_ordinals import (
     ClippedOpticalCompartmentRead, clipped_optical_terminal_plan, measure_clipped_optical_compartments,
 )
 from .native_compartment_work import NativeCompartmentStage
+from .native_connected_partition_scenes import complete_scene_sides
 from .native_contact_separator import (
     _both_rails_reach_exterior, _complete_stock_core, _observe_stock_color,
     reserve_spectral_contact_core,
@@ -226,6 +227,10 @@ class DividerOrdinalMeasurement:
                     or len(self.roles.verified_terminal_scenes) != SPATIAL_SUPPORT_REGION_COUNT)):
             raise ValueError("single exposure lost its original scene or edge")
         interior = () if self.connected_optical is None else self.connected_optical.interior_stock_faces
+        scenes = None if self.connected_optical is None else self.connected_optical.partition_scenes
+        if (self.roles.connected_scene_sides != complete_scene_sides(scenes, self.roles)
+                or scenes is not None and self.partition.unassigned):
+            raise ValueError("connected scene roles lost their original stock partition")
         if (tuple(item.pair for item in self.divider_scenes if item.pair is not None) != self.roles.divider_scene_pairs
                 or self.divider_scenes and (self.paired_scenes is None or not all(r.used_optical_rails for r in self.dividers)
                     or any(not 1 <= item.divider <= len(self.dividers) or item.pair is not None and (
