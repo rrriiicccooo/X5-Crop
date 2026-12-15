@@ -524,6 +524,8 @@ class GoldAnalysisContractTest(unittest.TestCase):
         self.assertEqual(failure["unsafe_frame_diagnostics"], records[0]["frame_candidate_geometry_diagnostics"])
         self.assertEqual(summary["count_variant_candidate_safety_mismatch_count"], 1)
         self.assertEqual(summary["count_variant_proposal_safety_mismatch_count"], 1)
+        self.assertEqual(summary["count_variant_shared_frame_count"], 1)
+        self.assertEqual(summary["count_variant_shared_frame_unsafe_counts"], {"proposal": 1, "candidate": 1})
 
     def test_same_source_shared_error_keeps_blank_offset_and_absent_candidate(self):
         small, large = (self._analysis_record(
@@ -535,10 +537,7 @@ class GoldAnalysisContractTest(unittest.TestCase):
             expansion_px_by_side={"sequence_start": -1.5, "cross_low": None})
         larger_frame = large["frame_proposal_geometry_diagnostics"][0]
         larger_frame.update(frame_index=2, expansion_px_by_side={"sequence_start": -1.25, "cross_low": 3.0})
-        summary = _summary((large, small), {"fixture": True})
-        self.assertEqual(summary["count_variant_shared_frame_count"], 1)
-        self.assertEqual(summary["count_variant_shared_frame_unsafe_counts"], {"proposal": 1, "candidate": 1})
-        variant, = summary["count_variant_diagnostics"]
+        variant, = gold_analysis._count_variant_diagnostics((large, small))
         self.assertFalse(variant["proposal_safety_mismatch"])
         self.assertFalse(variant["candidate_safety_mismatch"])
         shared, = variant["shared_frames"]
