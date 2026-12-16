@@ -350,6 +350,8 @@ def _match_roles(
             return ()
         begin = bisect_left(centers, expected - corridor)
         end = bisect_right(centers, expected + corridor)
+        if begin == end:
+            return ()
         values = tuple(
             item
             for item in direct[begin:end]
@@ -368,7 +370,7 @@ def _match_roles(
         # measured native coordinate from the same already-registered role
         # corridor. Retain every native alternative and atomic separator
         # endpoint; only search-only aggregate guides yield here.
-        if any(item.intrinsic_coordinate_basis for item in values):
+        if values and any(item.intrinsic_coordinate_basis for item in values):
             values = tuple(item for item in values
                            if potential_coordinate_role_matches(
                                item.potential_coordinate_role_mask, role.role_index, len(roles)))
@@ -506,14 +508,14 @@ def _match_roles(
     for end_role, start_role in adjacency_roles:
         end_expected = expected_positions[end_role.role_index]
         start_expected = expected_positions[start_role.role_index]
-        end_candidates = {
-            item.observation_id: item
-            for item in candidates(end_role, end_expected)
-        }
-        start_candidates = {
-            item.observation_id: item
-            for item in candidates(start_role, start_expected)
-        }
+        end_candidates = {item.observation_id for item in candidates(end_role, end_expected)
+                          if item.observation_id in separator_ids}
+        if not end_candidates:
+            continue
+        start_candidates = {item.observation_id for item in candidates(start_role, start_expected)
+                            if item.observation_id in separator_ids}
+        if not start_candidates:
+            continue
         compatible_pairs = tuple(
             (left, right)
             for left, right in optional_separator_pairs
@@ -549,6 +551,8 @@ def _match_roles(
         slot_roles = tuple(reversed(slot_roles))
     frame_width_center = (frame_width.minimum + frame_width.maximum) / 2.0
     for start_role, end_role in slot_roles:
+        if start_role.role_index in used_roles and end_role.role_index in used_roles:
+            continue
         start_expected = expected_positions[start_role.role_index]
         end_expected = expected_positions[end_role.role_index]
         starts = tuple(
@@ -561,9 +565,11 @@ def _match_roles(
             for item in candidates(end_role, end_expected)
             if item.observation_id not in separator_ids
         )
-        end_ids = {item.observation_id for item in ends}
+        if not starts and not ends:
+            continue
+        end_ids = {item.observation_id for item in ends} if starts else set()
         pairs: list[tuple[_candidate_model._AnchorFact, _candidate_model._AnchorFact]] = []
-        for start in starts:
+        for start in starts if end_ids else ():
             target = start.coordinate_px + direction * frame_width_center
             insertion = bisect_left(centers, target)
             for index in range(insertion - 2, insertion + 3):
@@ -600,9 +606,10 @@ def _match_roles(
             (start_role, start_expected, starts),
             (end_role, end_expected, ends),
         ):
-            compatible = tuple(
-                item for item in compatible if item.observation_id not in used
-            )
+            # Candidates already exclude used observations. Only a newly
+            # selected start could have consumed an end in this same slot.
+            if role is end_role and starts and compatible:
+                compatible = tuple(item for item in compatible if item.observation_id not in used)
             if not compatible:
                 continue
             chosen = unique_dominant(

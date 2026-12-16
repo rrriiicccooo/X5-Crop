@@ -212,7 +212,33 @@ def _registered_trace_intervals(measurement_sets):
             for trace, ownership in zip(item.query.trace_positions_px,
                     item.query.transition_ownership_intervals_px, strict=True):
                 by_trace[trace].append((ownership, item.query.query_id))
-    return tuple((trace, tuple(by_trace[trace])) for trace in trace_positions)
+    if not trace_positions:
+        return ()
+    # A rectangular registered query often gives every trace exactly the
+    # same ordered ownership and query IDs. Check the inputs once, before
+    # processing the different corridors of this fit.
+    first = tuple(by_trace[trace_positions[0]])
+    rows = []
+    for trace in trace_positions:
+        own = tuple(by_trace[trace])
+        rows.append((trace, first if own == first else own))
+    return tuple(rows)
+
+
+def _corridor_coverage(trace_intervals, required):
+    if not trace_intervals:
+        return ()
+    trace, initial = trace_intervals[0]
+    first = _trace_coverage(trace, required, initial)
+    result = [first]
+    for trace, intervals in trace_intervals[1:]:
+        if intervals is initial:
+            result.append(AdjacencyTraceCoverage(
+                trace, first.covering_query_ids, first.covered_intervals_px, first.required_coordinate_count,
+                first.covered_coordinate_count, first.complete))
+        else:
+            result.append(_trace_coverage(trace, required, intervals))
+    return tuple(result)
 
 
 class AdjacencyCoveragePreparation:
@@ -245,8 +271,7 @@ class AdjacencyCoveragePreparation:
         if coverage is not None:
             return coverage
         self.preparation_count += 1
-        coverage = tuple(_trace_coverage(trace, required, intervals)
-            for trace, intervals in self._trace_intervals)
+        coverage = _corridor_coverage(self._trace_intervals, required)
         if len(self._corridors) < self.maximum_corridors:
             self._corridors[required] = coverage
         return coverage
@@ -304,8 +329,7 @@ def _coverage(fit, measurement_sets, directly_observed_ordinals, input_preparati
             max(left.maximum, right.maximum),
         )
         required_per_trace = _integer_coordinate_count(required)
-        trace_coverage = (tuple(_trace_coverage(trace, required, intervals)
-            for trace, intervals in trace_intervals) if input_preparation is None
+        trace_coverage = (_corridor_coverage(trace_intervals, required) if input_preparation is None
             else input_preparation.for_interval(required))
         covered_trace_count = sum(item.complete for item in trace_coverage)
         covered_coordinate_count = sum(

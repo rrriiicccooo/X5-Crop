@@ -41,6 +41,19 @@ _LANE_PROOF_PATHS = (
     ("common_h_output", "photo_frame_cross", "assessments", None, "cross_input", "photo_frame_measurement_scope"),
     ("fixed_window_center_review", "parent_placement", "sequence_fit"),
     ("retained_adjacency_assessments", None, "fit"),
+    ("phase_competition_scopes", None),
+    ("phase_competition_scopes", None, "source_domain"),
+    ("complete_phase_output", "scopes", None),
+    ("complete_phase_output", "scopes", None, "source_domain"),
+    ("complete_phase_output", "members", None, "admission", "source_domain"),
+    ("complete_phase_output", "members", None, "local_fit"),
+    ("complete_phase_output", "members", None, "phase_assessment", "best"),
+    ("complete_phase_output", "members", None, "adjacency", "fit"),
+    ("complete_phase_output", "members", None, "placement", "sequence_fit"),
+    ("complete_phase_output", "members", None, "adjacency_propagation", "input_fit"),
+    ("complete_phase_output", "guarded_enclosing", "groups", None, "leaves", None, "placement", "sequence_fit"),
+    ("common_h_output", "placements", None, "global_lattice_authority"),
+    ("template_alignment", "global_lattice_authority"),
 )
 _MAX_PROOF_LIST_ENTRIES = 8192
 _MAX_SHARED_ENCODINGS = 1024

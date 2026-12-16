@@ -383,6 +383,22 @@ class ReportWriteViewContractTest(unittest.TestCase):
                 if budget:
                     self.assertEqual(sum(node is measurement for node in encoded), 1)
 
+    def test_complete_competition_shares_only_the_same_source_and_fit_objects(self):
+        domain = {"bounds": [0.0, 128.5], "name": "胶片"}
+        scope = {"source_domain": domain, "members": [1, 2]}
+        fit = {"coordinates": [0.0, 300.25]}
+        other = {"coordinates": [-0.0, 300.25]}
+        members = [{"admission": {"source_domain": domain}, "local_fit": fit,
+                    "phase_assessment": {"best": fit}, "placement": {"sequence_fit": other}}]
+        record = {"photo_geometry": {"lanes": [{"phase_competition_scopes": [scope],
+                  "complete_phase_output": {"scopes": [scope], "members": members}}]}}
+        with patch.object(outputs._REPORT_JSON, "encode", wraps=outputs._REPORT_JSON.encode) as encoder:
+            chunks = outputs._encode_shared_report_sections(record)
+        self.assertEqual(b"".join(chunks), _json_text(record).encode("utf-8"))
+        nodes = [call.args[0] for call in encoder.call_args_list]
+        self.assertEqual(sum(v is domain for v in nodes), 1)
+        self.assertEqual(sum(v is fit for v in nodes), 1)
+
     def test_optimized_jsonl_does_not_append_before_every_chunk_encodes(self):
         measurement = {"value": "边界"}
         result = {"photo_geometry": {"lanes": [{

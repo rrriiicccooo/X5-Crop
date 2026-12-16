@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
 
 from tools.tests.template_test_support import (
     phase_sequence_measurement,
@@ -18,6 +19,25 @@ from x5crop.domain import FiniteInterval
 
 
 class AdjacencyCoveragePreparationContractTest(unittest.TestCase):
+    def test_only_equal_ownership_rows_share_clipping_and_keep_each_trace_identity(self):
+        from x5crop.detection.photo_geometry import template_adjacency_coverage as coverage
+
+        common = phase_sequence_measurement("common", FiniteInterval(0., 100.), trace_positions_px=(1, 2, 3, 4))
+        other = phase_sequence_measurement("other", FiniteInterval(0., 100.), trace_positions_px=(3,))
+        extra = phase_sequence_measurement("missing", FiniteInterval(0., 100.),
+                                           trace_positions_px=(5,), complete=False)
+        rows = coverage._registered_trace_intervals((common, other, extra))
+        interval = FiniteInterval(15.25, 92.75)
+        expected = tuple(coverage._trace_coverage(t, interval, own) for t, own in rows)
+        with patch.object(coverage, "_trace_coverage", wraps=coverage._trace_coverage) as clip:
+            actual = coverage._corridor_coverage(rows, interval)
+        self.assertEqual(actual, expected)
+        self.assertEqual(clip.call_count, 3)
+        self.assertEqual(tuple(v.trace_position_px for v in actual), (1, 2, 3, 4, 5))
+        self.assertEqual(actual[2].covering_query_ids, ("query:common", "query:other"))
+        self.assertFalse(actual[-1].complete)
+        self.assertEqual(coverage._corridor_coverage((), interval), ())
+
     @staticmethod
     def _fixture():
         fit = placement_sequence(phase_template(3))
