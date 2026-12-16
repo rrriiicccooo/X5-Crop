@@ -40,6 +40,7 @@ class CrossNativeProjectionBudgetContractTest(unittest.TestCase):
         lane = SimpleNamespace(native_continuity=None,measurement_sets=measurements,
             width_axis=BoundaryAxis.X,height_axis=BoundaryAxis.Y,
             width_authority_px=FiniteInterval(0.0,100.0),
+            coarse_support=SimpleNamespace(shared_direction=None),
             lane=SimpleNamespace(scan_canvas=SimpleNamespace(axis_scales=SimpleNamespace(
                 height_axis_px_per_mm=PositiveInterval.exact(1.0)))))
         source = SimpleNamespace(height_state=SimpleNamespace(
@@ -68,6 +69,7 @@ class CrossNativeProjectionBudgetContractTest(unittest.TestCase):
                     photo_support_maximum_work_units=bound,**kwargs)
             registration.assert_called_once()
             self.assertEqual(registration.call_args.kwargs["seed_bindings"], (top, bottom))
+            self.assertIsNone(registration.call_args.kwargs["source_direction"])
 
     def test_member_ledger_consumes_projection_work_without_recharging_shared_base(self):
         original = PhaseMemberOutputWork(cross_context_count=1)
@@ -96,7 +98,7 @@ class CrossNativeProjectionBudgetContractTest(unittest.TestCase):
             native_continuity=None, measurement_sets=measurements, sequence_edges=(),
             width_axis=BoundaryAxis.X, height_axis=BoundaryAxis.Y,
             width_authority_px=FiniteInterval(0.0, 100.0),
-            coarse_support=SimpleNamespace(enclosing_support=None),
+            coarse_support=SimpleNamespace(enclosing_support=None, shared_direction=None),
             measurement_plan=SimpleNamespace(cross_bounds=SimpleNamespace(max_compatible_pairs=64)),
             lane=SimpleNamespace(
                 domain=SimpleNamespace(work_box=extent),
@@ -168,7 +170,7 @@ class CrossNativeProjectionBudgetContractTest(unittest.TestCase):
             trace_positions_px=(10,50,90))) for purpose in (QueryPurpose.TOP_CORRIDOR,QueryPurpose.BOTTOM_CORRIDOR))
         lane = SimpleNamespace(native_continuity=None,measurement_sets=measurements,
             width_axis=BoundaryAxis.X,height_axis=BoundaryAxis.Y,width_authority_px=FiniteInterval(0.0,100.0),
-            coarse_support=SimpleNamespace(enclosing_support=None),
+            coarse_support=SimpleNamespace(enclosing_support=None, shared_direction=None),
             lane=SimpleNamespace(scan_canvas=SimpleNamespace(axis_scales=SimpleNamespace(
                 height_axis_px_per_mm=PositiveInterval.exact(1.0)))))
         source = SimpleNamespace(height_state=SimpleNamespace(
