@@ -250,6 +250,37 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
             weak if index == role_index else edge for index, edge in enumerate(edges)))
         return fit, phase_input, analysis
 
+    def test_initial_projection_rechecks_old_anchors_before_local_roles_and_pays_for_the_solver(self):
+        from x5crop.detection.photo_geometry.template_initial_projection import PhaseMemberInitialProjection
+        from x5crop.detection.photo_geometry.template_phase_projection import (
+            CandidateProjectionWorkBoundError, candidate_projection_work_bound,
+        )
+        from x5crop.detection.photo_geometry.template_phase_membership import fixed_member_projection_preserves_bindings
+
+        fit, inputs, _ = self._with_weak_role(5)
+        calls = CandidateProjectionWork()
+        ordinary, pending = _project_late_local_candidate(fit, inputs, allow_direct_rank=True)
+        self.assertIsNone(pending)
+        self.assertEqual(ordinary, fit)
+        estimate = candidate_projection_work_bound(fit, len(inputs.observations), len(inputs.separator_bands))
+        with self.assertRaises(CandidateProjectionWorkBoundError):
+            _project_late_local_candidate(fit, inputs, allow_direct_rank=True, projection_work=calls,
+                initial_registered_projection=True, available_projection_work_units=estimate-1)
+        self.assertEqual(calls.direct_fit_count + calls.nominal_grid_solve_count, 0)
+        projected, receipt = _project_late_local_candidate(fit, inputs, allow_direct_rank=True,
+            projection_work=calls, initial_registered_projection=True)
+        self.assertIsNotNone(projected)
+        self.assertTrue(fixed_member_projection_preserves_bindings(fit, projected, receipt))
+        self.assertIsNone(projected.role_bindings[5])
+        self.assertIsNotNone(fit.role_bindings[5])
+        self.assertEqual(tuple(r.role_index for r in receipt.projected_out_bindings), (5,))
+        record = PhaseMemberInitialProjection("raw", 0, "registered", receipt, projected, calls.direct_fit_count,
+            calls.nominal_grid_solve_count, calls.nominal_grid_solve_success_count)
+        with self.assertRaises(ValueError):
+            replace(record, registered_scope_id="raw")
+        with self.assertRaises(ValueError):
+            replace(record, direct_fit_count=0, grid_solve_count=0, grid_success_count=0)
+
     def test_new_adjacency_keeps_certified_unavailable_anchor_as_provenance(self):
         fit, phase_input, analysis = self._with_weak_role(5)
         output, projection, work = self._project(fit, phase_input, analysis)

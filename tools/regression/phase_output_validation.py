@@ -127,7 +127,8 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
         refit = member.adjacency_propagation
         stock = member.stock_band_completion
         completion = getattr(member, "width_completion", None)
-        states = (parent.input_fit, parent.projected_fit, member.local_fit,
+        initial = getattr(member, 'initial_projection', None)
+        states = (parent.input_fit, parent.projected_fit if initial is None else initial.projected_fit, member.local_fit,
                   None if member.projection_snapshot is None else member.projection_snapshot.checked_fit,
                   None if refit is None else refit.input_fit, None if refit is None else refit.output_fit,
                   None if stock is None else stock.propagation.input_fit,
@@ -331,6 +332,35 @@ def _check_raster_sizes(proof, divider, original_edges, read_proof):
                     raise ValueError("raster window lost an original member budget")
 
 
+def _check_initial_projections(lane, proof, divider):
+    from x5crop.detection.photo_geometry.template_initial_projection import initial_projection_bounds, initial_mapping_allowed
+    from x5crop.detection.photo_geometry.template_phase_output import PhaseMemberOutputGap
+
+    optical = None if divider is None else divider.connected_optical
+    raster = None if optical is None else optical.raster_texture
+    if raster is None or not raster.scene_parents:
+        if any(m.initial_projection is not None for m in proof.members):
+            raise ValueError("historical projection lost the independent raster partition")
+        return
+    registered = next((s for s in proof.scopes if s.scope_id == lane['current_competition_scope_id']), None)
+    for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
+        attempt = member.initial_projection
+        expected = initial_mapping_allowed(scope, producer, registered)
+        if attempt is None:
+            if (expected and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in member.gaps
+                    and not (PhaseMemberOutputGap.PROJECTION_NOT_EVALUATED in member.gaps and member.local_fit is None
+                             and member.phase_assessment is None and member.placement is None)):
+                raise ValueError("missing initial registered projection for a historical mapping")
+            continue
+        if (not expected or attempt.registered_scope_id != registered.scope_id
+                or registered.source_domain.native_ordinal_roles != divider.roles):
+            raise ValueError("historical member changed the registered measurement source")
+        visits, peak = initial_projection_bounds(producer.input_fit, registered,
+            len(lane['sequence_polarity_views']['baseline_observations']), len(lane['separator_bands']))
+        if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
+            raise ValueError("historical member changed its registered projection charge")
+
+
 def read_common_phase_selection(lane, *, read_proof):
     """Bind a production selection to its full proof and original native ordinals."""
     selection = lane.get("common_phase_selection")
@@ -356,6 +386,7 @@ def read_common_phase_selection(lane, *, read_proof):
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
+    _check_initial_projections(lane, proof, divider)
     if any(member.width_completion is not None or member.raster_protection is not None for member in proof.members):
         if divider is None or not lane.get("sequence_polarity_views"):
             raise ValueError("member completion lost its native scanner observations")

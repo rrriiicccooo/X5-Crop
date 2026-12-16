@@ -5252,6 +5252,26 @@ W、H，扫描短轴长度不能用作照片高度。最终窗口再次逐格覆
 128 次线性开销。普通报告校验分组、共同开销下界、上述原始尺寸和窗口及逐成员实际预算；
 开发验证另从原图重测。未决成员仍阻止自动出片。
 
+**早期排列的首次原图核验**（报告 schema 342）
+
+截断分隔已取得上述完整逐格分区时，早期记录可能生成于原测线登记之前。这些记录原本没有
+做过直接边界资格投影。只有原输入残差、锚点权限、片夹和源域均通过，原作用域与当前作用域
+的格式、方向、格数、原邻接、比例、片夹和相位限制完全一致，才允许补做一次。原输入须没有
+原测线查询、标定 Grid 或接触和重叠观察，源域只允许增补同源登记的照片序号。两作用域均不得
+超限或另有相位锚点上限。另有分隔中心或相位配对的输入不适用。已做过投影的成员不重试。
+
+保留生产者的原始记录。用该成员的初始绑定和登记的原图事实独立计算，不能引用其他成员的
+投影、局部绑定、裁切或 W。先核验已有锚点、原始分隔和 Grid 重叠反证，检查原格序、整数偏移、
+残差和实测邻接，再从保留的锚点重建相位证据。首次投影失败时保留失败和原始输入，仍需独立
+物理反证才可排除。局部补边、后续邻接拟合、被退出边的原观测和同格宽度检查都包含这一步的
+结果。后续边界可使用另一条有独立资格的观测。补宽时不能恢复同位置已退出的同一观测。
+
+记 R 为角色数，N 为原生边、分隔、接触和重叠观察总数，Q 为查询数，T 为每次查询的测线数，
+C 为 `R(1+T)(1+Q)`。每个符合前提的成员在求解前另付一次固定成员投影上限及
+`4096+8R(N+R)+32C` 次。临时空间 `16384+2048R+1024N+256C` 字节，另保留
+`8192+3072R` 字节。原证据分组另按实际登记，直接拟合和 Grid 求解合计至多一次。
+普通报告复核原成员、当前测量来源、退出边、求解记录和费用。开发验证另从输入重新计算。
+
 上述原图分区还可核验一种完整假设是否必然穿过整道分隔。仍须内格、未连接且无偏移的同一直接锚点、
 对侧未绑定、完整原峰、相邻无接触或重叠。仅有两区的锚点不能单独证明坐标或排除解释。其参考线须为
 原图中线。把全部变体在锚点处的模型区间并入前述原生包络，用格式和各变体宽度的并集外推另一侧，
@@ -6515,6 +6535,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/template_projection_input_review.py` | 原三十份 Review 空位内的原 projection input 选择、完整 member 来源与纯 metadata 工作／存储 receipt |
 | `photo_geometry/template_intrinsic_review_refit.py`、`template_phase_review.py` | 原 compose 失败后的单次固定 intrinsic 重拟合、完整反证、独立初始 source/Cross Review 上下文与有界物化；不参与 canonical competition 或 Gate |
 | `photo_geometry/template_phase_membership.py`、`template_phase_output.py` | 完整 producer 成员、独立 W/H/Cross 资格、完整共同窗口以及独立共同输出身份；原相位竞争保持 |
+| `photo_geometry/template_initial_projection.py` | 首次原图核验的同源条件、原成员身份和额外工作量 |
 | `photo_geometry/template_guarded_phase_output.py` | 独立原分区保护、全部历史成员各自的完整短轴外框及逐组合预算的共同固定窗口 |
 | `photo_geometry/native_aperture_compartments.py`、`native_compartment_work.py` | 原 TIFF 分隔、终端与照片分区的独立关联；完整来源工作和继续存活的测量记账 |
 | `photo_geometry/native_aperture_raster.py`、`native_aperture_terminals.py`、`native_material_direct_rails.py` | 直接观察的片带末端、局部片基与两侧外缘、原分隔双边实测关联 |

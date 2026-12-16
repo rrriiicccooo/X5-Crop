@@ -1,0 +1,99 @@
+"""Project a historical mapping that predates registered strip measurements, exactly once."""
+
+from dataclasses import dataclass, replace
+
+from .template_model import SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity
+from .template_phase_membership import _validate_projection_for_fit, fixed_member_projection_preserves_bindings
+from .template_phase_model import PhaseCandidateAuthorityProjection, PhaseCandidateProjectionBasis
+from .template_phase_projection import candidate_projection_work_bound
+
+
+def initial_mapping_allowed(scope, member, registered):
+    """Only the later observation set is shared. No later placement or projection is an input."""
+    if (registered is None or registered.scope_id == scope.scope_id or not registered.projection_evaluated
+            or scope.projection_evaluated or scope.bound_exceeded or registered.bound_exceeded
+            or scope.input_context is None or registered.input_context is None
+            or scope.phase_anchor_authority_ceiling is not None or registered.phase_anchor_authority_ceiling is not None
+            or scope.template != registered.template or scope.phase_authority_px != registered.phase_authority_px
+            or scope.holder_span_px != registered.holder_span_px or scope.adjacency_relations != registered.adjacency_relations
+            or registered.source_domain is None or registered.source_domain.native_ordinal_roles is None
+            or scope.source_domain != replace(registered.source_domain, native_ordinal_roles=None)
+            or member.projection is not None or member.projected_fit is not None
+            or not member.input_residual_compatible or not member.holder_admitted
+            or member.source_domain_admitted is not True or not member.phase_anchor_ceiling_satisfied):
+        return False
+    data = registered.input_context
+    return bool(data.sequence_measurement_query_ids and not data.separator_center_source_ids
+                and not data.separator_phase_support_ids and scope.input_context == replace(data,
+                    sequence_measurement_query_ids=(), calibrated_nominal_grid_prior=None,
+                    contact_observation_ids=(), overlap_observation_ids=()))
+
+
+def registered_inputs_match(registered, phase_input):
+    data = registered.input_context
+    traces = registered.source_domain.native_ordinal_roles.compartments
+    return (registered.source_domain == phase_input.source_domain and data.max_observations == phase_input.max_observations
+            and registered.template == phase_input.template and data.scale_px_per_mm == phase_input.scale_px_per_mm
+            and registered.phase_authority_px == phase_input.phase_authority_px and not phase_input.separator_center_source_ids
+            and data.calibrated_nominal_grid_prior == phase_input.calibrated_nominal_grid_prior
+            and data.sequence_measurement_query_ids == tuple(m.query.query_id for m in phase_input.sequence_measurement_sets)
+            and data.contact_observation_ids == tuple(o.observation_id for o in phase_input.contact_edge_observations)
+            and data.overlap_observation_ids == tuple(o.observation_id for o in phase_input.overlap_edge_pair_observations)
+            and bool(traces) and all(len(m.query.trace_positions_px) == len(traces[0].original_trace_bounds)
+                               for m in phase_input.sequence_measurement_sets))
+
+
+def initial_projection_bounds(fit, registered, observations, bands):
+    """One authority and fit pass, every registered overlap and separator, and every coverage corridor."""
+    data = registered.input_context
+    queries = len(data.sequence_measurement_query_ids)
+    traces = len(registered.source_domain.native_ordinal_roles.compartments[0].original_trace_bounds)
+    roles = len(fit.role_bindings)
+    rows = observations + bands + len(data.overlap_observation_ids) + len(data.contact_observation_ids)
+    corridors = roles * (1+traces) * (1+queries)
+    visits = 4096 + 8*roles*(rows+roles) + 32*corridors
+    temporary = 16384 + 2048*roles + 1024*rows + 256*corridors
+    return visits + candidate_projection_work_bound(fit, observations, bands), temporary
+
+
+def initial_projection_retained_bytes(roles):
+    return 8192 + 3072*roles
+
+
+@dataclass(frozen=True)
+class PhaseMemberInitialProjection:
+    scope_id: str
+    record_ordinal: int
+    registered_scope_id: str
+    projection: PhaseCandidateAuthorityProjection
+    projected_fit: SequenceFit | None
+    direct_fit_count: int
+    grid_solve_count: int
+    grid_success_count: int
+
+    def __post_init__(self):
+        counts = self.direct_fit_count, self.grid_solve_count, self.grid_success_count
+        expected = {PhaseCandidateProjectionBasis.DIRECT_BINDINGS: (0, 0, 0),
+                    PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID: (0, 1, 1)}
+        if (not self.scope_id or not self.registered_scope_id or self.registered_scope_id == self.scope_id
+                or type(self.record_ordinal) is not int or self.record_ordinal < 0
+                or any(type(n) is not int or n not in (0, 1) for n in counts)
+                or self.direct_fit_count + self.grid_solve_count > 1 or self.grid_success_count > self.grid_solve_count
+                or self.projection.eligible != (self.projected_fit is not None)
+                or self.projection.eligible and counts != expected.get(self.projection.basis, (1, 0, 0))):
+            raise ValueError("initial projection lost its historical member, outcome or solve counts")
+
+    def validate_member(self, scope, member, registered):
+        if (not initial_mapping_allowed(scope, member, registered)
+                or (self.scope_id, self.record_ordinal, self.registered_scope_id)
+                   != (scope.scope_id, member.record_ordinal, registered.scope_id)):
+            raise ValueError("initial projection changed its member or observation source")
+        before, after = member.input_fit, self.projected_fit
+        _validate_projection_for_fit(before, after, self.projection)
+        if after is None:
+            return
+        required = {adjacency_relation_evidence_identity(item) for item in before.adjacency_relations
+                    if not isinstance(item, SeparatorRelation) or item.is_measured}
+        if (not fixed_member_projection_preserves_bindings(before, after, self.projection)
+                or not required.issubset(adjacency_relation_evidence_identity(item) for item in after.adjacency_relations)):
+            raise ValueError("initial projection changed original anchors or an existing measured relation")

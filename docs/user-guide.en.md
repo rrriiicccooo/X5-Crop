@@ -102,7 +102,9 @@ of complete photos in the same arrangement. It accepts a new edge only when a me
 the neighboring photo and a fresh width measurement agrees.
 When the top or bottom edge remains uncertain, the program can check whether the fixed crop covers
 the entire scanned height. If the scan cuts through the end of a gap, the program can also measure
-photo height from the top and bottom edges of an interior frame. It keeps neighboring photos out of the
+photo height from the top and bottom edges of an interior frame. For arrangements found early in the scan,
+it can check the original edges against the completed measurements before looking for missing edges.
+It keeps neighboring photos out of the
 margin where possible. Narrow gaps may leave part of a neighboring photo in the margin, but the crop
 must preserve the entire current photo. Each remaining arrangement must pass its own checks, and all arrangements
 must share a safe set of crops.

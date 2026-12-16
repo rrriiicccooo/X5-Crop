@@ -32,6 +32,7 @@ from .template_adjacency_topology import (
     assess_phase_candidate_adjacency,
     AdjacencyContinuityKind,
     observe_adjacency_continuity,
+    unbound_registered_adjacency_counterevidence,
 )
 from .template_lattice_authority import (
     assess_global_lattice_authority,
@@ -47,6 +48,7 @@ from .template_phase_membership import fixed_member_projection_preserves_binding
 from .template_nominal_grid_model import NativeNominalGridTerminalLimit
 from .template_phase_model import (
     PhaseCandidateAuthorityProjection,
+    PhaseCandidateProjectionBasis,
     PhaseCandidateProjectionOutcome,
     PhaseFailureKind,
     PhaseFitResult,
@@ -370,10 +372,13 @@ def _project_late_local_candidate(
     projection_work: _projection.CandidateProjectionWork | None = None,
     available_projection_work_units: int | None = None,
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
+    initial_registered_projection: bool = False,
 ) -> tuple[SequenceFit | None, PhaseCandidateAuthorityProjection | None]:
-    """Yield unsupported late local bindings back to this candidate's lattice.
+    """Project one fixed mapping before or after local binding.
 
-    Candidate projection runs before local relation analysis.  Local
+    The explicit initial pass is for measurements registered after the
+    original candidate was recorded. It cannot use a fitted W and must
+    recheck the original separator and overlap evidence. By default, local
     refinement must remain free to bind registered lines while topology is
     being derived, but a short line that still lacks coordinate authority
     after that analysis cannot become output geometry merely because it was
@@ -438,7 +443,9 @@ def _project_late_local_candidate(
         and phase_input.calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED
         and any(fit.role_bindings[i] is None and fit.role_bindings[i + 1] is None
                 for i in range(0, len(fit.role_bindings), 2)))
-    needs_joint_refit = relation_refit or missing_nominal_state or terminal_refit or optical_refit
+    if initial_registered_projection and (relation_refit or terminal_refit or source_frame_width_authority is not None):
+        raise ValueError("an initial projection cannot borrow a later width, relation or terminal")
+    needs_joint_refit = initial_registered_projection or relation_refit or missing_nominal_state or terminal_refit or optical_refit
     if authority.state != EvidenceState.UNAVAILABLE and not needs_joint_refit:
         return fit, None
     unsupported_bindings = tuple(
@@ -503,6 +510,12 @@ def _project_late_local_candidate(
     )
     from .template_pitch import registered_separator_center_sources
 
+    if initial_registered_projection:
+        from .template_residual import derive_candidate_separator_relations
+
+        # This mapping predates the registered measurement pass. Derive
+        # relations on its original roles, before adding any local ones.
+        relations = derive_candidate_separator_relations(fit, authority, _support.bands, pitch)
     projected, projection = _projection.project_candidate_to_authorized_direct_roles(
         _candidate_model._BoundFit(fit, True),
         authority,
@@ -534,7 +547,8 @@ def _project_late_local_candidate(
             or projected.fit.phase_lattice_fit.integer_slot_offset
                 != fit.phase_lattice_fit.integer_slot_offset
             or (not fixed_member_projection_preserves_bindings(fit, projected.fit, projection)
-                if relation_refit or optical_refit else projected.fit.role_bindings != fit.role_bindings)
+                if initial_registered_projection or relation_refit or optical_refit
+                else projected.fit.role_bindings != fit.role_bindings)
             or not {adjacency_relation_evidence_identity(item) for item in fit.adjacency_relations
                     if not isinstance(item, SeparatorRelation) or item.is_measured}.issubset(
                         {adjacency_relation_evidence_identity(item) for item in relations})):
@@ -557,6 +571,20 @@ def _project_late_local_candidate(
                 "template phase residual compatibility limit"
             ),
         )
+    if initial_registered_projection and projected is not None:
+        grid = projection.basis == PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
+        coverage = assess_adjacency_observation_coverage(projected.fit, phase_input.sequence_measurement_sets,
+                                                         directly_observed_ordinals=())
+        conflicts = unbound_registered_adjacency_counterevidence(projected.fit, phase_input.observations, coverage,
+            phase_input.overlap_edge_pair_observations if grid else (), separator_bands=_support.bands,
+            separator_support=_support.resolution, direct_role_authority=authority, source_domain=domain)
+        if conflicts:
+            outcome = (PhaseCandidateProjectionOutcome.ADJACENCY_MATERIAL_CONFLICT
+                       if any(isinstance(row, SeparatorBandObservation) for _, row in conflicts)
+                       else PhaseCandidateProjectionOutcome.CALIBRATED_NOMINAL_GRID_CONFLICT)
+            return None, replace(projection, outcome=outcome, basis=None,
+                reason="registered adjacency conflicts before local refinement: "
+                       + ", ".join(f"{i}={row.observation_id}" for i, row in conflicts))
     return None if projected is None else projected.fit, projection
 
 
