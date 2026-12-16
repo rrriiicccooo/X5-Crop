@@ -99,10 +99,12 @@ class BracketedReferenceTest(unittest.TestCase):
 
 class PartitionFaceTest(unittest.TestCase):
     def test_cut_plan_respects_previous_reads_and_source_end(self):
-        bounds = tuple(Record(extent=Box(0, i, 100, i+300)) for i in (40, 450, 900))
-        plan = _face_plan(bounds, (1300, 100), (8, 16, 2), ((418, 439),))
-        self.assertEqual(plan, ((22, 38), (342, 358), (440, 448), (752, 768)))
-        self.assertFalse(_face_plan(bounds, (1300, 100), (8, 16, 2), ((418, 445),)))
+        bounds = tuple(Record(extent=Box(0, i, 100, i+300)) for i in (40, 490, 900))
+        plan = _face_plan(bounds, (1300, 100), (8, 16, 2), ((458, 479),))
+        self.assertEqual(plan, ((22, 38), (342, 358), (480, 488), (792, 808)))
+        self.assertFalse(_face_plan(bounds, (1300, 100), (8, 16, 2), ((458, 485),)))
+        crowded = (bounds[0], Record(extent=Box(0, 450, 100, 750)), bounds[-1])
+        self.assertFalse(_face_plan(crowded, (1300, 100), (8, 16, 2), ((418, 439),)))
         self.assertFalse(_face_plan(bounds[1:], (1300, 100), (8, 16, 2), ()))
 
     def test_signed_scene_uses_first_transition_and_all_regions(self):
