@@ -81,7 +81,7 @@ from .template_phase_model import (
 from .template_phase_observations import _refine_local_role_bindings
 from .template_initial_projection import (
     PhaseMemberInitialProjection, initial_mapping_allowed, initial_projection_bounds, initial_projection_retained_bytes,
-    material_pair_candidate, original_measurement_scope, registered_inputs_match,
+    material_pair_candidate, measured_stripe_anchor, original_measurement_scope, registered_inputs_match,
 )
 from .template_phase_projection import (
     CandidateProjectionWork, CandidateProjectionWorkBoundError, candidate_projection_work_bound,
@@ -105,6 +105,7 @@ from .template_phase_admission import (
 )
 from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
+from .native_stripe_width import StripeSceneConflict, refute_stripe_start, stripe_window_contains_proof
 from .template_projection_snapshots import PhaseProjectionSnapshot
 from .template_registration import LOCAL_CROSS_REFINEMENT_CACHE_BYTES, LocalCrossRefinementCache
 from .template_photo_support_reuse import MAX_RETAINED_BYTES as PHOTO_SUPPORT_REUSE_BYTES, PhotoDomainSupportPreparation
@@ -477,7 +478,7 @@ def _member_retained_bytes(proof, role_count):
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
         + sum(3072 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
-              if isinstance(item, PartitionReferenceConflict))
+              if isinstance(item, (PartitionReferenceConflict, StripeSceneConflict)))
         + sum(4096 + 512*len(item.crossing.traces) if isinstance(item, PairedInteriorWidthConflict)
               and isinstance(item.crossing, OriginalTraceWidthCrossing)
               else 4096 if isinstance(item, PairedInteriorWidthConflict)
@@ -798,7 +799,8 @@ class PhaseMemberOutputProof:
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
-                                      | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict, ...] = ()
+                                      | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
+                                      | StripeSceneConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -976,7 +978,7 @@ class PhaseMemberOutputProof:
                 PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED in self.gaps):
             raise ValueError('phase member lost its native photo compartment contradiction')
         refutation = phase_member_physical_refutation(self.adjacency, native_grid, self.compartment_role_conflicts)
-        if pair is not None:
+        if pair is not None or initial is not None and initial.stripe_anchor is not None:
             # A failure of this sufficient, conditional construction cannot
             # dispose of the original producer or any of its obligations.
             refutation = None
@@ -1045,6 +1047,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     snapshot = None
     initial_projection = initial_calls = None
     initial_fit = member.projected_fit
+    prior_fit = None
     original_projection = member.projection
     compartment = getattr(lane, 'native_aperture_compartments', None)
     guarded = getattr(lane, 'guarded_raster_ordinals', None)
@@ -1169,6 +1172,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 lane.phase_input.sequence_measurement_sets, guard=transition_guard, work_limit=work_limit-spent)
             return (() if contradiction is None else (contradiction,)), spent + charge
         if not conflicts and bound_partition is not None:
+            if bound_partition.stripe_width_ready:
+                conflict, charge = refute_stripe_start(bound_partition, variants, raw_edges,
+                                                       transition_guard, work_limit-spent)
+                spent += charge
+                if conflict is not None:
+                    return (conflict,), spent
             if bound_partition.connected_optical.raster_texture is not None:
                 stock = _raster_stock(bound_partition)
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
@@ -1201,7 +1210,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         nonlocal compartment_role_conflicts, work
         if ((ordinal_roles is not None or terminal_protections) and not work.native_compartment_check_work_units and gaps
                 and not outputs and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in gaps):
-            early_variants = (member.input_fit, *(state for state in (initial_fit, local,
+            early_variants = (member.input_fit, *(state for state in (prior_fit, initial_fit, local,
                 None if snapshot is None else snapshot.checked_fit, late_output,
                 None if propagation is None else propagation.output_fit,
                 None if stock_band_completion is None else stock_band_completion.propagation.input_fit,
@@ -1347,6 +1356,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             and initial_mapping_allowed(scope, member, original_registration)):
         registered = original_registration
     project_initial = unprojected and registered is not None and initial_mapping_allowed(scope, member, registered)
+    stripe = (measured_stripe_anchor(scope, member, texture_partition)
+              if independently_restored_roles and material_qualification_bands is None else None)
+    if stripe is not None:
+        registered = scope
+        prior_fit = member.projected_fit
+        project_initial = True
     if (pair is None and not project_initial
             and not (member.input_residual_compatible if unprojected else member.projected_residual_compatible)):
         gaps.append(PhaseMemberOutputGap.RESIDUAL_INCOMPATIBLE)
@@ -1358,8 +1373,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if not member.phase_anchor_ceiling_satisfied:
         gaps.append(PhaseMemberOutputGap.PHASE_ANCHOR_CEILING_UNAVAILABLE)
     fit = pair.seed(member.input_fit) if pair is not None else (
-        member.input_fit if unprojected else member.projected_fit)
-    if independently_restored_roles:
+        member.input_fit if unprojected or stripe is not None else member.projected_fit)
+    if independently_restored_roles and stripe is None:
         fit, restored_native_roles = restore_compartment_local_roles(
             fit, member.input_fit, independently_restored_roles)
     def inputs_for(own_fit):
@@ -1395,7 +1410,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             available_projection_work_units=visits+group_bound, initial_registered_projection=True)
         initial_projection = PhaseMemberInitialProjection(scope.scope_id, member.record_ordinal, registered.scope_id,
             original_projection, initial_fit, initial_calls.direct_fit_count, initial_calls.nominal_grid_solve_count,
-            initial_calls.nominal_grid_solve_success_count, pair)
+            initial_calls.nominal_grid_solve_success_count, pair, stripe)
         visits, _ = initial_projection_bounds(fit, registered, len(phase_input.observations),
                                                len(phase_input.separator_bands), attempt=initial_projection)
         work = replace(work, initial_projection_work_units=visits, peak_temporary_bytes=max(work.peak_temporary_bytes, peak))
@@ -1595,7 +1610,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         + provenance_check_bound)
     retired = frozenset()
     if ordinal_roles is not None and removed:
-        variants = tuple(state for state in (member.input_fit, initial_fit, local, projected,
+        variants = tuple(state for state in (member.input_fit, prior_fit, initial_fit, local, projected,
             None if propagation is None else propagation.output_fit,
             None if stock_band_completion is None or stock_band_completion.propagation.output_fit is None
                 else stock_band_completion.propagation.input_fit,
@@ -1731,7 +1746,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         pending_work += (direct_role_input_preparation.lookup_count - native_before[0]
             + direct_role_input_preparation.preparation_count - native_before[1])
     if ordinal_roles is not None or terminal_protections:
-        variants = (member.input_fit, *(state for state in (initial_fit, local, projected,
+        variants = (member.input_fit, *(state for state in (prior_fit, initial_fit, local, projected,
             None if propagation is None else propagation.output_fit,
             None if stock_band_completion is None or stock_band_completion.propagation.output_fit is None
                 else stock_band_completion.propagation.input_fit,
@@ -2453,12 +2468,19 @@ def _contained_ordinal_witness_counts(proof, evidence):
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
         checks = 64 * len(proof.members)
-        faces = evidence.connected_optical.partition_scenes.width_read.faces
+        optical = evidence.connected_optical
+        faces = (optical.stripe_width.positions if evidence.stripe_width_ready
+                 else tuple(f.position_px for f in optical.partition_scenes.width_read.faces))
         for i, output in enumerate(proof.common_outputs[::direction][:2]):
             start, end = faces[2*i:2*i+2]
             axis = 0 if evidence.width_axis == BoundaryAxis.X else 1
             positions = tuple(pt[axis] for pt in output.required_source_footprint)
-            if min(positions) > start.position_px.minimum or max(positions) < end.position_px.maximum:
+            if min(positions) > start.minimum or max(positions) < end.maximum:
+                return None
+        if evidence.stripe_width_ready:
+            checks += (256*len(proof.members)*(1+len(compartments)) + 32*len(optical.paired_texture.confirmed))
+            if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+                    or not stripe_window_contains_proof(proof, evidence)):
                 return None
     elif isinstance(evidence, DividerOrdinalMeasurement):
         if not (evidence.guarded_aperture_ready or evidence.terminal_aperture_ready):

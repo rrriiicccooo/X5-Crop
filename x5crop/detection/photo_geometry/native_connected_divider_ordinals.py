@@ -45,7 +45,8 @@ from .native_optical_compartments import (
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_partition_width import measure_partition_width
-from .native_stripe_face import StripeFace, measure_stripe_faces
+from .native_stripe_face import StripeFace, measure_stripe_partition
+from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
@@ -112,12 +113,20 @@ class ConnectedDividerOrdinalRead:
     scan_end: ScanEndRead | None = None
     raster_texture: RasterStripTexture | None = None
     stripe_faces: tuple[StripeFace, ...] = ()
+    stripe_width: StripeWidthRead | None = None
 
     def __post_init__(self):
         if self.stripe_faces and (self.paired_texture is None or not self.paired_texture.regional_chains
                 or len({f.edge_id for f in self.stripe_faces}) != len(self.stripe_faces)
                 or len({f.role_index for f in self.stripe_faces}) != len(self.stripe_faces)):
             raise ValueError('signed stripe faces lost the complete ordered texture partition')
+        if self.stripe_width is not None:
+            ends = [f.edge_id for f in self.stripe_faces if f.divider_ordinal == 2 and f.stock_after]
+            if (len(ends) != 1 or self.stripe_width.evidence is not None and self.stripe_width.edge_ids[-1] != ends[0]
+                    or self.paired_texture is None or not any(
+                        r.ordinal == 1 and r.scene_parent_id == self.stripe_width.scene_parent and r.separate_from_stock
+                        for r in self.paired_texture.confirmed)):
+                raise ValueError('independent widths lost their original scene or registered interior face')
         if self.raster_texture is not None and (self.paired_texture is not None
                 or len(self.raster_contacts) != len(self.divider_rgb_hex)
                 or (self.raster_texture.signed_plan is None) != any(wall.clipped for wall in self.raster_contacts)
@@ -712,14 +721,15 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
             hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage)
-        stripe_faces = measure_stripe_faces(query, shape, template, walls, stripe_intervals, stripe_medians,
-                                             stock, texture, edges, raw, measurements, additional)
+        stripe_faces, stripe_width = measure_stripe_partition(query, shape, template, walls, stripe_intervals,
+            stripe_medians, stock, texture, edges, raw, measurements, additional,
+            source=source, replay=None if replay is None else replay.stripe_width)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
             terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal,
-            raster_texture=raster_texture, stripe_faces=stripe_faces)
+            raster_texture=raster_texture, stripe_faces=stripe_faces, stripe_width=stripe_width)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

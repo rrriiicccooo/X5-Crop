@@ -10,7 +10,7 @@ from x5crop.domain import FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
-from x5crop.detection.photo_geometry.native_stripe_face import _same_line, measure_stripe_faces
+from x5crop.detection.photo_geometry.native_stripe_face import _same_line, measure_stripe_partition
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 
 
@@ -48,8 +48,8 @@ class StripeFaceTest(unittest.TestCase):
         self.work = NativeCompartmentBudget('source', 'lane', available_value_visits=visits,
                                            persistent_input_bytes=0, maximum_temporary_bytes=memory)
         template = Row(count=3, direction=direction, gap_prior_px=FiniteInterval(8., 32.))
-        return measure_stripe_faces(self.query, (144, 64), template, self.walls, ((0, 144),),
-            (self.rows*2).tobytes().hex(), self.stock, self.texture, self.edges, self.raw, (self.measurement,), self.work)
+        return measure_stripe_partition(self.query, (144, 64), template, self.walls, ((0, 144),),
+            (self.rows*2).tobytes().hex(), self.stock, self.texture, self.edges, self.raw, (self.measurement,), self.work)[0]
 
     def test_distinct_original_windows_use_the_same_lattice_in_both_directions(self):
         faces = self.faces()

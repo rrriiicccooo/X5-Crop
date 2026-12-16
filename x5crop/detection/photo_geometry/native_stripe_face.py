@@ -117,7 +117,16 @@ def _same_line(region, contacts, radius):
     return True
 
 
-def _join(contacts, edges, raw, query, registered, radius, high, role):
+def _joint_contacts(contacts, channels):
+    for group in zip(*(contacts[c] for c in channels), strict=True):
+        lo = max(row[2].minimum for row in group)
+        hi = min(row[2].maximum for row in group)
+        if lo > hi:
+            return
+        yield group[0][0], group[0][1], FiniteInterval(lo, hi)
+
+
+def _join(contacts, edges, raw, query, registered, radius, high, role, *, local=True):
     # Resolve the physical identity before testing which edge needs help.
     matches = {}
     for e in edges:
@@ -129,27 +138,47 @@ def _join(contacts, edges, raw, query, registered, radius, high, role):
     if len(matches) != 1:
         return None
     edge, channels = next(iter(matches.values()))
+    joint = contacts[channels[0]]
+    if len(channels) > 1:
+        joint = tuple(_joint_contacts(contacts, channels))
+        if len(joint) != len(contacts[channels[0]]) or not _same_line(edge.physical_line_region, joint, radius):
+            return None
     points = tuple(raw.get(i) for i in edge.transition_ids)
-    if (edge.measurement_basis != Basis.DIRECT_TRACE or edge.sequence_connection_constraint is not None
+    regions = independent_spatial_support_count(query.trace_positions_px, edge.trace_coordinates_px)
+    if (edge.measurement_basis not in (Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE)
+            or edge.sequence_connection_constraint is not None
             or edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.qualified_anchor_roles != (role,)
-            or independent_spatial_support_count(query.trace_positions_px, edge.trace_coordinates_px)
-            != MINIMUM_INDEPENDENT_SUPPORT_REGIONS
-            or any(p is None or registered.get(i) != p or (p.transition_id, p.polarity) != (i, edge.polarity)
+            or regions < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+            or local and (regions != MINIMUM_INDEPENDENT_SUPPORT_REGIONS or edge.measurement_basis != Basis.DIRECT_TRACE)
+            or any(p is None or registered.get(i) != p or p.transition_id != i or local and p.polarity != edge.polarity
                    for p, i in zip(points, edge.transition_ids, strict=True))
             or len({p.query_id for p in points}) != 1
             or tuple(p.trace_coordinate_px for p in points) != edge.trace_coordinates_px):
         return None
+    if not local:
+        by_trace = {t: interval for t, _, interval in joint}
+        for point in points:
+            # The recorded polarity is the central gray gradient. A tone-
+            # detected peak with a subthreshold gradient still has its raw
+            # two-sided tone and interval. Never override a supported reversal.
+            if edge.polarity * (point.right_tone_mean-point.left_tone_mean) <= 1:
+                return None
+            if point.polarity != edge.polarity:
+                span = by_trace.get(point.trace_coordinate_px)
+                if (point.gradient_z >= SPEC.gradient_z_minimum or point.tone_z < SPEC.tone_or_texture_z_minimum
+                        or span is None or not span.contains(point.canonical_coordinate_px)):
+                    return None
     return edge.observation_id, channels
 
 
-def measure_stripe_faces(query, shape, template, walls, stripe_intervals, medians, stock, texture, edges, raw,
-                         measurements, work):
-    """No placement coordinates. Only an interior photo with two registered walls can gain a role."""
+def measure_stripe_partition(query, shape, template, walls, stripe_intervals, medians, stock, texture, edges, raw,
+                             measurements, work, *, source=None, replay=None):
+    """Measure faces and, when both sides are available, two independent widths."""
     if texture is None or not texture.regional_chains or len(stripe_intervals) != 1:
-        return ()
+        return (), None
     sampling = _stock_trace_sampling(query, shape)
     if sampling is None:
-        return ()
+        return (), None
     radius, step, _ = sampling
     scale = query.boundary_axis_scale_px_per_mm.maximum
     small = math.ceil(SPEC.local_window_px(scale)/step)
@@ -159,7 +188,7 @@ def measure_stripe_faces(query, shape, template, walls, stripe_intervals, median
     n, length = len(traces), past-first
     if (len(medians) != 24*n*length or len(walls)+1 != template.count or not 0 < small < broad
             or any(a+2*radius >= b for a, b in zip(traces, traces[1:]))):
-        return ()
+        return (), None
     faces = 2*(len(walls)-1)
     sites = n*length
     planes = len(stock.planes)
@@ -170,11 +199,11 @@ def measure_stripe_faces(query, shape, template, walls, stripe_intervals, median
     # ends of every stripe and all channels, including competing edges.
     clips = 3*4*n*(vertices + (4*n+1)*len(edges))
     visits = 8192 + 64*original + (64+16*planes)*sites + faces*(
-        n*(32*length+512*small*broad) + 32*clips + 128*size)
+        n*(32*length+512*small*broad) + 32*(clips + 4*n*(vertices+4*n+1)) + 128*size)
     keep = 4096 + faces*(2048 + 512*n)
     scratch = keep + 8192 + 128*sites + 32*planes*length + 1024*(size+vertices+n) + 256*original
     if not work.reserve(NativeCompartmentStage.MATERIAL_FACE_SAMPLE, visits, scratch, retain=keep):
-        return ()
+        return (), None
     # An anchor window and the baseline may have different search limits.
     # Require the original completed query on the identical native lattice.
     def lattice(q):
@@ -188,6 +217,7 @@ def measure_stripe_faces(query, shape, template, walls, stripe_intervals, median
     mask = np.stack([_distance(row, hull) == 0 for row in rows])
     reach = math.ceil(template.gap_prior_px.maximum/step)
     found = []
+    first_start = None
     for ordinal, wall in enumerate(walls, 1):
         for high in (True, False):
             if ordinal == (1 if high else len(walls)):
@@ -200,6 +230,8 @@ def measure_stripe_faces(query, shape, template, walls, stripe_intervals, median
             index = 2*divider - int(end)
             match = _join(hits, edges, raw, query, registered, radius, high,
                           BoundaryRole.END if end else BoundaryRole.START)
+            if ordinal == 1 and not high:
+                first_start = hits
             if match is None:
                 continue
             edge_id, channels = match
@@ -211,4 +243,14 @@ def measure_stripe_faces(query, shape, template, walls, stripe_intervals, median
             fact = ObservationId(physical_fact_id("stripe-material-face", query.query_id, stock.observation_id,
                 ordinal, high, edge_id))
             found.append(StripeFace(ordinal, high, index, edge_id, fact, channels, contacts))
-    return tuple(found) if len({f.edge_id for f in found}) == len(found) else ()
+    if len({f.edge_id for f in found}) != len(found):
+        return (), None
+    end_face = next((f for f in found if f.divider_ordinal == 2 and f.stock_after), None)
+    width = None
+    if (end_face is not None and first_start and any(
+            e.polarity == 1 and e.trace_coordinates_px == traces and e.measurement_basis == Basis.DIRECT_TRACE
+            for e in edges)):
+        from .native_stripe_width import measure_stripe_width
+        width = measure_stripe_width(query, shape, template, walls[0], stock, texture, edges, raw, registered,
+            rows, mask, first, first_start, end_face, work, scratch-keep, source=source, replay=replay)
+    return tuple(found), width

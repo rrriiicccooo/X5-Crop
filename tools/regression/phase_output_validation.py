@@ -98,7 +98,8 @@ def _recorded_role_variants(parent, member):
     stock = member.stock_band_completion
     completion = getattr(member, "width_completion", None)
     initial = getattr(member, 'initial_projection', None)
-    states = (parent.input_fit, parent.projected_fit if initial is None else initial.projected_fit, member.local_fit,
+    prior = parent.projected_fit if initial is not None and initial.stripe_anchor is not None else None
+    states = (parent.input_fit, prior, parent.projected_fit if initial is None else initial.projected_fit, member.local_fit,
               None if member.projection_snapshot is None else member.projection_snapshot.checked_fit,
               None if refit is None else refit.input_fit, None if refit is None else refit.output_fit,
               None if stock is None else stock.propagation.input_fit,
@@ -137,6 +138,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
 
 
 def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_scale=None):
+    from x5crop.detection.photo_geometry.native_stripe_width import StripeSceneConflict, refute_stripe_start
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.native_paired_roles import (
         PairedExteriorConflict, PairedInteriorWidthConflict, interior_width_conflict,
@@ -144,7 +146,7 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
     )
 
     claims = [(member, item) for member in proof.members for item in member.compartment_role_conflicts
-              if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict))]
+              if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, StripeSceneConflict))]
     if not claims:
         return
     optical = None if divider is None else divider.connected_optical
@@ -169,6 +171,13 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
         parent = sources[member.scope_id, member.record_ordinal]
         fits = _recorded_role_variants(parent, member)
         limit = member.work.native_compartment_check_work_units
+        if isinstance(claim, StripeSceneConflict):
+            if width_scale is None or texture is None:
+                raise ValueError("leading edge lost its native scale or scene")
+            expected, _ = refute_stripe_start(divider, fits, edges, spec.local_window_px(width_scale)//2, limit)
+            if claim != expected:
+                raise ValueError("leading edge changed its maximum physical reach or center witness")
+            continue
         if isinstance(claim, PairedInteriorWidthConflict):
             edge = edges.get(claim.observation_id)
             if edge is None or width_scale is None:
@@ -391,7 +400,8 @@ def _check_partition_sizes(proof, divider, edges):
 
 def _check_initial_projections(lane, proof, divider, read_proof, edges):
     from x5crop.detection.photo_geometry.template_initial_projection import (
-        initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, original_measurement_scope,
+        initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, measured_stripe_anchor,
+        original_measurement_scope,
     )
     from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair, pair_check_bounds
     from x5crop.detection.photo_geometry.template_phase_output import (
@@ -401,6 +411,24 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
 
     optical = None if divider is None else divider.connected_optical
     raster = None if optical is None else optical.raster_texture
+    if divider is not None and divider.stripe_width_ready:
+        for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
+            attempt = member.initial_projection
+            if member.work.material_pair_work_units:
+                raise ValueError("stripe anchor cannot borrow a raster material pair")
+            if attempt is None:
+                if (member.physical_refutation is None and not member.gaps
+                        and measured_stripe_anchor(scope, producer, divider) is not None):
+                    raise ValueError("stripe anchor lost its registered projection")
+                continue
+            if (attempt.stripe_anchor is None or attempt.stripe_anchor != measured_stripe_anchor(scope, producer, divider)
+                    or attempt.registered_scope_id != scope.scope_id):
+                raise ValueError("stripe anchor changed its measurement source or roles")
+            visits, peak = initial_projection_bounds(producer.input_fit, scope, len(edges),
+                                                      len(lane['separator_bands']), attempt=attempt)
+            if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
+                raise ValueError("stripe anchor lost its projection cost")
+        return 0
     if raster is None or not raster.scene_parents:
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
             raise ValueError("historical projection lost the independent raster partition")

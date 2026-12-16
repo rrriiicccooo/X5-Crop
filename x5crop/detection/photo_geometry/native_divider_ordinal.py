@@ -117,13 +117,26 @@ class DividerOrdinalMeasurement:
     @property
     def width_evidence(self):
         optical = self.connected_optical
+        if self.stripe_width_ready:
+            return optical.stripe_width.evidence
         width = None if optical is None else optical.width or optical.terminal_width
         if width is None and self.partition_width_ready:
             return optical.partition_scenes.width_read.evidence
         return None if width is None else width.evidence
 
     @property
+    def stripe_width_ready(self):
+        optical = self.connected_optical
+        return (optical is not None and optical.stripe_width is not None and optical.stripe_width.evidence is not None
+                and optical.paired_texture is not None and bool(optical.paired_texture.regional_chains)
+                and len(optical.paired_texture.regional_chains[0]) == len(self.partition.compartments)
+                and bool(self.roles.original_witnesses) and not self.partition.unassigned
+                and optical.width is None and optical.terminal_width is None)
+
+    @property
     def partition_width_ready(self):
+        if self.stripe_width_ready:
+            return True
         optical = self.connected_optical
         scenes = None if optical is None else optical.partition_scenes
         return (scenes is not None and scenes.width_read is not None and scenes.width_read.evidence is not None
@@ -253,6 +266,14 @@ class DividerOrdinalMeasurement:
         terminal_spans = () if self.connected_optical is None else self.connected_optical.terminal_strip_spans
         texture = None if self.connected_optical is None else self.connected_optical.paired_texture
         reads = () if texture is None else texture.terminal_reads
+        if self.connected_optical is not None and self.connected_optical.stripe_width is not None:
+            width = self.connected_optical.stripe_width
+            if (texture is None or not texture.regional_chains or self.partition.unassigned
+                    or width.evidence is not None and (not self.stripe_width_ready
+                        or (width.evidence.source_id, width.evidence.lane_id) != (self.source_id, self.lane_id)
+                        or not any(f.edge_id == width.edge_ids[3] and f.stock_after and f.divider_ordinal == 2
+                                   for f in self.connected_optical.stripe_faces))):
+                raise ValueError("leading stripe widths lost their independent source positions")
         if self.connected_optical is not None and self.connected_optical.stripe_faces:
             parts = self.partition.compartments
             for f in self.connected_optical.stripe_faces:

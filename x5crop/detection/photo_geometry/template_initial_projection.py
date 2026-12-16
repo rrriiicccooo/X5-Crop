@@ -1,8 +1,8 @@
-"""Project a historical mapping that predates registered strip measurements, exactly once."""
+"""Recheck a historical mapping once when independent registered strip measurements become available."""
 
 from dataclasses import dataclass, replace
 
-from ...domain import EvidenceState
+from ...domain import EvidenceState, FiniteInterval, ObservationId
 from .template_adjacency_coverage import unpaired_ordinals
 from .template_model import (
     SequenceBindingUse, SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity,
@@ -144,6 +144,81 @@ def initial_projection_retained_bytes(roles):
     return 8192 + 3072*roles
 
 
+@dataclass(frozen=True, slots=True)
+class StripeAnchorCheck:
+    """Recheck a single original anchor against two adjacent, fully registered photo widths."""
+
+    edge_ids: tuple[ObservationId, ...]
+    positions: tuple[FiniteInterval, ...]
+    face_id: ObservationId
+
+    def matches(self, scope, member, registered):
+        projection = member.projection
+        context = scope.input_context
+        original, projected = member.input_fit, member.projected_fit
+        if (registered is not scope or not scope.projection_evaluated or scope.bound_exceeded
+                or scope.phase_authority_px is not None or scope.phase_anchor_authority_ceiling is not None
+                or scope.adjacency_relations or scope.source_domain is None or scope.source_domain.native_ordinal_roles is None
+                or context is None or not context.sequence_measurement_query_ids
+                or context.separator_phase_support_ids or context.separator_center_source_ids
+                or not member.input_residual_compatible or not member.projected_residual_compatible
+                or not member.holder_admitted or member.source_domain_admitted is not True
+                or not member.phase_anchor_ceiling_satisfied or projected is None or projection is None
+                or not projection.eligible or projection.basis != PhaseCandidateProjectionBasis.DIRECT_RANK_THREE
+                or any(f.adjacency_relations or f.frame_width_inference is not None
+                       or f.calibrated_nominal_grid_fit_state is not None for f in (original, projected))
+                or original.template.count < 3 or len(self.edge_ids) != 4 or len(set(self.edge_ids)) != 4
+                or len(self.positions) != 4 or not self.face_id
+                or any(a.maximum >= b.minimum for a, b in zip(self.positions, self.positions[1:]))):
+            return False
+        direction = original.template.direction
+        role = 3 if direction > 0 else len(original.role_bindings)-4
+        before = original.role_bindings
+        after = projected.role_bindings
+        facts = projection.input_direct_role_authority
+        end = self.positions[1]
+        return (all(b is None or b.use == SequenceBindingUse.PHASE_ANCHOR for b in before)
+            and tuple(None if b is None else b.observation_id for b in before[::direction][:4])
+                == (self.edge_ids[0], None, *self.edge_ids[2:])
+            and after == before[:role] + (None,) + before[role+1:]
+            and facts.state == EvidenceState.UNAVAILABLE and facts.unsupported_role_indices == (role,)
+            and tuple((b.role_index, b.observation_id) for b in projection.projected_out_bindings)
+                == ((role, self.edge_ids[-1]),)
+            and all(f.model_full_role_intervals_px[::direction][1].minimum <= end.minimum
+                    and end.maximum <= f.model_full_role_intervals_px[::direction][1].maximum
+                    for f in (original, projected)))
+
+    def check_projection(self, member, attempt):
+        from .template_direct_role_authority import DirectRoleAuthorityBasis
+
+        authority = attempt.projection.input_direct_role_authority
+        old = member.projection.input_direct_role_authority
+        role, = old.unsupported_role_indices
+        if (attempt.projection.basis != PhaseCandidateProjectionBasis.DIRECT_BINDINGS
+                or attempt.projected_fit != member.input_fit or authority.state != EvidenceState.SUPPORTED
+                or len(old.facts) != len(authority.facts)):
+            return False
+        return all(a == b if a.role_index != role else
+            b == replace(a, state=EvidenceState.SUPPORTED, bases=(DirectRoleAuthorityBasis.NATIVE_COMPARTMENT_FACE,),
+                         supporting_native_compartment_face_ids=(self.face_id,))
+            for a, b in zip(old.facts, authority.facts, strict=True))
+
+
+def measured_stripe_anchor(scope, member, divider):
+    if (divider is None or not divider.stripe_width_ready or member.projection is None
+            or scope.source_domain is None or scope.source_domain.native_ordinal_roles != divider.roles
+            or (member.input_fit.template.direction, member.input_fit.template.count)
+                != (divider.direction, len(divider.roles.compartments))):
+        return None
+    measurement = divider.connected_optical.stripe_width
+    role = 3 if divider.direction > 0 else len(member.input_fit.role_bindings)-4
+    ids = divider.material_face_role_ids.get((role, measurement.edge_ids[-1]), ())
+    if len(ids) != 1:
+        return None
+    check = StripeAnchorCheck(measurement.edge_ids, measurement.positions, ids[0])
+    return check if check.matches(scope, member, scope) else None
+
+
 @dataclass(frozen=True)
 class PhaseMemberInitialProjection:
     scope_id: str
@@ -155,13 +230,15 @@ class PhaseMemberInitialProjection:
     grid_solve_count: int
     grid_success_count: int
     protected_pair: MaterialPairProtection | None = None
+    stripe_anchor: StripeAnchorCheck | None = None
 
     def __post_init__(self):
         counts = self.direct_fit_count, self.grid_solve_count, self.grid_success_count
         expected = {PhaseCandidateProjectionBasis.DIRECT_BINDINGS: (0, 0, 0),
                     PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID: (0, 1, 1)}
         if (not self.scope_id or not self.registered_scope_id
-                or self.registered_scope_id == self.scope_id and self.protected_pair is None
+                or self.registered_scope_id == self.scope_id and self.protected_pair is None and self.stripe_anchor is None
+                or self.stripe_anchor is not None and self.protected_pair is not None
                 or type(self.record_ordinal) is not int or self.record_ordinal < 0
                 or any(type(n) is not int or n not in (0, 1) for n in counts)
                 or self.direct_fit_count + self.grid_solve_count > 1 or self.grid_success_count > self.grid_solve_count
@@ -172,6 +249,8 @@ class PhaseMemberInitialProjection:
     def validate_member(self, scope, member, registered):
         pair = self.protected_pair
         valid = initial_mapping_allowed if pair is None else material_pair_candidate
+        if self.stripe_anchor is not None:
+            valid = self.stripe_anchor.matches
         if (not valid(scope, member, registered)
                 or (self.scope_id, self.record_ordinal, self.registered_scope_id)
                    != (scope.scope_id, member.record_ordinal, registered.scope_id)):
@@ -188,6 +267,8 @@ class PhaseMemberInitialProjection:
         _validate_projection_for_fit(before, after, self.projection)
         if after is None:
             return
+        if self.stripe_anchor is not None and not self.stripe_anchor.check_projection(member, self):
+            raise ValueError("stripe projection changed more than its one original face")
         if not member.input_residual_compatible and pair is None:
             from .template_phase_candidate_model import _phase_residual_compatible
             if (self.projection.basis != PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
