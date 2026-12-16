@@ -138,6 +138,34 @@ class PairedRoleTest(unittest.TestCase):
             self.texture.confirmed = (altered, *self.rays[1:])
             self.assertFalse(paired_scene_parents(self.texture, self.parts))
 
+    def test_full_trace_refutation_keeps_the_reference_and_each_original_peak(self):
+        from x5crop.detection.photo_geometry.native_paired_roles import OriginalTraceWidthCrossing
+
+        for sign in (1, -1):
+            roles = replace(self.roles, direction=sign, original_scene_rays=self.rays)
+            fit = self.fit(direction=sign, width=90.1)
+            fit.pitch_fit = Record(frame_width_px=fit.template.frame_width_px)
+            fit.model_full_role_intervals_px = (self.extent,)*6
+
+            def scan(source=roles, *, active=True, limit=10000):
+                return source.interior_width_conflicts((fit,), {self.key: self.edge},
+                    transition_guard_px=5, work_limit=limit, raster_height=41, separate_raster_cells=active)
+
+            (fact,), spent = scan()
+            self.assertIsInstance(fact.crossing, OriginalTraceWidthCrossing)
+            self.assertEqual(fact.crossing.traces, self.traces)
+            self.assertFalse(scan(active=False)[0])
+            self.assertFalse(scan(limit=spent-1)[0])
+            last = self.ids[-1], self.traces[-1], FiniteInterval(175., 185.1)
+            self.assertFalse(scan(replace(roles, raw_position_records=(*self.positions[:-1], last)))[0])
+            self.assertFalse(scan(replace(roles, raw_position_records=self.positions[:-1]))[0])
+            with self.assertRaises(ValueError):
+                replace(fact, crossing=replace(fact.crossing, minimum_width_px=91.))
+            with self.assertRaises(ValueError):
+                replace(fact.crossing, traces=tuple(reversed(self.traces)))
+            fit.model_full_role_intervals_px = (FiniteInterval(175., 185.1),)*6
+            self.assertFalse(scan()[0])
+
     def test_partial_anchor_needs_a_whole_opposite_wall_and_both_scenes_in_each_region(self):
         parts = tuple(NativeMaterialCompartment(i, span, tuple((t, span) for t in self.traces), ())
                       for i, span in enumerate((FiniteInterval(0., 130.), FiniteInterval(150., 270.),

@@ -544,11 +544,31 @@ def _visible_projection_span(span: FiniteInterval, source_length: int) -> Finite
     return FiniteInterval(lower, upper) if lower <= upper else span
 
 
+def _measured_opposite_extent(boundary, extent, slope, positions, support, measured):
+    """Combine two outer bounds on a translated line. Never modify a direct or raw departure."""
+    if (measured is None or extent is None or boundary.position_source == PositionSource.OBSERVED_TRANSITION
+            or boundary.line_evidence is None or boundary.line_evidence.physical_position_offset_px.contains(0.)):
+        return extent
+    cell, traces = measured
+    # The two original stock traces enclose a straight boundary. Continue
+    # the entire slope interval outside those traces to protect tilted corners.
+    if (not traces.minimum < boundary.reference_trace_px < traces.maximum
+            or not cell.contains(positions.minimum) or not cell.contains(positions.maximum)
+            or not cell.contains(boundary.canonical_position_px)):
+        return extent
+    reach = slope * max(0., traces.minimum-support.minimum, support.maximum-traces.maximum)
+    lower, upper = max(extent.minimum, cell.minimum-reach), min(extent.maximum, cell.maximum+reach)
+    if lower > upper:
+        raise ValueError("inferred line misses the original stock compartment")
+    return FiniteInterval(lower, upper)
+
+
 def _frame_boundary_residuals(
     placement: FormatPlacement,
     frame: TemplateFrame,
     states: tuple[JointFrameState, ...],
     *, source_extent: WorkspaceExtent | None = None, reuse_support_departures: bool = False,
+    measured_opposite: tuple[FiniteInterval, FiniteInterval] | None = None,
 ) -> tuple[_StateProtection, ...]:
     """Close protective spans without another geometry solver.
 
@@ -653,6 +673,12 @@ def _frame_boundary_residuals(
         )
         for boundary in (frame.start, frame.end)
     }
+    if measured_opposite is not None:
+        for boundary in (frame.start, frame.end):
+            extent, slope = sequence_extents[boundary.role]
+            bounded = _measured_opposite_extent(boundary, extent, slope, reachable_positions[boundary.role],
+                                                 cross_span, measured_opposite)
+            sequence_extents[boundary.role] = bounded, slope
     terminal_extents = {item.role: item.required_source_normal_px for item in terminal_stock_protections(placement)
                         if item.at_frame(frame.lane_ordinal, placement.output_slot_count)}
     scope = getattr(placement, 'photo_frame_measurement_scope', None)
@@ -1177,6 +1203,7 @@ def _output_footprint_from_template_placement(
     lane_ordinal: int,
     layout: str,
     native_compartment_limits: tuple[FiniteInterval, tuple[FiniteInterval, ...]] | None = None,
+    measured_opposite: tuple[FiniteInterval, FiniteInterval] | None = None,
     reuse_support_departures: bool = False,
 ) -> OutputFootprint:
     frame = _frame(placement, lane_ordinal)
@@ -1189,6 +1216,7 @@ def _output_footprint_from_template_placement(
     return _output_footprint_from_geometry(placement, projection, frame=frame, envelope=envelope,
         source_extent=source_extent, authority=_source_lane_authority(lane, layout),
         authority_profile_id=lane.domain.authority_profile_id, native_compartment_limits=native_compartment_limits,
+        measured_opposite=measured_opposite,
         reuse_support_departures=reuse_support_departures)
 
 
@@ -1203,12 +1231,14 @@ def _output_footprint_from_geometry(
     authority_profile_id: str,
     exterior_bottom_support=None,
     native_compartment_limits=None,
+    measured_opposite=None,
     reuse_support_departures: bool = False,
 ) -> OutputFootprint:
     """Same output kernel for real source input and exact report replay."""
     lane_ordinal = frame.lane_ordinal
     parameter_footprint = envelope.feasible_source_footprint
     protected = _frame_boundary_residuals(placement, frame, projection.states_for_frame(lane_ordinal),
+                                          measured_opposite=measured_opposite,
                                           source_extent=source_extent, reuse_support_departures=reuse_support_departures)
     if exterior_bottom_support is not None:
         trace_span = exterior_bottom_support.plan.protected_trace_interval_px

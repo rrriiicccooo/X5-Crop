@@ -534,6 +534,8 @@ def _interval_pair_vertices(
 def _direct_sequence_solutions(
     placement: FormatPlacement,
     frame_index: int,
+    *,
+    measured_cell: FiniteInterval | None = None,
 ) -> tuple[tuple[tuple[float, float], ...], int] | None:
     """Project native direct roles without returning them to the global grid.
 
@@ -565,7 +567,18 @@ def _direct_sequence_solutions(
             width, direction,
         )
     else:
-        direct = frame.start if start_direct else frame.end
+        direct, inferred = (frame.start, frame.end) if start_direct else (frame.end, frame.start)
+        anchor = direct.full_position_interval_px
+        # Keep the complete original product unless the measured cell
+        # preserves both extreme direct positions and the canonical missing face.
+        evaluations = 0
+        if (measured_cell is not None and direct.reference_trace_px == inferred.reference_trace_px
+                and measured_cell.contains(inferred.canonical_position_px)):
+            first, second = (anchor, measured_cell) if start_direct else (measured_cell, anchor)
+            positions, evaluations = _interval_pair_vertices(first, second, width, direction)
+            axis = 0 if start_direct else 1
+            if all(any(p[axis] == endpoint for p in positions) for endpoint in (anchor.minimum, anchor.maximum)):
+                return positions, evaluations
         for anchor in (
             direct.full_position_interval_px.minimum,
             direct.full_position_interval_px.maximum,
@@ -577,7 +590,8 @@ def _direct_sequence_solutions(
                         (anchor + direction * measured if start_direct else anchor),
                     )
                 )
-        positions, evaluations = _ordered_hull(tuple(candidates)), len(candidates)
+        positions = _ordered_hull(tuple(candidates))
+        evaluations += len(candidates)
     if not positions:
         raise ValueError("direct frame boundaries have no fixed-W state")
     return positions, evaluations
@@ -856,6 +870,7 @@ def _divider_scene_limits(placement, divider):
 
 def project_format_placement(
     placement: FormatPlacement, *, frame_sequence: FrameSequenceProjection | None = None, divider_ordinals=None,
+    measured_cells: tuple[FiniteInterval, ...] = (),
 ) -> FeasiblePlacementProjection:
     """Project one placement into bounded same-state frame geometry."""
 
@@ -889,6 +904,11 @@ def project_format_placement(
         aperture_states = ()
     scope = placement.photo_frame_measurement_scope
     scene_limits = _divider_scene_limits(placement, divider_ordinals) if divider_ordinals is not None else ()
+    if measured_cells:
+        nominal = placement.sequence_fit.calibrated_nominal_grid_fit_state
+        if (scope is not None or nominal is None or measured_cells != nominal.optical_compartment_limits
+                or len(measured_cells) != placement.output_slot_count or divider_ordinals is not None):
+            raise ValueError("native projection lost its registered stock partition")
     projected_ordinals = (
         (scope.domain.frame_ordinal,)
         if scope is not None
@@ -899,7 +919,8 @@ def project_format_placement(
     width_solutions = {} if frame_sequence is None and len(projected_ordinals) > 1 else None
     for ordinal in projected_ordinals:
         sequence_index = ordinal - 1
-        direct_solutions = _direct_sequence_solutions(placement, sequence_index)
+        direct_solutions = _direct_sequence_solutions(placement, sequence_index,
+            measured_cell=measured_cells[sequence_index] if measured_cells else None)
         if direct_solutions is None and frame_sequence is not None:
             sequence_solutions, evaluations = frame_sequence.project_pair(sequence_index)
         elif direct_solutions is None:
@@ -953,6 +974,7 @@ def project_format_placement(
             constraint_ids,
             *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
             *(() if not scene_limits else (scene_limits,)),
+            *(() if not measured_cells else (measured_cells,)),
             *(() if not placement.native_support_connections else
               (tuple(item.connection_id for item in placement.native_support_connections),)),
         ),

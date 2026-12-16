@@ -41,14 +41,6 @@ def _stable_id(
     )
 
 
-def _source_box_from_work_box(box: Box, layout: str) -> Box:
-    if layout == "horizontal":
-        return box
-    if layout == "vertical":
-        return Box(box.top, box.left, box.bottom, box.right)
-    raise ValueError(f"unsupported content-observation layout: {layout}")
-
-
 def _sample_indices(
     extent: int,
     step_px: int,
@@ -374,39 +366,29 @@ def observe_content_occupancy(
     )
 
     observations: list[ContentOccupancyObservation] = []
+    long_edges = [lane_work_box.left + coordinate for coordinate in long_indices.tolist()]
+    cross_edges = [lane_work_box.top + coordinate for coordinate in cross_indices.tolist()]
     for component in _occupied_components(
         occupied,
         minimum_interior_radius_cells=(
             spec.minimum_component_interior_radius_cells
         ),
     ):
-        source_cells = tuple(
-            sorted(
-                (
-                    _source_box_from_work_box(
-                        Box(
-                            lane_work_box.left + int(long_indices[column]),
-                            lane_work_box.top + int(cross_indices[row]),
-                            lane_work_box.left + int(long_indices[column + 1]),
-                            lane_work_box.top + int(cross_indices[row + 1]),
-                        ),
-                        layout,
-                    )
-                    for row, column in component
-                ),
-                key=lambda cell: (
-                    cell.top,
-                    cell.left,
-                    cell.bottom,
-                    cell.right,
-                ),
-            )
-        )
-        source_box = Box(
+        # nonzero supplies row-major cells in working coordinates. Map
+        # directly to the original raster and retain source row-major order.
+        if layout == "horizontal":
+            source_cells = tuple(Box(long_edges[c], cross_edges[r], long_edges[c+1], cross_edges[r+1])
+                                 for r, c in component)
+        elif layout == "vertical":
+            source_cells = tuple(Box(cross_edges[r], long_edges[c], cross_edges[r+1], long_edges[c+1])
+                                 for r, c in sorted(component, key=lambda rc: (rc[1], rc[0])))
+        else:
+            raise ValueError(f"unsupported content-observation layout: {layout}")
+        source_box = source_cells[0] if len(source_cells) == 1 else Box(
             min(cell.left for cell in source_cells),
-            min(cell.top for cell in source_cells),
+            source_cells[0].top,
             max(cell.right for cell in source_cells),
-            max(cell.bottom for cell in source_cells),
+            source_cells[-1].bottom,
         )
         reliability = min(
             min(

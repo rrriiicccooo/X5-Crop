@@ -92,6 +92,7 @@ def _fit_calibrated_nominal_grid_candidate(
     separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     optical_compartment_limits: tuple[FiniteInterval, ...] = (),
+    fit_registered_anchors: bool = False,
     work: CandidateProjectionWork | None = None,
 ) -> _candidate_model._BoundFit | None:
     """Refit one existing discrete mapping against the calibrated Grid."""
@@ -163,6 +164,7 @@ def _fit_calibrated_nominal_grid_candidate(
             separator_centers=tuple(centers) if separator_center_sources and len(centers) == len(separator_center_sources) else (),
             terminal_limit=terminal_limit if terminal_limit is not None or prior_state is None else prior_state.terminal_limit,
             optical_compartment_limits=optical_compartment_limits,
+            fit_registered_anchors=fit_registered_anchors,
         )
     except NominalGridInfeasibleError:
         return None
@@ -409,6 +411,22 @@ def restore_compartment_local_roles(projected, original, proved_roles):
                    model_full_role_intervals_px=tuple(full), frame_width_inference=None), tuple(kept)
 
 
+def no_registered_anchor(fit, authority):
+    """A mapping with no authorized role cannot seed either a phase or a two-sided gap."""
+    if (fit.adjacency_relations or authority.state != EvidenceState.UNAVAILABLE
+            or not authority.facts or any(f.state != EvidenceState.UNAVAILABLE for f in authority.facts)):
+        return None
+    return PhaseCandidateAuthorityProjection(
+        input_direct_role_authority=authority,
+        outcome=PhaseCandidateProjectionOutcome.NOMINAL_GRID_PHASE_ANCHOR_UNAVAILABLE,
+        basis=None,
+        projected_out_bindings=tuple(PhaseCandidateProjectedBinding(
+            role_index=item.role_index, observation_id=item.observation_id) for item in authority.facts),
+        retained_direct_constraint_rank=0,
+        reason="calibrated nominal Grid requires one authorized direct absolute phase anchor",
+    )
+
+
 def project_candidate_to_authorized_direct_roles(
     candidate: _candidate_model._BoundFit,
     authority: DirectRoleBindingAuthority,
@@ -429,6 +447,7 @@ def project_candidate_to_authorized_direct_roles(
     separator_center_sources: dict[tuple[ObservationId, ObservationId], tuple[ObservationId, FiniteInterval]] | None = None,
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     optical_compartment_limits: tuple[FiniteInterval, ...] = (),
+    fit_registered_anchors: bool = False,
 ) -> tuple[_candidate_model._BoundFit | None, PhaseCandidateAuthorityProjection]:
     """Project one mapping with its complete identity ledger and fixed seed scope."""
 
@@ -632,6 +651,7 @@ def project_candidate_to_authorized_direct_roles(
             separator_center_sources=separator_center_sources,
             terminal_limit=terminal_limit,
             optical_compartment_limits=optical_compartment_limits,
+            fit_registered_anchors=fit_registered_anchors,
             work=work,
         )
         if nominal is None:

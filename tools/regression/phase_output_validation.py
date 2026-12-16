@@ -145,6 +145,8 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             raster = None if optical is None else optical.raster_texture
             expected, _ = interior_width_conflict(roles, fits, edge, claim.role_index,
                 guard=spec.local_window_px(width_scale) // 2, work_limit=limit,
+                separate_raster_cells=bool(raster is not None and raster.scene_parents
+                    and not divider.partition.unassigned and not raster.ends.shared_contacts),
                 raster_height=None if raster is None else divider.source_shape[1],
                 stock_flanks=() if raster is None else raster.stock_flanks)
         else:
@@ -155,6 +157,7 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
 
 
 def _validate_original_protection(proof, guarded, divider):
+    from x5crop.detection.photo_geometry.template_phase_output import registered_opposite_support
     from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
     from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry, joint_placement_envelope
 
@@ -183,9 +186,15 @@ def _validate_original_protection(proof, guarded, divider):
         placement = member.placement
         if placement is None or len(originals) != placement.output_slot_count:
             raise ValueError('terminal protection lost an original output')
-        projection = project_format_placement(placement)
+        limits = ()
+        if raster is not None and member.adjacency_propagation is not None:
+            from x5crop.detection.photo_geometry.template_phase_output import partition_fit_limits
+            refit = member.adjacency_propagation
+            limits = partition_fit_limits(divider, refit.input_fit, refit.analysis.relations)
+        projection = project_format_placement(placement, measured_cells=limits)
         for original, frame in zip(originals, placement.frames, strict=True):
             expected = _output_footprint_from_geometry(placement, projection, frame=frame,
+                measured_opposite=registered_opposite_support(divider, limits, frame.lane_ordinal),
                 envelope=joint_placement_envelope(placement, projection, frame.lane_ordinal),
                 source_extent=original.source_extent, authority=original.sampling_authority_box,
                 authority_profile_id=original.authority_profile_id)
@@ -337,7 +346,10 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
         initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, original_measurement_scope,
     )
     from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair, pair_check_bounds
-    from x5crop.detection.photo_geometry.template_phase_output import PhaseMemberOutputGap
+    from x5crop.detection.photo_geometry.template_phase_output import (
+        PhaseMemberOutputGap, partition_fit_cost, partition_fit_limits,
+    )
+    from x5crop.detection.photo_geometry.template_phase_projection import candidate_projection_work_bound
 
     optical = None if divider is None else divider.connected_optical
     raster = None if optical is None else optical.raster_texture
@@ -349,6 +361,20 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
     prior, cost = original_measurement_scope(proof.scopes, lane['current_competition_scope_id'])
     baseline = bands = None
     for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
+        refit = member.adjacency_propagation
+        if refit is not None:
+            fit = refit.input_fit
+            cost_bound = partition_fit_cost(divider, fit)
+            if cost_bound:
+                expected_bound = candidate_projection_work_bound(fit, len(edges), len(lane["separator_bands"]))
+                if member.work.adjacency_refit_work_bound != expected_bound + cost_bound:
+                    raise ValueError("registered compartment refit lost its work bound")
+                limits = partition_fit_limits(divider, fit, refit.analysis.relations)
+                for stage in (refit.output_fit, None if member.phase_assessment is None else member.phase_assessment.best):
+                    if stage is not None:
+                        state = stage.calibrated_nominal_grid_fit_state
+                        if (() if state is None else state.optical_compartment_limits) != limits:
+                            raise ValueError("registered compartment refit changed its original wall limits")
         attempt = member.initial_projection
         registered = prior if initial_mapping_allowed(scope, producer, prior) else current
         expected = initial_mapping_allowed(scope, producer, registered)
@@ -379,7 +405,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
                 or registered.source_domain.native_ordinal_roles != divider.roles):
             raise ValueError("historical member changed the registered measurement source")
         visits, peak = initial_projection_bounds(producer.input_fit, registered,
-            len(edges), len(lane['separator_bands']))
+            len(edges), len(lane['separator_bands']), attempt=attempt)
         if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
             raise ValueError("historical member changed its registered projection charge")
     return cost

@@ -453,15 +453,14 @@ def fit_template_phase(
             projected_residual_compatible=(None if projected is None else projected.residual_compatible),
             holder_admitted=_candidate_respects_holder(original.fit, holder_span_px=holder_span_px,
                 holder_slack_px=(template.frame_width_px.minimum + template.frame_width_px.maximum) * 0.02),
-            source_terminal_role_indices=(() if source_domain is None else
-                (source_clipped_terminal_roles(original.fit, source_domain) or ())),
-            source_domain_admitted=(None if source_domain is None else
-                source_clipped_terminal_roles(original.fit, source_domain) is not None),
+            source_terminal_role_indices=terminals or (),
+            source_domain_admitted=None if source_domain is None else terminals is not None,
             phase_anchor_ceiling_satisfied=_candidate_respects_phase_anchor_ceiling(
                 original.fit if projected is None else projected.fit,
                 effective_phase_anchor_authority_ceiling),
             padded_terminal_admission=padded_terminal_admissions.get(index),
-        ) for index, (original, projected, projection) in enumerate(records))
+        ) for index, (original, projected, projection) in enumerate(records)
+          for terminals in (None if source_domain is None else source_clipped_terminal_roles(original.fit, source_domain),))
         return recorded_members
 
     def finish(result: PhaseFitResult) -> PhaseFitResult:

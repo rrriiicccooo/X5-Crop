@@ -176,7 +176,7 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         scan = ScannerStockAxisInput(measured, original, (4, 6))
         result = plan_scanner_stock_axis_coverage(placement, phase, extent, scan)
         self.assertEqual(raster_axis_coverage_bounds(SimpleNamespace(frames=(None, None)), scanner_stock=scan),
-                         (4096 + 8192 + 5120, 8192 + 8192 + 2560))
+                         (4096 + 8192 + 320, 8192 + 8192 + 2560))
         with self.assertRaises(ValueError):
             raster_axis_coverage_bounds(SimpleNamespace(frames=(None,)), scanner_stock=scan)
         with self.assertRaises(ValueError):

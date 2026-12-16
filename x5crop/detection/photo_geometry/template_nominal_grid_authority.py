@@ -295,6 +295,24 @@ def _solve_linear(
     return np.asarray(result.x, dtype=np.float64)
 
 
+def _minimum_anchor_error(rows, limits, bounds, expressions, constraints):
+    """Minimize the largest measured residual. The slack never enters any safety interval."""
+    n = len(bounds)
+    objective = np.zeros(n+1, dtype=np.float64)
+    objective[-1] = 1.
+    matrix = np.zeros((len(rows)+2*len(constraints), n+1), dtype=np.float64)
+    matrix[:len(rows), :n] = rows
+    rhs = list(limits)
+    for j, item in enumerate(constraints):
+        i = len(rows)+2*j
+        role = expressions[item.role_index]
+        matrix[i, :n] = role.coefficients
+        matrix[i+1, :n] = -role.coefficients
+        matrix[i:i+2, n] = -1.
+        rhs.extend((item.coordinate_px-role.constant, role.constant-item.coordinate_px))
+    return _solve_linear(objective=objective, bounds=(*bounds, (0., None)), rows=matrix, limits=rhs)[:n]
+
+
 def solve_calibrated_nominal_grid_envelope(
     *,
     prior: CalibratedNominalGridPrior,
@@ -307,6 +325,7 @@ def solve_calibrated_nominal_grid_envelope(
     separator_centers: tuple[NominalGridSeparatorCenterConstraint, ...] = (),
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     optical_compartment_limits: tuple[FiniteInterval, ...] = (),
+    fit_registered_anchors: bool = False,
 ) -> tuple[CalibratedNominalGridEnvelope, CalibratedNominalGridFitState]:
     """Fit one existing discrete mapping and project its complete envelope."""
 
@@ -489,78 +508,83 @@ def solve_calibrated_nominal_grid_envelope(
             phase_authority_px,
         )
 
-    scale_center = prior.scale_px_per_mm.minimum + (
-        prior.scale_px_per_mm.maximum - prior.scale_px_per_mm.minimum
-    ) / 2.0
-    width_target = prior.frame_width_mm.center * scale_center
-    pitch_target = prior.pitch_mm.center * scale_center
-    local_targets = tuple(item.canonical_delta_px for item in relations)
-    prefix_targets = [0.0]
-    for slot_index in range(1, template.count):
-        value = (
-            local_targets[slot_index - 1]
-            if slot_index <= relation_count
-            else 0.0
+    if fit_registered_anchors and retained_direct_constraint_rank == 3:
+        if not optical_compartment_limits or not relations:
+            raise ValueError("measured Grid representatives require the registered partition and advances")
+        canonical = _minimum_anchor_error(rows, limits, bounds, role_expressions, role_constraints)
+    else:
+        scale_center = prior.scale_px_per_mm.minimum + (
+            prior.scale_px_per_mm.maximum - prior.scale_px_per_mm.minimum
+        ) / 2.0
+        width_target = prior.frame_width_mm.center * scale_center
+        pitch_target = prior.pitch_mm.center * scale_center
+        local_targets = tuple(item.canonical_delta_px for item in relations)
+        prefix_targets = [0.0]
+        for slot_index in range(1, template.count):
+            value = (
+                local_targets[slot_index - 1]
+                if slot_index <= relation_count
+                else 0.0
+            )
+            prefix_targets.append(prefix_targets[-1] + value)
+        cycle_targets = []
+        for constraint in role_constraints:
+            role = template.roles[constraint.role_index]
+            relative = (
+                (integer_slot_offset + role.slot_index) * pitch_target
+                + prefix_targets[role.slot_index]
+                + (width_target if role.role == BoundaryRole.END else 0.0)
+            )
+            cycle_targets.append(
+                direction * (constraint.coordinate_px - origin) - relative
+            )
+        cycle_target = float(np.median(np.asarray(cycle_targets, dtype=np.float64)))
+        target = np.asarray(
+            (
+                cycle_target,
+                width_target,
+                pitch_target,
+                *local_targets,
+                scale_center,
+            ),
+            dtype=np.float64,
         )
-        prefix_targets.append(prefix_targets[-1] + value)
-    cycle_targets = []
-    for constraint in role_constraints:
-        role = template.roles[constraint.role_index]
-        relative = (
-            (integer_slot_offset + role.slot_index) * pitch_target
-            + prefix_targets[role.slot_index]
-            + (width_target if role.role == BoundaryRole.END else 0.0)
+        # Choose a deterministic feasible representative nearest the calibrated
+        # zero-deviation state.  This representative never selects a candidate;
+        # every safety decision consumes the complete envelope below.
+        base_variable_count = variable_count
+        augmented_count = 2 * base_variable_count
+        augmented_rows = [
+            np.pad(row, (0, base_variable_count)) for row in rows
+        ]
+        augmented_limits = list(limits)
+        for index in range(base_variable_count):
+            positive = np.zeros(augmented_count, dtype=np.float64)
+            positive[index] = 1.0
+            positive[base_variable_count + index] = -1.0
+            augmented_rows.append(positive)
+            augmented_limits.append(float(target[index]))
+            negative = np.zeros(augmented_count, dtype=np.float64)
+            negative[index] = -1.0
+            negative[base_variable_count + index] = -1.0
+            augmented_rows.append(negative)
+            augmented_limits.append(float(-target[index]))
+        augmented_bounds = (
+            *bounds,
+            *((0.0, None) for _ in range(base_variable_count)),
         )
-        cycle_targets.append(
-            direction * (constraint.coordinate_px - origin) - relative
-        )
-    cycle_target = float(np.median(np.asarray(cycle_targets, dtype=np.float64)))
-    target = np.asarray(
-        (
-            cycle_target,
-            width_target,
-            pitch_target,
-            *local_targets,
-            scale_center,
-        ),
-        dtype=np.float64,
-    )
-    # Choose a deterministic feasible representative nearest the calibrated
-    # zero-deviation state.  This representative never selects a candidate;
-    # every safety decision consumes the complete envelope below.
-    base_variable_count = variable_count
-    augmented_count = 2 * base_variable_count
-    augmented_rows = [
-        np.pad(row, (0, base_variable_count)) for row in rows
-    ]
-    augmented_limits = list(limits)
-    for index in range(base_variable_count):
-        positive = np.zeros(augmented_count, dtype=np.float64)
-        positive[index] = 1.0
-        positive[base_variable_count + index] = -1.0
-        augmented_rows.append(positive)
-        augmented_limits.append(float(target[index]))
-        negative = np.zeros(augmented_count, dtype=np.float64)
-        negative[index] = -1.0
-        negative[base_variable_count + index] = -1.0
-        augmented_rows.append(negative)
-        augmented_limits.append(float(-target[index]))
-    augmented_bounds = (
-        *bounds,
-        *((0.0, None) for _ in range(base_variable_count)),
-    )
-    objective = np.zeros(augmented_count, dtype=np.float64)
-    for index, (minimum, maximum) in enumerate(bounds):
-        objective[base_variable_count + index] = 1.0 / max(
-            1.0,
-            maximum - minimum,
-        )
-    canonical = _solve_linear(
-        objective=objective,
-        bounds=augmented_bounds,
-        rows=augmented_rows,
-        limits=augmented_limits,
-    )[:base_variable_count]
+        objective = np.zeros(augmented_count, dtype=np.float64)
+        for index, (minimum, maximum) in enumerate(bounds):
+            objective[base_variable_count + index] = 1.0 / max(
+                1.0,
+                maximum - minimum,
+            )
+        canonical = _solve_linear(
+            objective=objective,
+            bounds=augmented_bounds,
+            rows=augmented_rows,
+            limits=augmented_limits,
+        )[:base_variable_count]
 
     def intersect_interval(
         left: FiniteInterval,

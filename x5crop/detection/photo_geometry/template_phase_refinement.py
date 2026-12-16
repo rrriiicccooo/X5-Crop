@@ -27,6 +27,7 @@ from .template_frame_width import (
 from .template_adjacency_coverage import (
     AdjacencyCoverageState,
     assess_adjacency_observation_coverage,
+    unbound_partner_coverage,
 )
 from .template_adjacency_topology import (
     assess_phase_candidate_adjacency,
@@ -373,6 +374,7 @@ def _project_late_local_candidate(
     available_projection_work_units: int | None = None,
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     initial_registered_projection: bool = False,
+    registered_limits: tuple[FiniteInterval, ...] = (),
 ) -> tuple[SequenceFit | None, PhaseCandidateAuthorityProjection | None]:
     """Project one fixed mapping before or after local binding.
 
@@ -398,6 +400,10 @@ def _project_late_local_candidate(
     domain = phase_input.source_domain
     ordinals = None if domain is None else domain.native_ordinal_roles
     optical_limits = () if ordinals is None else ordinals.optical_grid_limits
+    if registered_limits:
+        if optical_limits or not relation_refit or initial_registered_projection or terminal_refit:
+            raise ValueError("measured partition applies only to an independent adjacency refit")
+        optical_limits = registered_limits
     prior_state = fit.calibrated_nominal_grid_fit_state
     optical_refit = bool(optical_limits) and (prior_state is None or prior_state.optical_compartment_limits != optical_limits)
     if terminal_refit and (fit.calibrated_nominal_grid_fit_state is None or fit.role_bindings[-1] is not None):
@@ -445,6 +451,10 @@ def _project_late_local_candidate(
                 for i in range(0, len(fit.role_bindings), 2)))
     if initial_registered_projection and (relation_refit or terminal_refit or source_frame_width_authority is not None):
         raise ValueError("an initial projection cannot borrow a later width, relation or terminal")
+    if initial_registered_projection:
+        empty = _projection.no_registered_anchor(fit, authority)
+        if empty is not None:
+            return None, empty
     needs_joint_refit = initial_registered_projection or relation_refit or missing_nominal_state or terminal_refit or optical_refit
     if authority.state != EvidenceState.UNAVAILABLE and not needs_joint_refit:
         return fit, None
@@ -542,6 +552,7 @@ def _project_late_local_candidate(
         ),
         terminal_limit=terminal_limit,
         optical_compartment_limits=optical_limits,
+        fit_registered_anchors=bool(registered_limits),
     )
     if projected is not None and needs_joint_refit and (
             projected.fit.template != fit.template
@@ -574,8 +585,7 @@ def _project_late_local_candidate(
         )
     if initial_registered_projection and projected is not None:
         grid = projection.basis == PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
-        coverage = assess_adjacency_observation_coverage(projected.fit, phase_input.sequence_measurement_sets,
-                                                         directly_observed_ordinals=())
+        coverage = unbound_partner_coverage(projected.fit, phase_input.sequence_measurement_sets)
         conflicts = unbound_registered_adjacency_counterevidence(projected.fit, phase_input.observations, coverage,
             phase_input.overlap_edge_pair_observations if grid else (), separator_bands=_support.bands,
             separator_support=_support.resolution, direct_role_authority=authority, source_domain=domain)

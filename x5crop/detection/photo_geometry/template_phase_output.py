@@ -32,7 +32,9 @@ from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
-from .native_paired_roles import DividerSpanConflict, PairedExteriorConflict, PairedInteriorWidthConflict
+from .native_paired_roles import (
+    DividerSpanConflict, OriginalTraceWidthCrossing, PairedExteriorConflict, PairedInteriorWidthConflict,
+)
 from .native_signed_stock_crossing import RegisteredWallCrossing, SignedStockCrossing
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
@@ -471,7 +473,9 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, GuardedUnboundRoleRefutation))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedBoundRoleRefutation))
-        + sum(4096 if isinstance(item, PairedInteriorWidthConflict)
+        + sum(4096 + 512*len(item.crossing.traces) if isinstance(item, PairedInteriorWidthConflict)
+              and isinstance(item.crossing, OriginalTraceWidthCrossing)
+              else 4096 if isinstance(item, PairedInteriorWidthConflict)
               and isinstance(item.crossing, (SignedStockCrossing, RegisteredWallCrossing))
               else 1024 for item in proof.compartment_role_conflicts
               if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, DividerSpanConflict)))
@@ -539,6 +543,61 @@ def _raster_stock(divider):
             or len(raster.ends.photo_limits) != len(divider.partition.compartments)):
         return None
     return raster
+
+
+def partition_fit_cost(divider, fit):
+    """Account for the full set of raw traces and one anchor-residual LP in the existing refit."""
+    raster = _raster_stock(divider)
+    if raster is None or raster.ends.shared_contacts or divider.roles.optical_grid_limits:
+        return 0
+    roles = len(fit.role_bindings)
+    samples = sum(len(p.original_trace_bounds) for p in divider.roles.compartments)
+    return 512 + 64*roles + 8*samples + 4*roles*(roles+4)
+
+
+def partition_fit_limits(divider, fit, relations):
+    """Use the disjoint measured interiors. Neither end of the raster supplies an aperture bound."""
+    raster = _raster_stock(divider)
+    if (raster is None or raster.ends.shared_contacts or divider.roles.optical_grid_limits
+            or fit.template.count != len(divider.roles.compartments) or fit.template.direction != divider.roles.direction
+            or any(not isinstance(row, SeparatorRelation) for row in relations)
+            or not any(row.is_measured for row in relations)):
+        return ()
+    spans = []
+    traces = tuple(t for t, _ in divider.roles.compartments[0].original_trace_bounds)
+    if len(traces) < 2 or any(a >= b for a, b in zip(traces, traces[1:])):
+        return ()
+    for part, photo in zip(divider.roles.compartments, raster.ends.photo_limits, strict=True):
+        original = part.source_normal_extent_px
+        if tuple(t for t, _ in part.original_trace_bounds) != traces:
+            return ()
+        intervals = [original, photo, *(p for _, p in part.original_trace_bounds)]
+        span = FiniteInterval(min(x.minimum for x in intervals), max(x.maximum for x in intervals))
+        if spans and spans[-1].maximum >= span.minimum:
+            return ()
+        spans.append(span)
+    # The maximum absolute displacement allowed even before applying
+    # actual observations. Exterior roles keep every possible source overrun.
+    lattice = fit.phase_lattice_fit
+    reach = ((1 + abs(lattice.integer_slot_offset) + fit.template.count) * fit.template.pitch_px.maximum
+             + fit.template.frame_width_px.maximum + abs(lattice.authority.cycle_origin_px)
+             + sum(max(abs(r.delta_interval_px.minimum), abs(r.delta_interval_px.maximum)) for r in relations))
+    spans[0] = FiniteInterval(min(-reach, spans[0].minimum), spans[0].maximum)
+    spans[-1] = FiniteInterval(spans[-1].minimum, max(reach, spans[-1].maximum))
+    ordered = tuple(spans[::fit.template.direction])
+    for i, b in enumerate(fit.role_bindings):
+        if b is not None and (b.full_position_interval_px.minimum < ordered[i//2].minimum
+                              or b.full_position_interval_px.maximum > ordered[i//2].maximum):
+            return ()
+    return ordered
+
+
+def registered_opposite_support(divider, limits, ordinal):
+    if not limits:
+        return None
+    index = ordinal - 1 if divider.roles.direction == 1 else -ordinal
+    traces = divider.roles.compartments[index].original_trace_bounds
+    return limits[ordinal-1], FiniteInterval(traces[0][0], traces[-1][0])
 
 
 def _independent_raster_width(width, fit):
@@ -1051,9 +1110,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         baseline = () if views is None else views.baseline_observations
         if not conflicts and bound_partition is not None:
             if bound_partition.connected_optical.raster_texture is not None:
+                stock = _raster_stock(bound_partition)
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
                     variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent,
                     raster_height=bound_partition.source_shape[1],
+                    separate_raster_cells=stock is not None and not stock.ends.shared_contacts,
                     stock_flanks=bound_partition.connected_optical.raster_texture.stock_flanks)
                 spent += charge
                 if conflicts:
@@ -1273,6 +1334,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         initial_projection = PhaseMemberInitialProjection(scope.scope_id, member.record_ordinal, registered.scope_id,
             original_projection, initial_fit, initial_calls.direct_fit_count, initial_calls.nominal_grid_solve_count,
             initial_calls.nominal_grid_solve_success_count, pair)
+        visits, _ = initial_projection_bounds(fit, registered, len(phase_input.observations),
+                                               len(phase_input.separator_bands), attempt=initial_projection)
         work = replace(work, initial_projection_work_units=visits, peak_temporary_bytes=max(work.peak_temporary_bytes, peak))
         if initial_fit is None:
             gaps.append(PhaseMemberOutputGap.PROJECTION_FAILED)
@@ -1369,6 +1432,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     relation_checks = analysis.evaluated_adjacency_count
     if _physical_relation_identities(analysis.relations) - _physical_relation_identities(fit.adjacency_relations):
         refit_bound = candidate_projection_work_bound(fit, len(phase_input.observations), len(phase_input.separator_bands))
+        partition_cost = partition_fit_cost(texture_partition, fit)
+        refit_bound += partition_cost
         refit_group_bound = pending_group_work()
         # The refit adds one authority/fact pass, one adjacency scan, one
         # coverage lookup/preparation pass and three raw-input preparations.
@@ -1381,9 +1446,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             work = replace(work, adjacency_relation_check_count=relation_checks)
             return result()
         calls = adjacency_calls = CandidateProjectionWork()
+        measured_limits = partition_fit_limits(texture_partition, fit, analysis.relations) if partition_cost else ()
         propagated, projection = _project_late_local_candidate(fit, phase_input, allow_direct_rank=True,
             direct_role_input_preparation=direct_role_input_preparation,
             adjacency_relations=analysis.relations, projection_work=calls,
+            registered_limits=measured_limits,
             available_projection_work_units=refit_bound+refit_group_bound)
         if projection is None:
             raise ValueError("new registered adjacency fact did not enter fixed-member projection")
@@ -1799,7 +1866,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED:
             gaps.append(PhaseMemberOutputGap.ENCLOSING_APERTURE_CONFLICT)
         work = replace(work, projection_count=1)
-        projection = project_format_placement(placement)
+        measured_cells = measured_limits if use_raster and propagation is not None else ()
+        projection = project_format_placement(placement, measured_cells=measured_cells)
         work = replace(work, projection_extreme_count=projection.extreme_evaluation_count)
         native = []
         raw_edges = ({} if compartment is None else
@@ -1820,6 +1888,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 lane_id=placement.lane_id, fit=fit, source_extent=source_extent, direct=assessed.direct_role_binding_authority,
                 edges=raw_edges, lane_ordinal=ordinal)
             native.append(_output_footprint_from_template_placement(placement, projection,
+                measured_opposite=registered_opposite_support(texture_partition, measured_cells, ordinal),
                 lane=lane.lane, lane_ordinal=ordinal, layout=lane.layout, native_compartment_limits=limits))
         outputs = tuple(native)
         if use_raster:

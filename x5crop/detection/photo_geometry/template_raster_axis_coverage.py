@@ -71,13 +71,14 @@ def _shift_by_width(interval, width, sign):
 
 def raster_axis_coverage_bounds(placement, *, scanner_stock=None):
     if scanner_stock is not None:
-        # The measured partition consumes the existing mandatory polygon
-        # once per axis extremum. It never reprojects the native line regions.
+        # Single pass over each mandatory polygon, including replay. Each
+        # vertex supplies one scalar and two comparisons. Projection of the
+        # four corners and all budget checks remain per-frame costs.
         count = len(placement.frames)
         if len(scanner_stock.original_vertex_counts) != count:
             raise ValueError("scanner stock lost a mandatory footprint")
         vertices = sum(scanner_stock.original_vertex_counts)
-        return 4096 + 4096 * count + 512 * vertices, 8192 + 4096 * count + 256 * vertices
+        return 4096 + 4096 * count + 32 * vertices, 8192 + 4096 * count + 256 * vertices
     vertices = []
     for frame in placement.frames:
         for boundary in (frame.start, frame.end):
@@ -180,10 +181,19 @@ def raster_long_window_starts(ordered, requested_width, source_length):
 
 def scanner_stock_axis_input(outputs, photo_limits, width_axis, *, shared_contacts=()):
     axis = int(width_axis == BoundaryAxis.Y)
-    return ScannerStockAxisInput(photo_limits, tuple(
-        FiniteInterval(min(point[axis] for point in output.mandatory_source_footprint),
-                       max(point[axis] for point in output.mandatory_source_footprint)) for output in outputs),
-        tuple(len(output.mandatory_source_footprint) for output in outputs), shared_contacts)
+    spans, counts = [], []
+    for output in outputs:
+        polygon = output.mandatory_source_footprint
+        lower, upper = math.inf, -math.inf
+        for point in polygon:
+            value = point[axis]
+            if value < lower:
+                lower = value
+            if value > upper:
+                upper = value
+        spans.append(FiniteInterval(lower, upper))
+        counts.append(len(polygon))
+    return ScannerStockAxisInput(photo_limits, tuple(spans), tuple(counts), shared_contacts)
 
 
 def plan_scanner_stock_axis_coverage(placement, phase, source_extent, measured):

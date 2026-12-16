@@ -62,6 +62,17 @@ class PhaseLinearFitReuseContractTest(unittest.TestCase):
         changed = self.prepared.fit(self.matches[::2], **(self.arguments | dict(pitch=121.0)))
         self.assertNotEqual(original, changed)
 
+    def test_only_proved_full_rank_solutions_ignore_the_starting_width_and_pitch(self):
+        changed = self.arguments | dict(width=99., pitch=119.)
+        expected = fitting._linear_fit(self.matches, **changed)
+        with patch.object(fitting, '_linear_fit', wraps=fitting._linear_fit) as solve:
+            self.assertEqual(self.prepared.fit(self.matches, **self.arguments), expected)
+            self.assertEqual(self.prepared.fit(self.matches, **changed), expected)
+            solve.assert_called_once()
+            self.assertEqual(len(self.prepared._results), 1)
+            self.prepared.fit(tuple(reversed(self.matches)), **changed)
+            self.assertEqual(solve.call_count, 2)
+
     def test_same_identity_cannot_substitute_a_different_fact(self):
         changed = replace(self.direct[0], interval_px=FiniteInterval.exact(510))
         with self.assertRaisesRegex(ValueError, 'different input'):

@@ -248,10 +248,15 @@ class _PhaseLinearFitPreparation:
             raise ValueError("lattice-fit preparation belongs to a different input")
         # Fixed facts remain bound to this exact index. Row order and the full
         # relation/authority input stay in the key; low-rank seed W/pitch matter.
-        key = (tuple((role.role_index, anchor.observation_id) for role, anchor in matches),
-               width, pitch, direction, relations, width_authority, pitch_authority,
+        rows = tuple((role.role_index, anchor.observation_id) for role, anchor in matches)
+        # Only a completed three-parameter solve proves that the seed
+        # cannot enter the result. Keep a single cache entry for that solve.
+        key = (rows, None, None, direction, relations, width_authority, pitch_authority,
                gap_authority, phase_authority)
         self.lookup_count += 1
+        if key not in self._results:
+            key = (rows, width, pitch, direction, relations, width_authority, pitch_authority,
+                   gap_authority, phase_authority)
         if key in self._results:
             self.reuse_count += 1
             value = self._results.pop(key)
@@ -264,6 +269,10 @@ class _PhaseLinearFitPreparation:
             phase_authority=phase_authority)
         if len(self._results) == MAX_PHASE_LATTICE_FIT_CACHE_ENTRIES:
             self._results.pop(next(iter(self._results)))
+        if value[-1] in (LatticeParameterFitBasis.DIRECT_LEAST_SQUARES,
+                         LatticeParameterFitBasis.BOUNDED_DIRECT_LEAST_SQUARES):
+            key = (rows, None, None, direction, relations, width_authority, pitch_authority,
+                   gap_authority, phase_authority)
         self._results[key] = value
         self.peak_entry_count = max(self.peak_entry_count, len(self._results))
         return value
@@ -385,6 +394,8 @@ def _match_roles(
     ) -> object | None:
         """Return one physically dominant value, never an ID/strength tie-break."""
 
+        if len(values) < 2:
+            return values[0] if values else None
         measured = tuple((value, axes(value)) for value in values)
         frontier = []
         for candidate, candidate_axes in measured:
@@ -488,6 +499,7 @@ def _match_roles(
     adjacency_roles = tuple(
         (roles[2 * index + 1], roles[2 * (index + 1)])
         for index in range(len(roles) // 2 - 1)
+        if optional_separator_pairs and 2 * index + 1 not in used_roles and 2 * (index + 1) not in used_roles
     )
     if direction < 0:
         adjacency_roles = tuple(reversed(adjacency_roles))

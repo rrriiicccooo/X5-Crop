@@ -115,6 +115,29 @@ class OppositeWallCrossing:
 
 
 @dataclass(frozen=True, slots=True)
+class OriginalTraceWidthCrossing:
+    """Each raw peak and the far wall on its own trace, without cross-trace extrapolation."""
+    traces: tuple[int, ...]
+    peaks: tuple[FiniteInterval, ...]
+    cells: tuple[FiniteInterval, ...]
+    minimum_width_px: float
+
+    def __post_init__(self):
+        if (not len(self.traces) == len(self.peaks) == len(self.cells)
+                or len(self.traces) < SPATIAL_SUPPORT_REGION_COUNT
+                or self.traces != tuple(sorted(set(self.traces)))
+                or not math.isfinite(self.minimum_width_px) or self.minimum_width_px <= 0.
+                or any(not cell.minimum <= peak.minimum <= peak.maximum <= cell.maximum
+                       for peak, cell in zip(self.peaks, self.cells, strict=True))):
+            raise ValueError("native width test requires a complete ordered raw trace inventory")
+
+    def beyond(self, high, guard):
+        return all((peak.maximum - cell.minimum if high else cell.maximum - peak.minimum)
+                   + guard + 1e-7 < self.minimum_width_px
+                   for peak, cell in zip(self.peaks, self.cells, strict=True))
+
+
+@dataclass(frozen=True, slots=True)
 class PairedInteriorWidthConflict:
     role_index: int
     observation_id: ObservationId
@@ -123,7 +146,7 @@ class PairedInteriorWidthConflict:
     source_extent_px: FiniteInterval
     minimum_width_px: float
     guard_px: int
-    crossing: OppositeWallCrossing | SignedStockCrossing | RegisteredWallCrossing | None = None
+    crossing: OppositeWallCrossing | SignedStockCrossing | RegisteredWallCrossing | OriginalTraceWidthCrossing | None = None
 
     def __post_init__(self):
         high = bool(self.role_index % 2) == (self.direction > 0)
@@ -133,6 +156,8 @@ class PairedInteriorWidthConflict:
                 or not isinstance(self.observation_id, ObservationId)
                 or not math.isfinite(self.minimum_width_px) or self.minimum_width_px <= 0.
                 or span + self.guard_px + 1e-7 >= self.minimum_width_px
+                or isinstance(self.crossing, OriginalTraceWidthCrossing)
+                and self.crossing.minimum_width_px != self.minimum_width_px
                 or self.crossing is not None and not self.crossing.beyond(high, self.guard_px)):
             raise ValueError("interior photo must be too short at every native position")
 
@@ -182,7 +207,40 @@ def _opposite_wall(roles, part, high, opposite, guard):
     return proof if proof.beyond(high, guard) else None
 
 
-def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None, stock_flanks=()):
+def _trace_width_conflict(roles, part, variants, edge, index, high, guard, reference_boxes, minimum):
+    # Distinct tests: every reference-coordinate box must fail even against
+    # the full raster extent, and every raw peak against its actual local wall.
+    boxes = (*reference_boxes, *(fit.model_full_role_intervals_px[index] for fit in variants))
+    reference = FiniteInterval(min(x.minimum for x in boxes), max(x.maximum for x in boxes))
+    extent = part.source_normal_extent_px
+    if (not extent.minimum <= reference.minimum <= reference.maximum <= extent.maximum
+            or (reference.maximum - extent.minimum if high else extent.maximum - reference.minimum)
+               + guard + 1e-7 >= minimum
+            or any(f.pitch_fit.frame_width_px.minimum < minimum or f.adjacency_relations for f in variants)):
+        return None
+    cells = dict(part.original_trace_bounds)
+    traces = edge.trace_coordinates_px
+    if len(cells) != len(part.original_trace_bounds) or traces != tuple(sorted(set(traces))):
+        return None
+    peaks, bounds = [], []
+    for key, trace in zip(edge.transition_ids, traces, strict=True):
+        peak = roles.positions_by_transition[key][1]
+        at = edge.physical_line_region.project(trace)
+        cell = cells[trace]
+        if (not cell.minimum <= peak.minimum <= peak.maximum <= cell.maximum
+                or at.minimum < peak.minimum - 1e-7 or at.maximum > peak.maximum + 1e-7):
+            return None
+        peaks.append(peak)
+        bounds.append(cell)
+    crossing = OriginalTraceWidthCrossing(traces, tuple(peaks), tuple(bounds), minimum)
+    if crossing.beyond(high, guard):
+        return PairedInteriorWidthConflict(index, edge.observation_id, roles.direction,
+                                            reference, extent, minimum, guard, crossing)
+    return None
+
+
+def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None, stock_flanks=(),
+                            separate_raster_cells=False):
     """A one-sided direct anchor has to leave room for the other face inside both measured walls."""
     count = len(roles.compartments)
     if (not variants or not 2 <= index < 2*count-2 or guard <= 0 or roles.direction not in (-1, 1)
@@ -274,6 +332,18 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
             if conflict is not None:
                 return conflict, visits
     if span + guard + 1e-7 >= width.minimum:
+        # The full unshifted aperture interval is already in positions.
+        # If even one endpoint leaves room, no raw scan can prove a conflict.
+        direct = edge.full_position_interval_px
+        available = direct.maximum - extent.minimum if high else extent.maximum - direct.minimum
+        if (separate_raster_cells and not needs_opposite_wall and roles.original_scene_rays
+                and available + guard + 1e-7 < width.minimum
+                and raster_height is not None and reference == (raster_height-1)*.5
+                and 0 <= min(traces) <= max(traces) < raster_height):
+            cost = 64 * (len(traces) + len(variants)*(1+count) + len(edge.transition_ids)*(4+len(region.vertices)))
+            if visits + cost <= work_limit:
+                return _trace_width_conflict(roles, part, variants, edge, index, high, guard,
+                    positions[:original_count], width.minimum), visits + cost
         return None, visits
     if not needs_opposite_wall:
         return PairedInteriorWidthConflict(index, identity, direction, native, extent, width.minimum, guard), visits

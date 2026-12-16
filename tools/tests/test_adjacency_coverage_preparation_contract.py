@@ -12,6 +12,7 @@ from x5crop.detection.photo_geometry.template_adjacency_coverage import (
     AdjacencyCoveragePreparation,
     AdjacencyCoverageState,
     assess_adjacency_observation_coverage,
+    unbound_partner_coverage,
 )
 from x5crop.domain import FiniteInterval
 
@@ -27,6 +28,16 @@ class AdjacencyCoveragePreparationContractTest(unittest.TestCase):
             ),
         )
         return fit, measurements
+
+    def test_unbound_partner_queries_only_the_single_missing_side_and_keeps_full_coverage(self):
+        complete, measurements = self._fixture()
+        self.assertEqual(unbound_partner_coverage(complete, measurements), ())
+        for missing, ordinals in (((2,), (1,)), ((3,), (2,)), ((1, 2), ()), ((1, 4), (1, 2))):
+            fit = placement_sequence(phase_template(3), missing=missing)
+            full = assess_adjacency_observation_coverage(fit, measurements, directly_observed_ordinals=())
+            self.assertEqual(len(full), 2)
+            self.assertEqual(unbound_partner_coverage(fit, measurements),
+                             tuple(full[i-1] for i in ordinals))
 
     def test_observed_ordinals_change_only_normal_flag(self):
         fit, measurements = self._fixture()

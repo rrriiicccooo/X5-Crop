@@ -3,13 +3,14 @@
 from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState
+from .template_adjacency_coverage import unpaired_ordinals
 from .template_model import (
     SequenceBindingUse, SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity,
 )
 from .template_material_pair import MaterialPairProtection
 from .template_phase_membership import _validate_projection_for_fit, fixed_member_projection_preserves_bindings
 from .template_phase_model import PhaseCandidateAuthorityProjection, PhaseCandidateProjectionBasis, PhaseCandidateProjectionOutcome
-from .template_phase_projection import candidate_projection_work_bound
+from .template_phase_projection import candidate_projection_work_bound, no_registered_anchor
 
 
 def original_measurement_scope(scopes, current_id):
@@ -113,16 +114,29 @@ def registered_inputs_match(registered, phase_input):
                                for m in phase_input.sequence_measurement_sets))
 
 
-def initial_projection_bounds(fit, registered, observations, bands):
+def initial_projection_bounds(fit, registered, observations, bands, *, attempt=None):
     """One authority and fit pass, every registered overlap and separator, and every coverage corridor."""
     data = registered.input_context
     queries = len(data.sequence_measurement_query_ids)
     traces = len(registered.source_domain.native_ordinal_roles.compartments[0].original_trace_bounds)
     roles = len(fit.role_bindings)
     rows = observations + bands + len(data.overlap_observation_ids) + len(data.contact_observation_ids)
-    corridors = roles * (1+traces) * (1+queries)
+    # One complete preparation of the registered traces, followed by one
+    # coverage query per unpaired adjacency. Before solving reserve all gaps.
+    passes = fit.template.count
+    if attempt is not None and attempt.projected_fit is not None:
+        passes = 1 + len(unpaired_ordinals(attempt.projected_fit))
+    corridors = passes * (1+traces) * (1+queries)
     visits = 4096 + 8*roles*(rows+roles) + 32*corridors
-    temporary = 16384 + 2048*roles + 1024*rows + 256*corridors
+    temporary = 16384 + 2048*roles + 1024*rows + 256*roles*(1+traces)*(1+queries)
+    # Reserve the entire pass up front. Settle just the authority pass if no
+    # registered coordinate survived and no relation or solve was attempted.
+    if attempt is not None and attempt.protected_pair is None:
+        authority = attempt.projection.input_direct_role_authority
+        if no_registered_anchor(fit, authority) == attempt.projection:
+            if attempt.direct_fit_count or attempt.grid_solve_count or attempt.projected_fit is not None:
+                raise ValueError("unanchored projection has a fit or a solve")
+            return 4096 + 8*(roles*roles + len(authority.facts)*rows), temporary
     return visits + candidate_projection_work_bound(fit, observations, bands), temporary
 
 

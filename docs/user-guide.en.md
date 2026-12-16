@@ -639,6 +639,9 @@ boundary does not support the outer pair. Local and source-wide separator relati
 with insufficient evidence remain subject to review.
 When transition pixels affect the separator measurement, the program can check the interior bounded by both edges
 using the original 16-bit pixels.
+If only one edge of a photo is clear, X5 Crop can check the photo width and separators along multiple
+scan lines to determine where the opposite edge could be. The crop must also protect the corners of
+a tilted photo. If the program cannot verify that protection, it sends the whole scan to review.
 When the fixed crop height covers the entire scanned short axis, confirmed photo order and independently
 measured long-axis bounds can qualify a crop that keeps the full scan height or width. When a measured
 film-base separator reaches the TIFF edge or continuous scanner background, adjacent crops may share

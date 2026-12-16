@@ -373,7 +373,7 @@ class NativeOrdinalRoleEvidence:
         return conflicts, spent + charge
 
     def interior_width_conflicts(self, variants, edges, *, transition_guard_px, work_limit, raster_height=None,
-                                 stock_flanks=()):
+                                 stock_flanks=(), separate_raster_cells=False):
         """Only complete variants with unshared scene identities may refute a one-sided anchor."""
         spent = 0
         if self.paired_scene_parents and variants:
@@ -389,7 +389,7 @@ class NativeOrdinalRoleEvidence:
                     continue
                 conflict, charge = interior_width_conflict(self, variants, edge, index,
                     guard=transition_guard_px, work_limit=work_limit-spent, raster_height=raster_height,
-                    stock_flanks=stock_flanks)
+                    stock_flanks=stock_flanks, separate_raster_cells=separate_raster_cells)
                 spent += charge
                 if conflict is not None:
                     return (conflict,), spent

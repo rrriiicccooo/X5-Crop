@@ -72,29 +72,30 @@ def _sample_interior_rgb(
     output: np.ndarray,
 ) -> None:
     """Evaluate SciPy's order-1 operations with shared RGB weights/indices."""
-    np.floor(coordinates[0], out=weights[0])
-    np.floor(coordinates[1], out=weights[1])
-    np.copyto(indices[0], weights[0], casting="unsafe")
-    np.copyto(indices[1], weights[1], casting="unsafe")
+    # The common interior has nonnegative, in-bounds coordinates, so
+    # truncation to a spatial index is exactly floor on this branch.
     for axis in range(2):
-        np.subtract(coordinates[axis], weights[axis], out=weights[axis])
+        np.copyto(indices[axis], coordinates[axis], casting="unsafe")
+        np.subtract(coordinates[axis], indices[axis], out=weights[axis])
         np.subtract(1.0, weights[axis], out=weights[axis])
         # SciPy obtains the last weight by subtraction from the first one,
         # rather than reusing the original fractional coordinate.
         np.subtract(1.0, weights[axis], out=weights[axis + 2])
-    indices[0] *= row_step
-    indices[1] *= column_step
+    if row_step != 1:
+        indices[0] *= row_step
+    if column_step != 1:
+        indices[1] *= column_step
     indices[0] += indices[1]
     # All four taps are interior. Anchor each index at the lowest storage
     # address, so even flipped/transposed input needs only forward slices.
     low = min(row_step, 0) + min(column_step, 0)
-    indices[0] += origin + low
+    if origin + low:
+        indices[0] += origin + low
     gather = indices[0]
     value = coordinates[0]
     remaining_taps = (
         (column_step - low, weights[0], weights[3]),
         (row_step - low, weights[2], weights[1]),
-        (row_step + column_step - low, weights[2], weights[3]),
     )
     for channel, plane in enumerate(planes):
         # Preserve source * row weight * column weight, then the C-order tap
@@ -105,7 +106,9 @@ def _sample_interior_rgb(
             np.multiply(plane[offset:][gather], row_weight, out=term)
             term *= column_weight
             value += term
-        output[..., channel] = value
+        np.multiply(plane[row_step + column_step - low:][gather], weights[2], out=term)
+        term *= weights[3]
+        np.add(value, term, out=output[..., channel], casting="unsafe")
 
 
 def _interior_rgb_columns(
@@ -261,9 +264,11 @@ def sample_affine_roi(
             np.add(horizontal_terms[0], inverse[1][1] * expanded_y, out=chunk_coordinates[0])
             np.add(horizontal_terms[1], inverse[0][1] * expanded_y, out=chunk_coordinates[1])
         chunk_coordinates[0] += inverse[1][2]
-        chunk_coordinates[0] -= sampling_authority_box.top
+        if sampling_authority_box.top:
+            chunk_coordinates[0] -= sampling_authority_box.top
         chunk_coordinates[1] += inverse[0][2]
-        chunk_coordinates[1] -= sampling_authority_box.left
+        if sampling_authority_box.left:
+            chunk_coordinates[1] -= sampling_authority_box.left
         chunk_value = value[:row_count]
         chunk_output = output[output_row:row_end]
         start, stop = 0, 0

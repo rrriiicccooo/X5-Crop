@@ -252,6 +252,17 @@ class AdjacencyCoveragePreparation:
         return coverage
 
 
+def unpaired_ordinals(fit):
+    """Only an adjacency with exactly one bound face can have an unbound partner."""
+    ids = fit.binding_observation_ids
+    return tuple(i for i in range(1, fit.template.count) if (ids[2*i-1] is None) != (ids[2*i] is None))
+
+
+def unbound_partner_coverage(fit, measurement_sets):
+    """Transient counterevidence query, never the complete continuity ledger."""
+    return _coverage(fit, measurement_sets, (), None, unpaired_ordinals(fit))
+
+
 def assess_adjacency_observation_coverage(
     fit: SequenceFit,
     measurement_sets: tuple[PhotoBoundaryMeasurementSet, ...],
@@ -260,7 +271,10 @@ def assess_adjacency_observation_coverage(
     input_preparation: AdjacencyCoveragePreparation | None = None,
 ) -> tuple[AdjacencyObservationCoverage, ...]:
     """Map selected adjacency intervals to already executed query ownership."""
+    return _coverage(fit, measurement_sets, directly_observed_ordinals, input_preparation, None)
 
+
+def _coverage(fit, measurement_sets, directly_observed_ordinals, input_preparation, selected):
     if not isinstance(fit, SequenceFit):
         raise TypeError("adjacency coverage requires a sequence fit")
     observed = tuple(sorted(set(directly_observed_ordinals)))
@@ -281,8 +295,8 @@ def assess_adjacency_observation_coverage(
     else:
         trace_intervals = _registered_trace_intervals(measurement_sets)
     values: list[AdjacencyObservationCoverage] = []
-    for adjacency_index in range(max(0, fit.template.count - 1)):
-        relation_ordinal = adjacency_index + 1
+    for relation_ordinal in (range(1, fit.template.count) if selected is None else selected):
+        adjacency_index = relation_ordinal - 1
         left = fit.model_full_role_intervals_px[2 * adjacency_index + 1]
         right = fit.model_full_role_intervals_px[2 * adjacency_index + 2]
         required = FiniteInterval(
