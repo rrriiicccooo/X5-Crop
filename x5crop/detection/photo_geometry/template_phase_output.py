@@ -992,6 +992,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             paired_terminal_partition=end_partition is not None)
         spent += ordinal_work
         bound_partition = end_partition or texture_partition
+        views = getattr(lane, 'sequence_polarity_views', None)
+        baseline = () if views is None else views.baseline_observations
         if not conflicts and bound_partition is not None:
             if bound_partition.connected_optical.raster_texture is not None:
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
@@ -1001,7 +1003,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if conflicts:
                     return conflicts, spent
             contradiction, charge = refute_guarded_bound_roles(bound_partition, variants, raw_edges,
-                transition_guard_px=transition_guard, work_limit=work_limit - spent)
+                transition_guard_px=transition_guard, work_limit=work_limit - spent, baseline=baseline)
             return (() if contradiction is None else (contradiction,)), spent + charge
         if conflicts or guarded is None:
             return conflicts, spent
@@ -1010,7 +1012,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         spent += model_work
         if conflict is None and compartment is None:
             conflict, extra = refute_guarded_bound_roles(guarded, variants, raw_edges,
-                transition_guard_px=transition_guard, work_limit=work_limit - spent)
+                transition_guard_px=transition_guard, work_limit=work_limit - spent, baseline=baseline)
             spent += extra
         if conflict is None and compartment is None:
             conflict, extra = refute_guarded_opposite_face(guarded, variants, raw_edges,

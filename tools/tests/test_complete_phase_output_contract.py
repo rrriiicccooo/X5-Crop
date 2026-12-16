@@ -10,7 +10,7 @@ import numpy as np
 from tools.regression.phase_output_validation import assert_replayed_facts, validate_guarded_model_scene_sources
 from tools.tests import test_template_phase_membership_contract as membership_fixture
 from tools.tests.source_scale_fixture_support import shared_source_geometry
-from tools.tests.template_test_support import placement_sequence, placement_template
+from tools.tests.template_test_support import phase_edge, placement_sequence, placement_template
 from x5crop.domain import Box, EvidenceState, FiniteInterval, ObservationId
 from x5crop.run_local_identity import run_local_id, source_identity_scope
 from x5crop.detection.photo_geometry.template_phase_output import (
@@ -22,6 +22,7 @@ from x5crop.detection.photo_geometry.template_phase_output import (
     _contained_ordinal_witness_counts,
 )
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
     GuardedModelSceneWitness, GuardedUnboundRoleRefutation, _angular_envelope, _projected_cell,
     refute_guarded_bound_roles,
@@ -65,7 +66,7 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
             Box(trace, 40, trace+3, 43), region, "", True) for region, trace in enumerate((3, 11, 18)))
         interval = FiniteInterval(18., 22.)
         angle = FiniteInterval(-1., 1.)
-        region = SimpleNamespace(vertices=((18., -.01), (22., .01)), reference_trace_px=10.)
+        region = PhysicalLineRegion(10., ((18., -.01), (22., .01)))
         edge = SimpleNamespace(observation_id=identity, reference_trace_px=10., full_position_interval_px=interval,
             full_direction_interval_degrees=angle, transition_ids=peaks, trace_coordinates_px=(1, 9, 20),
             measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE, sequence_connection_constraint=None,
@@ -75,7 +76,8 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
             sequence_connection_constraint=None)
         binding = SimpleNamespace(observation_id=identity, full_position_interval_px=interval, line_evidence=line)
 
-        def run(*, positions=raw, readings=rays, alternate=binding, direction=1, limit=100000, model=interval):
+        def run(*, positions=raw, readings=rays, alternate=binding, direction=1, limit=100000, model=interval,
+                observed=edge, baseline=()):
             roles = NativeOrdinalRoleEvidence(direction, (), (), (), positions, original_scene_rays=readings)
             guarded = SimpleNamespace(direction=direction, partition=SimpleNamespace(compartments=(1,)),
                 original_scene_rays=readings, ordinal_roles=roles, source_shape=(80, 24), width_evidence=None)
@@ -83,8 +85,8 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
             fits = tuple(SimpleNamespace(template=template, role_bindings=(None, b)[::direction],
                 model_full_role_intervals_px=(interval, bounds)[::direction])
                 for b, bounds in ((binding, interval), (alternate, model)))
-            conflict, spent = refute_guarded_bound_roles(guarded, fits, {identity: edge},
-                transition_guard_px=4, work_limit=limit)
+            conflict, spent = refute_guarded_bound_roles(guarded, fits, {identity: observed},
+                transition_guard_px=4, work_limit=limit, baseline=baseline)
             self.assertLessEqual(spent, limit)
             return conflict, spent, guarded, fits[0]
 
@@ -97,6 +99,25 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         self.assertIsNone(run(positions=(*raw[:-1], (peaks[2], 20, FiniteInterval(19., 39.))))[0])
         self.assertIsNone(run(model=FiniteInterval(18., 39.))[0])
         self.assertIsNone(run(alternate=None)[0])
+        raw_edge = replace(phase_edge(str(identity), 20.), physical_line_region=region,
+            full_position_interval_px=interval, transition_ids=peaks, trace_coordinates_px=(1, 9, 20),
+            canonical_direction_degrees=0., fit_direction_interval_degrees=angle, full_direction_interval_degrees=angle,
+            qualified_anchor_roles=(BoundaryRole.END,))
+        tagged = replace(raw_edge, measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE,
+                         aggregate_support_id=ObservationId("boundary-edge:2"))
+        tagged_fact, paid, *_ = run(observed=tagged, baseline=(raw_edge,))
+        self.assertEqual(tagged_fact, fact)
+        self.assertGreater(paid, cost)
+        self.assertIsNone(run(observed=tagged, baseline=(raw_edge,), limit=paid - 1)[0])
+        self.assertIsNone(run(observed=tagged, baseline=(raw_edge,), positions=raw[1:])[0])
+        self.assertIsNone(run(observed=tagged, baseline=(raw_edge,), alternate=None)[0])
+        for originals in ((), (raw_edge, raw_edge), (tagged,), (replace(raw_edge, polarity=-1),),
+                          (replace(raw_edge, full_position_interval_px=FiniteInterval(18., 23.)),),
+                          (replace(raw_edge, transition_ids=peaks[::-1]),)):
+            self.assertIsNone(run(observed=tagged, baseline=originals)[0])
+        added = replace(tagged, qualified_anchor_roles=(BoundaryRole.START, BoundaryRole.END),
+                        added_regional_tone_role=BoundaryRole.START)
+        self.assertIsNone(run(observed=added, baseline=(raw_edge,))[0])
         with patch.object(binding, "line_evidence", SimpleNamespace(**{**vars(line),
                 "physical_position_offset_px": FiniteInterval(0., 15.)})):
             self.assertIsNone(run()[0])

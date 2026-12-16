@@ -1108,7 +1108,10 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     capture, qualification = read_current_output_records(production, read_proof=read_proof)
     from .native_optical_compartment_validation import read_optical_topology
 
+    views = production.get("sequence_polarity_views")
     prepared = SimpleNamespace(lane=source_lane, layout=layout, phase_input=inputs,
+        sequence_polarity_views=(None if views is None else SimpleNamespace(baseline_observations=tuple(
+            read_proof(row, BoundaryEdgeObservation) for row in views["baseline_observations"]))),
         phase_projection_snapshots=snapshots,
         cross_input=cross_input,
         native_aperture_compartments=compartments,

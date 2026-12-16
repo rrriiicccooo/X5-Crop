@@ -1,6 +1,6 @@
 """Check historical roles against independently measured original scene rays."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from ...domain import FiniteInterval, ObservationId
@@ -195,7 +195,24 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
     return tuple(selected[i] for i in sorted(selected))
 
 
-def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px, work_limit):
+def _registered_direct_parent(edge, baseline):
+    """Only a support tag may differ. Do not remove a wider envelope or an added role."""
+    original = None
+    for candidate in baseline:
+        if candidate.observation_id == edge.observation_id:
+            if original is not None:
+                return None
+            original = candidate
+    if (original is None or original.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            or original.aggregate_support_id is not None or original.added_regional_tone_role is not None
+            or original.native_broad_supports):
+        return None
+    untagged = replace(edge, measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
+                       aggregate_support_id=None)
+    return original if untagged == original else None
+
+
+def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px, work_limit, baseline=()):
     roles = measured_partition_roles(guarded)
     if not variants or not roles.original_scene_rays:
         return None, 0
@@ -214,9 +231,16 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
         ordinal = index // 2 + 1 if roles.direction > 0 else count - index // 2
         edge = edges.get(binding.observation_id)
         frontier = roles.scene_ray_frontiers.get(ordinal)
-        if (frontier is None or edge is None or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+        if (frontier is None or edge is None
                 or edge.full_direction_interval_degrees is None or edge.sequence_connection_constraint is not None
                 or edge.physical_line_region is None):
+            continue
+        tagged = edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
+        if tagged:
+            if (not baseline or edge.aggregate_support_id is None or edge.added_regional_tone_role is not None
+                    or edge.native_broad_supports):
+                continue
+        elif edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE:
             continue
         increasing = bool(index % 2) == (roles.direction > 0)
         base = edge.full_position_interval_px
@@ -226,9 +250,16 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
         rays = roles.scene_rays_by_ordinal[ordinal]
         cost = 32 * (len(rays) + len(edge.transition_ids) + len(edge.trace_coordinates_px)
                      + (1 + len(variants)) * (12 + len(edge.physical_line_region.vertices)))
+        if tagged:
+            cost += 4 * len(baseline) + 128 + 16 * (len(edge.transition_ids) + len(edge.trace_coordinates_px)
+                                                   + len(edge.physical_line_region.vertices))
         if cost > work_limit - spent:
             break
         spent += cost
+        if tagged:
+            edge = _registered_direct_parent(edge, baseline)
+            if edge is None:
+                continue
         witnesses = guarded_bound_role_witnesses(guarded, index, variants, edge, rays, transition_guard_px)
         if witnesses:
             return GuardedBoundRoleRefutation(index, roles.direction, transition_guard_px,
