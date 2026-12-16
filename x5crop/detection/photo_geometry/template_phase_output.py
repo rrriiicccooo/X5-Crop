@@ -76,7 +76,7 @@ from .template_phase_model import (
 from .template_phase_observations import _refine_local_role_bindings
 from .template_initial_projection import (
     PhaseMemberInitialProjection, initial_mapping_allowed, initial_projection_bounds, initial_projection_retained_bytes,
-    material_pair_candidate, registered_inputs_match,
+    material_pair_candidate, original_measurement_scope, registered_inputs_match,
 )
 from .template_phase_projection import (
     CandidateProjectionWork, CandidateProjectionWorkBoundError, candidate_projection_work_bound,
@@ -909,6 +909,7 @@ def _conditional_phase(lane, scope, fit, projection) -> PhaseFitResult:
 
 def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                member: PhaseCompetitionMember, *,
+                               original_registration=None,
                                coarse_geometry_preparation=None,
                                direct_role_input_preparation=None,
                                maximum_photo_support_temporary_bytes=None,
@@ -1241,6 +1242,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 pitch_observation_ids=lane.phase_input.global_lattice_evidence.pitch_observation_ids))
 
     phase_input = inputs_for(fit)
+    if (unprojected and not gaps and original_registration is not None
+            and initial_mapping_allowed(scope, member, original_registration)):
+        registered = original_registration
     if pair is not None or (unprojected and not gaps and registered is not None
                             and initial_mapping_allowed(scope, member, registered)):
         if not registered_inputs_match(registered, phase_input):
@@ -2422,6 +2426,10 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     proofs = []
     # The complete ledger remains payable even when a member exhausts the pool.
     partition_work = 3 * sum(len(scope.members) for scope in scopes) + 2 * len(scopes)
+    registration = None
+    if material_qualification_bands is None and _raster_stock(getattr(lane, 'native_divider_ordinals', None)) is not None:
+        registration, cost = original_measurement_scope(scopes, lane.phase_competition.current_competition_scope_id)
+        partition_work += cost
     units = partition_work
     partition_bytes = 384 * sum(len(scope.members) for scope in scopes)
     retained_bytes = partition_bytes + sum(scope.retained_bytes for scope in scopes)
@@ -2464,6 +2472,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
                     (PhaseMemberOutputGap.WORK_BOUND_EXCEEDED,), None, PhaseMemberOutputWork())
             else:
                 proof = assess_phase_member_output(lane, scope, member,
+                    original_registration=registration,
                     coarse_geometry_preparation=preparation, direct_role_input_preparation=direct_preparation,
                     available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - units,
                     native_frame_preparation=native_preparation,

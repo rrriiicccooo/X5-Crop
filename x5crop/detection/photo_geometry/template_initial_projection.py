@@ -9,6 +9,37 @@ from .template_phase_model import PhaseCandidateAuthorityProjection, PhaseCandid
 from .template_phase_projection import candidate_projection_work_bound
 
 
+def original_measurement_scope(scopes, current_id):
+    """Identify the unique measured source before an empty adjacency refinement.
+
+    A later, more constrained attempt remains in the ledger. Neither its
+    anchor ceiling nor its relations can be attributed to an earlier solve.
+    """
+    current = next((s for s in scopes if s.scope_id == current_id), None)
+    if (current is None or current.members or current.projection_evaluated or current.bound_exceeded
+            or not current.adjacency_relations or not current.phase_anchor_authority_ceiling
+            or current.input_context is None or current.phase_authority_px is not None
+            or current.source_domain is None or current.source_domain.native_ordinal_roles is None):
+        return None, 0
+    data = current.input_context
+    n = (len(data.sequence_measurement_query_ids) + len(data.contact_observation_ids)
+         + len(data.overlap_observation_ids) + len(data.separator_phase_support_ids)
+         + len(data.separator_center_source_ids))
+    cost = 1024 + len(scopes)*(256 + 16*n + 64*current.template.count)
+    if not data.sequence_measurement_query_ids or data.separator_phase_support_ids or data.separator_center_source_ids:
+        return None, cost
+    found = None
+    for s in scopes:
+        if (s.members and s.projection_evaluated and not s.bound_exceeded
+                and s.phase_anchor_authority_ceiling is None and not s.adjacency_relations
+                and s.template == current.template and s.holder_span_px == current.holder_span_px
+                and s.phase_authority_px is None and s.input_context == data and s.source_domain == current.source_domain):
+            if found is not None:
+                return None, cost
+            found = s
+    return found, cost
+
+
 def initial_mapping_allowed(scope, member, registered):
     """Only the later observation set is shared. No later placement or projection is an input."""
     return (member.projection is None and member.projected_fit is None

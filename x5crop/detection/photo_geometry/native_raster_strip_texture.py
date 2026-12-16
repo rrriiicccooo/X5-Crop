@@ -21,6 +21,7 @@ from .native_raster_scene_neighborhood import SceneNeighborhood, supplement_rast
 from .native_raster_stock_flanks import StockFlankRead, measure_stock_flanks
 from .native_scanner_stock_partition import ScannerStockPartitionRead, read_stock_ends
 from .native_signed_stripe_plan import SignedStripePlan
+from .native_terminal_rim_measurement import TerminalRimHeightRead, measure_terminal_rims
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +31,7 @@ class RasterStripTexture:
     original_cells: tuple[str, ...] = ()
     confirmed: tuple[GuardedSceneRay, ...] = ()
     scene_parents: tuple[ObservationId, ...] = ()
-    rim_height: NativeRimHeightRead | None = None
+    rim_height: NativeRimHeightRead | TerminalRimHeightRead | None = None
     stock_flanks: tuple[StockFlankRead, ...] = ()
     signed_plan: SignedStripePlan | None = None
     neighborhoods: tuple[SceneNeighborhood, ...] = ()
@@ -40,7 +41,9 @@ class RasterStripTexture:
                 or len({(f.ordinal, f.high) for f in self.stock_flanks}) != len(self.stock_flanks)
                 or any(f.ordinal >= len(self.ends.photo_limits) for f in self.stock_flanks)):
             raise ValueError("film contacts require a unique side of a verified interior photo")
-        if self.rim_height is not None and (not self.scene_parents or not isinstance(self.rim_height, NativeRimHeightRead)):
+        if self.rim_height is not None and (not self.scene_parents
+                or not isinstance(self.rim_height, (NativeRimHeightRead, TerminalRimHeightRead))
+                or isinstance(self.rim_height, TerminalRimHeightRead) and self.signed_plan is None):
             raise ValueError("raster height requires the complete measured scene partition")
         extra = tuple((row.selected, row.selected_id) for row in self.neighborhoods if row.selected is not None)
         if (self.neighborhoods and (self.signed_plan is None or not self.original_cells)
@@ -198,12 +201,17 @@ def measure_raster_strip_texture(source, shape, query, occupancy, inventory, par
         rays += extra
         parents = _distinct_scenes(rays, count, separation)
     rim = None
+    saved = None if replay is None else replay.rim_height
+    terminal = saved if isinstance(saved, TerminalRimHeightRead) else None
     if parents and cross_traces and kernels is not None:
         rim = measure_raster_rim_height(source, query, transverse, cross_traces, extents, width.minimum-offset,
-            template, contacts[0], planes, kernels, work, replay=None if replay is None else replay.rim_height)
+            template, contacts[0], planes, kernels, work, replay=saved if terminal is None else terminal.interior)
     flanks = ()
     if parents and kernels is not None:
         flanks = measure_stock_flanks(source, shape, contacts, cores, blocks, registered, traces, kernels, planes,
             stock_limit, scanner, work, replay=None if replay is None else replay.stock_flanks)
+    if signed_plan is not None and rim is not None:
+        rim = measure_terminal_rims(source, query, transverse, cross_traces, extents, width.minimum-offset,
+            template, contacts, cores, blocks, planes, kernels, work, rim, terminal)
     return replace(result, original_cells=original, confirmed=rays, scene_parents=parents, rim_height=rim,
                    stock_flanks=flanks, neighborhoods=neighborhoods)

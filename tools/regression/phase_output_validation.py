@@ -267,7 +267,7 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
             raise ValueError("guarded unbound role conflict changed its original anchors or independent width")
 
 
-def _check_common_ledger(proof):
+def _check_common_ledger(proof, *, registration_cost=0):
     """The aggregate total alone cannot verify deleted scopes or undercharged common work."""
     from x5crop.detection.photo_geometry.template_phase_output import _common_window_work
 
@@ -275,7 +275,7 @@ def _check_common_ledger(proof):
     if (tuple(s.scope_id for s in proof.scope_outputs) != scopes
             or bool(proof.members) != (proof.source_size_proof is not None)):
         raise ValueError("production common output lost an original scope or the complete size proof")
-    total = 3*len(proof.members) + 2*len(proof.scopes)
+    total = 3*len(proof.members) + 2*len(proof.scopes) + registration_cost
     active = tuple(m for m in proof.members if m.physical_refutation is None)
     for group in proof.scope_outputs:
         minimum = group.source_size_proof.work_units
@@ -334,7 +334,7 @@ def _check_raster_sizes(proof, divider, edges):
 
 def _check_initial_projections(lane, proof, divider, read_proof, edges):
     from x5crop.detection.photo_geometry.template_initial_projection import (
-        initial_projection_bounds, initial_mapping_allowed, material_pair_candidate,
+        initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, original_measurement_scope,
     )
     from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair, pair_check_bounds
     from x5crop.detection.photo_geometry.template_phase_output import PhaseMemberOutputGap
@@ -344,11 +344,13 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
     if raster is None or not raster.scene_parents:
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
             raise ValueError("historical projection lost the independent raster partition")
-        return
-    registered = next((s for s in proof.scopes if s.scope_id == lane['current_competition_scope_id']), None)
+        return 0
+    current = next((s for s in proof.scopes if s.scope_id == lane['current_competition_scope_id']), None)
+    prior, cost = original_measurement_scope(proof.scopes, lane['current_competition_scope_id'])
     baseline = bands = None
     for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
         attempt = member.initial_projection
+        registered = prior if initial_mapping_allowed(scope, producer, prior) else current
         expected = initial_mapping_allowed(scope, producer, registered)
         pair = None if attempt is None else attempt.protected_pair
         if member.work.material_pair_work_units:
@@ -380,6 +382,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
             len(edges), len(lane['separator_bands']))
         if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
             raise ValueError("historical member changed its registered projection charge")
+    return cost
 
 
 def read_common_phase_selection(lane, *, read_proof):
@@ -399,7 +402,6 @@ def read_common_phase_selection(lane, *, read_proof):
             or lane["cross_status"] == "bound_exceeded"):
         raise ValueError("complete phase production replay stage is invalid")
     proof = read_proof(lane["complete_phase_output"], CompletePhaseOutputProof)
-    _check_common_ledger(proof)
     peak = lane.get("peak_temporary_bytes")
     if type(peak) is not int or live + proof.peak_temporary_bytes > peak:
         raise ValueError("common phase production stage changed its live parents")
@@ -413,7 +415,8 @@ def read_common_phase_selection(lane, *, read_proof):
         from .native_divider_ordinal_validation import raster_placement_edges
         with source_identity_scope():
             placement_edges = raster_placement_edges(lane, divider.roles.direction, read_proof)
-    _check_initial_projections(lane, proof, divider, read_proof, placement_edges)
+    cost = _check_initial_projections(lane, proof, divider, read_proof, placement_edges)
+    _check_common_ledger(proof, registration_cost=cost)
     if any(member.width_completion is not None or member.raster_protection is not None for member in proof.members):
         if not placement_edges:
             raise ValueError("member completion lost its native scanner observations")
