@@ -668,6 +668,37 @@ class TemplateOutputSupportContractTest(unittest.TestCase):
                         self.assertAlmostEqual(_trace_departure(limits, slope, x), needed)
                         self.assertGreaterEqual(left + (right - left) * i / 20 + 1e-12, needed)
 
+    def test_protected_corners_reuse_only_exact_operands_in_one_frame_pass(self):
+        from unittest.mock import patch
+        from x5crop.detection.photo_geometry import template_output as output
+
+        placement = _enclosing_support_placement(frame_width_px=300.0)
+        frame = placement.frames[0]
+        state = JointFrameState(90., 380., 25., 275., 0.)
+        pads = output._EnclosingProtection(2., 2., 4., 4., 1., 2., 3., 4.)
+        # The last state has different raw coordinates but expands to the
+        # exact first four lines. None of the intervening states can do so.
+        pairs = [(state, pads), (replace(state, enclosing_support_slope=-0.), pads),
+                 (replace(state, enclosing_support_slope=-.02), pads)]
+        pairs.extend((state, replace(pads, **{field: 5.}))
+                     for field in ('start', 'end', 'top_start', 'top_end', 'bottom_start', 'bottom_end'))
+        pairs.append((replace(state, sequence_start_px=91.), replace(pads, start=3.)))
+        projection = _FrameStateProjectionDouble(tuple(s for s, _ in pairs))
+        projection.placement_id = placement.placement_id
+        def run(reuse):
+            return _footprint(placement, frame, projection, apply_residual=True,
+                              protected_states=tuple(p for _, p in pairs), reuse_frame_geometry=reuse)
+        expected = run(False)
+        with patch.object(output, '_state_corner_hull', wraps=output._state_corner_hull) as hull:
+            for n in (1, 2):
+                self.assertEqual(repr(run(True)), repr(expected))
+                self.assertEqual(hull.call_count, n * (len(pairs) - 1))
+        with patch.object(output, '_FRAME_LINE_LIMIT', 1), patch.object(output, '_PROTECTED_HULL_LIMIT', 1):
+            self.assertEqual(repr(run(True)), repr(expected))
+        projection._states = projection._states[:-1]
+        with self.assertRaises(ValueError):
+            run(True)
+
     def test_support_product_vertices_cover_mixed_slopes_and_same_state_risk(self) -> None:
         placement = _enclosing_support_placement(frame_width_px=300.0,
                                                 observed_direction_half_width_degrees=4.0)

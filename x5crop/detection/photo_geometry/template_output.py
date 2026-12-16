@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import math
+from struct import Struct
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import (
@@ -73,6 +74,11 @@ _NO_BOUNDARY_EXPANSION = dict.fromkeys(_ROLES, 0.0)
 # Allow 1 KiB per entry for the exact key, value, and dictionary storage.
 _SUPPORT_DEPARTURE_CACHE_ENTRIES = 512
 SUPPORT_DEPARTURE_CACHE_BYTES = 1024 * _SUPPORT_DEPARTURE_CACHE_ENTRIES
+# The two footprint passes and the residual closure never overlap. Reuse
+# halves of that reservation for exact lines (1 KiB) and polygons (2 KiB).
+_FRAME_LINE_LIMIT = SUPPORT_DEPARTURE_CACHE_BYTES // (2 * 1024)
+_PROTECTED_HULL_LIMIT = SUPPORT_DEPARTURE_CACHE_BYTES // (2 * 2048)
+_PROTECTED_HULL_KEY = Struct("=7d")
 
 
 def _frame(placement: FormatPlacement, lane_ordinal: int) -> TemplateFrame:
@@ -141,6 +147,7 @@ def _state_footprint(
     apply_residual: bool = False,
     residuals: _StateProtection | None = None,
     line_at_state=None,
+    protected_hulls=None,
 ) -> ConvexPolygon:
     """Materialize one feasible state's four boundary intersections."""
 
@@ -161,20 +168,36 @@ def _state_footprint(
         start_pad, end_pad = expansions.start, expansions.end
     else:
         start_pad, end_pad = expansions[BoundaryRole.START], expansions[BoundaryRole.END]
-    start = line_at_state(BoundaryRole.START, state.sequence_start_px - direction * start_pad, None)
-    end = line_at_state(BoundaryRole.END, state.sequence_end_px + direction * end_pad, None)
+    start_px = state.sequence_start_px - direction * start_pad
+    end_px = state.sequence_end_px + direction * end_pad
     if isinstance(expansions, _EnclosingProtection):
         # Each corner carries its own outward extrapolation. The chord
         # between them encloses the convex outward error at every trace.
         slope = state.enclosing_support_slope
-        top_ref = state.top_at_lane_reference_px
-        bottom_ref = state.bottom_at_lane_reference_px
-        return _state_corner_hull((
-            line_at_state(BoundaryRole.TOP, top_ref - expansions.top_start, slope).intersection(start),
-            line_at_state(BoundaryRole.TOP, top_ref - expansions.top_end, slope).intersection(end),
-            line_at_state(BoundaryRole.BOTTOM, bottom_ref + expansions.bottom_end, slope).intersection(end),
-            line_at_state(BoundaryRole.BOTTOM, bottom_ref + expansions.bottom_start, slope).intersection(start),
+        top_start = state.top_at_lane_reference_px - expansions.top_start
+        top_end = state.top_at_lane_reference_px - expansions.top_end
+        bottom_end = state.bottom_at_lane_reference_px + expansions.bottom_end
+        bottom_start = state.bottom_at_lane_reference_px + expansions.bottom_start
+        # Distinct feasible states can expand to exactly the same protected
+        # lines. Keep both offsets on each side, and the sign of every zero.
+        if protected_hulls is not None and slope is not None:
+            key = _PROTECTED_HULL_KEY.pack(start_px, end_px, slope, top_start, top_end, bottom_end, bottom_start)
+            prior = protected_hulls.get(key)
+            if prior is not None:
+                return prior
+        start = line_at_state(BoundaryRole.START, start_px, None)
+        end = line_at_state(BoundaryRole.END, end_px, None)
+        polygon = _state_corner_hull((
+            line_at_state(BoundaryRole.TOP, top_start, slope).intersection(start),
+            line_at_state(BoundaryRole.TOP, top_end, slope).intersection(end),
+            line_at_state(BoundaryRole.BOTTOM, bottom_end, slope).intersection(end),
+            line_at_state(BoundaryRole.BOTTOM, bottom_start, slope).intersection(start),
         ))
+        if protected_hulls is not None and slope is not None and len(protected_hulls) < _PROTECTED_HULL_LIMIT:
+            protected_hulls[key] = polygon
+        return polygon
+    start = line_at_state(BoundaryRole.START, start_px, None)
+    end = line_at_state(BoundaryRole.END, end_px, None)
     top = line_at_state(
         BoundaryRole.TOP, state.top_at_lane_reference_px - expansions[BoundaryRole.TOP], state.enclosing_support_slope,
     )
@@ -195,6 +218,7 @@ def _footprint(
     apply_residual: bool = False,
     protected_states: tuple[_StateProtection, ...] | None = None,
     source_extent: WorkspaceExtent | None = None,
+    reuse_frame_geometry: bool = False,
 ) -> ConvexPolygon:
     """Materialize only same-state boundary intersections."""
 
@@ -208,18 +232,25 @@ def _footprint(
         if apply_residual else (None,) * len(states)
     )
     boundaries = _canonical_boundaries(frame)
-    last_lines = {}
+    lines = {}
+    protected_hulls = {} if reuse_frame_geometry and apply_residual else None
 
     def line_at_state(role, position, slope):
-        # Adjacent states can share a line. Keep the exact post-protection
-        # operands, including the sign of zero, for this frame and pass.
-        key = (float(position).hex() if position == 0.0 else position,
+        key = (role, float(position).hex() if position == 0.0 else position,
                float(slope).hex() if slope == 0.0 else slope)
-        previous = last_lines.get(role)
-        if previous is not None and previous[0] == key:
-            return previous[1]
+        if reuse_frame_geometry:
+            previous = lines.get(key)
+            if previous is not None:
+                return previous
+        else:
+            previous = lines.get(role)
+            if previous is not None and previous[0] == key:
+                return previous[1]
         line = boundary_line_at_state(boundaries[role], position_px=position, enclosing_support_slope=slope)
-        last_lines[role] = key, line
+        if not reuse_frame_geometry:
+            lines[role] = key, line
+        elif len(lines) < _FRAME_LINE_LIMIT:
+            lines[key] = line
         return line
 
     return convex_hull(
@@ -233,6 +264,7 @@ def _footprint(
                 apply_residual=apply_residual,
                 residuals=state_residuals,
                 line_at_state=line_at_state,
+                protected_hulls=protected_hulls,
             )
         )
     )
@@ -1071,6 +1103,8 @@ def joint_placement_envelope(
     placement: FormatPlacement,
     projection: FeasiblePlacementProjection,
     lane_ordinal: int,
+    *,
+    reuse_frame_geometry: bool = False,
 ) -> JointPlacementEnvelope:
     """Retain continuous uncertainty from one selected placement only."""
 
@@ -1093,6 +1127,7 @@ def joint_placement_envelope(
             placement,
             frame,
             projection,
+            reuse_frame_geometry=reuse_frame_geometry,
         ),
         extreme_evaluation_count=projection.extreme_evaluation_count,
         sequence_constraint_basis=projection.sequence_constraint_basis,
@@ -1211,7 +1246,8 @@ def _output_footprint_from_template_placement(
         raise TypeError("template output requires source-lane authority")
     if lane.domain.lane_id != placement.lane_id:
         raise ValueError("source-lane authority disagrees with placement")
-    envelope = joint_placement_envelope(placement, projection, lane_ordinal)
+    envelope = joint_placement_envelope(placement, projection, lane_ordinal,
+                                        reuse_frame_geometry=reuse_support_departures)
     source_extent = _source_canvas_extent(lane, layout)
     return _output_footprint_from_geometry(placement, projection, frame=frame, envelope=envelope,
         source_extent=source_extent, authority=_source_lane_authority(lane, layout),
@@ -1260,7 +1296,8 @@ def _output_footprint_from_geometry(
         }
     else:
         local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
-    mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
+    mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected,
+                           reuse_frame_geometry=reuse_support_departures)
     native_protection = None
     if native_compartment_limits is not None:
         from .native_compartment_output import bound_native_compartment_output
