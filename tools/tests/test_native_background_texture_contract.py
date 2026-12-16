@@ -15,6 +15,7 @@ from x5crop.detection.photo_geometry.native_background_texture import (
     validate_native_background_texture_batches, native_texture_planning_visits,
 )
 from x5crop.detection.photo_geometry.template_registration import local_cross_refinement_anchors
+from x5crop.detection.photo_geometry.output_model import SharedStripDirection
 from tools.regression.report_validation import _read_common_proof
 from x5crop.report.read_models import typed_read_model
 from x5crop.detection.photo_geometry.measurement_model import PhotoBoundaryMeasurementSet
@@ -236,6 +237,25 @@ class NativeBackgroundTextureContractTest(unittest.TestCase):
             self.assertTrue(measured.coverage.native_texture_bound_exceeded)
             self.assertGreater(measured.coverage.native_texture_query_count, 0)
             self.assertEqual(measured.coverage.native_texture_completed_count, 0)
+
+    def test_whole_strip_direction_closes_only_a_complete_direct_pair(self):
+        top = cross_binding(BoundaryRole.TOP, "top:full", 100., angle=-.15,
+                            angle_interval=FiniteInterval(-.2, -.1))
+        bottom = cross_binding(BoundaryRole.BOTTOM, "bottom:full", 340., angle=.15,
+                               angle_interval=FiniteInterval(.1, .2))
+        strip = SharedStripDirection("coarse", (top.observation_id, bottom.observation_id),
+                                     FiniteInterval(-.05, .05), FiniteInterval(-.25, .25), 0.)
+        def anchors(direction=strip, *, other=bottom, stock=(), height=FiniteInterval(238, 242)):
+            return local_cross_refinement_anchors((top,), (other,), height, ((FiniteInterval(0, 100),),),
+                                                  source_direction=direction, stock_cross_traces=stock)
+        self.assertEqual(anchors(), ())
+        self.assertEqual(anchors(None), (top, bottom))
+        self.assertEqual(anchors(replace(strip, observed_angle_interval_degrees=FiniteInterval(-.25, .06))),
+                         (top, bottom))
+        self.assertEqual(anchors(stock=(0, 100)), (top, bottom))
+        self.assertEqual(anchors(height=FiniteInterval(244, 246)), (top, bottom))
+        local = replace(bottom, source_spanning_continuous=False)
+        self.assertIn(top, anchors(other=local))
 
     def test_local_pair_cannot_suppress_a_complete_anchor_refinement(self):
         domains = ((FiniteInterval(0, 15), FiniteInterval(18, 32), FiniteInterval(35, 49),

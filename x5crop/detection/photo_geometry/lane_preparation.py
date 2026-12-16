@@ -363,6 +363,7 @@ def prepare_template_cross_context(
     canonical_height = fixed_height.center
     from .native_cross_stock import stock_cross_traces
     stock = stock_cross_traces(getattr(registered, 'native_divider_ordinals', None))
+    direction = _shared_direction_from_coarse(registered.coarse_support.shared_direction)
     cross = register_template_local_cross_refinements(
         base, top_measurement=top_measurement, bottom_measurement=bottom_measurement,
         width_axis=registered.width_axis, height_axis=registered.height_axis,
@@ -371,7 +372,7 @@ def prepare_template_cross_context(
         fixed_height_px=fixed_height, canonical_height_px=canonical_height,
         longitudinal_support_domain_groups_px=domains,
         seed_bindings=seeds, refinement_cache=local_cross_refinement_cache,
-        stock_cross_traces=stock,
+        stock_cross_traces=stock, source_direction=direction,
     )
     if context_work is not None:
         context_work.record_delta(base, cross)
@@ -462,7 +463,7 @@ def prepare_template_cross_context(
         template=template, fixed_height_px=fixed_height,
         canonical_fixed_height_px=canonical_height,
         lane_reference_trace_px=registered.width_authority_px.center,
-        source_direction=_shared_direction_from_coarse(registered.coarse_support.shared_direction),
+        source_direction=direction,
         registered_trace_coordinates_px=top_measurement.query.trace_positions_px,
         stock_cross_traces=stock,
         longitudinal_support_domain_groups_px=domains,

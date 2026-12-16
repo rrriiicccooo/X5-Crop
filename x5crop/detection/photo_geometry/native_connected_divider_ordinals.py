@@ -466,7 +466,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             else:
                 donors = paired_stock_origins(shape, query, template, bands, all_edges, raw, maximum_gap, work)
                 if not donors and not work.exhausted:
-                    donors = transverse_stock_origins(shape, query, template, bands, all_edges, raw, maximum_gap, work)
+                    donors = transverse_stock_origins(shape, query, template, bands, all_edges, raw, maximum_gap, work,
+                                                       stripe_intervals=stripe_intervals)
                     transverse = True
                 if not donors:
                     return None

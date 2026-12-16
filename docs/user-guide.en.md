@@ -100,6 +100,9 @@ cut into a photo. The original scan stays available for review if any crop remai
 If an estimated photo position crosses a gap, the program can use verified gaps to recalculate the positions
 of all photos together. A measurement taken on confirmed film base cannot establish a photo's top or bottom
 edge. The fixed margin can still include part of a neighboring photo.
+When both the top and bottom edges can be traced across the strip, X5 Crop checks each against the
+measured strip direction. To verify a gap, it looks for a location where it can sample both sides in full.
+If the gap reaches a narrow black band at the scan edge, the program also checks both edges of that band.
 On a strip with several photos, X5 Crop can use detail at both ends of each photo to rule out an evenly
 spaced layout that would cut into the image. If the film base meets the first two photos at four independently
 measurable edges, the program can use both measurements to check the photo width for the strip.

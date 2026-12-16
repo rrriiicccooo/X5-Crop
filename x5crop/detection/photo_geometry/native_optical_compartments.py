@@ -141,6 +141,64 @@ def _bridge_column(rgb, stock, side, upper, kernels):
     return edge if bridge is not None else None
 
 
+def _opaque_contact(raw, material, side, cuts, maximum, kernels):
+    """Bind a literal opaque strip to one signed exterior cut and the original stock."""
+    local, broad, gap = kernels
+    present = np.flatnonzero(material)
+    if not present.size:
+        return None
+    edge = int(present[0])
+    exterior = np.all((raw >= side.outward_rgb_minimum) & (raw <= maximum), axis=1)
+    end = int(np.argmin(exterior))
+    if not 0 < end < edge or edge - end > local:
+        return None
+    zero = np.flatnonzero(~raw[end:edge].any(axis=1))
+    if len(zero) < gap or int(zero[-1] - zero[0]) + 1 != len(zero):
+        return None
+    first, past = end + int(zero[0]), end + int(zero[-1]) + 1
+    if (first not in cuts or first <= end or past >= edge
+            or not np.any((raw[first - 1] > NATIVE_CODE) & (raw[past] > NATIVE_CODE))
+            or np.any(raw[past:edge].max(axis=0).astype(np.int32) + NATIVE_CODE >= side.outward_rgb_minimum)):
+        return None
+    # The outer cut stays where the original flanks put it. The measured
+    # inner endpoint supplies a second contact, never an extra stock pixel.
+    bridge = observe_material_side_bridge(
+        raw, np.arange(len(raw)) < end, material, FiniteInterval(int(min(cuts)) - 2 * gap, past + 2 * gap),
+        short_kernel=local, long_kernel=broad)
+    return None if bridge is None else (first, past, edge)
+
+
+def _opaque_contact_run(plan, rgb, stock, sides, maximum, rows, contacts, work):
+    """Require the same literal band along a complete run; the other side closes normally."""
+    sites = len(rows) * rgb.shape[1]
+    visits, temporary = 4096 + 512 * sites, 16384 + 128 * sites
+    if (visits > work.remaining_visits or temporary > work.remaining_bytes
+            or not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK, visits, temporary)):
+        return ()
+    depths = {row: pair for row, _, _, pair in contacts if row in rows}
+    for index, step in enumerate((1, -1)):
+        run = []
+        previous = None
+        for row in rows:
+            raw, material = rgb[row, ::step], stock[row, ::step]
+            measured = _opaque_contact(raw, material, sides[index], depths[row][index],
+                                       maximum, plan.exterior_kernels)
+            if measured is None or measured[:2] != previous:
+                run.clear()
+            if measured is None:
+                continue
+            previous = measured[:2]
+            other = _bridge_column(raw[::-1], material[::-1], sides[1-index], maximum, plan.exterior_kernels)
+            if other is None:
+                run.clear()
+                continue
+            before, after = (measured[2], other)[::step]
+            run.append((row, before, after))
+            if len(run) == plan.short_kernel:
+                return tuple(run)
+    return ()
+
+
 def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False, full_stock_out=None,
                        retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False,
                        require_complete_ray_windows=False, recheck_optical_contacts=False):
@@ -232,6 +290,16 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
                             for positions, side in zip(depths, sides, strict=True)):
                         attach(row)
             return _OpticalWall(first, patched, FiniteInterval(first + joined[0] - .5, first + joined[-1] + .5),
+                                sides, exact_anchor, (original_low, original_high))
+    if require_complete_ray_windows and ordinal_raster_contact and contacts is not None:
+        band = _opaque_contact_run(plan, rgb, stock, sides, maximum, rows, contacts, work)
+        if band:
+            for row, before, after in band:
+                patched[row, :before] = True
+                patched[row, stock.shape[1] - after:] = True
+                original_low = max(original_low, before)
+                original_high = min(original_high, stock.shape[1] - after)
+            return _OpticalWall(first, patched, FiniteInterval(first + band[0][0] - .5, first + band[-1][0] + .5),
                                 sides, exact_anchor, (original_low, original_high))
     return None
 

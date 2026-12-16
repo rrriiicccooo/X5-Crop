@@ -206,6 +206,7 @@ def _validate_cross_registration_parent(lane, context, base, qualification, *, r
     qualified = (None if qualification is None or qualification.evidence is None
                  else qualification.evidence.cross_context)
     if qualified is not None:
+        from x5crop.detection.photo_geometry.lane_preparation import _shared_direction_from_coarse
         from x5crop.detection.photo_geometry.template_registration import (
             local_cross_refinement_anchors, local_cross_refinements_closed,
             membership_projection_coverage, project_cross_solver_bindings,
@@ -215,7 +216,8 @@ def _validate_cross_registration_parent(lane, context, base, qualification, *, r
         inputs = qualified.cross_input
         anchors = local_cross_refinement_anchors(original.top_bindings, original.bottom_bindings,
             inputs.fixed_height_px, inputs.longitudinal_support_domain_groups_px,
-            stock_cross_traces=inputs.stock_cross_traces)
+            stock_cross_traces=inputs.stock_cross_traces,
+            source_direction=_shared_direction_from_coarse(context.coarse_support.shared_direction))
         membership = work.membership
         if (qualified.photo_domain_support_work != work.photo_domain_support_work
                 or qualified.registration_observation_ids != tuple(item.observation_id

@@ -58,7 +58,7 @@ def paired_stock_origins(shape, query, template, bands, edges, raw, maximum_gap,
                                                        str(pair[0].observation_id))))
 
 
-def transverse_stock_origins(shape, query, template, bands, edges, raw, maximum_gap, work):
+def transverse_stock_origins(shape, query, template, bands, edges, raw, maximum_gap, work, *, stripe_intervals):
     """Use paired regional peaks only to place a new transverse read, never as literal rays."""
     traces = query.trace_positions_px
     if len(traces) < SPATIAL_SUPPORT_REGION_COUNT or not bands:
@@ -107,22 +107,35 @@ def transverse_stock_origins(shape, query, template, bands, edges, raw, maximum_
         if not width <= first < past <= shape[0] - width or past - first < local:
             continue
         start = (first + past - local) // 2
+        if _shoulder_rows(query, template.frame_width_px, start, start + local, stripe_intervals) is None:
+            continue
         candidates.append((band, tuple((t, start, start + local) for t in columns)))
     return tuple(sorted(candidates, key=lambda pair: (-pair[0].material_contrast_interval.minimum,
                                                        str(pair[0].observation_id))))
 
 
-def transverse_stock_contrast(query, width, windows, colors, stripe_intervals, encoded, work):
-    """Independently remeasure both shoulders on the registered, unpooled source profiles."""
-    traces = query.trace_positions_px
+def _shoulder_rows(query, width, low, high, stripe_intervals):
+    """Only fully observable windows can compete for the single source read."""
+    if len(stripe_intervals) != 1:
+        return None
     step = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
     delta = round((width.minimum + width.maximum) / (4 * step))
     (base, end), = stripe_intervals
-    _, low, high = windows[0]
     first, past = low // step - base, math.ceil(high / step) - base
     rows = end - base
     if not 0 <= first - delta < past - delta <= first < past <= first + delta < past + delta <= rows:
+        return None
+    return first, past, delta, rows
+
+
+def transverse_stock_contrast(query, width, windows, colors, stripe_intervals, encoded, work):
+    """Independently remeasure both shoulders on the registered, unpooled source profiles."""
+    traces = query.trace_positions_px
+    _, low, high = windows[0]
+    planned = _shoulder_rows(query, width, low, high, stripe_intervals)
+    if planned is None:
         return False
+    first, past, delta, rows = planned
     size = rows * len(traces) + len(colors)
     if not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE, 4096 + 128 * size, 8192 + 64 * size):
         return False

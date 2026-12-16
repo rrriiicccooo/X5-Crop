@@ -146,13 +146,16 @@ class StripRegistrationTest(TestCase):
                 ray.contributing_trace_ordinals = (i,)
                 ray.contributing_trace_coordinates_px = (ray.trace_coordinate_px,)
         edges = {e.observation_id: e for e in self.edges}
-        def plan(budget=10**6, extent=100):
+        def plan(budget=10**6, extent=100, intervals=((0, 210),)):
             work = NativeCompartmentBudget("source", "lane", available_value_visits=budget,
                 persistent_input_bytes=0, maximum_temporary_bytes=10**6)
             return transverse_stock_origins((420, extent), self.query, Record(frame_width_px=FiniteInterval(80, 106)),
-                                            (band,), edges, self.raw, 40, work)
+                                            (band,), edges, self.raw, 40, work, stripe_intervals=intervals)
         self.assertFalse(plan(0))
         self.assertFalse(plan(extent=91))
+        self.assertFalse(plan(intervals=((0, 80),)))
+        self.assertFalse(plan(intervals=((40, 210),)))
+        self.assertFalse(plan(intervals=((0, 80), (90, 210))))
         ((original, windows),) = plan()
         self.assertIs(original, band)
         self.assertEqual(tuple(t for t, _, _ in windows), (*range(10, 31, 2), 50, *range(70, 91, 2)))

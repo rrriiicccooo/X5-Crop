@@ -22,7 +22,9 @@ from .model import (
     MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
     PHOTO_BOUNDARY_MEASUREMENT_SPEC,
     QueryPurpose,
+    independent_spatial_support_count,
 )
+from .output_model import SharedStripDirection
 from .observation_types import BasicAxisProfile, ProfileRun
 from .line_observations import (
     BoundaryFamilyFitReceipt,
@@ -2092,6 +2094,7 @@ def local_cross_refinement_seeds(top_bindings, bottom_bindings) -> tuple[CrossRo
 
 def local_cross_refinement_anchors(
     top_bindings, bottom_bindings, fixed_height_px, domains, *, seeds=None, stock_cross_traces=(),
+    source_direction: SharedStripDirection | None = None,
 ):
     """Return every scope of the existing generator before its single fit."""
     if not domains:
@@ -2126,32 +2129,37 @@ def local_cross_refinement_anchors(
                 or opposite.conditional_family_ids
                 or not opposite.role_authorized
                 or not opposite.has_independent_spatial_support
-                or len(
-                    set(anchor.trace_coordinates_px).intersection(
-                        opposite.trace_coordinates_px
-                    )
-                )
-                < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
                 or expected.maximum < opposite.full_interval_px.minimum
                 or opposite.full_interval_px.maximum < expected.minimum
             ):
                 continue
+            shared = set(anchor.trace_coordinates_px).intersection(opposite.trace_coordinates_px)
+            if len(shared) < MINIMUM_INDEPENDENT_SUPPORT_REGIONS:
+                continue
             anchor_direction = anchor.full_direction_interval_degrees
             opposite_direction = opposite.full_direction_interval_degrees
-            if (
-                anchor_direction is not None
-                and opposite_direction is not None
-                and (
-                    anchor_direction.maximum < opposite_direction.minimum
-                    or opposite_direction.maximum < anchor_direction.minimum
-                )
-            ):
+            # A measured whole-strip direction can independently admit two
+            # full native sides even if the local slope ranges do not touch.
+            # A fragment or a conditional line still needs its own closure.
+            whole_pair = source_direction is not None and all(
+                item.evidence == CrossEvidence.DIRECT and item.measurement_scope_id is None
+                and item.role_authorized and not item.conditional_family_ids
+                and item.full_direction_interval_degrees is not None
+                and item.effective_source_spanning_continuous for item in (anchor, opposite))
+            if whole_pair and independent_spatial_support_count(
+                    anchor.trace_coordinates_px + opposite.trace_coordinates_px,
+                    tuple(shared - stock)) < MINIMUM_INDEPENDENT_SUPPORT_REGIONS:
+                continue
+            if (not whole_pair and anchor_direction is not None and opposite_direction is not None
+                    and (anchor_direction.maximum < opposite_direction.minimum
+                         or opposite_direction.maximum < anchor_direction.minimum)):
                 continue
             top, bottom = ((anchor, opposite) if anchor.role == BoundaryRole.TOP else (opposite, anchor))
             candidate, _failure = _direct_candidate(top, bottom,
                 fixed_height=fixed_height_px, canonical_height_px=fixed_height_px.center,
                 minimum_shared_trace_support=MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
-                longitudinal_support_domain_groups_px=domains, stock_cross_traces=stock)
+                longitudinal_support_domain_groups_px=domains, stock_cross_traces=stock,
+                source_direction=source_direction if whole_pair else None)
             if (candidate is None or not candidate.direction_ready
                     or candidate.longitudinal_projection_authority.state != EvidenceState.SUPPORTED):
                 continue
@@ -2256,6 +2264,7 @@ def register_template_local_cross_refinements(
     seed_bindings: tuple[CrossRoleBinding, ...] | None = None,
     stock_cross_traces: tuple[int, ...] = (),
     refinement_cache: LocalCrossRefinementCache | None = None,
+    source_direction: SharedStripDirection | None = None,
 ) -> RegisteredCrossEvidence:
     """Refine the missing cross side inside a template-projected local window.
 
@@ -2277,7 +2286,8 @@ def register_template_local_cross_refinements(
         return registered
 
     anchors = local_cross_refinement_anchors(registered.top_bindings, registered.bottom_bindings,
-        fixed_height_px, domains, seeds=seed_bindings, stock_cross_traces=stock_cross_traces)
+        fixed_height_px, domains, seeds=seed_bindings, stock_cross_traces=stock_cross_traces,
+        source_direction=source_direction)
     if not anchors:
         return registered
     observations = {

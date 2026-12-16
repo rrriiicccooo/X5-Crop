@@ -1297,7 +1297,7 @@ def _validate_local_cross_refinement_scopes(lane, query_records, receipt, regist
         tuple(b for b in bindings if b.role == BoundaryRole.TOP),
         tuple(b for b in bindings if b.role == BoundaryRole.BOTTOM),
         inputs.fixed_height_px, inputs.longitudinal_support_domain_groups_px,
-        stock_cross_traces=inputs.stock_cross_traces)
+        stock_cross_traces=inputs.stock_cross_traces, source_direction=inputs.source_direction)
     if (len(anchors) != receipt.local_refinement_scope_count
             or tuple(scope.anchor for scope in receipt.local_refinement_scopes) != anchors):
         raise ValueError("local Cross scope omitted or changed a registered anchor")

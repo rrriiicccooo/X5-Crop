@@ -66,6 +66,37 @@ class RasterDividerContactTest(unittest.TestCase):
         self.assertTrue(opposite.raster_increasing)
         self.assertFalse(coherent_raster_contacts((wall.contact, opposite)))
 
+    def test_literal_opaque_band_needs_both_faces_and_a_contiguous_run(self):
+        plan = OpticalStockCorePlan((1800, 128), (600, 608), (36, 64, 92), 3, (10, 16, 3))
+        rgb = np.full((8, 128, 3), 60000, dtype=np.uint16)
+        rgb[:, 23] = 47000
+        rgb[:, 24:27] = 0
+        rgb[:, 27:31] = 16000
+        rgb[:, 31:104] = 6000
+        stock = rgb[:, :, 0] == 6000
+
+        def wall(pixels, work, *, paired=True, reverse=False):
+            step = -1 if reverse else 1
+            return optical_stock_wall(plan, pixels[:, ::step], stock[:, ::step], work, include_exact_rails=True,
+                retain_connected_contacts=True, ordinal_raster_contact=True, require_complete_ray_windows=paired)
+
+        self.assertIsNone(wall(rgb, _budget(), paired=False))
+        work = _budget()
+        measured = wall(rgb, work)
+        self.assertIsNotNone(measured)
+        self.assertEqual(measured.original_stock_columns, (31, 104))
+        self.assertTrue(measured.material[:3].all())
+        self.assertFalse(stock[:, 30].any())
+        self.assertEqual(wall(rgb, _budget(), reverse=True).original_stock_columns, (24, 97))
+        self.assertIsNone(wall(rgb, _budget(sum(s.value_visit_bound for s in work.steps) - 1)))
+        for column, code in ((25, 1), (27, 0), (29, 65535)):
+            changed = rgb.copy()
+            changed[2::3, column, 0] = code
+            if column == 27:
+                changed[2::3, column] = 0
+            with self.subTest(column=column):
+                self.assertIsNone(wall(changed, _budget()))
+
     def test_recheck_measures_every_pixel_between_the_exterior_and_connected_stock(self):
         plan = OpticalStockCorePlan((1800, 128), (600, 608), (36, 64, 92), 3, (10, 16, 3))
         rgb = np.full((8, 128, 3), 60000, dtype=np.uint16)
