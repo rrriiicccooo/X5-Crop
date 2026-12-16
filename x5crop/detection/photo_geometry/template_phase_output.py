@@ -621,7 +621,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                         and optical.terminal_width.evidence is not None and divider.roles.verified_terminal_scenes
                         and len(optical.exact_exterior_anchors) == len(divider.partition.compartments) - 1):
                     end_partition = divider
-                if optical.paired_texture is not None and optical.paired_texture.confirmed:
+                if (optical.paired_texture is not None and optical.paired_texture.confirmed
+                        or optical.raster_texture is not None and optical.raster_texture.scene_parents):
                     texture_partition = divider
                 confirmed_exterior = optical.terminals
                 whole_photo_coverage = (optical.terminal_coverage if divider.terminal_aperture_ready
@@ -709,6 +710,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         spent += ordinal_work
         bound_partition = end_partition or texture_partition
         if not conflicts and bound_partition is not None:
+            if bound_partition.connected_optical.raster_texture is not None:
+                conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
+                    variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent)
+                spent += charge
+                if conflicts:
+                    return conflicts, spent
             contradiction, charge = refute_guarded_bound_roles(bound_partition, variants, raw_edges,
                 transition_guard_px=transition_guard, work_limit=work_limit - spent)
             return (() if contradiction is None else (contradiction,)), spent + charge

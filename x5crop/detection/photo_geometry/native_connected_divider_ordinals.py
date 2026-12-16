@@ -53,6 +53,7 @@ from .native_raster_guarded_partition import (
 from .native_raster_raw_guards import RawDividerGuard, plan_raw_divider_guards
 from .native_raster_divider_contact import RasterDividerContact, RasterDividerWall, coherent_raster_contacts
 from .native_raster_local_face import RasterLocalFaceRead, measure_raster_local_faces
+from .native_raster_strip_texture import RasterStripTexture, measure_raster_strip_texture
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
 from .native_stock_partition import (
@@ -103,8 +104,14 @@ class ConnectedDividerOrdinalRead:
     literal_coverage: LiteralStockCoverage | None = None
     partition_scenes: ConnectedPartitionSceneRead | None = None
     scan_end: ScanEndRead | None = None
+    raster_texture: RasterStripTexture | None = None
 
     def __post_init__(self):
+        if self.raster_texture is not None and (self.paired_texture is not None
+                or len(self.raster_contacts) != len(self.divider_rgb_hex)
+                or not any(wall.clipped for wall in self.raster_contacts)
+                or any(wall.narrow_exterior or wall.second_exterior_depths for wall in self.raster_contacts)):
+            raise ValueError('strip texture needs the original one-sided raster contacts')
         if self.scan_end is not None and (self.partition_scenes is None or not self.scan_end.leader_rgb_hex
                 or len(self.scan_end.faces.stock_cores) != 1 + len(self.divider_rgb_hex)):
             raise ValueError('scan sequence needs the original leader and all stock walls')
@@ -593,13 +600,19 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             if texture is not None:
                 roles = replace(roles, paired_scanner_boundaries=paired_scanner_boundaries(texture.terminal_reads),
                     paired_scene_parents=paired_scene_parents(texture, partition.compartments))
+        raster_texture = None
+        if (raster_contacts and not rays and not roles.verified_terminal_scenes and terminal_stock is None):
+            raster_texture = measure_raster_strip_texture(source, shape, query, occupancy, scene_read,
+                partition, raster_contacts, cores, divider_rgbs, stock, template, additional,
+                replay=None if replay is None else replay.raster_texture)
         literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
             hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
             bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, paired_origins=paired_origins,
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
-            terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal)
+            terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal,
+            raster_texture=raster_texture)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

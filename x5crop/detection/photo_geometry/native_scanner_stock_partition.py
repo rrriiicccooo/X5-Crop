@@ -120,19 +120,27 @@ def _terminal_matches_end(terminal, divider, palette, depth, encoded):
 
 def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, *, terminal_stock=None, replay=None):
     """Read both complete TIFF ends against a palette independently seen at every wall."""
-    from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
-
     palette = raster_scanner_palette(divider, query, count)
     if palette is None or divider.source_id != work.source_id:
         return None
-    length, transverse = divider.source_shape
+    return read_stock_ends(pixels, query, divider.source_shape, divider.partition,
+        divider.connected_optical.raster_contacts, palette, width_lower, work, replay=replay,
+        confirmed=_confirmed_terminals(terminal_stock), divider=divider)
+
+
+def read_stock_ends(pixels, query, shape, partition, contacts, palette, width_lower, work, *,
+                    replay=None, confirmed=(), divider=None, continuous_edge=None):
+    """Measure the common exterior. Each caller must establish its own palette and permissions."""
+    from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+
+    length, transverse = shape
+    count = len(partition.compartments)
     plans = _terminal_plans(query, length)
-    if (len(plans) != 2 or replay is None and (pixels.dtype != np.uint16
+    if (len(plans) != 2 or replay is None and pixels is not None and (pixels.dtype != np.uint16
             or pixels.shape != (length, transverse, 3))):
         return None
     intervals = tuple(plan.normal_interval for plan in plans)
     sites = sum((past - first) * transverse for first, past in intervals)
-    confirmed = _confirmed_terminals(terminal_stock)
     overlap = sum(min(len(item.full_exterior.original_rgb_hex), 12 * transverse * (past - first))
                   for item in confirmed for first, past in (intervals[int(item.plan.increasing)],))
     retained = 8192 + 12 * sites + 256 * count
@@ -141,6 +149,8 @@ def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, 
             NativeCompartmentStage.SCANNER_STOCK_OPPOSITE_END, visits, temporary, retain=retained):
         return None
     if replay is None:
+        if pixels is None:
+            raise ValueError("scanner partition lost the paid original TIFF ends")
         first, last = (pixels[start:past] for start, past in intervals)
         saved = ScannerStockPartitionRead(_rgb_bytes(last), first_end_rgb_hex=_rgb_bytes(first))
     else:
@@ -150,6 +160,8 @@ def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, 
     gap = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
     depths = []
     for end in (first, last[::-1]):
+        if continuous_edge is not None and not np.all(end[:, continuous_edge] == palette):
+            raise ValueError("scanner end disagrees with its measured continuous edge")
         outside = np.all(end == palette, axis=(1, 2))
         depth = int(np.argmin(outside))
         if depth <= 2 * gap:
@@ -162,8 +174,8 @@ def measure_raster_stock_ends(pixels, query, divider, count, width_lower, work, 
             return saved
     limits = depths[0] - gap - .5, length - depths[1] + gap - .5
     shared = tuple((i, FiniteInterval(wall.normal_interval[0] - .5, wall.normal_interval[1] - .5))
-                   for i, wall in enumerate(divider.connected_optical.raster_contacts, 1) if wall.clipped)
-    return replace(saved, photo_limits=scanner_stock_photo_limits(divider.partition, limits, width_lower),
+                   for i, wall in enumerate(contacts, 1) if wall.clipped)
+    return replace(saved, photo_limits=scanner_stock_photo_limits(partition, limits, width_lower),
                    shared_contacts=shared)
 
 

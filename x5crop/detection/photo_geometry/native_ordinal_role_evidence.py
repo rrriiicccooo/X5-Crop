@@ -368,7 +368,14 @@ class NativeOrdinalRoleEvidence:
             spent += charge
             if conflict is not None:
                 return (conflict,), spent
-        if self.paired_scene_parents:
+        conflicts, charge = self.interior_width_conflicts(variants, edges,
+            transition_guard_px=transition_guard_px, work_limit=work_limit-spent)
+        return conflicts, spent + charge
+
+    def interior_width_conflicts(self, variants, edges, *, transition_guard_px, work_limit):
+        """Only complete variants with unshared scene identities may refute a one-sided anchor."""
+        spent = 0
+        if self.paired_scene_parents and variants:
             for index in range(2, 2 * len(self.compartments) - 2):
                 if spent + 8 > work_limit:
                     break

@@ -108,6 +108,10 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
     texture = None if optical is None else optical.paired_texture
     if texture is not None:
         reads = texture.terminal_reads
+    elif optical is not None and optical.raster_texture is not None and optical.raster_texture.scene_parents:
+        if any(isinstance(item, PairedExteriorConflict) for _, item in claims):
+            raise ValueError("clipped stock cannot establish a scanner boundary role")
+        reads = ()
     else:
         if (divider is None or any(isinstance(item, PairedExteriorConflict) for _, item in claims)
                 or divider.separated_scenes is None or not divider.separated_scenes.chain
@@ -133,7 +137,8 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             edge = edges.get(claim.observation_id)
             if edge is None or width_scale is None:
                 raise ValueError("interior width requires the original native anchor and source scale")
-            expected, _ = interior_width_conflict(divider.roles, fits, edge, claim.role_index,
+            roles = divider.bound_scene_roles if optical is not None and texture is None else divider.roles
+            expected, _ = interior_width_conflict(roles, fits, edge, claim.role_index,
                 guard=spec.local_window_px(width_scale) // 2, work_limit=limit)
         else:
             expected, _ = registered_exterior_conflict(paired_scanner_boundaries(reads), fits, edges, work_limit=limit)

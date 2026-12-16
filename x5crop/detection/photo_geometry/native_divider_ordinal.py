@@ -109,6 +109,21 @@ class DividerOrdinalMeasurement:
     def bound_scene_roles(self):
         """Extra texture is limited to the complete bound-role envelope, never a Grid or same-ray vote."""
         texture = None if self.connected_optical is None else self.connected_optical.paired_texture
+        raster = None if self.connected_optical is None else self.connected_optical.raster_texture
+        if raster is not None and raster.scene_parents:
+            from .native_raster_strip_texture import shared_photo_extents
+
+            if self.roles.original_scene_rays or self.roles.verified_terminal_scenes or self.roles.paired_scene_parents:
+                raise ValueError('raster stock partition mixed separate scene acquisitions')
+            spans = shared_photo_extents(raster.ends)
+            # A clipped contact cannot shorten either adjacent photo. Never
+            # substitute a measured exterior for the two outermost limits.
+            parts = tuple(replace(p, source_normal_extent_px=FiniteInterval(
+                min(p.source_normal_extent_px.minimum, span.minimum),
+                max(p.source_normal_extent_px.maximum, span.maximum)))
+                for p, span in zip(self.roles.compartments, spans, strict=True))
+            return replace(self.roles, compartments=parts, original_scene_rays=raster.confirmed,
+                           paired_scene_parents=raster.scene_parents)
         if texture is None:
             return self.roles
         if self.roles.original_scene_rays or self.roles.verified_terminal_scenes:
