@@ -361,6 +361,8 @@ def prepare_template_cross_context(
         raise ValueError("Cross context requires scan-canvas axis scales")
     fixed_height = source_geometry.height_state.extent_projection_px()
     canonical_height = fixed_height.center
+    from .native_cross_stock import stock_cross_traces
+    stock = stock_cross_traces(getattr(registered, 'native_divider_ordinals', None))
     cross = register_template_local_cross_refinements(
         base, top_measurement=top_measurement, bottom_measurement=bottom_measurement,
         width_axis=registered.width_axis, height_axis=registered.height_axis,
@@ -369,6 +371,7 @@ def prepare_template_cross_context(
         fixed_height_px=fixed_height, canonical_height_px=canonical_height,
         longitudinal_support_domain_groups_px=domains,
         seed_bindings=seeds, refinement_cache=local_cross_refinement_cache,
+        stock_cross_traces=stock,
     )
     if context_work is not None:
         context_work.record_delta(base, cross)
@@ -461,6 +464,7 @@ def prepare_template_cross_context(
         lane_reference_trace_px=registered.width_authority_px.center,
         source_direction=_shared_direction_from_coarse(registered.coarse_support.shared_direction),
         registered_trace_coordinates_px=top_measurement.query.trace_positions_px,
+        stock_cross_traces=stock,
         longitudinal_support_domain_groups_px=domains,
         review_support_domain_groups_px=review_cross_support_domain_groups_px(phase),
         top_bindings=solver_top, bottom_bindings=solver_bottom,

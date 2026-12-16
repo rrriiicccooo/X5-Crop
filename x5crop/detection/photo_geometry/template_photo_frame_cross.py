@@ -41,6 +41,7 @@ def photo_frame_cross_input(original,registration,coarse_bindings,*,maximum_comp
         bottom_bindings=project_cross_solver_bindings(registered.bottom_bindings)
             +tuple(binding for binding in coarse_bindings if binding.role==BoundaryRole.BOTTOM),
         registered_trace_coordinates_px=scope.registered_trace_coordinates_px,
+        stock_cross_traces=tuple(t for t in original.stock_cross_traces if t in scope.registered_trace_coordinates_px),
         lane_reference_trace_px=scope.domain.common_interior_px.center,
         longitudinal_support_domain_groups_px=((scope.domain.common_interior_px,),),
         review_support_domain_groups_px=(),

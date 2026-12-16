@@ -1012,8 +1012,14 @@ class TemplateCrossInput:
     photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None
     coherent_role_work_bound_exceeded: bool = False
+    stock_cross_traces: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.stock_cross_traces and (
+                self.stock_cross_traces != tuple(sorted(set(self.stock_cross_traces)))
+                or any(type(x) is not int for x in self.stock_cross_traces)
+                or not set(self.stock_cross_traces).issubset(self.registered_trace_coordinates_px)):
+            raise ValueError('stock traces must be ordered and belong to this Cross query')
         if type(self.coherent_role_work_bound_exceeded) is not bool:
             raise ValueError('Cross input requires a typed coherent role work state')
         if not isinstance(self.template, TemplateSpec):

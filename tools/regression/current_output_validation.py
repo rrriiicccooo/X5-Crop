@@ -450,7 +450,7 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     context = evidence.cross_context
     expected_input = PhaseMemberCrossInput(inputs.template, inputs.fixed_height_px,
         inputs.canonical_fixed_height_px, inputs.longitudinal_support_domain_groups_px,
-        inputs.photo_support_role_observation_ids)
+        inputs.photo_support_role_observation_ids, inputs.stock_cross_traces)
     expected_competition = PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up,
         cross.receipt, cross.failure_kind, cross.aperture_aspect_ratio_authority)
     coverage = membership_projection_coverage(membership, prepared.raw_cross_observations,

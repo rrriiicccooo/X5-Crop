@@ -21,6 +21,11 @@ def _ordered_finite_traces(trace_coordinates_px):
                         if math.isfinite(value)))
 
 
+def photo_domain_traces(traces, stock):
+    """Exclude confirmed stock only from support credited to a photo."""
+    return tuple(t for t in traces if t not in stock) if stock else traces
+
+
 def _domain_has_trace(traces: tuple[float, ...], domain: FiniteInterval) -> bool:
     # Same closed +/-0.5 px containment as FiniteInterval.contains, without
     # rescanning every trace for each Frame in every compatible Cross pair.
@@ -66,8 +71,9 @@ class CrossBindingDomainCoverage:
     """Neutral per-binding coverage, limited to one Cross input's domains."""
 
     def __init__(self, bindings: tuple[CrossRoleBinding, ...],
-                 domain_groups: tuple[tuple[FiniteInterval, ...], ...]):
+                 domain_groups: tuple[tuple[FiniteInterval, ...], ...], *, stock_cross_traces=frozenset()):
         self.domain_groups = domain_groups
+        self.stock_cross_traces = stock_cross_traces
         self._bindings = {id(binding): binding for binding in bindings}
         self._coverage: dict[int, tuple[bool, ...]] = {}
 
@@ -77,7 +83,7 @@ class CrossBindingDomainCoverage:
             raise ValueError("Cross domain coverage belongs to different bindings")
         covered = self._coverage.get(key)
         if covered is None:
-            traces = _ordered_finite_traces(binding.trace_coordinates_px)
+            traces = _ordered_finite_traces(photo_domain_traces(binding.trace_coordinates_px, self.stock_cross_traces))
             covered = tuple(bool(domains) and all(_domain_has_trace(traces, domain) for domain in domains)
                             for domains in self.domain_groups)
             self._coverage[key] = covered

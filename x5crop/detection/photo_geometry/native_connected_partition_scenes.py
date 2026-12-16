@@ -9,6 +9,7 @@ from ..evidence.content_occupancy_model import CONTENT_OCCUPANCY_MEASUREMENT_SPE
 from .model import NATIVE_CODE, SPATIAL_SUPPORT_REGION_COUNT
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
+from .native_cross_stock import CrossStockRead
 from .native_guarded_divider_scenes import (
     GuardedDividerSceneRead, _inside_original_rails, _measure_scene_sides, _positive_scene,
 )
@@ -31,6 +32,7 @@ class ConnectedPartitionSceneRead:
     tail_medians: tuple[str, ...]
     scenes: GuardedDividerSceneRead | None
     cross_cells: tuple[PartitionCrossCell, ...] = ()
+    stock_reads: tuple[CrossStockRead, ...] = ()
 
 
 def _cross_scene_cells(source, plan, depths, sides, roles, ceiling, planes, traces, size, work, scratch, replay):

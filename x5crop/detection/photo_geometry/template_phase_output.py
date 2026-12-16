@@ -564,11 +564,49 @@ def partition_fit_limits(divider, fit, relations):
             or any(not isinstance(row, SeparatorRelation) for row in relations)
             or not any(row.is_measured for row in relations)):
         return ()
+    return _interior_partition_limits(divider, fit, relations, raster.ends.photo_limits)
+
+
+def connected_partition_work(divider, fit):
+    if divider is None:
+        return 0
+    samples = sum(len(p.original_trace_bounds) for p in divider.roles.compartments)
+    return 512 + 64 * len(fit.role_bindings) + 8 * samples
+
+
+def connected_partition_limits(divider, fit):
+    """Recheck inferred positions against the whole original wall and both scene fronts."""
+    if (divider is None or divider.partition.unassigned or not divider.roles.connected_scene_sides
+            or divider.roles.scan_end_faces is not None or divider.roles.optical_grid_limits
+            or fit.template.count != len(divider.roles.compartments) or fit.template.direction != divider.roles.direction
+            or fit.calibrated_nominal_grid_fit_state is not None and (
+                fit.calibrated_nominal_grid_fit_state.terminal_limit is not None
+                or fit.calibrated_nominal_grid_fit_state.optical_compartment_limits)
+            or fit.adjacency_relations
+            or not any(a is None and b is None for a, b in zip(fit.role_bindings[::2], fit.role_bindings[1::2]))):
+        return ()
+    optical = divider.connected_optical
+    if (optical is None or len(optical.scene_bounds) != fit.template.count or optical.partition_scenes is None
+            or optical.connected_rails is None or len(optical.divider_rgb_hex) != fit.template.count - 1):
+        return ()
+    spans = _interior_partition_limits(divider, fit, (),
+        tuple(p.source_normal_extent_px for p in divider.roles.compartments))
+    if not spans:
+        return ()
+    for cell, bounds in zip(spans[::fit.template.direction], optical.scene_bounds, strict=True):
+        if bounds.extent.top - .5 < cell.minimum or bounds.extent.bottom - .5 > cell.maximum:
+            return ()
+    # No refit if the complete existing role domain already stays inside.
+    return spans if any(b is None and (p.minimum < spans[i//2].minimum or p.maximum > spans[i//2].maximum)
+        for i, (b, p) in enumerate(zip(fit.role_bindings, fit.model_full_role_intervals_px, strict=True))) else ()
+
+
+def _interior_partition_limits(divider, fit, relations, photo_limits):
     spans = []
     traces = tuple(t for t, _ in divider.roles.compartments[0].original_trace_bounds)
     if len(traces) < 2 or any(a >= b for a, b in zip(traces, traces[1:])):
         return ()
-    for part, photo in zip(divider.roles.compartments, raster.ends.photo_limits, strict=True):
+    for part, photo in zip(divider.roles.compartments, photo_limits, strict=True):
         original = part.source_normal_extent_px
         if tuple(t for t, _ in part.original_trace_bounds) != traces:
             return ()
@@ -1365,13 +1403,17 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         refine_bound += local_width_interval_stage_work_bound(
             len(phase_input.observations) + 2 * len(phase_input.separator_bands), len(fit.role_bindings))
     local_partition, local_guard = local_binding_partition(phase_input)
+    scene_plan = connected_partition_work(scene_partition, fit)
+    if scene_plan:
+        partition_bytes = 8192 + 64 * scene_plan
+    refine_bound += scene_plan
     traces = partition_scan = partition_bytes = 0
     if local_partition is not None:
         # A role may be attempted as a separator endpoint and in its frame.
         # Reuse the frozen source partition, never a selected placement.
         partition_scan = len(local_partition.compartments)
         traces = max((len(part.original_trace_bounds) for part in local_partition.compartments), default=0)
-        partition_bytes = 8192 + 128 * (len(phase_input.observations) + traces)
+        partition_bytes = max(partition_bytes, 8192 + 128 * (len(phase_input.observations) + traces))
         refine_bound += partition_scan + len(phase_input.observations) + 2 * ordinal_role_check_work(
             len(fit.role_bindings), traces)
     if (current_work_units() + refine_bound + pending_group_work(fit.template) > available_work_units
@@ -1390,7 +1432,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     attempts = refined.partition_attempt_count
     if attempts > 2 * len(fit.role_bindings):
         raise ValueError("local divider checks exceeded the two original role passes")
-    charged = partition_scan
+    charged = partition_scan + scene_plan
     if attempts:
         charged += len(phase_input.observations) + ordinal_role_check_work(attempts, traces)
     work = replace(work, role_lookup_count=refined.role_lookup_count, local_partition_work_bound=charged,
@@ -1409,6 +1451,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         projected, late = _project_late_local_candidate(local, phase_input, allow_direct_rank=True,
             direct_role_input_preparation=direct_role_input_preparation, projection_work=projection_calls,
             terminal_limit=terminal_limit,
+            scene_limits=connected_partition_limits(scene_partition, local),
             available_projection_work_units=max(0, available_work_units
                 - current_work_units()
                 - _pre_cross_work_reserve(local, phase_input)))

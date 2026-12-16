@@ -128,6 +128,7 @@ class PhaseMemberCrossInput:
     canonical_fixed_height_px: float
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...]
     photo_support_role_observation_ids: tuple[ObservationId, ...] = ()
+    stock_cross_traces: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -223,7 +224,7 @@ class PhaseMemberCrossContext:
         return cls(context.source_scan_geometry, context.initial_source_scan_geometry,
             PhaseMemberCrossInput(context.cross_input.template, context.cross_input.fixed_height_px,
                 context.cross_input.canonical_fixed_height_px, context.cross_input.longitudinal_support_domain_groups_px,
-                context.cross_input.photo_support_role_observation_ids),
+                context.cross_input.photo_support_role_observation_ids, context.cross_input.stock_cross_traces),
             PhaseMemberCrossCompetition(cross.status, cross.best, cross.runner_up, cross.receipt,
                 cross.failure_kind, cross.aperture_aspect_ratio_authority, supports, vetoes),
             None if membership is None else membership.state,

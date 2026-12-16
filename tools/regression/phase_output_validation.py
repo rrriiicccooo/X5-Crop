@@ -241,6 +241,21 @@ def _validate_original_protection(proof, guarded, divider):
 def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, original_edges=(), read_proof=None,
                                          divider=None):
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+    from x5crop.detection.photo_geometry.template_phase_output import connected_partition_limits, connected_partition_work
+
+    if divider is not None and divider.roles.connected_scene_sides and divider.roles.scan_end_faces is None:
+        for member in proof.members:
+            local = member.local_fit
+            if local is None or member.phase_assessment is None:
+                continue
+            final = member.phase_assessment.best.calibrated_nominal_grid_fit_state
+            if final is None or not final.optical_compartment_limits:
+                continue
+            charge = connected_partition_work(divider, local)
+            if (member.late_projection is None or member.work.local_partition_work_bound < charge
+                    or member.work.peak_temporary_bytes < 8192 + 64 * charge
+                    or final.optical_compartment_limits != connected_partition_limits(divider, local)):
+                raise ValueError('Grid changed its registered scene limits or omitted the refit charge')
 
     _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof)
     _validate_paired_roles(proof, divider, original_edges, read_proof, width_scale=width_scale)

@@ -23,6 +23,7 @@ from x5crop.detection.photo_geometry.template_cross_candidates import (
     _single_candidate,
 )
 from x5crop.detection.photo_geometry.template_cross_longitudinal import (
+    CrossBindingDomainCoverage,
     assess_cross_longitudinal_projection,
     covered_template_domain_ordinals,
     covers_all_template_domains,
@@ -53,6 +54,34 @@ def assess(groups, traces, **kwargs):
 
 
 class CrossLongitudinalContractTest(unittest.TestCase):
+    def test_stock_ray_cannot_supply_a_second_photo_for_a_shared_pair(self):
+        groups = (domains(0, 20, 40),)
+        top = cross_binding(BoundaryRole.TOP, "top", 100., traces=(21, 22, 42), source_spanning=False)
+        bottom = cross_binding(BoundaryRole.BOTTOM, "bottom", 340., traces=(2, 21, 22, 42, 44),
+                               source_spanning=False)
+
+        def pair(stock, cached):
+            mask = frozenset(stock)
+            coverage = CrossBindingDomainCoverage((top, bottom), groups, stock_cross_traces=mask) if cached else None
+            candidate, failure = _direct_candidate(top, bottom, fixed_height=FiniteInterval.exact(240.),
+                canonical_height_px=240., minimum_shared_trace_support=2, stock_cross_traces=mask,
+                longitudinal_support_domain_groups_px=groups, binding_domain_coverage=coverage)
+            self.assertIsNone(failure)
+            self.assertEqual(candidate.support_trace_coordinates_px, top.trace_coordinates_px)
+            self.assertEqual(candidate.pair_support_mode, CrossPairSupportMode.SHARED_TRACES)
+            return candidate
+
+        for cached in (True, False):
+            self.assertEqual(pair((), cached).longitudinal_projection_authority.state, EvidenceState.SUPPORTED)
+            self.assertEqual(pair((44,), cached).longitudinal_projection_authority.state, EvidenceState.SUPPORTED)
+            blocked = pair((42,), cached)
+            self.assertEqual(blocked.authority_trace_coordinates_px, (21, 22))
+            self.assertEqual(blocked.longitudinal_projection_authority.state, EvidenceState.UNAVAILABLE)
+        for wrong in ((2, 2), (22, 2), (24,)):
+            with self.assertRaisesRegex(ValueError, 'stock traces'):
+                TemplateCrossInput(template=cross_template(count=3), registered_trace_coordinates_px=(2, 22, 42),
+                    stock_cross_traces=wrong)
+
     def test_ordered_trace_lookup_preserves_closed_domain_support(self) -> None:
         rng = random.Random(173)
         cases = [

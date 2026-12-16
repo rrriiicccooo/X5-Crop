@@ -375,6 +375,7 @@ def _project_late_local_candidate(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     initial_registered_projection: bool = False,
     registered_limits: tuple[FiniteInterval, ...] = (),
+    scene_limits: tuple[FiniteInterval, ...] = (),
 ) -> tuple[SequenceFit | None, PhaseCandidateAuthorityProjection | None]:
     """Project one fixed mapping before or after local binding.
 
@@ -400,6 +401,10 @@ def _project_late_local_candidate(
     domain = phase_input.source_domain
     ordinals = None if domain is None else domain.native_ordinal_roles
     optical_limits = () if ordinals is None else ordinals.optical_grid_limits
+    if scene_limits:
+        if (ordinals is None or not ordinals.connected_scene_sides or optical_limits or registered_limits
+                or initial_registered_projection or relation_refit or terminal_refit or relations):
+            raise ValueError("connected scene limits require the original local Grid projection")
     if registered_limits:
         if optical_limits or not relation_refit or initial_registered_projection or terminal_refit:
             raise ValueError("measured partition applies only to an independent adjacency refit")
@@ -449,6 +454,10 @@ def _project_late_local_candidate(
         and phase_input.calibrated_nominal_grid_prior.state == EvidenceState.SUPPORTED
         and any(fit.role_bindings[i] is None and fit.role_bindings[i + 1] is None
                 for i in range(0, len(fit.role_bindings), 2)))
+    if (scene_limits and authority.state == EvidenceState.SUPPORTED
+            and (missing_nominal_state or prior_state is not None)):
+        optical_limits = scene_limits
+        optical_refit = True
     if initial_registered_projection and (relation_refit or terminal_refit or source_frame_width_authority is not None):
         raise ValueError("an initial projection cannot borrow a later width, relation or terminal")
     if initial_registered_projection:

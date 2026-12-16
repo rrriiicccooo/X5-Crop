@@ -5,18 +5,46 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import PositionSource
 from x5crop.detection.photo_geometry.template_feasible_geometry import _direct_sequence_solutions
 from x5crop.detection.photo_geometry.template_model import SeparatorRelation, SeparatorRelationKind
 from x5crop.detection.photo_geometry.template_nominal_grid_authority import _minimum_anchor_error
 from x5crop.detection.photo_geometry.template_output import _measured_opposite_extent
 from x5crop.detection.photo_geometry.template_phase_output import (
-    partition_fit_cost, partition_fit_limits, registered_opposite_support,
+    connected_partition_limits, partition_fit_cost, partition_fit_limits, registered_opposite_support,
 )
 
 
 class RegisteredPartitionTest(unittest.TestCase):
+    def test_connected_scene_refit_preserves_open_ends_and_every_measured_position(self):
+        spans = tuple(FiniteInterval(x, x+100.) for x in (0., 110., 220.))
+        parts = tuple(Record(source_normal_extent_px=s, original_trace_bounds=tuple(
+            (t, s) for t in (0, 50, 100))) for s in spans)
+        bounds = tuple(Record(extent=Box(10, x+5, 90, x+95)) for x in (0, 110, 220))
+        optical = Record(scene_bounds=bounds, divider_rgb_hex=('a', 'b'), connected_rails=object(),
+                         partition_scenes=object())
+        for direction in (1, -1):
+            divider = Record(connected_optical=optical, partition=Record(unassigned=()),
+                roles=Record(connected_scene_sides=True, compartments=parts, direction=direction,
+                             optical_grid_limits=(), scan_end_faces=None))
+            edge = Record(full_position_interval_px=FiniteInterval(90., 98.))
+            fit = Record(role_bindings=(None, edge, None, None, None, None)[::direction],
+                phase_lattice_fit=Record(integer_slot_offset=0, authority=Record(cycle_origin_px=0.)),
+                template=Record(count=3, direction=direction, pitch_px=FiniteInterval.exact(110.),
+                                frame_width_px=FiniteInterval.exact(100.)),
+                adjacency_relations=(), calibrated_nominal_grid_fit_state=None,
+                model_full_role_intervals_px=(FiniteInterval(-40., 360.),)*6)
+            result = connected_partition_limits(divider, fit)[::direction]
+            self.assertLess(result[0].minimum, -40.)
+            self.assertGreater(result[2].maximum, 360.)
+            self.assertEqual(result[1], spans[1])
+            divider.partition.unassigned = ('missing',)
+            self.assertFalse(connected_partition_limits(divider, fit))
+            divider.partition.unassigned = ()
+            edge.full_position_interval_px = FiniteInterval(90., 101.)
+            self.assertFalse(connected_partition_limits(divider, fit))
+
     def test_all_direct_positions_and_exterior_overrun_survive_in_both_directions(self):
         spans = tuple(FiniteInterval(x, x+100.) for x in (0., 110., 220.))
         zero = FiniteInterval.exact(0.)

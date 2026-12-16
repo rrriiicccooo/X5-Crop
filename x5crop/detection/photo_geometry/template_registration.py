@@ -2091,13 +2091,14 @@ def local_cross_refinement_seeds(top_bindings, bottom_bindings) -> tuple[CrossRo
 
 
 def local_cross_refinement_anchors(
-    top_bindings, bottom_bindings, fixed_height_px, domains, *, seeds=None,
+    top_bindings, bottom_bindings, fixed_height_px, domains, *, seeds=None, stock_cross_traces=(),
 ):
     """Return every scope of the existing generator before its single fit."""
     if not domains:
         return ()
     if seeds is None:
         seeds = local_cross_refinement_seeds(top_bindings, bottom_bindings)
+    stock = frozenset(stock_cross_traces)
     anchors = tuple(
         binding for binding in seeds
         if binding.effective_source_spanning_continuous
@@ -2150,7 +2151,7 @@ def local_cross_refinement_anchors(
             candidate, _failure = _direct_candidate(top, bottom,
                 fixed_height=fixed_height_px, canonical_height_px=fixed_height_px.center,
                 minimum_shared_trace_support=MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
-                longitudinal_support_domain_groups_px=domains)
+                longitudinal_support_domain_groups_px=domains, stock_cross_traces=stock)
             if (candidate is None or not candidate.direction_ready
                     or candidate.longitudinal_projection_authority.state != EvidenceState.SUPPORTED):
                 continue
@@ -2253,6 +2254,7 @@ def register_template_local_cross_refinements(
     canonical_height_px: float,
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...],
     seed_bindings: tuple[CrossRoleBinding, ...] | None = None,
+    stock_cross_traces: tuple[int, ...] = (),
     refinement_cache: LocalCrossRefinementCache | None = None,
 ) -> RegisteredCrossEvidence:
     """Refine the missing cross side inside a template-projected local window.
@@ -2275,7 +2277,7 @@ def register_template_local_cross_refinements(
         return registered
 
     anchors = local_cross_refinement_anchors(registered.top_bindings, registered.bottom_bindings,
-        fixed_height_px, domains, seeds=seed_bindings)
+        fixed_height_px, domains, seeds=seed_bindings, stock_cross_traces=stock_cross_traces)
     if not anchors:
         return registered
     observations = {

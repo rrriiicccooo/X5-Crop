@@ -6,7 +6,11 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId
+from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
+from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_cross_stock import _stock_links, measure_cross_stock
+from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_connected_partition_scenes import (
     ConnectedPartitionSceneRead, _cross_scene_cells, _tail_depths, complete_scene_sides, measure_connected_partition_scenes,
 )
@@ -17,6 +21,50 @@ from x5crop.detection.photo_geometry.native_paired_roles import InteriorSceneSid
 
 
 class ConnectedPartitionSceneTest(unittest.TestCase):
+    def test_film_base_connection_requires_every_original_ray_and_both_ends(self):
+        pixels = np.full((32, 3, 5, 3), 1000, dtype=np.uint16)
+        planes = np.asarray(paired_stock_color_planes(np.full((3, 3), 1000.)))
+        def connected():
+            return _stock_links(pixels, planes, (4, 8, 2))
+        pixels[7, 0, 2] = 28000
+        self.assertTrue(connected())
+        for index in (0, -1):
+            pixels[index, 2, 0] = 28000
+            self.assertFalse(connected())
+            pixels[index, 2, 0] = 1000
+        pixels[10, 1, :3] = 28000
+        self.assertFalse(connected())
+        pixels[10, 1] = 1000
+        for i in range(5):
+            pixels[10+i, 1, i] = 28000
+        self.assertFalse(connected())
+
+    def test_stock_cut_replays_both_original_overlaps_and_rejects_a_broken_link(self):
+        source = np.full((128, 180, 3), 1000, dtype=np.uint16)
+        source[:, :30] = source[:, -30:] = 65000
+        planes = np.asarray(paired_stock_color_planes(np.full((3, 3), 1000.)))
+        bounds = (Record(extent=Box(0, 0, 180, 20)), Record(extent=Box(0, 110, 180, 120)))
+        wall = Record(first=30, material=np.ones((10, 180), dtype=bool), support=FiniteInterval(30., 39.),
+            exact_anchor=Record(trace_px=35, exterior_rgb=(65000,)*3))
+        def read(saved=None, budget=50_000_000):
+            work = NativeCompartmentBudget('source', 'lane', available_value_visits=budget,
+                persistent_input_bytes=0, maximum_temporary_bytes=20_000_000)
+            return measure_cross_stock(source if saved is None else None, (wall,), (_rgb_bytes(source[30:40]),),
+                bounds, (50, 80, 125), (12, 80, 117), (128, 180), (8, 16, 2), planes, work, replay=saved)
+        self.assertEqual(read(budget=1), ())
+        result, = read()
+        self.assertTrue(result.connected)
+        self.assertEqual(result.trace, 80)
+        saved = Record(stock_reads=(result,))
+        self.assertEqual(read(saved), saved.stock_reads)
+        for wrong in ('ffff' + result.link_rgb_hex[4:], result.link_rgb_hex[:-4] + 'ffff'):
+            with self.assertRaisesRegex(ValueError, 'overlapping'):
+                read(Record(stock_reads=(replace(result, link_rgb_hex=wrong),)))
+        source[60, 78:83] = 24000
+        rejected, = read()
+        self.assertFalse(rejected.connected)
+        self.assertEqual(read(Record(stock_reads=(rejected,))), (rejected,))
+
     def setUp(self):
         self.plan = Record(kernels=(4, 8, 2), cell_stride=16, cell_count=4, source_trace_length=78,
                            row_counts=(48, 48), source_normal_length=128)

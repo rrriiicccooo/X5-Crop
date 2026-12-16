@@ -315,8 +315,10 @@ def _enumerate_cross_pairs(inputs: TemplateCrossInput) -> _CrossPairPool:
     candidates: list[_Candidate] = []
     failures: set[CrossFailureKind] = set()
     canonical_failures: set[CrossFailureKind] = set()
+    stock = frozenset(inputs.stock_cross_traces)
     domain_coverage = CrossBindingDomainCoverage(
-        (*inputs.top_bindings, *inputs.bottom_bindings), inputs.longitudinal_support_domain_groups_px)
+        (*inputs.top_bindings, *inputs.bottom_bindings), inputs.longitudinal_support_domain_groups_px,
+        stock_cross_traces=stock)
     ordered_top = tuple(sorted(inputs.top_bindings, key=lambda item: (
         item.full_interval_px.minimum, str(item.observation_id),
     )))
@@ -341,6 +343,7 @@ def _enumerate_cross_pairs(inputs: TemplateCrossInput) -> _CrossPairPool:
                 longitudinal_support_domain_groups_px=inputs.longitudinal_support_domain_groups_px,
                 source_direction=inputs.source_direction,
                 binding_domain_coverage=domain_coverage,
+                stock_cross_traces=stock,
                 photo_frame_measurement_scope=inputs.photo_frame_measurement_scope,
             )
             if failure is not None:
@@ -583,6 +586,7 @@ def _select_cross_competition(
 ) -> CrossFitCompetition:
     """Select from one measured pool under explicit family permissions."""
 
+    stock = frozenset(inputs.stock_cross_traces)
     top = tuple(item for item in inputs.top_bindings
                 if not canonical_only or not item.conditional_family_ids)
     bottom = tuple(item for item in inputs.bottom_bindings
@@ -633,6 +637,7 @@ def _select_cross_competition(
                 inputs.longitudinal_support_domain_groups_px
             ),
             height_inference_basis=basis,
+            stock_cross_traces=stock,
         )
     registered_trace_coordinates = (
         inputs.registered_trace_coordinates_px
@@ -954,6 +959,7 @@ def _select_cross_competition(
         and _covers_template_domains(
             item,
             inputs.longitudinal_support_domain_groups_px,
+            stock,
         )
     )
     template_spanning_bottom = tuple(
@@ -963,6 +969,7 @@ def _select_cross_competition(
         and _covers_template_domains(
             item,
             inputs.longitudinal_support_domain_groups_px,
+            stock,
         )
     )
     role_authorized_direct_pairs = tuple(

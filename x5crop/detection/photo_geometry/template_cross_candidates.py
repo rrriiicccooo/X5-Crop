@@ -41,6 +41,7 @@ from .template_cross_longitudinal import (
     assess_cross_longitudinal_projection,
     covered_template_domain_ordinals,
     covers_all_template_domains,
+    photo_domain_traces,
 )
 from .template_model import TemplateSpec
 from .template_photo_frame_measurement import PhotoFrameMeasurementScope
@@ -98,6 +99,7 @@ def _direct_candidate(
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...] = (),
     source_direction: SharedStripDirection | None = None,
     binding_domain_coverage: CrossBindingDomainCoverage | None = None,
+    stock_cross_traces: frozenset[int] = frozenset(),
     photo_frame_measurement_scope: PhotoFrameMeasurementScope | None = None,
 ) -> tuple[_Candidate | None, CrossFailureKind | None]:
     # Aperture coordinates require photo-boundary role authority on both
@@ -116,14 +118,20 @@ def _direct_candidate(
             and binding_domain_coverage.domain_groups is not longitudinal_support_domain_groups_px
             and binding_domain_coverage.domain_groups != longitudinal_support_domain_groups_px):
         raise ValueError("Cross domain coverage belongs to different template domains")
+    if binding_domain_coverage is not None and binding_domain_coverage.stock_cross_traces != stock_cross_traces:
+        raise ValueError("Cross domain coverage belongs to different stock cuts")
 
     def covers_domains(binding: CrossRoleBinding) -> bool:
-        return (covers_all_template_domains(binding.trace_coordinates_px, longitudinal_support_domain_groups_px)
-                if binding_domain_coverage is None else binding_domain_coverage.covers_all(binding))
+        if binding_domain_coverage is not None:
+            return binding_domain_coverage.covers_all(binding)
+        return covers_all_template_domains(photo_domain_traces(binding.trace_coordinates_px, stock_cross_traces),
+                                           longitudinal_support_domain_groups_px)
 
     def covers_group(binding: CrossRoleBinding, index: int, domains: tuple[FiniteInterval, ...]) -> bool:
-        return (covers_all_template_domains(binding.trace_coordinates_px, (domains,))
-                if binding_domain_coverage is None else binding_domain_coverage.for_binding(binding)[index])
+        if binding_domain_coverage is not None:
+            return binding_domain_coverage.for_binding(binding)[index]
+        return covers_all_template_domains(photo_domain_traces(binding.trace_coordinates_px, stock_cross_traces),
+                                           (domains,))
 
     support_traces = _shared_trace_coordinates(top, bottom)
     combined_traces = tuple(
@@ -133,14 +141,19 @@ def _direct_candidate(
             )
         )
     )
+    # Keep the measured pair, original peak set and direction fit. An actual
+    # inter-photo stock cut cannot establish longitudinal photo coverage,
+    # or turn a shared pair into a new complementary assignment.
+    combined_traces = photo_domain_traces(combined_traces, stock_cross_traces)
     if len(support_traces) >= minimum_shared_trace_support:
+        shared_photo_traces = photo_domain_traces(support_traces, stock_cross_traces)
         pair_support_mode = CrossPairSupportMode.SHARED_TRACES
         # Each candidate must independently close the local pair before its
         # non-shared traces can contribute to full-extent authority. Different
         # candidates are alternative domains, never additional support votes.
         def permits_combined_traces(index: int, domains: tuple[FiniteInterval, ...]) -> bool:
             shared_domain_count = len(
-                covered_template_domain_ordinals(support_traces, domains)
+                covered_template_domain_ordinals(shared_photo_traces, domains)
             )
             return shared_domain_count >= min(
                 SPATIAL_SUPPORT_REGION_COUNT, len(domains)
@@ -156,11 +169,11 @@ def _direct_candidate(
 
         authority_traces = (
             combined_traces
-            if all(
+            if len(shared_photo_traces) >= minimum_shared_trace_support and all(
                 permits_combined_traces(index, domains)
                 for index, domains in enumerate(longitudinal_support_domain_groups_px)
             )
-            else support_traces
+            else shared_photo_traces
         )
     else:
         authority_traces = combined_traces
@@ -275,6 +288,7 @@ def _single_candidate(
     height_inference_basis: CrossHeightInferenceBasis,
     source_direction: SharedStripDirection | None = None,
     longitudinal_support_domain_groups_px: tuple[tuple[FiniteInterval, ...], ...] = (),
+    stock_cross_traces: frozenset[int] = frozenset(),
 ) -> _Candidate | None:
     # A single edge needs independent spatial support and direct direction.
     # It must additionally span the complete registered domain before its
@@ -287,7 +301,7 @@ def _single_candidate(
         raise TypeError("single-side cross needs a typed H inference basis")
     projection_authority = assess_cross_longitudinal_projection(
         supporting_observation_ids=(binding.observation_id,),
-        trace_coordinates_px=binding.trace_coordinates_px,
+        trace_coordinates_px=photo_domain_traces(binding.trace_coordinates_px, stock_cross_traces),
         domain_groups=longitudinal_support_domain_groups_px,
         source_spanning_continuous=binding.effective_source_spanning_continuous,
         require_complete_template_domains=True,
@@ -438,13 +452,14 @@ def _single_candidate_geometry(
 def _covers_template_domains(
     binding: CrossRoleBinding,
     domains: tuple[tuple[FiniteInterval, ...], ...],
+    stock_cross_traces: frozenset[int] = frozenset(),
 ) -> bool:
     """Whether one authorized role is direct in every Frame domain."""
 
     return (
         binding.has_aperture_role_authority
         and binding.has_independent_spatial_support
-        and covers_all_template_domains(binding.trace_coordinates_px, domains)
+        and covers_all_template_domains(photo_domain_traces(binding.trace_coordinates_px, stock_cross_traces), domains)
     )
 
 

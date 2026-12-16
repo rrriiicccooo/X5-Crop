@@ -1296,7 +1296,8 @@ def _validate_local_cross_refinement_scopes(lane, query_records, receipt, regist
     anchors = local_cross_refinement_anchors(
         tuple(b for b in bindings if b.role == BoundaryRole.TOP),
         tuple(b for b in bindings if b.role == BoundaryRole.BOTTOM),
-        inputs.fixed_height_px, inputs.longitudinal_support_domain_groups_px)
+        inputs.fixed_height_px, inputs.longitudinal_support_domain_groups_px,
+        stock_cross_traces=inputs.stock_cross_traces)
     if (len(anchors) != receipt.local_refinement_scope_count
             or tuple(scope.anchor for scope in receipt.local_refinement_scopes) != anchors):
         raise ValueError("local Cross scope omitted or changed a registered anchor")
@@ -3804,6 +3805,12 @@ def _validate_geometry(
             independent_order=independent_order)
         if complete is not None:
             from .phase_output_validation import validate_guarded_model_scene_sources
+            from x5crop.detection.photo_geometry.native_cross_stock import stock_cross_traces
+
+            stock_traces = stock_cross_traces(divider_ordinals)
+            if any(m.cross_context is not None and m.cross_context.cross_input.stock_cross_traces != stock_traces
+                   for m in complete.members):
+                raise ValueError('phase member changed its original Cross stock connections')
 
             views = lane.get("sequence_polarity_views") if guarded_ordinals or divider_ordinals else None
             validate_guarded_model_scene_sources(complete, guarded_ordinals, divider=divider_ordinals, read_proof=_read_common_proof,
@@ -5771,6 +5778,9 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
     except ValueError:
         original_shared = None
     for lane, production_lane in zip(lanes, production_lanes, strict=True):
+        from x5crop.detection.photo_geometry.native_cross_stock import stock_cross_traces
+        if tuple(lane["cross_input"]["stock_cross_traces"]) != stock_cross_traces(_read_divider_ordinals(production_lane)):
+            raise ValueError('Cross changed its original stock connections')
         placement = lane.get("placement_competition")
         work = lane.get("work")
         winner = lane.get("winner_basis")

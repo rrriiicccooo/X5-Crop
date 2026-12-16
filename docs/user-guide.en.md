@@ -97,6 +97,9 @@ including colors from the neighboring photo.
 If only parts of a gap are clear, the program can recheck the film base across the original scan. If a strip
 end is unclear, it can compare the spacing of image details in three regions to rule out positions that would
 cut into a photo. The original scan stays available for review if any crop remains uncertain.
+If an estimated photo position crosses a gap, the program can use verified gaps to recalculate the positions
+of all photos together. A measurement taken on confirmed film base cannot establish a photo's top or bottom
+edge. The fixed margin can still include part of a neighboring photo.
 When an edge is only partly visible, the program can check the opposite edge of the photo. It can rule out
 a position if the opposite edge would cross the entire gap in every case and both photos show distinct detail
 on their respective sides.

@@ -24,6 +24,7 @@ from .native_contact_separator import (
     _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight,
 )
 from .native_contact_separator_model import NativeContactExteriorAnchor
+from .native_cross_stock import measure_cross_stock
 from .native_divider_review import DividerSceneBounds, divider_scene_bounds
 from .native_divider_stock_face import DividerStockFaceRead, measure_interior_stock_faces
 from .native_film_material import _strict_interior_windows, paired_stock_color_planes
@@ -824,6 +825,10 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             roles = replace(roles, connected_scene_sides=sides, scan_end_faces=scan_end.faces)
             scan_end = replace(scan_end, leader_rgb_hex=divider_rgbs.pop(0))
         elif sides:
+            stock_reads = measure_cross_stock(source, walls, divider_rgbs, bounds, query.trace_positions_px,
+                cross_traces, shape, kernels, hull, GuardedDividerEvidenceWork(work, *scope_work),
+                replay=None if replay is None else replay.partition_scenes)
+            scenes = replace(scenes, stock_reads=stock_reads)
             roles = replace(roles, connected_scene_sides=sides)
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
         tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals,

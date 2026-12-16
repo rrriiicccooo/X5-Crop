@@ -214,7 +214,8 @@ def _validate_cross_registration_parent(lane, context, base, qualification, *, r
         solver_bottom = project_cross_solver_bindings(context.bottom_cross_bindings)
         inputs = qualified.cross_input
         anchors = local_cross_refinement_anchors(original.top_bindings, original.bottom_bindings,
-            inputs.fixed_height_px, inputs.longitudinal_support_domain_groups_px)
+            inputs.fixed_height_px, inputs.longitudinal_support_domain_groups_px,
+            stock_cross_traces=inputs.stock_cross_traces)
         membership = work.membership
         if (qualified.photo_domain_support_work != work.photo_domain_support_work
                 or qualified.registration_observation_ids != tuple(item.observation_id
