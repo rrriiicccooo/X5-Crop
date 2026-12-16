@@ -114,6 +114,9 @@ every possible edge of each photo.
 When the same edge is detected again, the program checks the original measurements. It can rule out an
 arrangement if that edge would cut off visible detail in three separate regions of the same photo.
 Repeated detections count as one observation.
+Once both ends of every photo are confirmed, the program can also check detail near the upper and lower
+edges. If a faint local edge would exclude two separate areas of visible detail at every possible position,
+the program rules it out as a boundary for the entire strip and checks the remaining alternatives.
 When an arrangement relies on a single edge, the program can check the original readings against the
 confirmed photo regions. It accounts for the uncertainty of every reading, including those combined into
 one edge. This check rules out an arrangement only if it would cut off visible detail in all three regions

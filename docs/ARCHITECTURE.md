@@ -2403,6 +2403,13 @@ Anchor 与真实 whole-union 查询继续实际核验，
 相同位置的原测线满足此条件，且相距超过最大取样直径，才能排除这个完整原子作为整条片带边界的解释。
 这只否定角色，不改变原峰、原子、原始极大集合和粗测否决权，也不能给幸存者授予权限。
 
+同一预检也可使用下文完整连通分区中的短轴原图格反证。两条路径均跳过任何 scope 的固定锚点。
+只检查原极大集合中的原始可选观测。对一条可行直线，首尾原峰必须同时满足各自完整区间和拟合容差。
+两测线之间按同一斜率的线性关系插值最外界，外侧按原最大倾角外推。对上边取最低可达坐标值，
+下边取最高可达坐标值。外扩拟合容差、两个过渡间隔和算术误差后，同侧至少两个严格分离的原图格
+仍整格落在画面外，才能否定该全图角色。每格须检查长轴两端的像素外沿，不用中心点代替整格。
+此时反证登记原查询、两条测线和完整投影，端格序号为空且无端格接点身份。
+
 固定 anchor 的完整可行集对移除可选原子封闭。对每份原极大集合只移除被反证的原子，保留不同结果，
 用成员到集合的位集求交，只去掉有严格超集的结果。每个可行解均可扩展到某个原极大集合，因此新出现的
 极大组合也要全部拟合。原批次和新批次分别按完整唯一并集预检，只有新批次满足原两侧三项额度才物化，
@@ -2410,8 +2417,11 @@ Anchor 与真实 whole-union 查询继续实际核验，
 逐原子反证测线及各 scope 重算后的极大解释。开发报告从原查询复算，普通报告从登记的原观察和端格读数复算。
 
 以原 scope 保留量（含前缀）P、原测线数 T、观察数 O、极大集合数 G、集合成员总数 L、各 scope
-原子数之和 A 预检 `P+16384+512(T+O+G)+64L+(512+40ceil(G/30)+16T)(A+4)` 字节，
-不超过同一批已登记搜索的实际暂存峰。关系重算按成员逐项遍历，每项位运算最多 `ceil(G/30)` 个字。
+原子数之和 A、scope 数 S、各自原子数和集合数 Aᵢ、Gᵢ 预检
+`P+16384+512(T+O+G)+64L+maxᵢ[(512+40ceil(Gᵢ/30))(Aᵢ+4)]+256S+16T(A+4)` 字节。
+关系位集逐 scope 释放，投影结果全部共存。原图格路径 T 取每条反证的两条测线，另计
+`128×(全图短轴测线数+全部尝试格数)` 字节。总量不超过同一批已登记搜索的实际暂存峰。
+关系重算按成员逐项遍历，每项位运算最多 `ceil(Gᵢ/30)` 个字。
 原峰位置只逐项读取已有区间，不追加物理域访问或像素读取。额外保留量为 4096 字节加每项反证
 `256+8×测线数`、每个 scope 128 及每个新集合 `96+8×成员数` 字节，计入后续同时存活量。
 
@@ -4835,6 +4845,20 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 `4096+64P+(768+24P)S` 次、`512+12S` 字节保留量及 `(384+32P)S` 字节临时量，并计入共存空间。
 逐角色反证沿用原访问上限。报告重放尾块、原格次序和三区归属，黄金另从原 TIFF 复测。报告 schema 为 333。
 
+**完整分区内的短轴原图格**（报告 schema 351）
+
+无首带、分隔均有相同外域原色锚点、各格两端三区完整且内容格等长等宽时，在原全图短轴测线上
+从两侧扫描轨向内读取同尺寸方格。格子必须完全位于本张照片两组三格之间，避开两轨的最深切点和
+过渡间隔。每侧最多读一个宽核所容纳的整格数，找到首个通过者后停止。逐像素核验同列片基、
+两侧扫描外域和片基色域，检查格中位色与二维纹理。只用于上文全图短边反证，不据此确定边界、
+照片序号或高度。同一原格不能重复计票。报告按顺序保存每次读取的原色和结果，含失败格。
+
+T 条短轴测线、D 个已确认分区端面、格边长 d、宽核 Q、每格 S 个像素、P 个色域平面、每角色原始
+测量上限 R。最多 `M=2T×floor(Q/d)` 格。读取前按
+`8192+128DT+M[4096+64P+(768+24P)S]+2R[512+128(T+M)]` 次访问预付读取及后续反证。
+保留 `4096+M(512+12S)` 字节，另计分区临时量和 `(384+32P)S+512(D+T)` 字节同时存活量。
+预检失败不追加采样，不据此排除任何解释。
+
 **完整分区内的单锚点反证**（报告 schema 350）
 
 两端三区原画面都已独立确认时，完整历史中只绑定一个相位锚点、且全部实际变体保持相同绑定的排列，
@@ -6655,7 +6679,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_connected_divider_ordinals.py`、`native_raster_divider_contact.py`、`native_partition_scene_inventory.py`、`native_paired_partition_texture.py` | 原生片基供样、实测分隔、扫描轨与 TIFF 边缘接点、按物理分区复测真实场景与照片序号 |
 | `photo_geometry/native_literal_stock.py` | 连续长片头、分隔与双侧扫描外缘的共同测量，实测分隔边对与保护扩展的区分 |
 | `photo_geometry/native_divider_scene_pair.py`、`native_paired_roles.py` | 贯通分隔两面三区的原图纹理、候选边及其对侧的画面反证 |
-| `photo_geometry/native_connected_partition_scenes.py` | 片尾扫描外缘衔接与连通分区内逐格两端的原图纹理 |
+| `photo_geometry/native_connected_partition_scenes.py` | 片尾扫描外缘衔接与连通分区内逐格两端、短轴两侧的原图纹理 |
 | `photo_geometry/native_partition_anchor.py` | 完整分区中回查单一定位边的原始测线和跨高度观测，核验本格三个区域的画面反证 |
 | `photo_geometry/native_scan_end.py`、`native_scan_end_model.py`、`template_scan_sequence.py` | 引片、独立起边、实测扫描截断和完整排列的可见域资格 |
 | `photo_geometry/native_divider_review.py` | 贯通分隔内的逐格场景范围、原整源提案与次选的实际覆盖比较 |
@@ -6671,7 +6695,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_guarded_divider_scenes.py` | 同图两道实测分隔内的原生三区场景及全部历史变体的边界反证输入 |
 | `photo_geometry/native_aperture_rim.py`、`native_guarded_raster_height.py`、`native_guarded_scene_aperture.py`、`native_guarded_optical_coverage.py` | 真实同照片上下接面、逐原测线画面归属及完整可见范围的独立核验 |
 | `photo_geometry/native_connected_optical_terminals.py` | 连续扫描轨、真实原图外域和已有片基双面之间的端部连接 |
-| `photo_geometry/native_rim_membership.py` | 用同端格直接成对的原接点反证全图短边的条件归属，重放反证测线 |
+| `photo_geometry/native_rim_membership.py` | 用端格成对原接点或完整分区的原图格反证全图短边的条件归属，重放反证测线 |
 | `photo_geometry/native_scoped_optical_coverage.py` | 原生照片域内的双侧扫描轨、逐原列有符号外域、固定窗口保护复算 |
 | `photo_geometry/sequence_connection_model.py`、`sequence_connections.py`、`sequence_signal_enclosure.py` | 原生长轴父集合的独立密集连接、完整信号包络、共同物理域、局部保护与分阶段资源；不新增角色、照片序号或终端权限 |
 | `photo_geometry/sequence_polarity_model.py`、`sequence_polarity_views.py`、`sequence_raw_groups.py` | 固定极性原生视图、完整原始成员及失败账本、共享测点和材料别名的相关性；保留原 native 几何，不授予角色或序号 |

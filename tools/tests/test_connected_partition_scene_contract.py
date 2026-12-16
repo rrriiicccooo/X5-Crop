@@ -8,7 +8,7 @@ import numpy as np
 
 from x5crop.domain import Box, ObservationId
 from x5crop.detection.photo_geometry.native_connected_partition_scenes import (
-    ConnectedPartitionSceneRead, _tail_depths, complete_scene_sides, measure_connected_partition_scenes,
+    ConnectedPartitionSceneRead, _cross_scene_cells, _tail_depths, complete_scene_sides, measure_connected_partition_scenes,
 )
 from x5crop.detection.photo_geometry.native_guarded_divider_scenes import (
     GuardedDividerSceneRead, _inside_original_rails,
@@ -36,6 +36,28 @@ class ConnectedPartitionSceneTest(unittest.TestCase):
         np.testing.assert_array_equal(replay, depths)
         with self.assertRaises(ValueError):
             _tail_depths(None, self.plan, self.depths, blocks[:1])
+
+    def test_original_cross_cells_use_both_rail_limits_and_replay_rejected_tiles(self):
+        self.plan.rails = (Record(outward_rgb_minimum=(65000,)*3),)*2
+        sides = (InteriorSceneSideRead(1, False, (0, 1, 2)), InteriorSceneSideRead(1, True, (3, 4, 5)))
+        roles = Record(original_witnesses=tuple((Box(i, x, i+4, x+4), i) for x in (4, 55) for i in range(3)))
+        ceiling = np.full((128, 3), 1000)
+        planes = np.array([[1., 0., 0., -1000.]])
+        self.source[:, 30:106] = np.random.default_rng(10).integers(5000, 32000, (78, 76, 3), dtype=np.uint16)
+        def run(saved=None, allowed=True):
+            return _cross_scene_cells(self.source if saved is None else None, self.plan, self.depths,
+                sides, roles, ceiling, planes, (4, 24, 44, 60), 8, Record(reserve=lambda *a, **k: allowed), 100,
+                None if saved is None else ConnectedPartitionSceneRead((), None, saved))
+        measured = run()
+        self.assertEqual([c.trace for c in measured], [24, 24, 44, 44])
+        self.assertEqual([c.confirmed for c in measured], [False, True, False, True])
+        self.assertEqual(measured, run(measured))
+        self.assertFalse(run(allowed=False))
+        for altered in (measured[1:], measured[:-1], (*measured, measured[0])):
+            with self.assertRaises(ValueError):
+                run(altered)
+        ceiling[100] = 65535
+        self.assertFalse(any(c.confirmed for c in run(measured)))
 
     def test_no_extrapolation_if_a_single_cut_is_missing_or_moved(self):
         for position in (0, 23):

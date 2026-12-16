@@ -2,9 +2,11 @@ from dataclasses import replace
 from types import SimpleNamespace as Row
 import unittest
 
-from x5crop.domain import FiniteInterval, ObservationId
+from x5crop.domain import Box, FiniteInterval, ObservationId
+from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.native_connected_partition_scenes import PartitionCrossCell
 from x5crop.detection.photo_geometry.native_rim_membership import (
-    _collision_traces, measured_rim_reduction, validate_rim_membership,
+    _collision_traces, _scene_collision, measured_rim_reduction, validate_rim_membership,
 )
 from x5crop.detection.photo_geometry.native_rim_types import NativeRimRead, NativeRimRayPair
 from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence
@@ -40,6 +42,72 @@ class RimMembershipContractTest(unittest.TestCase):
 
     def _proof(self):
         return measured_rim_reduction(self.divider, (self.scope,), self.ids, self.registered, 50., self.traces)
+
+    def test_weak_global_role_needs_two_disjoint_scene_cells_and_both_extreme_intervals(self):
+        raw = tuple(PartitionCrossCell(1, x, False, Box(18, x-3, 25, x+4), 'rgb', True) for x in self.traces)
+        self.row.role = BoundaryRole.TOP
+        self.divider.roles = Row(connected_scene_sides=('verified',))
+        scene = self.divider.connected_optical.partition_scenes = Row(cross_cells=raw)
+        proof = self._proof()
+        proof.validate_scopes((self.scope,))
+        self.assertIsNone(proof.physical_ordinal)
+        self.assertFalse(proof.rim_ids)
+        self.assertEqual(proof.collisions, ((self.b, (20, 40)),))
+        self.assertEqual(proof.projected_groups, (((self.a, self.c),),))
+        for altered in (replace(proof, physical_ordinal=1), replace(proof, rim_ids=(self.a, self.c)),
+                        replace(proof, collisions=((self.b, self.traces),))):
+            with self.assertRaises(ValueError):
+                altered.validate_scopes((self.scope,))
+        self.assertIsNone(self._proof_when_limited(proof.peak_temporary_bytes-1))
+        for bad in (raw[:1], (raw[0], raw[0]), (raw[0], replace(raw[1], confirmed=False)),
+                    (raw[0], replace(raw[1], high_side=True)), (raw[0], replace(raw[1], trace=41)),
+                    (raw[0], replace(raw[1], box=Box(18, 23, 25, 44))),
+                    (raw[0], replace(raw[1], box=Box(18, 38, 25, 45)))):
+            scene.cross_cells = bad
+            self.assertIsNone(self._proof())
+        scene.cross_cells = raw
+        self.row.trace_position_intervals_px = (FiniteInterval(20, 65),) * 3
+        self.assertIsNone(self._proof())
+        self.row.trace_position_intervals_px = (FiniteInterval(60, 65),) * 3
+        self.scope.anchor_observation_ids = (self.a, self.b)
+        self.assertIsNone(self._proof())
+        self.scope.anchor_observation_ids = (self.a,)
+        self.binding.role_authorized = True
+        self.assertIsNone(self._proof())
+
+    def _proof_when_limited(self, peak):
+        previous = self.scope.cache_temporary_bytes
+        try:
+            self.scope.cache_temporary_bytes = peak
+            return self._proof()
+        finally:
+            self.scope.cache_temporary_bytes = previous
+
+    def test_cell_projection_uses_longitudinal_distance_and_both_corners_for_either_role(self):
+        self.row.trace_coordinates_px = (4000, 4020, 4040)
+        for role, start in ((BoundaryRole.TOP, 27), (BoundaryRole.BOTTOM, 90)):
+            self.row.role = role
+            def cells(traces):
+                return tuple(PartitionCrossCell(1, x, role == BoundaryRole.BOTTOM, Box(start, x-4, start+9, x+5),
+                                                'rgb', True) for x in traces)
+            self.assertEqual(_scene_collision(self.row, cells((4000, 4020)), 8), (4000, 4020))
+            self.assertFalse(_scene_collision(self.row, cells((4000, 4500)), 8))
+            self.assertFalse(_scene_collision(self.row, cells((4000, 4009)), 8))
+        self.row.role = BoundaryRole.TOP
+        tight = tuple(PartitionCrossCell(1, x, False, Box(42, x-4, 53, x+5), 'rgb', True) for x in (4000, 4020))
+        # At the first center 60 - 7.25 > 52.5, but the far corner can reach the scene.
+        self.assertFalse(_scene_collision(self.row, tight, 7.25))
+        self.assertEqual(_scene_collision(self.row, tight, 7), (4000, 4020))
+
+    def test_one_slope_must_respect_both_endpoint_intervals(self):
+        self.row.role = BoundaryRole.TOP
+        self.row.trace_coordinates_px = (1000, 2000)
+        cells = tuple(PartitionCrossCell(1, x, False, Box(42, x-5, 53, x+6), 'rgb', True)
+                      for x in (1420, 1480))
+        self.row.trace_position_intervals_px = (FiniteInterval(45, 55), FiniteInterval(85, 95))
+        self.assertEqual(_scene_collision(self.row, cells, 8), (1420, 1480))
+        self.row.trace_position_intervals_px = (FiniteInterval(45, 55), FiniteInterval(80, 95))
+        self.assertFalse(_scene_collision(self.row, cells, 8))
 
     def test_replay_keeps_original_and_checks_complete_new_maxima(self):
         proof = self._proof()

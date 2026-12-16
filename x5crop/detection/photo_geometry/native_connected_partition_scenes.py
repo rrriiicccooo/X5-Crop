@@ -1,20 +1,93 @@
 """Verify both scene fronts in every stock compartment on the same connected scan rails."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ...domain import Box
+from ..evidence.content_occupancy_model import CONTENT_OCCUPANCY_MEASUREMENT_SPEC as CONTENT
 from .model import NATIVE_CODE, SPATIAL_SUPPORT_REGION_COUNT
-from .native_clipped_optical_ordinals import _read_rgb
+from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage
-from .native_guarded_divider_scenes import GuardedDividerSceneRead, _measure_scene_sides
+from .native_guarded_divider_scenes import (
+    GuardedDividerSceneRead, _inside_original_rails, _measure_scene_sides, _positive_scene,
+)
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
+from .template_measurement_plan_model import MAX_CROSS_REGISTERED_RUNS_PER_ROLE
+
+
+@dataclass(frozen=True, slots=True)
+class PartitionCrossCell:
+    ordinal: int
+    trace: int
+    high_side: bool
+    box: Box
+    original_rgb_hex: str
+    confirmed: bool
 
 
 @dataclass(frozen=True, slots=True)
 class ConnectedPartitionSceneRead:
     tail_medians: tuple[str, ...]
     scenes: GuardedDividerSceneRead | None
+    cross_cells: tuple[PartitionCrossCell, ...] = ()
+
+
+def _cross_scene_cells(source, plan, depths, sides, roles, ceiling, planes, traces, size, work, scratch, replay):
+    """Read one broad kernel inward from each rail, on the original Cross lattice."""
+    if not traces or size is None or not CONTENT.internal_subcells_per_axis <= size <= plan.kernels[1]:
+        return ()
+    _, broad, gap = plan.kernels
+    steps = broad // size
+    sites = size * size
+    maximum = 2 * len(traces) * steps
+    retained = 4096 + maximum * (512 + 12 * sites)
+    peak = scratch + retained + (384 + 32 * len(planes)) * sites + 512 * (len(sides) + len(traces))
+    # Also pay the complete linear envelope check for each possible original
+    # weak run, whether or not the later membership batch needs it.
+    visits = (8192 + 128 * len(sides) * len(traces)
+              + maximum * (4096 + 64 * len(planes) + (768 + 24 * len(planes)) * sites)
+              + 2 * MAX_CROSS_REGISTERED_RUNS_PER_ROLE * (512 + 128 * (len(traces) + maximum)))
+    if not work.reserve(NativeCompartmentStage.INTERIOR_SCENE_READ, visits, peak, retain=retained):
+        return ()
+    scan_limit = np.min(tuple(side.outward_rgb_minimum for side in plan.rails), axis=0) - NATIVE_CODE
+    reads = []
+    stored = iter(()) if replay is None else iter(replay.cross_cells)
+    for low, high in zip(sides[::2], sides[1::2], strict=True):
+        start = max(roles.original_witnesses[i][0].bottom for i in low.witnesses)
+        stop = min(roles.original_witnesses[i][0].top for i in high.witnesses)
+        for trace in traces:
+            first = trace - size // 2
+            past = first + size
+            if not start <= first < past <= stop:
+                continue
+            a, b = first // plan.cell_stride, (past - 1) // plan.cell_stride + 1
+            if any(b > len(depth) for depth in depths):
+                continue
+            for side, depth in enumerate(depths):
+                base = int(depth[a:b].max()) + gap
+                for step in range(steps):
+                    pos = base + step * size
+                    left = plan.source_normal_length - pos - size if side else pos
+                    box = Box(left, first, left + size, past)
+                    if not _inside_original_rails(box, plan, depths):
+                        break
+                    if replay is None:
+                        pixels = source[first:past, left:left+size]
+                        encoded = _rgb_bytes(pixels)
+                    else:
+                        prior = next(stored, None)
+                        if prior is None or prior.box != box:
+                            raise ValueError('connected scene lost an original Cross tile')
+                        encoded = prior.original_rgb_hex
+                        pixels = _read_rgb(encoded, (size, size))
+                    confirmed = _positive_scene(pixels, ceiling[left:left+size], scan_limit, planes)
+                    reads.append(PartitionCrossCell(low.ordinal, trace, bool(side), box, encoded, bool(confirmed)))
+                    if confirmed:
+                        break
+    if next(stored, None) is not None:
+        raise ValueError('connected scene acquired an extra Cross tile')
+    return tuple(reads)
 
 
 def _tail_depths(source, plan, depths, recorded):
@@ -71,7 +144,7 @@ def complete_scene_sides(read, roles):
 
 
 def measure_connected_partition_scenes(source, walls, divider_rgbs, roles, colors, stock_rgb, planes,
-                                       rails, depths, work, *, replay=None, leader=False):
+                                       rails, depths, work, *, replay=None, leader=False, cross_traces=(), cell_size=None):
     """A complete partition can contradict a face, never certify its position or the scanner limit."""
     if len(walls) < 2 or len(walls) + 1 - int(leader) != len(roles.compartments):
         return None
@@ -103,7 +176,14 @@ def measure_connected_partition_scenes(source, walls, divider_rgbs, roles, color
         limit[~mask.any(axis=0)] = 65535
         np.maximum(ceiling, limit, out=ceiling)
     start = intervals.pop(0)[1] if leader else 0
+    ceiling += NATIVE_CODE
     read = _measure_scene_sides(source, intervals, roles, colors, stock_rgb, planes, rails, attached, work,
         replay=None if replay is None else replay.scenes, source_limits=(start, plan.source_trace_length),
-        column_limit=ceiling + NATIVE_CODE, live_bytes=scratch, sample_half=leader)
-    return ConnectedPartitionSceneRead(tail, read)
+        column_limit=ceiling, live_bytes=scratch, sample_half=leader)
+    record = ConnectedPartitionSceneRead(tail, read)
+    sides = () if leader else complete_scene_sides(record, roles)
+    if not sides:
+        return record
+    cells = _cross_scene_cells(source, plan, attached, sides, roles, ceiling, planes, cross_traces,
+                               cell_size, work, scratch, replay)
+    return replace(record, cross_cells=cells)

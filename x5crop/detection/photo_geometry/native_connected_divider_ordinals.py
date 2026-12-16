@@ -791,7 +791,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     if not guards:
         scenes = measure_connected_partition_scenes(source, walls, divider_rgbs, roles, colors, stock_colors,
             hull, rails, connected_depths, GuardedDividerEvidenceWork(work, *scope_work),
-            replay=None if replay is None else replay.partition_scenes, leader=scan_end is not None)
+            replay=None if replay is None else replay.partition_scenes, leader=scan_end is not None,
+            cross_traces=cross_traces, cell_size=(occupancy.long_step_px
+                if occupancy.long_step_px == occupancy.cross_step_px else None))
         sides = complete_scene_sides(scenes, roles)
         if scan_end is not None:
             if not sides:

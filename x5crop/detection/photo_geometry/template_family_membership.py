@@ -594,12 +594,12 @@ def membership_fit_batch_admitted(budgets, source_raw_pool_sizes):
 
 @dataclass(frozen=True, slots=True)
 class RimMembershipReduction:
-    """Counterevidence for individual weak roles, never an authority for a surviving group."""
+    """Paired terminal contacts or two original scene tiles refute a weak global role."""
 
     source_id: str
     lane_id: str
     query_id: str
-    physical_ordinal: int
+    physical_ordinal: int | None
     rim_ids: tuple[ObservationId, ...]
     collisions: tuple[tuple[ObservationId, tuple[int, ...]], ...]
     projected_groups: tuple[tuple[tuple[ObservationId, ...], ...], ...]
@@ -612,8 +612,10 @@ class RimMembershipReduction:
 
     def validate_scopes(self, scopes):
         rejected = {key for key, _ in self.collisions}
-        if (not self.source_id or not self.lane_id or not self.query_id or self.physical_ordinal < 1
-                or len(set(self.rim_ids)) != 2 or len(self.rim_ids) != 2
+        if (not self.source_id or not self.lane_id or not self.query_id
+                or (self.physical_ordinal is None and (self.rim_ids or any(len(t) != 2 for _, t in self.collisions)))
+                or (self.physical_ordinal is not None and (self.physical_ordinal < 1
+                    or len(set(self.rim_ids)) != 2 or len(self.rim_ids) != 2))
                 or not rejected or len(rejected) != len(self.collisions)
                 or any(len(traces) < 2 or tuple(sorted(set(traces))) != traces for _, traces in self.collisions)
                 or not scopes or self.peak_temporary_bytes > max(scope.cache_temporary_bytes for scope in scopes)
