@@ -687,6 +687,9 @@ When the scan clearly shows both strip ends and the internal dividers, the progr
 using the first and last frames. Unresolved top or bottom edges or uncertain frame identity keep the entire scan in review.
 If only one side of a divider is clear, the program checks whether that edge connects to the photo side of the film
 base. This helps distinguish the boundary from isolated spots inside the divider.
+When a dark area of a photo blends into a divider, the program checks whether the film base runs across the strip
+and looks for image texture in different parts of each frame. If the order or extent of the photos remains
+uncertain, the entire scan stays in review.
 If two neighboring photos claim that same edge, the program checks it at multiple positions in the original scan.
 It rules out the incorrect assignment only when the measurements resolve ownership within their error bounds.
 When the original scan independently establishes the photo order and each photo's extent, several interpretations

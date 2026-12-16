@@ -56,16 +56,34 @@ from .native_optical_compartment_validation import replay_measured_scene_cells
 from .native_scanner_stock_validation import _raw_rgb
 
 
-def _read_source_inputs(lane, measurement, *, read_proof):
-    data = _registered_raster_inputs(None,lane,read_proof)
-    original = data.polarity_source.measurements
+def _registered_edges(data, lane, read_proof, outer=()):
     aggregate_bases = (SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE,
                        SeparatorBandMeasurementBasis.BROAD_MATERIAL_TRACE)
     edges = placement_sequence_edges_with_material_support(data.sequence_edges,
-        tuple(band for band in data.bands if band.measurement_basis in aggregate_bases),())
+        tuple(band for band in data.bands if band.measurement_basis in aggregate_bases), outer)
     connections = lane['sequence_connections']
     if connections is not None:
         edges = apply_sequence_connections(edges,read_proof(connections,SequenceConnectionEvidence))
+    return edges
+
+
+def raster_placement_edges(lane, direction, read_proof):
+    """Replay placement registration independently of the raw baseline used for peak identity."""
+    from x5crop.detection.photo_geometry.outer_material import observe_outer_material_boundaries
+    from x5crop.detection.photo_geometry.template_direct_role_authority import intrinsic_direct_role_authority_bases
+
+    data = _registered_raster_inputs(None, lane, read_proof)
+    outer = observe_outer_material_boundaries(data.raw_bands, (*data.cross_resolutions, *data.broad_resolutions),
+        data.sequence_edges, direction=direction, maximum_material_width_px=data.maximum_gap,
+        intrinsic_authority_edge_ids=frozenset(intrinsic_direct_role_authority_bases(
+            data.sequence_edges, data.polarity_source.measurements)))
+    return _registered_edges(data, lane, read_proof, outer)
+
+
+def _read_source_inputs(lane, measurement, *, read_proof):
+    data = _registered_raster_inputs(None,lane,read_proof)
+    original = data.polarity_source.measurements
+    edges = _registered_edges(data, lane, read_proof)
     sources = {item.observation_id:item for item in (*edges,*data.cross_edges,*data.broad_edges)}
     occupancy, = tuple(read_proof(row,ContentOccupancyObservationSet)
                        for row in lane['native_raster_content'] if row['lane_id']==lane['lane_id'])

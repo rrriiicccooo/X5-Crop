@@ -1,4 +1,4 @@
-"""Positive photo texture behind stock walls that meet a clipped TIFF edge."""
+"""Positive photo texture behind stock walls reaching the TIFF edge."""
 
 from bisect import bisect_left
 from dataclasses import dataclass, replace
@@ -17,8 +17,10 @@ from .native_guarded_scene_rays import GuardedSceneRay
 from .native_paired_partition_texture import _stock_envelopes, _texture_cells
 from .native_raster_divider_contact import coherent_raster_contacts
 from .native_raster_rim_height import measure_raster_rim_height
+from .native_raster_scene_neighborhood import SceneNeighborhood, supplement_raster_scenes
 from .native_raster_stock_flanks import StockFlankRead, measure_stock_flanks
 from .native_scanner_stock_partition import ScannerStockPartitionRead, read_stock_ends
+from .native_signed_stripe_plan import SignedStripePlan
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +32,8 @@ class RasterStripTexture:
     scene_parents: tuple[ObservationId, ...] = ()
     rim_height: NativeRimHeightRead | None = None
     stock_flanks: tuple[StockFlankRead, ...] = ()
+    signed_plan: SignedStripePlan | None = None
+    neighborhoods: tuple[SceneNeighborhood, ...] = ()
 
     def __post_init__(self):
         if self.stock_flanks and (not self.scene_parents or not self.ends
@@ -38,11 +42,17 @@ class RasterStripTexture:
             raise ValueError("film contacts require a unique side of a verified interior photo")
         if self.rim_height is not None and (not self.scene_parents or not isinstance(self.rim_height, NativeRimHeightRead)):
             raise ValueError("raster height requires the complete measured scene partition")
+        extra = tuple((row.selected, row.selected_id) for row in self.neighborhoods if row.selected is not None)
+        if (self.neighborhoods and (self.signed_plan is None or not self.original_cells)
+                or extra and tuple((r.cell, r.scene_parent_id) for r in self.confirmed[-len(extra):]) != extra
+                or self.signed_plan is not None and self.ends and self.ends.shared_contacts):
+            raise ValueError("direct stock contacts lost their original scene neighborhoods")
         if (not self.edge_rgb_hex or self.original_cells and (not self.ends or not self.ends.photo_limits)
-                or len(self.confirmed) > len(self.original_cells)
+                or len(self.confirmed) > len(self.original_cells) + len(extra)
                 or len({r.scene_parent_id for r in self.confirmed}) != len(self.confirmed)
                 or any(not r.separate_from_stock for r in self.confirmed)
-                or self.scene_parents and (not self.confirmed or not self.ends.shared_contacts
+                or self.scene_parents and (not self.confirmed or not self.ends
+                    or not self.ends.shared_contacts and self.signed_plan is None
                     or len(self.scene_parents) != SPATIAL_SUPPORT_REGION_COUNT * len(self.ends.photo_limits)
                     or self.scene_parents != _parents(self.confirmed, len(self.ends.photo_limits)))):
             raise ValueError("clipped stock lost its measured scanner edge, ends or original photo scenes")
@@ -111,14 +121,14 @@ def _distinct_scenes(rays, count, maximum_span):
 
 
 def measure_raster_strip_texture(source, shape, query, occupancy, inventory, partition, contacts, cores, blocks,
-                                 stock, template, work, *, cross_traces=(), kernels=None, replay=None):
+                                 stock, template, work, *, cross_traces=(), kernels=None, signed_plan=None, replay=None):
     """Bind history to measured interior scenes only. Never supply a terminal role or a crop limit."""
     count = template.count
     parts = inventory.geometry.compartments
     if (len(contacts) != count-1 or len(parts) != count or len(partition.compartments) != count
             or partition.unassigned or inventory.shared_wall_cells or not coherent_raster_contacts(contacts)
             or any(c.narrow_exterior or c.second_exterior_depths for c in contacts)
-            or not any(c.clipped for c in contacts)
+            or (signed_plan is None) != any(c.clipped for c in contacts)
             or any(a.source_normal_extent_px != b.source_normal_extent_px
                    for a, b in zip(parts, partition.compartments, strict=True))):
         return None
@@ -137,7 +147,7 @@ def measure_raster_strip_texture(source, shape, query, occupancy, inventory, par
         if source.dtype != np.uint16 or source.shape != (length, transverse, 3):
             raise ValueError("clipped stock requires the complete original RGB raster")
         edge = source[:, 0 if contacts[0].raster_increasing else -1]
-    result = RasterStripTexture(_rgb_bytes(edge))
+    result = RasterStripTexture(_rgb_bytes(edge), signed_plan=signed_plan)
     if not np.all(edge == palette):
         return result
 
@@ -177,14 +187,23 @@ def measure_raster_strip_texture(source, shape, query, occupancy, inventory, par
     for ray in verified:
         unique.setdefault(ray.scene_parent_id, ray)
     rays = tuple(unique.values())
-    parents = _distinct_scenes(rays, count, width.maximum + 2*offset)
+    registered = rays
+    separation = width.maximum + 2*offset
+    parents = _distinct_scenes(rays, count, separation)
+    neighborhoods = ()
+    if signed_plan is not None and not parents:
+        neighborhoods, extra = supplement_raster_scenes(source, shape, query, inventory, cells, extents,
+            width.minimum-offset, separation, rays, planes, stock_limit, scanner, work, scratch,
+            None if replay is None else replay.neighborhoods)
+        rays += extra
+        parents = _distinct_scenes(rays, count, separation)
     rim = None
     if parents and cross_traces and kernels is not None:
         rim = measure_raster_rim_height(source, query, transverse, cross_traces, extents, width.minimum-offset,
             template, contacts[0], planes, kernels, work, replay=None if replay is None else replay.rim_height)
     flanks = ()
     if parents and kernels is not None:
-        flanks = measure_stock_flanks(source, shape, contacts, cores, blocks, rays, traces, kernels, planes,
+        flanks = measure_stock_flanks(source, shape, contacts, cores, blocks, registered, traces, kernels, planes,
             stock_limit, scanner, work, replay=None if replay is None else replay.stock_flanks)
     return replace(result, original_cells=original, confirmed=rays, scene_parents=parents, rim_height=rim,
-                   stock_flanks=flanks)
+                   stock_flanks=flanks, neighborhoods=neighborhoods)

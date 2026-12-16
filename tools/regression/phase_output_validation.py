@@ -294,7 +294,7 @@ def _check_common_ledger(proof):
         raise ValueError("production phase output lost complete membership, size or window work")
 
 
-def _check_raster_sizes(proof, divider, original_edges, read_proof):
+def _check_raster_sizes(proof, divider, edges):
     """Rebuild original width pairs, measured H and every conditional source extent together."""
     from x5crop.detection.photo_geometry.template_common_source_size import (
         CommonSourceSizeGap, DirectFrameHeightObservation, prove_common_source_size, unavailable_common_source_size,
@@ -310,7 +310,6 @@ def _check_raster_sizes(proof, divider, original_edges, read_proof):
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
     active = {(m.scope_id, m.record_ordinal): m for m in proof.members if m.physical_refutation is None}
-    edges = tuple(read_proof(row, BoundaryEdgeObservation) for row in original_edges)
     for group in (proof, *proof.scope_outputs):
         size = group.source_size_proof
         members = tuple(active[key] for key in size.member_keys)
@@ -333,7 +332,7 @@ def _check_raster_sizes(proof, divider, original_edges, read_proof):
                     raise ValueError("raster window lost an original member budget")
 
 
-def _check_initial_projections(lane, proof, divider, read_proof):
+def _check_initial_projections(lane, proof, divider, read_proof, edges):
     from x5crop.detection.photo_geometry.template_initial_projection import (
         initial_projection_bounds, initial_mapping_allowed, material_pair_candidate,
     )
@@ -347,7 +346,7 @@ def _check_initial_projections(lane, proof, divider, read_proof):
             raise ValueError("historical projection lost the independent raster partition")
         return
     registered = next((s for s in proof.scopes if s.scope_id == lane['current_competition_scope_id']), None)
-    edges = bands = None
+    baseline = bands = None
     for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
         attempt = member.initial_projection
         expected = initial_mapping_allowed(scope, producer, registered)
@@ -356,16 +355,16 @@ def _check_initial_projections(lane, proof, divider, read_proof):
             if (not material_pair_candidate(scope, producer, registered)
                     or registered.source_domain.native_ordinal_roles != divider.roles):
                 raise ValueError("material dispute changed its original producer or measured partition")
-            raw = lane["sequence_polarity_views"]["baseline_observations"]
-            charge, space = pair_check_bounds(registered, len(raw), len(lane["separator_bands"]), len(raster.confirmed))
+            charge, space = pair_check_bounds(registered, len(edges), len(lane["separator_bands"]), len(raster.confirmed))
             if member.work.material_pair_work_units != charge or member.work.peak_temporary_bytes < space:
                 raise ValueError("material dispute lost its source checks")
             if pair is not None:
-                if edges is None:
-                    edges = tuple(read_proof(row, BoundaryEdgeObservation) for row in raw)
+                if baseline is None:
+                    raw = lane["sequence_polarity_views"]["baseline_observations"]
+                    baseline = tuple(read_proof(row, BoundaryEdgeObservation) for row in raw)
                     bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane["separator_bands"])
                 if pair != measure_material_pair(producer.input_fit, pair.original_authority, divider,
-                        edges, bands, registered.source_domain.source_extent):
+                        edges, bands, registered.source_domain.source_extent, baseline=baseline):
                     raise ValueError("material dispute changed a native edge, band, peak or photo limit")
                 expected = True
         if attempt is None:
@@ -378,7 +377,7 @@ def _check_initial_projections(lane, proof, divider, read_proof):
                 or registered.source_domain.native_ordinal_roles != divider.roles):
             raise ValueError("historical member changed the registered measurement source")
         visits, peak = initial_projection_bounds(producer.input_fit, registered,
-            len(lane['sequence_polarity_views']['baseline_observations']), len(lane['separator_bands']))
+            len(edges), len(lane['separator_bands']))
         if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
             raise ValueError("historical member changed its registered projection charge")
 
@@ -408,12 +407,18 @@ def read_common_phase_selection(lane, *, read_proof):
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
-    _check_initial_projections(lane, proof, divider, read_proof)
+    placement_edges = ()
+    optical = None if divider is None else divider.connected_optical
+    if optical is not None and optical.raster_texture is not None and optical.raster_texture.scene_parents:
+        from .native_divider_ordinal_validation import raster_placement_edges
+        with source_identity_scope():
+            placement_edges = raster_placement_edges(lane, divider.roles.direction, read_proof)
+    _check_initial_projections(lane, proof, divider, read_proof, placement_edges)
     if any(member.width_completion is not None or member.raster_protection is not None for member in proof.members):
-        if divider is None or not lane.get("sequence_polarity_views"):
+        if not placement_edges:
             raise ValueError("member completion lost its native scanner observations")
         parent = lane.get("photo_frame_cross_attempt") is not None
-        observed = len(lane["sequence_polarity_views"]["baseline_observations"])
+        observed = len(placement_edges)
         bands = len(lane["separator_bands"])
         for member, producer in zip(proof.members, (m for scope in proof.scopes for m in scope.members), strict=True):
             if member.width_completion is not None:
@@ -423,7 +428,7 @@ def read_common_phase_selection(lane, *, read_proof):
                 raise ValueError("member raster protection lost its native evaluation parent")
         if any(m.raster_protection is not None for m in proof.members):
             with source_identity_scope():
-                _check_raster_sizes(proof, divider, lane["sequence_polarity_views"]["baseline_observations"], read_proof)
+                _check_raster_sizes(proof, divider, placement_edges)
     if compartments is None:
         if guarded is None:
             raise ValueError('complete phase production replay lost its native source')

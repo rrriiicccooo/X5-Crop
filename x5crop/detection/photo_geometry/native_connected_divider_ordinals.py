@@ -56,6 +56,7 @@ from .native_raster_local_face import RasterLocalFaceRead, measure_raster_local_
 from .native_raster_strip_texture import RasterStripTexture, measure_raster_strip_texture
 from .native_scoped_optical_coverage import ConnectedOpticalRails
 from .native_separator_face_extension import _original_face
+from .native_signed_stripe_plan import signed_stripe_plan
 from .native_stock_partition import (
     _stock_interval_registration, _stock_trace_sampling, intersect_stock_stripes, reserve_stock_interval_registration,
     stock_candidate_runs, stock_divider_core_interval,
@@ -109,9 +110,19 @@ class ConnectedDividerOrdinalRead:
     def __post_init__(self):
         if self.raster_texture is not None and (self.paired_texture is not None
                 or len(self.raster_contacts) != len(self.divider_rgb_hex)
-                or not any(wall.clipped for wall in self.raster_contacts)
+                or (self.raster_texture.signed_plan is None) != any(wall.clipped for wall in self.raster_contacts)
                 or any(wall.narrow_exterior or wall.second_exterior_depths for wall in self.raster_contacts)):
             raise ValueError('strip texture needs the original one-sided raster contacts')
+        if self.raster_texture is not None and self.raster_texture.signed_plan is not None:
+            plan = self.raster_texture.signed_plan
+            registered = {t for t, _, _ in self.stock.normal_windows}
+            extra = {row.selected_id for row in self.raster_texture.neighborhoods if row.selected is not None}
+            if (not self.raster_texture.scene_parents or len(self.ordered_literal_origins) < 2
+                    or any(r.trace not in registered and r.scene_parent_id not in extra
+                           for r in self.raster_texture.confirmed)
+                    or len(plan.probes) != len(self.raster_contacts)
+                    or not set(self.ordered_literal_origins) <= {k for row in plan.signed_parents for k in row}):
+                raise ValueError('signed stock probes require all native donors and every verified scene')
         if self.scan_end is not None and (self.partition_scenes is None or not self.scan_end.leader_rgb_hex
                 or len(self.scan_end.faces.stock_cores) != 1 + len(self.divider_rgb_hex)):
             raise ValueError('scan sequence needs the original leader and all stock walls')
@@ -509,6 +520,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                                     row_intervals=stripe_intervals, trace_search_radius=search_radius)
     spans = tuple((first, past) for first, past in runs
                   if width <= first < past <= shape[0] - width and past - first <= maximum_gap)
+    signed = None
+    if len(spans) != template.count - 1 and len(literal_origins) >= 2 and terminal_stock is None:
+        signed = signed_stripe_plan(runs, tuple(seed for seed, _ in options), edges, raw, template, shape,
+                                    windows, maximum_gap, local, GuardedDividerEvidenceWork(work, *scope_work))
+        if signed is None:
+            return None
+        spans = signed.probes
     end_spans = ()
     if origin is not None and len(spans) < template.count - 1:
         if not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE,
@@ -533,6 +551,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         cores = _optical_core_intervals(query, spans, short, windows, protect_contacts=bool(literal_origins))
     if not cores:
         return None
+    if signed is not None:
+        cores = signed.contact_cores(cores, local, short)
 
     scan_end = None
     if origin is not None and not end_spans and len(runs) == template.count >= 3:
@@ -594,6 +614,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         raster_contacts = tuple(wall.contact for wall in walls if isinstance(wall, RasterDividerWall))
         if raster_contacts and not coherent_raster_contacts(raster_contacts):
             return None
+        if signed is not None and (len(raster_contacts) != len(walls)
+                or any(c.clipped or c.narrow_exterior or c.second_exterior_depths for c in raster_contacts)):
+            return None
         additional = GuardedDividerEvidenceWork(work, *scope_work)
         scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
             occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
@@ -651,8 +674,10 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if (raster_contacts and not rays and not roles.verified_terminal_scenes and terminal_stock is None):
             raster_texture = measure_raster_strip_texture(source, shape, query, occupancy, scene_read,
                 partition, raster_contacts, cores, divider_rgbs, stock, template, additional,
-                cross_traces=cross_traces, kernels=kernels,
+                cross_traces=cross_traces, kernels=kernels, signed_plan=signed,
                 replay=None if replay is None else replay.raster_texture)
+        if signed is not None and (raster_texture is None or not raster_texture.scene_parents):
+            return None
         literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
             hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage)
         read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
