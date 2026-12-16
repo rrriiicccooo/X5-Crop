@@ -718,7 +718,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if not conflicts and bound_partition is not None:
             if bound_partition.connected_optical.raster_texture is not None:
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
-                    variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent)
+                    variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent,
+                    raster_height=bound_partition.source_shape[1])
                 spent += charge
                 if conflicts:
                     return conflicts, spent

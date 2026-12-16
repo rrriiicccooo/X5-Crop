@@ -138,6 +138,60 @@ class PairedRoleTest(unittest.TestCase):
             self.texture.confirmed = (altered, *self.rays[1:])
             self.assertFalse(paired_scene_parents(self.texture, self.parts))
 
+    def test_partial_anchor_needs_a_whole_opposite_wall_and_both_scenes_in_each_region(self):
+        parts = tuple(NativeMaterialCompartment(i, span, tuple((t, span) for t in self.traces), ())
+                      for i, span in enumerate((FiniteInterval(0., 130.), FiniteInterval(150., 270.),
+                                                FiniteInterval(290., 430.)), 1))
+        def measured_ray(ray):
+            y = (100, 200, 340)[ray.ordinal - 1]
+            return Record(**vars(ray), cell=Box(ray.trace, y, ray.trace + 2, y + 6))
+        rays = tuple(map(measured_ray, self.rays))
+        self.edge.transition_ids = self.ids[1:]
+        self.edge.trace_coordinates_px = self.traces[1:]
+        for sign in (1, -1):
+            roles = replace(self.roles, direction=sign, compartments=parts, original_scene_rays=rays)
+            fit = self.fit(direction=sign)
+            opposite = FiniteInterval(65., 85.)
+            fit.model_full_role_intervals_px = (self.extent, self.extent, opposite, self.extent,
+                                               self.extent, self.extent)[::sign]
+            fit.pitch_fit = Record(frame_width_px=fit.template.frame_width_px)
+            def scan(*fits, limit=10000, source=roles, height=41):
+                return source.interior_width_conflicts(fits, {self.key: self.edge},
+                    transition_guard_px=5, work_limit=limit, raster_height=height)
+            (fact,), cost = scan(fit, fit)
+            self.assertEqual(fact.crossing.traces, self.traces)
+            self.assertEqual(fact.crossing.wall_px, FiniteInterval(130., 150.))
+            self.assertFalse(scan(fit, fit, limit=cost-1)[0])
+            self.assertFalse(scan(fit, height=None)[0])
+            self.assertFalse(scan(fit, height=51)[0])
+            self.assertFalse(scan(fit, source=replace(roles, original_scene_rays=rays[1:]))[0])
+            reused = Record(**(vars(rays[0]) | dict(scene_parent_id=rays[3].scene_parent_id)))
+            self.assertFalse(scan(fit, source=replace(roles, original_scene_rays=(reused, *rays[1:])))[0])
+            self.assertFalse(scan(fit, source=replace(roles, raw_position_records=self.positions[:-1]))[0])
+            for role, widened in ((fact.role_index ^ 1, FiniteInterval(80., 125.)),
+                                  (fact.role_index, FiniteInterval(175., 230.))):
+                alternate = Record(**vars(fit))
+                values = list(fit.model_full_role_intervals_px)
+                values[role] = widened
+                alternate.model_full_role_intervals_px = tuple(values)
+                self.assertFalse(scan(fit, alternate)[0])
+            with self.assertRaisesRegex(ValueError, "too short"):
+                replace(fact, crossing=replace(fact.crossing, opposite_px=FiniteInterval(95., 125.)))
+
+            self.edge.position_protection_interval_px = FiniteInterval(175., 236.)
+            self.assertFalse(scan(fit)[0])
+            self.edge.position_protection_interval_px = None
+
+            start = self.fit(direction=sign, index=2)
+            start.template.frame_width_px = PositiveInterval(130., 170.)
+            start.pitch_fit = Record(frame_width_px=start.template.frame_width_px)
+            start.model_full_role_intervals_px = (self.extent, self.extent, self.extent,
+                FiniteInterval(310., 340.), self.extent, self.extent)[::sign]
+            (later,), _ = scan(start)
+            self.assertEqual(later.crossing.wall_px, FiniteInterval(270., 290.))
+            start.pitch_fit.frame_width_px = PositiveInterval(90., 170.)
+            self.assertFalse(scan(start)[0])
+
     def test_all_peaks_and_protection_must_be_strictly_short(self):
         fit = self.fit()
         self.assertFalse(self.check(fit, roles=replace(self.roles, raw_position_records=self.positions[:-1]))[0])

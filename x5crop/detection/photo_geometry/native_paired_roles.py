@@ -6,7 +6,7 @@ import math
 from ...domain import Box, FiniteInterval, ObservationId
 from .model import (
     BoundaryEvidenceState, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
-    independent_spatial_support_count,
+    MINIMUM_INDEPENDENT_SUPPORT_REGIONS, independent_spatial_support_count, spatial_support_region_index,
 )
 from .observation_types import BoundaryEdgeMeasurementBasis
 from .template_model import ContactRelation, OverlapRelation, SequenceBindingUse
@@ -94,6 +94,26 @@ def paired_scene_parents(texture, parts):
 
 
 @dataclass(frozen=True, slots=True)
+class OppositeWallCrossing:
+    wall_px: FiniteInterval
+    opposite_px: FiniteInterval
+    traces: tuple[int, ...]
+    scene_pairs: tuple[tuple[ObservationId, ObservationId], ...]
+
+    def __post_init__(self):
+        n = SPATIAL_SUPPORT_REGION_COUNT
+        if (self.wall_px.width <= 0 or len(self.traces) != n or tuple(sorted(set(self.traces))) != self.traces
+                or len(self.scene_pairs) != n or any(len(pair) != 2 for pair in self.scene_pairs)
+                or len({p for pair in self.scene_pairs for p in pair}) != 2*n
+                or any(not isinstance(p, ObservationId) for pair in self.scene_pairs for p in pair)):
+            raise ValueError("stock crossing requires three separate pairs of original photo scenes")
+
+    def beyond(self, high, guard):
+        return (self.opposite_px.maximum + guard + 1e-7 < self.wall_px.minimum if high else
+                self.opposite_px.minimum > self.wall_px.maximum + guard + 1e-7)
+
+
+@dataclass(frozen=True, slots=True)
 class PairedInteriorWidthConflict:
     role_index: int
     observation_id: ObservationId
@@ -102,6 +122,7 @@ class PairedInteriorWidthConflict:
     source_extent_px: FiniteInterval
     minimum_width_px: float
     guard_px: int
+    crossing: OppositeWallCrossing | None = None
 
     def __post_init__(self):
         high = bool(self.role_index % 2) == (self.direction > 0)
@@ -110,11 +131,49 @@ class PairedInteriorWidthConflict:
         if (self.direction not in (-1, 1) or self.role_index < 2 or self.guard_px <= 0
                 or not isinstance(self.observation_id, ObservationId)
                 or not math.isfinite(self.minimum_width_px) or self.minimum_width_px <= 0.
-                or span + self.guard_px + 1e-7 >= self.minimum_width_px):
+                or span + self.guard_px + 1e-7 >= self.minimum_width_px
+                or self.crossing is not None and not self.crossing.beyond(high, self.guard_px)):
             raise ValueError("interior photo must be too short at every native position")
 
 
-def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit):
+def _opposite_wall(roles, part, high, opposite, guard):
+    """Verify the entire wall and positive original scenes on both sides of the same three rays."""
+    offset = part.ordinal - 1 - int(high)
+    left, right = roles.compartments[offset:offset+2]
+    traces = tuple(t for t, _ in left.original_trace_bounds)
+    if (traces != tuple(t for t, _ in right.original_trace_bounds) or any(a >= b for a, b in zip(traces, traces[1:]))
+            or left.ordinal != offset + 1 or right.ordinal != offset + 2):
+        return None
+    ends = [left.source_normal_extent_px.maximum, *(p.maximum for _, p in left.original_trace_bounds)]
+    starts = [right.source_normal_extent_px.minimum, *(p.minimum for _, p in right.original_trace_bounds)]
+    if max(ends) >= min(starts):
+        return None
+    wall = FiniteInterval(min(ends), max(starts))
+    sides = ({}, {})
+    registered = set(traces)
+    for ray in roles.original_scene_rays:
+        if (not ray.separate_from_stock or ray.trace not in registered
+                or not ray.cell.left <= ray.trace < ray.cell.right):
+            continue
+        if ray.ordinal == left.ordinal and ray.cell.bottom - .5 + guard < wall.minimum:
+            sides[0].setdefault(ray.trace, ray.scene_parent_id)
+        if ray.ordinal == right.ordinal and ray.cell.top - .5 - guard > wall.maximum:
+            sides[1].setdefault(ray.trace, ray.scene_parent_id)
+    selected = {}
+    for trace in traces:
+        if trace in sides[0] and trace in sides[1]:
+            selected.setdefault(spatial_support_region_index((traces[0], traces[-1]), trace), trace)
+    if len(selected) != SPATIAL_SUPPORT_REGION_COUNT:
+        return None
+    sites = tuple(selected.values())
+    pairs = tuple((sides[0][t], sides[1][t]) for t in sites)
+    if len({p for pair in pairs for p in pair}) != 2 * len(pairs):
+        return None
+    proof = OppositeWallCrossing(wall, opposite, sites, pairs)
+    return proof if proof.beyond(high, guard) else None
+
+
+def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None):
     """A one-sided direct anchor has to leave room for the other face inside both measured walls."""
     count = len(roles.compartments)
     if (not variants or not 2 <= index < 2*count-2 or guard <= 0 or roles.direction not in (-1, 1)
@@ -134,11 +193,14 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit):
     identity = edge.observation_id
     traces = tuple(t for t, _ in part.original_trace_bounds)
     trace_set = frozenset(traces)
+    regions = independent_spatial_support_count(traces, edge.trace_coordinates_px)
+    needs_opposite_wall = regions != SPATIAL_SUPPORT_REGION_COUNT
     if (reference != region.reference_trace_px or not traces or not min(traces) <= reference <= max(traces)
             or len(set(roles.paired_scene_parents)) != len(roles.paired_scene_parents)
             or len(set(edge.transition_ids)) != len(edge.transition_ids)
             or len(edge.trace_coordinates_px) != len(edge.transition_ids)
-            or independent_spatial_support_count(traces, edge.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT):
+            or needs_opposite_wall and (regions < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+                or raster_height is None or not roles.original_scene_rays)):
         return None, visits
     positions = [edge.full_position_interval_px, edge.effective_full_position_interval_px]
     if edge.position_protection_interval_px is not None:
@@ -182,7 +244,30 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit):
     span = native.maximum-extent.minimum if high else extent.maximum-native.minimum
     if span + guard + 1e-7 >= width.minimum:
         return None, visits
-    return PairedInteriorWidthConflict(index, identity, direction, native, extent, width.minimum, guard), visits
+    if not needs_opposite_wall:
+        return PairedInteriorWidthConflict(index, identity, direction, native, extent, width.minimum, guard), visits
+
+    # A partial anchor cannot independently disprove a width. Test the
+    # opposite face of the complete hypothesis instead. Include all model
+    # endpoints and all native translations over the full transverse raster.
+    extra = 64 * (1 + len(variants) + len(roles.original_scene_rays) + len(traces))
+    if (visits + extra > work_limit or not 0 <= min(traces) <= max(traces) < raster_height
+            or reference != (raster_height - 1) * .5):
+        return None, visits
+    visits += extra
+    reach = .5 * raster_height * slope
+    near = [native, *(f.model_full_role_intervals_px[index] for f in variants)]
+    native = FiniteInterval(min(x.minimum for x in near) - reach, max(x.maximum for x in near) + reach)
+    widths = (width, *(f.pitch_fit.frame_width_px for f in variants))
+    low, upper = min(w.minimum for w in widths), max(w.maximum for w in widths)
+    shift = (-upper, -low) if high else (low, upper)
+    far = tuple(f.model_full_role_intervals_px[index ^ 1] for f in variants)
+    opposite = FiniteInterval(min(native.minimum + shift[0], min(x.minimum for x in far) - reach),
+                              max(native.maximum + shift[1], max(x.maximum for x in far) + reach))
+    crossing = _opposite_wall(roles, part, high, opposite, guard)
+    if crossing is None:
+        return None, visits
+    return PairedInteriorWidthConflict(index, identity, direction, native, extent, low, guard, crossing), visits
 
 @dataclass(frozen=True, slots=True)
 class InteriorSceneSideRead:
