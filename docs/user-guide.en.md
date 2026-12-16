@@ -92,6 +92,8 @@ for a complete interior photo. If other boundaries remain uncertain, the program
 If a divider is cut off at the edge of the scan, the program can check the background along the opposite edge
 and at both ends, then verify image detail in each photo. It treats the clipped area as part of both neighboring
 photos during this check. If the photo boundaries remain uncertain, it keeps the original scan for review.
+For narrow or slanted gaps, the program checks both measured edges before sampling the film base to avoid
+including colors from the neighboring photo.
 If a possible arrangement lacks enough evidence for further calculations, the program can use the remaining
 processing budget to check other arrangements. It keeps the original scan for review if any unresolved position
 could affect the crop.

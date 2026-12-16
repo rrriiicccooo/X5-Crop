@@ -26,7 +26,7 @@ from .native_contact_separator import (
 from .native_contact_separator_model import NativeContactExteriorAnchor
 from .native_divider_review import DividerSceneBounds, divider_scene_bounds
 from .native_divider_stock_face import DividerStockFaceRead, measure_interior_stock_faces
-from .native_film_material import paired_stock_color_planes
+from .native_film_material import _strict_interior_windows, paired_stock_color_planes
 from .native_guarded_divider_band import GuardedStockBandRead, measure_guarded_stock_band, plan_guarded_stock_band
 from .native_guarded_divider_scenes import GuardedDividerSceneRead, measure_guarded_divider_scenes
 from .native_guarded_divider_width import (
@@ -233,20 +233,65 @@ def _stock_faces(shape, query, edges, raw, width, local):
     return tuple(results)
 
 
-def _ordered_literal_stock_origins(origins, bands, edges, maximum_gap):
+def _inside_registered_stock(shape, face, windows, bands, edges, raw):
+    """A one-face reference cannot cross any of its measured opposite faces."""
+    planned = {trace: (first, past) for trace, first, past in windows}
+    sources = {ray.trace_px: ray.transition_id for ray in face.rays}
+    if (not bands or len(planned) != len(windows) or len(sources) != len(face.rays)
+            or planned.keys() != sources.keys()):
+        return False
+    for band in bands:
+        left = band.left_edge_observation_id == face.observation_id
+        if face.polarity != (-1 if left else 1) or not left and band.right_edge_observation_id != face.observation_id:
+            return False
+        # The opposite face may cover only part of the strip. Require every
+        # registered pair, without promoting unpaired rays to measured gaps.
+        cores = _strict_interior_windows(shape, band, edges, raw, 0)
+        if (not cores or len(cores) * 2 != len(band.transition_ids)
+                or {key for a, b, *_ in cores for key in (a, b)} != set(band.transition_ids)):
+            return False
+        for a, b, trace, low, high in cores:
+            if sources.get(trace) != (a if left else b):
+                return False
+            start, end = planned[trace]
+            before, after = raw[a], raw[b]
+            # The signed donor was checked by _original_face. Even a
+            # mixed-polarity peer limits where we can sample; it cannot
+            # lend positive polarity or material authority to the seed.
+            if (not before.query_id or before.query_id != after.query_id
+                    or (before if left else after).polarity != face.polarity
+                    or not low <= start < end <= high):
+                return False
+    return True
+
+
+def _ordered_literal_stock_origins(origins, bands, edges, maximum_gap, shape, raw, work):
     """Plan one fixed native read from the registered inside of an observed stock band."""
     if len(origins) < 2:
         return ()
-    registered = {key for band in bands if (
+    registered = tuple(band for band in bands if (
         band.measurement_basis == SeparatorBandMeasurementBasis.DIRECT_TRACE
         and band.evidence_state == BoundaryEvidenceState.SUPPORT
         and band.material_polarity == SeparatorMaterialPolarity.DARK
         and band.material_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS
-        and 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap)
-        for key in (band.left_edge_observation_id, band.right_edge_observation_id)}
-    options = tuple((face, window) for face, window in origins if window and face.observation_id in registered)
-    return tuple(sorted(options, key=lambda pair: (edges[pair[0].observation_id].canonical_position_px,
-                                                   str(pair[0].observation_id))))
+        and 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap))
+    keys = {key for band in registered for key in (band.left_edge_observation_id, band.right_edge_observation_id)}
+    options = tuple(sorted(((f, w) for f, w in origins if w and f.observation_id in keys),
+                           key=lambda pair: (edges[pair[0].observation_id].canonical_position_px,
+                                             str(pair[0].observation_id))))
+    if not options:
+        return ()
+    face, windows = options[0]
+    paired = tuple(b for b in registered if face.observation_id in (
+        b.left_edge_observation_id, b.right_edge_observation_id))
+    size = len(windows) + sum(len(b.transition_ids) + sum(len(edges[k].transition_ids)
+        for k in (b.left_edge_observation_id, b.right_edge_observation_id) if k in edges) for b in paired)
+    if not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE,
+            4096 + 128 * size, 8192 + 512 * size):
+        return None
+    # Keep the complete roster, including the uniqueness check for the
+    # leader. A conflict sends planning to the two-face owner before any RGB.
+    return options if _inside_registered_stock(shape, face, windows, paired, edges, raw) else ()
 
 
 def _seed_attached(face, windows, span, wall, classified, local):
@@ -392,7 +437,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             # stock between two pictures. Schedule the entire positive
             # pitch-minus-width range for this independent raster read.
             maximum_gap = max(maximum_gap, template.pitch_px.maximum - width)
-            options = _ordered_literal_stock_origins(origins, bands, all_edges, maximum_gap)
+            options = _ordered_literal_stock_origins(origins, bands, all_edges, maximum_gap, shape, raw, work)
+            if options is None:
+                return None
             if options:
                 face, windows = options[0]
                 literal_origins = tuple(seed.observation_id for seed, _ in options)

@@ -10,7 +10,11 @@ from x5crop.domain import Box, EvidenceState, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_connected_divider_ordinals import (
+    _inside_registered_stock, _ordered_literal_stock_origins,
+)
 from x5crop.detection.photo_geometry.native_divider_terminal_scene import _attached_terminal_scenes
+from x5crop.detection.photo_geometry.native_separator_face_extension import _original_face
 from x5crop.detection.photo_geometry.native_strip_registration import (
     closed_dark_bands, missing_stock_windows, paired_stock_cores, paired_stock_origins,
     register_strip_windows, shared_width_possible,
@@ -51,7 +55,7 @@ class StripRegistrationTest(TestCase):
         return missing_stock_windows(self.query, self.shape, self.edges, self.raw, (self.band,),
                                      self.aliases, plans, 40.)
 
-    def test_local_reference_keeps_all_paired_rays_and_rejects_inconsistent_origins(self):
+    def measured_stock_band(self):
         band = self.band
         band.measurement_basis = SeparatorBandMeasurementBasis.DIRECT_TRACE
         band.observation_id = 'stock'
@@ -63,6 +67,53 @@ class StripRegistrationTest(TestCase):
             ray.trace_coordinate_px = int(key[1:])
             ray.physical_position_interval_px = FiniteInterval.exact(105 if ray.polarity < 0 else 135)
             ray.transition_id = key
+        return band
+
+    def test_one_face_sample_stays_inside_every_registered_opposite_interval(self):
+        band = self.measured_stock_band()
+        edges = {e.observation_id: e for e in self.edges}
+        for edge in self.edges:
+            face = _original_face(edge, self.raw)
+            def inside(first=106, past=135):
+                windows = ((10, 107, 116), (30, first, past), (50, 121, 135))
+                return _inside_registered_stock(self.shape, face, windows, (band,), edges, self.raw)
+            self.assertTrue(inside())
+            self.assertFalse(inside(105))
+            self.assertFalse(inside(past=136))
+            self.raw["b30"].physical_position_interval_px = FiniteInterval(134., 140.)
+            self.assertFalse(inside())
+            self.raw["b30"].physical_position_interval_px = FiniteInterval.exact(135.)
+            self.raw["b30"].query_id = "other"
+            self.assertFalse(inside())
+            self.raw["b30"].query_id = "anchor"
+            self.raw["b30"].polarity = -1
+            self.assertEqual(inside(), face.polarity == -1)
+            self.assertFalse(inside(past=136))
+            self.raw["b30"].polarity = 1
+            keys = band.transition_ids
+            band.transition_ids = keys[:-1]
+            self.assertFalse(inside())
+            band.transition_ids = keys
+
+    def test_unsafe_first_face_cannot_turn_second_face_into_a_unique_leader(self):
+        band = self.measured_stock_band()
+        edges = {e.observation_id: e for e in self.edges}
+        for edge, x in zip(self.edges, (105., 135.), strict=True):
+            edge.canonical_position_px = x
+        left, right = (_original_face(e, self.raw) for e in self.edges)
+        def plan(past, limit=10**6):
+            origins = ((right, tuple((t, 112, 122) for t in self.query.trace_positions_px)),
+                       (left, tuple((t, 121, past) for t in self.query.trace_positions_px)))
+            work = NativeCompartmentBudget("source", "lane", available_value_visits=limit,
+                persistent_input_bytes=0, maximum_temporary_bytes=10**6)
+            return _ordered_literal_stock_origins(origins, (band,), edges, 40, self.shape, self.raw, work)
+        self.assertEqual(tuple(f for f, _ in plan(135)), (left, right))
+        self.assertEqual(plan(136), ())
+        self.assertIsNone(plan(135, 0))
+        self.assertIsNone(plan(136, 0))
+
+    def test_local_reference_keeps_all_paired_rays_and_rejects_inconsistent_origins(self):
+        band = self.measured_stock_band()
         def origins(limit=10**6):
             budget = NativeCompartmentBudget("source", "lane", available_value_visits=limit,
                 persistent_input_bytes=0, maximum_temporary_bytes=10**6)
