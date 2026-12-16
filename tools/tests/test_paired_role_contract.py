@@ -4,11 +4,13 @@ from dataclasses import replace
 from types import SimpleNamespace as Record
 import unittest
 
+from tools.tests.template_test_support import phase_edge
 from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState
 from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from x5crop.detection.photo_geometry.native_partition_anchor import refute_partition_anchor
 from x5crop.detection.photo_geometry.native_paired_roles import (
     DividerScenePair, DividerSpanConflict, InteriorSceneSideRead,
     PairedExteriorConflict, PairedInteriorWidthConflict, PairedScannerBoundary, paired_scene_parents,
@@ -59,14 +61,18 @@ class PairedRoleTest(unittest.TestCase):
         pair = DividerScenePair(1, (ObservationId("fall"), ObservationId("rise")), cells(before), cells(400))
         return replace(self.roles, paired_scene_parents=(), direction=sign, divider_scene_pairs=(pair,))
 
-    def test_connected_scenes_require_every_region_and_keep_each_native_peak(self):
+    def connected_roles(self, sign):
         cells = tuple((Box(x, y, x+2, y+2), r) for y in (110, 210)*3 for r, x in enumerate((10, 20, 28)))
         parts = tuple(replace(p, witness_indices=tuple(range(6*i, 6*i+6))) for i, p in enumerate(self.parts))
         sides = tuple(InteriorSceneSideRead(i//2+1, bool(i%2), (3*i, 3*i+1, 3*i+2)) for i in range(6))
+        return replace(self.roles, direction=sign, compartments=parts, paired_scene_parents=(),
+            original_witnesses=cells, connected_scene_sides=sides,
+            original_scene_parents=tuple(ObservationId(f"cell:{i}") for i in range(len(cells))))
+
+    def test_connected_scenes_require_every_region_and_keep_each_native_peak(self):
         for sign in (1, -1):
-            roles = replace(self.roles, direction=sign, compartments=parts, paired_scene_parents=(),
-                original_witnesses=cells, connected_scene_sides=sides,
-                original_scene_parents=tuple(ObservationId(f"cell:{i}") for i in range(len(cells))))
+            roles = self.connected_roles(sign)
+            cells, sides = roles.original_witnesses, roles.connected_scene_sides
             fit = self.fit(direction=sign, index=5)
             (fact,), spent = self.check(fit, fit, roles=roles)
             self.assertEqual(fact.role_index, 5 if sign > 0 else 0)
@@ -78,6 +84,56 @@ class PairedRoleTest(unittest.TestCase):
             self.assertFalse(self.check(fit, roles=replace(roles, original_witnesses=moved))[0])
             with self.assertRaises(ValueError):
                 replace(roles, connected_scene_sides=sides[:-1])
+
+    def test_single_partition_anchor_uses_complete_support_and_all_bound_models(self):
+        basis = BoundaryEdgeMeasurementBasis
+        raw = replace(phase_edge(str(self.key), 180.), reference_trace_px=20., physical_line_region=self.line.physical_line_region,
+            trace_coordinates_px=self.traces, transition_ids=self.ids, full_position_interval_px=self.extent,
+            canonical_direction_degrees=0., fit_direction_interval_degrees=self.line.fit_direction_interval_degrees,
+            full_direction_interval_degrees=self.line.fit_direction_interval_degrees)
+        tagged = replace(raw, measurement_basis=basis.DIRECT_WITH_AGGREGATE, aggregate_support_id=ObservationId("support"))
+        regional = replace(raw, measurement_basis=basis.CROSS_HEIGHT_AGGREGATE)
+        query = Record(query_id="registered", trace_positions_px=(9, 10, 19, 20, 29, 30))
+        peaks = tuple(Record(transition_id=k, query_id=query.query_id, spatial_region_index=i, trace_coordinate_px=t,
+            contributing_trace_coordinates_px=(t-1, t), contributing_trace_ordinals=(2*i, 2*i+1), polarity=1,
+            polarity_support_count=2, physical_position_interval_px=self.extent) for i, (k, t) in enumerate(
+                zip(self.ids, self.traces, strict=True)))
+
+        def run(edge, sign=1, *, limit=100000, baseline=(raw,), observations=peaks, model=self.extent,
+                roles=None, alternate=None):
+            fit = self.fit(direction=sign, index=5)
+            fit.model_full_role_intervals_px = (self.extent,)*6
+            second = alternate or self.fit(direction=sign, index=5)
+            second.model_full_role_intervals_px = (model,)*6
+            divider = Record(roles=roles or self.connected_roles(sign), source_shape=(650, 41))
+            return refute_partition_anchor(divider, (fit, second), {self.key: edge}, baseline,
+                (Record(query=query, cross_height_transitions=observations),), guard=5, work_limit=limit)
+
+        for edge in (tagged, regional):
+            for sign in (1, -1):
+                fact, cost = run(edge, sign)
+                self.assertEqual((fact.role_index, fact.transition_ids), (5 if sign > 0 else 0, self.ids))
+                self.assertEqual(len(fact.witnesses), 3)
+                self.assertIsNone(run(edge, sign, limit=cost-1)[0])
+                self.assertIsNone(run(edge, sign, model=FiniteInterval(175., 208.))[0])
+                self.assertIsNone(run(edge, sign, alternate=self.fit(index=3, direction=sign))[0])
+                with self.assertRaises(ValueError):
+                    replace(fact, witnesses=fact.witnesses[:2])
+        for baseline in ((), (raw, raw), (tagged,), (replace(raw, polarity=-1),)):
+            self.assertIsNone(run(tagged, baseline=baseline)[0])
+        self.assertIsNone(run(tagged, roles=replace(self.connected_roles(1), raw_position_records=self.positions[1:]))[0])
+        for observations in (peaks[1:], (*peaks, peaks[0])):
+            self.assertIsNone(run(regional, observations=observations)[0])
+        for change in (dict(polarity_support_count=1), dict(contributing_trace_coordinates_px=(8, 10)),
+                       dict(query_id="other"), dict(physical_position_interval_px=FiniteInterval(175., 208.))):
+            changed = Record(**{**vars(peaks[0]), **change})
+            self.assertIsNone(run(regional, observations=(changed, *peaks[1:]))[0])
+        # A region's representative peak alone would miss the photo, but one
+        # contributing trace can still reach it at a permissible inclination.
+        query.trace_positions_px = (0, 10, 19, 20, 29, 30)
+        near = Record(**{**vars(peaks[0]), "contributing_trace_coordinates_px": (0, 10),
+                        "physical_position_interval_px": FiniteInterval(175., 202.8)})
+        self.assertIsNone(run(regional, observations=(near, *peaks[1:]))[0])
 
     def test_two_sided_scenes_need_distinct_cells_and_a_real_pair(self):
         roles = self.divider_roles(1)

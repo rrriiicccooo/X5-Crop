@@ -114,6 +114,10 @@ every possible edge of each photo.
 When the same edge is detected again, the program checks the original measurements. It can rule out an
 arrangement if that edge would cut off visible detail in three separate regions of the same photo.
 Repeated detections count as one observation.
+When an arrangement relies on a single edge, the program can check the original readings against the
+confirmed photo regions. It accounts for the uncertainty of every reading, including those combined into
+one edge. This check rules out an arrangement only if it would cut off visible detail in all three regions
+of the same photo.
 It keeps neighboring photos out of the
 margin where possible. Narrow gaps may leave part of a neighboring photo in the margin, but the crop
 must preserve the entire current photo. Each remaining arrangement must pass its own checks, and all arrangements

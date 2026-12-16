@@ -130,8 +130,8 @@ def _angular_envelope(positions, slope):
     return low_minus, low_plus, high_minus, high_plus
 
 
-def _projected_cell(envelope, slope, scene):
-    left, right = slope * (scene.cell.left - .5), slope * (scene.cell.right - .5)
+def project_cell_box(envelope, slope, box):
+    left, right = slope * (box.left - .5), slope * (box.right - .5)
     low_minus, low_plus, high_minus, high_plus = envelope
     return FiniteInterval(min(low_minus + left, low_plus - right),
                           max(high_minus + right, high_plus - left))
@@ -150,7 +150,29 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
             or len(set(edge.transition_ids)) != len(edge.transition_ids)
             or {raw[t][0] for t in edge.transition_ids} != set(edge.trace_coordinates_px)):
         return ()
-    options = [raw[identity] for identity in edge.transition_ids]
+    bounds = bound_role_envelope(guarded.source_shape[1], index, variants, edge,
+                                 [raw[identity] for identity in edge.transition_ids])
+    if not bounds:
+        return ()
+    envelope, slope, offset_lo, offset_hi = bounds
+    increasing = bool(index % 2) == (roles.direction > 0)
+    selected = {}
+    for scene in rays:
+        if scene.region in selected or not scene.separate_from_stock:
+            continue
+        projected = project_cell_box(envelope, slope, scene.cell)
+        projected = FiniteInterval(projected.minimum + offset_lo, projected.maximum + offset_hi)
+        if _side_excludes_scene(increasing, scene, projected, guard):
+            selected[scene.region] = GuardedModelSceneWitness(scene, projected)
+    if (len(selected) != SPATIAL_SUPPORT_REGION_COUNT
+            or len({item.scene.scene_parent_id for item in selected.values()}) != SPATIAL_SUPPORT_REGION_COUNT
+            or len({item.scene.trace for item in selected.values()}) != SPATIAL_SUPPORT_REGION_COUNT):
+        return ()
+    return tuple(selected[i] for i in sorted(selected))
+
+
+def bound_role_envelope(transverse, index, variants, edge, options):
+    """Include every originating trace and every registered model at both reference positions."""
     options.append((edge.reference_trace_px, edge.full_position_interval_px))
     if edge.position_protection_interval_px is not None:
         options.append((edge.reference_trace_px, edge.position_protection_interval_px))
@@ -173,26 +195,12 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
         offset_lo = min(offset_lo, line.physical_position_offset_px.minimum)
         offset_hi = max(offset_hi, line.physical_position_offset_px.maximum)
         options.append((line.reference_trace_px, binding.full_position_interval_px))
-        for reference in (edge.reference_trace_px, (guarded.source_shape[1] - 1) * .5):
+        for reference in (edge.reference_trace_px, (transverse - 1) * .5):
             options.append((reference, fit.model_full_role_intervals_px[index]))
     if angle >= 90:
         return ()
     slope = max(math.tan(math.radians(angle)), *map(abs, slopes))
-    envelope = _angular_envelope(options, slope)
-    increasing = bool(index % 2) == (roles.direction > 0)
-    selected = {}
-    for scene in rays:
-        if scene.region in selected or not scene.separate_from_stock:
-            continue
-        projected = _projected_cell(envelope, slope, scene)
-        projected = FiniteInterval(projected.minimum + offset_lo, projected.maximum + offset_hi)
-        if _side_excludes_scene(increasing, scene, projected, guard):
-            selected[scene.region] = GuardedModelSceneWitness(scene, projected)
-    if (len(selected) != SPATIAL_SUPPORT_REGION_COUNT
-            or len({item.scene.scene_parent_id for item in selected.values()}) != SPATIAL_SUPPORT_REGION_COUNT
-            or len({item.scene.trace for item in selected.values()}) != SPATIAL_SUPPORT_REGION_COUNT):
-        return ()
-    return tuple(selected[i] for i in sorted(selected))
+    return _angular_envelope(options, slope), slope, offset_lo, offset_hi
 
 
 def _registered_direct_parent(edge, baseline):
@@ -328,7 +336,7 @@ def refute_authorized_guarded_model_roles(guarded, variants, edges, *, transitio
                        for fit, references in zip(variants, variant_references, strict=True) for reference in references]
             model = _angular_envelope(options, slope)
             possible = tuple(scene for scene in rays if scene.separate_from_stock and _side_excludes_scene(
-                increasing, scene, _projected_cell(model, slope, scene), transition_guard_px))
+                increasing, scene, project_cell_box(model, slope, scene.cell), transition_guard_px))
             if len({scene.region for scene in possible}) != SPATIAL_SUPPORT_REGION_COUNT:
                 continue
             projection = 16 * (anchor_positions_bound + len(possible) + count * sum(map(len, anchors)))
@@ -343,7 +351,7 @@ def refute_authorized_guarded_model_roles(guarded, variants, edges, *, transitio
             envelope = _angular_envelope(options, slope)
             selected = {}
             for scene in possible:
-                overbound = _projected_cell(envelope, slope, scene)
+                overbound = project_cell_box(envelope, slope, scene.cell)
                 if scene.region not in selected and _side_excludes_scene(increasing, scene, overbound, transition_guard_px):
                     selected[scene.region] = GuardedModelSceneWitness(scene, overbound)
                     if len(selected) == SPATIAL_SUPPORT_REGION_COUNT:

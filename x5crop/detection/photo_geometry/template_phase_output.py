@@ -31,6 +31,7 @@ from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_sce
 from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
+from .native_partition_anchor import PartitionAnchorConflict, partition_anchor_bytes, refute_partition_anchor
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import (
     DividerSpanConflict, OriginalTraceWidthCrossing, PairedExteriorConflict, PairedInteriorWidthConflict,
@@ -472,7 +473,7 @@ def _member_retained_bytes(proof, role_count):
         + sum(1024 + 64 * len(item.anchor_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedUnboundRoleRefutation))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
-              if isinstance(item, GuardedBoundRoleRefutation))
+              if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
         + sum(4096 + 512*len(item.crossing.traces) if isinstance(item, PairedInteriorWidthConflict)
               and isinstance(item.crossing, OriginalTraceWidthCrossing)
               else 4096 if isinstance(item, PairedInteriorWidthConflict)
@@ -754,7 +755,8 @@ class PhaseMemberOutputProof:
     compartment_role_conflicts: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
-                                      | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict | DividerSpanConflict, ...] = ()
+                                      | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
+                                      | DividerSpanConflict | PartitionAnchorConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -1004,6 +1006,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     whole_photo_coverage = None
     end_partition = None
     texture_partition = None
+    scene_partition = None
     confirmed_divider_faces = guarded.confirmed_divider_faces if guarded is not None and compartment is None else None
     scene_apertures = ()
     if ordinal_roles is None and domain is not None:
@@ -1013,6 +1016,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             interior_scene_sides = divider.interior_scene_sides
             optical = divider.connected_optical
             if optical is not None:
+                if ordinal_roles is not None and ordinal_roles.connected_scene_sides and divider.roles == ordinal_roles:
+                    scene_partition = divider
                 if (optical.bounded_scene_read is not None and optical.terminal_width is not None
                         and optical.terminal_width.evidence is not None and divider.roles.verified_terminal_scenes
                         and len(optical.exact_exterior_anchors) == len(divider.partition.compartments) - 1):
@@ -1108,6 +1113,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         bound_partition = end_partition or texture_partition
         views = getattr(lane, 'sequence_polarity_views', None)
         baseline = () if views is None else views.baseline_observations
+        if not conflicts and scene_partition is not None:
+            contradiction, charge = refute_partition_anchor(scene_partition, variants, raw_edges, baseline,
+                lane.phase_input.sequence_measurement_sets, guard=transition_guard, work_limit=work_limit-spent)
+            return (() if contradiction is None else (contradiction,)), spent + charge
         if not conflicts and bound_partition is not None:
             if bound_partition.connected_optical.raster_texture is not None:
                 stock = _raster_stock(bound_partition)
@@ -1174,6 +1183,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         measured_work = replace(work, physical_refutation_check_count=refutation_checks,
             raw_group_resolution_work_bound=group_work(),
             peak_temporary_bytes=max(work.peak_temporary_bytes,
+            0 if scene_partition is None else partition_anchor_bytes(
+                lane.phase_input.sequence_measurement_sets, fit.template.count),
             0 if initial_calls is None else initial_calls.raw_group_peak_temporary_bytes,
             0 if projection_calls is None else projection_calls.raw_group_peak_temporary_bytes,
             0 if adjacency_calls is None else adjacency_calls.raw_group_peak_temporary_bytes,
@@ -2504,6 +2515,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     units = partition_work
     partition_bytes = 384 * sum(len(scope.members) for scope in scopes)
     retained_bytes = partition_bytes + sum(scope.retained_bytes for scope in scopes)
+    divider = getattr(lane, 'native_divider_ordinals', None)
+    anchor_bytes = (partition_anchor_bytes(lane.phase_input.sequence_measurement_sets, len(divider.roles.compartments))
+                    if divider is not None and divider.roles.connected_scene_sides else 0)
     preparation_reserve = (preparation.reserve_bytes(lane.coarse_support.enclosing_side_facts)
                            + direct_preparation.reserved_bytes + native_preparation.reserved_bytes)
     extent = None if lane.phase_input.source_domain is None else lane.phase_input.source_domain.source_extent
@@ -2524,7 +2538,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         scope.bound_exceeded for scope in scopes)
     for scope in scopes:
         for member in scope.members:
-            temporary_bound = (4096 + len(member.input_fit.role_bindings) * 1024
+            temporary_bound = (4096 + anchor_bytes + len(member.input_fit.role_bindings) * 1024
                                + MAX_CROSS_PAIRS * 1024 + scope.template.count * 4096)
             temporary_bound += (max(native_grid_bytes_bound(len(member.input_fit.role_bindings)),
                                     output_qualification_bytes_bound(len(member.input_fit.role_bindings)))

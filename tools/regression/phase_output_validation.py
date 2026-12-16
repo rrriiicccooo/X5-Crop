@@ -93,6 +93,49 @@ def _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_p
             raise ValueError("opposite face lost its original peak, orientation, geometry or trace separation")
 
 
+def _recorded_role_variants(parent, member):
+    refit = member.adjacency_propagation
+    stock = member.stock_band_completion
+    completion = getattr(member, "width_completion", None)
+    initial = getattr(member, 'initial_projection', None)
+    states = (parent.input_fit, parent.projected_fit if initial is None else initial.projected_fit, member.local_fit,
+              None if member.projection_snapshot is None else member.projection_snapshot.checked_fit,
+              None if refit is None else refit.input_fit, None if refit is None else refit.output_fit,
+              None if stock is None else stock.propagation.input_fit,
+              None if completion is None else completion.propagation.input_fit,
+              None if completion is None else completion.propagation.output_fit,
+              None if member.phase_assessment is None else member.phase_assessment.best)
+    return tuple(state for state in states if state is not None)
+
+
+def _validate_partition_anchors(lane, proof, divider, read_proof):
+    from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+    from x5crop.detection.photo_geometry.native_partition_anchor import (
+        PartitionAnchorConflict, partition_anchor_bytes, refute_partition_anchor,
+    )
+    from .native_compartment_validation import _registered_raster_inputs
+
+    claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
+              if isinstance(c, PartitionAnchorConflict)]
+    if not claims:
+        return
+    if divider is None or not divider.roles.connected_scene_sides:
+        raise ValueError("partition anchor lost its complete connected scene evidence")
+    with source_identity_scope():
+        data = _registered_raster_inputs(None, lane, read_proof)
+    baseline = tuple(read_proof(row, BoundaryEdgeObservation)
+                     for row in lane["sequence_polarity_views"]["baseline_observations"])
+    guard = spec.local_window_px(data.query.boundary_axis_scale_px_per_mm.maximum) // 2
+    sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
+    for member, claim in claims:
+        variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
+        expected, _ = refute_partition_anchor(divider, variants, data.source_edges, baseline,
+            data.polarity_source.measurements, guard=guard, work_limit=member.work.native_compartment_check_work_units)
+        if (claim != expected or member.work.peak_temporary_bytes < partition_anchor_bytes(
+                data.polarity_source.measurements, len(divider.roles.compartments))):
+            raise ValueError("partition anchor changed a native role, peak, scene, projection or charge")
+
+
 def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_scale=None):
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.native_paired_roles import (
@@ -124,18 +167,7 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
              for row in original_edges if row["observation_id"] in wanted}
     for member, claim in claims:
         parent = sources[member.scope_id, member.record_ordinal]
-        refit = member.adjacency_propagation
-        stock = member.stock_band_completion
-        completion = getattr(member, "width_completion", None)
-        initial = getattr(member, 'initial_projection', None)
-        states = (parent.input_fit, parent.projected_fit if initial is None else initial.projected_fit, member.local_fit,
-                  None if member.projection_snapshot is None else member.projection_snapshot.checked_fit,
-                  None if refit is None else refit.input_fit, None if refit is None else refit.output_fit,
-                  None if stock is None else stock.propagation.input_fit,
-                  None if completion is None else completion.propagation.input_fit,
-                  None if completion is None else completion.propagation.output_fit,
-                  None if member.phase_assessment is None else member.phase_assessment.best)
-        fits = tuple(state for state in states if state is not None)
+        fits = _recorded_role_variants(parent, member)
         limit = member.work.native_compartment_check_work_units
         if isinstance(claim, PairedInteriorWidthConflict):
             edge = edges.get(claim.observation_id)
@@ -433,6 +465,7 @@ def read_common_phase_selection(lane, *, read_proof):
         raise ValueError("common phase production stage changed its live parents")
     compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
+    _validate_partition_anchors(lane, proof, divider, read_proof)
     guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()

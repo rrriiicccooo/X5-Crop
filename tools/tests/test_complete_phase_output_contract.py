@@ -24,7 +24,7 @@ from x5crop.detection.photo_geometry.template_phase_output import (
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
-    GuardedModelSceneWitness, GuardedUnboundRoleRefutation, _angular_envelope, _projected_cell,
+    GuardedModelSceneWitness, GuardedUnboundRoleRefutation, _angular_envelope, project_cell_box,
     refute_guarded_bound_roles,
 )
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
@@ -170,7 +170,7 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         envelope = _angular_envelope(positions, slope)
         witnesses = []
         for scene in scenes:
-            limits = _projected_cell(envelope, slope, scene)
+            limits = project_cell_box(envelope, slope, scene.cell)
             explicit = tuple(position + angle * (trace - reference)
                 for reference, bounds in positions for position in (bounds.minimum, bounds.maximum)
                 for angle in (-slope, slope) for trace in (scene.cell.left-.5, scene.cell.right-.5))
