@@ -100,6 +100,21 @@ class DividerOrdinalMeasurement:
     separated_scenes: SeparatedPartitionRead | None = None
 
     @property
+    def direction(self):
+        return self.roles.direction
+
+    @cached_property
+    def material_face_role_ids(self):
+        if self.connected_optical is None:
+            return {}
+        return {(face.role_index, face.edge_id): (face.observation_id,)
+                for face in self.connected_optical.stripe_faces}
+
+    @cached_property
+    def restorable_roles(self):
+        return frozenset(self.material_face_role_ids)
+
+    @property
     def width_evidence(self):
         optical = self.connected_optical
         width = None if optical is None else optical.width or optical.terminal_width
@@ -238,6 +253,14 @@ class DividerOrdinalMeasurement:
         terminal_spans = () if self.connected_optical is None else self.connected_optical.terminal_strip_spans
         texture = None if self.connected_optical is None else self.connected_optical.paired_texture
         reads = () if texture is None else texture.terminal_reads
+        if self.connected_optical is not None and self.connected_optical.stripe_faces:
+            parts = self.partition.compartments
+            for f in self.connected_optical.stripe_faces:
+                divider = f.divider_ordinal if self.direction > 0 else len(parts)-f.divider_ordinal
+                if (not 2 <= f.role_index < 2*len(parts)-2 or self.partition.unassigned
+                        or f.role_index != 2*divider-int(f.stock_after == (self.direction > 0))
+                        or tuple(t for t, _, _ in f.contacts) != tuple(t for t, _ in parts[0].original_trace_bounds)):
+                    raise ValueError("signed stripe face changed its interior side or original traces")
         if self.roles.paired_scanner_boundaries != paired_scanner_boundaries(reads):
             raise ValueError("scanner boundary roles lost their original paired stock crossing")
         separated = self.separated_scenes

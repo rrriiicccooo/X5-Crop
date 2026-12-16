@@ -1011,6 +1011,14 @@ def _conditional_phase(lane, scope, fit, projection) -> PhaseFitResult:
     )
 
 
+def _registered_faces(lane):
+    guarded = getattr(lane, 'guarded_raster_ordinals', None)
+    divider = getattr(lane, 'native_divider_ordinals', None)
+    if guarded is None and divider is not None and divider.material_face_role_ids:
+        return divider
+    return guarded
+
+
 def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                member: PhaseCompetitionMember, *,
                                original_registration=None,
@@ -1081,13 +1089,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     registered_input = (lane.phase_input if material_qualification_bands is None else
                         replace(lane.phase_input, separator_bands=material_qualification_bands))
     independently_restored_roles = set()
+    face_source = _registered_faces(lane)
     if (member.projection is not None
-            and (material_qualification_bands is not None or guarded is not None and guarded.restorable_roles)):
+            and (material_qualification_bands is not None or face_source is not None and face_source.restorable_roles)):
         wanted = {(row.role_index, row.observation_id) for row in member.projection.projected_out_bindings}
-        if (guarded is not None
-                and fit.template.direction == guarded.direction
-                and fit.template.count == len(guarded.partition.compartments)):
-            independently_restored_roles.update(wanted & guarded.restorable_roles)
+        if (face_source is not None
+                and fit.template.direction == face_source.direction
+                and fit.template.count == len(face_source.partition.compartments)):
+            independently_restored_roles.update(wanted & face_source.restorable_roles)
         for band in material_qualification_bands or ():
             position = band.native_material_separator_position
             if position is None:
@@ -2553,7 +2562,7 @@ def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
         preparation=CoarsePairGeometryPreparation(), direct_preparation=DirectRoleInputPreparation(
             inputs.observations, inputs.separator_bands if qualification_bands is None else qualification_bands,
             inputs.sequence_measurement_sets, inputs.outer_material_boundaries,
-            guarded_ordinals=getattr(lane, "guarded_raster_ordinals", None)), material_qualification_bands=qualification_bands,
+            guarded_ordinals=_registered_faces(lane)), material_qualification_bands=qualification_bands,
         guarded_stock_band_id=guarded_stock_band_id,
         native_preparation=ConditionalNativeFramePreparation(lane,native_measurement_parent,
             source_output_count=source_output_count))

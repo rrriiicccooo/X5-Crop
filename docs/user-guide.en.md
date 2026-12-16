@@ -97,6 +97,9 @@ including colors from the neighboring photo.
 If only parts of a gap are clear, the program can recheck the film base across the original scan. If a strip
 end is unclear, it can compare the spacing of image details in three regions to rule out positions that would
 cut into a photo. The original scan stays available for review if any crop remains uncertain.
+If only part of an interior photo edge is clear, X5 Crop can trace the transition from film base to image
+at multiple points across the strip to check whether they identify the same edge. If the possible layouts
+still require different crop sizes, the full scan goes to review.
 If an estimated photo position crosses a gap, the program can use verified gaps to recalculate the positions
 of all photos together. A measurement taken on confirmed film base cannot establish a photo's top or bottom
 edge. The fixed margin can still include part of a neighboring photo.
