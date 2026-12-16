@@ -41,6 +41,7 @@ from .template_lattice_authority import (
 )
 from .template_direct_role_authority import (
     assess_direct_role_binding_authority,
+    assess_direct_roles_and_separators,
     confirmed_stock_face_authority,
     intrinsic_direct_role_authority_bases,
 )
@@ -769,10 +770,10 @@ def _attach_selected_candidate_authorities(
 ) -> PhaseFitResult:
     """Measure selected-candidate authorities without changing its status."""
 
-    direct_role_authority = (
-        None
+    direct_role_authority, separator_support = (
+        (None, None)
         if result.best is None or not phase_input.sequence_measurement_sets
-        else assess_direct_role_binding_authority(
+        else assess_direct_roles_and_separators(
             result.best,
             phase_input.observations,
             phase_input.separator_bands,
@@ -823,6 +824,7 @@ def _attach_selected_candidate_authorities(
             coverage,
             phase_input.overlap_edge_pair_observations,
             direct_role_authority=direct_role_authority,
+            separator_support=separator_support,
             source_domain=phase_input.source_domain,
         )
     )

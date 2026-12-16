@@ -1408,10 +1408,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             len(phase_input.observations) + 2 * len(phase_input.separator_bands), len(fit.role_bindings))
     local_partition, local_guard = local_binding_partition(phase_input)
     scene_plan = connected_partition_work(scene_partition, fit)
-    if scene_plan:
-        partition_bytes = 8192 + 64 * scene_plan
+    partition_bytes = 8192 + 64 * scene_plan if scene_plan else 0
     refine_bound += scene_plan
-    traces = partition_scan = partition_bytes = 0
+    traces = partition_scan = 0
     if local_partition is not None:
         # A role may be attempted as a separator endpoint and in its frame.
         # Reuse the frozen source partition, never a selected placement.

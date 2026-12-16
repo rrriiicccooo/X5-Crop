@@ -39,7 +39,7 @@ from .template_model import (
     adjacency_prefix_positions,
     ordered_template_roles,
 )
-from .template_adjacency_coverage import assess_adjacency_observation_coverage
+from .template_adjacency_coverage import unbound_partner_coverage
 from .template_adjacency_topology import (
     overlap_partner_excluded, unbound_registered_adjacency_counterevidence,
 )
@@ -1187,11 +1187,9 @@ def fit_template_phase(
             and (phase_separator_bands or overlap_pairs and projection.basis
                  == PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID)
         ):
-            coverage = assess_adjacency_observation_coverage(
-                projected.fit,
-                measurement_sets,
-                directly_observed_ordinals=(),
-            )
+            # This query only challenges a single missing partner. The
+            # selected placement still builds its complete continuity ledger.
+            coverage = unbound_partner_coverage(projected.fit, measurement_sets)
             overlap_validation_peak_bytes = max(
                 overlap_validation_peak_bytes,
                 128 * (len(facts) + len(overlap_pairs) + len(phase_separator_bands) + len(coverage))

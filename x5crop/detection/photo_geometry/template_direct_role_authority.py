@@ -25,7 +25,7 @@ from .separator_material import (
     normal_separator_material_bands,
     normal_separator_material_conflicts,
 )
-from .template_separator_support import resolve_separator_support
+from .template_separator_support import SeparatorSupportResolution, resolve_separator_support
 from .template_model import ContactRelation, SequenceFit, MAX_TEMPLATE_FIT_PASSES
 
 
@@ -260,6 +260,7 @@ class DirectRoleBindingAuthority:
 @dataclass(frozen=True)
 class _DirectRoleAuthorityLedger:
     trace_lattice: tuple[float, ...]
+    separator_resolution: SeparatorSupportResolution
     observations_by_id: dict[ObservationId, BoundaryEdgeObservation]
     support_region_counts: dict[ObservationId, int]
     source_wide_pairs: frozenset[tuple[ObservationId, ObservationId]]
@@ -304,6 +305,7 @@ class DirectRoleInputPreparation:
         self.group_resolution_peak_temporary_bytes = 0
         self.ledger_bytes = 4096 + 8192 * sum(len(items) for items in (
             observations, separator_bands, outer_material_boundaries))
+        self.ledger_bytes += 2048 * len(separator_bands)
         if guarded_ordinals is not None:
             self.ledger_bytes += 1024 * len(guarded_ordinals.material_face_role_ids)
         self.intrinsic_bytes = 1024 * len(observations)
@@ -785,6 +787,7 @@ def _direct_role_authority_ledger(
                     )
     return _DirectRoleAuthorityLedger(
         trace_lattice=trace_lattice,
+        separator_resolution=support_resolution,
         observations_by_id=by_id,
         support_region_counts=region_counts,
         source_wide_pairs=source_wide_pairs,
@@ -1210,7 +1213,7 @@ def confirmed_stock_face_authority(authority, fit, ordinals):
     return replace(authority, facts=tuple(facts))
 
 
-def assess_direct_role_binding_authority(
+def assess_direct_roles_and_separators(
     fit: SequenceFit,
     observations: tuple[BoundaryEdgeObservation, ...],
     separator_bands: tuple[SeparatorBandObservation, ...],
@@ -1222,20 +1225,33 @@ def assess_direct_role_binding_authority(
     ] = (),
     authorized_source_frame_width_px: FiniteInterval | None = None,
     input_preparation: DirectRoleInputPreparation | None = None,
-) -> DirectRoleBindingAuthority:
-    """Authorize a short line only through a source W that excludes it."""
+) -> tuple[DirectRoleBindingAuthority, SeparatorSupportResolution]:
+    """Return the original material graph beside this fit's own role assessment."""
 
     if not isinstance(fit, SequenceFit):
         raise TypeError("direct-role authority requires a sequence fit")
-    return assess_direct_role_binding_authorities(
-        (fit,),
-        observations,
-        separator_bands,
-        measurement_sets,
-        outer_material_boundaries=outer_material_boundaries,
-        authorized_source_frame_width_px=authorized_source_frame_width_px,
-        input_preparation=input_preparation,
-    )[0]
+    arguments = fit, observations, separator_bands, measurement_sets, outer_material_boundaries
+    ledger = (_direct_role_authority_ledger(*arguments) if input_preparation is None
+              else input_preparation.ledger_for(*arguments))
+    authority = _assess_direct_role_binding_authority(
+        fit, ledger, authorized_source_frame_width_px=authorized_source_frame_width_px)
+    return authority, ledger.separator_resolution
+
+
+def assess_direct_role_binding_authority(
+    fit: SequenceFit,
+    observations: tuple[BoundaryEdgeObservation, ...],
+    separator_bands: tuple[SeparatorBandObservation, ...],
+    measurement_sets: tuple[PhotoBoundaryMeasurementSet, ...],
+    *,
+    outer_material_boundaries: tuple[OuterMaterialBoundaryObservation, ...] = (),
+    authorized_source_frame_width_px: FiniteInterval | None = None,
+    input_preparation: DirectRoleInputPreparation | None = None,
+) -> DirectRoleBindingAuthority:
+    """Authorize a short line only through a source W that excludes it."""
+    return assess_direct_roles_and_separators(fit, observations, separator_bands, measurement_sets,
+        outer_material_boundaries=outer_material_boundaries, authorized_source_frame_width_px=authorized_source_frame_width_px,
+        input_preparation=input_preparation)[0]
 
 
 __all__ = [

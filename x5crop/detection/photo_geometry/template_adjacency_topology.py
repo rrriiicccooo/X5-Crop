@@ -35,7 +35,7 @@ from .template_separator_support import SeparatorSupportResolution, resolve_sepa
 from .template_direct_role_authority import (
     DirectRoleBindingAuthority,
     DirectRoleAuthorityBasis,
-    assess_direct_role_binding_authority,
+    assess_direct_roles_and_separators,
 )
 from .measurement_model import PhotoBoundaryMeasurementSet
 
@@ -504,6 +504,7 @@ def observe_adjacency_continuity(
     overlap_edge_pairs: tuple[OverlapEdgePairObservation, ...] = (),
     *,
     direct_role_authority: DirectRoleBindingAuthority | None = None,
+    separator_support: SeparatorSupportResolution | None = None,
     source_domain=None,
 ) -> tuple[AdjacencyContinuityObservation, ...]:
     """Map a selected fit using registered edge, overlap, and coverage indexes."""
@@ -538,7 +539,7 @@ def observe_adjacency_continuity(
         unbound_registered_adjacency_counterevidence(
             fit, sequence_edges, coverage, overlap_edge_pairs,
             separator_bands=separator_bands, direct_role_authority=direct_role_authority,
-            source_domain=source_domain,
+            separator_support=separator_support, source_domain=source_domain,
         )
     )
     for item in coverage:
@@ -1139,7 +1140,7 @@ def assess_phase_candidate_adjacency(
 ) -> PhaseCandidateAdjacencyAssessment:
     """Replay only registered facts; no fit, pixel query or candidate selection."""
 
-    direct = assess_direct_role_binding_authority(
+    direct, support = assess_direct_roles_and_separators(
         fit, sequence_edges, separator_bands, measurement_sets,
         outer_material_boundaries=outer_material_boundaries,
         authorized_source_frame_width_px=authorized_source_frame_width_px,
@@ -1152,7 +1153,7 @@ def assess_phase_candidate_adjacency(
     )
     continuity = observe_adjacency_continuity(
         fit, sequence_edges, separator_bands, coverage, overlap_edge_pairs,
-        direct_role_authority=direct,
+        direct_role_authority=direct, separator_support=support,
         source_domain=source_domain,
     )
     by_id = {edge.observation_id: edge for edge in sequence_edges}

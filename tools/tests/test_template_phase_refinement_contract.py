@@ -60,6 +60,34 @@ from tools.tests import test_phase_member_adjacency_propagation_contract as adja
 
 
 class TemplatePhaseRefinementContractTest(unittest.TestCase):
+    def test_continuity_reuses_only_the_registered_separator_resolution(self):
+        from x5crop.detection.photo_geometry import template_adjacency_topology as topology
+        from x5crop.detection.photo_geometry import template_direct_role_authority as roles
+
+        fixture = adjacency_fixture.PhaseMemberAdjacencyPropagationContractTest()
+        for kind in ("narrow", "overlap"):
+            fit, inputs, _, _, _ = fixture._fixture(kind, missing=(5,))
+            args = fit, inputs.observations, inputs.separator_bands, inputs.sequence_measurement_sets
+            prep = DirectRoleInputPreparation(*args[1:], inputs.outer_material_boundaries)
+            kwargs = dict(outer_material_boundaries=inputs.outer_material_boundaries,
+                          overlap_edge_pairs=inputs.overlap_edge_pair_observations)
+            with self.subTest(kind=kind), patch.object(roles, "resolve_separator_support",
+                    wraps=roles.resolve_separator_support) as build, patch.object(topology,
+                    "resolve_separator_support", side_effect=AssertionError("repeated material resolution")):
+                rows = tuple(topology.assess_phase_candidate_adjacency(*args, **kwargs,
+                    authorized_source_frame_width_px=w, direct_role_input_preparation=prep)
+                    for w in (None, FiniteInterval.exact(100.)))
+                self.assertEqual(build.call_count, 1)
+                self.assertEqual(prep.preparation_count, 1)
+                self.assertLessEqual(prep.retained_bytes, prep.reserved_bytes)
+            for row, width in zip(rows, (None, FiniteInterval.exact(100.)), strict=True):
+                direct = assess_direct_role_binding_authority(*args,
+                    outer_material_boundaries=inputs.outer_material_boundaries, authorized_source_frame_width_px=width)
+                fresh = topology.observe_adjacency_continuity(*args[:3], row.coverage,
+                    inputs.overlap_edge_pair_observations, direct_role_authority=direct)
+                self.assertEqual(row.continuity, fresh)
+                self.assertEqual(len(fresh), fit.template.count - 1)
+
     def test_local_completion_keeps_all_facts_when_reusing_trace_aware_inputs(self) -> None:
         fixture = adjacency_fixture.PhaseMemberAdjacencyPropagationContractTest()
         fit, inputs, _analysis, edges, _bands = fixture._fixture("overlap", missing=(5,))
