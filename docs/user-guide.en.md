@@ -46,6 +46,10 @@ content protection and margin checks can be written automatically as TIFF.
 When an opaque leader reaches the edge of the scan, the program can verify the extent of each photo using the original
 dividers, scanner edges along both sides, and background at the opposite end. The fixed crops can be written automatically
 as TIFF when every photo passes the content protection and margin checks.
+If an opaque leader precedes the photos and the last photo extends beyond the scan, X5 Crop checks each photo’s
+starting edge, image detail at both ends, and the gaps between photos. It can write the full set of TIFFs when
+the order is clear and every crop preserves the visible image and passes the fixed-margin checks. Image detail
+outside the scan cannot be recovered. Each confirmed blank exposure still counts as a frame.
 Once photo order is confirmed, the program can rule out a proposed edge if every possible position and angle
 would cut into the photo in three independently measured regions. The crop must still protect the picture and
 keep the fixed margins under every remaining interpretation.

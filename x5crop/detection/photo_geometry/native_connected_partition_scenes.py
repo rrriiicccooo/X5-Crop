@@ -71,11 +71,12 @@ def complete_scene_sides(read, roles):
 
 
 def measure_connected_partition_scenes(source, walls, divider_rgbs, roles, colors, stock_rgb, planes,
-                                       rails, depths, work, *, replay=None):
+                                       rails, depths, work, *, replay=None, leader=False):
     """A complete partition can contradict a face, never certify its position or the scanner limit."""
-    if (len(walls) < 2 or len(walls) + 1 != len(roles.compartments)
-            or any(wall.exact_anchor is None for wall in walls)
-            or len({wall.exact_anchor.exterior_rgb for wall in walls}) != 1):
+    if len(walls) < 2 or len(walls) + 1 - int(leader) != len(roles.compartments):
+        return None
+    if not leader and (any(wall.exact_anchor is None for wall in walls)
+                       or len({wall.exact_anchor.exterior_rgb for wall in walls}) != 1):
         return None
     plan = rails.plan
     across = plan.source_normal_length
@@ -88,7 +89,8 @@ def measure_connected_partition_scenes(source, walls, divider_rgbs, roles, color
         return None
     if source is None and replay is None:
         raise ValueError('connected partition lost its original scene reads')
-    tail, attached = _tail_depths(source, plan, depths, () if replay is None else replay.tail_medians)
+    tail, attached = ((), depths) if leader else _tail_depths(
+        source, plan, depths, () if replay is None else replay.tail_medians)
     intervals = []
     ceiling = np.zeros((across, 3), dtype=np.int32)
     for wall, encoded in zip(walls, divider_rgbs, strict=True):
@@ -100,7 +102,8 @@ def measure_connected_partition_scenes(source, walls, divider_rgbs, roles, color
         limit = np.where(mask[:, :, None], pixels, 0).max(axis=0)
         limit[~mask.any(axis=0)] = 65535
         np.maximum(ceiling, limit, out=ceiling)
+    start = intervals.pop(0)[1] if leader else 0
     read = _measure_scene_sides(source, intervals, roles, colors, stock_rgb, planes, rails, attached, work,
-        replay=None if replay is None else replay.scenes, source_limits=(0, plan.source_trace_length),
-        column_limit=ceiling + NATIVE_CODE, live_bytes=scratch)
+        replay=None if replay is None else replay.scenes, source_limits=(start, plan.source_trace_length),
+        column_limit=ceiling + NATIVE_CODE, live_bytes=scratch, sample_half=leader)
     return ConnectedPartitionSceneRead(tail, read)

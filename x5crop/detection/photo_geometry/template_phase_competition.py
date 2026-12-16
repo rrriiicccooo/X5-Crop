@@ -437,17 +437,16 @@ def fit_template_phase(
     padded_terminal_admissions: dict[int, PaddedTerminalAdmission] = {}
     effective_phase_anchor_authority_ceiling = phase_anchor_authority_ceiling
 
-    def finish(result: PhaseFitResult) -> PhaseFitResult:
-        result = replace(result,receipt=replace(result.receipt,
-            raw_group_resolution_work_bound=result.receipt.raw_group_resolution_work_bound+sum(raw_group_work),
-            peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,max(raw_group_peak,default=0)),
-            phase_seed_domain_role_visit_bound=seed_domain_role_visit_bound,
-            phase_seed_domain_rejected_count=seed_domain_rejected_count))
-        from .template_phase_membership import (
-            PhaseCompetitionInputContext, PhaseCompetitionMember, build_phase_competition_scope,
-        )
+    recorded_members = None
+
+    def phase_members():
+        nonlocal recorded_members
+        if recorded_members is not None:
+            return recorded_members
+        from .template_phase_membership import PhaseCompetitionMember
+
         records = projection_records or tuple((candidate, None, None) for candidate in candidates)
-        members = tuple(PhaseCompetitionMember(
+        recorded_members = tuple(PhaseCompetitionMember(
             record_ordinal=index, input_fit=original.fit,
             projected_fit=None if projected is None else projected.fit,
             projection=projection, input_residual_compatible=original.residual_compatible,
@@ -463,6 +462,18 @@ def fit_template_phase(
                 effective_phase_anchor_authority_ceiling),
             padded_terminal_admission=padded_terminal_admissions.get(index),
         ) for index, (original, projected, projection) in enumerate(records))
+        return recorded_members
+
+    def finish(result: PhaseFitResult) -> PhaseFitResult:
+        result = replace(result,receipt=replace(result.receipt,
+            raw_group_resolution_work_bound=result.receipt.raw_group_resolution_work_bound+sum(raw_group_work),
+            peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,max(raw_group_peak,default=0)),
+            phase_seed_domain_role_visit_bound=seed_domain_role_visit_bound,
+            phase_seed_domain_rejected_count=seed_domain_rejected_count))
+        from .template_phase_membership import (
+            PhaseCompetitionInputContext, build_phase_competition_scope,
+        )
+        members = phase_members()
         limits = _observations._holder_limits(holder_span_px)
         scope = build_phase_competition_scope(
             template=template, phase_authority_px=phase_authority_px,
@@ -1832,17 +1843,33 @@ def fit_template_phase(
                 survivors.append((original, projected, projection))
         return tuple(survivors)
 
+    def scan_records():
+        from .template_scan_sequence import scan_end_members
+
+        keys = scan_end_members(phase_members(), source_domain, {e.observation_id: e for e in observations},
+                                projected=True, constrained=bool(relations))
+        return tuple(projection_records[index] for index in keys)
+
     known_ordinals = None if source_domain is None else source_domain.native_ordinal_roles
-    if known_ordinals is not None:
+    if known_ordinals is not None and known_ordinals.scan_end_faces is not None:
+        canonical_projection_records = scan_records()
+    elif known_ordinals is not None:
         canonical_projection_records = consistent_with_native_ordinals(canonical_projection_records, known_ordinals)
     result = select_canonical_phase(canonical_projection_records)
     if (result.status == PhaseFitStatus.AMBIGUOUS and source_domain is not None
             and known_ordinals is None and observe_native_ordinals is not None and sequence_measurement_sets):
-        measured = observe_native_ordinals(len(canonical_projection_records))
+        measured = observe_native_ordinals(len(projection_records))
         if measured is not None:
             source_domain = replace(source_domain, native_ordinal_roles=measured)
-            survivors = consistent_with_native_ordinals(canonical_projection_records, measured)
-            if len(survivors) != len(canonical_projection_records):
+            if measured.scan_end_faces is not None:
+                # Reopen only a uniquely proven sequence. Applying the walls
+                # to the holder subset alone can leave a false scanner edge.
+                survivors = scan_records()
+                if not survivors:
+                    return finish(result)
+            else:
+                survivors = consistent_with_native_ordinals(canonical_projection_records, measured)
+            if measured.scan_end_faces is not None or len(survivors) != len(canonical_projection_records):
                 measured_result = select_canonical_phase(survivors)
                 result = replace(measured_result, receipt=replace(measured_result.receipt,
                     peak_temporary_bytes=max(result.receipt.peak_temporary_bytes,

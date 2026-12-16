@@ -228,6 +228,10 @@ class DividerOrdinalMeasurement:
             raise ValueError("single exposure lost its original scene or edge")
         interior = () if self.connected_optical is None else self.connected_optical.interior_stock_faces
         scenes = None if self.connected_optical is None else self.connected_optical.partition_scenes
+        end = None if self.connected_optical is None else self.connected_optical.scan_end
+        if (self.roles.scan_end_faces != (None if end is None else end.faces)
+                or end is not None and end.faces.source_shape != self.source_shape):
+            raise ValueError("terminal sequence lost its original scan")
         if (self.roles.connected_scene_sides != complete_scene_sides(scenes, self.roles)
                 or scenes is not None and self.partition.unassigned):
             raise ValueError("connected scene roles lost their original stock partition")

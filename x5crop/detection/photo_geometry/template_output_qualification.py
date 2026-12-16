@@ -326,7 +326,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
         resolved_guarded_optical_intervals=(),
         optical_adjacency=None,
-        guarded_scene_aperture_faces=()):
+        guarded_scene_aperture_faces=(), scan_end_selection=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -424,7 +424,17 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         if admission is None:
             return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
                 'qualified output lacks its independent admission proof')
-        if not admission.current_holder_admitted or not admission.original_holder_admitted:
+        if scan_end_selection is not None:
+            from .template_scan_sequence import covers_scan_end
+
+            if (not covers_scan_end(scan_end_selection, admission, fit, outputs)
+                    or width is None or width.state != EvidenceState.SUPPORTED
+                    or cross_context is None or cross_context.competition.status != CrossFitStatus.RESOLVED
+                    or source_reconciliation is None or placement is None
+                    or source_reconciliation.lane_ids != (placement.lane_id,)):
+                return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
+                    'the complete measured scan sequence does not protect every original photograph')
+        elif not admission.current_holder_admitted or not admission.original_holder_admitted:
             return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
         if admission.current_source_domain_admitted is False or admission.original_source_domain_admitted is False:

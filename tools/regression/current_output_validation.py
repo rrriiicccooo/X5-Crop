@@ -25,6 +25,7 @@ from x5crop.detection.photo_geometry.template_output_qualification import (
 from x5crop.detection.photo_geometry.template_phase_admission import (
     assess_phase_member_admission, admission_proof_bytes_bound,
 )
+from x5crop.detection.photo_geometry.template_scan_sequence import scan_end_cost, scan_end_selection
 from x5crop.detection.photo_geometry.template_registration import (
     membership_projection_coverage, local_cross_refinements_closed,
 )
@@ -69,7 +70,7 @@ def read_current_cross_recovery_source(lane, *, source_output_count, read_proof)
 
 def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, source_id, read_proof,
                                      common_phase_selected=False, optical_window=None, terminal_stock=None,
-                                     source_extent=None, pixel_bounds=None, divider_ordinals=None):
+                                     source_extent=None, pixel_bounds=None, divider_ordinals=None, measurement=None):
     capture, qualification = read_current_output_records(lane, read_proof=read_proof)
     source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
     if capture is not None and (
@@ -133,6 +134,24 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
             source_id=source_id, read_proof=read_proof, divider_ordinals=divider_ordinals)
     if evidence is None:
         return
+    if evidence.scan_end_selection is not None:
+        from x5crop.detection.photo_geometry.template_phase_membership import PhaseCompetitionScope
+        from .native_divider_ordinal_validation import _read_source_inputs
+
+        domain = evidence.admission.source_domain
+        if (measurement is None or divider_ordinals is None or domain is None
+                or domain.native_ordinal_roles != divider_ordinals.roles
+                or lane['phase_status'] != 'resolved' or lane['cross_status'] != 'resolved'
+                or evidence.admission != assess_phase_member_admission(evidence.phase.best, evidence.phase.best,
+                    holder_span_px=evidence.admission.holder_span_px, source_domain=domain)):
+            raise ValueError('scan-end qualification lost its original domain or actual fitted sequence')
+        scopes = tuple(read_proof(row, PhaseCompetitionScope) for row in lane['phase_competition_scopes'])
+        _, _, edges, _, _, _ = _read_source_inputs(lane, measurement, read_proof=read_proof)
+        if (not any(s.scope_id == lane['current_competition_scope_id']
+                    and s.holder_span_px == evidence.admission.holder_span_px for s in scopes)
+                or evidence.scan_end_selection != scan_end_selection(
+                    scopes, lane['current_competition_scope_id'], evidence.phase.best, domain, edges)):
+            raise ValueError('scan-end qualification changed the complete physical competition')
     if evidence.raster_axis_coverage is not None and lane['phase_status'] != 'resolved':
         raise ValueError('whole-axis geometry requires the independently selected photo sequence')
     if evidence.raster_axis_coverage is not None and evidence.raster_axis_coverage.scanner_stock is not None:
@@ -453,6 +472,17 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     roles = len(phase.best.role_bindings)
     base_planning = output_qualification_work_bound(roles)
     raster_bytes = 0
+    scan_visits, scan_bytes = scan_end_cost(phase.competition_scopes, prepared.phase_input.source_domain,
+                                            prepared.phase_input.observations)
+    if scan_visits:
+        selected = None
+        if phase.status.value == 'resolved' and cross.status.value == 'resolved' and evidence.source_reconciliation.lane_ids == (
+                evidence.placement.lane_id,):
+            selected = scan_end_selection(phase.competition_scopes, phase.current_competition_scope_id,
+                                          phase.best, prepared.phase_input.source_domain, prepared.phase_input.observations)
+        if selected != evidence.scan_end_selection:
+            raise ValueError('scan-end qualification did not retain every original phase record')
+        base_planning += scan_visits
     if evidence.raster_axis_coverage is not None:
         if (phase.status.value != 'resolved'
                 or evidence.raster_axis_coverage.source_extent != prepared.phase_input.source_domain.source_extent):
@@ -460,6 +490,7 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
         raster_visits, raster_bytes = raster_axis_coverage_bounds(
             evidence.placement, scanner_stock=evidence.raster_axis_coverage.scanner_stock)
         base_planning += raster_visits
+    raster_bytes += scan_bytes
     plan = _membership_plan(prepared,
         maximum_work_units=max(0, reserve-work.input_capture_work_bound-base_planning),
         maximum_temporary_bytes=max(0, available-raster_bytes))

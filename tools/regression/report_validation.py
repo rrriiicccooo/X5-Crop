@@ -4003,7 +4003,7 @@ def _validate_geometry(
                 for check in record['candidate_gate']['checks'])), read_proof=_read_common_proof,
             common_phase_selected=phase_selected, optical_window=optical_window, terminal_stock=terminal,
             source_extent=expected_source_extent, pixel_bounds=measurement_plans[lane_id].pixel_bounds,
-            divider_ordinals=divider_ordinals)
+            divider_ordinals=divider_ordinals, measurement=record['measurement'])
         alternatives = lane.get("alternative_placement_proposals")
         runner_id = lane.get("runner_up_placement_id")
         cross_runner_id = lane.get("cross_runner_proposal_placement_id")

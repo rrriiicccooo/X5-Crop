@@ -19,6 +19,7 @@ from .native_compartment_work import NativeCompartmentBudget
 from .native_inferred_rim import InferredRimReview
 from .native_leader_review import LeaderReviewInput
 from .review_long_window import LongWindowReview
+from .template_scan_sequence import ScanEndSelection, scan_end_cost, scan_end_selection
 from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_optical_compartments import OpticalCompartmentAttempt, measure_optical_compartments
 from .native_scoped_optical_coverage import (
@@ -183,6 +184,7 @@ class CurrentOutputEvidence:
     guarded_optical_intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
     guarded_scene_aperture_faces: tuple[GuardedSceneApertureFace, ...] = ()
     optical_adjacency: SourceFrameWidthTopologyAssessment | None = None
+    scan_end_selection: ScanEndSelection | None = None
     check: IndependentGeometryCheck = field(init=False)
 
     @property
@@ -226,7 +228,8 @@ class CurrentOutputEvidence:
             optical_original_outputs=self.optical_original_outputs,
             optical_ordinal_protection=self.optical_ordinal_protection, measured_optical_windows=measured,
             scoped_optical_coverage=scoped_coverage, resolved_guarded_optical_intervals=self.guarded_optical_intervals,
-            guarded_scene_aperture_faces=self.guarded_scene_aperture_faces, optical_adjacency=self.optical_adjacency)
+            guarded_scene_aperture_faces=self.guarded_scene_aperture_faces, optical_adjacency=self.optical_adjacency,
+            scan_end_selection=self.scan_end_selection)
         object.__setattr__(self, 'check', checked)
 
 
@@ -843,6 +846,12 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     admission_bound = admission_proof_work_bound(roles)
     grid_work = 0 if not relations else native_grid_work_bound(roles)
     check_work = output_qualification_work_bound(roles, partial_role_count=partial)
+    scan_visits, scan_bytes = scan_end_cost(phase.competition_scopes, lane.phase_input.source_domain,
+                                           lane.phase_input.observations)
+    if capture_work + planning + scan_visits > maximum or raster_bytes + scan_bytes > available_temporary_bytes:
+        return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, 'scan sequence exceeds its original reserve')
+    planning += scan_visits
+    raster_bytes += scan_bytes
     plan = _membership_plan(lane, maximum_work_units=max(0, maximum-capture_work-planning),
         maximum_temporary_bytes=max(0, available_temporary_bytes-raster_bytes))
     planning += plan.planning_work
@@ -875,9 +884,15 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
         holder_span_px=lane.phase_input.holder_span_px, source_domain=lane.phase_input.source_domain)
     geometry = PhaseOutputGeometryFacts.from_phase(phase)
     native = assess_native_grid_association(geometry, lane.source_frame_width_authority) if relations else None
+    selection = None
+    if (scan_visits and phase.status == PhaseFitStatus.RESOLVED and cross.status == CrossFitStatus.RESOLVED
+            and source_reconciliation.lane_ids == (placement.lane_id,) and lane.native_divider_ordinals is not None
+            and lane.native_divider_ordinals.roles == lane.phase_input.source_domain.native_ordinal_roles):
+        selection = scan_end_selection(phase.competition_scopes, phase.current_competition_scope_id, fit,
+                                       lane.phase_input.source_domain, lane.phase_input.observations)
     evidence = CurrentOutputEvidence(geometry, lane.source_frame_width_authority, adjacency,
         context, admission, native, source_reconciliation, placement,
-        outputs, budgets, raster_proof)
+        outputs, budgets, raster_proof, scan_end_selection=selection)
     if (guarded_intervals and evidence.check.gap == PhaseMemberOutputGap.CROSS_UNRESOLVED
             and (optical_adjacency is None or signed_stock_cross_supported(optical_adjacency, evidence.width, context))):
         from .native_compartment_output import _cover_measured_intervals

@@ -12,6 +12,7 @@ from .native_material_compartments import (
     NativeCompartmentRoleRefutation, NativeMaterialCompartment, refute_material_compartment_role,
 )
 from .native_overlap_partner import NativeOverlapPartnerExclusion
+from .native_scan_end_model import ScanEndFaces
 from .native_paired_roles import (
     DividerScenePair, InteriorSceneSideRead, PairedScannerBoundary, divider_span_conflict, interior_width_conflict,
     registered_exterior_conflict,
@@ -76,8 +77,12 @@ class NativeOrdinalRoleEvidence:
     paired_scene_parents: tuple[ObservationId, ...] = ()
     divider_scene_pairs: tuple[DividerScenePair, ...] = ()
     connected_scene_sides: tuple[InteriorSceneSideRead, ...] = ()
+    scan_end_faces: ScanEndFaces | None = None
 
     def __post_init__(self):
+        if self.scan_end_faces is not None and (not self.connected_scene_sides or self.direction != 1
+                or len(self.scan_end_faces.photo_start_ids) != len(self.compartments)):
+            raise ValueError('scanner truncation requires complete positive photo scenes')
         if self.connected_scene_sides and (self.allow_scene_role_refutation or self.divider_scene_pairs
                 or self.verified_terminal_scenes or self.complete_optical_compartments
                 or len(self.compartments) < 3
@@ -218,7 +223,8 @@ class NativeOrdinalRoleEvidence:
             position = index // 2
             part = self.compartments[position if self.direction > 0 else -position-1]
             rays = self.scene_rays_by_ordinal.get(part.ordinal, ())
-            if ((rays or paired_terminal_partition) and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            if ((rays or paired_terminal_partition or self.scan_end_faces is not None)
+                    and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE
                     and edge.full_direction_interval_degrees is None and edge.sequence_connection_constraint is None
                     and all(binding.line_evidence is None for binding in shapes)):
                 cost = 32 * (len(rays) + len(part.original_trace_bounds) + len(edge.transition_ids) + len(shapes))

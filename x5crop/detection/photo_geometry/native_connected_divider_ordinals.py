@@ -6,13 +6,15 @@ import math
 import numpy as np
 
 from ...domain import ObservationId
-from .model import BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .model import BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_aperture_raster import (
     _material_bands, _scene_candidate_cells, _scene_cells, reserve_scene_color_reads,
     reserve_scene_inventory, stock_reference_sampling,
 )
 from .native_aperture_rim import NativeRimHeightRead, measure_native_rim_height
-from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+from .native_clipped_optical_ordinals import _bounded_partition, _read_rgb, _rgb_bytes
+from .native_scan_end import measure_scan_end, scan_end_cores
+from .native_scan_end_model import ScanEndRead
 from .native_compartment_work import NativeCompartmentStage
 from .native_connected_optical_terminals import ConnectedOpticalTerminalRead, measure_connected_optical_terminals
 from .native_connected_partition_scenes import (
@@ -100,8 +102,12 @@ class ConnectedDividerOrdinalRead:
     terminal_strip_spans: tuple[tuple[int, int], ...] = ()
     literal_coverage: LiteralStockCoverage | None = None
     partition_scenes: ConnectedPartitionSceneRead | None = None
+    scan_end: ScanEndRead | None = None
 
     def __post_init__(self):
+        if self.scan_end is not None and (self.partition_scenes is None or not self.scan_end.leader_rgb_hex
+                or len(self.scan_end.faces.stock_cores) != 1 + len(self.divider_rgb_hex)):
+            raise ValueError('scan sequence needs the original leader and all stock walls')
         if self.partition_scenes is not None and (
                 self.connected_rails is None or self.raw_guards or len(self.divider_rgb_hex) < 2):
             raise ValueError('partition scenes require the original unguarded optical wall sequence')
@@ -474,6 +480,20 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     if not cores:
         return None
 
+    scan_end = None
+    if origin is not None and not end_spans and len(runs) == template.count >= 3:
+        ordinary = _optical_core_intervals(query, runs, short, windows)
+        planned = scan_end_cores(shape, template, runs, stripe_medians, query.trace_positions_px, windows,
+                                 ordinary, kernels, work)
+        if planned:
+            scan_end = measure_scan_end(source, shape, query, template, runs, planned, edges, raw, kernels, work,
+                                        None if replay is None else replay.scan_end)
+            if scan_end is None:
+                return None
+            spans, cores = runs, planned
+    saved_rgbs = () if replay is None else replay.divider_rgb_hex
+    if replay is not None and scan_end is not None:
+        saved_rgbs = (scan_end.leader_rgb_hex, *saved_rgbs)
     hull = np.asarray(planes)
     walls, divider_rgbs = [], []
     stock_limits = None
@@ -489,7 +509,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if not spectral_contact_core_preflight(core, hull, work):
             return None
         held = reserve_spectral_contact_core(core, work)
-        rgb = source[low:high] if replay is None else _read_rgb(replay.divider_rgb_hex[index], (high - low, shape[1]))
+        rgb = source[low:high] if replay is None else _read_rgb(saved_rgbs[index], (high - low, shape[1]))
         classified, _ = _observe_stock_color(rgb, hull, work, held, stock_limits=stock_limits)
         if stock_limits is not None and classified is not None and verify_stock_mask is not None:
             verify_stock_mask(rgb, hull, classified)
@@ -500,7 +520,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             raw_windows = windows
         wall = None if classified is None else optical_stock_wall(core, rgb, classified, work,
             include_exact_rails=True, retain_connected_contacts=not guards, original_ray_windows=raw_windows,
-            ordinal_raster_contact=bounded_scene and not end_spans, require_complete_ray_windows=bool(paired_origins))
+            ordinal_raster_contact=bounded_scene and not end_spans, require_complete_ray_windows=bool(paired_origins),
+            recheck_optical_contacts=scan_end is not None)
         if wall is None or end_spans and (wall.exact_anchor is None or walls
                 and wall.exact_anchor.exterior_rgb != walls[0].exact_anchor.exterior_rgb):
             return None
@@ -511,7 +532,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             attached_origins += int(bool(raw_windows))
         else:
             attached_origins += int(_seed_attached(face, windows, (first, past), wall, classified, local))
-        divider_rgbs.append(_rgb_bytes(rgb) if replay is None else replay.divider_rgb_hex[index])
+        divider_rgbs.append(_rgb_bytes(rgb) if replay is None else saved_rgbs[index])
     if attached_origins != 1:
         return None
 
@@ -594,6 +615,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         medians = replay.optical_median_blocks
         masks = tuple(replay_optical_signed_cuts(record, rail_plan, rows)
                       for rows, record in zip(rail_plan.row_counts, medians, strict=True))
+    if scan_end is not None:
+        # The empty leader is outside the photo sequence. Never extend a
+        # rail through it or borrow cuts from a disconnected component.
+        if any(min(side.outward_rgb_minimum) < 65535 - NATIVE_CODE for wall in walls for side in wall.sides):
+            return None
+        for mask in masks:
+            mask[:, :cores[0][0] // rail_plan.cell_stride] = False
     connections = optical_compartment_rail_connections(rail_plan, walls, masks)
     if connections is None:
         return None
@@ -616,10 +644,18 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         cells = replay_scene_colors(expected, colors, query, hull)
     witnesses = tuple((box, region) for box, region, _ in cells)
-    partition = observe_material_partition(shape, tuple((wall.first, wall.material) for wall in walls),
+    internal = walls if scan_end is None else walls[1:]
+    partition = observe_material_partition(shape, tuple((wall.first, wall.material) for wall in internal),
         query.trace_positions_px, witnesses, trace_guard_px=1, expected_photo_count=template.count, work_budget=work)
     if partition is None or partition.unassigned:
         return None
+    if scan_end is not None:
+        if (any(box.top < cores[0][0] for box, _ in witnesses)
+                or any(box.top < runs[0][0] for box, _, _ in colors)):
+            return None
+        partition = _bounded_partition(partition, (cores[0][0], shape[0]))
+        if partition is None:
+            return None
     positions = guarded_direct_positions(edges, measurements)
     if not reserve_guarded_ordinal_membership(work, cells, positions):
         return None
@@ -669,11 +705,17 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     if not guards:
         scenes = measure_connected_partition_scenes(source, walls, divider_rgbs, roles, colors, stock_colors,
             hull, rails, connected_depths, GuardedDividerEvidenceWork(work, *scope_work),
-            replay=None if replay is None else replay.partition_scenes)
+            replay=None if replay is None else replay.partition_scenes, leader=scan_end is not None)
         sides = complete_scene_sides(scenes, roles)
-        if sides:
+        if scan_end is not None:
+            if not sides:
+                return None
+            roles = replace(roles, connected_scene_sides=sides, scan_end_faces=scan_end.faces)
+            scan_end = replace(scan_end, leader_rgb_hex=divider_rgbs.pop(0))
+        elif sides:
             roles = replace(roles, connected_scene_sides=sides)
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
         tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals,
-        rim_height, stock_band, whole_photo_coverage, scene_apertures, scene_bounds=bounds, partition_scenes=scenes)
+        rim_height, stock_band, whole_photo_coverage, scene_apertures, scene_bounds=bounds, partition_scenes=scenes,
+        scan_end=scan_end)
     return read, tuple(colors), partition, roles

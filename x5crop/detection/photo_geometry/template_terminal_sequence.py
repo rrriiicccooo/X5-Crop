@@ -46,7 +46,7 @@ def _orient(interval, sign):
     return (interval.minimum, interval.maximum) if sign > 0 else (-interval.maximum, -interval.minimum)
 
 
-def _anchor_sequence(member, domain):
+def _anchor_sequence(member, domain, *, constrained_scan=False):
     from .template_phase_model import PhaseCandidateProjectionOutcome
     from .template_source_clipped import _intrinsic_phase_roles
 
@@ -55,7 +55,9 @@ def _anchor_sequence(member, domain):
             or not member.input_residual_compatible or not member.projected_residual_compatible
             or not member.source_domain_admitted or not member.phase_anchor_ceiling_satisfied
             or member.projection is None or not member.projection.eligible
-            or member.projection.outcome != PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT
+            or not (member.projection.outcome == PhaseCandidateProjectionOutcome.DIRECT_SEPARATOR_REFIT
+                    or constrained_scan and member.projection.outcome == PhaseCandidateProjectionOutcome.UNCHANGED
+                    and member.input_fit == fit)
             or member.projection.projected_out_bindings or len(member.source_terminal_role_indices) != 1
             or source_clipped_terminal_roles(fit, domain) != member.source_terminal_role_indices
             or not any(r.is_measured for r in fit.adjacency_relations if isinstance(r, SeparatorRelation))

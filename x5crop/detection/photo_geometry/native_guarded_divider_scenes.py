@@ -72,7 +72,7 @@ def measure_guarded_divider_scenes(source, guards, roles, colors, stock_rgb, pla
 
 
 def _measure_scene_sides(source, intervals, roles, colors, stock_rgb, planes, rails, depths, work, *,
-                         replay, source_limits, column_limit=None, live_bytes=0):
+                         replay, source_limits, column_limit=None, live_bytes=0, sample_half=False):
     strict = column_limit is not None
     count = len(roles.original_witnesses)
     visits = 4096 + 128 * len(colors) + (128 + 32 * count.bit_length()) * count
@@ -140,7 +140,18 @@ def _measure_scene_sides(source, intervals, roles, colors, stock_rgb, planes, ra
             witnesses = []
             for group in groups:
                 ordered = sorted(group, key=lambda row: (-row[1].top if increasing else row[1].bottom, row[0]))
-                for index, _ in ordered[:len(part.original_trace_bounds)]:
+                limit = len(part.original_trace_bounds)
+                if sample_half:
+                    # A clipped compartment can have a long, unexposed shoulder.
+                    # Sample each half of the occupied cells by rank. The
+                    # caller still requires disjoint, strictly ordered boxes.
+                    half = ordered[:len(ordered) // 2]
+                    if len(half) > limit:
+                        ordered = half[:limit] + [half[j * len(half) // limit] for j in range(1, limit)]
+                        limit = len(ordered)
+                    else:
+                        ordered = half
+                for index, _ in ordered[:limit]:
                     verified = observe(index)
                     if verified is None:
                         break
