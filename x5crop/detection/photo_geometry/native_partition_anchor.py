@@ -1,9 +1,11 @@
-"""Counterevidence for a lone phase anchor in a fully photographed partition."""
+"""Counterevidence for phase anchors in a fully photographed partition."""
 
 from dataclasses import dataclass
+from itertools import combinations, product
+import math
 
-from ...domain import FiniteInterval, ObservationId
-from .model import BoundaryEvidenceState, SPATIAL_SUPPORT_REGION_COUNT
+from ...domain import Box, FiniteInterval, ObservationId
+from .model import BoundaryEvidenceState, BoundaryRole, SPATIAL_SUPPORT_REGION_COUNT
 from .native_guarded_lattice_scene import _registered_direct_parent, bound_role_envelope, project_cell_box
 from .native_terminal_content import NativeSceneRoleRefutation
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -35,6 +37,183 @@ def _misses(row, increasing, guard):
     if increasing:
         return row.native_position_px.maximum + margin < row.observed_cell.top - .5
     return row.native_position_px.minimum - margin > row.observed_cell.bottom - .5
+
+
+def _interpolate(x, u, y, v, reference):
+    return ((y - reference) * u + (reference - x) * v) / (y - x)
+
+
+@dataclass(frozen=True, slots=True)
+class BracketedSceneSide:
+    role_index: int
+    parent_ids: tuple[ObservationId, ...]
+    cells: tuple[Box, ...]
+
+    def limit(self, reference, increasing):
+        """Use the least restrictive intercept over ALL bracketing region pairs.
+
+        Each scene may lie anywhere inside its cell. The extrema of the
+        interpolation weights occur at the two ends of each trace interval.
+        No angle, common tilt or extrapolation is needed.
+        """
+        if (len(self.cells) != SPATIAL_SUPPORT_REGION_COUNT or len(self.parent_ids) != len(self.cells)
+                or len(set(self.parent_ids)) != len(self.cells)
+                or any(a.right > b.left for a, b in zip(self.cells, self.cells[1:]))):
+            return None
+        values = []
+        used = set()
+        for i, j in combinations(range(len(self.cells)), 2):
+            a, b = self.cells[i], self.cells[j]
+            if not a.right - .5 < reference < b.left - .5:
+                continue
+            used.update((i, j))
+            u, v = (a.top, b.top) if increasing else (a.bottom, b.bottom)
+            for x, y in product((a.left, a.right), (b.left, b.right)):
+                values.append(_interpolate(x - .5, u - .5, y - .5, v - .5, reference))
+        if len(used) != len(self.cells):
+            return None
+        return min(values) if increasing else max(values)
+
+
+def _separated(index, direction, reference, guard, native, sides):
+    increasing = bool(index % 2) == (direction > 0)
+    limits = tuple(side.limit(reference, increasing) for side in sides)
+    if not limits or None in limits:
+        return False
+    # For the two flanking roles only, this tests the claimed single pitch:
+    # 2 x role[i] = role[i-2] + role[i+2]. Never impose it on a local advance.
+    required = math.fsum(limits) / len(limits)
+    return (native.maximum + guard + 1e-8 < required if increasing
+            else native.minimum - guard - 1e-8 > required)
+
+
+@dataclass(frozen=True, slots=True)
+class PartitionReferenceConflict:
+    role_index: int
+    observation_id: ObservationId
+    transition_ids: tuple[ObservationId, ...]
+    direction: int
+    guard_px: int
+    reference_trace_px: float
+    native_position_px: FiniteInterval
+    scene_sides: tuple[BracketedSceneSide, ...]
+
+    def __post_init__(self):
+        i = self.role_index
+        parents = tuple(k for side in self.scene_sides for k in side.parent_ids)
+        if (i < 0 or self.direction not in (-1, 1) or self.guard_px <= 0
+                or not math.isfinite(self.reference_trace_px)
+                or len(self.transition_ids) < 4 or len(set(self.transition_ids)) != len(self.transition_ids)
+                or tuple(s.role_index for s in self.scene_sides) not in ((i,), (i-2, i+2))
+                or self.scene_sides[0].role_index < 0 or len(set(parents)) != len(parents)
+                or not _separated(i, self.direction, self.reference_trace_px, self.guard_px,
+                                  self.native_position_px, self.scene_sides)):
+            raise ValueError("partition reference conflict requires disjoint native and complete scene limits")
+
+
+def _scene_side(roles, index):
+    ordinal = index // 2 if roles.direction > 0 else len(roles.compartments) - 1 - index // 2
+    increasing = bool(index % 2) == (roles.direction > 0)
+    side = roles.connected_scene_sides[2 * ordinal + int(increasing)]
+    cells = tuple(roles.original_witnesses[j] for j in side.witnesses)
+    if tuple(region for _, region in cells) != tuple(range(SPATIAL_SUPPORT_REGION_COUNT)):
+        return None
+    return BracketedSceneSide(index, tuple(roles.original_scene_parents[j] for j in side.witnesses),
+                              tuple(box for box, _ in cells))
+
+
+def _reference_range(roles, edge, variants, index):
+    reference = edge.reference_trace_px
+    traces = edge.trace_coordinates_px
+    raw = tuple(roles.positions_by_transition.get(t) for t in edge.transition_ids)
+    if (any(row is None for row in raw) or tuple(row[0] for row in raw) != traces
+            or tuple(sorted(set(traces))) != traces or len(traces) < 4 or not traces[1]+.5 < reference < traces[-2]-.5):
+        return None
+    vertices = tuple(p for p, _ in edge.physical_line_region.vertices)
+    intervals = [edge.full_position_interval_px, edge.effective_full_position_interval_px,
+                 FiniteInterval(min(vertices), max(vertices))]
+    if edge.position_protection_interval_px is not None:
+        intervals.append(edge.position_protection_interval_px)
+    for fit in variants:
+        binding = fit.role_bindings[index]
+        line = binding.line_evidence
+        if (line is None or line.observation_id != edge.observation_id or line.reference_trace_px != reference
+                or line.sequence_connection_constraint is not None or line.physical_line_region != edge.physical_line_region
+                or line.physical_position_offset_px != FiniteInterval.exact(0.)):
+            return None
+        intervals.extend((binding.full_position_interval_px, fit.model_full_role_intervals_px[index]))
+    # Keep the union, not the intersection, of every original peak pair
+    # spanning the same trace. A central ray contributes its entire interval.
+    low = min(p.minimum for p in intervals)
+    high = max(p.maximum for p in intervals)
+    for x, a in raw:
+        if abs(x - reference) <= .5:
+            low, high = min(low, a.minimum), max(high, a.maximum)
+        if x+.5 >= reference:
+            continue
+        for y, b in raw:
+            if y-.5 > reference:
+                for left, right in product((x-.5, x+.5), (y-.5, y+.5)):
+                    low = min(low, _interpolate(left, a.minimum, right, b.minimum, reference))
+                    high = max(high, _interpolate(left, a.maximum, right, b.maximum, reference))
+    return FiniteInterval(low, high)
+
+
+def _reference_conflict(divider, variants, edges, baseline, bound, guard, spent, work_limit):
+    roles = divider.roles
+    direction = roles.direction
+    count = len(roles.compartments)
+    first = variants[0].role_bindings
+    optical = divider.connected_optical
+    if (roles.scan_end_faces is not None or divider.partition.unassigned or optical is None
+            or optical.connected_rails is None or optical.partition_scenes is None
+            or any(f.template.count != count or f.template.direction != direction
+                   or f.phase_lattice_fit.direction != direction or f.role_bindings != first for f in variants)):
+        return None, spent
+    traces = tuple(t for t, _ in roles.compartments[0].original_trace_bounds)
+    reference = (divider.source_shape[1] - 1) * .5
+    for index in bound:
+        binding = first[index]
+        edge = edges.get(binding.observation_id)
+        if (binding.use != SequenceBindingUse.PHASE_ANCHOR or edge is None
+                or edge.measurement_basis != Basis.DIRECT_TRACE or edge.evidence_state != BoundaryEvidenceState.SUPPORT
+                or edge.sequence_connection_constraint is not None or edge.native_broad_supports
+                or edge.aggregate_support_id is not None or edge.added_regional_tone_role is not None
+                or edge.polarity != (-direction if index % 2 else direction)
+                or edge.physical_line_region is None or edge.full_direction_interval_degrees is None
+                or edge.reference_trace_px != reference or edge.physical_line_region.reference_trace_px != reference
+                or edge.qualified_anchor_roles != ((BoundaryRole.END if index % 2 else BoundaryRole.START),)
+                or len(edge.transition_ids) > len(traces)):
+            continue
+        cost = (2048 + 8 * len(baseline) + 64 * (len(variants) + len(edge.physical_line_region.vertices))
+                + 64 * len(traces)**2)
+        if cost > work_limit - spent:
+            break
+        spent += cost
+        if (len(set(edge.transition_ids)) != len(edge.transition_ids)
+                or tuple(e for e in baseline if e.observation_id == edge.observation_id) != (edge,)
+                or not set(edge.trace_coordinates_px).issubset(traces)):
+            continue
+        native = _reference_range(roles, edge, variants, index)
+        if native is None:
+            continue
+        sides = (_scene_side(roles, index),)
+        if None in sides or not _separated(index, direction, reference, guard, native, sides):
+            if (index < 2 or index+2 >= len(first) or edge.trace_coordinates_px != traces
+                    or first[index-2] is None or first[index-2].use != SequenceBindingUse.PHASE_ANCHOR
+                    or first[index+2] is not None or first[(index+2) ^ 1] is not None
+                    or any(f.adjacency_relations or f.calibrated_nominal_grid_fit_state is not None
+                           and index not in f.calibrated_nominal_grid_fit_state.phase_anchor_role_indices
+                           for f in variants)):
+                continue
+            sides = (_scene_side(roles, index-2), _scene_side(roles, index+2))
+            if None in sides or not _separated(index, direction, reference, guard, native, sides):
+                continue
+        parents = tuple(k for side in sides for k in side.parent_ids)
+        if len(set(parents)) == len(parents):
+            return PartitionReferenceConflict(index, edge.observation_id, edge.transition_ids, direction,
+                                               guard, reference, native, sides), spent
+    return None, spent
 
 
 def _aggregate_positions(edge, measurements):
@@ -82,7 +261,12 @@ def refute_partition_anchor(divider, variants, edges, baseline, measurements, *,
         return None, 0
     first = variants[0].role_bindings
     bound = [i for i, binding in enumerate(first) if binding is not None]
-    if len(bound) != 1:
+    if len(bound) > 1:
+        check = 64 * count * len(variants) + 8 * len(roles.compartments[0].original_trace_bounds)
+        if spent + check > work_limit:
+            return None, spent
+        return _reference_conflict(divider, variants, edges, baseline, bound, guard, spent + check, work_limit)
+    if not bound:
         return None, spent
     index, = bound
     binding = first[index]

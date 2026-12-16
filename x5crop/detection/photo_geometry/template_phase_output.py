@@ -31,7 +31,9 @@ from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_sce
 from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
-from .native_partition_anchor import PartitionAnchorConflict, partition_anchor_bytes, refute_partition_anchor
+from .native_partition_anchor import (
+    PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes, refute_partition_anchor,
+)
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import (
     DividerSpanConflict, OriginalTraceWidthCrossing, PairedExteriorConflict, PairedInteriorWidthConflict,
@@ -474,6 +476,8 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, GuardedUnboundRoleRefutation))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
+        + sum(3072 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
+              if isinstance(item, PartitionReferenceConflict))
         + sum(4096 + 512*len(item.crossing.traces) if isinstance(item, PairedInteriorWidthConflict)
               and isinstance(item.crossing, OriginalTraceWidthCrossing)
               else 4096 if isinstance(item, PairedInteriorWidthConflict)
@@ -794,7 +798,7 @@ class PhaseMemberOutputProof:
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
-                                      | DividerSpanConflict | PartitionAnchorConflict, ...] = ()
+                                      | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -2431,6 +2435,23 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
+    elif isinstance(evidence, DividerOrdinalMeasurement) and evidence.partition_width_ready:
+        size = proof.source_size_proof
+        if (size.measured_compartment_width != evidence.width_evidence
+                or size.measured_compartment_height is not None or size.height_pair is None
+                or any(m.guarded_optical_intervals or m.guarded_scene_aperture_faces or m.raster_protection is not None
+                       for m in proof.members if m.physical_refutation is None)):
+            return None
+        compartments = evidence.partition.compartments
+        witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
+        checks = 64 * len(proof.members)
+        faces = evidence.connected_optical.partition_scenes.width_read.faces
+        for i, output in enumerate(proof.common_outputs[::direction][:2]):
+            start, end = faces[2*i:2*i+2]
+            axis = 0 if evidence.width_axis == BoundaryAxis.X else 1
+            positions = tuple(pt[axis] for pt in output.required_source_footprint)
+            if min(positions) > start.position_px.minimum or max(positions) < end.position_px.maximum:
+                return None
     elif isinstance(evidence, DividerOrdinalMeasurement):
         if not (evidence.guarded_aperture_ready or evidence.terminal_aperture_ready):
             return None
@@ -2483,7 +2504,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
 def phase_output_ordinal_source(compartments, divider, guarded=None):
     if compartments is not None and (compartments.width_evidence is not None or compartments.raster_measurement is not None):
         return compartments
-    if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready
+    if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                 or guarded is None and _raster_stock(divider) is not None):
         return divider
     return guarded if guarded is not None and (

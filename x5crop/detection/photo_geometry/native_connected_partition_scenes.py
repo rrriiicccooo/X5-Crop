@@ -14,6 +14,7 @@ from .native_guarded_divider_scenes import (
     GuardedDividerSceneRead, _inside_original_rails, _measure_scene_sides, _positive_scene,
 )
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
+from .native_partition_width import PartitionWidthRead
 from .template_measurement_plan_model import MAX_CROSS_REGISTERED_RUNS_PER_ROLE
 
 
@@ -33,6 +34,7 @@ class ConnectedPartitionSceneRead:
     scenes: GuardedDividerSceneRead | None
     cross_cells: tuple[PartitionCrossCell, ...] = ()
     stock_reads: tuple[CrossStockRead, ...] = ()
+    width_read: PartitionWidthRead | None = None
 
 
 def _cross_scene_cells(source, plan, depths, sides, roles, ceiling, planes, traces, size, work, scratch, replay):

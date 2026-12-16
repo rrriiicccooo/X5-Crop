@@ -111,12 +111,12 @@ def _recorded_role_variants(parent, member):
 def _validate_partition_anchors(lane, proof, divider, read_proof):
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.native_partition_anchor import (
-        PartitionAnchorConflict, partition_anchor_bytes, refute_partition_anchor,
+        PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes, refute_partition_anchor,
     )
     from .native_compartment_validation import _registered_raster_inputs
 
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
-              if isinstance(c, PartitionAnchorConflict)]
+              if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict))]
     if not claims:
         return
     if divider is None or not divider.roles.connected_scene_sides:
@@ -350,7 +350,7 @@ def _check_common_ledger(proof, *, registration_cost=0):
         raise ValueError("production phase output lost complete membership, size or window work")
 
 
-def _check_raster_sizes(proof, divider, edges):
+def _check_partition_sizes(proof, divider, edges):
     """Rebuild original width pairs, measured H and every conditional source extent together."""
     from x5crop.detection.photo_geometry.template_common_source_size import (
         CommonSourceSizeGap, DirectFrameHeightObservation, prove_common_source_size, unavailable_common_source_size,
@@ -360,9 +360,10 @@ def _check_raster_sizes(proof, divider, edges):
 
     optical = divider.connected_optical
     texture = None if optical is None else optical.raster_texture
-    if texture is None or not texture.scene_parents or proof.guarded_enclosing is not None:
-        raise ValueError("raster members lost the complete independent partition")
-    rim = texture.rim_height
+    if (proof.guarded_enclosing is not None or not divider.partition_width_ready
+            and (texture is None or not texture.scene_parents)):
+        raise ValueError("phase members lost the complete independent partition")
+    rim = None if divider.partition_width_ready else texture.rim_height
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
     active = {(m.scope_id, m.record_ordinal): m for m in proof.members if m.physical_refutation is None}
@@ -380,12 +381,12 @@ def _check_raster_sizes(proof, divider, edges):
             rebuilt = replace(rebuilt, source_geometry=replace(rebuilt.source_geometry,
                               geometry_id=size.source_geometry.geometry_id))
         if rebuilt != size or size.initial_source_geometry != proof.source_size_proof.initial_source_geometry:
-            raise ValueError("raster phase size changed its original width pairs, height or conditional bounds")
+            raise ValueError("partition phase size changed its original width pairs, height or conditional bounds")
         for output in group.common_outputs:
             for member, native, budget in zip(members, output.members, output.member_budgets, strict=True):
                 if budget.assessment != common_member_budget_assessment(member.placement, native,
                         output.requested_source_footprint, geometry_id=output.geometry_id):
-                    raise ValueError("raster window lost an original member budget")
+                    raise ValueError("partition window lost an original member budget")
 
 
 def _check_initial_projections(lane, proof, divider, read_proof, edges):
@@ -485,7 +486,8 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    if optical is not None and optical.raster_texture is not None and optical.raster_texture.scene_parents:
+    if optical is not None and (divider.partition_width_ready or
+            optical.raster_texture is not None and optical.raster_texture.scene_parents):
         from .native_divider_ordinal_validation import raster_placement_edges
         with source_identity_scope():
             placement_edges = raster_placement_edges(lane, divider.roles.direction, read_proof)
@@ -503,9 +505,10 @@ def read_common_phase_selection(lane, *, read_proof):
             raster = member.raster_protection
             if raster is not None and parent != (raster.unavailable_native is not None):
                 raise ValueError("member raster protection lost its native evaluation parent")
-        if any(m.raster_protection is not None for m in proof.members):
-            with source_identity_scope():
-                _check_raster_sizes(proof, divider, placement_edges)
+    if (divider is not None and divider.partition_width_ready
+            or any(m.raster_protection is not None for m in proof.members)):
+        with source_identity_scope():
+            _check_partition_sizes(proof, divider, placement_edges)
     if compartments is None:
         if guarded is None:
             raise ValueError('complete phase production replay lost its native source')

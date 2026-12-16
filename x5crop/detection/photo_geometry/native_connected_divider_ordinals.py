@@ -44,6 +44,7 @@ from .native_optical_compartments import (
 )
 from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
+from .native_partition_width import measure_partition_width
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
@@ -828,7 +829,10 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             stock_reads = measure_cross_stock(source, walls, divider_rgbs, bounds, query.trace_positions_px,
                 cross_traces, shape, kernels, hull, GuardedDividerEvidenceWork(work, *scope_work),
                 replay=None if replay is None else replay.partition_scenes)
-            scenes = replace(scenes, stock_reads=stock_reads)
+            width_read = measure_partition_width(source, shape, query, template, walls, bounds, kernels,
+                stock, hull, stripe_medians, stock_colors, GuardedDividerEvidenceWork(work, *scope_work),
+                replay=None if replay is None or replay.partition_scenes is None else replay.partition_scenes.width_read)
+            scenes = replace(scenes, stock_reads=stock_reads, width_read=width_read)
             roles = replace(roles, connected_scene_sides=sides)
     read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs),
         tuple(tuple(rows) for rows in medians), rails, guards, measured_width, interior_scenes, terminals,

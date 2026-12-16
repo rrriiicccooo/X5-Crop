@@ -103,7 +103,18 @@ class DividerOrdinalMeasurement:
     def width_evidence(self):
         optical = self.connected_optical
         width = None if optical is None else optical.width or optical.terminal_width
+        if width is None and self.partition_width_ready:
+            return optical.partition_scenes.width_read.evidence
         return None if width is None else width.evidence
+
+    @property
+    def partition_width_ready(self):
+        optical = self.connected_optical
+        scenes = None if optical is None else optical.partition_scenes
+        return (scenes is not None and scenes.width_read is not None and scenes.width_read.evidence is not None
+                and optical.connected_rails is not None and bool(self.roles.connected_scene_sides)
+                and self.roles.scan_end_faces is None and not self.partition.unassigned
+                and optical.width is None and optical.terminal_width is None)
 
     @cached_property
     def bound_scene_roles(self):

@@ -14,7 +14,7 @@ from ...domain import EvidenceState
 from .native_guarded_lattice_scene import GuardedBoundRoleRefutation, GuardedUnboundRoleRefutation
 from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .native_material_compartments import NativeCompartmentRoleRefutation
-from .native_partition_anchor import PartitionAnchorConflict
+from .native_partition_anchor import PartitionAnchorConflict, PartitionReferenceConflict
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import DividerSpanConflict, PairedExteriorConflict, PairedInteriorWidthConflict
 from .native_terminal_stock_protection import TerminalStockRoleRefutation
@@ -32,7 +32,7 @@ class PhaseMemberPhysicalRefutation:
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
-                                      | DividerSpanConflict | PartitionAnchorConflict, ...] = ()
+                                      | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict, ...] = ()
 
     def __post_init__(self) -> None:
         if (not (self.registered_partner_conflicts or self.native_grid_conflicts or self.compartment_role_conflicts)
@@ -41,7 +41,7 @@ class PhaseMemberPhysicalRefutation:
                                              NativeSceneRoleRefutation, NativeSameTraceSceneRoleRefutation,
                                              TerminalStockRoleRefutation, GuardedUnboundRoleRefutation,
                                              GuardedBoundRoleRefutation, PairedExteriorConflict, PairedInteriorWidthConflict,
-                                             DividerSpanConflict, PartitionAnchorConflict))
+                                             DividerSpanConflict, PartitionAnchorConflict, PartitionReferenceConflict))
                        for fact in self.compartment_role_conflicts)
                 or len(set(self.registered_partner_conflicts)) != len(self.registered_partner_conflicts)
                 or len(set(self.native_grid_conflicts)) != len(self.native_grid_conflicts)
@@ -62,7 +62,7 @@ def phase_member_physical_refutation(
                                       | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
-                                      | DividerSpanConflict | PartitionAnchorConflict, ...] = (),
+                                      | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict, ...] = (),
 ) -> PhaseMemberPhysicalRefutation | None:
     """Consume the member's own already evaluated physical owners, once.
 
