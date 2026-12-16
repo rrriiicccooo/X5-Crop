@@ -14,7 +14,7 @@ from x5crop.detection.photo_geometry.native_paired_roles import InteriorSceneSid
 from x5crop.detection.photo_geometry.native_scan_end import _signed_faces, scan_end_cores
 from x5crop.detection.photo_geometry.native_scan_end_model import ScanEndFaces
 from x5crop.detection.photo_geometry.template_scan_sequence import (
-    ScanEndSelection, _crosses_leader, covers_scan_end, scan_end_members,
+    ScanEndSelection, _crosses_leader, covers_scan_end, scan_end_cost, scan_end_members,
 )
 
 
@@ -59,6 +59,10 @@ def _original():
 
 
 class ScanEndSequenceTest(unittest.TestCase):
+    def test_ordinary_crop_has_no_extra_phase_input_or_work_requirement(self):
+        self.assertEqual(scan_end_cost((), Record(source_domain=None)), (0, 0))
+        self.assertEqual(scan_end_cost((), Record(source_domain=Record(native_ordinal_roles=None))), (0, 0))
+
     def test_full_width_must_be_impossible_even_with_tilt(self):
         member, domain = _original()
         faces = domain.native_ordinal_roles.scan_end_faces

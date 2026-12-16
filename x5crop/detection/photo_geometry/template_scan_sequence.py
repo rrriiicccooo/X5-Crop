@@ -127,10 +127,12 @@ def scan_end_selection(scopes, scope_id, fit, domain, edges):
     return ScanEndSelection(scope_id, tuple(records)) if has_direct and scope_id in dict(records) else None
 
 
-def scan_end_cost(scopes, domain, edges):
+def scan_end_cost(scopes, phase_input):
+    domain = phase_input.source_domain
     roles = None if domain is None else domain.native_ordinal_roles
     if roles is None or roles.scan_end_faces is None:
         return 0, 0
+    edges = phase_input.observations
     n = len(roles.compartments)
     traces = len(roles.compartments[0].original_trace_bounds)
     records = sum(len(s.members) for s in scopes)

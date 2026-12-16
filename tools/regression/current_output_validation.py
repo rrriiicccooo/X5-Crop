@@ -472,8 +472,7 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     roles = len(phase.best.role_bindings)
     base_planning = output_qualification_work_bound(roles)
     raster_bytes = 0
-    scan_visits, scan_bytes = scan_end_cost(phase.competition_scopes, prepared.phase_input.source_domain,
-                                            prepared.phase_input.observations)
+    scan_visits, scan_bytes = scan_end_cost(phase.competition_scopes, prepared.phase_input)
     if scan_visits:
         selected = None
         if phase.status.value == 'resolved' and cross.status.value == 'resolved' and evidence.source_reconciliation.lane_ids == (

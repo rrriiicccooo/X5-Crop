@@ -846,8 +846,7 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
     admission_bound = admission_proof_work_bound(roles)
     grid_work = 0 if not relations else native_grid_work_bound(roles)
     check_work = output_qualification_work_bound(roles, partial_role_count=partial)
-    scan_visits, scan_bytes = scan_end_cost(phase.competition_scopes, lane.phase_input.source_domain,
-                                           lane.phase_input.observations)
+    scan_visits, scan_bytes = scan_end_cost(phase.competition_scopes, lane.phase_input)
     if capture_work + planning + scan_visits > maximum or raster_bytes + scan_bytes > available_temporary_bytes:
         return unavailable(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED, 'scan sequence exceeds its original reserve')
     planning += scan_visits
