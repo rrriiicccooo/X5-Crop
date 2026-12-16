@@ -40,7 +40,10 @@ from .source_geometry import SourceGeometryReconciliation, SourceScanGeometry
 from .template_adjacency_topology import PhaseCandidateAdjacencyAssessment, assess_phase_candidate_adjacency
 from .template_cross_model import CrossFailureKind, CrossFitStatus
 from .template_direct_role_aperture_domain import assess_direct_role_aperture_domain_authority
-from .template_direct_role_authority import DirectRoleInputPreparation, intrinsic_direct_role_authority_bases
+from .template_direct_role_authority import (
+    DirectRoleInputPreparation, assess_direct_role_binding_authority, intrinsic_direct_role_authority_bases,
+)
+from .template_material_pair import measure_material_pair, pair_check_bounds
 from .template_feasible_geometry import project_format_placement
 from .template_frame_width import (
     SourceFrameWidthAuthority, SourceFrameWidthAuthorityFailureKind,
@@ -73,7 +76,7 @@ from .template_phase_model import (
 from .template_phase_observations import _refine_local_role_bindings
 from .template_initial_projection import (
     PhaseMemberInitialProjection, initial_mapping_allowed, initial_projection_bounds, initial_projection_retained_bytes,
-    registered_inputs_match,
+    material_pair_candidate, registered_inputs_match,
 )
 from .template_phase_projection import (
     CandidateProjectionWork, CandidateProjectionWorkBoundError, candidate_projection_work_bound,
@@ -105,7 +108,7 @@ from .template_phase_native_output import (
 )
 from .template_raster_axis_coverage import (
     RasterAxisCoverage, common_raster_starts, plan_scanner_stock_axis_coverage, raster_axis_coverage_bounds,
-    raster_axis_output_footprint, scanner_stock_axis_input,
+    RasterAxisProjection, raster_projection_lines, scanner_stock_axis_input,
 )
 from .template_output_qualification import (
     PhaseMemberCrossInput, PhaseMemberCrossCompetition, PhaseMemberCrossContext,
@@ -360,6 +363,7 @@ class PhaseMemberOutputWork:
     stock_band_completion_work_units: int = 0
     width_completion_work_units: int = 0
     initial_projection_work_units: int = 0
+    material_pair_work_units: int = 0
     guarded_coverage_work_units: int = 0
 
     def __post_init__(self) -> None:
@@ -418,7 +422,7 @@ def _member_work_units(work, role_count):
         + work.physical_refutation_check_count + work.native_frame_output_work_units
         + work.native_compartment_check_work_units + work.native_removed_face_work_units
         + work.local_partition_work_bound
-        + work.initial_projection_work_units
+        + work.initial_projection_work_units + work.material_pair_work_units
         + work.stock_band_completion_work_units + work.width_completion_work_units + work.guarded_coverage_work_units)
 
 
@@ -441,6 +445,8 @@ def _member_retained_bytes(proof, role_count):
     width_bytes = (0 if width is None else width.evidence_retained_byte_bound)
     return (4096 + len(proof.output_footprints) * 8192
         + (0 if proof.initial_projection is None else initial_projection_retained_bytes(role_count))
+        + (0 if proof.initial_projection is None or proof.initial_projection.protected_pair is None
+           else 8192 + 2048*role_count)
         + (0 if proof.phase_assessment is None else len(proof.phase_assessment.best.role_bindings) * 1024)
         + (0 if proof.adjacency_propagation is None else 8192
            + len(proof.adjacency_propagation.input_fit.role_bindings) * 2048)
@@ -566,8 +572,8 @@ def _raster_member_eligible(context, phase, width, native):
              and native.context is None and not native.placements and not native.output_footprints))
 
 
-def _stock_member_mapping(divider, placement, inputs, extent):
-    """Verify slot identity against all original cells before adding protection."""
+def _original_stock_spans(divider, placement, inputs, extent):
+    """Bind the uncut original protection to the numbered source before any expansion."""
     raster = _raster_stock(divider)
     direction = placement.sequence_fit.template.direction
     length, height = ((extent.width, extent.height) if placement.width_axis == BoundaryAxis.X
@@ -578,21 +584,57 @@ def _stock_member_mapping(divider, placement, inputs, extent):
             or inputs.shared_contacts != raster.ends.shared_contacts
             or len(inputs.original_long_protection) != placement.output_slot_count
             or len(raster.ends.photo_limits) != placement.output_slot_count):
-        return False
+        return ()
     original = inputs.original_long_protection[::direction]
-    # Both the uncut original protection and every measured scene must belong
-    # to the same physical slot. The stock reads may add pixels, never trim it.
-    return (all(-.5 <= span.minimum < span.maximum <= length - .5 for span in original)
-            and all(1 <= ray.ordinal <= len(original)
-                    and original[ray.ordinal-1].minimum <= ray.cell.top - .5
-                    and ray.cell.bottom - .5 <= original[ray.ordinal-1].maximum
-                    for ray in raster.confirmed))
+    return original if all(-.5 <= span.minimum < span.maximum <= length - .5 for span in original) else ()
+
+
+def _contains_original_cells(original, raster):
+    return bool(original) and all(1 <= ray.ordinal <= len(original)
+        and original[ray.ordinal-1].minimum <= ray.cell.top - .5
+        and ray.cell.bottom - .5 <= original[ray.ordinal-1].maximum for ray in raster.confirmed)
+
+
+def _stock_member_mapping(divider, placement, inputs, extent):
+    return _contains_original_cells(_original_stock_spans(divider, placement, inputs, extent), _raster_stock(divider))
+
+
+def _common_stock_mapping(divider, members):
+    """A cell is in every original window iff it is in their same-slot intersection."""
+    raster = _raster_stock(divider)
+    common = ()
+    for member in members:
+        if member.physical_refutation is not None:
+            continue
+        proof = member.raster_protection
+        if proof is None or raster is None or proof.scene_parents != raster.scene_parents:
+            return False
+        spans = _original_stock_spans(divider, member.placement, proof.coverage.scanner_stock,
+                                      proof.coverage.source_extent)
+        if not spans:
+            return False
+        if not common:
+            common = spans
+            continue
+        merged = []
+        for left, right in zip(common, spans, strict=True):
+            lower, upper = max(left.minimum, right.minimum), min(left.maximum, right.maximum)
+            if lower >= upper:
+                return False
+            merged.append(FiniteInterval(lower, upper))
+        common = tuple(merged)
+    return _contains_original_cells(common, raster)
+
+
+def _raster_member_work(placement, measured):
+    # One immutable projection, two independent comparisons to the actual
+    # four lines, original vertex bounds, plan and frozen output per slot.
+    work, _ = raster_axis_coverage_bounds(placement, scanner_stock=measured)
+    return work + 256 * len(placement.frames) + 16 * sum(measured.original_vertex_counts)
 
 
 @dataclass(frozen=True)
-class PhaseMemberRasterProtection:
-    original_outputs: tuple[OutputFootprint, ...]
-    coverage: RasterAxisCoverage
+class PhaseMemberRasterProtection(RasterAxisProjection):
     scene_parents: tuple[ObservationId, ...]
     unavailable_native: PhaseMemberNativeOutputProof | None
 
@@ -604,8 +646,8 @@ class PhaseMemberRasterProtection:
 
     def verify_charge(self, member, divider):
         measured = self.coverage.scanner_stock
-        work, _ = raster_axis_coverage_bounds(member.placement, scanner_stock=measured)
-        if member.work.guarded_coverage_work_units != 3 * work + 32 * len(_raster_stock(divider).confirmed):
+        work = _raster_member_work(member.placement, measured)
+        if member.work.guarded_coverage_work_units != work + 32 * len(_raster_stock(divider).confirmed):
             raise ValueError("member lost its registered texture or whole-axis work")
 
     def validate(self, member):
@@ -621,11 +663,8 @@ class PhaseMemberRasterProtection:
                 or len(member.output_footprints) != placement.output_slot_count
                 or measured != scanner_stock_axis_input(self.original_outputs, measured.measured_photo_limits,
                     placement.width_axis, shared_contacts=measured.shared_contacts)
-                or member.work.guarded_coverage_work_units < 3 * raster_axis_coverage_bounds(
-                    placement, scanner_stock=measured)[0]
-                or any(raw.raster_axis_long_start_px is not None
-                       or raster_axis_output_footprint(placement, raw, plan) != output
-                       for raw, output in zip(self.original_outputs, member.output_footprints, strict=True))):
+                or member.work.guarded_coverage_work_units < _raster_member_work(placement, measured)
+                or not self.matches_projection(placement, member.output_footprints)):
             raise ValueError("member raster protection lost its complete original windows")
         return SourceGeometryReconciliation((placement.lane_id,), (placement.source_scan_geometry,))
 
@@ -727,6 +766,12 @@ class PhaseMemberOutputProof:
             raise ValueError("phase member lost its admission work")
         native_output = self.native_photo_output
         raster = self.raster_protection
+        pair = None if initial is None else initial.protected_pair
+        if pair is not None and (not self.work.material_pair_work_units or not self.gaps and (
+                initial.projected_fit is None or not pair.independently_positioned(initial.projected_fit)
+                or raster is None or self.phase_assessment is None or self.source_frame_width_authority is None
+                or not pair.accepts_output(self.phase_assessment, self.source_frame_width_authority, raster.coverage))):
+            raise ValueError("conditional material dispute lost its two complete protected photos")
         reconciliation = None if raster is None else raster.validate(self)
         if native_output is not None:
             if (native_output.work.work_units != self.work.native_frame_output_work_units
@@ -812,6 +857,7 @@ class PhaseMemberOutputProof:
         assert_independent_output_geometry(phase=self.phase_assessment,
             width=self.source_frame_width_authority, adjacency=self.adjacency,
             source_reconciliation=reconciliation, raster_axis_coverage=None if raster is None else raster.coverage,
+            raster_member=raster,
             cross_context=self.cross_context, admission=self.admission,
             native_grid=native_grid, placement=self.placement,
             outputs=self.output_footprints, budgets=self.budgets,
@@ -826,6 +872,10 @@ class PhaseMemberOutputProof:
                 PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED in self.gaps):
             raise ValueError('phase member lost its native photo compartment contradiction')
         refutation = phase_member_physical_refutation(self.adjacency, native_grid, self.compartment_role_conflicts)
+        if pair is not None:
+            # A failure of this sufficient, conditional construction cannot
+            # dispose of the original producer or any of its obligations.
+            refutation = None
         if refutation is not None and self.admission is None:
             raise ValueError("member refutation lacks its original and current producer identity")
         if refutation is not None and not self.gaps:
@@ -1096,7 +1146,31 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             guarded_optical_intervals=guarded_optical_intervals, guarded_scene_aperture_faces=guarded_scene_aperture_faces)
 
     unprojected = member.projection is None
-    if not unprojected and (not member.projection.eligible or member.projected_fit is None):
+    registered = None
+    pair = None
+    if (material_qualification_bands is None and _raster_stock(texture_partition) is not None):
+        registered = next((s for s in lane.phase_competition.competition_scopes
+                           if s.scope_id == lane.phase_competition.current_competition_scope_id), None)
+    if (material_pair_candidate(scope, member, registered) and registered_inputs_match(registered, registered_input)
+            and not registered_input.global_lattice_evidence.pitch_observation_ids
+            and registered.source_domain.native_ordinal_roles == texture_partition.roles):
+        visits, peak = pair_check_bounds(registered, len(registered_input.observations),
+            len(registered_input.separator_bands), len(_raster_stock(texture_partition).confirmed))
+        if (current_work_units() + visits > available_work_units or maximum_photo_support_temporary_bytes is not None
+                and peak > maximum_photo_support_temporary_bytes):
+            gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+            return result()
+        work = replace(work, material_pair_work_units=visits, peak_temporary_bytes=max(work.peak_temporary_bytes, peak))
+        authority = assess_direct_role_binding_authority(fit, registered_input.observations,
+            registered_input.separator_bands, registered_input.sequence_measurement_sets,
+            outer_material_boundaries=registered_input.outer_material_boundaries,
+            input_preparation=direct_role_input_preparation)
+        views = getattr(lane, 'sequence_polarity_views', None)
+        if views is not None and (unprojected or authority == member.projection.input_direct_role_authority):
+            pair = measure_material_pair(fit, authority, texture_partition, registered_input.observations,
+                                         registered_input.separator_bands, domain.source_extent,
+                                         baseline=views.baseline_observations)
+    if pair is None and not unprojected and (not member.projection.eligible or member.projected_fit is None):
         gaps.append(PhaseMemberOutputGap.PROJECTION_FAILED)
         detail = member.projection.reason
         portfolio = getattr(lane, 'phase_projection_snapshots', None)
@@ -1144,7 +1218,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if adjacency.state == EvidenceState.CONTRADICTED:
                 gaps.append(PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED)
         return result()
-    if not (member.input_residual_compatible if unprojected else member.projected_residual_compatible):
+    if pair is None and not (member.input_residual_compatible if unprojected else member.projected_residual_compatible):
         gaps.append(PhaseMemberOutputGap.RESIDUAL_INCOMPATIBLE)
         return result()
     if not member.holder_admitted:
@@ -1153,7 +1227,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         gaps.append(PhaseMemberOutputGap.SOURCE_DOMAIN_UNAVAILABLE)
     if not member.phase_anchor_ceiling_satisfied:
         gaps.append(PhaseMemberOutputGap.PHASE_ANCHOR_CEILING_UNAVAILABLE)
-    fit = member.input_fit if unprojected else member.projected_fit
+    fit = pair.seed(member.input_fit) if pair is not None else (
+        member.input_fit if unprojected else member.projected_fit)
     if independently_restored_roles:
         fit, restored_native_roles = restore_compartment_local_roles(
             fit, member.input_fit, independently_restored_roles)
@@ -1166,12 +1241,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 pitch_observation_ids=lane.phase_input.global_lattice_evidence.pitch_observation_ids))
 
     phase_input = inputs_for(fit)
-    registered = None
-    if (unprojected and not gaps and material_qualification_bands is None
-            and _raster_stock(texture_partition) is not None):
-        registered = next((s for s in lane.phase_competition.competition_scopes
-                           if s.scope_id == lane.phase_competition.current_competition_scope_id), None)
-    if registered is not None and initial_mapping_allowed(scope, member, registered):
+    if pair is not None or (unprojected and not gaps and registered is not None
+                            and initial_mapping_allowed(scope, member, registered)):
         if not registered_inputs_match(registered, phase_input):
             gaps.append(PhaseMemberOutputGap.PROJECTION_NOT_EVALUATED)
             detail = "registered measurement context differs from this historical mapping"
@@ -1180,6 +1251,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                                  len(phase_input.separator_bands))
         group_bound = pending_group_work()
         keep = initial_projection_retained_bytes(len(fit.role_bindings))
+        if pair is not None:
+            keep += 8192 + 2048*len(fit.role_bindings)
         if (current_work_units() + visits + group_bound > available_work_units
                 or maximum_photo_support_temporary_bytes is not None and peak+keep > maximum_photo_support_temporary_bytes):
             gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
@@ -1193,13 +1266,16 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             available_projection_work_units=visits+group_bound, initial_registered_projection=True)
         initial_projection = PhaseMemberInitialProjection(scope.scope_id, member.record_ordinal, registered.scope_id,
             original_projection, initial_fit, initial_calls.direct_fit_count, initial_calls.nominal_grid_solve_count,
-            initial_calls.nominal_grid_solve_success_count)
+            initial_calls.nominal_grid_solve_success_count, pair)
         work = replace(work, initial_projection_work_units=visits, peak_temporary_bytes=max(work.peak_temporary_bytes, peak))
         if initial_fit is None:
             gaps.append(PhaseMemberOutputGap.PROJECTION_FAILED)
             detail = original_projection.reason
             return result()
         fit = initial_fit
+        if pair is not None and not pair.independently_positioned(fit):
+            gaps.append(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE)
+            return result()
         phase_input = inputs_for(fit)
     # Separator support can add at most two aggregate edges per band.
     refine_bound = len(fit.role_bindings) * (len(phase_input.observations)
@@ -1408,7 +1484,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     # The first calibration cannot use any role that it is about to supply.
     # A raster-wide partition has an independent physical ordinal for each slot.
     raster = None if texture_partition is None else texture_partition.connected_optical.raster_texture
-    if (not gaps and propagation is not None and stock_band_completion is None and raster is not None
+    if (not gaps and pair is None and propagation is not None and stock_band_completion is None and raster is not None
             and raster.scene_parents and local_partition is not None and width.matches_placement(fit)
             and width.basis == SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
             and not any(fit.role_bindings[role] is not None and fit.role_bindings[role].observation_id == identity
@@ -1648,6 +1724,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if not use_raster:
             gaps.append(PhaseMemberOutputGap.CROSS_UNRESOLVED)
             return result()
+    if pair is not None and not use_raster:
+        gaps.append(PhaseMemberOutputGap.OUTPUT_UNAVAILABLE)
+        return result()
     direct = assessed.direct_role_binding_authority
     partial = () if direct is None else direct.aperture_domain_required_role_indices
     own_scene_faces = ()
@@ -1743,8 +1822,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             ends = raster.ends
             stock_input = scanner_stock_axis_input(outputs, ends.photo_limits, placement.width_axis,
                                                   shared_contacts=ends.shared_contacts)
-            visits, temporary = raster_axis_coverage_bounds(placement, scanner_stock=stock_input)
-            visits = 3 * visits + 32 * len(raster.confirmed)
+            _, temporary = raster_axis_coverage_bounds(placement, scanner_stock=stock_input)
+            visits = _raster_member_work(placement, stock_input) + 32 * len(raster.confirmed)
             temporary += 8192 * len(outputs)
             if (current_work_units() + visits > available_work_units or maximum_photo_support_temporary_bytes is not None
                     and temporary > maximum_photo_support_temporary_bytes - chain_bytes):
@@ -1754,9 +1833,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                peak_temporary_bytes=max(work.peak_temporary_bytes, temporary))
                 if _stock_member_mapping(texture_partition, placement, stock_input, source_extent):
                     plan = plan_scanner_stock_axis_coverage(placement, assessed, source_extent, stock_input)
-                    if plan is not None:
-                        protected = tuple(raster_axis_output_footprint(placement, output, plan) for output in outputs)
-                        raster_protection = PhaseMemberRasterProtection(outputs, plan, raster.scene_parents, native_output)
+                    if plan is not None and (pair is None or pair.accepts_output(assessed, width, plan)):
+                        lines = tuple(raster_projection_lines(frame) for frame in placement.frames)
+                        raster_protection = PhaseMemberRasterProtection(outputs, plan, lines, raster.scene_parents,
+                                                                        native_output)
+                        protected = raster_protection.projected
                         native_output = None
                         outputs = protected
             if raster_protection is None:
@@ -1995,6 +2076,9 @@ class CompletePhaseOutputProof:
             charged += _member_work_units(proof.work, len(producer.input_fit.role_bindings))
             initial = proof.initial_projection
             original = producer.projection
+            if initial is None and proof.raster_protection is not None and (
+                    not producer.input_residual_compatible if original is None else not original.eligible):
+                raise ValueError("raster output lost the independent protection for a rejected placement")
             if initial is not None:
                 registered = next((s for s in self.scopes if s.scope_id == initial.registered_scope_id), None)
                 initial.validate_member(producer_scope, producer, registered)
@@ -2065,6 +2149,10 @@ class CompletePhaseOutputProof:
                 raise ValueError("complete common window lacks every member's safe budget")
 
 
+class _MissingOrdinalWitness(ValueError):
+    """The complete output missed an original witness or its work reservation."""
+
+
 @dataclass(frozen=True)
 class CommonPhaseOutput:
     """A fixed output whose ordinal authority comes from the native source."""
@@ -2095,7 +2183,7 @@ class CommonPhaseOutput:
             raise ValueError("common phase selection requires complete source size, ordinals, and native aperture outputs")
         counts = _contained_ordinal_witness_counts(proof, compartments)
         if counts is None:
-            raise ValueError("common phase selection must contain every original aperture witness in its own ordinal")
+            raise _MissingOrdinalWitness("common phase selection must contain every original aperture witness in its own ordinal")
         placements = (proof.guarded_enclosing.placements if proof.guarded_enclosing is not None else
                       tuple(member.placement for member in proof.members if member.physical_refutation is None))
         object.__setattr__(self, 'placements', placements)
@@ -2205,11 +2293,10 @@ def _contained_ordinal_witness_counts(proof, evidence):
                     height.observation_ids, height.measured_height_px)
                 or size.measured_compartment_width is not None and size.measured_compartment_width != evidence.width_evidence):
             return None
-        checks = (256 + 32 * len(raster.confirmed) + 128 * len(compartments)) * len(proof.members)
+        checks = (256 * len(proof.members) + 32 * len(raster.confirmed)
+                  + 128 * len(compartments) * len(proof.common_member_keys))
         if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
-                or any(member.raster_protection is None
-                       or not member.raster_protection.matches_source(evidence, member.placement)
-                       for member in proof.members if member.physical_refutation is None)):
+                or not _common_stock_mapping(evidence, proof.members)):
             return None
         spans = shared_photo_extents(raster.ends)
         if len(spans) != len(compartments):
@@ -2283,10 +2370,12 @@ def _common_phase_boundary_use(compartments):
 def select_proven_phase_output(proof, compartments):
     if (compartments is None or proof is None or proof.state != EvidenceState.SUPPORTED or proof.source_size_proof is None
             or proof.source_size_proof.state != EvidenceState.SUPPORTED
-            or any(output.boundary_use != _common_phase_boundary_use(compartments) for output in proof.common_outputs)
-            or _contained_ordinal_witness_counts(proof, compartments) is None):
+            or any(output.boundary_use != _common_phase_boundary_use(compartments) for output in proof.common_outputs)):
         return None
-    return CommonPhaseOutput(proof, compartments)
+    try:
+        return CommonPhaseOutput(proof, compartments)
+    except _MissingOrdinalWitness:
+        return None
 
 
 def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,

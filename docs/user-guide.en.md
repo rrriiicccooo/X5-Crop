@@ -108,6 +108,9 @@ When the top or bottom edge remains uncertain, the program can check whether the
 the entire scanned height. If the scan cuts through the end of a gap, the program can also measure
 photo height from the top and bottom edges of an interior frame. For arrangements found early in the scan,
 it can check the original edges against the completed measurements before looking for missing edges.
+If a bright line near a photo edge looks like a gap, the program can use other photos on both sides to align
+the strip. It then checks both photos in full. Automatic output requires a verified gap and crops that protect
+every possible edge of each photo.
 When the same edge is detected again, the program checks the original measurements. It can rule out an
 arrangement if that edge would cut off visible detail in three separate regions of the same photo.
 Repeated detections count as one observation.

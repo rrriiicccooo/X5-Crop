@@ -38,7 +38,7 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
                     common_raster_starts((head, plan(FiniteInterval(110., 229.))), 110., axis, direction)
 
     def test_registered_cells_require_the_original_slot_in_both_directions(self):
-        from x5crop.detection.photo_geometry.template_phase_output import _stock_member_mapping
+        from x5crop.detection.photo_geometry.template_phase_output import _common_stock_mapping, _stock_member_mapping
 
         limits = (FiniteInterval(10., 48.), FiniteInterval(52., 90.))
         contacts = ((1, FiniteInterval(48., 52.)),)
@@ -59,6 +59,21 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
                 inputs = ScannerStockAxisInput(limits, spans[::direction], (4, 4), shared)
                 return _stock_member_mapping(divider, placement, inputs, extent)
 
+            def member(spans):
+                plan = ScannerStockAxisInput(limits, spans[::direction], (4, 4), contacts)
+                proof = SimpleNamespace(coverage=SimpleNamespace(scanner_stock=plan, source_extent=extent),
+                                        scene_parents=raster.scene_parents)
+                return SimpleNamespace(placement=placement, raster_protection=proof, physical_refutation=None)
+
+            first = member(limits)
+            second = member((FiniteInterval(24.5, 43.), FiniteInterval(60., 74.5)))
+            self.assertTrue(_common_stock_mapping(divider, (first, second)))
+            missing = member((limits[0], FiniteInterval(60., 74.499)))
+            self.assertFalse(_common_stock_mapping(divider, (second, first, missing)))
+            self.assertFalse(_common_stock_mapping(divider, (missing, second, first)))
+            missing.physical_refutation = object()
+            self.assertTrue(_common_stock_mapping(divider, (first, missing, second)))
+            self.assertFalse(_common_stock_mapping(divider, (missing,)))
             self.assertTrue(mapped())
             self.assertFalse(mapped(limits[::-1]))
             self.assertFalse(mapped((FiniteInterval(-.6, 48.), limits[1])))
@@ -125,13 +140,13 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         limits = (FiniteInterval(10., 48.), FiniteInterval(52., 90.))
         measured = ScannerStockAxisInput(limits, limits, (4, 4))
         coverage = SimpleNamespace(scanner_stock=measured)
-        receipt = PhaseMemberRasterProtection((), coverage, ('left', 'right'), None)
+        receipt = PhaseMemberRasterProtection((), coverage, (), ('left', 'right'), None)
         raster = SimpleNamespace(ends=SimpleNamespace(photo_limits=limits), scene_parents=receipt.scene_parents,
                                  confirmed=tuple(range(6)))
         divider = SimpleNamespace(connected_optical=SimpleNamespace(raster_texture=raster),
                                   partition=SimpleNamespace(unassigned=(), compartments=(1, 2)))
         placement = SimpleNamespace(frames=(1, 2))
-        units = 3 * raster_axis_coverage_bounds(placement, scanner_stock=measured)[0]
+        units = raster_axis_coverage_bounds(placement, scanner_stock=measured)[0] + 2 * 256 + 8 * 16
         member = SimpleNamespace(placement=placement, work=SimpleNamespace(guarded_coverage_work_units=units))
         with self.assertRaisesRegex(ValueError, 'texture'):
             receipt.verify_charge(member, divider)

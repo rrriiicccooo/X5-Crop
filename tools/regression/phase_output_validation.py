@@ -333,20 +333,41 @@ def _check_raster_sizes(proof, divider, original_edges, read_proof):
                     raise ValueError("raster window lost an original member budget")
 
 
-def _check_initial_projections(lane, proof, divider):
-    from x5crop.detection.photo_geometry.template_initial_projection import initial_projection_bounds, initial_mapping_allowed
+def _check_initial_projections(lane, proof, divider, read_proof):
+    from x5crop.detection.photo_geometry.template_initial_projection import (
+        initial_projection_bounds, initial_mapping_allowed, material_pair_candidate,
+    )
+    from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair, pair_check_bounds
     from x5crop.detection.photo_geometry.template_phase_output import PhaseMemberOutputGap
 
     optical = None if divider is None else divider.connected_optical
     raster = None if optical is None else optical.raster_texture
     if raster is None or not raster.scene_parents:
-        if any(m.initial_projection is not None for m in proof.members):
+        if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
             raise ValueError("historical projection lost the independent raster partition")
         return
     registered = next((s for s in proof.scopes if s.scope_id == lane['current_competition_scope_id']), None)
+    edges = bands = None
     for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
         attempt = member.initial_projection
         expected = initial_mapping_allowed(scope, producer, registered)
+        pair = None if attempt is None else attempt.protected_pair
+        if member.work.material_pair_work_units:
+            if (not material_pair_candidate(scope, producer, registered)
+                    or registered.source_domain.native_ordinal_roles != divider.roles):
+                raise ValueError("material dispute changed its original producer or measured partition")
+            raw = lane["sequence_polarity_views"]["baseline_observations"]
+            charge, space = pair_check_bounds(registered, len(raw), len(lane["separator_bands"]), len(raster.confirmed))
+            if member.work.material_pair_work_units != charge or member.work.peak_temporary_bytes < space:
+                raise ValueError("material dispute lost its source checks")
+            if pair is not None:
+                if edges is None:
+                    edges = tuple(read_proof(row, BoundaryEdgeObservation) for row in raw)
+                    bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane["separator_bands"])
+                if pair != measure_material_pair(producer.input_fit, pair.original_authority, divider,
+                        edges, bands, registered.source_domain.source_extent):
+                    raise ValueError("material dispute changed a native edge, band, peak or photo limit")
+                expected = True
         if attempt is None:
             if (expected and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in member.gaps
                     and not (PhaseMemberOutputGap.PROJECTION_NOT_EVALUATED in member.gaps and member.local_fit is None
@@ -387,7 +408,7 @@ def read_common_phase_selection(lane, *, read_proof):
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
-    _check_initial_projections(lane, proof, divider)
+    _check_initial_projections(lane, proof, divider, read_proof)
     if any(member.width_completion is not None or member.raster_protection is not None for member in proof.members):
         if divider is None or not lane.get("sequence_polarity_views"):
             raise ValueError("member completion lost its native scanner observations")

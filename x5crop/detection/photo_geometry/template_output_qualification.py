@@ -324,7 +324,7 @@ def signed_stock_cross_supported(topology, width, context):
 
 def inspect_independent_output_geometry(*, phase, width, adjacency, cross_context,
         admission, native_grid, placement, outputs, budgets, gaps, native_output=None,
-        source_reconciliation=None, raster_axis_coverage=None,
+        source_reconciliation=None, raster_axis_coverage=None, raster_member=None,
         optical_compartment_protection=None, optical_original_outputs=(), optical_ordinal_protection=None,
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
         resolved_guarded_optical_intervals=(),
@@ -503,6 +503,14 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
             scanner_stock = raster_axis_coverage.scanner_stock
             expected = (plan_raster_axis_coverage(placement, phase, extent) if scanner_stock is None else
                         plan_scanner_stock_axis_coverage(placement, phase, extent, scanner_stock))
+            if raster_member is not None:
+                from .template_raster_axis_coverage import RasterAxisProjection
+                bound = (isinstance(raster_member, RasterAxisProjection)
+                         and raster_member.coverage == raster_axis_coverage
+                         and raster_member.matches_projection(placement, outputs))
+            else:
+                bound = all(raster_axis_output_footprint(placement, output, raster_axis_coverage) == output
+                            for output in outputs)
             if (direct.aperture_domain_required_role_indices
                     or source_reconciliation is None
                     or source_reconciliation.lane_ids != (placement.lane_id,)
@@ -510,8 +518,8 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or cross_context.competition.status != CrossFitStatus.UNRESOLVED
                     or cross_context.competition.aperture_aspect_ratio_authority.blocks_cross_resolution
                     or expected != raster_axis_coverage
-                    or any(raster_axis_output_footprint(placement, output, raster_axis_coverage) != output
-                           or template_direct_use_budget_assessment(placement, output) != budget
+                    or not bound
+                    or any(template_direct_use_budget_assessment(placement, output) != budget
                            for output, budget in zip(outputs, budgets, strict=True))):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     'whole-axis output does not cover its independently established Frame intervals')

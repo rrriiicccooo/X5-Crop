@@ -1142,13 +1142,17 @@ def _expansion_px(
     boundary: FrameBoundaryGeometry,
     footprint: ConvexPolygon,
 ) -> float:
+    return _line_expansion_px(boundary.role, boundary.line, footprint)
+
+
+def _line_expansion_px(role, line, footprint):
     projections = tuple(
-        boundary.line.normal_x * x + boundary.line.normal_y * y
+        line.normal_x * x + line.normal_y * y
         for x, y in footprint
     )
-    if boundary.role in {BoundaryRole.START, BoundaryRole.TOP}:
-        return max(0.0, boundary.line.offset_px - min(projections))
-    return max(0.0, max(projections) - boundary.line.offset_px)
+    if role in {BoundaryRole.START, BoundaryRole.TOP}:
+        return max(0.0, line.offset_px - min(projections))
+    return max(0.0, max(projections) - line.offset_px)
 
 
 def output_footprint_from_template_placement(

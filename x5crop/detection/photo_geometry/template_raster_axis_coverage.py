@@ -1,17 +1,19 @@
 """Protect all visible short-axis pixels under independently ordered long edges."""
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 import math
 
 from ...domain import Box, EvidenceState, FiniteInterval, WorkspaceExtent
 from ...geometry.convex import clip_convex_polygon_to_bounds, convex_hull
-from .model import BoundaryAxis
+from .line_observations import SourceCoordinateLine
+from .model import BoundaryAxis, BoundaryRole
 from .output_model import (
     BoundaryProtectionFact, OutputBoundaryUse, OutputFootprint,
     fixed_output_rectangle, raster_axis_window_center, sampling_authority_bounds,
 )
 from .template_adjacency_topology import AdjacencyContinuityKind
-from .template_output import _canonical_boundaries, _expansion_px, _saturation_facts, _sequence_line_extent
+from .template_output import _canonical_boundaries, _line_expansion_px, _saturation_facts, _sequence_line_extent
 from .template_placement import FormatPlacement, PositionSource
 
 
@@ -277,17 +279,49 @@ def common_raster_starts(plans, width, axis, direction):
     return starts[::direction]
 
 
+@dataclass(frozen=True)
+class RasterAxisProjection:
+    """One immutable set of projection operands per member, never shared between candidates."""
+
+    original_outputs: tuple[OutputFootprint, ...]
+    coverage: RasterAxisCoverage
+    lines: tuple[tuple[SourceCoordinateLine, ...], ...]
+
+    @cached_property
+    def projected(self):
+        return tuple(project_raster_lines(lines, raw, self.coverage)
+                     for lines, raw in zip(self.lines, self.original_outputs, strict=True))
+
+    def matches_projection(self, placement, outputs):
+        return (len(self.lines) == len(self.original_outputs) == len(placement.frames)
+                and all(raw.raster_axis_long_start_px is None and raw.width_axis == placement.width_axis
+                        and raw.lane_ordinal == frame.lane_ordinal and raw.envelope.placement_id == placement.placement_id
+                        and lines == raster_projection_lines(frame)
+                        for raw, lines, frame in zip(self.original_outputs, self.lines, placement.frames, strict=True))
+                and self.projected == outputs)
+
+
+def raster_projection_lines(frame):
+    return tuple(boundary.line for boundary in _canonical_boundaries(frame).values())
+
+
 def raster_axis_output_footprint(placement, original: OutputFootprint, proof: RasterAxisCoverage):
+    if placement.width_axis != original.width_axis:
+        raise ValueError("whole-axis protection changed its source axis")
+    return project_raster_lines(raster_projection_lines(placement.frames[original.lane_ordinal - 1]), original, proof)
+
+
+def project_raster_lines(lines, original: OutputFootprint, proof: RasterAxisCoverage):
     """Use the existing fixed crop and saturation contract for the raster proof."""
     source = proof.source_extent
     if (source != original.source_extent or original.sampling_authority_box != Box(0, 0, source.width, source.height)):
         raise ValueError("whole-axis protection requires the actual full-source lane")
     index = original.lane_ordinal - 1
     own, start = proof.required_long_intervals_px[index], proof.requested_long_start_intervals_px[index]
-    cross_length = source.height if placement.width_axis == BoundaryAxis.X else source.width
+    cross_length = source.height if original.width_axis == BoundaryAxis.X else source.width
     corners = ((own.minimum, -0.5), (own.maximum, -0.5),
                (own.maximum, cross_length - 0.5), (own.minimum, cross_length - 0.5))
-    if placement.width_axis == BoundaryAxis.Y:
+    if original.width_axis == BoundaryAxis.Y:
         corners = tuple((short, long) for long, short in corners)
     mandatory = convex_hull(corners)
     requested = fixed_output_rectangle(original.fixed_size, original.width_axis, mandatory, source,
@@ -297,8 +331,9 @@ def raster_axis_output_footprint(placement, original: OutputFootprint, proof: Ra
         raise ValueError("whole-axis protection reached an internal lane edge")
     required = clip_convex_polygon_to_bounds(requested, sampling_authority_bounds(original.sampling_authority_box, source))
     protections = []
-    for role, boundary in _canonical_boundaries(placement.frames[index]).items():
-        expansion = _expansion_px(boundary, mandatory)
+    for role, line in zip((BoundaryRole.START, BoundaryRole.END, BoundaryRole.TOP, BoundaryRole.BOTTOM),
+                          lines, strict=True):
+        expansion = _line_expansion_px(role, line, mandatory)
         protections.append(BoundaryProtectionFact(role, expansion, 0.0, expansion))
     return replace(original, mandatory_source_footprint=mandatory, requested_source_footprint=requested,
         required_source_footprint=required, boundary_protections=tuple(protections),

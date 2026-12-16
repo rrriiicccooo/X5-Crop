@@ -3,13 +3,21 @@
 from dataclasses import dataclass, replace
 
 from .template_model import SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity
+from .template_material_pair import MaterialPairProtection
 from .template_phase_membership import _validate_projection_for_fit, fixed_member_projection_preserves_bindings
-from .template_phase_model import PhaseCandidateAuthorityProjection, PhaseCandidateProjectionBasis
+from .template_phase_model import PhaseCandidateAuthorityProjection, PhaseCandidateProjectionBasis, PhaseCandidateProjectionOutcome
 from .template_phase_projection import candidate_projection_work_bound
 
 
 def initial_mapping_allowed(scope, member, registered):
     """Only the later observation set is shared. No later placement or projection is an input."""
+    return (member.projection is None and member.projected_fit is None
+            and member.input_residual_compatible and member.holder_admitted
+            and member.source_domain_admitted is True and member.phase_anchor_ceiling_satisfied
+            and same_registered_strip(scope, registered))
+
+
+def same_registered_strip(scope, registered):
     if (registered is None or registered.scope_id == scope.scope_id or not registered.projection_evaluated
             or scope.projection_evaluated or scope.bound_exceeded or registered.bound_exceeded
             or scope.input_context is None or registered.input_context is None
@@ -17,16 +25,31 @@ def initial_mapping_allowed(scope, member, registered):
             or scope.template != registered.template or scope.phase_authority_px != registered.phase_authority_px
             or scope.holder_span_px != registered.holder_span_px or scope.adjacency_relations != registered.adjacency_relations
             or registered.source_domain is None or registered.source_domain.native_ordinal_roles is None
-            or scope.source_domain != replace(registered.source_domain, native_ordinal_roles=None)
-            or member.projection is not None or member.projected_fit is not None
-            or not member.input_residual_compatible or not member.holder_admitted
-            or member.source_domain_admitted is not True or not member.phase_anchor_ceiling_satisfied):
+            or scope.source_domain != replace(registered.source_domain, native_ordinal_roles=None)):
         return False
     data = registered.input_context
     return bool(data.sequence_measurement_query_ids and not data.separator_center_source_ids
                 and not data.separator_phase_support_ids and scope.input_context == replace(data,
                     sequence_measurement_query_ids=(), calibrated_nominal_grid_prior=None,
                     contact_observation_ids=(), overlap_observation_ids=()))
+
+
+def material_pair_candidate(scope, member, registered):
+    if (registered is None or not registered.projection_evaluated or registered.bound_exceeded
+            or registered.phase_authority_px is not None or registered.adjacency_relations
+            or registered.source_domain is None or registered.source_domain.native_ordinal_roles is None
+            or registered.phase_anchor_authority_ceiling is not None or registered.input_context is None
+            or not registered.input_context.sequence_measurement_query_ids
+            or registered.input_context.separator_phase_support_ids or registered.input_context.separator_center_source_ids
+            or member.input_residual_compatible or not member.holder_admitted
+            or member.source_domain_admitted is not True or not member.phase_anchor_ceiling_satisfied
+            or member.input_fit.adjacency_relations or member.projected_fit is not None
+            or member.input_fit.calibrated_nominal_grid_fit_state is not None):
+        return False
+    if scope.scope_id == registered.scope_id:
+        return (member.projection is not None
+            and member.projection.outcome == PhaseCandidateProjectionOutcome.DIRECT_ROLE_CONTRADICTION)
+    return member.projection is None and same_registered_strip(scope, registered)
 
 
 def registered_inputs_match(registered, phase_input):
@@ -70,12 +93,14 @@ class PhaseMemberInitialProjection:
     direct_fit_count: int
     grid_solve_count: int
     grid_success_count: int
+    protected_pair: MaterialPairProtection | None = None
 
     def __post_init__(self):
         counts = self.direct_fit_count, self.grid_solve_count, self.grid_success_count
         expected = {PhaseCandidateProjectionBasis.DIRECT_BINDINGS: (0, 0, 0),
                     PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID: (0, 1, 1)}
-        if (not self.scope_id or not self.registered_scope_id or self.registered_scope_id == self.scope_id
+        if (not self.scope_id or not self.registered_scope_id
+                or self.registered_scope_id == self.scope_id and self.protected_pair is None
                 or type(self.record_ordinal) is not int or self.record_ordinal < 0
                 or any(type(n) is not int or n not in (0, 1) for n in counts)
                 or self.direct_fit_count + self.grid_solve_count > 1 or self.grid_success_count > self.grid_solve_count
@@ -84,11 +109,21 @@ class PhaseMemberInitialProjection:
             raise ValueError("initial projection lost its historical member, outcome or solve counts")
 
     def validate_member(self, scope, member, registered):
-        if (not initial_mapping_allowed(scope, member, registered)
+        pair = self.protected_pair
+        valid = initial_mapping_allowed if pair is None else material_pair_candidate
+        if (not valid(scope, member, registered)
                 or (self.scope_id, self.record_ordinal, self.registered_scope_id)
                    != (scope.scope_id, member.record_ordinal, registered.scope_id)):
             raise ValueError("initial projection changed its member or observation source")
         before, after = member.input_fit, self.projected_fit
+        if pair is not None:
+            if (not 1 < pair.first_ordinal < before.template.count-1
+                    or member.projection is not None
+                    and member.projection.input_direct_role_authority != pair.original_authority
+                    or tuple((f.role_index, f.observation_id) for f in pair.original_authority.facts)
+                    != tuple((i, b.observation_id) for i, b in enumerate(before.role_bindings) if b is not None)):
+                raise ValueError("material dispute changed the original authority, slot or binding")
+            before = pair.seed(before)
         _validate_projection_for_fit(before, after, self.projection)
         if after is None:
             return
