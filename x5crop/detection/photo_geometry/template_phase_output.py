@@ -1076,6 +1076,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                         and len(optical.exact_exterior_anchors) == len(divider.partition.compartments) - 1):
                     end_partition = divider
                 if (optical.paired_texture is not None and optical.paired_texture.confirmed
+                        or optical.terminal_texture is not None and optical.terminal_texture.chain
                         or optical.raster_texture is not None and optical.raster_texture.scene_parents):
                     texture_partition = divider
                 confirmed_exterior = optical.terminals
@@ -1178,13 +1179,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 spent += charge
                 if conflict is not None:
                     return (conflict,), spent
-            if bound_partition.connected_optical.raster_texture is not None:
+            raster_read = bound_partition.connected_optical.raster_texture
+            if raster_read is not None or bound_partition.connected_optical.terminal_texture is not None:
                 stock = _raster_stock(bound_partition)
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
                     variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent,
                     raster_height=bound_partition.source_shape[1],
                     separate_raster_cells=stock is not None and not stock.ends.shared_contacts,
-                    stock_flanks=bound_partition.connected_optical.raster_texture.stock_flanks)
+                    stock_flanks=() if raster_read is None else raster_read.stock_flanks)
                 spent += charge
                 if conflicts:
                     return conflicts, spent

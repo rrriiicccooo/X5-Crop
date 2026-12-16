@@ -311,8 +311,12 @@ def _linked_texture(source, inside, outside, stock_ceiling, scanner_floor, guard
 def _texture_supported(patch, column, color, planes, stock_limit, scanner_limit, short, long):
     # Every pixel must lie outside the measured scanner box. On the
     # registered ray require separation in all channels at both scales.
-    if (not _verified_texture(patch, color, planes[0], stock_limit, scanner_limit)
-            or not _read_scene_ray(column, planes, scanner_limit, short, long)):
+    return (_verified_texture(patch, color, planes[0], stock_limit, scanner_limit)
+            and _separated_texture(patch, column, planes, scanner_limit, short, long))
+
+
+def _separated_texture(patch, column, planes, scanner_limit, short, long):
+    if not _read_scene_ray(column, planes, scanner_limit, short, long):
         return False
     values = patch.reshape(-1, 3)
     for hull in planes:

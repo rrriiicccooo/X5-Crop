@@ -146,6 +146,16 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
     """Enclose every raw peak, correlated line, binding and model, in the original image."""
     roles = measured_partition_roles(guarded)
     raw = roles.positions_by_transition
+    optical = getattr(guarded, 'connected_optical', None)
+    if edge.measurement_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE:
+        terminal = getattr(optical, 'terminal_texture', None)
+        if (terminal is None or not terminal.chain or index not in (1, 2*len(roles.compartments)-2)
+                or any(v.adjacency_relations or len(v.bound_observation_ids) != 1 for v in variants)):
+            return ()
+        original = next((line for line in terminal.material_lines if line.edge == edge), None)
+        if original is None:
+            return ()
+        raw = dict(zip(edge.transition_ids, zip(edge.trace_coordinates_px, original.positions, strict=True), strict=True))
     if (not edge.transition_ids or any(identity not in raw for identity in edge.transition_ids)
             or len(set(edge.transition_ids)) != len(edge.transition_ids)
             or {raw[t][0] for t in edge.transition_ids} != set(edge.trace_coordinates_px)):
@@ -156,8 +166,8 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
         return ()
     envelope, slope, offset_lo, offset_hi = bounds
     increasing = bool(index % 2) == (roles.direction > 0)
-    optical = getattr(guarded, 'connected_optical', None)
-    if (optical is not None and optical.paired_texture is not None and optical.paired_texture.regional_chains
+    if (optical is not None and (optical.paired_texture is not None and optical.paired_texture.regional_chains
+                                 or getattr(optical, 'terminal_texture', None) and optical.terminal_texture.chain)
             and index in (0, 2 * len(roles.compartments) - 1)):
         # An outward binding must also leave too little room for the narrowest
         # complete frame between this edge and the measured stock wall. Never
@@ -256,9 +266,14 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
                 or edge.physical_line_region is None):
             continue
         tagged = edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE
+        broad = edge.measurement_basis == BoundaryEdgeMeasurementBasis.BROAD_MATERIAL_TRACE
         if tagged:
             if (not baseline or edge.aggregate_support_id is None or edge.added_regional_tone_role is not None
                     or edge.native_broad_supports):
+                continue
+        elif broad:
+            optical = getattr(guarded, 'connected_optical', None)
+            if getattr(optical, 'terminal_texture', None) is None or index not in (1, 2*count-2):
                 continue
         elif edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE:
             continue
@@ -273,6 +288,9 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
         if tagged:
             cost += 4 * len(baseline) + 128 + 16 * (len(edge.transition_ids) + len(edge.trace_coordinates_px)
                                                    + len(edge.physical_line_region.vertices))
+        if broad:
+            cost += 128 * (len(optical.terminal_texture.material_lines) + len(edge.transition_ids)
+                           + count*len(variants) + len(edge.physical_line_region.vertices))
         if cost > work_limit - spent:
             break
         spent += cost

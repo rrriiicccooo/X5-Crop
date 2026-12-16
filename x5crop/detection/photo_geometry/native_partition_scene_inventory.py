@@ -101,7 +101,8 @@ def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=())
 
 
 def measure_partition_scene_inventory(source, shape, barriers, occupancy, query, planes, template, work, *,
-                                      replay=None, replay_colors=None, retain_wall_contacts=False):
+                                      replay=None, replay_colors=None, retain_wall_contacts=False,
+                                      include_wall_midpoints=False):
     """Read all uncertain cells and confirm independent scenes within each proved compartment."""
     if not reserve_scene_inventory(work, occupancy.occupied_cell_count, retain_inventory=True):
         return None
@@ -110,7 +111,12 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
     count = template.count
     footprints = tuple((box, spatial_support_region_index(traces, (box.left + box.right - 1) / 2))
                        for _, box in cells)
-    geometry = observe_material_partition(shape, barriers, traces, footprints,
+    # Project the actual material mask at every additional texture site.
+    # Never interpolate wall positions or add transitions to the query.
+    wall_traces = traces
+    if include_wall_midpoints:
+        wall_traces = tuple(sorted((*traces, *((a+b)//2 for a, b in zip(traces, traces[1:]) if b-a > 1))))
+    geometry = observe_material_partition(shape, barriers, wall_traces, footprints,
         trace_guard_px=1, expected_photo_count=count, work_budget=work)
     if geometry is None:
         return None

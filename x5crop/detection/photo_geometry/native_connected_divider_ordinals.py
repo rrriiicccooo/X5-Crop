@@ -66,6 +66,7 @@ from .native_stock_partition import (
     stock_candidate_runs, stock_divider_core_interval,
 )
 from .native_terminal_partition_coverage import TerminalPartitionCoverage, measure_terminal_coverage
+from .native_terminal_strip_texture import TerminalStripTexture, measure_terminal_strip_texture
 from .native_strip_registration import (
     paired_stock_cores, paired_stock_origins, transverse_stock_contrast, transverse_stock_origins,
 )
@@ -114,8 +115,14 @@ class ConnectedDividerOrdinalRead:
     raster_texture: RasterStripTexture | None = None
     stripe_faces: tuple[StripeFace, ...] = ()
     stripe_width: StripeWidthRead | None = None
+    terminal_texture: TerminalStripTexture | None = None
 
     def __post_init__(self):
+        if self.terminal_texture is not None and (
+                not self.terminal_strip_spans or self.paired_texture is not None
+                or self.raster_texture is not None or self.bounded_scene_read is None
+                or self.terminal_texture.chain and len(self.terminal_texture.chain) != len(self.divider_rgb_hex)+1):
+            raise ValueError("short terminal scenes lost their complete optical strip")
         if self.stripe_faces and (self.paired_texture is None or not self.paired_texture.regional_chains
                 or len({f.edge_id for f in self.stripe_faces}) != len(self.stripe_faces)
                 or len({f.role_index for f in self.stripe_faces}) != len(self.stripe_faces)):
@@ -661,7 +668,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         additional = GuardedDividerEvidenceWork(work, *scope_work)
         scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
             occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
-            replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins))
+            replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins),
+            include_wall_midpoints=bool(end_spans))
         if scene is None:
             return None
         scene_read, cells, partition = scene
@@ -719,6 +727,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 replay=None if replay is None else replay.raster_texture)
         if signed is not None and (raster_texture is None or not raster_texture.scene_parents):
             return None
+        terminal_texture = None
+        if end_spans and not rays and not roles.verified_terminal_scenes and terminal_stock is None:
+            terminal_texture = measure_terminal_strip_texture(source, shape, query, occupancy, scene_read,
+                partition, anchors, stock, cores, divider_rgbs, template, additional, edges=edges, measurements=measurements,
+                replay=None if replay is None else replay.terminal_texture)
         literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
             hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage)
         stripe_faces, stripe_width = measure_stripe_partition(query, shape, template, walls, stripe_intervals,
@@ -729,7 +742,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             terminal_width=end_width, terminal_height=end_height, raster_contacts=raster_contacts,
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
             terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal,
-            raster_texture=raster_texture, stripe_faces=stripe_faces, stripe_width=stripe_width)
+            raster_texture=raster_texture, stripe_faces=stripe_faces, stripe_width=stripe_width,
+            terminal_texture=terminal_texture)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

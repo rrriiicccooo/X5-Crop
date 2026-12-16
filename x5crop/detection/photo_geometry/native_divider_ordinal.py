@@ -149,6 +149,11 @@ class DividerOrdinalMeasurement:
         """Extra texture is limited to the complete bound-role envelope, never a Grid or same-ray vote."""
         texture = None if self.connected_optical is None else self.connected_optical.paired_texture
         raster = None if self.connected_optical is None else self.connected_optical.raster_texture
+        terminal = None if self.connected_optical is None else self.connected_optical.terminal_texture
+        if terminal is not None and terminal.chain:
+            if self.roles.original_scene_rays or self.roles.verified_terminal_scenes or self.roles.paired_scene_parents:
+                raise ValueError('terminal strip mixed separate scene acquisitions')
+            return replace(self.roles, original_scene_rays=terminal.confirmed, paired_scene_parents=terminal.scene_parents)
         if raster is not None and raster.scene_parents:
             from .native_raster_strip_texture import shared_photo_extents
 
