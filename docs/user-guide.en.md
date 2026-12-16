@@ -690,7 +690,10 @@ base. This helps distinguish the boundary from isolated spots inside the divider
 When a dark area of a photo blends into a divider, the program checks whether the film base runs across the strip
 and looks for image texture in different parts of each frame. If the top and bottom edges are unclear in the
 middle frames, it can also follow the film base and measure photo height at several points in the first and
-last frames. If the order or extent of the photos remains uncertain, the entire scan stays in review.
+last frames. When only one edge of a photo is visible, the program can check the images on both sides of a
+divider. It rules out a placement if even the minimum photo width would put the opposite edge beyond the entire
+divider after accounting for measurement uncertainty. If the order or extent of the photos remains uncertain,
+the entire scan stays in review.
 If two neighboring photos claim that same edge, the program checks it at multiple positions in the original scan.
 It rules out the incorrect assignment only when the measurements resolve ownership within their error bounds.
 When the original scan independently establishes the photo order and each photo's extent, several interpretations

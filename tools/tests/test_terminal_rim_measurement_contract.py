@@ -6,13 +6,14 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval
+from x5crop.domain import EvidenceState, FiniteInterval
 from x5crop.detection.photo_geometry.native_aperture_rim import NativeRimHeightRead
 from x5crop.detection.photo_geometry.native_raster_rim_height import _RimPlan
 from x5crop.detection.photo_geometry.native_terminal_rim_measurement import (
     TerminalRimHeightRead, TerminalRimSection, _attached_stock, _full_support, _measured_contact,
 )
-from x5crop.detection.photo_geometry.template_initial_projection import original_measurement_scope
+from x5crop.detection.photo_geometry.template_initial_projection import first_grid_available, original_measurement_scope
+from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
 
 
 class TerminalHeightTest(unittest.TestCase):
@@ -77,6 +78,28 @@ class TerminalHeightTest(unittest.TestCase):
 
 
 class MeasurementScopeTest(unittest.TestCase):
+    def test_new_grid_requires_an_unmeasured_frame_and_the_original_absolute_bindings(self):
+        prior = Record(template_id='strip', state=EvidenceState.SUPPORTED)
+        measured = Record(phase_authority_px=None, adjacency_relations=(),
+                          input_context=Record(calibrated_nominal_grid_prior=prior))
+        anchor = Record(use=SequenceBindingUse.PHASE_ANCHOR)
+        local = Record(use=SequenceBindingUse.LOCAL_REFINEMENT)
+        fit = Record(template=Record(template_id='strip'), adjacency_relations=(),
+                     calibrated_nominal_grid_fit_state=None, frame_width_inference=None,
+                     role_bindings=(anchor, None, None, None, anchor, anchor))
+        self.assertTrue(first_grid_available(fit, measured))
+        for key, value in (('adjacency_relations', ('contact',)), ('frame_width_inference', 'other'),
+                           ('calibrated_nominal_grid_fit_state', 'prior solve'),
+                           ('role_bindings', (anchor, None, local, None, None, None)),
+                           ('role_bindings', (None, None, None, None)),
+                           ('role_bindings', (anchor, None, anchor, None))):
+            self.assertFalse(first_grid_available(Record(**{**vars(fit), key:value}), measured))
+        prior.state = EvidenceState.UNAVAILABLE
+        self.assertFalse(first_grid_available(fit, measured))
+        prior.state = EvidenceState.SUPPORTED
+        prior.template_id = 'foreign'
+        self.assertFalse(first_grid_available(fit, measured))
+
     def test_empty_constrained_scope_keeps_only_one_matching_measurement_source(self):
         data = Record(sequence_measurement_query_ids=('source',), contact_observation_ids=(),
                       overlap_observation_ids=(), separator_phase_support_ids=(), separator_center_source_ids=())

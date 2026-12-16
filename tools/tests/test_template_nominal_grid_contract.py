@@ -223,6 +223,27 @@ class TemplateNominalGridContractTest(unittest.TestCase):
                 retained_direct_constraint_rank=2,
             )
 
+    def test_last_observed_role_keeps_its_full_interval_while_unobserved_roles_can_move(self):
+        for direction in (1, -1):
+            template = replace(phase_template(3), direction=direction,
+                               frame_width_px=PositiveInterval(90., 110.), pitch_px=PositiveInterval(110., 130.))
+            x = direction * 380.
+            interval = FiniteInterval(x - 2., x + 3.)
+            anchor = NominalGridRoleConstraint(5, ObservationId("end:3"), x, interval)
+            envelope, state = solve_calibrated_nominal_grid_envelope(
+                prior=calibrated_nominal_grid_prior(template), template=template, integer_slot_offset=0,
+                role_constraints=(anchor,), relations=(), phase_authority_px=None,
+                retained_direct_constraint_rank=1,
+            )
+            self.assertEqual(state.phase_anchor_role_indices, (5,))
+            self.assertEqual(envelope.role_intervals_px[5], interval)
+            for width in (90., 110.):
+                for pitch in (110., 130.):
+                    for end in (interval.minimum, interval.maximum):
+                        start = end - direction * (2*pitch + width)
+                        self.assertTrue(envelope.role_intervals_px[0].contains(start))
+                        self.assertTrue(envelope.role_intervals_px[4].contains(end - direction*width))
+
     def test_native_width_cancels_the_same_uncertain_local_prefix(self) -> None:
         template = replace(
             phase_template(3),

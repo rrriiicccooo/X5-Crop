@@ -2,7 +2,10 @@
 
 from dataclasses import dataclass, replace
 
-from .template_model import SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity
+from ...domain import EvidenceState
+from .template_model import (
+    SequenceBindingUse, SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity,
+)
 from .template_material_pair import MaterialPairProtection
 from .template_phase_membership import _validate_projection_for_fit, fixed_member_projection_preserves_bindings
 from .template_phase_model import PhaseCandidateAuthorityProjection, PhaseCandidateProjectionBasis, PhaseCandidateProjectionOutcome
@@ -43,9 +46,22 @@ def original_measurement_scope(scopes, current_id):
 def initial_mapping_allowed(scope, member, registered):
     """Only the later observation set is shared. No later placement or projection is an input."""
     return (member.projection is None and member.projected_fit is None
-            and member.input_residual_compatible and member.holder_admitted
+            and member.holder_admitted
             and member.source_domain_admitted is True and member.phase_anchor_ceiling_satisfied
-            and same_registered_strip(scope, registered))
+            and same_registered_strip(scope, registered)
+            and (member.input_residual_compatible or first_grid_available(member.input_fit, registered)))
+
+
+def first_grid_available(fit, registered):
+    """An unobserved frame requires a Grid solve absent from the early measurement context."""
+    prior = registered.input_context.calibrated_nominal_grid_prior
+    return (prior is not None and prior.state == EvidenceState.SUPPORTED
+            and prior.template_id == fit.template.template_id and registered.phase_authority_px is None
+            and not registered.adjacency_relations and not fit.adjacency_relations
+            and fit.calibrated_nominal_grid_fit_state is None and fit.frame_width_inference is None
+            and any(b is not None for b in fit.role_bindings)
+            and all(b is None or b.use == SequenceBindingUse.PHASE_ANCHOR for b in fit.role_bindings)
+            and any(fit.role_bindings[j:j+2] == (None, None) for j in range(0, len(fit.role_bindings), 2)))
 
 
 def same_registered_strip(scope, registered):
@@ -158,6 +174,11 @@ class PhaseMemberInitialProjection:
         _validate_projection_for_fit(before, after, self.projection)
         if after is None:
             return
+        if not member.input_residual_compatible and pair is None:
+            from .template_phase_candidate_model import _phase_residual_compatible
+            if (self.projection.basis != PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
+                    or self.grid_success_count != 1 or not _phase_residual_compatible(after)):
+                raise ValueError("unmeasured historical roles require a new residual-compatible Grid solve")
         required = {adjacency_relation_evidence_identity(item) for item in before.adjacency_relations
                     if not isinstance(item, SeparatorRelation) or item.is_measured}
         if (not fixed_member_projection_preserves_bindings(before, after, self.projection)

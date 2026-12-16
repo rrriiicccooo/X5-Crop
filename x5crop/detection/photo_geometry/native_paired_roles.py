@@ -9,7 +9,7 @@ from .model import (
     MINIMUM_INDEPENDENT_SUPPORT_REGIONS, independent_spatial_support_count, spatial_support_region_index,
 )
 from .observation_types import BoundaryEdgeMeasurementBasis
-from .native_signed_stock_crossing import SignedStockCrossing, signed_flank_conflict
+from .native_signed_stock_crossing import RegisteredWallCrossing, SignedStockCrossing, signed_flank_conflict
 from .template_model import ContactRelation, OverlapRelation, SequenceBindingUse
 
 
@@ -123,7 +123,7 @@ class PairedInteriorWidthConflict:
     source_extent_px: FiniteInterval
     minimum_width_px: float
     guard_px: int
-    crossing: OppositeWallCrossing | SignedStockCrossing | None = None
+    crossing: OppositeWallCrossing | SignedStockCrossing | RegisteredWallCrossing | None = None
 
     def __post_init__(self):
         high = bool(self.role_index % 2) == (self.direction > 0)
@@ -137,7 +137,7 @@ class PairedInteriorWidthConflict:
             raise ValueError("interior photo must be too short at every native position")
 
 
-def _opposite_wall(roles, part, high, opposite, guard):
+def _measured_wall_pairs(roles, part, high, guard):
     """Verify the entire wall and positive original scenes on both sides of the same three rays."""
     offset = part.ordinal - 1 - int(high)
     left, right = roles.compartments[offset:offset+2]
@@ -170,6 +170,14 @@ def _opposite_wall(roles, part, high, opposite, guard):
     pairs = tuple((sides[0][t], sides[1][t]) for t in sites)
     if len({p for pair in pairs for p in pair}) != 2 * len(pairs):
         return None
+    return wall, sites, pairs
+
+
+def _opposite_wall(roles, part, high, opposite, guard):
+    evidence = _measured_wall_pairs(roles, part, high, guard)
+    if evidence is None:
+        return None
+    wall, sites, pairs = evidence
     proof = OppositeWallCrossing(wall, opposite, sites, pairs)
     return proof if proof.beyond(high, guard) else None
 
@@ -253,8 +261,16 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
                       + len(variants)*(1 + 2*count) + len(edge.transition_ids)*(len(region.vertices)+len(traces)))
         if visits + extra <= work_limit:
             visits += extra
-            conflict = signed_flank_conflict(roles, part, variants, index, edge, guard, positions[:original_count],
-                                             directions, stock_flanks, raster_height)
+            bands = [read for read in stock_flanks if read.ordinal == part.ordinal and read.high != high]
+            band = bands[0] if len(bands) == 1 else None
+            if band is not None and any(row.stock_px is None for row in band.rays):
+                cost = 64 * (1 + len(roles.original_scene_rays) + len(traces) + 4*len(edge.transition_ids))
+                if visits + cost > work_limit:
+                    band = None
+                else:
+                    visits += cost
+            conflict = None if band is None else signed_flank_conflict(
+                roles, part, variants, index, edge, guard, positions[:original_count], directions, band, raster_height)
             if conflict is not None:
                 return conflict, visits
     if span + guard + 1e-7 >= width.minimum:

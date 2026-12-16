@@ -17,7 +17,9 @@ from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeO
 from x5crop.detection.photo_geometry.native_paired_roles import interior_width_conflict
 from x5crop.detection.photo_geometry.native_raster_divider_contact import RasterDividerContact
 from x5crop.detection.photo_geometry.native_raster_stock_flanks import measure_stock_flanks
-from x5crop.detection.photo_geometry.native_signed_stock_crossing import SignedStockCrossing
+from x5crop.detection.photo_geometry.native_signed_stock_crossing import (
+    RegisteredWallCrossing, SignedStockCrossing, _registered_crossing,
+)
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
 from tools.tests.template_test_support import phase_edge
 
@@ -109,8 +111,43 @@ class SignedStockTest(unittest.TestCase):
                 fit.pitch_fit.frame_width_px = PositiveInterval(95., 120.)
                 self.assertIsNone(check()[0])
                 fit.pitch_fit.frame_width_px = width
+                crossing = PositiveInterval(130., 140.)
+                fit.pitch_fit.frame_width_px = fit.template.frame_width_px = crossing
+                partial = tuple(replace(band, rays=(replace(band.rays[0], stock_px=None), *band.rays[1:]))
+                                for band in reads)
+                wall, charge = check(bands=partial)
+                self.assertIsInstance(wall.crossing, RegisteredWallCrossing)
+                self.assertIsNone(check(bands=partial, bound=charge-1)[0])
+                self.assertIsNone(check(bands=partial, candidate=enlarged)[0])
+                self.assertIsNone(check(bands=partial, original=replace(roles, original_scene_rays=self.rays[1:-1]))[0])
+                fit.pitch_fit.frame_width_px = fit.template.frame_width_px = width
                 line.physical_position_offset_px = FiniteInterval.exact(.1)
                 self.assertIsNone(check()[0])
+
+    def test_original_wall_requires_both_all_independent_boxes_and_all_three_joint_sites(self):
+        roles = Record(compartments=self.parts, original_scene_rays=self.rays)
+        for high, position, shift, contact in ((True, 250., -130., self.walls[0]),
+                                                (False, 169., 130., self.walls[1])):
+            box = FiniteInterval(position-1., position+1.)
+            readings = tuple((t, box) for t in self.traces[:2])
+
+            def check(samples=readings, original=roles, band=contact, anchor=box, slope=.02):
+                return _registered_crossing(original, self.parts[1], high, 5, band, samples,
+                                            20., anchor, slope, shift, shift)
+
+            proof = check()
+            self.assertIsInstance(proof, RegisteredWallCrossing)
+            self.assertEqual(proof.traces, self.traces)
+            self.assertTrue(proof.beyond(high, 5))
+            self.assertIsNone(check(band=(contact[0]-1, contact[1])))
+            self.assertIsNone(check(original=Record(compartments=self.parts, original_scene_rays=self.rays[1:-1])))
+            expanded = FiniteInterval(position-20., position+20.)
+            self.assertIsNone(check(anchor=expanded))
+            self.assertIsNone(check(samples=((10, expanded), (20, box))))
+            # Each independent origin crosses at its own trace, but a large
+            # extrapolation to the third scene leaves a feasible position.
+            self.assertIsNone(check(slope=.5))
+            self.assertIsNone(check(samples=((10, box), (20, FiniteInterval.exact(position+2.)))))
 
     def test_touching_the_guard_is_not_a_conflict(self):
         through = (FiniteInterval(120., 144.99999999),)*3

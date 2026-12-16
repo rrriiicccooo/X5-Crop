@@ -33,7 +33,7 @@ from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import DividerSpanConflict, PairedExteriorConflict, PairedInteriorWidthConflict
-from .native_signed_stock_crossing import SignedStockCrossing
+from .native_signed_stock_crossing import RegisteredWallCrossing, SignedStockCrossing
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
 from .source_geometry import SourceGeometryReconciliation, SourceScanGeometry
@@ -471,7 +471,8 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, GuardedUnboundRoleRefutation))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedBoundRoleRefutation))
-        + sum(4096 if isinstance(item, PairedInteriorWidthConflict) and isinstance(item.crossing, SignedStockCrossing)
+        + sum(4096 if isinstance(item, PairedInteriorWidthConflict)
+              and isinstance(item.crossing, (SignedStockCrossing, RegisteredWallCrossing))
               else 1024 for item in proof.compartment_role_conflicts
               if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, DividerSpanConflict)))
         + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
@@ -1219,7 +1220,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if adjacency.state == EvidenceState.CONTRADICTED:
                 gaps.append(PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED)
         return result()
-    if pair is None and not (member.input_residual_compatible if unprojected else member.projected_residual_compatible):
+    if (pair is None and unprojected and original_registration is not None
+            and initial_mapping_allowed(scope, member, original_registration)):
+        registered = original_registration
+    project_initial = unprojected and registered is not None and initial_mapping_allowed(scope, member, registered)
+    if (pair is None and not project_initial
+            and not (member.input_residual_compatible if unprojected else member.projected_residual_compatible)):
         gaps.append(PhaseMemberOutputGap.RESIDUAL_INCOMPATIBLE)
         return result()
     if not member.holder_admitted:
@@ -1242,11 +1248,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 pitch_observation_ids=lane.phase_input.global_lattice_evidence.pitch_observation_ids))
 
     phase_input = inputs_for(fit)
-    if (unprojected and not gaps and original_registration is not None
-            and initial_mapping_allowed(scope, member, original_registration)):
-        registered = original_registration
-    if pair is not None or (unprojected and not gaps and registered is not None
-                            and initial_mapping_allowed(scope, member, registered)):
+    if pair is not None or (not gaps and project_initial):
         if not registered_inputs_match(registered, phase_input):
             gaps.append(PhaseMemberOutputGap.PROJECTION_NOT_EVALUATED)
             detail = "registered measurement context differs from this historical mapping"

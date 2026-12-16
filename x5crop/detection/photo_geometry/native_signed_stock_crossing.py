@@ -32,18 +32,67 @@ class SignedStockCrossing:
             for stock, opposite in zip(self.stock_px, self.opposite_px, strict=True))
 
 
-def signed_flank_conflict(roles, part, variants, index, edge, guard, positions, angles, flanks, height):
-    """Reproduce the physical single-anchor translation, including every possible original peak."""
-    from .native_paired_roles import PairedInteriorWidthConflict
+@dataclass(frozen=True, slots=True)
+class RegisteredWallCrossing:
+    """One physical line must obey every peak and all three paired scenes at the same time."""
+    wall_px: FiniteInterval
+    contact: tuple[int, int]
+    traces: tuple[int, ...]
+    scene_pairs: tuple[tuple[ObservationId, ObservationId], ...]
+    independent_px: FiniteInterval
+    simultaneous_px: tuple[FiniteInterval, ...]
+    maximum_slope: float
 
-    reference = edge.reference_trace_px
-    high = bool(index % 2) == (roles.direction > 0)
-    if reference != (height - 1) * .5 or any(fit.adjacency_relations for fit in variants):
+    def __post_init__(self):
+        n = SPATIAL_SUPPORT_REGION_COUNT
+        if (not 0. <= self.maximum_slope < math.inf or len(self.traces) != n
+                or tuple(sorted(set(self.traces))) != self.traces or len(self.simultaneous_px) != n
+                or not self.wall_px.minimum <= self.contact[0]-.5 < self.contact[1]-.5 <= self.wall_px.maximum
+                or len(self.scene_pairs) != n or any(len(pair) != 2 for pair in self.scene_pairs)
+                or len({key for pair in self.scene_pairs for key in pair}) != 2*n):
+            raise ValueError("registered crossing requires the full wall and three disjoint photo pairs")
+
+    def beyond(self, high, guard):
+        return all(p.maximum + guard + 1e-7 < self.wall_px.minimum if high
+                   else p.minimum > self.wall_px.maximum + guard + 1e-7
+                   for p in (self.independent_px, *self.simultaneous_px))
+
+
+def _registered_crossing(roles, part, high, guard, contact, peaks, reference, box, slope, d0, d1):
+    from .native_paired_roles import _measured_wall_pairs
+
+    evidence = _measured_wall_pairs(roles, part, high, guard)
+    if evidence is None:
         return None
-    bands = [read for read in flanks if read.ordinal == part.ordinal and read.high != high]
-    if len(bands) != 1 or any(row.stock_px is None for row in bands[0].rays):
+    wall, traces, pairs = evidence
+    if not wall.minimum <= contact[0]-.5 < contact[1]-.5 <= wall.maximum:
         return None
-    band = bands[0]
+
+    # Each independent position box, even one inconsistent with the other
+    # peaks, must force a crossing on its nearest paired original ray. Pick
+    # that ray by distance alone, covering both half-pixel footprints.
+    origins = (*peaks, (reference, box))
+    independent_lo, independent_hi = math.inf, -math.inf
+    for u, x in origins:
+        reach = slope * (1. + min(abs(t-u) for t in traces))
+        independent_lo = min(independent_lo, x.minimum - reach)
+        independent_hi = max(independent_hi, x.maximum + reach)
+    independent = FiniteInterval(independent_lo + d0, independent_hi + d1)
+
+    # Independently, require the entire same-line domain to cross on
+    # *each* of the three paired rays. Never use an empty intersection.
+    simultaneous = []
+    for t in traces:
+        lo = max(x.minimum - slope*(abs(u-t)+1.) for u, x in peaks)
+        hi = min(x.maximum + slope*(abs(u-t)+1.) for u, x in peaks)
+        if lo > hi:
+            return None
+        simultaneous.append(FiniteInterval(lo + d0, hi + d1))
+    proof = RegisteredWallCrossing(wall, contact, traces, pairs, independent, tuple(simultaneous), slope)
+    return proof if proof.beyond(high, guard) else None
+
+
+def _signed_contacts(roles, part, high, guard, band):
     neighbor = roles.compartments[part.ordinal - 1 + (-1 if high else 1)]
     left, right = (neighbor, part) if high else (part, neighbor)
     first, stop = band.wall
@@ -53,18 +102,31 @@ def signed_flank_conflict(roles, part, variants, index, edge, guard, positions, 
             or left.source_normal_extent_px.maximum > first - .5 or right.source_normal_extent_px.minimum < stop - .5
             or any(p.maximum > first - .5 for _, p in left.original_trace_bounds)
             or any(p.minimum < stop - .5 for _, p in right.original_trace_bounds)):
-        return None
+        return False
     scenes = {s.scene_parent_id: s for s in roles.original_scene_rays if s.separate_from_stock}
     for zone, ray in enumerate(band.rays):
         if ray.trace not in traces or spatial_support_region_index(traces, ray.trace) != zone:
-            return None
+            return False
         for key, photo in ((ray.scene_id, part), (ray.neighbor_id, neighbor)):
             scene = scenes.get(key)
             if (scene is None or scene.ordinal != photo.ordinal or scene.trace != ray.trace
                     or scene.region != zone or not scene.cell.left <= ray.trace < scene.cell.right
                     or (scene.cell.bottom - .5 + guard >= first - .5 if photo is left
                         else scene.cell.top - .5 - guard <= stop - .5)):
-                return None
+                return False
+    return True
+
+
+def signed_flank_conflict(roles, part, variants, index, edge, guard, positions, angles, band, height):
+    """Reproduce the physical single-anchor translation, including every possible original peak."""
+    from .native_paired_roles import PairedInteriorWidthConflict
+
+    reference = edge.reference_trace_px
+    high = bool(index % 2) == (roles.direction > 0)
+    if reference != (height - 1) * .5 or any(fit.adjacency_relations for fit in variants):
+        return None
+    if band.ordinal != part.ordinal or band.high == high:
+        return None
 
     # A single registered line must satisfy each pair of raw bands. Give
     # both traces half a pixel and keep the full measured angular envelope.
@@ -116,12 +178,20 @@ def signed_flank_conflict(roles, part, variants, index, edge, guard, positions, 
     span = native.maximum - extent.minimum if high else extent.maximum - native.minimum
     if span + guard + 1e-7 >= minimum:
         return None
-    other = tuple(FiniteInterval(p.minimum + d0, p.maximum + d1)
-                  for p in (envelope(ray.trace, .5) for ray in band.rays))
-    crossing = SignedStockCrossing(band.wall, tuple(row.trace for row in band.rays),
-        tuple((row.scene_id, row.neighbor_id) for row in band.rays), tuple(row.stock_px for row in band.rays),
-        other, slope)
-    if crossing.beyond(high, guard):
+    if all(row.stock_px is not None for row in band.rays):
+        if not _signed_contacts(roles, part, high, guard, band):
+            return None
+        other = tuple(FiniteInterval(p.minimum + d0, p.maximum + d1)
+                      for p in (envelope(ray.trace, .5) for ray in band.rays))
+        crossing = SignedStockCrossing(band.wall, tuple(row.trace for row in band.rays),
+            tuple((row.scene_id, row.neighbor_id) for row in band.rays), tuple(row.stock_px for row in band.rays),
+            other, slope)
+    else:
+        # The original wall has its own geometry and scene pairs. It does
+        # not borrow a missing signed link or infer an extra stock interval.
+        crossing = _registered_crossing(roles, part, high, guard, band.wall, peaks, reference,
+                                        FiniteInterval(lo, hi), slope, d0, d1)
+    if crossing is not None and crossing.beyond(high, guard):
         return PairedInteriorWidthConflict(index, edge.observation_id, roles.direction,
                                             native, extent, minimum, guard, crossing)
     return None

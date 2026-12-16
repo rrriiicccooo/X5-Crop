@@ -516,8 +516,9 @@ def _project_late_local_candidate(
         # This mapping predates the registered measurement pass. Derive
         # relations on its original roles, before adding any local ones.
         relations = derive_candidate_separator_relations(fit, authority, _support.bands, pitch)
+    compatible = not initial_registered_projection or _candidate_model._phase_residual_compatible(fit)
     projected, projection = _projection.project_candidate_to_authorized_direct_roles(
-        _candidate_model._BoundFit(fit, True),
+        _candidate_model._BoundFit(fit, compatible),
         authority,
         facts,
         separator_pairs,

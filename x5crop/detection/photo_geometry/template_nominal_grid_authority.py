@@ -747,6 +747,12 @@ def solve_calibrated_nominal_grid_envelope(
                 scale_interval(relative, direction),
             )
         )
+    # Each role expression is constrained at its own coordinate. Re-adding
+    # independent pitch and phase extrema otherwise loses that constraint,
+    # especially for a single anchor far from the start of the strip.
+    for constraint in ordered_constraints:
+        index = constraint.role_index
+        role_intervals[index] = intersect_interval(role_intervals[index], constraint.full_interval_px)
     if terminal_limit is not None:
         original = role_intervals[-1]
         exterior = (FiniteInterval(original.minimum, max(original.minimum, terminal_limit.limit_px))
