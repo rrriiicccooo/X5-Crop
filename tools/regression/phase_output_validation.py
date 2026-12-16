@@ -105,9 +105,12 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
     if not claims:
         return
     optical = None if divider is None else divider.connected_optical
-    if optical is None or optical.paired_texture is None:
+    texture = None if optical is None else optical.paired_texture
+    separated = None if divider is None else divider.separated_scenes
+    if texture is None and (separated is None or not separated.chain or not divider.roles.paired_scene_parents
+                            or any(isinstance(item, PairedExteriorConflict) for _, item in claims)):
         raise ValueError("paired role conflict lost its original texture and stock reads")
-    reads = optical.paired_texture.terminal_reads
+    reads = () if texture is None else texture.terminal_reads
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     wanted = {item.observation_id for _, item in claims}
     edges = {row["observation_id"]: read_proof(row, BoundaryEdgeObservation)

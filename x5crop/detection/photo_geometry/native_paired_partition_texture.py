@@ -74,7 +74,7 @@ def _scan_end(profiles, high, lattice, edges, raw, length, lower, upper, kernels
     return (matches[0], tuple(depths.values())) if len(matches) == 1 else (None, ())
 
 
-def _terminal_reads(source, shape, lattice, query, template, edges, raw, walls, work, scratch, replay):
+def _terminal_reads(source, shape, lattice, query, template, edges, raw, exterior, work, scratch, replay):
     kernels = optical_compartment_kernels(query)
     _, broad, gap = kernels
     margin = max(template.gap_prior_px.maximum, template.pitch_px.maximum-template.frame_width_px.minimum)
@@ -90,9 +90,7 @@ def _terminal_reads(source, shape, lattice, query, template, edges, raw, walls, 
         return ()
     if source is None and (replay is None or len(replay.ends) != 2):
         raise ValueError("paired partition lost the registered exterior rays")
-    sides = tuple(side for wall in walls for side in wall.sides)
-    lower = np.min([side.outward_rgb_minimum for side in sides], axis=0) - NATIVE_CODE
-    upper = np.max([side.outward_rgb_maximum for side in sides], axis=0) + NATIVE_CODE
+    lower, upper = exterior
     result = []
     for high in (False, True):
         if source is None:
@@ -266,6 +264,42 @@ def _texture_supported(patch, column, color, planes, stock_limit, scanner_limit,
     return True
 
 
+def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, scanner_limit, work, scratch, replay):
+    """Read the paid cells and check any previous observation of the same original patch."""
+    plan = inner + outer
+    facet_count = sum(map(len, planes))
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    short, long = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)//2
+    areas = tuple(box.width * box.height for _, _, _, box, _ in plan)
+    lengths = sum(box.height for _, _, _, box, _ in plan)
+    keep = 8192 + 2048*len(plan) + 12*(sum(areas)+lengths)
+    visits = (8192 + 8192*len(plan) + (512 + 32*facet_count)*sum(areas)
+              + (256 + 96*facet_count + 64*long)*lengths)
+    memory = scratch + keep + 4096*facet_count + (512 + 32*facet_count + 32*long)*max(areas)
+    if not work.reserve(Stage.INTERIOR_SCENE_READ, visits, memory, retain=keep):
+        return None
+    if source is None and (replay is None or len(replay.original_cells) != len(plan)):
+        raise ValueError("paired photo partition lost its paid texture reads")
+    measured = {(box, parent): color for box, parent, color in inventory.original_medians}
+    samples, confirmed, candidates = [], [], []
+    for i, (ordinal, trace, parent, box, region) in enumerate(plan):
+        if source is None:
+            encoded = replay.original_cells[i]
+            patch = _read_rgb(encoded, (box.height, box.width))
+        else:
+            patch = source[box.top:box.bottom, box.left:box.right]
+            encoded = _rgb_bytes(patch)
+        samples.append(encoded)
+        median = np.median(patch.reshape(-1, 3), axis=0)
+        if not np.array_equal(median, measured.get((box, parent), median)):
+            raise ValueError("partition texture disagrees with a registered original cell")
+        column = patch[:, trace-box.left]
+        if _texture_supported(patch, column, median, planes, stock_limit, scanner_limit, short, long):
+            target = confirmed if i < len(inner) else candidates
+            target.append(GuardedSceneRay(ordinal, trace, parent, box, region, _rgb_bytes(column), True))
+    return tuple(samples), confirmed, candidates
+
+
 def measure_paired_partition_texture(source, shape, query, occupancy, inventory, walls, cores,
                                      blocks, stock, work, *, template, edges, raw, all_edges, bands, replay=None):
     """Read and replay independent positive texture. Never infer a boundary from an empty cell."""
@@ -289,50 +323,26 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
     traces = query.trace_positions_px
     middle = tuple((a+b)//2 for a, b in zip(traces, traces[1:]) if b-a > 1)
     lattice = tuple(sorted((*traces, *middle)))
-    ends = _terminal_reads(source, shape, lattice, query, template, edges, raw, walls, work, scratch, replay)
+    sides = tuple(side for wall in walls for side in wall.sides)
+    scanner_limit = np.min([side.outward_rgb_minimum for side in sides], axis=0) - NATIVE_CODE
+    upper = np.max([side.outward_rgb_maximum for side in sides], axis=0) + NATIVE_CODE
+    ends = _terminal_reads(source, shape, lattice, query, template, edges, raw,
+                           (scanner_limit, upper), work, scratch, replay)
     guard = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
     inner, outer = _texture_plan(inventory, cells, lattice, ends, template, shape[0], guard)
-    plan = inner + outer
-    if not plan:
+    if not inner and not outer:
         return PairedPartitionTexture(ends, (), ()) if ends else None
-    facet_count = sum(map(len, planes))
-    scale = query.boundary_axis_scale_px_per_mm.maximum
-    short, long = SPEC.transition_gap_px(scale), SPEC.local_window_px(scale)//2
-    areas = tuple(box.width * box.height for _, _, _, box, _ in plan)
-    lengths = sum(box.height for _, _, _, box, _ in plan)
-    keep = 8192 + 2048*len(plan) + 12*(sum(areas)+lengths)
-    visits = (8192 + 8192*len(plan) + (512 + 32*facet_count)*sum(areas)
-              + (256 + 96*facet_count + 64*long)*lengths)
-    memory = scratch + keep + 4096*facet_count + (512 + 32*facet_count + 32*long)*max(areas)
-    if not work.reserve(Stage.INTERIOR_SCENE_READ, visits, memory, retain=keep):
+    reads = _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, scanner_limit,
+                           work, scratch, replay)
+    if reads is None:
         return PairedPartitionTexture(ends, (), ()) if ends else None
-    if source is None and (replay is None or len(replay.original_cells) != len(plan)):
-        raise ValueError("paired photo partition lost its paid texture reads")
-    scanner_limit = np.min(np.asarray([side.outward_rgb_minimum for wall in walls for side in wall.sides],
-                                      dtype=np.int32), axis=0) - NATIVE_CODE
-    measured = {(box, parent): color for box, parent, color in inventory.original_medians}
-    samples, confirmed, candidates = [], [], []
-    for i, (ordinal, trace, parent, box, region) in enumerate(plan):
-        if source is None:
-            encoded = replay.original_cells[i]
-            patch = _read_rgb(encoded, (box.height, box.width))
-        else:
-            patch = source[box.top:box.bottom, box.left:box.right]
-            encoded = _rgb_bytes(patch)
-        samples.append(encoded)
-        median = np.median(patch.reshape(-1, 3), axis=0)
-        if not np.array_equal(median, measured.get((box, parent), median)):
-            raise ValueError("partition texture disagrees with a registered original cell")
-        column = patch[:, trace-box.left]
-        if _texture_supported(patch, column, median, planes, stock_limit, scanner_limit, short, long):
-            target = confirmed if i < len(inner) else candidates
-            target.append(GuardedSceneRay(ordinal, trace, parent, box, region, _rgb_bytes(column), True))
+    samples, confirmed, candidates = reads
     links, attached = _linked_texture(source, confirmed, candidates, stock_ceiling, scanner_limit,
                                       guard, work, scratch, () if replay is None else replay.links)
     observations = (*confirmed, *attached)
     terminals = measure_paired_terminals(source, shape, query, lattice, len(parts), ends, observations, all_edges,
         bands, raw, stock, work, scratch, replay=() if replay is None else replay.terminal_reads)
-    result = PairedPartitionTexture(ends, tuple(samples), observations, links, terminals)
+    result = PairedPartitionTexture(ends, samples, observations, links, terminals)
     if source is None and result != replay:
         raise ValueError("paired photo partition changed its complete texture evidence")
     return result

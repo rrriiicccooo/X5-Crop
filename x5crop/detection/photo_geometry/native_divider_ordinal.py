@@ -27,6 +27,7 @@ from .native_contact_separator_model import NativeContactExteriorAnchor
 from .native_film_material import paired_stock_color_planes
 from .native_material_compartments import NativeMaterialPartition
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
+from .native_separated_partition import SeparatedPartitionRead, common_exterior, measure_separated_partition
 from .native_material_direct_rails import GuardedRasterColorRead, _connected_raster_stock, reserve_guarded_color_raster
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels, optical_stock_wall
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
@@ -96,6 +97,7 @@ class DividerOrdinalMeasurement:
     stock_faces: tuple[DividerStockFaceRead, ...] = ()
     single_scene: SingleSceneRead | None = None
     divider_scenes: tuple[DividerSceneRead, ...] = ()
+    separated_scenes: SeparatedPartitionRead | None = None
 
     @property
     def width_evidence(self):
@@ -212,6 +214,14 @@ class DividerOrdinalMeasurement:
         reads = () if texture is None else texture.terminal_reads
         if self.roles.paired_scanner_boundaries != paired_scanner_boundaries(reads):
             raise ValueError("scanner boundary roles lost their original paired stock crossing")
+        separated = self.separated_scenes
+        if separated is not None:
+            if (self.stock is None or self.paired_scenes is None or optical is not None
+                    or common_exterior(self.dividers) is None or self.paired_scenes.shared_wall_cells
+                    or self.paired_scenes.geometry.unassigned or separated.chain and (
+                        len(separated.chain) != len(self.partition.compartments) or not self.roles.paired_scene_parents)):
+                raise ValueError("separated scenes lost their complete measured stock partition")
+            texture = separated if separated.chain else None
         if self.roles.paired_scene_parents != paired_scene_parents(texture, self.partition.compartments):
             raise ValueError("interior width roles lost their original three-region photo witnesses")
         if (self.roles.terminal_strip_spans != terminal_spans or terminal_spans and (
@@ -697,7 +707,9 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
                                        GuardedDividerEvidenceWork(work, *scope_work))
     divider_scenes, roles = measure_divider_scene_pairs(source, query, occupancy, scenes, records, masks,
         raw_bands, all_edges, raw, planes, maximum_gap, roles, GuardedDividerEvidenceWork(work, *scope_work))
+    separated, roles = measure_separated_partition(source, source.shape[:2], query, occupancy, scenes,
+        records, reference, template, sequence_edges, raw, roles, GuardedDividerEvidenceWork(work, *scope_work))
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
                                     paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces,
-                                    divider_scenes=divider_scenes)
+                                    divider_scenes=divider_scenes, separated_scenes=separated)

@@ -93,23 +93,28 @@ def measure_guarded_scene_rays(pixels, query, partition, cells, stock, faces, te
     return _measure_scene_plan(pixels, query, plan, (stock, *faces.references), exterior, work, scratch, replay)
 
 
-def _interior_scene_plan(parts, cells, traces):
-    """Keep the outermost occupied cell in each eighth of a measured compartment on each trace."""
+def _interior_scene_plan(parts, cells, traces, *, both_extremes=False):
+    """Keep the outermost cell per eighth, optionally sampling both limits of each interval."""
     plan = []
     for part in parts:
         extent = part.source_normal_extent_px
         choices = {}
         for index in part.witness_indices:
-            parent, box = cells[index]
+            _, box = cells[index]
             bucket = int(8 * ((box.top + box.bottom - 1) * .5 - extent.minimum)
                          / (extent.maximum - extent.minimum))
             for trace in traces[bisect_left(traces, box.left):bisect_left(traces, box.right)]:
                 key = (trace, bucket)
-                depth = box.bottom if bucket < 4 else -box.top
-                if key not in choices or depth < choices[key][0]:
-                    choices[key] = depth, parent, box
-        for (trace, _), (_, parent, box) in sorted(choices.items()):
-            plan.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
+                pair = choices.setdefault(key, [index, index])
+                if box.bottom < cells[pair[0]][1].bottom:
+                    pair[0] = index
+                if box.top > cells[pair[1]][1].top:
+                    pair[1] = index
+        for (trace, bucket), (first, last) in sorted(choices.items()):
+            indices = (first, last) if both_extremes and first != last else (first if bucket < 4 else last,)
+            for index in indices:
+                parent, box = cells[index]
+                plan.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
     return tuple(plan)
 
 

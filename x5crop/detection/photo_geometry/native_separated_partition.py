@@ -1,0 +1,177 @@
+"""Prove distinct scene identities between stock walls even with spare film at an end."""
+
+from dataclasses import dataclass, replace
+import math
+
+import numpy as np
+
+from ...domain import FiniteInterval, ObservationId
+from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .native_aperture_raster import _scene_candidate_cells
+from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+from .native_compartment_work import NativeCompartmentStage as Stage
+from .native_film_material import paired_stock_color_planes
+from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan
+from .native_paired_partition_texture import PairedScanEnd, _terminal_reads, _texture_cells
+from .native_paired_roles import paired_scene_parents
+
+
+@dataclass(frozen=True, slots=True)
+class SeparatedPartitionRead:
+    ends: tuple[PairedScanEnd, ...]
+    donor_rgb_hex: str = ""
+    original_cells: tuple[str, ...] = ()
+    confirmed: tuple[GuardedSceneRay, ...] = ()
+    chain: tuple[ObservationId, ...] = ()
+
+    def __post_init__(self):
+        if (len(self.ends) != 2 or len(self.confirmed) > len(self.original_cells)
+                or self.original_cells and not self.donor_rgb_hex
+                or any(not ray.separate_from_stock for ray in self.confirmed)
+                or self.chain and (len(self.chain) < 3 or len(set(self.chain)) != len(self.chain)
+                    or any(end.exterior_edge is None for end in self.ends)
+                    or self.ends[0].exterior_edge == self.ends[1].exterior_edge
+                    or not set(enumerate(self.chain, 1)) <= {(r.ordinal, r.scene_parent_id) for r in self.confirmed})):
+            raise ValueError("separate photos require distinct original scenes and two measured scanner ends")
+
+
+def common_exterior(walls):
+    if len(walls) < 2 or any(not w.used_optical_rails or w.exterior_anchor is None for w in walls):
+        return None
+    colors = {w.exterior_anchor.exterior_rgb for w in walls}
+    return next(iter(colors)) if len(colors) == 1 else None
+
+
+def _scene_chain(rays, count, maximum_width, transverse, guard):
+    """Even the widest tilted photo cannot contain two consecutive whole witnesses."""
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    limit = maximum_width + 2 * (transverse * slope + guard) + 1e-7
+    groups = [[] for _ in range(count)]
+    for ray in rays:
+        if not ray.separate_from_stock or not 1 <= ray.ordinal <= count:
+            return ()
+        groups[ray.ordinal-1].append(ray)
+    past = -math.inf
+    chain = []
+    for group in groups:
+        # Earliest possible finish leaves the most room for every following witness.
+        first = min((r for r in group if r.cell.top - past > limit),
+                    key=lambda r: r.cell.bottom, default=None)
+        if first is None:
+            return ()
+        past = first.cell.bottom
+        chain.append(first.scene_parent_id)
+    return tuple(chain) if len(set(chain)) == count else ()
+
+
+def _sampling_regions(parts, ends, length, template, gap):
+    """Limit the search near the first and last wall. These are never aperture limits."""
+    if (len(ends) != 2 or any(e.exterior_edge is None for e in ends)
+            or ends[0].exterior_edge == ends[1].exterior_edge):
+        return ()
+    head = max(past for _, past in ends[0].signed_depths) + gap - .5
+    tail = length - max(past for _, past in ends[1].signed_depths) - gap - .5
+    first = parts[0].source_normal_extent_px.maximum
+    last = parts[-1].source_normal_extent_px.minimum
+    width = template.frame_width_px.minimum
+    if (min(first-head, tail-last) < width or max(first-head, tail-last) <= template.pitch_px.maximum
+            or any(p.source_normal_extent_px.width < width for p in parts[1:-1])):
+        return ()
+    return (FiniteInterval(first-width, first), *(p.source_normal_extent_px for p in parts[1:-1]),
+            FiniteInterval(last, last+width))
+
+
+def _donor(source, shape, query, stock, work, scratch, replay):
+    """Re-read a wider ribbon around the same donor, checking the full overlapping RGB."""
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    inner = stock.sample_radius
+    outer = (SPEC.broad_material_window_px(scale)-1)//2
+    windows = stock.normal_windows
+    if (inner != (SPEC.local_window_px(scale)-1)//2 or inner >= outer or not windows
+            or any(not outer <= t < shape[1]-outer or not 0 <= a < b <= shape[0] for t, a, b in windows)):
+        return "", (), None
+    rows = sum(b-a for _, a, b in windows)
+    sites = rows*(2*outer+1)
+    keep = 8192 + 12*sites
+    if not work.reserve(Stage.FILM_REFERENCE, 8192 + 128*rows*rows + 256*sites,
+                        scratch + keep + 65536*rows + 256*sites, retain=keep):
+        return "", (), None
+    if source is None:
+        if replay is None:
+            raise ValueError("separated photo scenes lost their original color reference")
+        encoded = replay.donor_rgb_hex
+        pixels = _read_rgb(encoded, (rows, 2*outer+1))
+    else:
+        pixels = np.concatenate([source[a:b, t-outer:t+outer+1] for t, a, b in windows])
+        encoded = _rgb_bytes(pixels)
+    center = pixels[:, outer-inner:outer+inner+1]
+    if not np.array_equal(center, _read_rgb(stock.original_rgb_hex, (rows, 2*inner+1))):
+        raise ValueError("separated photo scenes changed their measured film donor")
+    planes = [np.asarray(stock.planes)]
+    for sample in (center, pixels):
+        hull = paired_stock_color_planes(np.median(sample, axis=1))
+        if not hull:
+            return encoded, (), None
+        planes.append(np.asarray(hull))
+    return encoded, tuple(planes), center.max(axis=(0, 1)).astype(np.int32) + NATIVE_CODE
+
+
+def measure_separated_partition(source, shape, query, occupancy, inventory, walls, stock, template,
+                               edges, raw, roles, work, *, replay=None):
+    """Only the existing interior width test consumes the new scene identities."""
+    geometry = inventory.geometry
+    parts = geometry.compartments
+    count = len(parts)
+    if (count < 3 or count != template.count or len(walls) != count-1 or inventory.shared_wall_cells
+            or stock.sample_radius != (SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum)-1)//2
+            or geometry.unassigned or any(a.source_normal_extent_px != b.source_normal_extent_px
+                for a, b in zip(parts, roles.compartments, strict=True))
+            or max(parts[0].source_normal_extent_px.width, parts[-1].source_normal_extent_px.width)
+            <= template.pitch_px.maximum):
+        return None, roles
+    exterior = common_exterior(walls)
+    if exterior is None:
+        return None, roles
+    traces = query.trace_positions_px
+    n, k = occupancy.occupied_cell_count, len(traces)
+    planning = 8192 + 256*(n*(2*k+1) + 16*count*k + len(stock.normal_windows) + len(edges))
+    scratch = 16384 + 1024*n + 32768*count*k + 4096*len(stock.planes)
+    if not work.reserve(Stage.GUARDED_SCENE_RAYS, planning, scratch):
+        return None, roles
+    middle = tuple((a+b)//2 for a, b in zip(traces, traces[1:]) if b-a > 1)
+    lattice = tuple(sorted((*traces, *middle)))
+    scanner = np.asarray(exterior, dtype=np.int32)
+    limits = (scanner-NATIVE_CODE, scanner+NATIVE_CODE)
+    ends = _terminal_reads(source, shape, lattice, query, template, edges, raw, limits, work, scratch, replay)
+    if not ends:
+        return None, roles
+    result = SeparatedPartitionRead(ends)
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    regions = _sampling_regions(parts, ends, shape[0], template, SPEC.transition_gap_px(scale))
+    if not regions:
+        return result, roles
+    cells = _scene_candidate_cells(occupancy, (), query, source_limits=(0, shape[0]))
+    # Sampling changes neither the original material partition nor its protected extents.
+    selected = tuple(replace(part, source_normal_extent_px=span, witness_indices=tuple(
+        i for i in part.witness_indices if cells[i][1].top-.5 >= span.minimum
+        and cells[i][1].bottom-.5 <= span.maximum)) for part, span in zip(parts, regions, strict=True))
+    plan = _interior_scene_plan(selected, cells, traces, both_extremes=True)
+    if len({row[0] for row in plan}) != count:
+        return result, roles
+    encoded, planes, stock_limit = _donor(source, shape, query, stock, work, scratch, replay)
+    result = replace(result, donor_rgb_hex=encoded)
+    if not planes:
+        return result, roles
+    scratch += 256*sum(map(len, planes[1:]))
+    read = _texture_cells(source, query, inventory, plan, (), planes, stock_limit, limits[0], work, scratch, replay)
+    if read is None:
+        return result, roles
+    samples, confirmed, _ = read
+    result = replace(result, original_cells=samples, confirmed=tuple(confirmed))
+    parents = paired_scene_parents(result, parts)
+    if not parents:
+        return result, roles
+    chain = _scene_chain(confirmed, count, template.frame_width_px.maximum, shape[1], SPEC.local_window_px(scale)//2)
+    if not chain:
+        return result, roles
+    return replace(result, chain=chain), replace(roles, paired_scene_parents=parents)
