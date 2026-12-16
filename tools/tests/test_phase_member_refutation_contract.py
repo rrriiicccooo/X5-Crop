@@ -25,7 +25,7 @@ from x5crop.detection.photo_geometry.template_native_grid_association import (
 from x5crop.detection.photo_geometry.template_phase_output import (
     CompletePhaseOutputProof, PhaseMemberDisposition, PhaseMemberOutputGap, PhaseMemberOutputProof,
     PhaseMemberOutputWork, PhaseScopeOutputProof, PhaseMemberCrossInput, PhaseMemberCrossCompetition,
-    PhaseMemberCrossContext, _build_complete_phase_output, _common_member_windows,
+    PhaseMemberCrossContext, _build_complete_phase_output, _common_member_windows, _member_work_units,
 )
 from x5crop.detection.photo_geometry.template_output_qualification import (
     output_qualification_work_bound, output_qualification_bytes_bound,
@@ -159,7 +159,8 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
         self.assertEqual(len(outputs), 3)
         scoped = PhaseScopeOutputProof(scope.scope_id, 3, size, outputs, None, size.work_units + spent,
                                       ((scope.scope_id, 2),))
-        complete = CompletePhaseOutputProof((scope,), all_members, outputs, None, size.work_units + spent, 0, False,
+        total = size.work_units + spent + sum(_member_work_units(p.work, 6) for p in all_members)
+        complete = CompletePhaseOutputProof((scope,), all_members, outputs, None, total, 0, False,
             common_work_units=size.work_units + spent, source_size_proof=size, scope_outputs=(scoped,))
         self.assertEqual(complete.state, EvidenceState.SUPPORTED)
         self.assertEqual(len(complete.members), 3)
@@ -231,8 +232,9 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
         size = prove_common_source_size(initial, keys, (None, None), (None, None), (None, None), ())
         scoped = PhaseScopeOutputProof(scope.scope_id, fit.template.count, size, (), "unknown members", size.work_units,
                                       ((scope.scope_id, 0),))
-        complete = CompletePhaseOutputProof((scope,), members, (), "unknown members", size.work_units,
-            0, False, source_size_proof=size, scope_outputs=(scoped,))
+        total = size.work_units + sum(_member_work_units(p.work, len(fit.role_bindings)) for p in members)
+        complete = CompletePhaseOutputProof((scope,), members, (), "unknown members", total,
+            0, False, common_work_units=size.work_units, source_size_proof=size, scope_outputs=(scoped,))
         self.assertEqual(complete.refuted_member_keys, ((scope.scope_id, 0),))
         self.assertEqual(complete.common_member_keys, keys)
         self.assertEqual(len(complete.members), 3)
