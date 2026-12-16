@@ -108,5 +108,12 @@ class PairedTerminalContract(unittest.TestCase):
         member.compartment_role_conflicts = (replace(conflict, role_index=0),)
         with self.assertRaises(ValueError):
             replay()
+        member.compartment_role_conflicts = (conflict,)
+        divider.connected_optical = None
+        divider.separated_scenes = Record(chain=self.keys)
+        divider.roles.paired_scene_parents = self.keys
+        # A complete interior scene order grants no scanner contact.
+        with self.assertRaisesRegex(ValueError, "original texture and stock reads"):
+            replay()
         line.physical_position_offset_px = FiniteInterval.exact(1.)
         self.assertIsNone(check(fit())[0])
