@@ -732,6 +732,33 @@ class TemplateOutputSupportContractTest(unittest.TestCase):
             self.assertLessEqual(mixed_risk.top_expansion_px, risk.top_expansion_px + 1e-8)
             self.assertLessEqual(mixed_risk.bottom_expansion_px, risk.bottom_expansion_px + 1e-8)
 
+    def test_only_identical_axis_inputs_reuse_initial_protection(self) -> None:
+        from unittest.mock import patch
+        from x5crop.detection.photo_geometry import template_output as output
+
+        placement = _enclosing_support_placement(frame_width_px=300.0)
+        frame = placement.frames[0]
+        sequence = ((90.0, 380.0), (90.0, 420.0))
+        support = ((25.0, 275.0, -0.02), (30.0, 278.0, 0.01), (28.0, 282.0, 0.03))
+        vertices = tuple(JointFrameState(*pair, *cross) for pair in sequence for cross in support)
+        # After the product, repeat one pair with only a different slope, then
+        # a different lower edge. An index in the first block is not proof.
+        states = vertices + (replace(vertices[0], enclosing_support_slope=0.0),
+                             replace(vertices[1], bottom_at_lane_reference_px=281.0))
+        separate = tuple(JointFrameState(*(float.fromhex(x.hex()) for x in (
+            s.sequence_start_px, s.sequence_end_px, s.top_at_lane_reference_px,
+            s.bottom_at_lane_reference_px, s.enclosing_support_slope))) for s in states)
+        expected = _frame_boundary_residuals(placement, frame, separate)
+        with patch.object(output, '_sequence_raw_outward_departure',
+                          wraps=output._sequence_raw_outward_departure) as longitudinal, \
+                patch.object(output, '_support_cross_outward_departure_px',
+                             wraps=output._support_cross_outward_departure_px) as transverse:
+            actual = _frame_boundary_residuals(placement, frame, states)
+        self.assertEqual(longitudinal.call_count, 2 * 3)
+        self.assertEqual(transverse.call_count, 2 * (len(support) + 2))
+        self.assertEqual(repr(actual), repr(expected))
+        self.assertEqual(actual, _frame_boundary_residuals(placement, frame, states, reuse_support_departures=True))
+
     def test_support_direction_span_is_specific_to_each_sequence_state(self) -> None:
         placement = _enclosing_support_placement(frame_width_px=300.0)
         original = placement.frames[0]

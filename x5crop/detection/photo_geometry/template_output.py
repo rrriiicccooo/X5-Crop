@@ -157,12 +157,12 @@ def _state_footprint(
     else:
         expansions = _NO_BOUNDARY_EXPANSION
     direction = placement.sequence_fit.template.direction
-    start = line_at_state(
-        BoundaryRole.START, state.sequence_start_px - direction * expansions[BoundaryRole.START], None,
-    )
-    end = line_at_state(
-        BoundaryRole.END, state.sequence_end_px + direction * expansions[BoundaryRole.END], None,
-    )
+    if isinstance(expansions, _EnclosingProtection):
+        start_pad, end_pad = expansions.start, expansions.end
+    else:
+        start_pad, end_pad = expansions[BoundaryRole.START], expansions[BoundaryRole.END]
+    start = line_at_state(BoundaryRole.START, state.sequence_start_px - direction * start_pad, None)
+    end = line_at_state(BoundaryRole.END, state.sequence_end_px + direction * end_pad, None)
     if isinstance(expansions, _EnclosingProtection):
         # Each corner carries its own outward extrapolation. The chord
         # between them encloses the convex outward error at every trace.
@@ -249,10 +249,7 @@ def _maximum_same_state_cross_alignment_padding_px(
         != OutputBoundaryUse.ENCLOSING_SUPPORT_PAIR
     ):
         return None
-    return max(
-        residuals[BoundaryRole.TOP] + residuals[BoundaryRole.BOTTOM]
-        for residuals in protected_states
-    )
+    return max(residuals.top + residuals.bottom for residuals in protected_states)
 
 
 def _line_outward_expansion_px(
@@ -293,19 +290,28 @@ def _enclosing_support_aperture_risk(
     return _support_window_risk(placement, frame, _support_positions(states), requested, len(states))
 
 
+def _same_sequence_factor(first, state):
+    return (state.sequence_start_px is first.sequence_start_px
+            and state.sequence_end_px is first.sequence_end_px)
+
+
+def _same_cross_factor(first, state):
+    return (state.top_at_lane_reference_px is first.top_at_lane_reference_px
+            and state.bottom_at_lane_reference_px is first.bottom_at_lane_reference_px
+            and state.enclosing_support_slope is first.enclosing_support_slope)
+
+
+def _cross_factor_stride(states):
+    return next((i for i, state in enumerate(states)
+                 if not _same_sequence_factor(states[0], state)), len(states))
+
+
 def _support_positions(states):
     """Skip only the identical Cross factors of a Cartesian projection."""
-    first = states[0]
-    stride = next((i for i, state in enumerate(states)
-                   if state.sequence_start_px is not first.sequence_start_px
-                   or state.sequence_end_px is not first.sequence_end_px), len(states))
+    stride = _cross_factor_stride(states)
     for i, state in enumerate(states):
-        if i >= stride:
-            previous = states[i % stride]
-            if (state.top_at_lane_reference_px is previous.top_at_lane_reference_px
-                    and state.bottom_at_lane_reference_px is previous.bottom_at_lane_reference_px
-                    and state.enclosing_support_slope is previous.enclosing_support_slope):
-                continue
+        if i >= stride and _same_cross_factor(states[i % stride], state):
+            continue
         yield state.top_at_lane_reference_px, state.bottom_at_lane_reference_px, state.enclosing_support_slope
 
 
@@ -682,55 +688,75 @@ def _frame_boundary_residuals(
     departures: list[dict[BoundaryRole, float]] = []
     slopes: list[dict[BoundaryRole, float]] = []
     source_positions: list[dict[BoundaryRole, float]] = []
-    for state in states:
-        base = {role: PIXEL_CENTER_EXTENT_PX for role in _ROLES}
-        signed_departures = {role: 0.0 for role in _ROLES}
-        state_slopes = dict(cross_slopes)
-        for boundary, position in ((frame.start, state.sequence_start_px), (frame.end, state.sequence_end_px)):
-            extent, slope = sequence_extents[boundary.role]
-            departure = (
-                0.0 if extent is None else _sequence_outward_departure(
-                    boundary.role, extent, position, direction,
+    # Joint projection repeats immutable factors, sometimes in an incomplete
+    # product. Reuse only the initial one-axis values, before trace admission
+    # couples the axes. The closure below mutates separate ledgers per state.
+    stride = _cross_factor_stride(states)
+    for index, state in enumerate(states):
+        if index and _same_sequence_factor(states[index - 1], state):
+            base = bases[-1].copy()
+            signed_departures = departures[-1].copy()
+            state_slopes = slopes[-1].copy()
+        else:
+            base = {role: PIXEL_CENTER_EXTENT_PX for role in _ROLES}
+            signed_departures = {role: 0.0 for role in _ROLES}
+            state_slopes = dict(cross_slopes)
+            for boundary, position in ((frame.start, state.sequence_start_px), (frame.end, state.sequence_end_px)):
+                extent, slope = sequence_extents[boundary.role]
+                departure = (
+                    0.0 if extent is None else _sequence_outward_departure(
+                        boundary.role, extent, position, direction,
+                    )
                 )
-            )
-            raw_departure = _sequence_raw_outward_departure(frame,boundary,state,direction)
-            if raw_departure is not None:
-                # Every dense raw interval remains protected. An inferred
-                # opposite shares this same parent's exact W state: subtract
-                # the direct parent's state once, instead of combining an
-                # independent full-W shift with an already shifted state.
-                departure = max(departure,raw_departure)
-            if boundary.role in terminal_extents:
-                departure = max(departure, _sequence_outward_departure(
-                    boundary.role, terminal_extents[boundary.role], position, direction))
-            if boundary.role in scoped_extrapolations:
-                for observed in scoped_extrapolations[boundary.role]:
-                    departure = max(departure, _sequence_outward_departure(boundary.role, observed, position, direction))
-            elif orientation_slope > 0.0:
-                departure = max(departure, orientation_slope * cross_span.width / 2.0)
-            signed_departures[boundary.role] = departure
-            base[boundary.role] += max(0.0, departure)
-            state_slopes[boundary.role] = max(slope, orientation_slope)
-        sources = {}
-        for role, binding in bindings.items():
-            source_position = (state.top_at_lane_reference_px if binding.role == BoundaryRole.TOP
-                               else state.bottom_at_lane_reference_px)
-            sources[role] = source_position
-            if enclosing:
-                state_slope = float(state.enclosing_support_slope)
-                departure = cross_departure(role, state, state_slope)
-                extrapolation = direction_departure(role, state_slope, sequence_span)
-                signed_departures[role] = departure
-                base[role] += departure + extrapolation
-                limits = support_limits[role]
-                state_slopes[role] = 0.0 if limits is None else max(
-                    abs(limits[2] - state_slope), abs(limits[3] - state_slope))
-            elif cross_positions[role]:
-                positions = cross_positions[role]
-                departure = (source_position - min(positions) if role == BoundaryRole.TOP
-                             else max(positions) - source_position)
-                signed_departures[role] = departure
-                base[role] += max(0.0, departure)
+                raw_departure = _sequence_raw_outward_departure(frame, boundary, state, direction)
+                if raw_departure is not None:
+                    # Every dense raw interval remains protected. An inferred
+                    # opposite shares this same parent's exact W state: subtract
+                    # the direct parent's state once, instead of combining an
+                    # independent full-W shift with an already shifted state.
+                    departure = max(departure, raw_departure)
+                if boundary.role in terminal_extents:
+                    departure = max(departure, _sequence_outward_departure(
+                        boundary.role, terminal_extents[boundary.role], position, direction))
+                if boundary.role in scoped_extrapolations:
+                    for observed in scoped_extrapolations[boundary.role]:
+                        departure = max(departure, _sequence_outward_departure(boundary.role, observed, position, direction))
+                elif orientation_slope > 0.0:
+                    departure = max(departure, orientation_slope * cross_span.width / 2.0)
+                signed_departures[boundary.role] = departure
+                base[boundary.role] += max(0.0, departure)
+                state_slopes[boundary.role] = max(slope, orientation_slope)
+
+        previous = index % stride
+        if index >= stride and _same_cross_factor(states[previous], state):
+            sources = source_positions[previous]
+            for role in bindings:
+                base[role] = bases[previous][role]
+                signed_departures[role] = departures[previous][role]
+                state_slopes[role] = slopes[previous][role]
+        else:
+            sources = {}
+            for role, binding in bindings.items():
+                source_position = (state.top_at_lane_reference_px if binding.role == BoundaryRole.TOP
+                                   else state.bottom_at_lane_reference_px)
+                sources[role] = source_position
+                base[role] = PIXEL_CENTER_EXTENT_PX
+                signed_departures[role] = 0.0
+                if enclosing:
+                    state_slope = float(state.enclosing_support_slope)
+                    departure = cross_departure(role, state, state_slope)
+                    extrapolation = direction_departure(role, state_slope, sequence_span)
+                    signed_departures[role] = departure
+                    base[role] += departure + extrapolation
+                    limits = support_limits[role]
+                    state_slopes[role] = 0.0 if limits is None else max(
+                        abs(limits[2] - state_slope), abs(limits[3] - state_slope))
+                elif cross_positions[role]:
+                    positions = cross_positions[role]
+                    departure = (source_position - min(positions) if role == BoundaryRole.TOP
+                                 else max(positions) - source_position)
+                    signed_departures[role] = departure
+                    base[role] += max(0.0, departure)
         bases.append(base)
         departures.append(signed_departures)
         slopes.append(state_slopes)
@@ -1191,7 +1217,15 @@ def _output_footprint_from_geometry(
         for state, expansions in zip(projection.states_for_frame(lane_ordinal), protected, strict=True):
             expansions[BoundaryRole.BOTTOM] = min(expansions[BoundaryRole.BOTTOM],
                                                    limit - state.bottom_at_lane_reference_px)
-    local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
+    if isinstance(protected[0], _EnclosingProtection):
+        local_residuals = {
+            BoundaryRole.START: max(state.start for state in protected),
+            BoundaryRole.END: max(state.end for state in protected),
+            BoundaryRole.TOP: max(state.top for state in protected),
+            BoundaryRole.BOTTOM: max(state.bottom for state in protected),
+        }
+    else:
+        local_residuals = {role: max(state[role] for state in protected) for role in _ROLES}
     mandatory = _footprint(placement, frame, projection, apply_residual=True, protected_states=protected)
     native_protection = None
     if native_compartment_limits is not None:
