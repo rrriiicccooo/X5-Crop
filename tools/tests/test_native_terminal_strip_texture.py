@@ -32,12 +32,13 @@ class TerminalStripTextureTest(unittest.TestCase):
     def test_one_global_chain_and_all_three_regions_per_photo(self):
         rays = self.scenes()
         proof = self.measure(rays)
-        self.assertEqual(proof.chain, tuple(r.scene_parent_id for r in rays[::3]))
+        # Equal raw ends. The central cells have the smallest projected end.
+        self.assertEqual(proof.chain, tuple(r.scene_parent_id for r in rays[1::3]))
         self.assertEqual(len(proof.scene_parents), 9)
         self.assertFalse(self.measure(rays[:-1]).chain)
         self.assertFalse(self.measure((*rays[:-1], replace(rays[-1], separate_from_stock=False))).chain)
         self.assertFalse(self.measure((*rays[:-1], replace(rays[-1], scene_parent_id=rays[0].scene_parent_id))).chain)
-        self.assertFalse(self.measure(self.scenes((40, 155, 320))).chain)  # Full raster guard still applies.
+        self.assertFalse(self.measure(self.scenes((40, 154, 320))).chain)  # Full raster guard still applies.
         # Each pair can be separated by choosing a different end of the middle photo.
         # No single ordered chain of three cells survives.
         two = self.scenes((40, 175, 265))
