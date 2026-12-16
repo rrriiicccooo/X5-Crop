@@ -8,7 +8,8 @@ from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_paired_partition_texture import (
-    PairedScanEnd, _linked_texture, _scan_end, _texture_plan, _texture_supported,
+    PairedPartitionTexture, PairedScanEnd, _linked_texture, _regional_chains, _scan_end, _texture_plan,
+    _texture_supported, _wall_side_cells,
 )
 from x5crop.detection.photo_geometry.native_film_material import paired_stock_color_planes
 from x5crop.detection.photo_geometry.native_material_compartments import NativeMaterialCompartment
@@ -21,6 +22,45 @@ def budget(visits=10**7):
 
 
 class PairedPartitionTextureTest(unittest.TestCase):
+    def test_regional_chains_keep_exact_cells_and_never_mix_regions_or_supply_scan_limits(self):
+        rays = tuple(GuardedSceneRay(i, x, ObservationId(f"patch:{k}:{i}"),
+            Box(x, top, x+5, top+10), k, "ff", True)
+            for k, x in enumerate((5, 50, 90)) for i, top in ((1, 10), (1, 30), (2, 180), (3, 330), (3, 350)))
+        def chains(rows=rays, width=100.):
+            return _regional_chains(rows, 3, width, 100, 4)
+        found = chains()
+        self.assertEqual(found[:2], ((0, 2, 3), (1, 2, 4)))
+        ends = (PairedScanEnd("ff", None, ()),) * 2
+        proof = PairedPartitionTexture(ends, ("ff",)*len(rays), rays, regional_chains=found)
+        self.assertEqual(proof.bound_rays, tuple(r for i, r in enumerate(rays) if i % 5 in (1, 2, 3)))
+        # An outer cell with the same parent cannot replace the selected inner one.
+        self.assertFalse(chains(rays[:-5]))
+        self.assertFalse(chains(width=160.))
+        self.assertFalse(chains((*rays[:7], replace(rays[7], scene_parent_id=rays[2].scene_parent_id), *rays[8:])))
+        with self.assertRaises(ValueError):
+            replace(proof, regional_chains=found[:-1])
+        with self.assertRaises(ValueError):
+            replace(proof, regional_chains=(found[2], *found[1:]))
+        with self.assertRaises(ValueError):
+            replace(proof, links=("ff",))
+
+    def test_inward_read_needs_whole_cells_and_no_unassigned_or_shared_content(self):
+        cells = tuple((ObservationId(f"patch:{y}"), Box(0, y, 20, y+10)) for y in (100, 120, 420, 480))
+        parts = tuple(NativeMaterialCompartment(i, FiniteInterval(a, b), (), witnesses)
+                      for i, a, b, witnesses in ((1, 0., 200., (0, 1)), (2, 201., 399., ()), (3, 400., 600., (2, 3))))
+        geometry = Record(compartments=parts, unassigned=())
+        inventory = Record(geometry=geometry, shared_wall_cells=())
+        def plan():
+            return _wall_side_cells(inventory, cells, (10,), 100., 100, 5)
+        # The two fully assigned cells just outside the inward band cannot
+        # be truncated to fit. No scene is inferred between either cell and a wall.
+        self.assertEqual(tuple(row[3].top for row in plan()), (120, 420))
+        inventory.shared_wall_cells = (0,)
+        self.assertFalse(plan())
+        inventory.shared_wall_cells = ()
+        geometry.unassigned = (1,)
+        self.assertFalse(plan())
+
     def test_scan_end_requires_unambiguous_signed_original_contacts_and_every_supplement(self):
         traces = (3, 6, 9, 12, 15)
         rgb = np.full((5, 30, 3), 700, dtype=np.uint16)

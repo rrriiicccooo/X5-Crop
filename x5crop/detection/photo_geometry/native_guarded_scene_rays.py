@@ -2,6 +2,7 @@
 
 from bisect import bisect_left
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
@@ -40,6 +41,34 @@ class NativeSameTraceSceneRoleRefutation:
                 or tuple(item.scene.region for item in self.conflicts) != (0, 1, 2)
                 or any(not item.scene.separate_from_stock or not item.transition_ids for item in self.conflicts)):
             raise ValueError("same-ray role refutation requires three independent original scene reads")
+
+
+def separated_scene_rays(rays, count, maximum_width, transverse, guard, *, reverse=False):
+    """Even the widest tilted photo cannot contain two consecutive whole witnesses."""
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    limit = maximum_width + 2 * (transverse * slope + guard) + 1e-7
+    groups = [[] for _ in range(count)]
+    for ray in rays:
+        if not ray.separate_from_stock or not 1 <= ray.ordinal <= count:
+            return ()
+        groups[ray.ordinal-1].append(ray)
+    past = math.inf if reverse else -math.inf
+    chain = []
+    for group in reversed(groups) if reverse else groups:
+        # Leave the most room for each following witness in the direction of travel.
+        if reverse:
+            first = max((r for r in group if past - r.cell.bottom > limit),
+                        key=lambda r: r.cell.top, default=None)
+        else:
+            first = min((r for r in group if r.cell.top - past > limit),
+                        key=lambda r: r.cell.bottom, default=None)
+        if first is None:
+            return ()
+        past = first.cell.top if reverse else first.cell.bottom
+        chain.append(first)
+    if reverse:
+        chain.reverse()
+    return tuple(chain) if len({r.scene_parent_id for r in chain}) == count else ()
 
 
 def _plan_scene_rays(compartments, cells, traces):

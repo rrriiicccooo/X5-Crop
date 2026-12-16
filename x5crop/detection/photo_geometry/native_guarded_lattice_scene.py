@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 import math
 
-from ...domain import FiniteInterval, ObservationId
+from ...domain import Box, FiniteInterval, ObservationId
 from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT
 from .native_guarded_scene_rays import GuardedSceneRay
 from .observation_types import BoundaryEdgeMeasurementBasis
@@ -156,6 +156,18 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
         return ()
     envelope, slope, offset_lo, offset_hi = bounds
     increasing = bool(index % 2) == (roles.direction > 0)
+    optical = getattr(guarded, 'connected_optical', None)
+    if (optical is not None and optical.paired_texture is not None and optical.paired_texture.regional_chains
+            and index in (0, 2 * len(roles.compartments) - 1)):
+        # An outward binding must also leave too little room for the narrowest
+        # complete frame between this edge and the measured stock wall. Never
+        # use the unregistered end of the scan as a limit.
+        extent = roles.compartments[-1 if increasing else 0].source_normal_extent_px
+        far = project_cell_box(envelope, slope, Box(0, 0, guarded.source_shape[1], 1))
+        span = (far.maximum + offset_hi - extent.minimum if increasing
+                else extent.maximum - far.minimum - offset_lo)
+        if any(f.adjacency_relations or span + guard + 1e-7 >= f.template.frame_width_px.minimum for f in variants):
+            return ()
     selected = {}
     for scene in rays:
         if scene.region in selected or not scene.separate_from_stock:

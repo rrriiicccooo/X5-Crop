@@ -17,7 +17,7 @@ from x5crop.detection.photo_geometry.native_divider_terminal_scene import _attac
 from x5crop.detection.photo_geometry.native_separator_face_extension import _original_face
 from x5crop.detection.photo_geometry.native_strip_registration import (
     closed_dark_bands, missing_stock_windows, paired_stock_cores, paired_stock_origins,
-    register_strip_windows, shared_width_possible,
+    register_strip_windows, shared_width_possible, transverse_stock_contrast, transverse_stock_origins,
 )
 from x5crop.detection.photo_geometry.observation_types import (
     BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity,
@@ -131,6 +131,67 @@ class StripRegistrationTest(TestCase):
         self.raw['b30'].polarity = 1
         band.material_support_region_count = 2
         self.assertFalse(origins())
+
+    def test_regional_peaks_schedule_one_reread_only_on_the_complete_common_interior(self):
+        band = self.measured_stock_band()
+        band.measurement_basis = SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+        band.material_support_region_count = 2
+        self.query.trace_positions_px = (30, 50, 70)
+        for edge in self.edges:
+            edge.measurement_basis = BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+            for i, key in enumerate(edge.transition_ids):
+                ray = self.raw[key]
+                ray.trace_coordinate_px = self.query.trace_positions_px[i]
+                ray.trace_ordinal = ray.spatial_region_index = i
+                ray.contributing_trace_ordinals = (i,)
+                ray.contributing_trace_coordinates_px = (ray.trace_coordinate_px,)
+        edges = {e.observation_id: e for e in self.edges}
+        def plan(budget=10**6, extent=100):
+            work = NativeCompartmentBudget("source", "lane", available_value_visits=budget,
+                persistent_input_bytes=0, maximum_temporary_bytes=10**6)
+            return transverse_stock_origins((420, extent), self.query, Record(frame_width_px=FiniteInterval(80, 106)),
+                                            (band,), edges, self.raw, 40, work)
+        self.assertFalse(plan(0))
+        self.assertFalse(plan(extent=91))
+        ((original, windows),) = plan()
+        self.assertIs(original, band)
+        self.assertEqual(tuple(t for t, _, _ in windows), (*range(10, 31, 2), 50, *range(70, 91, 2)))
+        self.assertEqual(len({(a, b) for _, a, b in windows}), 1)
+        self.assertTrue(all(105 < a < b <= 135 and b-a == 10 for _, a, b in windows))
+        ray = self.raw["a30"]
+        ray.query_id = "different"
+        self.assertFalse(plan())
+        ray.query_id, ray.polarity = "anchor", 1
+        self.assertFalse(plan())
+        ray.polarity, ray.contributing_trace_coordinates_px = -1, (30, 50)
+        self.assertFalse(plan())
+        ray.contributing_trace_coordinates_px = (50,)
+        ray.physical_position_interval_px = FiniteInterval(105., 129.)
+        self.assertFalse(plan())
+
+    def test_transverse_donor_needs_both_raw_shoulders_on_the_same_ray_in_each_region(self):
+        self.query.trace_positions_px = (10, 12, 30, 50)
+        rgb = np.full((4, 100, 3), 40000, dtype='<u4')
+        rgb[:, 42:47] = 600
+        colors = np.full((60, 3), 400, dtype=np.uint16)
+        windows = tuple((t, 104, 114) for t in (8, *self.query.trace_positions_px, 52))
+        def check(budget=10**6):
+            work = NativeCompartmentBudget("source", "lane", available_value_visits=budget,
+                persistent_input_bytes=0, maximum_temporary_bytes=10**6)
+            return transverse_stock_contrast(self.query, FiniteInterval.exact(80.), windows, colors,
+                                              ((10, 110),), rgb.tobytes().hex(), work)
+        self.assertTrue(check())
+        self.assertFalse(check(0))
+        rgb[0, 22, 0] = 802  # equality at the native-code guard
+        self.assertTrue(check())
+        rgb[1, 66, 1] = 802
+        self.assertFalse(check())
+        rgb[1, 66, 1] = 40000
+        colors[-1, 2] = 65535
+        self.assertFalse(check())
+        colors[-1, 2] = 400
+        rgb[2, 46, 2] = 40000
+        self.assertFalse(check())
 
     def test_scheduled_cores_must_cover_the_reference_once_and_allow_a_shared_width(self):
         template = Record(frame_width_px=FiniteInterval(80, 100), count=3)

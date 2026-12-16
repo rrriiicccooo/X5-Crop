@@ -77,13 +77,22 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         binding = SimpleNamespace(observation_id=identity, full_position_interval_px=interval, line_evidence=line)
 
         def run(*, positions=raw, readings=rays, alternate=binding, direction=1, limit=100000, model=interval,
-                observed=edge, baseline=()):
-            roles = NativeOrdinalRoleEvidence(direction, (), (), (), positions, original_scene_rays=readings)
-            guarded = SimpleNamespace(direction=direction, partition=SimpleNamespace(compartments=(1,)),
+                observed=edge, baseline=(), regional_width=None, relations=()):
+            count = 3 if regional_width is not None else 1
+            parts = tuple(SimpleNamespace(source_normal_extent_px=FiniteInterval(0., 79.)) for _ in range(count))
+            if regional_width is not None:
+                readings = tuple(replace(r, ordinal=count) for r in readings)
+            roles = NativeOrdinalRoleEvidence(direction, parts, (), (), positions, original_scene_rays=readings)
+            guarded = SimpleNamespace(direction=direction, partition=SimpleNamespace(compartments=parts),
                 original_scene_rays=readings, ordinal_roles=roles, source_shape=(80, 24), width_evidence=None)
-            template = SimpleNamespace(count=1, direction=direction)
-            fits = tuple(SimpleNamespace(template=template, role_bindings=(None, b)[::direction],
-                model_full_role_intervals_px=(interval, bounds)[::direction])
+            template = SimpleNamespace(count=count, direction=direction)
+            if regional_width is not None:
+                template.frame_width_px = FiniteInterval.exact(regional_width)
+                guarded.connected_optical = SimpleNamespace(paired_texture=SimpleNamespace(regional_chains=True))
+            earlier = 2 * (count - 1)
+            fits = tuple(SimpleNamespace(template=template, adjacency_relations=relations,
+                role_bindings=((None,) * earlier + (None, b))[::direction],
+                model_full_role_intervals_px=((interval,) * earlier + (interval, bounds))[::direction])
                 for b, bounds in ((binding, interval), (alternate, model)))
             conflict, spent = refute_guarded_bound_roles(guarded, fits, {identity: observed},
                 transition_guard_px=4, work_limit=limit, baseline=baseline)
@@ -93,6 +102,11 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
         fact, cost, guarded, original = run()
         self.assertEqual((fact.role_index, fact.transition_ids, fact.variant_count), (1, peaks, 2))
         self.assertEqual(run(direction=-1)[0].role_index, 0)
+        self.assertEqual(run(regional_width=35.)[0].role_index, 5)
+        self.assertEqual(run(regional_width=35., direction=-1)[0].role_index, 0)
+        self.assertIsNone(run(regional_width=25.)[0])
+        self.assertIsNone(run(regional_width=35., relations=(1,))[0])
+        self.assertIsNone(run(regional_width=35., model=FiniteInterval(18., 32.))[0])
         self.assertIsNone(run(limit=cost - 1)[0])
         self.assertIsNone(run(readings=(*rays[:2], replace(rays[2], separate_from_stock=False)))[0])
         self.assertIsNone(run(positions=raw[:-1])[0])

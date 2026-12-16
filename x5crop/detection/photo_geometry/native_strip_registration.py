@@ -58,6 +58,84 @@ def paired_stock_origins(shape, query, template, bands, edges, raw, maximum_gap,
                                                        str(pair[0].observation_id))))
 
 
+def transverse_stock_origins(shape, query, template, bands, edges, raw, maximum_gap, work):
+    """Use paired regional peaks only to place a new transverse read, never as literal rays."""
+    traces = query.trace_positions_px
+    if len(traces) < SPATIAL_SUPPORT_REGION_COUNT or not bands:
+        return ()
+    local = SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)
+    _, broad, stride = optical_compartment_kernels(query)
+    margin = broad // stride * stride
+    if not margin or not 0 < traces[0] - margin < traces[-1] + margin < shape[1] - 1:
+        return ()
+    n = len(bands)
+    size = (1 + len(traces) + 2 * (broad // stride)) * n + len(raw)
+    if not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE,
+            8192 + 512 * size + 32 * n * n.bit_length(), 16384 + 512 * size):
+        return ()
+    # The same three groups must account for the entire original lattice on both sides.
+    groups = [[] for _ in range(SPATIAL_SUPPORT_REGION_COUNT)]
+    for i, trace in enumerate(traces):
+        groups[spatial_support_region_index((traces[0], traces[-1]), trace)].append(i)
+    columns = (*range(traces[0] - margin, traces[0], stride), *traces,
+               *range(traces[-1] + stride, traces[-1] + margin + 1, stride))
+    width = template.frame_width_px.minimum
+    candidates = []
+    for band in _material_bands(bands):
+        if (band.measurement_basis != Band.CROSS_HEIGHT_AGGREGATE
+                or not 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap
+                or len(band.transition_ids) != 2 * len(groups)):
+            continue
+        pair = tuple(edges.get(key) for key in (band.left_edge_observation_id, band.right_edge_observation_id))
+        if any(edge is None or edge.measurement_basis != Edge.CROSS_HEIGHT_AGGREGATE or edge.polarity != sign
+               or len(edge.transition_ids) != len(groups) for edge, sign in zip(pair, (-1, 1), strict=True)):
+            continue
+        planned = stock_reference_sampling(shape, band, edges, raw, traces, 0)
+        if planned is None or len(planned[0]) != len(groups):
+            continue
+        slots = planned[0]
+        if (len({raw[str(key)].query_id for a, b, *_ in slots for key in (a, b)}) != 1
+                or any(ray.transition_id != key or ray.polarity != sign or ray.spatial_region_index != index
+                       or ray.trace_ordinal not in groups[index] or traces[ray.trace_ordinal] != ray.trace_coordinate_px
+                       or ray.contributing_trace_ordinals != tuple(groups[index])
+                       or ray.contributing_trace_coordinates_px != tuple(traces[i] for i in groups[index])
+                       for index, (a, b, *_) in enumerate(slots)
+                       for key, sign in ((a, -1), (b, 1)) for ray in (raw[str(key)],))):
+            continue
+        first = max(row[3] for row in slots)
+        past = min(row[4] for row in slots)
+        if not width <= first < past <= shape[0] - width or past - first < local:
+            continue
+        start = (first + past - local) // 2
+        candidates.append((band, tuple((t, start, start + local) for t in columns)))
+    return tuple(sorted(candidates, key=lambda pair: (-pair[0].material_contrast_interval.minimum,
+                                                       str(pair[0].observation_id))))
+
+
+def transverse_stock_contrast(query, width, windows, colors, stripe_intervals, encoded, work):
+    """Independently remeasure both shoulders on the registered, unpooled source profiles."""
+    traces = query.trace_positions_px
+    step = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
+    delta = round((width.minimum + width.maximum) / (4 * step))
+    (base, end), = stripe_intervals
+    _, low, high = windows[0]
+    first, past = low // step - base, math.ceil(high / step) - base
+    rows = end - base
+    if not 0 <= first - delta < past - delta <= first < past <= first + delta < past + delta <= rows:
+        return False
+    size = rows * len(traces) + len(colors)
+    if not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE, 4096 + 128 * size, 8192 + 64 * size):
+        return False
+    rgb = np.frombuffer(bytes.fromhex(encoded), dtype='<u4').reshape(len(traces), rows, 3)
+    # Every original code, including the two marginal strips, must be darker than
+    # every bin of both flanks on at least one and the same trace per region.
+    ceiling = 2 * (colors.astype(np.int32).max(axis=0) + NATIVE_CODE)
+    lower = np.minimum(rgb[:, first-delta:past-delta].min(axis=1), rgb[:, first+delta:past+delta].min(axis=1))
+    donor = rgb[:, first:past].max(axis=1) + 2 * NATIVE_CODE
+    selected = tuple(t for t, ok in zip(traces, (lower > np.maximum(ceiling, donor)).all(axis=1), strict=True) if ok)
+    return independent_spatial_support_count(traces, selected) == SPATIAL_SUPPORT_REGION_COUNT
+
+
 def paired_stock_cores(spans, windows, template, local, short, maximum_gap):
     """A nearby stripe can locate a sloping wall but cannot repair any of its pixels."""
     if len(spans) != template.count - 1:

@@ -62,7 +62,9 @@ from .native_stock_partition import (
     stock_candidate_runs, stock_divider_core_interval,
 )
 from .native_terminal_partition_coverage import TerminalPartitionCoverage, measure_terminal_coverage
-from .native_strip_registration import paired_stock_cores, paired_stock_origins
+from .native_strip_registration import (
+    paired_stock_cores, paired_stock_origins, transverse_stock_contrast, transverse_stock_origins,
+)
 from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis, SeparatorMaterialPolarity
 
 
@@ -148,6 +150,9 @@ class ConnectedDividerOrdinalRead:
             raise ValueError('scene bounds lost their complete connected scan rails')
         if self.paired_texture is not None and (
                 not self.paired_origins or self.bounded_scene_read is None or self.raster_contacts
+                or self.paired_texture.regional_chains and (
+                    len(self.paired_texture.regional_chains[0]) != len(self.divider_rgb_hex) + 1
+                    or self.bounded_scene_read.geometry.unassigned or self.bounded_scene_read.shared_wall_cells)
                 or any(not 1 <= ray.ordinal <= len(self.divider_rgb_hex)+1 for ray in self.paired_texture.confirmed)):
             raise ValueError('paired texture lost its measured optical stock partition')
         if self.terminal_coverage is not None and (
@@ -432,6 +437,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     guards = ()
     literal_origins = ()
     paired_origins = ()
+    transverse = False
     search_radius = 0
     maximum_gap = template.gap_prior_px.maximum
     if origin is not None:
@@ -457,6 +463,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 identity = face.observation_id
             else:
                 donors = paired_stock_origins(shape, query, template, bands, all_edges, raw, maximum_gap, work)
+                if not donors and not work.exhausted:
+                    donors = transverse_stock_origins(shape, query, template, bands, all_edges, raw, maximum_gap, work)
+                    transverse = True
                 if not donors:
                     return None
                 paired_origins = tuple(band.observation_id for band, _ in donors)
@@ -518,6 +527,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         runs = stock_candidate_runs(query, shape, stock, stripe_medians, minimum_length=minimum_length,
                                     row_intervals=stripe_intervals, trace_search_radius=search_radius)
+    if transverse and not transverse_stock_contrast(query, template.frame_width_px, windows, stock_colors,
+                                                     stripe_intervals, stripe_medians, work):
+        return None
     spans = tuple((first, past) for first, past in runs
                   if width <= first < past <= shape[0] - width and past - first <= maximum_gap)
     signed = None
@@ -599,6 +611,17 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if wall is None or end_spans and (wall.exact_anchor is None or walls
                 and wall.exact_anchor.exterior_rgb != walls[0].exact_anchor.exterior_rgb):
             return None
+        if transverse:
+            if isinstance(wall, RasterDividerWall):
+                return None
+            if raw_windows:
+                # Do not let the added samples absorb an optical contact or
+                # disagree with the same pixels read back as part of the wall.
+                if (wall.sides[0].outer_depths[1] + kernels[2] >= windows[0][0]
+                        or wall.sides[1].outer_depths[1] + kernels[2] >= shape[1] - 1 - windows[-1][0]
+                        or not np.array_equal(stock_colors, np.concatenate(
+                            [rgb[a-low:b-low, t] for t, a, b in windows]))):
+                    return None
         walls.append(wall)
         if guards:
             attached_origins += int(index == donor_index)

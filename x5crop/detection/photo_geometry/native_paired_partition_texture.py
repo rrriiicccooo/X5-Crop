@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from ...domain import ObservationId
+from ...domain import FiniteInterval, ObservationId
 from .model import (
     NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count, spatial_support_region_index,
@@ -16,7 +16,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import _distance, paired_stock_color_planes
 from .native_guarded_divider_scenes import _verified_texture
-from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _read_scene_ray
+from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _read_scene_ray, separated_scene_rays
 from .native_optical_compartments import optical_compartment_kernels
 from .native_paired_terminal import PairedTerminalRead, measure_paired_terminals
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -111,6 +111,7 @@ class PairedPartitionTexture:
     confirmed: tuple[GuardedSceneRay, ...]
     links: tuple[str, ...] = ()
     terminal_reads: tuple[PairedTerminalRead, ...] = ()
+    regional_chains: tuple[tuple[int, ...], ...] = ()
 
     def __post_init__(self):
         if (len(self.ends) not in (0, 2) or not (self.original_cells or self.ends)
@@ -120,6 +121,64 @@ class PairedPartitionTexture:
                 or any(len(self.ends) != 2 or r.exterior_edge_id != self.ends[int(r.high)].exterior_edge
                        or not self.confirmed for r in self.terminal_reads)):
             raise ValueError("partition texture lost its measured cell or stock separation")
+        if self.regional_chains:
+            count = len(self.regional_chains[0])
+            if (count < 3 or len(self.ends) != 2 or all(end.exterior_edge is not None for end in self.ends)
+                    or self.links or self.terminal_reads or len(self.regional_chains) != 2 * SPATIAL_SUPPORT_REGION_COUNT
+                    or any(len(row) != count or any(type(k) is not int or not 0 <= k < len(self.confirmed)
+                           or self.confirmed[k].ordinal != j or self.confirmed[k].region != i // 2
+                           for j, k in enumerate(row, 1)) for i, row in enumerate(self.regional_chains))):
+                raise ValueError("terminal photo witnesses lost their separate regional chains")
+            owners = {}
+            for row in self.regional_chains:
+                for k in row:
+                    r = self.confirmed[k]
+                    if owners.setdefault(r.scene_parent_id, (r.ordinal, r.region)) != (r.ordinal, r.region):
+                        raise ValueError("terminal photo chains reused a scene for different regions or photos")
+
+    @property
+    def bound_rays(self):
+        if not self.regional_chains:
+            return self.confirmed
+        # Only the inward-most complete chain endpoint in each region is used.
+        last = len(self.regional_chains[0])
+        endpoints = {row[0] for row in self.regional_chains[1::2]} | {row[-1] for row in self.regional_chains[::2]}
+        return tuple(r for i, r in enumerate(self.confirmed) if 1 < r.ordinal < last or i in endpoints)
+
+
+def _regional_chains(rays, count, maximum_width, transverse, guard):
+    """A complete sequence in each disjoint region, independent of a scanner endpoint."""
+    indexes = {r: i for i, r in enumerate(rays)}
+    used = {}
+    result = []
+    for region in range(SPATIAL_SUPPORT_REGION_COUNT):
+        local = tuple(ray for ray in rays if ray.region == region)
+        for reverse in (False, True):
+            chain = separated_scene_rays(local, count, maximum_width, transverse, guard, reverse=reverse)
+            if not chain or any(used.setdefault(r.scene_parent_id, (region, r.ordinal)) != (region, r.ordinal)
+                                for r in chain):
+                return ()
+            result.append(tuple(indexes[r] for r in chain))
+    return tuple(result)
+
+
+def _wall_side_cells(inventory, cells, traces, width, transverse, guard):
+    """Never read a partial cell or extend the sampling band beyond the nearest photo."""
+    parts = inventory.geometry.compartments
+    if (inventory.shared_wall_cells or inventory.geometry.unassigned or len(parts) < 3
+            or any(part.source_normal_extent_px.width < width for part in parts)):
+        return ()
+    reach = width - transverse * math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)) - guard
+    if reach <= 0:
+        return ()
+    first, last = parts[0], parts[-1]
+    a, b = first.source_normal_extent_px.maximum, last.source_normal_extent_px.minimum
+    windows = []
+    for part, span in ((first, FiniteInterval(a - reach, a)), (last, FiniteInterval(b, b + reach))):
+        witnesses = tuple(i for i in part.witness_indices
+                          if span.minimum <= cells[i][1].top - .5 < cells[i][1].bottom - .5 <= span.maximum)
+        windows.append(replace(part, source_normal_extent_px=span, witness_indices=witnesses))
+    return _interior_scene_plan(windows, cells, traces, both_extremes=True)
 
 
 def _stock_envelopes(query, shape, stock, cores, blocks, work):
@@ -330,6 +389,19 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
                            (scanner_limit, upper), work, scratch, replay)
     guard = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
     inner, outer = _texture_plan(inventory, cells, lattice, ends, template, shape[0], guard)
+    # When an optical end cannot be registered, the terminal portion of the
+    # compartment is not an aperture. Keep only witnesses demonstrably
+    # separate from every adjacent photograph in complete regional chains.
+    regional = len(ends) == 2 and any(end.exterior_edge is None for end in ends)
+    if regional:
+        half = SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum) // 2
+        count = len(parts)
+        size = n + 32 * k * count
+        retained = 4096 + 1024 * count
+        if work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192 + 256 * size,
+                        scratch + retained + 1024 * size, retain=retained):
+            outer = _wall_side_cells(inventory, cells, traces, template.frame_width_px.minimum, shape[1], half)
+            scratch += 1024 * size
     if not inner and not outer:
         return PairedPartitionTexture(ends, (), ()) if ends else None
     reads = _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, scanner_limit,
@@ -337,6 +409,13 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
     if reads is None:
         return PairedPartitionTexture(ends, (), ()) if ends else None
     samples, confirmed, candidates = reads
+    if regional:
+        verified = (*confirmed, *candidates)
+        chains = _regional_chains(verified, count, template.frame_width_px.maximum, shape[1], half) if candidates else ()
+        result = PairedPartitionTexture(ends, samples, verified if chains else tuple(confirmed), regional_chains=chains)
+        if source is None and result != replay:
+            raise ValueError("original strip lost a regional scene or separation chain")
+        return result
     links, attached = _linked_texture(source, confirmed, candidates, stock_ceiling, scanner_limit,
                                       guard, work, scratch, () if replay is None else replay.links)
     observations = (*confirmed, *attached)

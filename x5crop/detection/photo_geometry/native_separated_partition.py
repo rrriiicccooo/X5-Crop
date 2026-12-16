@@ -1,7 +1,6 @@
 """Prove distinct scene identities between stock walls even with spare film at an end."""
 
 from dataclasses import dataclass, replace
-import math
 
 import numpy as np
 
@@ -11,7 +10,7 @@ from .native_aperture_raster import _scene_candidate_cells
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import paired_stock_color_planes
-from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan
+from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, separated_scene_rays
 from .native_paired_partition_texture import PairedScanEnd, _terminal_reads, _texture_cells
 from .native_paired_roles import paired_scene_parents
 
@@ -43,25 +42,7 @@ def common_exterior(walls):
 
 
 def _scene_chain(rays, count, maximum_width, transverse, guard):
-    """Even the widest tilted photo cannot contain two consecutive whole witnesses."""
-    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
-    limit = maximum_width + 2 * (transverse * slope + guard) + 1e-7
-    groups = [[] for _ in range(count)]
-    for ray in rays:
-        if not ray.separate_from_stock or not 1 <= ray.ordinal <= count:
-            return ()
-        groups[ray.ordinal-1].append(ray)
-    past = -math.inf
-    chain = []
-    for group in groups:
-        # Earliest possible finish leaves the most room for every following witness.
-        first = min((r for r in group if r.cell.top - past > limit),
-                    key=lambda r: r.cell.bottom, default=None)
-        if first is None:
-            return ()
-        past = first.cell.bottom
-        chain.append(first.scene_parent_id)
-    return tuple(chain) if len(set(chain)) == count else ()
+    return tuple(r.scene_parent_id for r in separated_scene_rays(rays, count, maximum_width, transverse, guard))
 
 
 def _sampling_regions(parts, ends, length, template, gap):

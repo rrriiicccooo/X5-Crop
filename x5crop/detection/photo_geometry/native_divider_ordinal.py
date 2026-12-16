@@ -128,7 +128,7 @@ class DividerOrdinalMeasurement:
             return self.roles
         if self.roles.original_scene_rays or self.roles.verified_terminal_scenes:
             raise ValueError('paired stock partition mixed separate scene acquisitions')
-        return replace(self.roles, original_scene_rays=texture.confirmed)
+        return replace(self.roles, original_scene_rays=texture.bound_rays)
 
     @property
     def interior_scene_sides(self):
