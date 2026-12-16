@@ -43,7 +43,10 @@ class ConnectedPartitionSceneTest(unittest.TestCase):
         roles = Record(original_witnesses=tuple((Box(i, x, i+4, x+4), i) for x in (4, 55) for i in range(3)))
         ceiling = np.full((128, 3), 1000)
         planes = np.array([[1., 0., 0., -1000.]])
-        self.source[:, 30:106] = np.random.default_rng(10).integers(5000, 32000, (78, 76, 3), dtype=np.uint16)
+        # Center a bright square on each high-side read. Its four internal
+        # samples have equal gradient energy in both axes. The low side stays flat.
+        for center in (24, 44):
+            self.source[center-2:center+2, 100:104] = 32000
         def run(saved=None, allowed=True):
             return _cross_scene_cells(self.source if saved is None else None, self.plan, self.depths,
                 sides, roles, ceiling, planes, (4, 24, 44, 60), 8, Record(reserve=lambda *a, **k: allowed), 100,
