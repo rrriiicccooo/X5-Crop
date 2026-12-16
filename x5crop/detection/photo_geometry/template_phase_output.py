@@ -84,7 +84,7 @@ from .template_residual import AdjacencyRelationAnalysis, derive_adjacency_relat
 from .template_adjacency_coverage import AdjacencyCoveragePreparation
 from .template_native_grid_association import (
     NativeGridAssociationProof, assess_native_grid_association,
-    native_grid_relation_ordinals, native_grid_work_bound, native_grid_bytes_bound,
+    native_grid_relation_ordinals, native_grid_work_bound, native_grid_bytes_bound, native_grid_member_work_bound,
 )
 from .template_phase_admission import (
     PhaseMemberAdmissionProof, assess_phase_member_admission,
@@ -491,8 +491,8 @@ class PhaseMemberOutputProof:
             if (self.phase_assessment is None
                     or self.work.native_grid_lp_solve_count != native_grid.lp_solve_count
                     or self.work.native_grid_relation_check_count != len(native_grid.facts)
-                    or self.work.native_grid_projection_work_bound != native_grid_work_bound(
-                        len(self.phase_assessment.best.role_bindings), len(native_grid.native_compartment_bounds))):
+                    or self.work.native_grid_projection_work_bound != native_grid_member_work_bound(
+                        self.phase_assessment, self.source_frame_width_authority, native_grid)):
                 raise ValueError("phase member native/Grid proof changed its own state")
             expected_gap = (None if native_grid.state == EvidenceState.SUPPORTED else
                 PhaseMemberOutputGap.NATIVE_GRID_ASSOCIATION_CONTRADICTED
@@ -530,6 +530,12 @@ class PhaseMemberOutputProof:
                 raise ValueError('phase member lost its independent qualification check work')
             if self.work.peak_temporary_bytes < output_qualification_bytes_bound(len(fit.role_bindings)):
                 raise ValueError('phase member lost its independent qualification memory bound')
+        elif self.admission is not None:
+            roles = len(self.admission.current_model_role_positions_px)
+            if (self.work.admission_check_bound != admission_proof_work_bound(roles)
+                    or self.work.qualification_check_work_bound != output_qualification_work_bound(
+                        roles, phase_missing=True)):
+                raise ValueError('missing phase lost its admission or qualification work')
         assert_independent_output_geometry(phase=self.phase_assessment,
             width=self.source_frame_width_authority, adjacency=self.adjacency,
             cross_context=self.cross_context, admission=self.admission,
@@ -785,6 +791,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             measured_work = replace(measured_work,
                 direct_role_input_lookup_count=direct_role_input_preparation.lookup_count - native_before[0],
                 direct_role_input_preparation_count=direct_role_input_preparation.preparation_count - native_before[1])
+        if assessed is None:
+            measured_work = replace(measured_work, qualification_check_work_bound=output_qualification_work_bound(
+                len(fit.role_bindings), phase_missing=True))
         measured_work = _reserve_member_qualification_replay(
             measured_work, assessed, gaps, native_output, available_work_units)
         return PhaseMemberOutputProof(scope.scope_id, member.record_ordinal, local, late,
@@ -1164,7 +1173,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                                      terminal_width=terminal_width)
         applied_compartment_count = len(native_grid.native_compartment_bounds)
         work = replace(work, native_grid_relation_check_count=len(ordinals),
-            native_grid_projection_work_bound=native_grid_work_bound(len(fit.role_bindings), applied_compartment_count),
+            native_grid_projection_work_bound=native_grid_member_work_bound(assessed, width, native_grid),
             native_grid_lp_solve_count=native_grid.lp_solve_count,
             peak_temporary_bytes=max(work.peak_temporary_bytes,
                 native_grid_bytes_bound(len(fit.role_bindings), applied_compartment_count)))

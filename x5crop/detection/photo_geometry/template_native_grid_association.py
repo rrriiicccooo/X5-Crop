@@ -218,8 +218,12 @@ class NativeGridAssociationProof:
             else EvidenceState.SUPPORTED))
 
     def matches_inputs(self, phase, source_frame_width_authority) -> bool:
-        return self.input_fingerprint == _input_fingerprint(phase, source_frame_width_authority,
-                                                            self.native_compartment_bounds, self.terminal_width)
+        if phase.best is None:
+            raise ValueError("native/Grid proof requires its own fit")
+        width = source_frame_width_authority
+        return self.input_fingerprint == _input_fingerprint(
+            phase, width, self.native_compartment_bounds, self.terminal_width,
+            _qualified_global(phase), width is not None and width.matches_placement(phase.best))
 
 
 def _qualified_global(phase):
@@ -228,10 +232,8 @@ def _qualified_global(phase):
             and global_lattice_authority_matches_fit(authority, phase.best) else None)
 
 
-def _input_fingerprint(phase, width, compartment_bounds=(), terminal_width=None):
+def _input_fingerprint(phase, width, compartment_bounds, terminal_width, global_authority, width_matches):
     fit = phase.best
-    if fit is None:
-        raise ValueError("native/Grid proof requires its own fit")
     grid = phase.calibrated_nominal_grid_evidence
     direct = phase.direct_role_binding_authority
     inference = fit.frame_width_inference
@@ -243,14 +245,14 @@ def _input_fingerprint(phase, width, compartment_bounds=(), terminal_width=None)
         fit.calibrated_nominal_grid_fit_state,
         tuple(None if b is None else (b.observation_id, b.use, b.canonical_position_px,
                                       b.full_position_interval_px) for b in fit.role_bindings),
-        _qualified_global(phase),
+        global_authority,
         None if grid is None else (grid.state, grid.prior_id, grid.phase_anchor_role_indices,
             grid.phase_anchor_observation_ids, grid.inferred_adjacency_ordinals, grid.unobserved_frame_ordinals),
         None if direct is None else tuple((f.role_index, f.observation_id, f.state, f.bases) for f in direct.facts),
         None if inference is None else (inference.state, inference.inferred_role_indices,
             inference.width_px, inference.canonical_width_px, inference.observation_ids),
         None if width is None else (width.state, width.width_px, width.canonical_width_px,
-            width.observation_ids, width.matches_placement(fit),
+            width.observation_ids, width_matches,
             inference is not None and inference.authority_id == width.authority_id))
     payload = key if not compartment_bounds else (*key, compartment_bounds)
     if terminal_width is not None:
@@ -273,14 +275,27 @@ def native_grid_work_bound(role_count: int, compartment_count: int = 0) -> int:
     return 128 + 32 * role_count * (role_count + 10) + 32 * role_count * compartment_count
 
 
+def native_grid_member_work_bound(phase, width, proof: NativeGridAssociationProof) -> int:
+    """Settle a preflighted historical member against its frozen system."""
+    roles = len(phase.best.role_bindings)
+    full = native_grid_work_bound(roles, len(proof.native_compartment_bounds))
+    # Supported W and global lattice identities can themselves need joint
+    # comparisons, even if one of the two endpoints blocked every LP.
+    lattice = phase.global_lattice_authority
+    if (proof.variable_count or proof.inequality_count or proof.lp_solve_count
+            or width is not None and width.state == EvidenceState.SUPPORTED
+            or lattice is not None and lattice.state == EvidenceState.SUPPORTED):
+        return full
+    return full - 32 * roles * roles
+
+
 def native_grid_bytes_bound(role_count: int, compartment_count: int = 0) -> int:
     native_grid_work_bound(role_count, compartment_count)
     return 8192 + 512 * role_count * (role_count + 10) + 512 * role_count * compartment_count
 
 
-def _grid_qualification(phase):
+def _grid_qualification(phase, global_authority, facts):
     fit = phase.best
-    global_authority = _qualified_global(phase)
     state = fit.calibrated_nominal_grid_fit_state
     evidence = phase.calibrated_nominal_grid_evidence
     nominal_supported = bool(state is not None and evidence is not None and state.phase_anchor_role_indices
@@ -305,8 +320,6 @@ def _grid_qualification(phase):
                   tuple(i for i, b in enumerate(fit.role_bindings)
                         if b is not None and b.use == SequenceBindingUse.PHASE_ANCHOR))
     required.update(uncompiled)
-    direct = phase.direct_role_binding_authority
-    facts = {} if direct is None else {f.role_index: f for f in direct.facts}
     missing = tuple(sorted(i for i in required if not (i in facts and fit.role_bindings[i] is not None
                and facts[i].observation_id == fit.role_bindings[i].observation_id
                and facts[i].has_unconditional_coordinate_authority)))
@@ -318,11 +331,7 @@ def _grid_qualification(phase):
             if missing else (True, None, (), ()))
 
 
-def _grid_authorized(phase):
-    return _grid_qualification(phase)[0]
-
-
-def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds):
+def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds, global_authority):
     """Keep native coordinates and their existing physical relations together.
 
     Native/local variables never constrain their model roles. A complete
@@ -333,7 +342,7 @@ def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds
     from .template_feasible_geometry import sequence_feasible_system, _FeasibleSystem
 
     fit = phase.best
-    system, roles = sequence_feasible_system(fit, _qualified_global(phase))
+    system, roles = sequence_feasible_system(fit, global_authority)
     authorized = {i for i, b in enumerate(fit.role_bindings) if b is not None
         and i in facts_by_role and facts_by_role[i].observation_id == b.observation_id
         and facts_by_role[i].has_unconditional_coordinate_authority}
@@ -406,9 +415,11 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
     system = roles = None
     native_expressions = None
     native_ids = independent_constraints = ()
-    grid_authorized, grid_failure, unqualified_anchors, uncompiled_anchors = _grid_qualification(phase)
     direct = phase.direct_role_binding_authority
     facts_by_role = {} if direct is None else {f.role_index: f for f in direct.facts}
+    global_authority = _qualified_global(phase)
+    grid_authorized, grid_failure, unqualified_anchors, uncompiled_anchors = _grid_qualification(
+        phase, global_authority, facts_by_role)
     unqualified_native = tuple(i for i, b in enumerate(fit.role_bindings) if b is not None
         and (i not in facts_by_role or facts_by_role[i].observation_id != b.observation_id
              or not facts_by_role[i].has_unconditional_coordinate_authority))
@@ -416,14 +427,14 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
     nominal = fit.calibrated_nominal_grid_fit_state
     if nominal is not None:
         anchors.update(nominal.phase_anchor_role_indices)
-    global_authority = _qualified_global(phase)
     if global_authority is not None:
         anchors.update(c.role_index for c in global_authority.constraints
                        if c.kind == GlobalLatticeConstraintKind.DIRECT_ROLE_COORDINATE)
     inference = fit.frame_width_inference
     width = source_frame_width_authority
+    width_matches = width is not None and width.matches_placement(fit)
     width_authorized = bool(inference is not None and inference.state == EvidenceState.SUPPORTED
-        and width is not None and width.state == EvidenceState.SUPPORTED and width.matches_placement(fit)
+        and width is not None and width.state == EvidenceState.SUPPORTED and width_matches
         and inference.authority_id == width.authority_id)
     limits = {item.role_index for item in selected_bounds}
     terminals = set()
@@ -491,7 +502,7 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
             continue
         if system is None:
             system, roles, native_expressions, native_ids, independent_constraints = _independent_native_system(
-                phase, anchors, facts_by_role, selected_bounds)
+                phase, anchors, facts_by_role, selected_bounds, global_authority)
         end_coefficients, end_offset = expression(end)
         start_coefficients, start_offset = expression(start)
         objective = direction * (start_coefficients - end_coefficients)
@@ -529,7 +540,8 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
     applied = () if system is None else selected_bounds
     measured = terminal_width if any(s.basis == NativeGridBoundaryBasis.TERMINAL_WIDTH
                                      for f in facts for s in (f.end, f.next_start)) else None
-    return NativeGridAssociationProof(_input_fingerprint(phase, width, applied, measured), tuple(facts),
+    fingerprint = _input_fingerprint(phase, width, applied, measured, global_authority, width_matches)
+    return NativeGridAssociationProof(fingerprint, tuple(facts),
         0 if system is None else len(system.bounds),
         0 if system is None else len(system.inequalities[1]), solve_count,
         native_ids, independent_constraints, grid_failure, unqualified_anchors, unqualified_native,

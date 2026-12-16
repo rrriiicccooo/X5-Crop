@@ -247,17 +247,20 @@ def assert_output_budget_binding(outputs, budgets):
             raise ValueError('proposal budget must cover exactly its output footprints')
 
 
-def output_qualification_work_bound(role_count, *, partial_role_count=0):
+def output_qualification_work_bound(role_count, *, partial_role_count=0, phase_missing=False):
     if type(role_count) is not int or role_count < 2 or role_count % 2:
         raise ValueError('output qualification requires a positive even role count')
     if (type(partial_role_count) is not int
             or not 0 <= partial_role_count <= role_count):
         raise ValueError('output qualification partial-role count exceeds its roles')
-    # Presence/applicability, ordered output IDs and direct-role lookups are
-    # always checked. Only a positive ordinary placement replays P actual
+    if type(phase_missing) is not bool or phase_missing and partial_role_count:
+        raise ValueError('missing phase cannot replay partial-role checks')
+    # The explicit no-phase branch returns before all fit identity checks.
+    # Only a positive ordinary placement replays P actual
     # partial-role aperture facts (two eight-corner projections per fact).
     # Other pre-existing full fingerprints keep their original charges.
-    return 128 + 32 * role_count + 8 * role_count * role_count + 512 * partial_role_count
+    identity = 0 if phase_missing else 8 * role_count * role_count
+    return 128 + 32 * role_count + identity + 512 * partial_role_count
 
 
 def output_qualification_partial_role_count(phase, gaps, native_output=None):

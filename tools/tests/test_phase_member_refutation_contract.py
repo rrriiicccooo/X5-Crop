@@ -70,6 +70,23 @@ def _unknown_member(scope_id, ordinal, gap=PhaseMemberOutputGap.PROJECTION_FAILE
 
 
 class PhaseMemberRefutationContractTest(unittest.TestCase):
+    def test_missing_phase_keeps_admission_and_cannot_discount_a_rebuilt_fit(self):
+        member = _refuted_member()
+        roles = len(member.admission.current_model_role_positions_px)
+        base = output_qualification_work_bound(roles, phase_missing=True)
+        self.assertEqual(base, 128 + 32 * roles)
+        self.assertEqual(member.work.qualification_check_work_bound - base, 8 * roles * roles)
+        work = PhaseMemberOutputWork(admission_check_bound=admission_proof_work_bound(roles),
+                                     qualification_check_work_bound=base)
+        unknown = replace(_unknown_member("scope", 0), admission=member.admission, work=work)
+        self.assertEqual(unknown.disposition, PhaseMemberDisposition.UNRESOLVED)
+        with self.assertRaisesRegex(ValueError, "qualification work"):
+            replace(unknown, work=replace(work, qualification_check_work_bound=0))
+        with self.assertRaisesRegex(ValueError, "qualification check work"):
+            replace(member, work=replace(member.work, qualification_check_work_bound=base))
+        with self.assertRaisesRegex(ValueError, "partial-role"):
+            output_qualification_work_bound(roles, phase_missing=True, partial_role_count=1)
+
     def test_physical_refutation_can_close_a_previously_blocked_complete_common_window(self):
         initial, _, _, _, _, observations, placements = size_fixture.CommonSourceSizeContractTest()._problem()
         fit = placements[0].sequence_fit

@@ -506,14 +506,27 @@ class NativeGridAssociationContractTests(unittest.TestCase):
                 self.assertEqual(proof.state, EvidenceState.UNAVAILABLE)
                 self.assertEqual(proof.lp_solve_count, 0)
                 self.assertEqual(solver.call_count, 0)
+                self.assertEqual(native.native_grid_member_work_bound(phase, None, proof), 128 + 320 * 4)
+                supported = SimpleNamespace(state=EvidenceState.SUPPORTED)
+                self.assertEqual(native.native_grid_member_work_bound(phase, supported, proof),
+                                 native.native_grid_work_bound(4))
+                lattice = SimpleNamespace(global_lattice_authority=supported, best=phase.best)
+                self.assertEqual(native.native_grid_member_work_bound(lattice, None, proof),
+                                 native.native_grid_work_bound(4))
                 for fact in proof.facts:
                     self.assertIsNone(fact.signed_gap_interval_px)
                     self.assertIsNone(fact.joint_system_feasible)
 
     def test_two_authorized_relations_reuse_the_same_lp_objective(self) -> None:
         phase = _two_relation_phase()
-        with patch.object(native, "linprog", wraps=native.linprog) as solver:
+        with patch.object(native, "linprog", wraps=native.linprog) as solver, \
+                patch.object(native, "_qualified_global", wraps=native._qualified_global) as identity:
             proof = native.assess_native_grid_association(phase)
+            self.assertEqual(identity.call_count, 1)
+            self.assertTrue(proof.matches_inputs(phase, None))
+            self.assertEqual(identity.call_count, 2)
+        self.assertEqual(native.native_grid_member_work_bound(phase, None, proof),
+                         native.native_grid_work_bound(len(phase.best.role_bindings)))
         self.assertEqual(len(proof.facts), 2)
         self.assertEqual(proof.state, EvidenceState.SUPPORTED)
         self.assertEqual(proof.lp_solve_count, 2)
