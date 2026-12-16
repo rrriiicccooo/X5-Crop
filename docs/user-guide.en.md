@@ -97,6 +97,12 @@ including colors from the neighboring photo.
 When an edge is only partly visible, the program can check the opposite edge of the photo. It can rule out
 a position if the opposite edge would cross the entire gap in every case and both photos show distinct detail
 on their respective sides.
+If neither edge of a photo can be located at first, the program can check again using the measured width
+of complete photos in the same arrangement. It accepts a new edge only when a measured gap links it to
+the neighboring photo and a fresh width measurement agrees.
+When the top or bottom edge remains uncertain, the program can check whether the fixed crop covers
+the entire scanned height. Each remaining arrangement must pass its own checks, and all arrangements
+must share a safe set of crops.
 If a possible arrangement lacks enough evidence for further calculations, the program can use the remaining
 processing budget to check other arrangements. It keeps the original scan for review if any unresolved position
 could affect the crop.

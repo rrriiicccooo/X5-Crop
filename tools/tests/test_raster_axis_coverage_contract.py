@@ -14,6 +14,75 @@ from x5crop.detection.photo_geometry.template_raster_axis_coverage import (
 
 
 class RasterAxisCoverageContractTest(unittest.TestCase):
+    def test_registered_cells_require_the_original_slot_in_both_directions(self):
+        from x5crop.detection.photo_geometry.template_phase_output import _stock_member_mapping
+
+        limits = (FiniteInterval(10., 48.), FiniteInterval(52., 90.))
+        contacts = ((1, FiniteInterval(48., 52.)),)
+        ends = SimpleNamespace(photo_limits=limits, shared_contacts=contacts)
+        cells = tuple(SimpleNamespace(ordinal=i, cell=SimpleNamespace(top=t, bottom=t+10))
+                      for i, t in ((1, 25), (2, 65)))
+        raster = SimpleNamespace(ends=ends, scene_parents=('a', 'b'), confirmed=cells)
+        for axis, direction in ((BoundaryAxis.X, 1), (BoundaryAxis.Y, -1)):
+            extent = WorkspaceExtent(100, 61) if axis == BoundaryAxis.X else WorkspaceExtent(61, 100)
+            divider = SimpleNamespace(lane_id='lane', width_axis=axis, source_shape=(100, 61),
+                roles=SimpleNamespace(direction=direction),
+                connected_optical=SimpleNamespace(raster_texture=raster),
+                partition=SimpleNamespace(unassigned=(), compartments=(1, 2)))
+            placement = SimpleNamespace(width_axis=axis, lane_id='lane', output_slot_count=2,
+                sequence_fit=SimpleNamespace(template=SimpleNamespace(direction=direction)))
+
+            def mapped(spans=limits, shared=contacts):
+                inputs = ScannerStockAxisInput(limits, spans[::direction], (4, 4), shared)
+                return _stock_member_mapping(divider, placement, inputs, extent)
+
+            self.assertTrue(mapped())
+            self.assertFalse(mapped(limits[::-1]))
+            self.assertFalse(mapped((FiniteInterval(-.6, 48.), limits[1])))
+            self.assertFalse(mapped((FiniteInterval(24.6, 48.), limits[1])))
+            self.assertFalse(mapped(shared=()))
+            placement.lane_id = 'another'
+            self.assertFalse(mapped())
+            placement.lane_id = 'lane'
+            divider.partition.unassigned = (1,)
+            self.assertFalse(mapped())
+            divider.partition.unassigned = ()
+            divider.roles.direction = -direction
+            self.assertFalse(mapped())
+
+    def test_full_height_protection_does_not_grant_any_cross_fit_or_partial_role(self):
+        from x5crop.domain import EvidenceState
+        from x5crop.detection.photo_geometry.template_phase_output import (
+            CrossFailureKind, CrossFitStatus, NativePhaseOutputFailure, SourceFrameWidthAuthorityBasis,
+            _raster_member_eligible,
+        )
+
+        authority = SimpleNamespace(state=EvidenceState.SUPPORTED, aperture_domain_required_role_indices=())
+        phase = SimpleNamespace(best='fit', direct_role_binding_authority=authority)
+        width = SimpleNamespace(basis=SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+                                matches_placement=lambda fit: fit == 'fit')
+        cross = SimpleNamespace(status=CrossFitStatus.UNRESOLVED,
+            failure_kind=CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE,
+            aperture_aspect_ratio_authority=SimpleNamespace(blocks_cross_resolution=False),
+            best=SimpleNamespace(boundary_use=OutputBoundaryUse.APERTURE_PAIR))
+        context = SimpleNamespace(competition=cross, terminal_protection=None,
+                                  source_scan_geometry='own', initial_source_scan_geometry='own')
+        native = SimpleNamespace(failure_kind=NativePhaseOutputFailure.NATIVE_INPUTS_UNAVAILABLE,
+                                 context=None, placements=(), output_footprints=())
+        self.assertTrue(_raster_member_eligible(context, phase, width, native))
+        for item, name, value in (
+                (phase, 'best', 'borrowed'), (width, 'basis', None),
+                (authority, 'aperture_domain_required_role_indices', (1,)),
+                (cross, 'status', CrossFitStatus.BOUND_EXCEEDED),
+                (cross, 'failure_kind', None), (cross.aperture_aspect_ratio_authority, 'blocks_cross_resolution', True),
+                (context, 'source_scan_geometry', 'changed'),
+                (native, 'failure_kind', NativePhaseOutputFailure.WORK_BOUND_EXCEEDED),
+                (native, 'context', 'registered'), (native, 'placements', ('survivor',))):
+            old = getattr(item, name)
+            setattr(item, name, value)
+            self.assertFalse(_raster_member_eligible(context, phase, width, native), name)
+            setattr(item, name, old)
+
     def test_full_width_window_reserves_one_pixel_cell_cut_for_both_neighbors(self):
         spans = (FiniteInterval(1.0, 40.0), FiniteInterval(68.0, 80.0))
         self.assertEqual(

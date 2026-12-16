@@ -126,10 +126,13 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
         parent = sources[member.scope_id, member.record_ordinal]
         refit = member.adjacency_propagation
         stock = member.stock_band_completion
+        completion = getattr(member, "width_completion", None)
         states = (parent.input_fit, parent.projected_fit, member.local_fit,
                   None if member.projection_snapshot is None else member.projection_snapshot.checked_fit,
                   None if refit is None else refit.input_fit, None if refit is None else refit.output_fit,
                   None if stock is None else stock.propagation.input_fit,
+                  None if completion is None else completion.propagation.input_fit,
+                  None if completion is None else completion.propagation.output_fit,
                   None if member.phase_assessment is None else member.phase_assessment.best)
         fits = tuple(state for state in states if state is not None)
         limit = member.work.native_compartment_check_work_units
@@ -149,29 +152,36 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             raise ValueError("paired stock conflict changed its registered photo, direction or original binding")
 
 
-def _validate_terminal_protection(proof, guarded):
+def _validate_original_protection(proof, guarded, divider):
     from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
     from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry, joint_placement_envelope
 
     original_rows, actual_rows = [], []
     for member in proof.members:
         context = member.cross_context
-        if context is None or context.terminal_protection is None:
-            continue
-        terminal = context.terminal_protection
-        if (guarded is None or member.phase_assessment is None or not terminal.matches_source(guarded)
-                or not terminal.supports_fit(member.phase_assessment.best)
-                or guarded.terminal_exterior.common_width_px is None or guarded.terminal_exterior.aligned_width_px is None
-                or guarded.terminal_exterior.pitch_px != FiniteInterval(
-                    context.cross_input.template.pitch_px.minimum, context.cross_input.template.pitch_px.maximum)):
-            raise ValueError('terminal protection lost its original scanner and frame identities')
-        if not member.optical_original_outputs:
+        raster = getattr(member, 'raster_protection', None)
+        if raster is not None:
+            if not raster.matches_source(divider, member.placement):
+                raise ValueError('member raster protection lost its measured photo sequence or stock contacts')
+            originals = raster.original_outputs
+        else:
+            if context is None or context.terminal_protection is None:
+                continue
+            terminal = context.terminal_protection
+            if (guarded is None or member.phase_assessment is None or not terminal.matches_source(guarded)
+                    or not terminal.supports_fit(member.phase_assessment.best)
+                    or guarded.terminal_exterior.common_width_px is None or guarded.terminal_exterior.aligned_width_px is None
+                    or guarded.terminal_exterior.pitch_px != FiniteInterval(
+                        context.cross_input.template.pitch_px.minimum, context.cross_input.template.pitch_px.maximum)):
+                raise ValueError('terminal protection lost its original scanner and frame identities')
+            originals = member.optical_original_outputs
+        if not originals:
             continue
         placement = member.placement
-        if placement is None or len(member.optical_original_outputs) != placement.output_slot_count:
+        if placement is None or len(originals) != placement.output_slot_count:
             raise ValueError('terminal protection lost an original output')
         projection = project_format_placement(placement)
-        for original, frame in zip(member.optical_original_outputs, placement.frames, strict=True):
+        for original, frame in zip(originals, placement.frames, strict=True):
             expected = _output_footprint_from_geometry(placement, projection, frame=frame,
                 envelope=joint_placement_envelope(placement, projection, frame.lane_ordinal),
                 source_extent=original.source_extent, authority=original.sampling_authority_box,
@@ -191,7 +201,7 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
     _validate_opposite_faces(proof, guarded, width_scale, original_edges, read_proof)
     _validate_paired_roles(proof, divider, original_edges, read_proof, width_scale=width_scale)
     with source_identity_scope():
-        _validate_terminal_protection(proof, guarded)
+        _validate_original_protection(proof, guarded, divider)
     if guarded is not None:
         faces = guarded.confirmed_divider_faces
         for member in proof.members:

@@ -699,6 +699,48 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
         )
         self.assertTrue(proof.adjacency_propagation.analysis.relations)
 
+    def test_width_needs_a_measured_neighbor_to_reach_an_empty_frame(self):
+        from x5crop.detection.photo_geometry.template_phase_output import _width_bridges_empty_frame
+
+        fit, _, analysis, edges, _ = self._fixture("narrow")
+        for left, right, needed in ((0, 1, 1), (2, 3, 2)):
+            bindings = list(fit.role_bindings)
+            bindings[left] = bindings[right] = None
+            prior = SimpleNamespace(role_bindings=bindings)
+            added = ((needed, edges[needed].observation_id),)
+            self.assertTrue(_width_bridges_empty_frame(prior, added, analysis.relations))
+            self.assertFalse(_width_bridges_empty_frame(fit, added, analysis.relations))
+            self.assertFalse(_width_bridges_empty_frame(prior, added, ()))
+            self.assertFalse(_width_bridges_empty_frame(prior, ((needed, ObservationId("other")),),
+                                                        analysis.relations))
+            self.assertFalse(_width_bridges_empty_frame(prior, added, self._fixture("overlap")[2].relations))
+            bindings[3-needed] = None
+            self.assertFalse(_width_bridges_empty_frame(prior, added, analysis.relations))
+
+    def test_width_completion_preserves_original_pairs_and_charges_a_separate_pass(self):
+        from x5crop.detection.photo_geometry.template_phase_output import (
+            SourceFrameWidthAuthorityBasis, _member_work_units, _own_width_preserved,
+        )
+
+        old = SimpleNamespace(basis=SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+            width_px=FiniteInterval(97, 103), observation_ids=('a', 'b', 'c', 'd'),
+            supporting_frame_ordinals=(1, 2), matches_placement=lambda fit: fit == 'own')
+        fresh = SimpleNamespace(**vars(old))
+        fresh.observation_ids += ('e', 'f')
+        fresh.supporting_frame_ordinals += (3,)
+        self.assertTrue(_own_width_preserved(old, fresh, 'own'))
+        self.assertFalse(_own_width_preserved(old, fresh, 'other'))
+        for changes in (dict(observation_ids=('a', 'b', 'e', 'f')), dict(supporting_frame_ordinals=(2, 3)),
+                        dict(width_px=FiniteInterval(98, 102)), dict(basis=None)):
+            self.assertFalse(_own_width_preserved(old, SimpleNamespace(**(vars(fresh) | changes)), 'own'))
+        base = PhaseMemberOutputWork(adjacency_refit_count=1, width_evaluation_count=1)
+        paid = replace(base, width_completion_work_units=32, width_evaluation_count=2)
+        self.assertEqual(_member_work_units(paid, 6) - _member_work_units(base, 6), 33)
+        for changes in (dict(adjacency_refit_count=0), dict(width_completion_work_units=0),
+                        dict(width_evaluation_count=3), dict(stock_band_completion_work_units=1)):
+            with self.assertRaises(ValueError):
+                replace(paid, **changes)
+
     def test_output_work_rejects_second_refit_or_overcounted_solver(self):
         PhaseMemberOutputWork(
             adjacency_refit_count=1,
