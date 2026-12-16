@@ -475,6 +475,8 @@ program can use verified stock color from elsewhere on the strip to check how th
 When the scan background varies in color, the program can trace the outer film edges from a verified divider.
 Pixels that cannot be confirmed as background stay within the protected area.
 Verified film stock and original image content from both neighboring photos can also rule out a proposed starting edge inside an image.
+When there are more dark bands than expected gaps, the program can check photo order from both ends of the strip.
+Darkness alone cannot establish a crop boundary.
 If less than a full frame fits at one end of the scan, the program can check every divider and photo for evidence
 that a proposed layout would cut off visible image content. If the photo boundaries or safe crop limits remain
 uncertain, the whole scan goes to review.

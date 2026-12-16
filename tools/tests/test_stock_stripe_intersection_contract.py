@@ -60,6 +60,20 @@ class StripeIntersectionTests(unittest.TestCase):
                                                    **self.params)
             self.assertEqual(self._read(self.budget())[0], runs)
 
+    def test_compressed_stripes_share_original_medians_with_the_sustained_read(self):
+        def measure(replay=None):
+            medians = np.full((4, 34, 3), 131071, dtype=np.uint32)
+            runs, saved = intersect_stock_stripes(self.pixels if replay is None else None,
+                self.pixels.shape[:2], self.query, self.stock, self.budget(), replay=replay,
+                trace_medians=medians, **self.params)
+            return runs, saved, medians
+        runs, saved, medians = measure()
+        self.assertEqual((runs, saved), self._read(self.budget()))
+        self.assertEqual(medians[0, 0, 1], 28000)
+        self.assertTrue(np.all(medians[1:, 0] == 131071))
+        self.assertTrue(np.all(medians[:, 1] == 16000))
+        self.assertTrue(np.array_equal(measure(saved)[2], medians))
+
     def test_a_sloping_band_only_schedules_reads_and_cannot_span_an_unseen_row(self):
         values = np.full((4, 36, 3), 48000, dtype='<u4')
         for i, first in enumerate((8, 9, 10, 11)):

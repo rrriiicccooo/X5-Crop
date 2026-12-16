@@ -136,6 +136,13 @@ def _separate_photos(samples, rays, count, width, transverse, guard):
 
 
 def _screen_cells(source, plan, inventory, planes, stock_limit, exterior, query, work, scratch, replay):
+    previous = {(box, parent): color for box, parent, color in inventory.original_medians}
+    return _screen_batch(source, plan, previous, planes, stock_limit, exterior, query, work, scratch,
+                         None if replay is None else replay.original_cells, require_complete=False)
+
+
+def _screen_batch(source, plan, previous, planes, stock_limit, exterior, query, work, scratch, saved,
+                  *, require_complete=True):
     """Pay the cheap whole-patch checks once, then reserve the complete surviving color tests."""
     if not plan:
         return None
@@ -148,14 +155,13 @@ def _screen_cells(source, plan, inventory, planes, stock_limit, exterior, query,
     memory = scratch + keep + 4096*facets + (512+32*facets+32*guard)*max(sizes)
     if not work.reserve(Stage.INTERIOR_SCENE_READ, cost, memory, retain=keep):
         return None
-    if source is None and (replay is None or len(replay.original_cells) != len(plan)):
+    if source is None and (saved is None or len(saved) != len(plan)):
         raise ValueError("terminal strip lost the complete original cell plan")
-    previous = {(box, parent): color for box, parent, color in inventory.original_medians}
     samples, pending = [], []
     visits = 0
     for i, (_, _, parent, box, _) in enumerate(plan):
         if source is None:
-            encoded = replay.original_cells[i]
+            encoded = saved[i]
             patch = _read_rgb(encoded, (box.height, box.width))
         else:
             patch = source[box.top:box.bottom, box.left:box.right]
@@ -172,7 +178,10 @@ def _screen_cells(source, plan, inventory, planes, stock_limit, exterior, query,
             pending.append(i)
             visits += 32*facets*sizes[i] + (256+96*facets+64*guard)*box.height
     rays = []
-    if pending and work.reserve(Stage.INTERIOR_SCENE_READ, visits, memory-keep):
+    if pending and not work.reserve(Stage.INTERIOR_SCENE_READ, visits, memory-keep):
+        if require_complete:
+            return None
+    elif pending:
         for i in pending:
             ordinal, trace, parent, box, region = plan[i]
             patch = _read_rgb(samples[i], (box.height, box.width))

@@ -181,7 +181,7 @@ def _wall_side_cells(inventory, cells, traces, width, transverse, guard):
     return _interior_scene_plan(windows, cells, traces, both_extremes=True)
 
 
-def _stock_envelopes(query, shape, stock, cores, blocks, work):
+def _stock_envelopes(query, shape, stock, cores, blocks, work, *, previous_live_bytes=0):
     """The original narrow-band reads and both transverse scales use the same confirmed donor."""
     windows = stock.normal_windows
     selected = tuple(i for i, (first, past) in enumerate(cores)
@@ -198,7 +198,7 @@ def _stock_envelopes(query, shape, stock, cores, blocks, work):
     sites = (past-first)*shape[1]
     visits = 8192 + 32*sites + 128*n*n + 64*n*sum(2*r+1 for r in radii)
     memory = 8192 + 32*sites + 65536*n + 128*(2*radii[1]+1)*n
-    if not work.reserve(Stage.FILM_REFERENCE, visits, memory):
+    if not work.reserve(Stage.FILM_REFERENCE, visits, memory+previous_live_bytes):
         return None
     pixels = _read_rgb(blocks[index], (past-first, shape[1]))
     raw = np.concatenate([pixels[a-first:b-first, t] for t, a, b in windows])

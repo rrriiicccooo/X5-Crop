@@ -271,6 +271,12 @@ class DividerOrdinalMeasurement:
         terminal_spans = () if self.connected_optical is None else self.connected_optical.terminal_strip_spans
         texture = None if self.connected_optical is None else self.connected_optical.paired_texture
         reads = () if texture is None else texture.terminal_reads
+        if self.connected_optical is not None and self.connected_optical.sustained_stock is not None:
+            roles = self.roles
+            if roles != NativeOrdinalRoleEvidence(roles.direction, self.partition.compartments,
+                    roles.original_witnesses, roles.original_scene_parents, roles.raw_position_records,
+                    allow_scene_role_refutation=False):
+                raise ValueError("sustained stock can only exclude roles outside the full photo domain")
         if self.connected_optical is not None and self.connected_optical.stripe_width is not None:
             width = self.connected_optical.stripe_width
             if (texture is None or not texture.regional_chains or self.partition.unassigned

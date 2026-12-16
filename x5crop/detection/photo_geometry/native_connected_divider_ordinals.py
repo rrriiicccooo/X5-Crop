@@ -67,6 +67,9 @@ from .native_stock_partition import (
 )
 from .native_terminal_partition_coverage import TerminalPartitionCoverage, measure_terminal_coverage
 from .native_terminal_strip_texture import TerminalStripTexture, measure_terminal_strip_texture
+from .native_sustained_stock import (
+    SustainedStockRead, measure_sustained_stock, stripe_workspace, sustained_stock_plan,
+)
 from .native_strip_registration import (
     paired_stock_cores, paired_stock_origins, transverse_stock_contrast, transverse_stock_origins,
 )
@@ -116,8 +119,17 @@ class ConnectedDividerOrdinalRead:
     stripe_faces: tuple[StripeFace, ...] = ()
     stripe_width: StripeWidthRead | None = None
     terminal_texture: TerminalStripTexture | None = None
+    sustained_stock: SustainedStockRead | None = None
 
     def __post_init__(self):
+        if self.sustained_stock is not None and (
+                len(self.ordered_literal_origins) != 1 or self.bounded_scene_read is None
+                or len(self.divider_rgb_hex) != len(self.sustained_stock.cores)
+                or self.raster_contacts or self.exact_exterior_anchors or self.connected_rails is not None
+                or self.width is not None or self.terminal_width is not None or self.terminal_height is not None
+                or self.literal_coverage is not None or self.interior_stock_faces or self.raw_guards
+                or self.paired_origins or self.terminal_strip_spans or self.raster_local_faces):
+            raise ValueError("sustained stock requires one registered origin and independent optical walls")
         if self.terminal_texture is not None and (
                 not self.terminal_strip_spans or self.paired_texture is not None
                 or self.raster_texture is not None or self.bounded_scene_read is None
@@ -534,9 +546,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         return None
 
     stock = DividerOpticalStockRead(identity, windows, _rgb_bytes(stock_colors), planes)
+    profile = None
     if literal_origins:
+        if len(literal_origins) == 1 and terminal_stock is None and template.count >= 3:
+            profile = stripe_workspace(query, stripe_intervals, GuardedDividerEvidenceWork(work, *scope_work))
         registered = intersect_stock_stripes(source, shape, query, stock, work, minimum_length=minimum_length,
-            row_intervals=stripe_intervals, replay=None if replay is None else replay.stripe_medians_hex)
+            row_intervals=stripe_intervals, replay=None if replay is None else replay.stripe_medians_hex,
+            trace_medians=profile)
         if registered is None:
             return None
         runs, stripe_medians = registered
@@ -557,6 +573,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         return None
     spans = tuple((first, past) for first, past in runs
                   if width <= first < past <= shape[0] - width and past - first <= maximum_gap)
+    sustained = ()
+    if profile is not None and edges and all(e.reference_trace_px == (shape[1]-1)*.5 for e in edges):
+        sustained = sustained_stock_plan(query, shape, template, spans, windows, short, stripe_intervals[0][0],
+            profile, maximum_gap, GuardedDividerEvidenceWork(work, *scope_work))
+    del profile
+    if sustained:
+        spans = sustained[0]
     signed = None
     if len(spans) != template.count - 1 and len(literal_origins) >= 2 and terminal_stock is None:
         signed = signed_stripe_plan(runs, tuple(seed for seed, _ in options), edges, raw, template, shape,
@@ -575,7 +598,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     if len(spans) != template.count - 1 or replay is not None and len(replay.divider_rgb_hex) != len(spans):
         return None
     kernels = optical_compartment_kernels(query)
-    if guards:
+    if sustained:
+        cores = sustained[1]
+    elif guards:
         if any(not guard.read_interval[0] < first < past < guard.read_interval[1]
                for (first, past), guard in zip(spans, guards, strict=True)):
             return None
@@ -631,7 +656,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             raw_windows = windows
         wall = None if classified is None else optical_stock_wall(core, rgb, classified, work,
             include_exact_rails=True, retain_connected_contacts=not guards, original_ray_windows=raw_windows,
-            ordinal_raster_contact=bounded_scene and not end_spans, require_complete_ray_windows=bool(paired_origins),
+            ordinal_raster_contact=bounded_scene and not end_spans and not sustained,
+            require_complete_ray_windows=bool(paired_origins),
             recheck_optical_contacts=scan_end is not None)
         if wall is None or end_spans and (wall.exact_anchor is None or walls
                 and wall.exact_anchor.exterior_rgb != walls[0].exact_anchor.exterior_rgb):
@@ -678,6 +704,19 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         positions = guarded_direct_positions(edges, measurements)
         if not reserve_guarded_ordinal_membership(additional, cells, positions):
             return None
+        if sustained:
+            result = measure_sustained_stock(source, shape, query, template, occupancy, scene_read,
+                partition, walls, stock, runs, cores, divider_rgbs, additional,
+                replay=None if replay is None else replay.sustained_stock)
+            if result is None:
+                return None
+            measurement, partition = result
+            roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
+                tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
+                allow_scene_role_refutation=False)
+            read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
+                bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, sustained_stock=measurement)
+            return read, (), partition, roles
         from .native_terminal_partition_size import (
             measure_terminal_partition_width, measure_terminal_partition_height, terminal_photo_witnesses,
         )

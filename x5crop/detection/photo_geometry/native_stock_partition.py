@@ -172,7 +172,7 @@ def _stock_runs(query, support, step, row_count, intervals, minimum_length):
 
 
 def intersect_stock_stripes(source, shape, query, reference, budget, *, minimum_length, row_intervals,
-                            replay=None):
+                            replay=None, trace_medians=None):
     """Record each original row through its first failed trace, or through the entire lattice."""
     sampling = _stock_trace_sampling(query, shape)
     if sampling is None:
@@ -196,7 +196,7 @@ def intersect_stock_stripes(source, shape, query, reference, budget, *, minimum_
     planes = np.asarray(reference.planes)
     records = []
     cursor = 0
-    for trace in traces:
+    for index, trace in enumerate(traces):
         count = int(support.sum())
         if not count:
             break
@@ -217,6 +217,8 @@ def intersect_stock_stripes(source, shape, query, reference, budget, *, minimum_
             if np.any(median > 2 * 65535):
                 raise ValueError("stock intersection has invalid RGB medians")
         cursor += 24 * count
+        if trace_medians is not None:
+            trace_medians[index, active] = median
         support[active] = _distance(median * .5, planes) == 0
     if source is None and cursor != len(replay):
         raise ValueError("stock intersection retained unplanned medians")
