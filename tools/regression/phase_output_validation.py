@@ -163,6 +163,7 @@ def _validate_original_protection(proof, guarded, divider):
         if raster is not None:
             if not raster.matches_source(divider, member.placement):
                 raise ValueError('member raster protection lost its measured photo sequence or stock contacts')
+            raster.verify_charge(member, divider)
             originals = raster.original_outputs
         else:
             if context is None or context.terminal_protection is None:
@@ -288,6 +289,18 @@ def read_common_phase_selection(lane, *, read_proof):
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
+    if any(member.width_completion is not None or member.raster_protection is not None for member in proof.members):
+        if divider is None or not lane.get("sequence_polarity_views"):
+            raise ValueError("member completion lost its native scanner observations")
+        parent = lane.get("photo_frame_cross_attempt") is not None
+        observed = len(lane["sequence_polarity_views"]["baseline_observations"])
+        bands = len(lane["separator_bands"])
+        for member, producer in zip(proof.members, (m for scope in proof.scopes for m in scope.members), strict=True):
+            if member.width_completion is not None:
+                member.width_completion.verify_charge(member, producer, divider.roles, observed, bands)
+            raster = member.raster_protection
+            if raster is not None and parent != (raster.unavailable_native is not None):
+                raise ValueError("member raster protection lost its native evaluation parent")
     if compartments is None:
         if guarded is None:
             raise ValueError('complete phase production replay lost its native source')

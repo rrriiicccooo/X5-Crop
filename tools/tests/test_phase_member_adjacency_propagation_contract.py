@@ -345,6 +345,39 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
                 )
                 self.assertIs(propagation.output_fit, output)
 
+    def test_frozen_separator_refit_checks_old_anchors_before_spatial_matching(self):
+        from x5crop.detection.photo_geometry import template_phase_fitting as fitting
+
+        fit, phase_input, analysis, _, _ = self._fixture("narrow")
+        with patch.object(fitting, "_fit_seed", wraps=fitting._fit_seed) as refit:
+            self._project(fit, phase_input, analysis)
+        refit.assert_called_once()
+        args, options = refit.call_args
+        self.assertTrue(options["refit_separators"])
+        self.assertIsNone(options["measured_gap"])
+        prior = replace(args[0], phase_px=args[0].phase_px + 80)
+        self.assertIsNone(fitting._fit_seed(prior, *args[1:]))
+        with patch.object(fitting, "_linear_fit", wraps=fitting._linear_fit) as solve:
+            outcome = fitting._fit_seed(prior, *args[1:], **options)
+        self.assertIsNotNone(outcome)
+        self.assertLessEqual(solve.call_count, 4)
+        self.assertEqual(outcome.fit.binding_observation_ids, fit.binding_observation_ids)
+        self.assertIsNone(fitting._fit_seed(prior, *args[1:9], frozenset(), **options))
+
+        # An already authorized local endpoint cannot vote in the seed, and
+        # the other face of the same separator cannot stand in for it.
+        local = replace(args[1][2], direct=False)
+        required = tuple(pair for pair in prior.required_bindings if pair[0] != 2)
+        direct = tuple(item for item in args[1] if item.observation_id != local.observation_id)
+        inputs = (replace(prior, required_bindings=required), direct, (), *args[3:9], frozenset(required))
+        for wrong in ((), ((3, local),), ((2, replace(local, observation_id=ObservationId('other'))),)):
+            self.assertIsNone(fitting._fit_seed(*inputs, refit_separators=True, separator_locals=wrong))
+        restored = fitting._fit_seed(*inputs, refit_separators=True, separator_locals=((2, local),))
+        self.assertIsNotNone(restored)
+        self.assertNotIn(local.observation_id, restored.fit.phase_anchor_observation_ids)
+        self.assertEqual(restored.fit.role_bindings[2].use, SequenceBindingUse.LOCAL_REFINEMENT)
+        self.assertEqual(restored.fit.role_bindings[2].observation_id, local.observation_id)
+
     def test_missing_suffix_uses_one_real_nominal_grid_solve_without_losing_bindings(self):
         fit, phase_input, analysis, _edges, _bands = self._fixture(
             "narrow", missing=(4, 5)
@@ -709,6 +742,12 @@ class PhaseMemberAdjacencyPropagationContractTest(unittest.TestCase):
             prior = SimpleNamespace(role_bindings=bindings)
             added = ((needed, edges[needed].observation_id),)
             self.assertTrue(_width_bridges_empty_frame(prior, added, analysis.relations))
+            # A different, newly measured face may not ride on this separator.
+            self.assertFalse(_width_bridges_empty_frame(prior,
+                added + ((needed ^ 1, edges[needed ^ 1].observation_id),), analysis.relations))
+            extra = SimpleNamespace(role_bindings=bindings[:4] + [None, None])
+            self.assertFalse(_width_bridges_empty_frame(extra,
+                added + ((4, edges[4].observation_id), (5, edges[5].observation_id)), analysis.relations))
             self.assertFalse(_width_bridges_empty_frame(fit, added, analysis.relations))
             self.assertFalse(_width_bridges_empty_frame(prior, added, ()))
             self.assertFalse(_width_bridges_empty_frame(prior, ((needed, ObservationId("other")),),

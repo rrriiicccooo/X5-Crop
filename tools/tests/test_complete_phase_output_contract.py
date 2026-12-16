@@ -255,6 +255,13 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
             (PhaseMemberOutputGap.PROJECTION_NOT_EVALUATED,), None, PhaseMemberOutputWork())
             for index in range(3))
         complete = CompletePhaseOutputProof((scope,), members, (), "missing qualification", 0, 0, False)
+        paid = replace(members[0], work=replace(members[0].work, role_lookup_count=7))
+        with self.assertRaisesRegex(ValueError, "shared work charge"):
+            replace(complete, members=(paid, *members[1:]))
+        with self.assertRaisesRegex(ValueError, "shared work charge"):
+            replace(complete, work_units=7, common_work_units=6)
+        self.assertEqual(replace(complete, members=(paid, *members[1:]), work_units=9,
+                                 common_work_units=2).work_units, 9)
         self.assertEqual(complete.state, EvidenceState.UNAVAILABLE)
         with self.assertRaisesRegex(ValueError, "omitted or changed"):
             replace(complete, members=members[:2])

@@ -969,6 +969,8 @@ def _fit_seed(
     ) = None,
     *,
     measured_gap: FiniteInterval | None = None,
+    refit_separators: bool = False,
+    separator_locals: tuple[tuple[int, _candidate_model._AnchorFact], ...] = (),
     matching_index: _PhaseMatchingIndex | None = None,
     linear_fit_preparation: _PhaseLinearFitPreparation | None = None,
 ) -> _candidate_model._BoundFit | None:
@@ -999,12 +1001,13 @@ def _fit_seed(
     fit_basis = LatticeParameterFitBasis.TEMPLATE_INTERVAL_CENTER
     relations = seed.adjacency_relations or relations
     matches = ()
-    if measured_gap is not None and relations:
+    if relations and (measured_gap is not None or refit_separators):
         # With measured advances the nominal width error accumulates once
         # per slot. Spend the first iteration on the exact prior anchors,
         # before the normal spatial lookup can lose the far end of the strip.
-        if (phase_anchor_authority_ceiling is None
-                or frozenset(seed.required_bindings) != phase_anchor_authority_ceiling):
+        if (phase_anchor_authority_ceiling is None or not seed.required_bindings
+                or frozenset(seed.required_bindings) != phase_anchor_authority_ceiling
+                or any(identity not in index.direct_by_id for _, identity in seed.required_bindings)):
             return None
         matches = tuple((roles[i], index.direct_by_id[identity]) for i, identity in seed.required_bindings)
         phase, width, pitch, fit_basis = linear_fit(matches, width=width, pitch=pitch,
@@ -1190,6 +1193,7 @@ def _fit_seed(
     )
     by_role = {role.role_index: anchor for role, anchor in matches}
     direct_by_id = index.direct_by_id
+    local_endpoints = {(i, row.observation_id): row for i, row in separator_locals} if refit_separators else {}
     local_relation_by_role: dict[int, _candidate_model._AnchorFact] = {}
     global_role_by_observation = {
         anchor.observation_id: role.role_index for role, anchor in matches
@@ -1218,6 +1222,8 @@ def _fit_seed(
                     return None
                 continue
             anchor = direct_by_id.get(observation_id)
+            if anchor is None:
+                anchor = local_endpoints.get((role_index, observation_id))
             role = roles[role_index]
             if (
                 anchor is None
@@ -1383,7 +1389,8 @@ def _fit_seed(
         adjacency_relations=relations,
         contradicted_observation_count=max(
             0,
-            len(direct) - len(bound_direct_ids),
+            len(direct) - (len(bound_direct_ids) if not local_endpoints else
+                           sum(identity in direct_by_id for identity in bound_direct_ids)),
         ),
         residual_sum_px=residual_sum,
         phase_support_coverage=phase_support_coverage,

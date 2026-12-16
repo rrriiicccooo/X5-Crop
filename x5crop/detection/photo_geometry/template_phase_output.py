@@ -178,24 +178,30 @@ class PhaseMemberStockBandCompletion:
             raise ValueError('member stock-band completion changed earlier roles or its original material band')
 
 
-def _width_bridges_empty_frame(fit, recovered_roles, relations):
-    """A previously empty slot needs a registered two-sided separator."""
-    added = dict(recovered_roles)
+def _prior_neighbor(fit, role):
+    """Only a pre-existing edge across this gap can identify a missing face."""
     bindings = fit.role_bindings
+    opposite = role + (1 if role % 2 else -1)
+    if (not 0 <= opposite < len(bindings) or bindings[role] is not None or bindings[role ^ 1] is not None):
+        return None
+    return bindings[opposite]
+
+
+def _width_bridges_empty_frame(fit, recovered_roles, relations):
+    """Every recovered face must have its own registered two-sided separator."""
+    supported = set()
     for relation in relations:
         if not isinstance(relation, SeparatorRelation) or not relation.is_measured:
             continue
         end = 2 * relation.relation_ordinal - 1
         start = end + 1
-        if (added.get(start) == relation.next_start_edge_observation_id and bindings[start] is None
-                and bindings[start + 1] is None and bindings[end] is not None
-                and bindings[end].observation_id == relation.end_edge_observation_id):
-            return True
-        if (added.get(end) == relation.end_edge_observation_id and bindings[end] is None
-                and bindings[end - 1] is None and bindings[start] is not None
-                and bindings[start].observation_id == relation.next_start_edge_observation_id):
-            return True
-    return False
+        previous = _prior_neighbor(fit, start)
+        if previous is not None and previous.observation_id == relation.end_edge_observation_id:
+            supported.add((start, relation.next_start_edge_observation_id))
+        following = _prior_neighbor(fit, end)
+        if following is not None and following.observation_id == relation.next_start_edge_observation_id:
+            supported.add((end, relation.end_edge_observation_id))
+    return bool(recovered_roles) and supported.issuperset(recovered_roles)
 
 
 def _own_width_preserved(original, final, fit):
@@ -206,6 +212,17 @@ def _own_width_preserved(original, final, fit):
             and set(original.supporting_frame_ordinals).issubset(final.supporting_frame_ordinals))
 
 
+def _width_refit_charge(fit, observations, bands, partition, registered):
+    from .local_width_intervals import local_width_interval_stage_work_bound
+
+    roles = len(fit.role_bindings)
+    facts = observations + 2 * bands
+    traces = max((len(p.original_trace_bounds) for p in partition.compartments), default=0)
+    return (roles * (facts + 1) + 4 + local_width_interval_stage_work_bound(facts, roles)
+            + len(partition.compartments) + observations + 2 * ordinal_role_check_work(roles, traces)
+            + candidate_projection_work_bound(fit, observations, bands) + 2 * registered + 64 * roles)
+
+
 @dataclass(frozen=True)
 class PhaseMemberWidthCompletion:
     """A frozen member's complete native pairs can constrain one additional local pass."""
@@ -213,6 +230,17 @@ class PhaseMemberWidthCompletion:
     previous_width: SourceFrameWidthAuthority
     recovered_roles: tuple[tuple[int, ObservationId], ...]
     propagation: PhaseMemberAdjacencyPropagation
+
+    def verify_charge(self, member, producer, partition, observations, bands):
+        stages = (producer.projection, member.late_projection, member.adjacency_propagation.projection)
+        provenance = sum(len(s.projected_out_bindings) for s in stages if s is not None)
+        visit_count = self.previous_width.evidence_value_visit_bound
+        registered, remainder = divmod(member.work.registered_fact_check_bound - visit_count - provenance, 5)
+        expected = _width_refit_charge(self.propagation.input_fit, observations, bands, partition, registered)
+        if (registered < observations + bands or remainder
+                or member.work.width_completion_work_units != expected
+                    + member.source_frame_width_authority.evidence_value_visit_bound):
+            raise ValueError("member lost the independent width pass or its registered input charges")
 
     def validate(self, previous_fit, final_width, final_fit, forbidden):
         step = self.propagation
@@ -241,7 +269,7 @@ def _complete_member_roles(lane, scope, fit, phase_input, projection, width, rem
         intrinsic_coordinate_authority_ids=frozenset(intrinsic), ordinal_roles=local_partition,
         transition_guard_px=local_guard, direct_role_input_preparation=direct_preparation)
     added = tuple((i, binding.observation_id) for i, binding in enumerate(candidate.fit.role_bindings)
-                  if binding is not None and fit.role_bindings[i] is None)
+                  if binding is not None and _prior_neighbor(fit, i) is not None)
     if not added or any(identity not in intrinsic or (role, identity) in removed for role, identity in added):
         return candidate, None
     completed, kept = restore_compartment_local_roles(fit, candidate.fit, added)
@@ -495,6 +523,20 @@ def _raster_stock(divider):
     return raster
 
 
+def _independent_raster_width(width, fit):
+    """The original complete pairs must establish the whole consumed W interval."""
+    if (width.basis not in (SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
+                            SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS)
+            or not width.matches_placement(fit)):
+        return False
+    pairs = width.native_complete_width_component
+    # Use the native component's original interval identity tolerance. A
+    # lattice intersection that actually narrows W cannot supply this proof.
+    return (pairs is not None and pairs.is_width_independent
+            and abs(pairs.projection_px.minimum - width.width_px.minimum) <= 1e-9
+            and abs(pairs.projection_px.maximum - width.width_px.maximum) <= 1e-9)
+
+
 def _raster_member_eligible(context, phase, width, native):
     cross = context.competition
     direct = phase.direct_role_binding_authority
@@ -508,8 +550,7 @@ def _raster_member_eligible(context, phase, width, native):
         and context.terminal_protection is None
         and direct is not None and direct.state == EvidenceState.SUPPORTED
         and not direct.aperture_domain_required_role_indices
-        and width.basis == SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES
-        and width.matches_placement(phase.best)
+        and _independent_raster_width(width, phase.best)
         and (native is None or native.failure_kind == NativePhaseOutputFailure.NATIVE_INPUTS_UNAVAILABLE
              and native.context is None and not native.placements and not native.output_footprints))
 
@@ -549,6 +590,12 @@ class PhaseMemberRasterProtection:
         return (raster is not None and self.scene_parents == raster.scene_parents
                 and _stock_member_mapping(divider, placement, self.coverage.scanner_stock,
                                           self.coverage.source_extent))
+
+    def verify_charge(self, member, divider):
+        measured = self.coverage.scanner_stock
+        work, _ = raster_axis_coverage_bounds(member.placement, scanner_stock=measured)
+        if member.work.guarded_coverage_work_units != 3 * work + 32 * len(_raster_stock(divider).confirmed):
+            raise ValueError("member lost its registered texture or whole-axis work")
 
     def validate(self, member):
         placement = member.placement
@@ -637,6 +684,12 @@ class PhaseMemberOutputProof:
                          for row in stage.projected_out_bindings}
             self.width_completion.validate(previous.output_fit, self.source_frame_width_authority,
                                            self.phase_assessment.best, forbidden)
+        elif (self.adjacency_propagation is not None and self.adjacency_propagation.output_fit is not None
+                and self.stock_band_completion is None and self.phase_assessment is not None
+                and any(new is not None and (old is None or old.observation_id != new.observation_id)
+                        for old, new in zip(self.adjacency_propagation.output_fit.role_bindings,
+                                            self.phase_assessment.best.role_bindings, strict=True))):
+            raise ValueError('member gained a native binding without a completion proof')
         snapshot = self.projection_snapshot
         if snapshot is not None and (
                 not isinstance(snapshot, PhaseProjectionSnapshot)
@@ -1303,7 +1356,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         roles = len(fit.role_bindings)
         bound = candidate_projection_work_bound(fit, len(phase_input.observations), len(phase_input.separator_bands))
         group_bound = pending_group_work()
-        charge = refine_bound + bound + 2 * registered_fact_bound + 64 * roles
+        charge = _width_refit_charge(fit, len(phase_input.observations), len(phase_input.separator_bands),
+                                     local_partition, registered_fact_bound)
         storage = partition_bytes + 16384 + 4096 * roles + 1024 * (
             len(phase_input.observations) + len(phase_input.separator_bands))
         reserve = _pre_cross_work_reserve(fit, phase_input)
@@ -1840,8 +1894,10 @@ class CompletePhaseOutputProof:
                     else member.placement.placement_id for member in active)):
             raise ValueError("common source size omitted a complete producer member")
         previous_photo_work = {}
+        charged = self.common_work_units
         for proof, (producer_scope, producer) in zip(self.members,
                 ((s, m) for s in self.scopes for m in s.members), strict=True):
+            charged += _member_work_units(proof.work, len(producer.input_fit.role_bindings))
             if proof.cross_context is not None:
                 terminal = proof.cross_context.terminal_protection
                 if terminal is not None and (proof.adjacency_propagation is not None or proof.stock_band_completion is not None
@@ -1876,6 +1932,8 @@ class CompletePhaseOutputProof:
                     or admission.original_source_domain_admitted != producer.source_domain_admitted
                     or admission.original_source_terminal_role_indices != producer.source_terminal_role_indices):
                 raise ValueError("complete phase admission borrowed another producer or domain")
+        if self.work_units != charged:
+            raise ValueError("complete phase ledger changed a member or shared work charge")
         active_scopes = tuple(scope for scope in self.scopes if scope.members)
         if self.scope_outputs and (tuple(proof.scope_id for proof in self.scope_outputs)
                 != tuple(scope.scope_id for scope in active_scopes)
@@ -2038,6 +2096,14 @@ def _contained_ordinal_witness_counts(proof, evidence):
         # scan height only bounds what could be visible; it cannot supply H.
         raster = _raster_stock(evidence)
         compartments, witnesses, direction = evidence.partition.compartments, evidence.roles.original_witnesses, evidence.roles.direction
+        size = proof.source_size_proof
+        optical = evidence.connected_optical
+        height = optical.aperture_rim_height or optical.terminal_height
+        if (height is None or height.measured_height_px is None
+                or size.measured_compartment_height != DirectFrameHeightObservation(
+                    height.observation_ids, height.measured_height_px)
+                or size.measured_compartment_width is not None and size.measured_compartment_width != evidence.width_evidence):
+            return None
         checks = (256 + 32 * len(raster.confirmed) + 128 * len(compartments)) * len(proof.members)
         if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
                 or any(member.raster_protection is None

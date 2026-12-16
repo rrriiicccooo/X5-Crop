@@ -59,8 +59,10 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
 
         authority = SimpleNamespace(state=EvidenceState.SUPPORTED, aperture_domain_required_role_indices=())
         phase = SimpleNamespace(best='fit', direct_role_binding_authority=authority)
+        pairs = SimpleNamespace(is_width_independent=True, projection_px=FiniteInterval(98., 102.))
         width = SimpleNamespace(basis=SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
-                                matches_placement=lambda fit: fit == 'fit')
+            matches_placement=lambda fit: fit == 'fit', native_complete_width_component=pairs,
+            width_px=pairs.projection_px)
         cross = SimpleNamespace(status=CrossFitStatus.UNRESOLVED,
             failure_kind=CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE,
             aperture_aspect_ratio_authority=SimpleNamespace(blocks_cross_resolution=False),
@@ -70,7 +72,11 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
         native = SimpleNamespace(failure_kind=NativePhaseOutputFailure.NATIVE_INPUTS_UNAVAILABLE,
                                  context=None, placements=(), output_footprints=())
         self.assertTrue(_raster_member_eligible(context, phase, width, native))
+        width.basis = SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS
+        self.assertTrue(_raster_member_eligible(context, phase, width, native))
         for item, name, value in (
+                (width, 'width_px', FiniteInterval(98., 101.9)), (pairs, 'is_width_independent', False),
+                (width, 'native_complete_width_component', None),
                 (phase, 'best', 'borrowed'), (width, 'basis', None),
                 (authority, 'aperture_domain_required_role_indices', (1,)),
                 (cross, 'status', CrossFitStatus.BOUND_EXCEEDED),
@@ -89,6 +95,25 @@ class RasterAxisCoverageContractTest(unittest.TestCase):
             raster_long_window_starts(spans, requested_width=60.0, source_length=145),
             (FiniteInterval.exact(-0.5), FiniteInterval(59.5, 68.0)),
         )
+
+    def test_original_scene_reads_remain_chargeable_after_replay(self):
+        from x5crop.detection.photo_geometry.template_phase_output import PhaseMemberRasterProtection
+
+        limits = (FiniteInterval(10., 48.), FiniteInterval(52., 90.))
+        measured = ScannerStockAxisInput(limits, limits, (4, 4))
+        coverage = SimpleNamespace(scanner_stock=measured)
+        receipt = PhaseMemberRasterProtection((), coverage, ('left', 'right'), None)
+        raster = SimpleNamespace(ends=SimpleNamespace(photo_limits=limits), scene_parents=receipt.scene_parents,
+                                 confirmed=tuple(range(6)))
+        divider = SimpleNamespace(connected_optical=SimpleNamespace(raster_texture=raster),
+                                  partition=SimpleNamespace(unassigned=(), compartments=(1, 2)))
+        placement = SimpleNamespace(frames=(1, 2))
+        units = 3 * raster_axis_coverage_bounds(placement, scanner_stock=measured)[0]
+        member = SimpleNamespace(placement=placement, work=SimpleNamespace(guarded_coverage_work_units=units))
+        with self.assertRaisesRegex(ValueError, 'texture'):
+            receipt.verify_charge(member, divider)
+        member.work.guarded_coverage_work_units += 6 * 32
+        receipt.verify_charge(member, divider)
 
     def test_subpixel_gap_without_a_complete_pixel_cell_cannot_split_the_raster(self):
         spans = (FiniteInterval(20.0, 60.6), FiniteInterval(61.4, 90.0))

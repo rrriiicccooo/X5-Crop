@@ -685,6 +685,28 @@ def project_candidate_to_authorized_direct_roles(
 
     if work is not None:
         work.direct_fit_count += 1
+    # New measured gaps alter the prefix at every later slot. An old phase
+    # and pitch can now place the very same required anchors outside lookup.
+    # Only the exact previously frozen, independently full-rank set may seed
+    # the first iteration. Local bindings remain checks, never seed rows.
+    refit_separators = (not unchanged and authority.state == EvidenceState.SUPPORTED
+        and phase_anchor_authority_ceiling is not None
+        and frozenset(required_bindings) == phase_anchor_authority_ceiling
+        and all(isinstance(row, SeparatorRelation) for row in relations)
+        and bool({adjacency_relation_evidence_identity(row) for row in relations if row.is_measured}
+                 - {adjacency_relation_evidence_identity(row) for row in candidate.fit.adjacency_relations})
+        and direct_role_constraint_rank(candidate.fit, tuple(i for i, _ in required_bindings),
+                                        adjacency_relations=relations) == 3)
+    separator_locals = ()
+    if refit_separators:
+        # Direct-role authorization and eligibility to seed the lattice are
+        # different. Recover only an existing, source-wide local endpoint of
+        # the very same registered separator, outside the anchor index.
+        eligible = set(retained_local_bindings).intersection(separator_required_bindings)
+        sources = {item.observation_id: item for item in registered_facts if not item.direct}
+        separator_locals = tuple((fact.role_index, sources[fact.observation_id]) for fact in retained_facts
+            if (fact.role_index, fact.observation_id) in eligible and fact.observation_id in sources
+            and DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE in fact.bases)
     projected = _fitting._fit_seed(
         _candidate_model._PhaseSeed(
             phase_px=(
@@ -704,6 +726,8 @@ def project_candidate_to_authorized_direct_roles(
         fit_residual_limit_px,
         phase_anchor_authority_ceiling,
         measured_gap=measured_gap,
+        refit_separators=refit_separators,
+        separator_locals=separator_locals,
     )
     if unchanged and (projected is None or not projected.residual_compatible
             or projected.fit.binding_observation_ids != candidate.fit.binding_observation_ids
@@ -848,7 +872,8 @@ def project_candidate_to_authorized_direct_roles(
             projected.fit,
             contradicted_observation_count=max(
                 0,
-                len(direct) - len(projected.fit.bound_observation_ids),
+                len(direct) - (len(projected.fit.bound_observation_ids) if not separator_locals else
+                    len(set(projected.fit.bound_observation_ids).intersection(item.observation_id for item in direct))),
             ),
         ),
     )

@@ -103,6 +103,8 @@ the neighboring photo and a fresh width measurement agrees.
 When the top or bottom edge remains uncertain, the program can check whether the fixed crop covers
 the entire scanned height. Each remaining arrangement must pass its own checks, and all arrangements
 must share a safe set of crops.
+When gaps vary, the program can recalculate later photo positions from previously verified edges,
+then check every edge at the original precision.
 If a possible arrangement lacks enough evidence for further calculations, the program can use the remaining
 processing budget to check other arrangements. It keeps the original scan for review if any unresolved position
 could affect the crop.
