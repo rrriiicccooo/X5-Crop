@@ -265,6 +265,72 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
             raise ValueError("guarded unbound role conflict changed its original anchors or independent width")
 
 
+def _check_common_ledger(proof):
+    """The aggregate total alone cannot verify deleted scopes or undercharged common work."""
+    from x5crop.detection.photo_geometry.template_phase_output import _common_window_work
+
+    scopes = tuple(s.scope_id for s in proof.scopes if s.members)
+    if (tuple(s.scope_id for s in proof.scope_outputs) != scopes
+            or bool(proof.members) != (proof.source_size_proof is not None)):
+        raise ValueError("production common output lost an original scope or the complete size proof")
+    total = 3*len(proof.members) + 2*len(proof.scopes)
+    active = tuple(m for m in proof.members if m.physical_refutation is None)
+    for group in proof.scope_outputs:
+        minimum = group.source_size_proof.work_units
+        if group.common_outputs:
+            minimum += _common_window_work(tuple(m for m in active if m.scope_id == group.scope_id))
+        if group.work_units < minimum:
+            raise ValueError("production phase scope lost size or window work")
+        total += group.work_units
+    if proof.guarded_enclosing is not None:
+        total += proof.guarded_enclosing.work_units
+    elif proof.source_size_proof is not None:
+        total += proof.source_size_proof.work_units
+        if proof.common_outputs:
+            total += _common_window_work(active)
+    if proof.common_work_units < total:
+        raise ValueError("production phase output lost complete membership, size or window work")
+
+
+def _check_raster_sizes(proof, divider, original_edges, read_proof):
+    """Rebuild original width pairs, measured H and every conditional source extent together."""
+    from x5crop.detection.photo_geometry.template_common_source_size import (
+        CommonSourceSizeGap, DirectFrameHeightObservation, prove_common_source_size, unavailable_common_source_size,
+    )
+    from x5crop.detection.photo_geometry.template_phase_output import raster_original_widths
+    from x5crop.detection.photo_geometry.template_output import common_member_budget_assessment
+
+    optical = divider.connected_optical
+    texture = None if optical is None else optical.raster_texture
+    if texture is None or not texture.scene_parents or proof.guarded_enclosing is not None:
+        raise ValueError("raster members lost the complete independent partition")
+    rim = texture.rim_height
+    height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
+        rim.observation_ids, rim.measured_height_px)
+    active = {(m.scope_id, m.record_ordinal): m for m in proof.members if m.physical_refutation is None}
+    edges = tuple(read_proof(row, BoundaryEdgeObservation) for row in original_edges)
+    for group in (proof, *proof.scope_outputs):
+        size = group.source_size_proof
+        members = tuple(active[key] for key in size.member_keys)
+        if proof.bound_exceeded and size.gaps == (CommonSourceSizeGap.WORK_BOUND_EXCEEDED,):
+            rebuilt = unavailable_common_source_size(size.initial_source_geometry, size.member_keys, size.placement_ids)
+        else:
+            rebuilt = prove_common_source_size(size.initial_source_geometry, size.member_keys, size.placement_ids,
+                tuple(m.phase_assessment for m in members), tuple(m.cross_context for m in members), edges,
+                compartment_width=divider.width_evidence, compartment_height=height,
+                original_widths=raster_original_widths(members))
+        if rebuilt.source_geometry is not None and size.source_geometry is not None:
+            rebuilt = replace(rebuilt, source_geometry=replace(rebuilt.source_geometry,
+                              geometry_id=size.source_geometry.geometry_id))
+        if rebuilt != size or size.initial_source_geometry != proof.source_size_proof.initial_source_geometry:
+            raise ValueError("raster phase size changed its original width pairs, height or conditional bounds")
+        for output in group.common_outputs:
+            for member, native, budget in zip(members, output.members, output.member_budgets, strict=True):
+                if budget.assessment != common_member_budget_assessment(member.placement, native,
+                        output.requested_source_footprint, geometry_id=output.geometry_id):
+                    raise ValueError("raster window lost an original member budget")
+
+
 def read_common_phase_selection(lane, *, read_proof):
     """Bind a production selection to its full proof and original native ordinals."""
     selection = lane.get("common_phase_selection")
@@ -282,6 +348,7 @@ def read_common_phase_selection(lane, *, read_proof):
             or lane["cross_status"] == "bound_exceeded"):
         raise ValueError("complete phase production replay stage is invalid")
     proof = read_proof(lane["complete_phase_output"], CompletePhaseOutputProof)
+    _check_common_ledger(proof)
     peak = lane.get("peak_temporary_bytes")
     if type(peak) is not int or live + proof.peak_temporary_bytes > peak:
         raise ValueError("common phase production stage changed its live parents")
@@ -301,6 +368,9 @@ def read_common_phase_selection(lane, *, read_proof):
             raster = member.raster_protection
             if raster is not None and parent != (raster.unavailable_native is not None):
                 raise ValueError("member raster protection lost its native evaluation parent")
+        if any(m.raster_protection is not None for m in proof.members):
+            with source_identity_scope():
+                _check_raster_sizes(proof, divider, lane["sequence_polarity_views"]["baseline_observations"], read_proof)
     if compartments is None:
         if guarded is None:
             raise ValueError('complete phase production replay lost its native source')

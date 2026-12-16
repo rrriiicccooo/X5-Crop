@@ -1549,6 +1549,7 @@ def common_phase_output_footprint(
     outputs: tuple[OutputFootprint, ...],
     *, source_size_proof: CommonSourceSizeProof | None = None,
     clear_long_bounds: FiniteInterval | None = None,
+    raster_start: FiniteInterval | None = None,
 ) -> CommonOutputFootprint:
     """Test all supplied ordinal interpretations under one proven source size.
 
@@ -1569,7 +1570,8 @@ def common_phase_output_footprint(
                 p.source_scan_geometry.height_state.extent_projection_px()) for p in placements)):
         raise ValueError("phase common output changed its independent source size member set")
     return _common_output_footprint(placements, outputs, identity_prefix="common-phase-footprint",
-                                   source_size_proof=source_size_proof, clear_long_bounds=clear_long_bounds)
+                                   source_size_proof=source_size_proof, clear_long_bounds=clear_long_bounds,
+                                   raster_start=raster_start)
 
 
 def _common_output_footprint(
@@ -1581,6 +1583,7 @@ def _common_output_footprint(
     source_size_proof: CommonSourceSizeProof | None = None,
     native_photo_output_size_proof: NativePhotoFrameOutputSizeProof | NativeSourceOutputSizeProof | NativeCommonOutputSizeProof | None = None,
     clear_long_bounds: FiniteInterval | None = None,
+    raster_start: FiniteInterval | None = None,
 ) -> CommonOutputFootprint:
     """Cover one slot under every supplied explanation with proven fixed size.
 
@@ -1631,11 +1634,13 @@ def _common_output_footprint(
     if native_photo_output_size_proof is not None:
         fixed_size = native_photo_output_size_proof.fixed_size
     preferred = compartment_window = None
-    if clear_long_bounds is not None:
+    if clear_long_bounds is not None or raster_start is not None:
         from .native_compartment_output import NativeCompartmentFixedWindow
 
-        compartment_window = NativeCompartmentFixedWindow.within_clear_bounds(
-            clear_long_bounds, native.width_axis, fixed_size, mandatory)
+        if raster_start is not None and clear_long_bounds is not None:
+            raise ValueError("a common window cannot combine two long-axis authorities")
+        compartment_window = (NativeCompartmentFixedWindow(raster_start) if raster_start is not None else
+            NativeCompartmentFixedWindow.within_clear_bounds(clear_long_bounds, native.width_axis, fixed_size, mandatory))
         if compartment_window is not None:
             preferred = compartment_window.preferred_center(native.width_axis, fixed_size, mandatory)
     basis = common_window_basis(outputs, mandatory, veto_indices)

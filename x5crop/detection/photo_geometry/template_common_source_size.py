@@ -115,7 +115,8 @@ def _source_from_measurements(initial, pairs, height):
         scale_authority=initial.scale_authority)
 
 
-def common_source_size_work_bound(phases, contexts, observation_count, *, compartment_width=None):
+def common_source_size_work_bound(phases, contexts, observation_count, *, compartment_width=None,
+                                  original_widths=()):
     """Compile work before raw-pair/H reconstruction; no new search or pixels.
 
     Each pair checks two bindings and native intervals. H and final source
@@ -124,7 +125,9 @@ def common_source_size_work_bound(phases, contexts, observation_count, *, compar
     """
     pair_bound = max((0 if phase is None else len(phase.best.role_bindings) // 2 for phase in phases), default=0)
     compartment_bound = 0 if compartment_width is None else 2 * len(compartment_width.pairs) ** 2
-    return (128 + 2 * len(phases) + 2 * pair_bound ** 2 + compartment_bound
+    original_work = sum(32 * len(component.pairs) + 16 * pair_bound
+                        for component in original_widths if component is not None)
+    return (128 + 2 * len(phases) + 2 * pair_bound ** 2 + compartment_bound + original_work
         + sum(0 if phase is None else observation_count + 16 * len(phase.best.role_bindings) for phase in phases)
         + sum(0 if context is None else 128 + len(context.membership_scope_states) for context in contexts))
 
@@ -135,15 +138,33 @@ def unavailable_common_source_size(initial, member_keys, placement_ids):
         (CommonSourceSizeGap.WORK_BOUND_EXCEEDED if member_keys else CommonSourceSizeGap.EMPTY_MEMBER_SET,), 0)
 
 
+def _original_complete_pairs(component, fit, measured, physical):
+    """A W-dependent material decision in the final lattice cannot become a new vote for W."""
+    if (not component.is_width_independent or not component.matches_placement(fit)
+            or component.input_width_state.extent_projection_px() != physical):
+        return ()
+    final = dict(measured)
+    result = []
+    for original in component.pairs:
+        span = original.measured_width(component.direction)
+        a, b = original.start_fact, original.end_fact
+        pair = DirectFrameWidthObservation(a.observation_id, b.observation_id, a.evidence_group_id,
+            b.evidence_group_id, FiniteInterval(max(physical.minimum, span.minimum), min(physical.maximum, span.maximum)))
+        if final.get(original.frame_ordinal) == pair:
+            result.append((original.frame_ordinal, pair))
+    return tuple(result)
+
+
 def prove_common_source_size(initial, member_keys, placement_ids, phases, contexts, observations, *,
-                             compartment_width=None, compartment_height=None) -> CommonSourceSizeProof:
+                             compartment_width=None, compartment_height=None, original_widths=()) -> CommonSourceSizeProof:
     """Use identical native pairs, never an intersection of fitted W/H estimates.
 
     Every conditional state stays intact. Its narrower lattice or other Frame
     facts must admit the independently measured representative; incompatibility
     with any member withholds this proof instead of selecting another number.
     """
-    if not (len(member_keys) == len(placement_ids) == len(phases) == len(contexts)):
+    if (not (len(member_keys) == len(placement_ids) == len(phases) == len(contexts))
+            or original_widths and len(original_widths) != len(member_keys)):
         raise ValueError("common source size omitted a named interpretation")
     if not member_keys:
         return CommonSourceSizeProof((), (), initial, (), None, (), None,
@@ -153,14 +174,18 @@ def prove_common_source_size(initial, member_keys, placement_ids, phases, contex
     height_complete = True
     missing = False
     extents = []
-    work = common_source_size_work_bound(phases, contexts, len(observations), compartment_width=compartment_width)
+    work = common_source_size_work_bound(phases, contexts, len(observations), compartment_width=compartment_width,
+                                       original_widths=original_widths)
     physical = initial.width_state.extent_projection_px()
-    for phase, context in zip(phases, contexts, strict=True):
+    for index, (phase, context) in enumerate(zip(phases, contexts, strict=True)):
         if phase is None:
             pairs = set()
             missing = True
         else:
             measured, _ = complete_frame_width_observations(phase, observations, physical)
+            component = original_widths[index] if original_widths else None
+            if component is not None:
+                measured = _original_complete_pairs(component, phase.best, measured, physical)
             pairs = {pair for _, pair in measured}
         shared = pairs if shared is None else shared & pairs
         if context is None:

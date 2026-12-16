@@ -10,11 +10,13 @@ from ...domain import FiniteInterval, ObservationId
 from .model import (NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC,
                     SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index)
 from .native_aperture_raster import _scene_candidate_cells
+from .native_aperture_rim import NativeRimHeightRead
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_paired_partition_texture import _stock_envelopes, _texture_cells
 from .native_raster_divider_contact import coherent_raster_contacts
+from .native_raster_rim_height import measure_raster_rim_height
 from .native_scanner_stock_partition import ScannerStockPartitionRead, read_stock_ends
 
 
@@ -25,8 +27,11 @@ class RasterStripTexture:
     original_cells: tuple[str, ...] = ()
     confirmed: tuple[GuardedSceneRay, ...] = ()
     scene_parents: tuple[ObservationId, ...] = ()
+    rim_height: NativeRimHeightRead | None = None
 
     def __post_init__(self):
+        if self.rim_height is not None and (not self.scene_parents or not isinstance(self.rim_height, NativeRimHeightRead)):
+            raise ValueError("raster height requires the complete measured scene partition")
         if (not self.edge_rgb_hex or self.original_cells and (not self.ends or not self.ends.photo_limits)
                 or len(self.confirmed) > len(self.original_cells)
                 or len({r.scene_parent_id for r in self.confirmed}) != len(self.confirmed)
@@ -100,7 +105,7 @@ def _distinct_scenes(rays, count, maximum_span):
 
 
 def measure_raster_strip_texture(source, shape, query, occupancy, inventory, partition, contacts, cores, blocks,
-                                 stock, template, work, *, replay=None):
+                                 stock, template, work, *, cross_traces=(), kernels=None, replay=None):
     """Bind history to measured interior scenes only. Never supply a terminal role or a crop limit."""
     count = template.count
     parts = inventory.geometry.compartments
@@ -167,4 +172,8 @@ def measure_raster_strip_texture(source, shape, query, occupancy, inventory, par
         unique.setdefault(ray.scene_parent_id, ray)
     rays = tuple(unique.values())
     parents = _distinct_scenes(rays, count, width.maximum + 2*offset)
-    return replace(result, original_cells=original, confirmed=rays, scene_parents=parents)
+    rim = None
+    if parents and cross_traces and kernels is not None:
+        rim = measure_raster_rim_height(source, query, transverse, cross_traces, extents, width.minimum-offset,
+            template, contacts[0], planes, kernels, work, replay=None if replay is None else replay.rim_height)
+    return replace(result, original_cells=original, confirmed=rays, scene_parents=parents, rim_height=rim)

@@ -651,6 +651,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if (raster_contacts and not rays and not roles.verified_terminal_scenes and terminal_stock is None):
             raster_texture = measure_raster_strip_texture(source, shape, query, occupancy, scene_read,
                 partition, raster_contacts, cores, divider_rgbs, stock, template, additional,
+                cross_traces=cross_traces, kernels=kernels,
                 replay=None if replay is None else replay.raster_texture)
         literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
             hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage)

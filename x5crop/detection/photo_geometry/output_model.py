@@ -750,8 +750,11 @@ class CommonOutputFootprint:
         if self.compartment_window is not None:
             index = int(self.width_axis == BoundaryAxis.Y)
             first_px = min(p[index] for p in self.requested_source_footprint)
+            raster = (self.source_size_proof is not None and not self.source_size_proof.placement_member_indices
+                      and self.source_size_proof.measured_compartment_height is not None
+                      and all(member.raster_axis_long_start_px is not None for member in self.members))
             if (not isinstance(self.compartment_window, NativeCompartmentFixedWindow)
-                    or self.source_size_proof is None or not self.source_size_proof.placement_member_indices
+                    or self.source_size_proof is None or not (self.source_size_proof.placement_member_indices or raster)
                     or self.sampling_authority_box != Box(0, 0, self.source_extent.width, self.source_extent.height)
                     or not self.compartment_window.long_start_px.contains(first_px, epsilon=1e-8)):
                 raise ValueError("shared fixed window lost its original bounds or full-source authority")

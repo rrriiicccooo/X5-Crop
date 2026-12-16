@@ -185,6 +185,14 @@ class PhaseMemberRefutationContractTest(unittest.TestCase):
         self.assertEqual(built.refuted_member_keys, ((scope.scope_id, 2),))
         self.assertEqual(len(built.common_outputs), 3)
         self.assertEqual(len(built.scope_outputs[0].common_outputs), 3)
+        from tools.regression.phase_output_validation import _check_common_ledger
+
+        _check_common_ledger(built)
+        with self.assertRaisesRegex(ValueError, "lost complete"):
+            _check_common_ledger(replace(built, common_work_units=built.common_work_units-1,
+                                         work_units=built.work_units-1))
+        with self.assertRaisesRegex(ValueError, "lost an original scope"):
+            _check_common_ledger(replace(built, scope_outputs=()))
 
     def test_missing_qualification_and_failure_labels_do_not_exclude_a_member(self):
         for gap in (PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,

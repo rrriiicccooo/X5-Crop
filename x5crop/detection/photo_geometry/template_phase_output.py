@@ -99,7 +99,7 @@ from .template_phase_native_output import (
     ConditionalNativeFramePreparation, NativePhaseOutputFailure, PhaseMemberNativeOutputProof,
 )
 from .template_raster_axis_coverage import (
-    RasterAxisCoverage, plan_scanner_stock_axis_coverage, raster_axis_coverage_bounds,
+    RasterAxisCoverage, common_raster_starts, plan_scanner_stock_axis_coverage, raster_axis_coverage_bounds,
     raster_axis_output_footprint, scanner_stock_axis_input,
 )
 from .template_output_qualification import (
@@ -1771,6 +1771,26 @@ class PhaseScopeOutputProof:
             raise ValueError("phase scope common proof changed its named evidence or budget")
 
 
+def raster_original_widths(members):
+    if not any(member.raster_protection is not None for member in members):
+        return ()
+    return tuple(None if member.raster_protection is None
+                 else member.source_frame_width_authority.native_complete_width_component for member in members)
+
+
+def _raster_window_starts(members, size_proof, slots):
+    if not any(member.raster_protection is not None for member in members):
+        return (None,) * slots
+    if (size_proof is None or size_proof.state != EvidenceState.SUPPORTED
+            or size_proof.measured_compartment_height is None
+            or any(member.raster_protection is None for member in members)):
+        raise ValueError("raster windows need independent size and every original photo protection")
+    placement = members[0].placement
+    return common_raster_starts(tuple(member.raster_protection.coverage for member in members),
+        size_proof.source_geometry.fixed_output_size.output_width_px, placement.width_axis,
+        placement.sequence_fit.template.direction)
+
+
 def _validate_named_common_windows(outputs, members, size_proof, slots):
     if size_proof is not None and not size_proof.placement_member_indices:
         for index, member in enumerate(members):
@@ -1794,6 +1814,18 @@ def _validate_named_common_windows(outputs, members, size_proof, slots):
             or shared_size is None and any(member.placement.source_scan_geometry
                 != members[0].placement.source_scan_geometry for member in members)):
         raise ValueError("complete common window changed its full member or slot set")
+    starts = _raster_window_starts(members, size_proof, slots)
+    if any((None if output.compartment_window is None else output.compartment_window.long_start_px) != start
+           for output, start in zip(outputs, starts, strict=True)):
+        raise ValueError("common phase output changed the measured border position")
+
+
+def _common_window_work(proofs):
+    # Per-slot linear allowance includes both planning and checking the
+    # original measured partition and all protected interval endpoints.
+    return sum(1 + 128 * len(proofs) + points * max(1, points.bit_length())
+        for points in (sum(len(proof.output_footprints[index].mandatory_source_footprint) for proof in proofs)
+                       for index in range(proofs[0].placement.output_slot_count)))
 
 
 def _common_member_windows(proofs, source_size_proof, available_work):
@@ -1803,14 +1835,14 @@ def _common_member_windows(proofs, source_size_proof, available_work):
         return (), "common phase output requires a bounded complete plural member set", 0, len(proofs) > MAX_CROSS_PAIRS
     if any(proof.native_photo_output is not None for proof in proofs):
         return (), "factorized phase members need a complete native-leaf common size and window proof", 0, False
-    work = sum(1 + 128 * len(proofs) + points * max(1, points.bit_length())
-        for points in (sum(len(proof.output_footprints[index].mandatory_source_footprint) for proof in proofs)
-                       for index in range(proofs[0].placement.output_slot_count)))
+    work = _common_window_work(proofs)
     if work > available_work:
         return (), "complete phase common output work bound exceeded", 0, True
     try:
+        starts = _raster_window_starts(proofs, source_size_proof, proofs[0].placement.output_slot_count)
         outputs = tuple(common_phase_output_footprint(tuple(proof.placement for proof in proofs),
             tuple(proof.output_footprints[ordinal] for proof in proofs),
+            raster_start=starts[ordinal],
             source_size_proof=(source_size_proof if source_size_proof.state == EvidenceState.SUPPORTED else None))
             for ordinal in range(proofs[0].placement.output_slot_count))
         failure = ("the complete common fixed window does not satisfy every member's protection budget"
@@ -2097,8 +2129,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         raster = _raster_stock(evidence)
         compartments, witnesses, direction = evidence.partition.compartments, evidence.roles.original_witnesses, evidence.roles.direction
         size = proof.source_size_proof
-        optical = evidence.connected_optical
-        height = optical.aperture_rim_height or optical.terminal_height
+        height = raster.rim_height
         if (height is None or height.measured_height_px is None
                 or size.measured_compartment_height != DirectFrameHeightObservation(
                     height.observation_ids, height.measured_height_px)
@@ -2314,6 +2345,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         compartment_width = divider.width_evidence
     optical = None if divider is None else divider.connected_optical
     rim = None if optical is None else optical.aperture_rim_height or optical.terminal_height
+    raster = _raster_stock(divider)
+    if rim is None and raster is not None and any(m.raster_protection is not None for m in active):
+        rim = raster.rim_height
     if (rim is None or rim.measured_height_px is None) and guarded is not None:
         rim = guarded.terminal_rim_height or guarded.aperture_rim_height
     compartment_height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
@@ -2328,8 +2362,9 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         if not members:
             size_reserved_bytes += 4096
             return prove_common_source_size(initial, (), (), (), (), ())
+        originals = raster_original_widths(members)
         work_bound = common_source_size_work_bound(phases, contexts, len(lane.phase_input.observations),
-            compartment_width=compartment_width)
+            compartment_width=compartment_width, original_widths=originals)
         size_bytes = 4096 + len(members) * 256 + 512 * max(
             (0 if phase is None else len(phase.best.role_bindings) // 2 for phase in phases), default=0)
         if compartment_width is not None:
@@ -2342,7 +2377,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
             return unavailable_common_source_size(initial, keys, ids)
         size_reserved_bytes += size_bytes
         return prove_common_source_size(initial, keys, ids, phases, contexts, lane.phase_input.observations,
-            compartment_width=compartment_width, compartment_height=compartment_height)
+            compartment_width=compartment_width, compartment_height=compartment_height, original_widths=originals)
 
     size_proof = None if not proofs else source_size(active)
     scope_outputs = []

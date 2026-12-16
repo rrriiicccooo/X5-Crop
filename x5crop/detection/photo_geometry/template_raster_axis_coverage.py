@@ -259,6 +259,24 @@ def fixed_compartment_window_starts(visible, protected, width, long_length):
     return tuple(starts)
 
 
+def common_raster_starts(plans, width, axis, direction):
+    """Prefer a clear border using the complete union and the newly measured common width."""
+    head = plans[0]
+    extent, stock = head.source_extent, head.scanner_stock
+    if (stock is None or direction not in (-1, 1)
+            or any(p.source_extent != extent or p.scanner_stock is None
+                   or p.scanner_stock.measured_photo_limits != stock.measured_photo_limits
+                   or p.scanner_stock.shared_contacts != stock.shared_contacts for p in plans)):
+        raise ValueError("common raster window lost the original photo partition")
+    length = extent.width if axis == BoundaryAxis.X else extent.height
+    union = tuple(FiniteInterval(min(r.minimum for r in slot), max(r.maximum for r in slot))
+                  for slot in zip(*(p.required_long_intervals_px for p in plans), strict=True))
+    starts = fixed_compartment_window_starts(stock.measured_photo_limits, union[::direction], width, length)
+    if starts is None:
+        raise ValueError("common raster window cannot cover all original obligations at the fixed width")
+    return starts[::direction]
+
+
 def raster_axis_output_footprint(placement, original: OutputFootprint, proof: RasterAxisCoverage):
     """Use the existing fixed crop and saturation contract for the raster proof."""
     source = proof.source_extent

@@ -14,6 +14,29 @@ from x5crop.detection.photo_geometry.template_raster_axis_coverage import (
 
 
 class RasterAxisCoverageContractTest(unittest.TestCase):
+    def test_common_fixed_width_prefers_clear_border_without_dropping_an_earlier_requirement(self):
+        from x5crop.detection.photo_geometry.template_raster_axis_coverage import RasterAxisCoverage, common_raster_starts
+
+        limits = (FiniteInterval(11.5, 111.5), FiniteInterval(113.5, 213.5), FiniteInterval(232.5, 332.5))
+        for axis in (BoundaryAxis.X, BoundaryAxis.Y):
+            for direction in (1, -1):
+                def plan(middle):
+                    intervals = (limits[0], middle, limits[-1])
+                    stock = ScannerStockAxisInput(limits, intervals[::direction], (4,)*3)
+                    return RasterAxisCoverage(WorkspaceExtent(350, 350), intervals[::direction],
+                                              (FiniteInterval(0., 1.),)*3, stock)
+
+                head = plan(limits[1])
+                extended = plan(FiniteInterval(113.25, 214.))
+                # Centering the protected span alone would include the preceding photo.
+                self.assertEqual(common_raster_starts((head, extended), 110., axis, direction)[1],
+                                 FiniteInterval(113., 113.25))
+                starts = common_raster_starts((head, extended), 120., axis, direction)
+                self.assertGreaterEqual(starts[1].minimum+120., 214.)
+                self.assertLessEqual(starts[1].maximum, 113.25)
+                with self.assertRaises(ValueError):
+                    common_raster_starts((head, plan(FiniteInterval(110., 229.))), 110., axis, direction)
+
     def test_registered_cells_require_the_original_slot_in_both_directions(self):
         from x5crop.detection.photo_geometry.template_phase_output import _stock_member_mapping
 
