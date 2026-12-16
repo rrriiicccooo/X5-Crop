@@ -9,6 +9,7 @@ from .model import (
     MINIMUM_INDEPENDENT_SUPPORT_REGIONS, independent_spatial_support_count, spatial_support_region_index,
 )
 from .observation_types import BoundaryEdgeMeasurementBasis
+from .native_signed_stock_crossing import SignedStockCrossing, signed_flank_conflict
 from .template_model import ContactRelation, OverlapRelation, SequenceBindingUse
 
 
@@ -122,7 +123,7 @@ class PairedInteriorWidthConflict:
     source_extent_px: FiniteInterval
     minimum_width_px: float
     guard_px: int
-    crossing: OppositeWallCrossing | None = None
+    crossing: OppositeWallCrossing | SignedStockCrossing | None = None
 
     def __post_init__(self):
         high = bool(self.role_index % 2) == (self.direction > 0)
@@ -173,7 +174,7 @@ def _opposite_wall(roles, part, high, opposite, guard):
     return proof if proof.beyond(high, guard) else None
 
 
-def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None):
+def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None, stock_flanks=()):
     """A one-sided direct anchor has to leave room for the other face inside both measured walls."""
     count = len(roles.compartments)
     if (not variants or not 2 <= index < 2*count-2 or guard <= 0 or roles.direction not in (-1, 1)
@@ -232,6 +233,7 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
         return None, visits
     slope = max(math.tan(math.radians(angle)), *(abs(s) for _, s in region.vertices))
     positions.append(region.project(reference))
+    original_count = len(positions)
     for key, trace in zip(edge.transition_ids, edge.trace_coordinates_px, strict=True):
         raw = roles.positions_by_transition.get(key)
         if raw is None or raw[0] != trace or trace not in trace_set:
@@ -242,6 +244,19 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
     extent = part.source_normal_extent_px
     high = bool(index % 2) == (direction > 0)
     span = native.maximum-extent.minimum if high else extent.maximum-native.minimum
+    if (needs_opposite_wall and stock_flanks and reference == (raster_height - 1) * .5
+            and 0 <= min(traces) <= max(traces) < raster_height
+            and all(sum(b is not None for b in f.role_bindings) == 1 for f in variants)):
+        # A second, independently measured band beyond the original core
+        # can check the actual correlated translation of a sole direct line.
+        extra = 64 * (1 + len(roles.original_scene_rays) + len(stock_flanks) + len(traces)
+                      + len(variants)*(1 + 2*count) + len(edge.transition_ids)*(len(region.vertices)+len(traces)))
+        if visits + extra <= work_limit:
+            visits += extra
+            conflict = signed_flank_conflict(roles, part, variants, index, edge, guard, positions[:original_count],
+                                             directions, stock_flanks, raster_height)
+            if conflict is not None:
+                return conflict, visits
     if span + guard + 1e-7 >= width.minimum:
         return None, visits
     if not needs_opposite_wall:

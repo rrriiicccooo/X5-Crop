@@ -33,6 +33,7 @@ from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import DividerSpanConflict, PairedExteriorConflict, PairedInteriorWidthConflict
+from .native_signed_stock_crossing import SignedStockCrossing
 from .native_terminal_stock_protection import TerminalStockRoleRefutation, terminal_stock_role_conflicts
 from .output_model import CommonOutputFootprint, DirectUseBudgetAssessment, OutputBoundaryUse, OutputFootprint
 from .source_geometry import SourceGeometryReconciliation, SourceScanGeometry
@@ -464,7 +465,9 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, GuardedUnboundRoleRefutation))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, GuardedBoundRoleRefutation))
-        + sum(1024 for item in proof.compartment_role_conflicts if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, DividerSpanConflict)))
+        + sum(4096 if isinstance(item, PairedInteriorWidthConflict) and isinstance(item.crossing, SignedStockCrossing)
+              else 1024 for item in proof.compartment_role_conflicts
+              if isinstance(item, (PairedExteriorConflict, PairedInteriorWidthConflict, DividerSpanConflict)))
         + (0 if proof.native_photo_output is None else proof.native_photo_output.work.retained_byte_bound))
 
 
@@ -998,7 +1001,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if bound_partition.connected_optical.raster_texture is not None:
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
                     variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent,
-                    raster_height=bound_partition.source_shape[1])
+                    raster_height=bound_partition.source_shape[1],
+                    stock_flanks=bound_partition.connected_optical.raster_texture.stock_flanks)
                 spent += charge
                 if conflicts:
                     return conflicts, spent

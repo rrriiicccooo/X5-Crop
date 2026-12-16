@@ -17,6 +17,7 @@ from .native_guarded_scene_rays import GuardedSceneRay
 from .native_paired_partition_texture import _stock_envelopes, _texture_cells
 from .native_raster_divider_contact import coherent_raster_contacts
 from .native_raster_rim_height import measure_raster_rim_height
+from .native_raster_stock_flanks import StockFlankRead, measure_stock_flanks
 from .native_scanner_stock_partition import ScannerStockPartitionRead, read_stock_ends
 
 
@@ -28,8 +29,13 @@ class RasterStripTexture:
     confirmed: tuple[GuardedSceneRay, ...] = ()
     scene_parents: tuple[ObservationId, ...] = ()
     rim_height: NativeRimHeightRead | None = None
+    stock_flanks: tuple[StockFlankRead, ...] = ()
 
     def __post_init__(self):
+        if self.stock_flanks and (not self.scene_parents or not self.ends
+                or len({(f.ordinal, f.high) for f in self.stock_flanks}) != len(self.stock_flanks)
+                or any(f.ordinal >= len(self.ends.photo_limits) for f in self.stock_flanks)):
+            raise ValueError("film contacts require a unique side of a verified interior photo")
         if self.rim_height is not None and (not self.scene_parents or not isinstance(self.rim_height, NativeRimHeightRead)):
             raise ValueError("raster height requires the complete measured scene partition")
         if (not self.edge_rgb_hex or self.original_cells and (not self.ends or not self.ends.photo_limits)
@@ -176,4 +182,9 @@ def measure_raster_strip_texture(source, shape, query, occupancy, inventory, par
     if parents and cross_traces and kernels is not None:
         rim = measure_raster_rim_height(source, query, transverse, cross_traces, extents, width.minimum-offset,
             template, contacts[0], planes, kernels, work, replay=None if replay is None else replay.rim_height)
-    return replace(result, original_cells=original, confirmed=rays, scene_parents=parents, rim_height=rim)
+    flanks = ()
+    if parents and kernels is not None:
+        flanks = measure_stock_flanks(source, shape, contacts, cores, blocks, rays, traces, kernels, planes,
+            stock_limit, scanner, work, replay=None if replay is None else replay.stock_flanks)
+    return replace(result, original_cells=original, confirmed=rays, scene_parents=parents, rim_height=rim,
+                   stock_flanks=flanks)

@@ -97,6 +97,10 @@ including colors from the neighboring photo.
 When an edge is only partly visible, the program can check the opposite edge of the photo. It can rule out
 a position if the opposite edge would cross the entire gap in every case and both photos show distinct detail
 on their respective sides.
+If only one edge of an interior photo is known, the program can follow the original scan from the gap
+into the photo. It can rule out an alignment if even the narrowest possible photo would extend through
+confirmed film base in three separate regions. This check applies to the photo itself. The fixed margin
+may still include part of a neighboring photo.
 If neither edge of a photo can be located at first, the program can check again using the measured width
 of complete photos in the same arrangement. It accepts a new edge only when a measured gap links it to
 the neighboring photo and a fresh width measurement agrees.

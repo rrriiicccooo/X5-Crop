@@ -142,10 +142,11 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             if edge is None or width_scale is None:
                 raise ValueError("interior width requires the original native anchor and source scale")
             roles = divider.bound_scene_roles if optical is not None and texture is None else divider.roles
+            raster = None if optical is None else optical.raster_texture
             expected, _ = interior_width_conflict(roles, fits, edge, claim.role_index,
                 guard=spec.local_window_px(width_scale) // 2, work_limit=limit,
-                raster_height=(divider.source_shape[1] if optical is not None
-                               and optical.raster_texture is not None else None))
+                raster_height=None if raster is None else divider.source_shape[1],
+                stock_flanks=() if raster is None else raster.stock_flanks)
         else:
             expected, _ = registered_exterior_conflict(paired_scanner_boundaries(reads), fits, edges, work_limit=limit)
         if (expected != claim or claim.direction != divider.roles.direction
