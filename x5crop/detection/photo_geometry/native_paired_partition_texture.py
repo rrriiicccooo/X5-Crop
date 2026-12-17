@@ -200,34 +200,41 @@ def _wall_side_cells(inventory, cells, traces, width, transverse, guard):
     return _interior_scene_plan(windows, cells, traces, both_extremes=True)
 
 
-def _stock_envelopes(query, shape, stock, cores, blocks, work, *, previous_live_bytes=0):
+def _stock_envelopes(query, shape, stock, cores, blocks, work, *, previous_live_bytes=0,
+                     strip=None, original=None, measured_hull=None):
     """The original narrow-band reads and both transverse scales use the same confirmed donor."""
     windows = stock.normal_windows
     selected = tuple(i for i, (first, past) in enumerate(cores)
                      if all(first <= low < high <= past for _, low, high in windows))
     if not windows or len(selected) != 1:
         return None
+    groups = [(selected[0], windows)]
+    if strip is not None:
+        groups.extend((i, rows) for i, rows in enumerate(strip.windows) if rows and i != selected[0])
+        windows = tuple(item for _, rows in groups for item in rows)
     scale = query.trace_axis_scale_px_per_mm.maximum
     radii = (SPEC.local_window_px(scale)-1)//2, (SPEC.broad_material_window_px(scale)-1)//2
     if radii[0] >= radii[1] or any(not radii[1] <= t < shape[1]-radii[1] for t, _, _ in windows):
         return None
-    index, = selected
-    first, past = cores[index]
     n = sum(high-low for _, low, high in windows)
-    sites = (past-first)*shape[1]
+    sites = sum(cores[i][1]-cores[i][0] for i, _ in groups)*shape[1]
     visits = 8192 + 32*sites + 128*n*n + 64*n*sum(2*r+1 for r in radii)
     memory = 8192 + 32*sites + 65536*n + 128*(2*radii[1]+1)*n
     if not work.reserve(Stage.FILM_REFERENCE, visits, memory+previous_live_bytes):
         return None
-    pixels = _read_rgb(blocks[index], (past-first, shape[1]))
-    raw = np.concatenate([pixels[a-first:b-first, t] for t, a, b in windows])
-    if not np.array_equal(raw, _read_rgb(stock.original_rgb_hex, (n,))):
+    parts = []
+    for index, rows in groups:
+        first, past = cores[index]
+        pixels = _read_rgb(blocks[index], (past-first, shape[1]))
+        parts.extend((pixels[a-first:b-first], t) for t, a, b in rows)
+    raw = np.concatenate([part[:, t] for part, t in parts])
+    reference = _read_rgb(stock.original_rgb_hex, (n,)) if strip is None else original
+    if not np.array_equal(raw, reference):
         raise ValueError("partition texture changed its original film sample")
-    planes = [np.asarray(stock.planes)]
+    planes = [np.asarray(stock.planes) if strip is None else measured_hull]
     ceiling = raw.astype(np.int32).max(axis=0)
     for radius in radii:
-        medians = np.concatenate([np.median(pixels[a-first:b-first, t-radius:t+radius+1], axis=1)
-                                  for t, a, b in windows])
+        medians = np.concatenate([np.median(part[:, t-radius:t+radius+1], axis=1) for part, t in parts])
         hull = paired_stock_color_planes(medians)
         if not hull:
             return None

@@ -199,9 +199,64 @@ def _opaque_contact_run(plan, rgb, stock, sides, maximum, rows, contacts, work):
     return ()
 
 
+def _ridge_contact(raw, component, classified, side, maximum, kernels):
+    """Two directly observed pieces of stock separated by one thin, spectrally distinct line."""
+    _, _, gap = kernels
+    # Keep the original two-scale optical bridge to the outer piece. No
+    # original image pixel gets a stock label from this side test.
+    start = _bridge_column(raw, classified, side, maximum, kernels)
+    if start is None:
+        return None
+    inside = np.flatnonzero(component)
+    if not inside.size:
+        return None
+    end = int(inside[0])
+    if not gap < end-start <= kernels[0] or end+gap > len(raw) or not component[end:end+gap].all():
+        return None
+    missing = np.flatnonzero(~classified[start:end])
+    if (not 0 < len(missing) <= gap or int(missing[0]) < gap
+            or int(missing[0])+len(missing) != end-start):
+        return None
+    first = start + int(missing[0])
+    band = raw[first:end].astype(np.int32)
+    # Every original ridge pixel is below the scanner and above every
+    # sample on both stock flanks in the same channel.
+    if np.any(band + NATIVE_CODE >= side.outward_rgb_minimum):
+        return None
+    high = np.maximum(raw[first-gap:first].max(axis=0), raw[end:end+gap].max(axis=0)).astype(np.int32)
+    channels = tuple(int(c) for c in np.flatnonzero(band.min(axis=0) > high + NATIVE_CODE))
+    return (first, end, channels) if channels else None
+
+
+def _ridge_run(plan, rgb, stock, classified, sides, maximum, rows, work):
+    """Require a continuous same-channel ridge at one scanner rail and ordinary contact at the other."""
+    sites = len(rows)*rgb.shape[1]
+    visits, temporary = 8192 + 512*sites, 16384 + 128*sites
+    if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK, visits, temporary):
+        return ()
+    for index, step in enumerate((1, -1)):
+        runs = [[], [], []]
+        for row in rows:
+            raw, material = rgb[row, ::step], stock[row, ::step]
+            ridge = _ridge_contact(raw, material, classified[row, ::step], sides[index], maximum, plan.exterior_kernels)
+            other = None if ridge is None else _bridge_column(raw[::-1], material[::-1], sides[1-index],
+                                                              maximum, plan.exterior_kernels)
+            for channel, run in enumerate(runs):
+                if other is None or channel not in ridge[2]:
+                    run.clear()
+                    continue
+                first, end, _ = ridge
+                if run and max(run[-1][1], first) >= min(run[-1][2], end):
+                    run.clear()
+                run.append((row, first, end, other))
+                if len(run) >= plan.short_kernel:
+                    return tuple((r, inner, far) if not index else (r, far, inner) for r, _, inner, far in run)
+    return ()
+
+
 def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False, full_stock_out=None,
                        retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False,
-                       require_complete_ray_windows=False, recheck_optical_contacts=False):
+                       require_complete_ray_windows=False, recheck_optical_contacts=False, paired_ridge=False):
     sites = classified.size
     original_ray_sites = sum(max(0, min(past, plan.core_interval[1]) - max(first, plan.core_interval[0]))
                              for _, first, past in original_ray_windows)
@@ -292,7 +347,8 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
             return _OpticalWall(first, patched, FiniteInterval(first + joined[0] - .5, first + joined[-1] + .5),
                                 sides, exact_anchor, (original_low, original_high))
     if require_complete_ray_windows and ordinal_raster_contact and contacts is not None:
-        band = _opaque_contact_run(plan, rgb, stock, sides, maximum, rows, contacts, work)
+        band = (_ridge_run(plan, rgb, stock, classified, sides, maximum, rows, work) if paired_ridge
+                else _opaque_contact_run(plan, rgb, stock, sides, maximum, rows, contacts, work))
         if band:
             for row, before, after in band:
                 patched[row, :before] = True
