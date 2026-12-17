@@ -173,7 +173,7 @@ class PairedStripRead:
             raise ValueError("signed probes require each original band and every separate donor")
 
 
-def _strip_scene_chains(rays, count, width, transverse, guard):
+def _strip_scene_chains(rays, count, width, transverse, guard, *, retain_cells=False):
     """Two parent-disjoint ordered sequences, with a separate whole-raster check per gap."""
     from .native_raster_strip_texture import separate_adjacent_scenes
     from .native_terminal_strip_texture import projected_scene_chain
@@ -207,11 +207,13 @@ def _strip_scene_chains(rays, count, width, transverse, guard):
             or a.cell.bottom <= b.cell.top or b.cell.bottom <= a.cell.top)
             for a, b in zip(first, second, strict=True)):
         return ()
+    if retain_cells:
+        return first, second
     return tuple(tuple(r.scene_parent_id for r in row) for row in (first, second))
 
 
-def _strip_scene_order(source, query, shape, template, strip, inventory, cells, lattice, initial, texture,
-                       planes, stock_limit, scanner, work, scratch, replay):
+def _strip_scene_order(source, query, shape, template, cores, ribbons, inventory, cells, lattice, initial, texture,
+                       planes, stock_limit, scanner, work, scratch, replay, *, interleaved):
     from .native_guarded_scene_rays import _interior_scene_plan
     from .native_terminal_strip_texture import _screen_batch
 
@@ -220,19 +222,19 @@ def _strip_scene_order(source, query, shape, template, strip, inventory, cells, 
     width = template.frame_width_px
     guard = SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)//2
     reach = width.minimum - shape[1]*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)) - guard
-    if (reach <= 0 or count < 3 or count != template.count or len(strip.cores) != count-1
+    if (reach <= 0 or count < 3 or count != template.count or len(cores) != count-1
             or template.direction != 1 or not texture.confirmed):
         return texture
     # Two ends per eighth and per trace, plus the first pass and original inventory.
-    n = len(cells)+len(strip.ribbons)
+    n = len(cells)+len(ribbons)
     limit = 16*count*len(lattice)
-    size = n + limit + len(initial)
+    size = n + limit + len(initial) + (n if interleaved else 0)
     held = 8192 + 512*count
     live = scratch + 16384 + 1024*size
     if not work.reserve(NativeCompartmentStage.INTERIOR_SCENE_PLAN,
                         8192+256*size*(1+len(lattice)+size.bit_length()), live+held, retain=held):
         return texture
-    walls = [list(core) for core in strip.cores]
+    walls = [list(core) for core in cores]
     for index, wall in inventory.shared_wall_cells:
         if not 0 <= index < len(cells) or not 1 <= wall < count:
             return texture
@@ -240,7 +242,9 @@ def _strip_scene_order(source, query, shape, template, strip, inventory, cells, 
         span = walls[wall-1]
         span[0], span[1] = min(span[0], b.top), max(span[1], b.bottom)
     # A continuation verifies the partition, never a second texture site.
-    excluded = {link.parent for link in strip.ribbons}
+    excluded = {link.parent for link in ribbons}
+    if interleaved:
+        excluded.update(cells[i][0] for i, _ in inventory.shared_wall_cells)
 
     def inside(ordinal, parent, box):
         return (parent not in excluded
@@ -255,7 +259,17 @@ def _strip_scene_order(source, query, shape, template, strip, inventory, cells, 
         indices = tuple(i for i in part.witness_indices if i < len(cells) and cells[i][0] not in excluded
                         and a <= cells[i][1].top-.5 < cells[i][1].bottom-.5 <= b)
         windows.append(replace(part, source_normal_extent_px=FiniteInterval(a, b), witness_indices=indices))
-    full = _interior_scene_plan((windows[0], *parts[1:-1], windows[1]), cells, lattice, both_extremes=True)
+    if interleaved:
+        # Inner cells have already been paid. At each unregistered scan end
+        # measure the centre of every complete original cell in the safe band.
+        full = []
+        for part in windows:
+            for i in part.witness_indices:
+                parent, box = cells[i]
+                t = (box.left+box.right-1)//2
+                full.append((part.ordinal, t, parent, box, spatial_support_region_index(lattice, t)))
+    else:
+        full = _interior_scene_plan((windows[0], *parts[1:-1], windows[1]), cells, lattice, both_extremes=True)
     paid = set(initial)
     plan = tuple(row for row in full if row not in paid and inside(row[0], row[2], row[3]))
     if not plan:
@@ -268,13 +282,31 @@ def _strip_scene_order(source, query, shape, template, strip, inventory, cells, 
         return texture
     samples, extra = reads
     rays = tuple(r for r in (*texture.confirmed, *extra) if inside(r.ordinal, r.scene_parent_id, r.cell))
+    if interleaved:
+        from .native_raster_strip_texture import _parents
+        paths = _strip_scene_chains(rays, count, width, shape[1], guard, retain_cells=True)
+        if not paths or not _parents(rays, count):
+            return replace(texture, strip_samples=samples)
+        # A parent can cover several cells. Bind the actual whole cell
+        # selected by each angular projection, not just its parent ID.
+        # Preserve separately verified interior cells for the ordinary
+        # three-region check. Only the guarded subset can establish order.
+        measured = tuple(r for r in (*texture.confirmed, *extra) if r.scene_parent_id not in excluded)
+        owners = {}
+        if any(owners.setdefault(r.scene_parent_id, (r.ordinal, r.region)) != (r.ordinal, r.region)
+               for r in measured):
+            return replace(texture, strip_samples=samples)
+        sites = {r: i for i, r in enumerate(measured)}
+        return replace(texture, strip_samples=samples, confirmed=measured,
+                       strip_chains=tuple(tuple(r.scene_parent_id for r in row) for row in paths),
+                       strip_chain_sites=tuple(tuple(sites[r] for r in row) for row in paths))
     chains = _strip_scene_chains(rays, count, width, shape[1], guard)
     return replace(texture, strip_samples=samples, strip_chains=chains,
                    confirmed=rays if chains else texture.confirmed)
 
 
 def measure_paired_interiors(source, shape, query, template, occupancy, strip, stock, colors, hull, walls, blocks,
-                             inventory, work, replay):
+                             inventory, work, replay, *, transverse_cores=()):
     """Reuse the original interior plan. No terminal continuations are texture witnesses."""
     from .native_guarded_scene_rays import _interior_scene_plan
     from .native_paired_partition_texture import PairedPartitionTexture, _stock_envelopes
@@ -286,7 +318,9 @@ def measure_paired_interiors(source, shape, query, template, occupancy, strip, s
     scratch = 16384 + 768*n + 32768*count*len(traces) + 4096*len(hull)
     if not work.reserve(NativeCompartmentStage.GUARDED_SCENE_RAYS, 8192+256*size, scratch):
         return None
-    samples = _stock_envelopes(query, shape, stock, strip.cores, blocks, work, strip=strip,
+    cores = strip.cores if strip is not None else transverse_cores
+    ribbons = strip.ribbons if strip is not None else ()
+    samples = _stock_envelopes(query, shape, stock, cores, blocks, work, strip=strip,
         original=colors, measured_hull=hull)
     if samples is None:
         return None
@@ -301,8 +335,9 @@ def measure_paired_interiors(source, shape, query, template, occupancy, strip, s
         return None
     originals, confirmed = reads
     texture = PairedPartitionTexture((), originals, tuple(confirmed))
-    return _strip_scene_order(source, query, shape, template, strip, inventory, cells, lattice, plan, texture,
-                              planes, stock_limit, scanner, work, scratch+256*sum(map(len, planes[1:])), replay)
+    return _strip_scene_order(source, query, shape, template, cores, ribbons, inventory, cells, lattice, plan, texture,
+                              planes, stock_limit, scanner, work, scratch+256*sum(map(len, planes[1:])), replay,
+                              interleaved=strip is None)
 
 
 def complete_paired_strip(source, shape, query, template, candidates, edges, sequence, raw, measurements, donors,

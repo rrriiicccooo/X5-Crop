@@ -132,7 +132,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
         return
     pair = None if divider is None or divider.connected_optical is None else divider.connected_optical.interior_pair
     transverse = (divider is not None and divider.connected_optical is not None
-                  and divider.connected_optical.transverse_shoulders)
+                  and (divider.connected_optical.transverse_shoulders or divider.connected_optical.interleaved_chains))
     if divider is None or not (divider.roles.connected_scene_sides or divider.roles.reserved_prefix
                                or pair is not None or transverse):
         raise ValueError("partition anchor lost its complete connected scene evidence")
@@ -417,7 +417,7 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
             variants = (_recorded_role_variants(source, member)
                         if material is not None or divider is not None and (
                             divider.roles.reserved_prefix or getattr(divider, 'registered_texture', None) is not None
-                            or divider.signed_strip_order is not None)
+                            or divider.signed_strip_order is not None or divider.interleaved_scene_order)
                         else (source.input_fit,))
             if conflict.joint_witnesses:
                 expected = registered_joint_witnesses(owner, conflict.role_index, variants, edge, conflict.guard_px)
@@ -634,7 +634,8 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
                     raise ValueError("later projection lost the registered strip constraints")
         return cost
     signed = divider is not None and divider.signed_strip_order is not None
-    measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None or signed)
+    measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None
+                                        or divider.interleaved_scene_order or signed)
     interior = divider is not None and divider.interior_size is not None
     if not measured and not interior and (raster is None or not raster.scene_parents):
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
@@ -731,7 +732,7 @@ def read_common_phase_selection(lane, *, read_proof):
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
-                or divider.registered_scan is not None or divider.signed_strip_order is not None
+                or divider.registered_scan is not None or divider.signed_strip_order is not None or divider.interleaved_scene_order
                 or divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))
     if measured or divider is not None and divider.registered_texture is not None or optical is not None and (divider.partition_width_ready or

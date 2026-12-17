@@ -12,6 +12,7 @@ from .model import (
 )
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
+from .native_film_material import twice_rgb_medians
 from .native_stock_partition import stock_candidate_runs
 
 
@@ -38,15 +39,21 @@ def _first_bright_run(usable, length):
     return None
 
 
+def _shoulder_range(step, low, high, width, gap):
+    reach = math.floor(width / step)
+    guard = math.ceil(gap / step)
+    return low // step - reach + guard, math.ceil(high / step) + reach - guard
+
+
 def _paired_shoulders(traces, rows, base, step, low, high, width, gap, broad, colors):
     # Use the full width of a broad kernel. Neither shoulder can use the
     # donor, the unknown rest of its gap or an adjacent possible divider.
     n = math.ceil(broad / step)
-    reach = math.floor(width / step)
     guard = math.ceil(gap / step)
     first, past = low // step - base, math.ceil(high / step) - base
-    a, b = first - reach + guard, first - guard
-    c, d = past + guard, past + reach - guard
+    start, stop = _shoulder_range(step, low, high, width, gap)
+    a, b = start - base, first - guard
+    c, d = past + guard, stop - base
     if n <= 0 or not 0 <= a < b < first < past < c < d <= rows.shape[1]:
         return ()
     ceiling = 2 * colors.astype(np.int32).max(axis=0)
@@ -60,6 +67,68 @@ def _paired_shoulders(traces, rows, base, step, low, high, width, gap, broad, co
             regions[spatial_support_region_index(traces, trace)] += 1
             selected.append(TransverseShoulder(trace, (base+a+left)*step, (base+c+right)*step, n*step))
     return tuple(selected) if min(regions) >= 2 else ()
+
+
+@dataclass(frozen=True, slots=True)
+class InterleavedShoulderRead:
+    midpoint_medians_hex: str
+    shoulders: tuple[TransverseShoulder, ...]
+
+    def __post_init__(self):
+        if (not self.midpoint_medians_hex or len(self.shoulders) < 2 * SPATIAL_SUPPORT_REGION_COUNT
+                or any(a.trace >= b.trace for a, b in zip(self.shoulders, self.shoulders[1:]))):
+            raise ValueError("incomplete interleaved transverse contrast")
+
+
+def interleaved_shoulders(source, query, template, stock, colors, intervals, encoded, gap, work, saved):
+    """Check the fixed midpoints without letting them create or remove a stock run."""
+    traces = query.trace_positions_px
+    windows = stock.normal_windows
+    if len(intervals) != 1 or not windows or len(traces) < SPATIAL_SUPPORT_REGION_COUNT:
+        return None
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    step = SPEC.transition_gap_px(scale)
+    radius = SPEC.local_window_px(query.trace_axis_scale_px_per_mm.maximum) // 2
+    _, low, high = windows[0]
+    if step <= 0 or any((a, b) != (low, high) for _, a, b in windows):
+        return None
+    width = template.frame_width_px.minimum
+    first, past = intervals[0]
+    start, stop = _shoulder_range(step, low, high, width, gap)
+    if not first <= start < stop <= past:
+        return None
+    count = stop-start
+    points = count*(len(traces)-1)
+    keep = 8192 + 24*points + 512*len(traces)
+    sites = step*(2*radius+1)
+    visits = 16384 + (512+64*sites)*points + 128*(len(colors)+len(traces)**2+(past-first)*len(traces))
+    if not work.reserve(Stage.STOCK_STRIPE_PLAN, visits,
+            keep + 128*(points + count*sites + (past-first)*len(traces) + len(colors)), retain=keep):
+        return None
+    midpoints = tuple((a+b)//2 for a, b in zip(traces, traces[1:]))
+    positions = tuple(sorted((*traces, *midpoints)))
+    if any(a+2*radius >= b for a, b in zip(positions, positions[1:])):
+        return None
+    if source is None:
+        if (saved is None or len(saved.midpoint_medians_hex) != 24*points
+                or saved.midpoint_medians_hex.strip('0123456789abcdef')):
+            return None
+        extra = np.frombuffer(bytes.fromhex(saved.midpoint_medians_hex), dtype='<u4').reshape(-1, count, 3)
+        if np.any(extra > 2*65535):
+            return None
+    else:
+        extra = np.stack([twice_rgb_medians(source[start*step:stop*step, t-radius:t+radius+1],
+                                            count, step, 2*radius+1) for t in midpoints])
+    rows = np.empty((len(positions), count, 3), dtype='<u4')
+    original = np.frombuffer(bytes.fromhex(encoded), dtype='<u4').reshape(len(traces), past-first, 3)
+    rows[::2] = original[:, start-first:stop-first]
+    rows[1::2] = extra
+    found = _paired_shoulders(positions, rows, start, step, low, high, width, gap,
+                               SPEC.broad_material_window_px(scale), colors)
+    regions = {spatial_support_region_index(traces, item.trace) for item in found if item.trace in traces}
+    if len(regions) != SPATIAL_SUPPORT_REGION_COUNT:
+        return None
+    return InterleavedShoulderRead(extra.tobytes().hex(), found)
 
 
 def transverse_plan(query, shape, template, stock, colors, intervals, encoded, gap, work):

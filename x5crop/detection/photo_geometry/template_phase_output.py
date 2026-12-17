@@ -1309,7 +1309,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 pair = getattr(optical, 'interior_pair', None)
                 if pair is not None and pair.evidence is not None and divider.roles == ordinal_roles:
                     pair_partition = divider
-                if getattr(optical, 'transverse_shoulders', ()) and divider.roles == ordinal_roles:
+                if (getattr(optical, 'transverse_shoulders', ()) or getattr(divider, 'interleaved_scene_order', False)) and (
+                        divider.roles == ordinal_roles):
                     transverse_partition = divider
                 if ordinal_roles is not None and ordinal_roles.connected_scene_sides and divider.roles == ordinal_roles:
                     scene_partition = divider
@@ -1416,7 +1417,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             contradiction, charge = refute_transverse_cell(transverse_partition, variants, raw_edges,
                                                            transition_guard, work_limit-spent)
             spent += charge
-            if contradiction is not None or pair_partition is None:
+            if contradiction is not None or pair_partition is None and texture_partition is None:
                 return (() if contradiction is None else (contradiction,)), spent
         if (not conflicts and pair_partition is not None and (maximum_photo_support_temporary_bytes is None
                 or pair_scratch(pair_partition) <= maximum_photo_support_temporary_bytes)):
@@ -1646,7 +1647,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if signed_strip_grid_candidate(member.input_fit, current, texture_partition, registered_input.separator_bands):
             registered = current
     if (unprojected and registered is None and material_qualification_bands is None
-            and (transverse_scan or separated_partition is not None and separated_partition.separated_size_ready)):
+            and (transverse_scan or transverse_partition is not None and transverse_partition.interleaved_scene_order
+                 or separated_partition is not None and separated_partition.separated_size_ready)):
         # The early mapping keeps its original bindings. Recompute its own
         # projection now that the same source has registered native observations.
         registered = next((s for s in lane.phase_competition.competition_scopes

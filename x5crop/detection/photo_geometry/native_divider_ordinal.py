@@ -231,6 +231,12 @@ class DividerOrdinalMeasurement:
                 and optical.width is None and optical.terminal_width is None)
 
     @property
+    def interleaved_scene_order(self):
+        optical = self.connected_optical
+        return (optical is not None and optical.interleaved is not None
+                and optical.paired_texture is not None and bool(optical.paired_texture.strip_chain_sites))
+
+    @property
     def signed_strip_order(self):
         optical = self.connected_optical
         if optical is not None and optical.paired_strip is not None:

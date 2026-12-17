@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from itertools import groupby
 
 import numpy as np
+from scipy.ndimage import label
 
 from ...domain import Box, FiniteInterval, ObservationId
 from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
@@ -218,6 +219,10 @@ def _ridge_contact(raw, component, classified, side, maximum, kernels):
             or int(missing[0])+len(missing) != end-start):
         return None
     first = start + int(missing[0])
+    return _ridge_channels(raw, first, end, gap, side)
+
+
+def _ridge_channels(raw, first, end, gap, side):
     band = raw[first:end].astype(np.int32)
     # Every original ridge pixel is below the scanner and above every
     # sample on both stock flanks in the same channel.
@@ -254,9 +259,72 @@ def _ridge_run(plan, rgb, stock, classified, sides, maximum, rows, work):
     return ()
 
 
+def _component_ridge(plan, rgb, stock, classified, sides, maximum, rows, work):
+    """Keep actual stock paths around holes on the exterior side of a thin optical ridge."""
+    visits, temporary = 8192 + 768*stock.size, 16384 + 128*stock.size
+    if (visits > work.remaining_visits or temporary > work.remaining_bytes
+            or not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK, visits, temporary)):
+        return None
+    roots, _ = label(classified)
+    local, _, gap = plan.exterior_kernels
+    for index, step in enumerate((1, -1)):
+        limit = (plan.original_trace_positions[0] if not index else
+                 stock.shape[1]-1-plan.original_trace_positions[-1])
+        oriented = roots[:, ::step]
+        # Demand a unique outer component through the entire measured strip.
+        # A disconnected speck on the same ray cannot supply a flank.
+        candidates = (set(oriented[0, :limit]) & set(oriented[-1, :limit])) - set(oriented[:, limit]) - {0}
+        if len(candidates) != 1:
+            continue
+        outer = oriented == candidates.pop()
+        starts = outer.argmax(axis=1)
+        ends = stock.shape[1] - outer[:, ::-1].argmax(axis=1)
+        inner = stock[:, ::step]
+        runs = [[], [], []]
+        for row in rows:
+            raw = rgb[row, ::step]
+            a, b, c = int(starts[row]), int(ends[row]), int(inner[row].argmax())
+            ridge = other = None
+            if (a+gap <= b < c <= min(a+local, len(raw)-gap) and c-b <= gap
+                    and not classified[row, ::step][b:c].any()):
+                ridge = _ridge_channels(raw, b, c, gap, sides[index])
+            if (ridge is not None and _bridge_column(raw, outer[row], sides[index], maximum,
+                                                      plan.exterior_kernels) is not None):
+                other = _bridge_column(raw[::-1], inner[row, ::-1], sides[1-index], maximum, plan.exterior_kernels)
+            for channel, run in enumerate(runs):
+                if other is None or channel not in ridge[2]:
+                    run.clear()
+                    continue
+                if run and max(run[-1][2], b) >= min(run[-1][3], c):
+                    run.clear()
+                run.append((row, a, b, c, other))
+                if len(run) == plan.short_kernel:
+                    # One transition guard on either side. Verify every
+                    # endpoint in this neighborhood without filling holes.
+                    lo = max(0, run[0][0]-plan.short_kernel)
+                    hi = min(len(stock), row+1+plan.short_kernel)
+                    connected, _ = label(outer[lo:hi])
+                    root = connected[row-lo, a]
+                    if root and all(connected[r-lo, x] == connected[r-lo, y-1] == root
+                                    and inner[lo:hi, z:z+gap].any(axis=0).all() for r, x, y, z, _ in run):
+                        mask = stock.copy()
+                        view = mask[:, ::step]
+                        view[lo:hi] |= connected == root
+                        for r, x, y, z, far in run:
+                            view[r, :x] = True
+                            view[r, y:z] = True
+                            view[r, stock.shape[1]-far:] = True
+                        before, after = (max(r[3] for r in run), max(r[4] for r in run))[::step]
+                        return mask, run[0][0], row, before, stock.shape[1]-after
+                    # Rechecking overlapping windows would defeat the work bound.
+                    return None
+    return None
+
+
 def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False, full_stock_out=None,
                        retain_connected_contacts=False, original_ray_windows=(), ordinal_raster_contact=False,
-                       require_complete_ray_windows=False, recheck_optical_contacts=False, paired_ridge=False):
+                       require_complete_ray_windows=False, recheck_optical_contacts=False, paired_ridge=False,
+                       component_ridge=False):
     sites = classified.size
     original_ray_sites = sum(max(0, min(past, plan.core_interval[1]) - max(first, plan.core_interval[0]))
                              for _, first, past in original_ray_windows)
@@ -346,6 +414,11 @@ def optical_stock_wall(plan, rgb, classified, work, *, include_exact_rails=False
                         attach(row)
             return _OpticalWall(first, patched, FiniteInterval(first + joined[0] - .5, first + joined[-1] + .5),
                                 sides, exact_anchor, (original_low, original_high))
+    if component_ridge and require_complete_ray_windows and recheck_optical_contacts and contacts is not None:
+        bridge = _component_ridge(plan, rgb, stock, classified, sides, maximum, rows, work)
+        if bridge is not None:
+            mask, a, b, lo, hi = bridge
+            return _OpticalWall(first, mask, FiniteInterval(first+a-.5, first+b+.5), sides, exact_anchor, (lo, hi))
     if require_complete_ray_windows and ordinal_raster_contact and contacts is not None:
         band = (_ridge_run(plan, rgb, stock, classified, sides, maximum, rows, work) if paired_ridge
                 else _opaque_contact_run(plan, rgb, stock, sides, maximum, rows, contacts, work))

@@ -251,11 +251,14 @@ def _misses_cell(index, direction, box, projection, maximum, guard):
 def refute_transverse_cell(divider, fits, edges, guard, limit):
     """Use the independent ordered chains only against a persistent measured edge."""
     optical = divider.connected_optical
-    if not fits or not optical.transverse_shoulders or not optical.sustained_stock or guard <= 0:
+    if not fits or guard <= 0:
+        return None, 0
+    chains = (optical.sustained_stock.chains if optical.transverse_shoulders and optical.sustained_stock
+              else optical.interleaved_chains)
+    if not chains:
         return None, 0
     count = len(divider.roles.compartments)
     direction = divider.direction
-    chains = optical.sustained_stock.chains
     work = 256*count*len(fits)
     if work > limit:
         return None, 0

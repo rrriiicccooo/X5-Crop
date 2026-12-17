@@ -15,13 +15,41 @@ from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
     TransverseCellConflict, _misses_cell, refute_transverse_cell,
 )
 from x5crop.detection.photo_geometry.native_transverse_strip import (
-    _matched_limits, _paired_shoulders, matched_region_cell,
+    _matched_limits, _paired_shoulders, interleaved_shoulders, matched_region_cell,
 )
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis as Basis
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse as Use
 
 
 class TransverseDonorTest(unittest.TestCase):
+    def test_midpoints_need_original_support_in_each_region_and_exact_replay(self):
+        traces = (10, 40, 70, 100, 130, 160, 190)
+        scale = Row(maximum=40.)
+        query = Row(trace_positions_px=traces, boundary_axis_scale_px_per_mm=scale, trace_axis_scale_px_per_mm=scale)
+        template = Row(frame_width_px=Span(100., 120.))
+        colors = np.full((len(traces), 3), 1000, np.uint16)
+        donor = Row(normal_windows=tuple((t, 116, 124) for t in traces))
+        pixels = np.full((240, 201, 3), 1000, np.uint16)
+        pixels[44:84] = pixels[156:196] = 3000
+        rows = np.full((len(traces), 120, 3), 2000, '<u4')
+        rows[[0, 3, 6], 22:42] = rows[[0, 3, 6], 78:98] = 6000
+        def measure(source, saved=None, limit=10**8):
+            work = NativeCompartmentBudget('scan', 'lane', available_value_visits=limit,
+                persistent_input_bytes=0, maximum_temporary_bytes=10**8)
+            result = interleaved_shoulders(source, query, template, donor, colors, ((0, 120),),
+                                          rows.tobytes().hex(), 16., work, saved)
+            return result, work
+        result, paid = measure(pixels)
+        self.assertEqual(len(result.shoulders), 9)
+        replay, checked = measure(None, result)
+        self.assertEqual((replay, checked.steps), (result, paid.steps))
+        self.assertIsNone(measure(pixels, limit=paid.steps[0].value_visit_bound-1)[0])
+        self.assertIsNone(measure(None, replace(result, midpoint_medians_hex='ff'))[0])
+        self.assertIsNone(measure(None, replace(result, midpoint_medians_hex='f'*len(result.midpoint_medians_hex)))[0])
+        rows[3] = 2000
+        self.assertIsNone(measure(pixels)[0])
+        self.assertIsNone(measure(None, result)[0])
+
     def test_both_full_shoulders_must_be_on_the_same_traces_and_beyond_the_gap(self):
         traces = tuple(range(6))
         colors = np.array(((900, 800, 910), (1000, 1000, 1000)), np.uint16)
@@ -131,6 +159,11 @@ class TransverseCellTest(unittest.TestCase):
         member = fit(narrow)
         result, cost = measure(member)
         self.assertEqual((result.role_index, result.observation_id, result.scene_id), (2, key, Id('5:660')))
+        divider.connected_optical = Row(transverse_shoulders=(), interleaved_chains=chains)
+        self.assertEqual(measure(member), (result, cost))
+        divider.connected_optical.interleaved_chains = chains[:1]
+        self.assertIsNone(measure(member)[0])
+        divider.connected_optical.interleaved_chains = chains
         self.assertIsNone(measure(member, limit=cost-1)[0])
         self.assertIsNone(measure(member, fit(Span(180., 500.)))[0])
         self.assertIsNone(measure(member, fit(narrow, None))[0])

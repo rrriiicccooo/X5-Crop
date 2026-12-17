@@ -9,7 +9,9 @@ from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
-from x5crop.detection.photo_geometry.native_optical_compartments import OpticalStockCorePlan, _ridge_run
+from x5crop.detection.photo_geometry.native_optical_compartments import (
+    OpticalStockCorePlan, _component_ridge, _ridge_run,
+)
 from x5crop.detection.photo_geometry.native_paired_partition_texture import PairedPartitionTexture
 from x5crop.detection.photo_geometry.native_paired_roles import _same_trace_interiors
 from x5crop.detection.photo_geometry.native_paired_strip import (
@@ -52,6 +54,12 @@ class PairedStripOrderTest(unittest.TestCase):
     def test_strip_cannot_supply_a_missing_region_or_relabel_a_chain(self):
         chains = self.chains(self.rays)
         texture = PairedPartitionTexture((), ('00',)*3, self.rays, strip_samples=('00',)*5, strip_chains=chains)
+        paths = _strip_scene_chains(self.rays, 3, PositiveInterval.exact(100), 100, 3, retain_cells=True)
+        sites = tuple(tuple(self.rays.index(r) for r in row) for row in paths)
+        mapped = replace(texture, strip_chain_sites=sites)
+        for bad in (sites[:1], (sites[0], sites[0]), (sites[0], (0, 1, 999))):
+            with self.assertRaises(ValueError):
+                replace(mapped, strip_chain_sites=bad)
         self.assertEqual(texture.bound_rays, self.rays)
         self.assertEqual({r.region for r in texture.bound_rays if r.ordinal == 3}, {0, 1})
         self.assertFalse(texture.ends)
@@ -119,6 +127,28 @@ class PairedStockRidgeTest(unittest.TestCase):
         self.assertFalse(self.contacts(changed))
         self.stock[:, 11] = False
         self.assertFalse(self.contacts(self.rgb))
+
+    def test_original_component_must_connect_around_each_hole_without_filling_it(self):
+        def read(pixels, work=None, step=1):
+            classified = np.all(pixels == 5000, axis=2)
+            return _component_ridge(self.plan, pixels[:, ::step], self.connected[:, ::step], classified[:, ::step],
+                (self.rail,)*2, (60000,)*3, range(4), work or budget())
+        rgb = self.rgb.copy()
+        rgb[1, 11] = 4900
+        work = budget()
+        mask, first, last, left, right = read(rgb, work)
+        self.assertEqual((first, last, left, right), (0, 2, 16, 64))
+        self.assertFalse(mask[1, 11])
+        self.assertTrue(mask[:3, 14:16].all())
+        self.assertFalse(mask[3, 14:16].any())
+        self.assertTrue(np.array_equal(read(rgb, step=-1)[0][:, ::-1], mask))
+        self.assertIsNone(read(rgb, budget(work.steps[0].value_visit_bound-1)))
+        for col, color in ((11, 4900), (14, 5100), (15, 60000), (-1, 4900)):
+            changed = rgb.copy()
+            changed[:, col] = color
+            self.assertIsNone(read(changed))
+        rgb[1, 14:16] = (6000, 5000, 5000)
+        self.assertIsNone(read(rgb))
 
 
 class TerminalRibbonTest(unittest.TestCase):

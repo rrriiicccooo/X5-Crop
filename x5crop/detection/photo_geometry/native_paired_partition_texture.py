@@ -116,6 +116,7 @@ class PairedPartitionTexture:
     projected_chain: tuple[ObservationId, ...] = ()
     strip_samples: tuple[str, ...] = ()
     strip_chains: tuple[tuple[ObservationId, ...], ...] = ()
+    strip_chain_sites: tuple[tuple[int, ...], ...] = ()
 
     def __post_init__(self):
         if (len(self.ends) not in (0, 2) or not (self.original_cells or self.ends)
@@ -126,6 +127,11 @@ class PairedPartitionTexture:
                 or any(len(self.ends) != 2 or r.exterior_edge_id != self.ends[int(r.high)].exterior_edge
                        or not self.confirmed for r in self.terminal_reads)):
             raise ValueError("partition texture lost its measured cell or stock separation")
+        if self.strip_chain_sites and (len(self.strip_chain_sites) != 2 or len(self.strip_chains) != 2
+                or any(len(indices) != len(row) or any(type(i) is not int or not 0 <= i < len(self.confirmed)
+                       or self.confirmed[i].scene_parent_id != key for i, key in zip(indices, row, strict=True))
+                       for indices, row in zip(self.strip_chain_sites, self.strip_chains, strict=True))):
+            raise ValueError("ordered texture changed an original scene cell")
         if self.strip_samples or self.strip_chains:
             if (not self.strip_samples or self.ends or self.links or self.regional_chains or self.projected_chain
                     or not self.strip_chains and len(self.confirmed) > len(self.original_cells)
