@@ -506,6 +506,7 @@ def observe_adjacency_continuity(
     direct_role_authority: DirectRoleBindingAuthority | None = None,
     separator_support: SeparatorSupportResolution | None = None,
     source_domain=None,
+    nested_end=None,
 ) -> tuple[AdjacencyContinuityObservation, ...]:
     """Map a selected fit using registered edge, overlap, and coverage indexes."""
 
@@ -975,6 +976,17 @@ def observe_adjacency_continuity(
                 )
             )
             continue
+        # One ordered wall independently rechecked at every shared peak.
+        # Preserve all ordinary material/overlap vetoes and the original
+        # endpoint identities. No role, rank or registration is added.
+        if (nested_end is not None and nested_end.ordinal == item.relation_ordinal and not exact_bands
+                and direct_signed_gap is not None and direct_signed_gap.minimum > _NUMERIC_EPSILON_PX
+                and nested_end.supports(fit, direct_role_authority, item.covering_query_ids)):
+            identity_parts += (nested_end.band_id, nested_end.measured_end)
+            values.append(observation(state=EvidenceState.SUPPORTED, kind=AdjacencyContinuityKind.SEPARATOR_MATERIAL,
+                basis=AdjacencyContinuityBasis.POSITIVE_SEPARATOR_BAND, separator_band_observation_ids=(nested_end.band_id,),
+                signed_gap_interval_px=nested_end.full_gap_px, canonical_signed_gap_px=nested_end.canonical_gap_px))
+            continue
         values.append(
             observation(
                 state=EvidenceState.SUPPORTED,
@@ -1137,6 +1149,7 @@ def assess_phase_candidate_adjacency(
     direct_role_input_preparation=None,
     adjacency_coverage_preparation=None,
     source_domain=None,
+    nested_end=None,
 ) -> PhaseCandidateAdjacencyAssessment:
     """Replay only registered facts; no fit, pixel query or candidate selection."""
 
@@ -1154,7 +1167,7 @@ def assess_phase_candidate_adjacency(
     continuity = observe_adjacency_continuity(
         fit, sequence_edges, separator_bands, coverage, overlap_edge_pairs,
         direct_role_authority=direct, separator_support=support,
-        source_domain=source_domain,
+        source_domain=source_domain, nested_end=nested_end,
     )
     by_id = {edge.observation_id: edge for edge in sequence_edges}
     overlaps = {pair.observation_id: pair for pair in overlap_edge_pairs}

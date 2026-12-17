@@ -418,7 +418,7 @@ class NativeOrdinalRoleEvidence:
                     return (conflict,), spent
         return (), spent
 
-    def refute_removed_faces(self, fits, removed, edges, *, transition_guard_px, work_limit):
+    def refute_removed_faces(self, fits, removed, edges, *, transition_guard_px, work_limit, first_scene=None):
         """Refute each retired raw face without eliminating its surviving branch."""
         observed = []
         spent = 0
@@ -429,4 +429,11 @@ class NativeOrdinalRoleEvidence:
                 transition_guard_px=transition_guard_px, work_limit=work_limit-spent, target_role_indices=(role,))
             observed.extend(conflicts)
             spent += charged
+            if not conflicts and role == 1 and first_scene is not None:
+                from .native_first_strip_scene import refute_retired_end
+                retired, charged = refute_retired_end(first_scene, self, variants, edges.get(identity),
+                                                       transition_guard_px, work_limit-spent)
+                spent += charged
+                if retired is not None:
+                    observed.append(retired)
         return tuple(observed), spent

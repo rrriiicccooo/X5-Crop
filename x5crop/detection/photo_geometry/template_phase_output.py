@@ -26,6 +26,7 @@ from .template_bracketed_output import (
 from .template_short_end_output import ShortEndProtection, history_cost
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from .native_guarded_opposite_face import refute_guarded_opposite_face
+from .native_first_strip_scene import RetiredSceneEnd
 from .native_guarded_divider_band import install_guarded_stock_band, missing_guarded_band_role
 from .native_guarded_divider_width import guarded_width_role_faces
 from .native_guarded_lattice_scene import (
@@ -86,6 +87,7 @@ from .template_phase_model import (
     PhaseFailureKind, PhaseFitResult, PhaseFitStatus, best_placement_lattice_authority,
 )
 from .template_phase_observations import _refine_local_role_bindings
+from .template_strip_end import NestedStripEnd, nested_end_site
 from .template_strip_completion import (
     fixed_strip_conflict, measured_strip_faces, recover_strip_faces, strip_plan_cost, strip_recovery_cost, strip_recovery_plan,
 )
@@ -234,6 +236,8 @@ class PhaseMemberStockBandCompletion:
     recovered_roles: tuple[tuple[int, ObservationId], ...]
     propagation: PhaseMemberAdjacencyPropagation
     next_band_id: ObservationId | None = None
+    nested_end: NestedStripEnd | None = None
+    first_band_id: ObservationId | None = None
 
     def __post_init__(self) -> None:
         expected, actual = restore_compartment_local_roles(self.previous_fit, self.propagation.input_fit,
@@ -247,18 +251,28 @@ class PhaseMemberStockBandCompletion:
         if self.next_band_id is not None and (
                 self.propagation.output_fit is None or self.propagation.projection.projected_out_bindings
                 or self.propagation.projection.input_direct_role_authority.state != EvidenceState.SUPPORTED
-                or not measured_strip_faces((self.band_id, self.next_band_id), actual, self.propagation.analysis.relations)):
+                or not measured_strip_faces((self.band_id, self.next_band_id), actual, self.propagation.analysis.relations,
+                                            first_band_id=self.first_band_id)):
             raise ValueError('recovered frame requires both measured walls with the original identities')
+        if self.first_band_id is not None and self.next_band_id is None:
+            raise ValueError('retired end needs its independently measured neighbouring walls')
+        link = self.nested_end
+        if link is not None and (self.next_band_id is None or link.band_id != self.band_id
+                or tuple(i for i, _ in actual if i != 1) != (2*link.ordinal, 2*link.ordinal+1)
+                or not any(isinstance(r, SeparatorRelation) and link.matches(r)
+                           for r in self.propagation.analysis.relations)):
+            raise ValueError('nested strip ending lost the original band, bound ending or measured interval')
 
 
-def _refit_stock_faces(lane, scope, inputs, propagation, completed, recovered, keys, preparation, coverage, bound):
+def _refit_stock_faces(lane, scope, inputs, propagation, completed, recovered, keys, preparation, coverage, bound,
+                       *, nested_end=None, first_band_id=None):
     """Consume one extra set of registered facts without changing the earlier projection."""
     previous = propagation.output_fit
 
     def attach(fit, receipt):
         return _attach_selected_candidate_authorities(_conditional_phase(lane, scope, fit, receipt),
             inputs, directly_observed_ordinals=(), direct_role_input_preparation=preparation,
-            adjacency_coverage_preparation=coverage)
+            adjacency_coverage_preparation=coverage, nested_end=nested_end)
 
     attached = attach(completed, propagation.projection)
     measured = derive_adjacency_relations(completed, attached.adjacency_continuity_observations)
@@ -266,7 +280,7 @@ def _refit_stock_faces(lane, scope, inputs, propagation, completed, recovered, k
             < _physical_relation_identities(measured.relations)):
         return None, None
     if len(keys) == 2:
-        if not measured_strip_faces(keys, recovered, measured.relations):
+        if not measured_strip_faces(keys, recovered, measured.relations, first_band_id=first_band_id):
             return None, None
     elif not any(isinstance(item, SeparatorRelation) and item.separator_band_observation_id == keys[0]
                  for item in measured.relations):
@@ -280,7 +294,8 @@ def _refit_stock_faces(lane, scope, inputs, propagation, completed, recovered, k
                            or receipt.input_direct_role_authority.state != EvidenceState.SUPPORTED):
         return None, None
     step = PhaseMemberStockBandCompletion(keys[0], previous, recovered,
-        PhaseMemberAdjacencyPropagation(completed, measured, receipt, output), keys[1] if len(keys) == 2 else None)
+        PhaseMemberAdjacencyPropagation(completed, measured, receipt, output), keys[1] if len(keys) == 2 else None,
+        nested_end, first_band_id)
     if output is None:
         return step, None
     phase = attach(output, receipt)
@@ -559,6 +574,7 @@ def _member_retained_bytes(proof, role_count):
            + len(proof.adjacency_propagation.input_fit.role_bindings) * 2048)
         + (0 if proof.stock_band_completion is None else 8192
            + len(proof.stock_band_completion.previous_fit.role_bindings) * 3072)
+        + (1024 if proof.stock_band_completion is not None and proof.stock_band_completion.nested_end is not None else 0)
         + (0 if proof.width_completion is None else 8192 + role_count * 3072
            + proof.width_completion.previous_width.evidence_retained_byte_bound)
         + (0 if proof.width_before_partition is None else 8192 + 512 * role_count
@@ -1030,7 +1046,7 @@ class PhaseMemberOutputProof:
                                       | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
                                       | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
-                                | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
+                                | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation | RetiredSceneEnd, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
     stock_band_completion: PhaseMemberStockBandCompletion | None = None
     width_completion: PhaseMemberWidthCompletion | None = None
@@ -1095,6 +1111,21 @@ class PhaseMemberOutputProof:
                 not self.work.stock_band_completion_work_units or self.adjacency_propagation is None
                 or self.adjacency_propagation.output_fit != self.stock_band_completion.previous_fit):
             raise ValueError('member stock-band completion lost its successful earlier projection')
+        scenes = tuple(c.band_id for c in self.refuted_removed_faces if isinstance(c, RetiredSceneEnd))
+        if (scenes and not self.work.native_removed_face_work_units) or (
+                self.stock_band_completion is not None and self.stock_band_completion.next_band_id is not None
+                and scenes != (() if self.stock_band_completion.first_band_id is None else (self.stock_band_completion.first_band_id,))):
+            raise ValueError("retired original ending lost its scene proof")
+        link = None if self.stock_band_completion is None else self.stock_band_completion.nested_end
+        if link is not None:
+            if self.adjacency is None or self.phase_assessment is None:
+                raise ValueError("recovered strip ending lost its member assessment")
+            for continuity in (self.adjacency.continuity, self.phase_assessment.adjacency_continuity_observations):
+                row = continuity[link.ordinal-1]
+                if (row.separator_band_observation_ids != (link.band_id,) or row.signed_gap_interval_px != link.full_gap_px
+                        or (row.end_observation_id, row.next_start_observation_id) != (link.bound_end, link.next_start)
+                        or not link.supports(self.adjacency.fit, self.adjacency.direct_role_authority, row.covering_query_ids)):
+                    raise ValueError("recovered strip ending lost its own measured adjacency")
         if self.width_completion is not None:
             previous = self.adjacency_propagation
             if (previous is None or previous.output_fit is None or self.stock_band_completion is not None
@@ -2000,6 +2031,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
         transition_guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(scales.width_axis_px_per_mm.maximum) // 2
         refuted_removed_faces, spent = ordinal_roles.refute_removed_faces(variants, removed, raw_edges,
+            first_scene=(texture_partition.connected_optical.first_strip_scene
+                         if texture_partition is not None and texture_partition.signed_strip_order is not None
+                         and ordinal_roles == texture_partition.roles and material_qualification_bands is None else None),
             transition_guard_px=transition_guard, work_limit=max(0, available_work_units-current_work_units()))
         work = replace(work, native_removed_face_work_units=spent)
         retired = frozenset((fact.role_index, fact.observation_id) for fact in refuted_removed_faces)
@@ -2024,7 +2058,13 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 or work.peak_temporary_bytes+extra_bytes <= maximum_photo_support_temporary_bytes)):
             work = replace(work, stock_band_completion_work_units=cost, peak_temporary_bytes=max(
                 work.peak_temporary_bytes, extra_bytes))
-            plan = strip_recovery_plan(fit, texture_partition, bands, retired)
+            first_end = next((c for c in refuted_removed_faces if isinstance(c, RetiredSceneEnd)), None)
+            plan = strip_recovery_plan(fit, texture_partition, bands, retired, first_end=first_end)
+            nested_end = None if plan or (retired and first_end is None) else nested_end_site(
+                fit, texture_partition, bands, retired_first=first_end is not None)
+            if nested_end is not None:
+                plan = strip_recovery_plan(fit, texture_partition, bands, retired, nested_end=nested_end,
+                                           first_end=first_end)
             extra, refit_bound = strip_recovery_cost(fit, count, len(bands), registered_fact_bound, traces)
             if plan and current_work_units()+extra+spare+pending_group_work() <= available_work_units:
                 keys, recovered = plan
@@ -2034,7 +2074,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if completed is not None:
                     stock_band_completion, updated = _refit_stock_faces(lane, scope, phase_input, propagation,
                         completed, recovered, keys, direct_role_input_preparation, coverage_preparation,
-                        refit_bound+pending_group_work())
+                        refit_bound+pending_group_work(), nested_end=nested_end,
+                        first_band_id=None if first_end is None else first_end.band_id)
                     if updated is not None:
                         fit, phase, analysis = updated
                         ordinals = tuple(fact.relation_ordinal for fact in analysis.adjacency_facts)
@@ -2136,8 +2177,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         frame_width_observation_ids=(width.observation_ids
             if width.basis == SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES else ()),
     ))
+    nested = None if stock_band_completion is None else stock_band_completion.nested_end
     assessed = _apply_final_lattice_contract(phase, phase_input,
         directly_observed_ordinals=ordinals, source_frame_width_authority=width,
+        nested_end=nested,
         direct_role_input_preparation=direct_role_input_preparation,
         adjacency_coverage_preparation=coverage_preparation,
         prior_projected_counterevidence_role_indices=counterevidence_roles,
@@ -2160,6 +2203,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         outer_material_boundaries=phase_input.outer_material_boundaries,
         direct_role_input_preparation=direct_role_input_preparation,
         adjacency_coverage_preparation=coverage_preparation,
+        nested_end=nested,
         authorized_source_frame_width_px=(width.width_px
             if width.state == EvidenceState.SUPPORTED and width.matches_placement(fit) else None))
     work = replace(work, phase_authority_check_bound=4 + int(propagation is not None),

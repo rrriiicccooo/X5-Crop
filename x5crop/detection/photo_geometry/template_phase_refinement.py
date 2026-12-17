@@ -800,6 +800,7 @@ def _attach_selected_candidate_authorities(
     source_frame_width_authority: SourceFrameWidthAuthority | None = None,
     direct_role_input_preparation=None,
     adjacency_coverage_preparation=None,
+    nested_end=None,
 ) -> PhaseFitResult:
     """Measure selected-candidate authorities without changing its status."""
 
@@ -859,6 +860,7 @@ def _attach_selected_candidate_authorities(
             direct_role_authority=direct_role_authority,
             separator_support=separator_support,
             source_domain=phase_input.source_domain,
+            nested_end=nested_end,
         )
     )
     outer_authority = (
@@ -963,6 +965,7 @@ def _apply_final_lattice_contract(
     resolved_projected_role_evidence: tuple[tuple[int, ObservationId], ...] = (),
     native_stock_partition=None,
     observe_stock=None,
+    nested_end=None,
 ) -> PhaseFitResult:
     """Require direct-role, global, and local authority for one placement."""
 
@@ -987,6 +990,7 @@ def _apply_final_lattice_contract(
         source_frame_width_authority=source_frame_width_authority,
         direct_role_input_preparation=direct_role_input_preparation,
         adjacency_coverage_preparation=adjacency_coverage_preparation,
+        nested_end=nested_end,
     )
     assessed_fit = result.best
     if (

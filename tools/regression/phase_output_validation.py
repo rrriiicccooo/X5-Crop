@@ -21,6 +21,7 @@ from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
     registered_joint_witnesses,
 )
 from x5crop.detection.photo_geometry.native_material_compartments import NativeCompartmentRoleRefutation
+from x5crop.detection.photo_geometry.native_first_strip_scene import RetiredSceneEnd
 from x5crop.detection.photo_geometry.native_registered_contacts import RegisteredEntryConflict, registered_entry_conflict
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
@@ -590,6 +591,7 @@ def _check_partition_sizes(proof, divider, edges):
 
 
 def _check_strip_recovery(lane, proof, divider, edges, read_proof):
+    from x5crop.detection.photo_geometry.template_strip_end import nested_end_site
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.template_direct_role_authority import DirectRoleInputPreparation
     from x5crop.detection.photo_geometry.template_strip_completion import (
@@ -597,8 +599,9 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
     )
     from .native_compartment_validation import _registered_raster_inputs
 
-    claims = [(m, m.stock_band_completion) for m in proof.members if m.stock_band_completion is not None
-              and m.stock_band_completion.next_band_id is not None]
+    claims = [(m, m.stock_band_completion) for m in proof.members
+              if (m.stock_band_completion is not None and m.stock_band_completion.next_band_id is not None)
+              or any(isinstance(c, RetiredSceneEnd) for c in m.refuted_removed_faces)]
     fixed = [m for m in proof.members if m.work.fixed_anchor_check_work_units]
     if not claims and not fixed:
         return
@@ -630,19 +633,31 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
     for member, step in claims:
         producer = original[member.scope_id, member.record_ordinal]
         first = producer.projection if member.initial_projection is None else member.initial_projection.projection
-        projections = (first, member.late_projection, member.adjacency_propagation.projection)
+        propagation = member.adjacency_propagation
+        projections = (first, member.late_projection, None if propagation is None else propagation.projection)
         removed = [(row.role_index, row.observation_id) for p in projections if p is not None
                    for row in p.projected_out_bindings]
         fits = _recorded_role_variants(producer, member)
         retired, charge = (), 0
         if removed:
             retired, charge = divider.roles.refute_removed_faces(fits, set(removed), by_id,
+                first_scene=divider.connected_optical.first_strip_scene,
                 transition_guard_px=guard, work_limit=member.work.native_removed_face_work_units)
+        if retired != member.refuted_removed_faces or charge != member.work.native_removed_face_work_units:
+            raise ValueError("strip recovery lost its original rejected face")
+        if step is None or step.next_band_id is None:
+            continue
+        if {(r.role_index, r.observation_id) for r in retired} != set(removed):
+            raise ValueError("interior recovery did not disprove every removed role")
+        first_end = next((c for c in retired if isinstance(c, RetiredSceneEnd)), None)
         fit = step.previous_fit
-        if (retired != member.refuted_removed_faces or charge != member.work.native_removed_face_work_units
-                or {(r.role_index, r.observation_id) for r in retired} != set(removed)
-                or strip_recovery_plan(fit, divider, bands, set(removed)) != (
-                    (step.band_id, step.next_band_id), step.recovered_roles)):
+        link = step.nested_end
+        if link is not None:
+            site = nested_end_site(fit, divider, bands, retired_first=first_end is not None)
+            if site != link:
+                raise ValueError("recovered strip pair lost the same registered transition identities")
+        plan = strip_recovery_plan(fit, divider, bands, set(removed), nested_end=link, first_end=first_end)
+        if plan != ((step.band_id, step.next_band_id), step.recovered_roles):
             raise ValueError("recovered frame changed the original rejected face, band or ordinal")
         visits = member.source_frame_width_authority.evidence_value_visit_bound
         registered, remainder = divmod(member.work.registered_fact_check_bound-visits-len(removed), 5)
@@ -1629,7 +1644,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         if production_live is not None:
             expected = recover_guarded_phase_output(prepared, expected, production_live)
     if production_live is None and expected is not None and any(
-            m.work.fixed_anchor_check_work_units
+            m.work.fixed_anchor_check_work_units or any(isinstance(c, RetiredSceneEnd) for c in m.refuted_removed_faces)
             or m.stock_band_completion is not None and m.stock_band_completion.next_band_id is not None
             for m in expected.members):
         with source_identity_scope():

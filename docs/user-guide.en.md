@@ -777,7 +777,10 @@ region. It preserves your frame count and any blank exposures.
 It also checks the frame order against two distinct sets of image details to rule out arrangements that
 would cut into a photo or leave too little room for a full frame.
 If an interior photo has a missing edge or an edge was assigned to its neighbor, X5 Crop can recheck
-both dividers around that photo. For bright images, it compares the scanner background, film base and
+both dividers around that photo. If two measurements of a divider differ, X5 Crop checks the original
+edges and accounts for uncertainty in both measurements. If the first photo seems to end early, it
+traces the image from three areas to check for detail that continues toward the divider.
+For bright images, it compares the scanner background, film base and
 image at the same locations to measure photo height. The strip stays in review if the crops might still
 cut into the top or bottom of any photo.
 If it can also measure photo height, X5 Crop checks the scanner background across the full width of both

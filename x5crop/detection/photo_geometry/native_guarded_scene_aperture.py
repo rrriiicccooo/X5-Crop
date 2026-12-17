@@ -87,11 +87,13 @@ def _scene_reaches(cored, box, trace, edge_interval, increasing, kernel, angle):
     return GuardedSceneApertureRay(trace, edge_interval, (int(x[top]), int(y[top])), (int(x[bottom]), int(y[bottom])))
 
 
-def _scene_root(pixels, box, witnesses, stock_limit, scanner_limit):
+def _scene_root(pixels, box, witnesses, stock_limit, scanner_limit, *, excluded=None):
     # Both classes are already anchored on the same TIFF. Use the same
     # pixel eligibility as the signed scene cells, then require one actual
     # component across all three independently verified original cells.
     signal = np.any(pixels > stock_limit, axis=2) & np.any(pixels < scanner_limit, axis=2)
+    if excluded is not None:
+        signal &= ~excluded
     labels, _ = label(signal)
     root = None
     for witness in witnesses:

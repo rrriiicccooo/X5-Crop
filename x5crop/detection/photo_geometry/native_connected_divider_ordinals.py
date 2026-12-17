@@ -51,6 +51,8 @@ from .native_partition_width import measure_partition_width
 from .native_stripe_face import StripeFace, measure_stripe_partition
 from .native_strip_departure import StripDepartureRead, measure_strip_departures
 from .native_strip_rim import measure_strip_rim
+from .native_first_strip_scene import FirstStripScene, measure_first_strip_scene
+from .template_strip_end import NestedStripEnd, register_nested_ends
 from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
@@ -142,6 +144,8 @@ class ConnectedDividerOrdinalRead:
     interleaved: InterleavedShoulderRead | None = None
     strip_departures: StripDepartureRead | None = None
     strip_rim: NativeRimHeightRead | None = None
+    first_strip_scene: FirstStripScene | None = None
+    nested_ends: tuple[NestedStripEnd, ...] = ()
 
     @property
     def interleaved_chains(self):
@@ -151,6 +155,16 @@ class ConnectedDividerOrdinalRead:
         return tuple(tuple(texture.confirmed[i] for i in row) for row in texture.strip_chain_sites)
 
     def __post_init__(self):
+        if self.nested_ends and (self.paired_strip is None or self.paired_texture is None
+                or len(self.paired_texture.strip_chains) != 2
+                or tuple(a.ordinal for a in self.nested_ends) != tuple(sorted({a.ordinal for a in self.nested_ends}))
+                or any(a.ordinal >= len(self.paired_strip.band_ids) or self.paired_strip.band_ids[a.ordinal-1] != a.band_id
+                       for a in self.nested_ends)):
+            raise ValueError("registered nested endings require the original strip and ordered walls")
+        if self.first_strip_scene is not None and (
+                self.paired_strip is None or self.paired_texture is None or len(self.paired_texture.strip_chains) != 2
+                or self.paired_strip.band_ids[0] != self.first_strip_scene.band_id):
+            raise ValueError("first scene requires its two original chains and first physical wall")
         if self.strip_rim is not None and (
                 self.paired_strip is None and self.interleaved is None
                 or self.paired_texture is None or not self.paired_texture.strip_chains
@@ -874,17 +888,23 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 transverse_cores=cores if interleaved is not None else ())
             departures = None
             strip_rim = None
+            first_strip_scene = None
             if texture is not None and texture.strip_chains and template.direction == 1:
                 departures = measure_strip_departures(source, shape, query, walls, stripe_intervals, stripe_medians,
                     hull, maximum_gap, additional, None if replay is None else replay.strip_departures)
                 strip_rim = measure_strip_rim(source, shape, query, template, cross_traces, partition, walls,
                     hull, additional, None if replay is None else replay.strip_rim)
+                first_strip_scene = measure_first_strip_scene(source, shape, query, paired_strip, texture,
+                    stock_colors, walls, edges, additional, None if replay is None else replay.first_strip_scene)
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
                 allow_scene_role_refutation=False)
+            nested = (register_nested_ends(paired_strip, edges, bands, measurements, roles, additional)
+                      if texture is not None and texture.strip_chains and template.direction == 1 else ())
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, paired_origins=paired_origins, paired_strip=paired_strip,
-                paired_texture=texture, interleaved=interleaved, strip_departures=departures, strip_rim=strip_rim)
+                paired_texture=texture, interleaved=interleaved, strip_departures=departures, strip_rim=strip_rim,
+                first_strip_scene=first_strip_scene, nested_ends=nested)
             return read, (), partition, roles
         if separate_leader:
             from .native_reserved_leader import prefix_compartments

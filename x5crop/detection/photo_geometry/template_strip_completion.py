@@ -84,7 +84,7 @@ def strip_recovery_cost(fit, edge_count, band_count, registered, traces):
     return refit + 2*registered + 16*(edge_count+2*band_count) + ordinal_role_check_work(3, traces), refit
 
 
-def strip_recovery_plan(fit, divider, bands, retired):
+def strip_recovery_plan(fit, divider, bands, retired, *, nested_end=None, first_end=None):
     """Require both ordered pairs, including the faces already bound to each neighbour."""
     if (len(retired) > 1 or fit.template.direction != 1 or divider.signed_strip_order is None
             or divider.roles.direction != 1 or fit.frame_width_inference is not None):
@@ -94,6 +94,20 @@ def strip_recovery_plan(fit, divider, bands, retired):
     roles = fit.role_bindings
     if len(keys)+1 != fit.template.count:
         return None
+    prefix = ()
+    if first_end is not None:
+        # The retired face supplies no replacement. Require the original
+        # pair's START in the very next slot and keep any existing END.
+        band = next((b for b in bands if b.observation_id == first_end.band_id), None)
+        if (len(keys) < 4 or band is None or first_end.band_id != keys[0]
+                or retired != {(1, first_end.observation_id)} or first_end.observation_id in fit.bound_observation_ids
+                or first_end.observation_id == band.left_edge_observation_id or band.gap_interval_px.minimum <= 0
+                or roles[0] is None or roles[2] is None or roles[2].observation_id != band.right_edge_observation_id
+                or roles[1] is not None and roles[1].observation_id != band.left_edge_observation_id):
+            return None
+        if roles[1] is None:
+            prefix = ((1, band.left_edge_observation_id),)
+        retired = ()
     if retired:
         index, wrong = next(iter(retired))
         # The other face of this same wall must already occupy the
@@ -108,7 +122,7 @@ def strip_recovery_plan(fit, divider, bands, retired):
     else:
         # Exactly one incomplete photo. The two opposing edges must
         # already be independently present before this local pass.
-        slots = {i//2 for i, b in enumerate(roles) if b is None}
+        slots = {i//2 for i, b in enumerate(roles) if b is None and not (prefix and i == 1)}
         if len(slots) != 1:
             return None
         first = 2*next(iter(slots))
@@ -127,6 +141,12 @@ def strip_recovery_plan(fit, divider, bands, retired):
         return None
     ids = (left.left_edge_observation_id, left.right_edge_observation_id,
            right.left_edge_observation_id, right.right_edge_observation_id)
+    if nested_end is not None:
+        if (retired or nested_end.ordinal != slot or left.observation_id != nested_end.band_id
+                or ids[:2] != (nested_end.measured_end, nested_end.next_start)
+                or roles[first-1] is None or roles[first:first+2] != (None, None)):
+            return None
+        ids = (nested_end.bound_end, *ids[1:])
     if (len(set(ids)) != 4 or retired and ids[other-first+1] != wrong
             or any(roles[i] is not None and roles[i].observation_id != key for i, key in enumerate(ids, first-1))
             or any(b.gap_interval_px.minimum <= 0 for b in (left, right))):
@@ -134,7 +154,10 @@ def strip_recovery_plan(fit, divider, bands, retired):
     wanted = tuple((i, k) for i, k in enumerate(ids, first-1) if roles[i] is None)
     if (retired and len(wanted) != 3 or any(k in fit.bound_observation_ids for _, k in wanted)):
         return None
-    return (left.observation_id, right.observation_id), wanted
+    if first_end is not None and (slot <= 2 or len(wanted) != 2 or prefix and (
+            prefix[0][1] in fit.bound_observation_ids or prefix[0][1] in ids)):
+        return None
+    return (left.observation_id, right.observation_id), prefix+wanted
 
 
 def recover_strip_faces(fit, wanted, inputs, preparation, partition, guard):
@@ -159,7 +182,8 @@ def recover_strip_faces(fit, wanted, inputs, preparation, partition, guard):
     # original physical format. No favourable subset of observed sides.
     first = wanted[len(wanted)//2][0]//2 - 1
     width = fit.template.frame_width_px
-    for i in range(2*first, 2*first+6, 2):
+    extra = (0, 2) if wanted[0][0] == 1 else ()
+    for i in (*extra, *range(2*first, 2*first+6, 2)):
         a, b = bindings[i:i+2]
         if (a is None or b is None or a.binding_support_id == b.binding_support_id
                 or a.observation_id not in edges or b.observation_id not in edges):
@@ -171,13 +195,21 @@ def recover_strip_faces(fit, wanted, inputs, preparation, partition, guard):
     return completed if recovered == wanted else None
 
 
-def measured_strip_faces(keys, roles, relations):
+def measured_strip_faces(keys, roles, relations, *, first_band_id=None):
     """Require both newly measured relations and the actual recovered identities."""
     measured = {r.separator_band_observation_id: r for r in relations
                 if isinstance(r, SeparatorRelation) and r.is_measured and r.signed_gap_interval_px.minimum > 0}
     if not all(key in measured for key in keys):
         return False
     left, right = (measured[key] for key in keys)
+    if first_band_id is not None:
+        initial = measured.get(first_band_id)
+        if initial is None or initial.relation_ordinal != 1 or left.relation_ordinal <= 2:
+            return False
+        if roles and roles[0][0] == 1:
+            if roles[0][1] != initial.end_edge_observation_id:
+                return False
+            roles = roles[1:]
     if left.relation_ordinal+1 != right.relation_ordinal:
         return False
     ids = (left.end_edge_observation_id, left.next_start_edge_observation_id,
