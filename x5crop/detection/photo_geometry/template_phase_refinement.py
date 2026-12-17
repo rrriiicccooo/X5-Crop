@@ -376,6 +376,7 @@ def _project_late_local_candidate(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     initial_registered_projection: bool = False,
     registered_limits: tuple[FiniteInterval, ...] = (),
+    interior_pair=None,
     scene_limits: tuple[FiniteInterval, ...] = (),
 ) -> tuple[SequenceFit | None, PhaseCandidateAuthorityProjection | None]:
     """Project one fixed mapping before or after local binding.
@@ -402,6 +403,13 @@ def _project_late_local_candidate(
     domain = phase_input.source_domain
     ordinals = None if domain is None else domain.native_ordinal_roles
     optical_limits = () if ordinals is None else ordinals.optical_grid_limits
+    if interior_pair is not None:
+        from .template_material_pair import InteriorMaterialHoldout
+        if (not isinstance(interior_pair, InteriorMaterialHoldout) or ordinals is None or optical_limits
+                or not initial_registered_projection or relations or terminal_refit or registered_limits or scene_limits
+                or tuple(i for i, b in enumerate(fit.role_bindings) if b is not None) != interior_pair.anchor_roles):
+            raise ValueError("interior partition requires its two registered phase anchors")
+        optical_limits = interior_pair.grid_limits
     if scene_limits:
         if (ordinals is None or not ordinals.connected_scene_sides or optical_limits or registered_limits
                 or initial_registered_projection or relation_refit or terminal_refit or relations):

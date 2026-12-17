@@ -99,6 +99,18 @@ class BracketedOutputTest(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 replace(authority, **kwargs)
 
+    def test_measured_interior_width_requires_two_corresponding_same_side_anchors(self):
+        anchors = (None, None, Id("left"), None, Id("right"), None, None, None)
+        authority = SourceFrameWidthAuthority("width", EvidenceState.SUPPORTED, Scope.RETAINED_UNRESOLVED_PROPOSAL,
+            0, anchors, (None,)*8, Basis.MEASURED_INTERIOR_PAIR, (2, 3), (), Span(86., 94.), 90.,
+            self.width.separator_material_ids, None, None, partition_width=self.width)
+        for kwargs in (dict(supporting_frame_ordinals=(1, 2)), dict(basis=Basis.MEASURED_PARTITION),
+                       dict(placement_phase_anchor_observation_ids=(Id("held"), *anchors[1:])),
+                       dict(placement_phase_anchor_observation_ids=(*anchors[:4], Id("left"), *anchors[5:])),
+                       dict(placement_phase_anchor_observation_ids=(*anchors[:4], None, Id("right"), None, None))):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                replace(authority, **kwargs)
+
     def test_removed_terminal_keeps_all_corners_offsets_and_scanner_entry(self):
         line = Row(observation_id=Id("far"), physical_line_region=PhysicalLineRegion(50., ((494., .05),)),
                    physical_position_offset_px=Span.exact(0.), sequence_connection_constraint=None)

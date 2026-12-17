@@ -20,7 +20,7 @@ from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
-from .template_bracketed_output import BracketedProtection
+from .template_bracketed_output import BracketedProtection, InteriorScanProtection, partition_protection
 from .template_short_end_output import ShortEndProtection, history_cost
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from .native_guarded_opposite_face import refute_guarded_opposite_face
@@ -51,7 +51,7 @@ from .template_direct_role_aperture_domain import assess_direct_role_aperture_do
 from .template_direct_role_authority import (
     DirectRoleInputPreparation, assess_direct_role_binding_authority, intrinsic_direct_role_authority_bases,
 )
-from .template_material_pair import measure_material_pair, pair_check_bounds
+from .template_material_pair import InteriorMaterialHoldout, measure_material_pair, pair_check_bounds
 from .template_feasible_geometry import project_format_placement
 from .template_frame_width import (
     SourceFrameWidthAuthority, SourceFrameWidthAuthorityFailureKind,
@@ -110,7 +110,9 @@ from .template_phase_admission import (
 from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
 from .native_stripe_width import StripeSceneConflict, refute_stripe_start, stripe_window_contains_proof
-from .native_interior_pair_conflict import InteriorPairConflict, covers_interior_pair, pair_scratch, refute_interior_pair
+from .native_interior_pair_conflict import (
+    InteriorGapConflict, InteriorPairConflict, covers_interior_pair, pair_scratch, refute_interior_pair,
+)
 from .native_reserved_role import ReservedRoleConflict, refute_reserved_role
 from .template_projection_snapshots import PhaseProjectionSnapshot
 from .template_registration import LOCAL_CROSS_REFINEMENT_CACHE_BYTES, LocalCrossRefinementCache
@@ -525,6 +527,7 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.physical_refutation is None else 256 + role_count * 32)
         + sum(1024 + 64 * len(item.anchor_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedUnboundRoleRefutation, InteriorPairConflict)))
+        + sum(2048 for item in proof.compartment_role_conflicts if isinstance(item, InteriorGapConflict))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
         + sum(3072 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
@@ -856,7 +859,8 @@ class PhaseMemberOutputProof:
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
-                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict, ...] = ()
+                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict
+                                      | InteriorGapConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -868,7 +872,7 @@ class PhaseMemberOutputProof:
     guarded_scene_aperture_faces: tuple[GuardedSceneApertureFace, ...] = ()
     separated_protection: SeparatedProtection | None = None
     width_before_partition: SourceFrameWidthAuthority | None = None
-    bracketed_protection: BracketedProtection | None = None
+    bracketed_protection: BracketedProtection | InteriorScanProtection | None = None
     short_end_protection: ShortEndProtection | None = None
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
@@ -955,7 +959,15 @@ class PhaseMemberOutputProof:
         native_output = self.native_photo_output
         raster = self.raster_protection
         pair = None if initial is None else initial.protected_pair
-        if pair is not None and (not self.work.material_pair_work_units or not self.gaps and (
+        if isinstance(self.bracketed_protection, InteriorScanProtection) and not isinstance(pair, InteriorMaterialHoldout):
+            raise ValueError("interior scan requires the complete original material ledger")
+        if isinstance(pair, InteriorMaterialHoldout):
+            if not self.work.material_pair_work_units or not self.gaps and (
+                    not isinstance(self.bracketed_protection, InteriorScanProtection)
+                    or initial.grid_success_count != 1
+                    or initial.projected_fit is None or not pair.independently_positioned(initial.projected_fit)):
+                raise ValueError("interior measurement lost the protected original roles or source partition")
+        elif pair is not None and (not self.work.material_pair_work_units or not self.gaps and (
                 initial.projected_fit is None or not pair.independently_positioned(initial.projected_fit)
                 or raster is None or self.phase_assessment is None or self.source_frame_width_authority is None
                 or not pair.accepts_output(self.phase_assessment, self.source_frame_width_authority, raster.coverage))):
@@ -1402,14 +1414,18 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     unprojected = member.projection is None
     registered = None
     pair = None
-    if (material_qualification_bands is None and _raster_stock(texture_partition) is not None):
+    interior = pair_partition is not None and pair_partition.interior_size is not None
+    stock_partition = pair_partition if interior else texture_partition
+    if material_qualification_bands is None and (interior or _raster_stock(texture_partition) is not None):
         registered = next((s for s in lane.phase_competition.competition_scopes
                            if s.scope_id == lane.phase_competition.current_competition_scope_id), None)
-    if (material_pair_candidate(scope, member, registered) and registered_inputs_match(registered, registered_input)
+    if (material_pair_candidate(scope, member, registered, interior=interior)
+            and registered_inputs_match(registered, registered_input)
             and not registered_input.global_lattice_evidence.pitch_observation_ids
-            and registered.source_domain.native_ordinal_roles == texture_partition.roles):
+            and registered.source_domain.native_ordinal_roles == stock_partition.roles):
         visits, peak = pair_check_bounds(registered, len(registered_input.observations),
-            len(registered_input.separator_bands), len(_raster_stock(texture_partition).confirmed))
+            len(registered_input.separator_bands), 0 if interior else len(_raster_stock(texture_partition).confirmed),
+            interior=interior)
         if (current_work_units() + visits > available_work_units or maximum_photo_support_temporary_bytes is not None
                 and peak > maximum_photo_support_temporary_bytes):
             gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
@@ -1421,7 +1437,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             input_preparation=direct_role_input_preparation)
         views = getattr(lane, 'sequence_polarity_views', None)
         if views is not None and (unprojected or authority == member.projection.input_direct_role_authority):
-            pair = measure_material_pair(fit, authority, texture_partition, registered_input.observations,
+            pair = measure_material_pair(fit, authority, stock_partition, registered_input.observations,
                                          registered_input.separator_bands, domain.source_extent,
                                          baseline=views.baseline_observations)
     if pair is None and not unprojected and (not member.projection.eligible or member.projected_fit is None):
@@ -1532,6 +1548,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             maximum_photo_support_temporary_bytes -= keep
         initial_calls = CandidateProjectionWork()
         initial_fit, original_projection = _project_late_local_candidate(fit, phase_input, allow_direct_rank=True,
+            interior_pair=pair if isinstance(pair, InteriorMaterialHoldout) else None,
             direct_role_input_preparation=direct_role_input_preparation, projection_work=initial_calls,
             available_projection_work_units=visits+group_bound, initial_registered_projection=True)
         initial_projection = PhaseMemberInitialProjection(scope.scope_id, member.record_ordinal, registered.scope_id,
@@ -1816,8 +1833,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     phase, fit, source, width = updated, output, updated_source, updated_width
                     analysis = derive_adjacency_relations(fit, phase.adjacency_continuity_observations)
                     ordinals = tuple(fact.relation_ordinal for fact in analysis.adjacency_facts)
-    if (not gaps and texture_partition is not None and texture_partition.bracketed_size is not None
-            and stock_band_completion is None and width_completion is None and pair is None):
+    if (not gaps and stock_band_completion is None and width_completion is None
+            and (isinstance(pair, InteriorMaterialHoldout)
+                 or pair is None and texture_partition is not None and texture_partition.bracketed_size is not None)):
         roles = len(fit.role_bindings)
         charge = BracketedProtection.cost(roles)
         space = 16384 + 1024*roles + chain_bytes
@@ -1825,7 +1843,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 or space <= maximum_photo_support_temporary_bytes)):
             work = replace(work, bracketed_size_work_units=charge, peak_temporary_bytes=max(
                 work.peak_temporary_bytes, space))
-            plan = BracketedProtection.from_divider(texture_partition)
+            plan = partition_protection(stock_partition)
             calibrated = None if plan is None else plan.calibrate(source, fit, width)
             if calibrated is not None:
                 width_before_partition, bracketed = width, plan
@@ -2004,7 +2022,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             charge = bracketed.terminal_cost(history)
             if current_work_units() + charge <= available_work_units:
                 work = replace(work, guarded_coverage_work_units=charge)
-                bracketed_intervals = bracketed.member_intervals(history)
+                bracketed_intervals = bracketed.member_intervals(history, pair)
             else:
                 gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
         if not bracketed_intervals:
@@ -2035,7 +2053,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if not use_raster:
             gaps.append(PhaseMemberOutputGap.CROSS_UNRESOLVED)
             return result()
-    if pair is not None and not use_raster:
+    if pair is not None and not use_raster and not (isinstance(pair, InteriorMaterialHoldout) and bracketed_intervals):
         gaps.append(PhaseMemberOutputGap.OUTPUT_UNAVAILABLE)
         return result()
     direct = assessed.direct_role_binding_authority
@@ -2218,7 +2236,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 original_optical_outputs = outputs
                 if isinstance(whole_photo_coverage, SeparatedProtection):
                     separated_protection = whole_photo_coverage
-                if isinstance(whole_photo_coverage, BracketedProtection):
+                if isinstance(whole_photo_coverage, (BracketedProtection, InteriorScanProtection)):
                     bracketed_protection = whole_photo_coverage
                 guarded_optical_intervals = (terminal.intervals if terminal is not None else
                                              measured_intervals or whole_photo_coverage.intervals)
@@ -2467,7 +2485,8 @@ class CompletePhaseOutputProof:
                 visits, space = _guarded_window_cost(proof.optical_original_outputs)
                 if (proof.work.guarded_coverage_work_units != visits + scan.terminal_cost(history)
                         or proof.work.peak_temporary_bytes < space
-                        or proof.guarded_optical_intervals != scan.member_intervals(history)):
+                        or proof.guarded_optical_intervals != scan.member_intervals(history,
+                            None if initial is None else initial.protected_pair)):
                     raise ValueError("bracketed window lost its initial roles, exposures or protection charge")
             if proof.separated_protection is not None and (
                     proof.guarded_optical_intervals != proof.separated_protection.with_original_models(
@@ -2625,7 +2644,9 @@ class CommonPhaseOutput:
 
 
 def _contained_ordinal_witness_counts(proof, evidence):
-    if any(isinstance(c, InteriorPairConflict) for m in proof.members for c in m.compartment_role_conflicts):
+    check_interior = any(isinstance(c, (InteriorPairConflict, InteriorGapConflict))
+                         for m in proof.members for c in m.compartment_role_conflicts)
+    if check_interior:
         if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
                 or evidence.connected_optical.interior_pair is None
                 or evidence.connected_optical.interior_pair.evidence is None or not covers_interior_pair(proof, evidence)):
@@ -2634,7 +2655,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
     checks = 0
     cuts = frozenset()
     separated = evidence.separated_protection if isinstance(evidence, DividerOrdinalMeasurement) else None
-    bracketed = BracketedProtection.from_divider(evidence) if isinstance(evidence, DividerOrdinalMeasurement) else None
+    bracketed = partition_protection(evidence) if isinstance(evidence, DividerOrdinalMeasurement) else None
     if any(m.short_end_protection is not None and (not isinstance(evidence, DividerOrdinalMeasurement)
             or evidence.short_end_domain != m.short_end_protection.domain) for m in proof.members):
         return None
@@ -2722,7 +2743,10 @@ def _contained_ordinal_witness_counts(proof, evidence):
         intervals = bracketed.intervals
         checks = 512*len(proof.members)*(1+len(compartments)) + 128*len(witnesses)
         if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
-                or compartments[0].witness_indices or any(not part.witness_indices for part in compartments[1:])
+                or bool(compartments[0].witness_indices) != isinstance(bracketed, InteriorScanProtection)
+                or isinstance(bracketed, InteriorScanProtection) and not check_interior
+                    and not covers_interior_pair(proof, evidence)
+                or any(not part.witness_indices for part in compartments[1:])
                 or size.measured_compartment_width != bracketed.measured
                 or size.measured_compartment_height != DirectFrameHeightObservation(bracketed.height_ids, bracketed.height)
                 or any(m.bracketed_protection != bracketed for m in proof.members if m.physical_refutation is None)
@@ -2850,7 +2874,8 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                                         or divider.short_end_domain is not None
                                 or guarded is None and (_raster_stock(divider) is not None
-                                                        or divider.separated_size_ready or divider.bracketed_size is not None)):
+                                                        or divider.separated_size_ready or divider.bracketed_size is not None
+                                                        or InteriorScanProtection.from_divider(divider) is not None)):
         return divider
     return guarded if guarded is not None and (
         guarded.source_protection is not None or guarded.terminal_exterior is not None) else None
@@ -2947,7 +2972,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         scope.bound_exceeded for scope in scopes)
     geometry_memo = None
     if (divider is not None and memory_limit is not None and (_raster_stock(divider) is not None
-            or divider.separated_protection is not None or divider.bracketed_size is not None or divider.short_end_domain is not None)
+            or divider.separated_protection is not None or divider.bracketed_size is not None or divider.short_end_domain is not None
+            or divider.interior_size is not None)
             and retained_review_bytes + retained_bytes + preparation_reserve + _MemberGeometryMemo.reserved_bytes <= memory_limit):
         geometry_memo = _MemberGeometryMemo()
         preparation_reserve += geometry_memo.reserved_bytes

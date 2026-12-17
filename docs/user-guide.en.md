@@ -494,7 +494,9 @@ When there are more dark bands than expected gaps, the program can check photo o
 Darkness alone cannot establish a crop boundary.
 Once a gap is confirmed, the program can measure the width of the photos on both sides and take extra
 readings where the top or bottom edge is unclear. It rules out an arrangement if every allowed position
-would cut into a photo. If uncertainty remains, the whole scan goes to Review.
+would cut into a photo. If a bright band lies beside a gap, the program also checks both sides of the gap
+and both ends of the strip. It can export automatically when every remaining arrangement passes its checks
+and the same fixed crops preserve every photo. Otherwise the whole scan goes to Review.
 When a long section of film extends past the photos, the program traces image content from the gap in three
 regions. This helps distinguish frame edges from lines outside the photo and changes in brightness within it.
 Your frame count and blank exposures are preserved.

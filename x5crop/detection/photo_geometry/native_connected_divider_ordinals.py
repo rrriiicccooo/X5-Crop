@@ -746,9 +746,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 replay=None if replay is None else replay.sustained_stock)
             if result is None:
                 return None
-            measurement, partition = result
+            measurement, expanded_partition = result
             pair = measure_interior_pair(source, shape, query, template, stock, walls, measurement, profile,
-                stripe_intervals[0][0], additional, cross_traces, replay=None if replay is None else replay.interior_pair)
+                stripe_intervals[0][0], additional, cross_traces, scene=partition,
+                replay=None if replay is None else replay.interior_pair)
+            partition = expanded_partition
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
                 allow_scene_role_refutation=False)

@@ -111,7 +111,7 @@ def _recorded_role_variants(parent, member):
 
 def _validate_partition_anchors(lane, proof, divider, read_proof):
     from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
-        InteriorPairConflict, pair_scratch, refute_interior_pair,
+        InteriorGapConflict, InteriorPairConflict, pair_scratch, refute_interior_pair,
     )
     from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
@@ -122,7 +122,8 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
 
     reserved = divider is not None and divider.roles.reserved_prefix
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
-              if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict, InteriorPairConflict))
+              if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
+                                InteriorPairConflict, InteriorGapConflict))
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))]
     if not claims:
         return
@@ -137,7 +138,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     for member, claim in claims:
         variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
-        if isinstance(claim, InteriorPairConflict):
+        if isinstance(claim, (InteriorPairConflict, InteriorGapConflict)):
             if pair is None or pair.evidence is None:
                 raise ValueError("interior pair conflict requires both original widths")
             expected, _ = refute_interior_pair(divider, variants, data.source_edges, guard,
@@ -253,8 +254,8 @@ def _validate_original_protection(proof, guarded, divider):
                 raise ValueError('short terminal changed its independent scan measurement')
             originals = member.output_footprints
         elif getattr(member, 'bracketed_protection', None) is not None:
-            from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection
-            if (member.bracketed_protection != BracketedProtection.from_divider(divider)
+            from x5crop.detection.photo_geometry.template_bracketed_output import partition_protection
+            if (member.bracketed_protection != partition_protection(divider)
                     or not member.optical_original_outputs):
                 raise ValueError('bracketed member lost its original partition or output')
             originals = member.optical_original_outputs
@@ -462,9 +463,9 @@ def _check_common_ledger(proof, *, registration_cost=0):
 def _check_bracketed_widths(proof, divider, edges, bands):
     """Rebuild the prior W, its physical restriction and the width actually sent to Cross."""
     from x5crop.detection.photo_geometry.template_frame_width import calibrate_source_frame_width
-    from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection
+    from x5crop.detection.photo_geometry.template_bracketed_output import partition_protection
 
-    plan = BracketedProtection.from_divider(divider)
+    plan = partition_protection(divider)
     for member in proof.members:
         before = member.width_before_partition
         if before is None:
@@ -562,12 +563,14 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
                 raise ValueError("stripe anchor lost its projection cost")
         return 0
     measured = divider is not None and divider.separated_size_ready
-    if not measured and (raster is None or not raster.scene_parents):
+    interior = divider is not None and divider.interior_size is not None
+    if not measured and not interior and (raster is None or not raster.scene_parents):
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
             raise ValueError("historical projection lost the independent raster partition")
         return 0
     current = next((s for s in proof.scopes if s.scope_id == lane['current_competition_scope_id']), None)
-    prior, cost = (None, 0) if measured else original_measurement_scope(proof.scopes, lane['current_competition_scope_id'])
+    prior, cost = ((None, 0) if measured or interior else
+                   original_measurement_scope(proof.scopes, lane['current_competition_scope_id']))
     baseline = bands = None
     for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
         refit = member.adjacency_propagation
@@ -589,10 +592,11 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
         expected = initial_mapping_allowed(scope, producer, registered)
         pair = None if attempt is None else attempt.protected_pair
         if member.work.material_pair_work_units:
-            if (measured or not material_pair_candidate(scope, producer, registered)
+            if (measured or not material_pair_candidate(scope, producer, registered, interior=interior)
                     or registered.source_domain.native_ordinal_roles != divider.roles):
                 raise ValueError("material dispute changed its original producer or measured partition")
-            charge, space = pair_check_bounds(registered, len(edges), len(lane["separator_bands"]), len(raster.confirmed))
+            charge, space = pair_check_bounds(registered, len(edges), len(lane["separator_bands"]),
+                                              0 if interior else len(raster.confirmed), interior=interior)
             if member.work.material_pair_work_units != charge or member.work.peak_temporary_bytes < space:
                 raise ValueError("material dispute lost its source checks")
             if pair is not None:

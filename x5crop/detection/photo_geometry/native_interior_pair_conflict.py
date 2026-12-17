@@ -8,7 +8,7 @@ from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_guarded_lattice_scene import _anchor_positions, _angular_envelope, _role_transfer, project_cell_box
 from .native_partition_anchor import _reference_range
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
-from .template_model import SequenceBindingUse
+from .template_model import ContactRelation, SequenceBindingUse
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +122,68 @@ def _opposite_limit(divider, fits, edges, index, width):
     return binding.observation_id, FiniteInterval(bounds.minimum-reach, bounds.maximum+reach)
 
 
+@dataclass(frozen=True, slots=True)
+class InteriorGapConflict:
+    relation_ordinal: int
+    shared_id: ObservationId
+    contact_id: ObservationId
+    high: bool
+    outer_id: ObservationId
+    inner_id: ObservationId
+    outer: FiniteInterval
+    inner: FiniteInterval
+    shared: FiniteInterval
+    guard_px: int
+
+    def __post_init__(self):
+        low, high = (self.inner, self.outer) if self.high else (self.outer, self.inner)
+        if (self.relation_ordinal < 1 or len({self.contact_id, self.shared_id, self.outer_id, self.inner_id}) != 4
+                or self.guard_px <= 0 or low.maximum + 2*self.guard_px >= high.minimum
+                or not _misses_opposite(self.high, self.shared, self.outer, self.guard_px)):
+            raise ValueError("a shared edge cannot coincide with two separated material contacts")
+
+
+def _misses_opposite(high, shared, outer, guard):
+    if high:
+        return shared.maximum + guard + 1e-7 < outer.minimum
+    return shared.minimum - guard - 1e-7 > outer.maximum
+
+
+def _shared_gap(divider, pair, fits, edges, guard):
+    n = len(divider.roles.compartments)
+    for reading in pair.opposite_rims:
+        face = reading.face
+        if face is None:
+            continue
+        ordinal = pair.first_ordinal+(1 if face.high else -1)
+        relation = ordinal if divider.direction > 0 else n-ordinal
+        if len(fits[0].adjacency_relations) < relation:
+            continue
+        contact = fits[0].adjacency_relations[relation-1]
+        if not isinstance(contact, ContactRelation):
+            continue
+        key = contact.shared_edge_observation_id
+        edge = edges.get(key)
+        if (edge is None or edge.measurement_basis != Basis.DIRECT_TRACE
+                or any(len(f.adjacency_relations) < relation or f.adjacency_relations[relation-1] != contact
+                       for f in fits)):
+            continue
+        indices = 2*relation-1, 2*relation
+        if any(b is None or b.observation_id != key or b.use != SequenceBindingUse.PHASE_ANCHOR
+               for f in fits for i in indices for b in (f.role_bindings[i],)):
+            continue
+        intervals = tuple(_reference_range(divider.roles, edge, fits, i) for i in indices)
+        if None in intervals:
+            continue
+        shared = FiniteInterval(min(s.minimum for s in intervals), max(s.maximum for s in intervals))
+        k = -1 if face.high else 0
+        if (_misses_opposite(face.high, shared, face.position, guard)
+                and _misses_opposite(face.high, pair.fronts[k].position, face.position, 2*guard)):
+            return InteriorGapConflict(relation, key, contact.contact_observation_id, face.high, face.observation_id,
+                pair.evidence.separator_material_ids[k], face.position, pair.fronts[k].position, shared, guard)
+    return None
+
+
 def pair_scratch(divider):
     n = len(divider.roles.compartments)
     traces = len(divider.roles.compartments[0].original_trace_bounds)
@@ -167,7 +229,8 @@ def refute_interior_pair(divider, fits, edges, guard, limit):
         index = role if direction > 0 else 2*count-1-role
         if _possible(fits, index, face.position, guard, direction, reach):
             pending.append((k, index, face))
-    if not pending:
+    shared = bool(pair.opposite_rims and fits[0].adjacency_relations)
+    if not pending and not shared:
         return None, work
     anchors = tuple(b for f in fits for b in f.role_bindings if b is not None)
     if not anchors or any(b.observation_id not in edges for b in anchors):
@@ -179,7 +242,7 @@ def refute_interior_pair(divider, fits, edges, guard, limit):
                   if b.line_evidence is not None and b.line_evidence.effective_physical_line_region is not None else 0)
                 for b in anchors)
     traces = len(divider.roles.compartments[0].original_trace_bounds)
-    cost = 128*(sites+count*len(anchors)+traces**2)
+    cost = 128*(sites+count*len(anchors)+(5 if shared else 1)*traces**2)
     if work+cost > limit or 32768+512*sites > pair_scratch(divider):
         return None, work
     work += cost
@@ -189,6 +252,10 @@ def refute_interior_pair(divider, fits, edges, guard, limit):
     if registered is None:
         return None, work
     plans, slope = registered
+    if shared:
+        conflict = _shared_gap(divider, pair, fits, edges, guard)
+        if conflict is not None:
+            return conflict, work
     keys = tuple(sorted({b.observation_id for b in anchors}, key=str))
     for k, index, face in pending:
         envelope = _project(index, fits, plans, reference, width, slope, transverse)
@@ -223,6 +290,11 @@ def covers_interior_pair(proof, divider):
                     or box.left-.5 < min(short) or box.right-.5 > max(short)):
                 return False
         k = i-(pair.first_ordinal-1)
+        for reading in pair.opposite_rims:
+            face = reading.face
+            if face is not None and (k == -1 and not face.high and max(long) < face.position.maximum
+                                     or k == 2 and face.high and min(long) > face.position.minimum):
+                return False
         if k in (0, 1) and (min(long) > pair.fronts[2*k].position.minimum
                             or max(long) < pair.fronts[2*k+1].position.maximum):
             return False

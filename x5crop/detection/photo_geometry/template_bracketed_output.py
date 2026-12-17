@@ -127,7 +127,9 @@ class BracketedProtection(FullScanProtection):
         return 1024 + 128*sum(len(item.line_evidence.physical_line_region.vertices) for item in roles
             if item and item.line_evidence and item.line_evidence.physical_line_region)
 
-    def member_intervals(self, fits):
+    def member_intervals(self, fits, holdout=None):
+        if holdout is not None:
+            return ()
         final = fits[-1]
         if not self.matches_fit(final, complete=True):
             return ()
@@ -185,36 +187,187 @@ class BracketedProtection(FullScanProtection):
                         for pair in (cross.best, cross.runner_up)))
 
     def calibrate(self, source, fit, prior):
-        if not self.matches_fit(fit, complete=True):
+        return _calibrate_partition(self, source, fit, prior, SourceFrameWidthAuthorityBasis.MEASURED_PARTITION)
+
+
+@dataclass(frozen=True, slots=True)
+class InteriorScanProtection(FullScanProtection):
+    """Allow a local Cross pair only with independently protected full film."""
+
+    source_id: str
+    lane_id: str
+    width_axis: BoundaryAxis
+    source_shape: tuple[int, int]
+    intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
+    measured: NativeCompartmentWidthEvidence
+    width_ordinals: tuple[int, int]
+    height_ids: tuple[ObservationId, ObservationId]
+    height: FiniteInterval
+    limits: tuple[FiniteInterval, ...]
+    guard: int
+
+    history = staticmethod(BracketedProtection.history)
+
+    def __post_init__(self):
+        a, b = self.width_ordinals
+        if ((self.source_id, self.lane_id) != (self.measured.source_id, self.measured.lane_id)
+                or not 1 < a < b < len(self.limits) or b != a+1 or len(self.measured.pairs) != 2
+                or self.guard <= 0 or len(set(self.height_ids)) != 2 or self.height.minimum <= 0
+                or len(self.intervals) != len(self.limits)
+                or any(x.maximum >= y.minimum for x, y in zip(self.limits, self.limits[1:]))
+                or any(not -.5 <= x.minimum <= limit.minimum < limit.maximum <= x.maximum <= self.source_shape[0]-.5
+                    or not -.5 <= y.minimum < y.maximum <= self.source_shape[1]-.5 or y != self.intervals[0][1]
+                    for (x, y), limit in zip(self.intervals, self.limits, strict=True))):
+            raise ValueError("incomplete interior full-scan protection")
+
+    @classmethod
+    def from_divider(cls, divider):
+        pair = getattr(divider, "interior_size", None)
+        if (pair is None or pair.scan is None or not pair.scan.grid_limits or divider.direction != 1
+                or divider.partition.unassigned or any(not p.witness_indices for p in divider.partition.compartments)):
             return None
-        if prior.state == EvidenceState.SUPPORTED:
-            if (prior.basis != SourceFrameWidthAuthorityBasis.DIRECT_LATTICE_CLOSURE or not prior.matches_placement(fit)
-                    or prior.width_px != source.width_state.extent_projection_px()
-                    or prior.observation_ids != source.width_state.observation_ids):
-                return None
-        elif (prior.state != EvidenceState.UNAVAILABLE or source.width_state.observation_ids
-                or prior.failure_kind != SourceFrameWidthAuthorityFailureKind.SOURCE_WIDTH_CLOSURE_UNAVAILABLE):
+        scan = pair.scan
+        a = pair.first_ordinal
+        if len(scan.grid_limits) != len(divider.partition.compartments) or not 1 < a < len(scan.grid_limits)-1:
             return None
-        pairs = self.measured.pairs
-        extent = FiniteInterval(min(p.width_px.minimum for p in pairs), max(p.width_px.maximum for p in pairs))
-        ids = tuple(sorted((i for p in pairs for i in (p.start_observation_id, p.end_observation_id)), key=str))
-        initial = SourceScanGeometry.create(source.frame_spec, scale_authority=source.scale_authority)
-        if (extent.minimum < source.width_state.extent_projection_px().minimum-1e-8
-                or extent.maximum > source.width_state.extent_projection_px().maximum+1e-8):
+        spans = []
+        for i, x in enumerate(scan.grid_limits):
+            limits = [x]
+            if i in (a-1, a):
+                start = 2*(i-a+1)
+                limits.extend(f.position for f in pair.fronts[start:start+2])
+            for r in pair.opposite_rims:
+                if i == (a+1 if r.high else a-2):
+                    limits.append(r.face.position)
+            lo, hi = min(t.minimum for t in limits), max(t.maximum for t in limits)
+            spans.append((FiniteInterval(lo-scan.guard, hi+scan.guard), scan.transverse))
+        return cls(divider.source_id, divider.lane_id, divider.width_axis, divider.source_shape, tuple(spans),
+                   pair.evidence, (a, a+1), pair.rim.observation_ids, pair.rim.measured_height_px,
+                   scan.grid_limits, scan.guard)
+
+    def matches_fit(self, fit, *, complete):
+        grid = fit.calibrated_nominal_grid_fit_state
+        a, b = self.width_ordinals
+        return (fit.template.direction == 1 and fit.template.count == len(self.intervals)
+                and grid is not None and grid.optical_compartment_limits == self.limits
+                and grid.retained_direct_constraint_rank == 2
+                and grid.phase_anchor_role_indices in ((2*a-2, 2*b-2), (2*a-1, 2*b-1))
+                and tuple(i for i, r in enumerate(fit.role_bindings) if r is not None) == grid.phase_anchor_role_indices
+                and all(isinstance(r, SeparatorRelation) and not r.is_measured for r in fit.adjacency_relations))
+
+    def calibrate(self, source, fit, prior):
+        if prior.state != EvidenceState.UNAVAILABLE:
             return None
-        state = initial.width_state.intersect_observed_extent(extent, observation_ids=ids)
-        calibrated = SourceScanGeometry.from_axis_states(source.frame_spec, state, source.height_state,
-                                                         scale_authority=source.scale_authority)
-        canonical = calibrated.fixed_output_size.frame_width_px
-        pitch = fit.pitch_fit.frame_width_px
-        if not all(p.width_px.contains(canonical) for p in pairs) or not pitch.minimum <= canonical <= pitch.maximum:
+        return _calibrate_partition(self, source, fit, prior, SourceFrameWidthAuthorityBasis.MEASURED_INTERIOR_PAIR)
+
+    def supports(self, context, width, fit):
+        if (context is None or context.terminal_protection is not None or width is None
+                or width.basis != SourceFrameWidthAuthorityBasis.MEASURED_INTERIOR_PAIR
+                or width.partition_width != self.measured or width.supporting_frame_ordinals != self.width_ordinals
+                or not width.matches_placement(fit) or not self.matches_fit(fit, complete=True)):
+            return False
+        cross = context.competition
+        pair = cross.best
+        geometry = context.source_scan_geometry
+        h = geometry.height_state.extent_projection_px()
+        return (context.initial_source_scan_geometry == geometry and context.cross_input.template == fit.template
+                and h.minimum <= self.height.minimum < self.height.maximum <= h.maximum
+                and context.membership_projection_complete and context.local_refinements_closed
+                and context.membership_state == MembershipState.COMPLETE and bool(context.membership_scope_states)
+                and all(s == MembershipState.COMPLETE for s in context.membership_scope_states)
+                and cross.status == CrossFitStatus.UNRESOLVED
+                and cross.failure_kind == CrossFailureKind.LONGITUDINAL_PROJECTION_AUTHORITY_UNAVAILABLE
+                and not cross.enclosing_output_members and not cross.guarded_vetoes
+                and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
+                and cross.runner_up is None and pair is not None and pair.direct_pair
+                and len(pair.direct_bindings) == 2 and len(set(pair.bound_observation_ids)) == 2
+                and set(self.height_ids).isdisjoint(pair.bound_observation_ids)
+                and pair.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+                and pair.longitudinal_projection_authority.state == EvidenceState.UNAVAILABLE)
+
+    @staticmethod
+    def terminal_cost(fits):
+        return 2048 + 256*sum(len(f.role_bindings) for f in fits if f is not None)
+
+    def member_intervals(self, fits, holdout):
+        from .template_material_pair import InteriorMaterialHoldout
+
+        if (not isinstance(holdout, InteriorMaterialHoldout) or holdout.grid_limits != self.limits
+                or fits[1] is not None or fits[2] is None or not holdout.independently_positioned(fits[2])
+                or not self.matches_fit(fits[-1], complete=True)):
+            return ()
+        # The original candidate failed before it had an eligible projection.
+        # Retain all its actual bindings and both disputed faces. An empty
+        # slot is located by the two independent scene chains and stock walls.
+        bounds = list(self.intervals)
+        original = tuple((i, b.observation_id) for i, b in enumerate(fits[0].role_bindings) if b is not None)
+        if original != tuple((i, key) for i, key, _ in holdout.registered):
+            return ()
+
+        def include(i, span):
+            x, y = bounds[i//2]
+            bounds[i//2] = FiniteInterval(min(x.minimum, span.minimum-self.guard),
+                                         max(x.maximum, span.maximum+self.guard)), y
+
+        for i, _, span in holdout.registered:
+            include(i, span)
+        for i, binding in enumerate(fits[0].role_bindings):
+            if binding is None:
+                prediction = fits[0].model_full_role_intervals_px[i]
+                limit = self.limits[i//2]
+                lo, hi = max(prediction.minimum, limit.minimum), min(prediction.maximum, limit.maximum)
+                if lo > hi:
+                    return ()
+                include(i, FiniteInterval(lo, hi))
+        for _, span in holdout.edges:
+            include(holdout.held_role, span)
+        for fit in fits[2:]:
+            if fit is None:
+                continue
+            if not self.matches_fit(fit, complete=True):
+                return ()
+            for i, span in enumerate(fit.model_full_role_intervals_px):
+                include(i, span)
+        if any(not -.5 <= x.minimum < x.maximum <= self.source_shape[0]-.5 for x, _ in bounds):
+            return ()
+        return tuple(bounds)
+
+
+def partition_protection(divider):
+    return InteriorScanProtection.from_divider(divider) or BracketedProtection.from_divider(divider)
+
+
+def _calibrate_partition(plan, source, fit, prior, basis):
+    if not plan.matches_fit(fit, complete=True):
+        return None
+    if prior.state == EvidenceState.SUPPORTED:
+        if (prior.basis != SourceFrameWidthAuthorityBasis.DIRECT_LATTICE_CLOSURE or not prior.matches_placement(fit)
+                or prior.width_px != source.width_state.extent_projection_px()
+                or prior.observation_ids != source.width_state.observation_ids):
             return None
-        anchors = tuple(b.observation_id if b and b.use == SequenceBindingUse.PHASE_ANCHOR else None
-                        for b in fit.role_bindings)
-        slot = fit.phase_lattice_fit.integer_slot_offset
-        identity = physical_fact_id("source-frame-width-authority", fit.template.template_id,
-            slot, anchors, prior.authority_id, self.measured, self.width_ordinals)
-        return calibrated, SourceFrameWidthAuthority(identity, EvidenceState.SUPPORTED,
-            SourceFrameWidthAuthorityPlacementScope.RETAINED_UNRESOLVED_PROPOSAL, slot, anchors, (None,)*len(anchors),
-            SourceFrameWidthAuthorityBasis.MEASURED_PARTITION, self.width_ordinals, (), state.extent_projection_px(), canonical, ids,
-            None, None, partition_width=self.measured)
+    elif (prior.state != EvidenceState.UNAVAILABLE or source.width_state.observation_ids
+            or prior.failure_kind != SourceFrameWidthAuthorityFailureKind.SOURCE_WIDTH_CLOSURE_UNAVAILABLE):
+        return None
+    pairs = plan.measured.pairs
+    extent = FiniteInterval(min(p.width_px.minimum for p in pairs), max(p.width_px.maximum for p in pairs))
+    ids = tuple(sorted((i for p in pairs for i in (p.start_observation_id, p.end_observation_id)), key=str))
+    initial = SourceScanGeometry.create(source.frame_spec, scale_authority=source.scale_authority)
+    if (extent.minimum < source.width_state.extent_projection_px().minimum-1e-8
+            or extent.maximum > source.width_state.extent_projection_px().maximum+1e-8):
+        return None
+    state = initial.width_state.intersect_observed_extent(extent, observation_ids=ids)
+    calibrated = SourceScanGeometry.from_axis_states(source.frame_spec, state, source.height_state,
+                                                     scale_authority=source.scale_authority)
+    canonical = calibrated.fixed_output_size.frame_width_px
+    pitch = fit.pitch_fit.frame_width_px
+    if not all(p.width_px.contains(canonical) for p in pairs) or not pitch.minimum <= canonical <= pitch.maximum:
+        return None
+    anchors = tuple(b.observation_id if b and b.use == SequenceBindingUse.PHASE_ANCHOR else None
+                    for b in fit.role_bindings)
+    slot = fit.phase_lattice_fit.integer_slot_offset
+    identity = physical_fact_id("source-frame-width-authority", fit.template.template_id,
+        slot, anchors, prior.authority_id, plan.measured, plan.width_ordinals)
+    return calibrated, SourceFrameWidthAuthority(identity, EvidenceState.SUPPORTED,
+        SourceFrameWidthAuthorityPlacementScope.RETAINED_UNRESOLVED_PROPOSAL, slot, anchors, (None,)*len(anchors),
+        basis, plan.width_ordinals, (), state.extent_projection_px(), canonical, ids,
+        None, None, partition_width=plan.measured)

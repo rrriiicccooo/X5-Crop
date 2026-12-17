@@ -16,6 +16,7 @@ from ...domain import (
 )
 from .observation_types import BoundaryEdgeObservation, SeparatorBandObservation
 from .joint_axis_geometry import JointAxisGeometry
+from .interval_math import intersect
 from .model import BoundaryEvidenceState
 from .physical_identity import physical_fact_id
 from .source_geometry import SourceScanGeometry
@@ -136,6 +137,15 @@ class NativeCompartmentWidthEvidence:
                 or len(set(self.pairs)) != len(self.pairs)
                 or not independent_frame_width_pairs(self.pairs)):
             raise ValueError('native source width requires independently measured physical photos')
+
+
+def _partition_layout(ordinals, anchors, interior):
+    a, b = ordinals
+    if not interior:
+        return 2 < a < b-1 and b*2 == len(anchors)
+    roles = tuple(i for i, identity in enumerate(anchors) if identity is not None)
+    return (1 < a and b == a+1 and 2*b < len(anchors) and len(anchors)%2 == 0
+            and roles in ((2*a-2, 2*b-2), (2*a-1, 2*b-1)) and anchors[roles[0]] != anchors[roles[1]])
 
 
 def _connected_frame_width_chain_ordinals(direction, relations, measured_pairs, sequence_edges, separator_bands,
@@ -406,7 +416,8 @@ class SourceFrameWidthAuthority:
             EvidenceState.CONTRADICTED,
         }
         connected = self.basis == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
-        partitioned = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_PARTITION
+        interior = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_INTERIOR_PAIR
+        partitioned = interior or self.basis == SourceFrameWidthAuthorityBasis.MEASURED_PARTITION
         if partitioned != (self.partition_width is not None):
             raise ValueError("measured source W lost the independent partition")
         if partitioned:
@@ -420,8 +431,8 @@ class SourceFrameWidthAuthority:
                     or set(self.partition_width.separator_material_ids) != set(identities)
                     or any(self.supporting_role_observation_ids) or self.supporting_constraint_ids
                     or len(self.supporting_frame_ordinals) != 2 or self.native_chain_adjacency_ordinals
-                    or not 2 < self.supporting_frame_ordinals[0] < self.supporting_frame_ordinals[1]-1
-                    or self.supporting_frame_ordinals[-1]*2 != len(self.placement_phase_anchor_observation_ids)
+                    or not _partition_layout(self.supporting_frame_ordinals, self.placement_phase_anchor_observation_ids,
+                                             interior)
                     or self.width_px is None or self.canonical_width_px is None
                     or abs(self.width_px.minimum - min(p.width_px.minimum for p in pairs)) > 1e-9
                     or abs(self.width_px.maximum - max(p.width_px.maximum for p in pairs)) > 1e-9
@@ -1469,6 +1480,19 @@ def _assess_source_frame_width_topology(
     )
 
 
+def _unbound_grid_projection(grid, index, interval, position):
+    # Independent extrema of phase and pitch can escape a wall imposed
+    # on this very role in the joint Grid solve. A binding never uses
+    # this path, so measured native line envelopes remain unmodified.
+    if grid is None or not grid.optical_compartment_limits:
+        return interval
+    limit = grid.optical_compartment_limits[index//2]
+    result = intersect(interval, limit, epsilon=1e-8)
+    if result is None or not result.contains(position, epsilon=1e-8):
+        raise ValueError("source W cannot move a Grid role across a measured optical wall")
+    return result
+
+
 def apply_placement_source_frame_width(
     phase: PhaseFitResult,
     authority: SourceFrameWidthAuthority,
@@ -1576,6 +1600,7 @@ def apply_placement_source_frame_width(
                 direction=fit.template.direction,
                 prefixes=prefix_intervals,
             )
+            interval = _unbound_grid_projection(fit.calibrated_nominal_grid_fit_state, len(intervals), interval, position)
             intervals.append(interval)
             full_intervals.append(interval)
         else:

@@ -10,13 +10,14 @@ from .template_model import SequenceBindingUse
 from .template_photo_support import full_native_sequence_projection
 
 
-def pair_check_bounds(registered, observations, bands, cells):
+def pair_check_bounds(registered, observations, bands, cells, *, interior=False):
     # Scan the authority, original observations and bands. At most four bound
     # lines plus the two faces of each of the two material bands.
     roles = 2 * registered.template.count
     traces = len(registered.source_domain.native_ordinal_roles.compartments[0].original_trace_bounds)
     rows = observations + bands + roles
-    return 1024 + 2*roles*rows + 8*64*(1+traces) + 16*cells, 16384 + 512*rows + 4096*roles + 512*traces
+    extra = roles*(64*(traces+1)+rows) if interior else 0
+    return 1024 + 2*roles*rows + 8*64*(1+traces) + 16*cells + extra, 16384 + 512*rows + 4096*roles + 512*traces
 
 
 def _domain(edge, roles, extent, axis):
@@ -96,6 +97,182 @@ class MaterialPairProtection:
                     for required, own in zip(coverage.required_long_intervals_px[lower:lower+2], self.limits, strict=True)))
 
 
+@dataclass(frozen=True)
+class InteriorMaterialHoldout:
+    """A disputed observation is held out of estimation, never out of protection."""
+
+    original_authority: DirectRoleBindingAuthority
+    first_ordinal: int
+    held_role: int
+    light_band_id: ObservationId
+    outer_id: ObservationId
+    anchor_support: float
+    edges: tuple[tuple[ObservationId, FiniteInterval], ...]
+    original_position: FiniteInterval
+    inside: FiniteInterval
+    outside: FiniteInterval
+    anchor_roles: tuple[int, int]
+    registered: tuple[tuple[int, ObservationId, FiniteInterval], ...]
+    grid_limits: tuple[FiniteInterval, ...]
+
+    def __post_init__(self):
+        facts = [f for f in self.original_authority.facts if f.state == EvidenceState.CONTRADICTED]
+        if (self.original_authority.state != EvidenceState.CONTRADICTED or len(facts) != 1
+                or facts[0].role_index != self.held_role
+                or facts[0].blocking_material_conflict_ids != (self.light_band_id,)
+                or self.held_role not in (2*self.first_ordinal-1, 2*self.first_ordinal)
+                or self.held_role in self.anchor_roles or len(set(self.anchor_roles)) != 2
+                or not 0 < self.anchor_support <= 2 or len(self.edges) != 2
+                or tuple((i, key) for i, key, _ in self.registered) != tuple(
+                    (f.role_index, f.observation_id) for f in self.original_authority.facts)
+                or not self.grid_limits or any(not 0 <= i < 2*len(self.grid_limits) for i, _, _ in self.registered)
+                or any(a.maximum >= b.minimum for a, b in zip(self.grid_limits, self.grid_limits[1:]))
+                or len({self.light_band_id, self.outer_id, *(key for key, _ in self.edges)}) != 4
+                or facts[0].observation_id not in {key for key, _ in self.edges}
+                or not (self.outside.maximum < self.inside.minimum or self.inside.maximum < self.outside.minimum)):
+            raise ValueError("unverified separation cannot isolate an internal material dispute")
+
+    def seed(self, fit):
+        # No other observation votes at this adjacency. Preserve the original
+        # candidate separately, including its entire validation failure.
+        i = self.held_role
+        bindings = fit.role_bindings
+        adjacent = i+1 if i % 2 else i-1
+        if (bindings[i] is None or bindings[adjacent] is not None or fit.adjacency_relations
+                or fit.template.direction != 1 or fit.template.count != len(self.grid_limits)
+                or tuple((k, b.observation_id) for k, b in enumerate(bindings) if b is not None)
+                    != tuple((k, key) for k, key, _ in self.registered)):
+            raise ValueError("a shared or measured relation cannot lose its anchor")
+        return replace(fit, role_bindings=tuple(b if k in self.anchor_roles else None for k, b in enumerate(bindings)),
+                       phase_support_coverage=self.anchor_support)
+
+    def independently_positioned(self, fit):
+        from .template_phase_candidate_model import _phase_residual_compatible
+
+        grid = fit.calibrated_nominal_grid_fit_state
+        return (grid is not None and grid.retained_direct_constraint_rank == 2
+                and self.anchor_roles == grid.phase_anchor_role_indices
+                and self.grid_limits == grid.optical_compartment_limits
+                and self.held_role not in grid.phase_anchor_role_indices and _phase_residual_compatible(fit)
+                and fit.role_bindings[self.held_role] is None)
+
+
+def _interior_holdout(fit, authority, conflict, divider, observations, bands, extent, baseline):
+    """Two measured photos fix order. The outer contact is not another width vote."""
+    from .native_guarded_lattice_scene import _registered_direct_parent
+
+    pair = divider.interior_size
+    n, direction = fit.template.count, fit.template.direction
+    scan = pair.scan
+    if (direction != 1 or scan is None or len(scan.grid_limits) != n
+            or fit.role_bindings[0] is None or fit.role_bindings[-1] is None):
+        return None
+    role = conflict.role_index
+    binding = fit.role_bindings[role]
+    if (binding is None or binding.observation_id != conflict.observation_id
+            or binding.use != SequenceBindingUse.PHASE_ANCHOR or fit.adjacency_relations
+            or fit.role_bindings[role+1 if role % 2 else role-1] is not None
+            or divider.direction != direction or n != len(divider.partition.compartments)):
+        return None
+    start = 2*(pair.first_ordinal-1)
+    if role not in (start, start+3):
+        return None
+    high = role == start+3
+    rim = next((item.face for item in pair.opposite_rims if item.high == high), None)
+    if rim is None:
+        return None
+    inner = pair.fronts[role-start].position
+    first = (role+1)//2
+    if not 1 < first < n-1:
+        return None
+    band = next((b for b in bands if b.observation_id == conflict.blocking_material_conflict_ids[0]), None)
+    if (band is None or band.measurement_basis != SeparatorBandMeasurementBasis.DIRECT_TRACE
+            or band.evidence_state != BoundaryEvidenceState.CONTRADICTION
+            or band.material_polarity != SeparatorMaterialPolarity.LIGHT or band.gap_interval_px.minimum <= 0):
+        return None
+    ids = (band.left_edge_observation_id, band.right_edge_observation_id)
+    if binding.observation_id not in ids or any(i != role and b is not None and b.observation_id in ids
+                                               for i, b in enumerate(fit.role_bindings)):
+        return None
+    observed = {o.observation_id: o for o in observations}
+    anchors = []
+    for idx in ((0, 2) if high else (1, 3)):
+        i = start+idx
+        b = fit.role_bindings[i]
+        if (b is None or b.use != SequenceBindingUse.PHASE_ANCHOR
+                or not any(f.role_index == i and f.observation_id == b.observation_id
+                           and f.state == EvidenceState.SUPPORTED for f in authority.facts)):
+            return None
+        edge = observed.get(b.observation_id)
+        position = pair.fronts[idx].position
+        if (edge is None or edge.polarity != (1 if high else -1)
+                or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                or edge.full_position_interval_px != b.full_position_interval_px
+                or not position.contains(b.canonical_position_px)
+                or edge.sequence_connection_constraint is not None
+                or edge.physical_line_region is None or b.line_evidence is None
+                or b.line_evidence.physical_line_region != edge.physical_line_region):
+            return None
+        anchors.append(i)
+    limits = []
+    original = fit.model_full_role_intervals_px[role]
+    for key in ids:
+        item = observed.get(key)
+        if item is None or item.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE:
+            return None
+        parent = _registered_direct_parent(item, baseline)
+        span = _domain(parent, divider.roles, extent, divider.width_axis)
+        if span is None or parent.observation_id != key:
+            return None
+        limits.append((key, span))
+    location = limits[int(high)][1]
+    if (location.minimum > inner.maximum or location.maximum < inner.minimum
+            or any(a.maximum >= rim.position.minimum if high else a.minimum <= rim.position.maximum
+                   for a in (original, *(s for _, s in limits)))):
+        return None
+    registered = []
+    chains = divider.connected_optical.sustained_stock.chains
+    for i, item in enumerate(fit.role_bindings):
+        if item is None:
+            continue
+        edge = observed.get(item.observation_id)
+        line = item.line_evidence
+        if (edge is None or item.use != SequenceBindingUse.PHASE_ANCHOR or line is None
+                or edge.full_position_interval_px != item.full_position_interval_px
+                or line.physical_line_region != edge.physical_line_region
+                or line.reference_trace_px != edge.reference_trace_px or line.sequence_connection_constraint is not None
+                or line.physical_position_offset_px != FiniteInterval.exact(0.)):
+            return None
+        parent = _registered_direct_parent(edge, baseline)
+        bound = _domain(parent, divider.roles, extent, divider.width_axis)
+        if bound is None or not scan.grid_limits[i//2].contains(item.canonical_position_px):
+            return None
+        # No held line votes for the grid. Protect the full original model,
+        # both direct and aggregate states, even outside the optical partition.
+        model = fit.model_full_role_intervals_px[i]
+        position = item.full_position_interval_px
+        span = FiniteInterval(min(bound.minimum, model.minimum-.5, position.minimum-.5),
+                              max(bound.maximum, model.maximum+.5, position.maximum+.5))
+        cell = scan.grid_limits[i//2]
+        if (span.maximum < cell.minimum or span.minimum > cell.maximum
+                or any(item.canonical_position_px <= chain[i//2].cell.bottom-.5 if i%2
+                       else item.canonical_position_px >= chain[i//2].cell.top-.5 for chain in chains)):
+            return None
+        registered.append((i, item.observation_id, span))
+    # Even a held pair must admit the independently measured joint size.
+    # A line that really conflicts cannot be reduced to a placement hint.
+    lo = min(p.width_px.minimum for p in pair.evidence.pairs)
+    hi = max(p.width_px.maximum for p in pair.evidence.pairs)
+    spans = {i: span for i, _, span in registered}
+    for i in range(0, 2*n, 2):
+        if i in spans and i+1 in spans and (
+                spans[i+1].maximum-spans[i].minimum < lo or spans[i+1].minimum-spans[i].maximum > hi):
+            return None
+    support = sum(observed[fit.role_bindings[i].observation_id].support_fraction for i in anchors)
+    return InteriorMaterialHoldout(authority, first, role, band.observation_id, rim.observation_id,
+        support, tuple(limits), original, inner, rim.position, tuple(anchors), tuple(registered), scan.grid_limits)
+
+
 def measure_material_pair(fit, authority, divider, observations, bands, extent, *, baseline=None):
     """Require one light conflict inside one photo and a different, complete dark wall between photos."""
     conflicts = [f for f in authority.facts if f.state == EvidenceState.CONTRADICTED]
@@ -104,6 +281,8 @@ def measure_material_pair(fit, authority, divider, observations, bands, extent, 
             or divider is None or divider.connected_optical is None or divider.partition.unassigned):
         return None
     conflict = conflicts[0]
+    if getattr(divider, 'interior_size', None) is not None and baseline is not None:
+        return _interior_holdout(fit, authority, conflict, divider, observations, bands, extent, baseline)
     raster = divider.connected_optical.raster_texture
     n, direction = fit.template.count, fit.template.direction
     if (raster is None or not raster.scene_parents or divider.roles.direction != direction

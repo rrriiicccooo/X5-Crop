@@ -13,6 +13,8 @@ from .model import (
 from .native_aperture_rim import NativeRimHeightRead
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
+from .native_interior_scan import InteriorScanRead, measure_interior_scan
+from .native_opposite_stock_rim import OppositeRimRead, _opposite
 from .native_separated_rim import measure_enclosed_height
 from .native_stock_partition import _stock_trace_sampling, _twice_stripe_medians
 from .native_stripe_face import _step_channels
@@ -35,9 +37,15 @@ class InteriorPairRead:
     fronts: tuple[InteriorFront, ...] = ()
     evidence: NativeCompartmentWidthEvidence | None = None
     rim: NativeRimHeightRead | None = None
+    opposite_rims: tuple[OppositeRimRead, ...] = ()
+    scan: InteriorScanRead | None = None
 
     def __post_init__(self):
         if (self.first_ordinal < 2 or (self.evidence is None) != (not self.fronts)
+                or self.scan is not None and (self.rim is None or self.rim.measured_height_px is None
+                    or len(self.opposite_rims) != 2 or any(r.face is None for r in self.opposite_rims))
+                or self.opposite_rims and (not self.fronts or tuple(r.high for r in self.opposite_rims)
+                    != tuple(sorted({r.high for r in self.opposite_rims})))
                 or self.rim is not None and (not self.fronts or len(self.rim.attempts) != 1
                     or self.rim.attempts[0].physical_ordinal != self.first_ordinal
                     or self.rim.attempts[0].measured_height_px != self.rim.measured_height_px
@@ -142,8 +150,61 @@ def _pair(rows, first, centers, query, template, source_id, radius, step, refere
     return (tuple(faces), evidence) if evidence is not None else ((), None)
 
 
+def _opposite_rims(source, profile, base, traces, query, sustained, ordinal, faces, walls, step, radius, planes,
+                   exterior, reference, work, saved):
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    small = math.ceil(SPEC.local_window_px(scale)/step)
+    broad = math.ceil(SPEC.broad_material_window_px(scale)/step)
+    if not 0 < small < broad or not work.reserve(
+            Stage.MATERIAL_FACE_PLAN, 512+32*len(sustained.runs), 4096+128*len(sustained.runs)):
+        return ()
+    window = 2*broad+1
+    results = []
+    # The photo width and the two contacts are the same observations:
+    # hold them once, only read the unobserved side of each outer wall.
+    for high in (False, True):
+        i = ordinal if high else ordinal-2
+        a, b = sustained.cores[i]
+        runs = [(x, y) for x, y in sustained.runs if x <= a < b <= y]
+        if len(runs) != 1 or min(a, b) < 0 or a % step or b % step or b-a < broad*step:
+            continue
+        start, stop = runs[0]
+        edge = stop if high else start
+        # Complete broad kernel inside the core, rounding the centre away
+        # from the disputed edge. Every intermediate bin must be stock.
+        inset = ((b-a)//step-broad+1)//2
+        distance = ((edge-b if high else a-edge)//step)+inset
+        count = distance+broad
+        first = edge//step-(count if high else window)
+        past = edge//step+(window if high else count)
+        if (edge % step or count < window or not base <= first < past <= base+profile.shape[1]):
+            continue
+        size = len(traces)*(past-first)
+        sites = step*(2*radius+1)
+        keep = 8192+24*size+512*len(traces)
+        visits = 16384+size*(256+64*sites+32*len(planes))+2048*len(traces)*(len(traces)+broad*broad)
+        temp = 65536+64*size*(8+sites+len(planes))+512*len(traces)**2
+        if not work.reserve(Stage.MATERIAL_FACE_PLAN, visits, keep+temp, retain=keep):
+            continue
+        previous = next((r for r in saved if r.high == high), None)
+        rows, extra = _complete_rows(source, profile[:, first-base:past-base], first, past, traces, step, radius, previous)
+        face = faces[-1 if high else 0].position
+        opposite = _opposite(rows, traces, edge, high, window+distance, planes, exterior, radius, step,
+                             small, broad, reference, face, ObservationId(f"{query.query_id}:opposite:{i}:{edge}"))
+        if opposite is not None:
+            left, right = (face, opposite.position) if high else (opposite.position, face)
+            support = walls[i].support
+            if (min(right.minimum, support.maximum)-max(left.maximum, support.minimum) < small*step
+                    or any(r.cell.top-.5 <= right.maximum if high else r.cell.bottom-.5 >= left.minimum
+                           for chain in sustained.chains for r in (chain[i+int(high)],))):
+                opposite = None
+        results.append(OppositeRimRead(high, extra, opposite))
+        del rows
+    return tuple(results)
+
+
 def measure_interior_pair(source, shape, query, template, stock, walls, sustained, profile, base, work,
-                          cross_traces, *, replay=None):
+                          cross_traces, *, scene=None, replay=None):
     sampling = _stock_trace_sampling(query, shape)
     if (sampling is None or profile is None or len(walls) < 3 or not stock.normal_windows
             or len(walls) != len(sustained.cores) or len(walls)+1 != template.count):
@@ -210,4 +271,11 @@ def measure_interior_pair(source, shape, query, template, stock, walls, sustaine
     span = FiniteInterval(faces[0].position.minimum, faces[1].position.maximum)
     rim = measure_enclosed_height(source, shape, query, template, cross_traces, i+1, span, sides, ceiling,
         np.asarray(stock.planes), work, None if replay is None else replay.rim, interior=True)
-    return InteriorPairRead(i+1, extra, faces, evidence, rim)
+    opposite = _opposite_rims(source, profile, base, traces, query, sustained, i+1, faces, walls, step, radius,
+        np.asarray(stock.planes), exterior, reference, work, () if replay is None else replay.opposite_rims)
+    scan = None
+    if (scene is not None and rim is not None and rim.measured_height_px is not None
+            and len(opposite) == 2 and all(r.face is not None for r in opposite)):
+        scan = measure_interior_scan(source, shape, query, template, walls, scene, work,
+                                     None if replay is None else replay.scan)
+    return InteriorPairRead(i+1, extra, faces, evidence, rim, opposite, scan)

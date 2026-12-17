@@ -7,7 +7,7 @@ from .template_adjacency_coverage import unpaired_ordinals
 from .template_model import (
     SequenceBindingUse, SeparatorRelation, SequenceFit, adjacency_relation_evidence_identity,
 )
-from .template_material_pair import MaterialPairProtection
+from .template_material_pair import InteriorMaterialHoldout, MaterialPairProtection
 from .template_phase_membership import _validate_projection_for_fit, fixed_member_projection_preserves_bindings
 from .template_phase_model import PhaseCandidateAuthorityProjection, PhaseCandidateProjectionBasis, PhaseCandidateProjectionOutcome
 from .template_phase_projection import candidate_projection_work_bound, no_registered_anchor
@@ -82,14 +82,14 @@ def same_registered_strip(scope, registered):
                     contact_observation_ids=(), overlap_observation_ids=()))
 
 
-def material_pair_candidate(scope, member, registered):
+def material_pair_candidate(scope, member, registered, *, interior=False):
     if (registered is None or not registered.projection_evaluated or registered.bound_exceeded
             or registered.phase_authority_px is not None or registered.adjacency_relations
             or registered.source_domain is None or registered.source_domain.native_ordinal_roles is None
             or registered.phase_anchor_authority_ceiling is not None or registered.input_context is None
             or not registered.input_context.sequence_measurement_query_ids
             or registered.input_context.separator_phase_support_ids or registered.input_context.separator_center_source_ids
-            or member.input_residual_compatible or not member.holder_admitted
+            or member.input_residual_compatible != interior or not member.holder_admitted
             or member.source_domain_admitted is not True or not member.phase_anchor_ceiling_satisfied
             or member.input_fit.adjacency_relations or member.projected_fit is not None
             or member.input_fit.calibrated_nominal_grid_fit_state is not None):
@@ -229,7 +229,7 @@ class PhaseMemberInitialProjection:
     direct_fit_count: int
     grid_solve_count: int
     grid_success_count: int
-    protected_pair: MaterialPairProtection | None = None
+    protected_pair: MaterialPairProtection | InteriorMaterialHoldout | None = None
     stripe_anchor: StripeAnchorCheck | None = None
 
     def __post_init__(self):
@@ -249,6 +249,9 @@ class PhaseMemberInitialProjection:
     def validate_member(self, scope, member, registered):
         pair = self.protected_pair
         valid = initial_mapping_allowed if pair is None else material_pair_candidate
+        if isinstance(pair, InteriorMaterialHoldout):
+            from functools import partial
+            valid = partial(material_pair_candidate, interior=True)
         if self.stripe_anchor is not None:
             valid = self.stripe_anchor.matches
         if (not valid(scope, member, registered)

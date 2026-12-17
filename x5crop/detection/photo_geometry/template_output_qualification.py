@@ -506,10 +506,10 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                 'qualified phase member lacks complete safe output')
         elif bracketed_protection is not None:
             from .native_compartment_output import _cover_measured_intervals
-            from .template_bracketed_output import BracketedProtection
+            from .template_bracketed_output import BracketedProtection, InteriorScanProtection
             from .template_output import template_direct_use_budget_assessment
 
-            if (not isinstance(bracketed_protection, BracketedProtection)
+            if (not isinstance(bracketed_protection, (BracketedProtection, InteriorScanProtection))
                     or not bracketed_protection.supports(cross_context, width, fit)
                     or direct.aperture_domain_required_role_indices or source_reconciliation is not None
                     or separated_protection is not None or guarded_scene_aperture_faces
