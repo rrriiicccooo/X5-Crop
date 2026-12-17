@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 import math
 
-from ...domain import ObservationId
+from ...domain import FiniteInterval, ObservationId
 from .model import (
     BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, QueryPurpose, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count,
@@ -98,7 +98,7 @@ def _literal_guard(left, right, raw_by_edge, traces, *, maximum_gap, source_limi
 
 def plan_original_single_face_guard(edge, query, raw, source_shape, *, maximum_gap):
     """Keep the entire original face and read the side expected to contain stock."""
-    from .native_aperture_raster import _project_read
+    from .template_photo_support import native_sequence_projection
 
     if (edge.measurement_basis not in (BoundaryEdgeMeasurementBasis.DIRECT_TRACE,
                                        BoundaryEdgeMeasurementBasis.DIRECT_WITH_AGGREGATE)
@@ -115,9 +115,14 @@ def plan_original_single_face_guard(edge, query, raw, source_shape, *, maximum_g
         return None
     window = min(math.floor(maximum_gap), SPEC.broad_material_window_px(query.boundary_axis_scale_px_per_mm.maximum))
     normal, transverse = source_shape
-    boundary = tuple(_project_read(edge, trace) for trace in (0, transverse - 1))
-    first = math.floor(min(interval.minimum for interval in boundary)) - 2 * window
-    past = math.ceil(max(interval.maximum for interval in boundary)) + 2 * window + 1
+    # This read needs one enclosing interval, not a separate cut in every
+    # column. Include both ends of the complete native transverse domain.
+    boundary = native_sequence_projection(
+        edge.effective_full_position_interval_px, edge.full_direction_interval_degrees,
+        edge.reference_trace_px, edge.physical_line_region, FiniteInterval(0., float(transverse - 1)),
+    )
+    first = math.floor(boundary.minimum) - 2 * window
+    past = math.ceil(boundary.maximum) + 2 * window + 1
     if window < 2 or not 0 < first < past < normal:
         return None
     enters_stock = edge.polarity < 0

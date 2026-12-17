@@ -15,6 +15,7 @@ from x5crop.detection.photo_geometry.native_aperture_raster import (
     _divider_plan, _measure_scene_cells, _project_raster, _registered_width_face_plans,
 )
 from x5crop.detection.photo_geometry.template_photo_support import native_sequence_projection
+from x5crop.detection.photo_geometry.native_raster_raw_guards import plan_original_single_face_guard
 from x5crop.detection.photo_geometry.native_aperture_terminals import TerminalReadPlan
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_connected_optical_terminals import (
@@ -117,6 +118,24 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         right.full_direction_interval_degrees = FiniteInterval(3, 90)
         with self.assertRaises(ValueError):
             _project_raster(right, width)
+
+    def test_single_face_guard_keeps_full_native_span_and_signed_windows(self):
+        traces = (3, 21, 57)
+        query = SimpleNamespace(trace_positions_px=traces, boundary_axis_scale_px_per_mm=PositiveInterval.exact(80.))
+        for polarity in (-1, 1):
+            raw = {ObservationId(str(t)): SimpleNamespace(
+                polarity=polarity, trace_coordinate_px=t, query_id="q",
+                physical_position_interval_px=FiniteInterval(94.5, 95.5),
+            ) for t in traces}
+            edge = SimpleNamespace(observation_id=ObservationId("original"), transition_ids=tuple(raw),
+                measurement_basis=BoundaryEdgeMeasurementBasis.DIRECT_TRACE, polarity=polarity,
+                effective_full_position_interval_px=FiniteInterval(94., 96.), reference_trace_px=11.,
+                full_direction_interval_degrees=FiniteInterval(-2., 1.),
+                physical_line_region=PhysicalLineRegion(31., ((94., .05), (96., .0625))))
+            guard = plan_original_single_face_guard(edge, query, raw, (200, 65), maximum_gap=8.)
+            low, high = _project_raster(edge, 65)
+            self.assertEqual(guard.read_interval, (math.floor(low.min())-16, math.ceil(high.max())+17))
+            self.assertEqual(guard.trace_guards, tuple((t, 94, 104) if polarity < 0 else (t, 86, 96) for t in traces))
 
     def test_scene_medians_match_strided_original_and_preserve_half_codes(self):
         original = np.random.default_rng(83).integers(0, 65536, (17, 17, 3), dtype=np.uint16)
