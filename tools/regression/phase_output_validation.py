@@ -494,10 +494,11 @@ def _check_common_ledger(proof, *, registration_cost=0):
 def _check_bracketed_widths(proof, divider, edges, bands):
     """Rebuild the prior W, its physical restriction and the width actually sent to Cross."""
     from x5crop.detection.photo_geometry.template_frame_width import calibrate_source_frame_width
-    from x5crop.detection.photo_geometry.template_bracketed_output import partition_protection
+    from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection, RegisteredEndWidth, partition_protection
 
-    plan = partition_protection(divider)
-    for member in proof.members:
+    plan = RegisteredEndWidth.from_divider(divider) or partition_protection(divider)
+    producers = (p for s in proof.scopes for p in s.members)
+    for member, producer in zip(proof.members, producers, strict=True):
         before = member.width_before_partition
         if before is None:
             continue
@@ -507,6 +508,11 @@ def _check_bracketed_widths(proof, divider, edges, bands):
         prior_source, prior = calibrate_source_frame_width(source, phase, edges, bands)
         if plan is None or replace(prior, authority_id=before.authority_id) != before:
             raise ValueError("measured partition replaced a different prior width or ignored counterevidence")
+        if isinstance(plan, RegisteredEndWidth):
+            history = BracketedProtection.history(producer, member.initial_projection, member.local_fit,
+                member.projection_snapshot, member.adjacency_propagation, phase.best)
+            if not plan.contains_history(history):
+                raise ValueError("registered scan missed an original measured corner")
         expected = plan.calibrate(prior_source, phase.best, prior)
         width = member.source_frame_width_authority
         context = member.cross_context
@@ -532,12 +538,13 @@ def _check_partition_sizes(proof, divider, edges):
     bracketed = divider.bracketed_size
     interior = divider.interior_size
     transverse = divider.transverse_size
-    if (proof.guarded_enclosing is not None or transverse is None and interior is None
+    registered = divider.registered_scan
+    if (proof.guarded_enclosing is not None or registered is None and transverse is None and interior is None
             and bracketed is None and not measured and not divider.partition_width_ready
             and divider.short_end_domain is None
             and (texture is None or not texture.scene_parents)):
         raise ValueError("phase members lost the complete independent partition")
-    rim = (transverse.measured_transverse_rim if transverse is not None else
+    rim = (registered.rim if registered is not None else transverse.measured_transverse_rim if transverse is not None else
            interior.rim if interior is not None else bracketed.rim if bracketed is not None else separated.rim if measured else
            None if divider.partition_width_ready or divider.short_end_domain is not None else texture.rim_height)
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
@@ -573,6 +580,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
     from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair, pair_check_bounds
     from x5crop.detection.photo_geometry.template_phase_output import (
         PhaseMemberOutputGap, partition_fit_cost, partition_fit_limits,
+        registered_strip_grid, registered_strip_scope,
     )
     from x5crop.detection.photo_geometry.template_phase_projection import candidate_projection_work_bound
 
@@ -596,6 +604,30 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
             if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
                 raise ValueError("stripe anchor lost its projection cost")
         return 0
+    if getattr(divider, 'registered_texture', None) is not None:
+        current, cost = registered_strip_scope(proof.scopes, lane['current_competition_scope_id'], divider)
+        for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
+            attempt = member.initial_projection
+            expected = registered_strip_grid(scope, producer, current, divider)
+            if member.work.material_pair_work_units:
+                raise ValueError("registered strip cannot borrow an interior material pair")
+            if attempt is None:
+                if expected is not None and not (PhaseMemberOutputGap.WORK_BOUND_EXCEEDED in member.gaps
+                        or PhaseMemberOutputGap.PROJECTION_NOT_EVALUATED in member.gaps and member.local_fit is None):
+                    raise ValueError("registered strip lost its original member projection")
+                continue
+            if (expected is None or attempt.registered_strip_grid != expected
+                    or attempt.registered_scope_id != current.scope_id):
+                raise ValueError("measured strip changed an original boundary, ordinal or source")
+            visits, peak = initial_projection_bounds(producer.input_fit, current, len(edges),
+                                                      len(lane['separator_bands']), attempt=attempt)
+            if member.work.initial_projection_work_units != visits or member.work.peak_temporary_bytes < peak:
+                raise ValueError("registered strip changed its projection work")
+            for stage in (member.local_fit, None if member.phase_assessment is None else member.phase_assessment.best):
+                if stage is not None and (stage.calibrated_nominal_grid_fit_state is None
+                        or stage.calibrated_nominal_grid_fit_state.optical_compartment_limits != expected.limits):
+                    raise ValueError("later projection lost the registered strip constraints")
+        return cost
     measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None)
     interior = divider is not None and divider.interior_size is not None
     if not measured and not interior and (raster is None or not raster.scene_parents):
@@ -688,9 +720,10 @@ def read_common_phase_selection(lane, *, read_proof):
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
+                or divider.registered_scan is not None
                 or divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))
-    if measured or optical is not None and (divider.partition_width_ready or
+    if measured or divider is not None and divider.registered_texture is not None or optical is not None and (divider.partition_width_ready or
             optical.raster_texture is not None and optical.raster_texture.scene_parents):
         from .native_divider_ordinal_validation import raster_placement_edges
         with source_identity_scope():

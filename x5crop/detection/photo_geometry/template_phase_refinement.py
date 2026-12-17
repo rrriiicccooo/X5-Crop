@@ -376,6 +376,8 @@ def _project_late_local_candidate(
     terminal_limit: NativeNominalGridTerminalLimit | None = None,
     initial_registered_projection: bool = False,
     registered_limits: tuple[FiniteInterval, ...] = (),
+    registered_strip_grid=None,
+    previous_strip_projection=None,
     interior_pair=None,
     scene_limits: tuple[FiniteInterval, ...] = (),
 ) -> tuple[SequenceFit | None, PhaseCandidateAuthorityProjection | None]:
@@ -403,6 +405,13 @@ def _project_late_local_candidate(
     domain = phase_input.source_domain
     ordinals = None if domain is None else domain.native_ordinal_roles
     optical_limits = () if ordinals is None else ordinals.optical_grid_limits
+    if registered_strip_grid is not None:
+        from .template_initial_projection import RegisteredStripGrid
+        if (not isinstance(registered_strip_grid, RegisteredStripGrid) or not initial_registered_projection
+                or ordinals is None or optical_limits or relations or registered_limits or scene_limits
+                or interior_pair is not None or terminal_refit):
+            raise ValueError("registered strip requires a single original projection before local refinement")
+        optical_limits = registered_strip_grid.limits
     if interior_pair is not None:
         from .template_material_pair import InteriorMaterialHoldout
         if (not isinstance(interior_pair, InteriorMaterialHoldout) or ordinals is None or optical_limits
@@ -544,6 +553,17 @@ def _project_late_local_candidate(
         # This mapping predates the registered measurement pass. Derive
         # relations on its original roles, before adding any local ones.
         relations = derive_candidate_separator_relations(fit, authority, _support.bands, pitch)
+        if registered_strip_grid is not None and (not registered_strip_grid.matches_relations(relations)
+                or previous_strip_projection is not None and previous_strip_projection.input_direct_role_authority != authority):
+            from .template_phase_model import PhaseCandidateProjectedBinding
+
+            return None, PhaseCandidateAuthorityProjection(
+                input_direct_role_authority=authority, outcome=PhaseCandidateProjectionOutcome.REFIT_UNAVAILABLE,
+                basis=None, projected_out_bindings=tuple(PhaseCandidateProjectedBinding(
+                    role_index=f.role_index, observation_id=f.observation_id)
+                    for f in authority.facts if f.state == EvidenceState.UNAVAILABLE),
+                retained_direct_constraint_rank=direct_role_constraint_rank(fit, authority.supported_role_indices),
+                reason="registered strip changed original role authority or measured positive separators")
     compatible = not initial_registered_projection or _candidate_model._phase_residual_compatible(fit)
     projected, projection = _projection.project_candidate_to_authorized_direct_roles(
         _candidate_model._BoundFit(fit, compatible),
@@ -570,10 +590,15 @@ def _project_late_local_candidate(
         ),
         terminal_limit=terminal_limit,
         optical_compartment_limits=optical_limits,
-        fit_registered_anchors=bool(registered_limits),
+        fit_registered_anchors=bool(registered_limits) or registered_strip_grid is not None,
     )
     if projected is not None and needs_joint_refit and (
             projected.fit.template != fit.template
+            or registered_strip_grid is not None and (
+                projection.basis != PhaseCandidateProjectionBasis.CALIBRATED_NOMINAL_GRID
+                or projected.fit.calibrated_nominal_grid_fit_state is None
+                or projected.fit.calibrated_nominal_grid_fit_state.optical_compartment_limits != optical_limits
+                or not registered_strip_grid.matches_relations(projected.fit.adjacency_relations))
             or projected.fit.phase_lattice_fit.integer_slot_offset
                 != fit.phase_lattice_fit.integer_slot_offset
             or (not fixed_member_projection_preserves_bindings(fit, projected.fit, projection)

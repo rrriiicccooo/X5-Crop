@@ -139,8 +139,10 @@ class NativeCompartmentWidthEvidence:
             raise ValueError('native source width requires independently measured physical photos')
 
 
-def _partition_layout(ordinals, anchors, interior, transverse=False):
+def _partition_layout(ordinals, anchors, interior, transverse=False, registered=False):
     a, b = ordinals
+    if registered:
+        return a == 1 and b >= 3 and b*2 == len(anchors) and any(anchors)
     if not interior and not transverse:
         return 2 < a < b-1 and b*2 == len(anchors)
     roles = tuple(i for i, identity in enumerate(anchors) if identity is not None)
@@ -419,7 +421,8 @@ class SourceFrameWidthAuthority:
         connected = self.basis == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
         interior = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_INTERIOR_PAIR
         transverse = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_TRANSVERSE_PAIR
-        partitioned = interior or transverse or self.basis == SourceFrameWidthAuthorityBasis.MEASURED_PARTITION
+        registered = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS
+        partitioned = registered or interior or transverse or self.basis == SourceFrameWidthAuthorityBasis.MEASURED_PARTITION
         if partitioned != (self.partition_width is not None):
             raise ValueError("measured source W lost the independent partition")
         if partitioned:
@@ -434,7 +437,7 @@ class SourceFrameWidthAuthority:
                     or any(self.supporting_role_observation_ids) or self.supporting_constraint_ids
                     or len(self.supporting_frame_ordinals) != 2 or self.native_chain_adjacency_ordinals
                     or not _partition_layout(self.supporting_frame_ordinals, self.placement_phase_anchor_observation_ids,
-                                             interior, transverse)
+                                             interior, transverse, registered)
                     or self.width_px is None or self.canonical_width_px is None
                     or abs(self.width_px.minimum - min(p.width_px.minimum for p in pairs)) > 1e-9
                     or abs(self.width_px.maximum - max(p.width_px.maximum for p in pairs)) > 1e-9

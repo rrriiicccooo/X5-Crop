@@ -110,6 +110,16 @@ class DividerOrdinalMeasurement:
         return None if item is None or not item.regional_chains else item.texture
 
     @property
+    def registered_scan(self):
+        item = self.registered_strip
+        if (item is None or item.ends is None or not item.wall_peaks or self.partition.unassigned
+                or len(item.ends.photo_limits) != len(self.partition.compartments)
+                or not item.ends.photo_limits or not self.roles.original_witnesses
+                or any(not c.witness_indices for c in self.partition.compartments)):
+            return None
+        return item
+
+    @property
     def direction(self):
         return self.roles.direction
 
@@ -162,6 +172,8 @@ class DividerOrdinalMeasurement:
 
     @property
     def width_evidence(self):
+        if self.registered_scan is not None:
+            return self.registered_scan.fronts.evidence
         if self.transverse_size is not None:
             return self.transverse_size.evidence
         if self.interior_size is not None:
@@ -929,7 +941,7 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         stripe_medians=medians, masks=masks, measurements=measurements, cross_traces=cross_traces, limits=limits)
     strip = measure_registered_strip(source, source.shape[:2], query, occupancy, scenes, records, reference,
         template, roles, terminal_reads, cross_traces, GuardedDividerEvidenceWork(work, *scope_work),
-        intervals=intervals, medians=medians)
+        intervals=intervals, medians=medians, edges=sequence_edges)
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
                                     paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces,

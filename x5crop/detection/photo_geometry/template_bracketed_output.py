@@ -482,6 +482,99 @@ class TransverseScanProtection(FullScanProtection):
         return tuple(spans)
 
 
+@dataclass(frozen=True, slots=True)
+class RegisteredEndWidth:
+    measured: NativeCompartmentWidthEvidence
+    width_ordinals: tuple[int, int]
+    fronts: tuple[FiniteInterval, ...]
+    limits: tuple[FiniteInterval, ...]
+    pairs: tuple[tuple[tuple[ObservationId, ObservationId], ...], ...]
+    transverse: FiniteInterval
+
+    @classmethod
+    def from_divider(cls, divider):
+        from .native_registered_contacts import contact_extent
+
+        scan = getattr(divider, 'registered_scan', None)
+        if scan is None:
+            return None
+        limits = scan.ends.photo_limits
+        faces = tuple(contact_extent(c, divider.source_shape[1]) for c in scan.fronts.contacts)
+        if (len(faces) != 4 or len(limits) < 3 or len(divider.dividers)+1 != len(limits)
+                or any(not span.minimum <= a.minimum < a.maximum < b.minimum < b.maximum <= span.maximum
+                       for span, a, b in ((limits[0], *faces[:2]), (limits[-1], *faces[2:])))):
+            return None
+        return cls(scan.fronts.evidence, (1, len(limits)), faces, limits,
+                   tuple(w.original_face_pairs for w in divider.dividers), FiniteInterval(-.5, divider.source_shape[1]-.5))
+
+    @staticmethod
+    def history_cost(fits):
+        return 32*sum(len(b.line_evidence.physical_line_region.vertices)
+                      for fit in fits if fit is not None for b in fit.role_bindings
+                      if b and b.line_evidence and b.line_evidence.physical_line_region)
+
+    def contains_history(self, fits):
+        """Retain every original measured corner, even when local refinement replaced its binding."""
+        from .template_photo_support import full_line_projection
+
+        for fit in fits:
+            if fit is None:
+                continue
+            if not self.matches_fit(fit, complete=False):
+                return False
+            for i, b in enumerate(fit.role_bindings):
+                if b is None:
+                    continue
+                line = b.line_evidence
+                if line is None or line.physical_line_region is None or line.observation_id != b.observation_id:
+                    return False
+                limit = self.limits[i//2]
+                fit_extent = full_line_projection(line.fit_position_interval_px, line.fit_direction_interval_degrees,
+                                                  line.reference_trace_px, self.transverse)
+                if not limit.minimum <= fit_extent.minimum <= fit_extent.maximum <= limit.maximum:
+                    return False
+                connection = line.sequence_connection_constraint
+                if connection is not None:
+                    guard = connection.position_protection_interval_px
+                    if not limit.minimum <= guard.minimum <= guard.maximum <= limit.maximum:
+                        return False
+                # Connection clips the original joint region. Cover the entire parent, not just that subset.
+                offset = line.physical_position_offset_px
+                for t in (self.transverse.minimum, self.transverse.maximum):
+                    p = line.physical_line_region.project(t)
+                    if not limit.minimum <= p.minimum+offset.minimum <= p.maximum+offset.maximum <= limit.maximum:
+                        return False
+        return True
+
+    def matches_fit(self, fit, *, complete):
+        roles = fit.role_bindings
+        if (fit.template.count != len(self.limits) or fit.template.direction != 1
+                or complete and (not fit.phase_anchor_observation_ids
+                    or any(a is None and b is None for a, b in zip(roles[::2], roles[1::2], strict=True)))
+                or any(b and not self.limits[i//2].minimum <= b.full_position_interval_px.minimum
+                       <= b.full_position_interval_px.maximum <= self.limits[i//2].maximum
+                       for i, b in enumerate(roles))):
+            return False
+        for b, face in zip((*roles[:2], *roles[-2:]), self.fronts, strict=True):
+            if b and (b.full_position_interval_px.minimum > face.maximum
+                      or b.full_position_interval_px.maximum < face.minimum):
+                return False
+        if fit.adjacency_relations and len(fit.adjacency_relations) != len(self.pairs):
+            return False
+        for i, relation in enumerate(fit.adjacency_relations, 1):
+            if not isinstance(relation, SeparatorRelation) or relation.relation_ordinal != i:
+                return False
+            if relation.is_measured:
+                ids = relation.end_edge_observation_id, relation.next_start_edge_observation_id
+                if (ids not in self.pairs[i-1] or relation.signed_gap_interval_px.minimum <= 0
+                        or ids != tuple(b.observation_id for b in roles[2*i-1:2*i+1] if b)):
+                    return False
+        return True
+
+    def calibrate(self, source, fit, prior):
+        return _calibrate_partition(self, source, fit, prior, SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS)
+
+
 def partition_protection(divider):
     return (TransverseScanProtection.from_divider(divider) or InteriorScanProtection.from_divider(divider)
             or BracketedProtection.from_divider(divider))
@@ -502,15 +595,22 @@ def _calibrate_partition(plan, source, fit, prior, basis):
     extent = FiniteInterval(min(p.width_px.minimum for p in pairs), max(p.width_px.maximum for p in pairs))
     ids = tuple(sorted((i for p in pairs for i in (p.start_observation_id, p.end_observation_id)), key=str))
     initial = SourceScanGeometry.create(source.frame_spec, scale_authority=source.scale_authority)
-    if (extent.minimum < source.width_state.extent_projection_px().minimum-1e-8
-            or extent.maximum > source.width_state.extent_projection_px().maximum+1e-8):
+    original = source.width_state.extent_projection_px()
+    if basis == SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS and prior.state == EvidenceState.SUPPORTED:
+        # This independent pair must preserve the entire earlier lattice
+        # interval. Never narrow or take an intersection to make it fit.
+        if (original.minimum < extent.minimum-1e-8 or original.maximum > extent.maximum+1e-8
+                or not all(p.width_px.contains(prior.canonical_width_px) for p in pairs)):
+            return None
+    elif extent.minimum < original.minimum-1e-8 or extent.maximum > original.maximum+1e-8:
         return None
     state = initial.width_state.intersect_observed_extent(extent, observation_ids=ids)
     calibrated = SourceScanGeometry.from_axis_states(source.frame_spec, state, source.height_state,
                                                      scale_authority=source.scale_authority)
     canonical = calibrated.fixed_output_size.frame_width_px
     pitch = fit.pitch_fit.frame_width_px
-    if not all(p.width_px.contains(canonical) for p in pairs) or not pitch.minimum <= canonical <= pitch.maximum:
+    if (not original.contains(canonical, epsilon=1e-8) or not all(p.width_px.contains(canonical) for p in pairs)
+            or not pitch.minimum <= canonical <= pitch.maximum):
         return None
     anchors = tuple(b.observation_id if b and b.use == SequenceBindingUse.PHASE_ANCHOR else None
                     for b in fit.role_bindings)

@@ -21,7 +21,7 @@ from .native_connected_optical_terminals import apply_connected_exterior_termina
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
 from .template_bracketed_output import (
-    BracketedProtection, InteriorScanProtection, TransverseScanProtection, partition_protection,
+    BracketedProtection, InteriorScanProtection, RegisteredEndWidth, TransverseScanProtection, partition_protection,
 )
 from .template_short_end_output import ShortEndProtection, history_cost
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
@@ -612,6 +612,10 @@ def _raster_stock(divider):
     return raster
 
 
+def _coverage_stock(divider):
+    return getattr(divider, 'registered_scan', None) or _raster_stock(divider)
+
+
 def partition_fit_cost(divider, fit):
     """Account for the full set of raw traces and one anchor-residual LP in the existing refit."""
     raster = _raster_stock(divider)
@@ -697,6 +701,69 @@ def _interior_partition_limits(divider, fit, relations, photo_limits):
     return ordered
 
 
+def registered_strip_scope(scopes, current_id, divider):
+    """Prepay the source/measurement/slot check for every recorded member."""
+    if getattr(divider, 'registered_scan', None) is None:
+        return None, 0
+    strip = divider.registered_strip
+    if (strip.fronts is None or strip.fronts.evidence is None or strip.rim is None
+            or strip.rim.measured_height_px is None or divider.roles.optical_grid_limits):
+        return None, 0
+    current = next((s for s in scopes if s.scope_id == current_id), None)
+    if (current is None or current.input_context is None or current.source_domain is None
+            or current.source_domain.native_ordinal_roles != divider.roles):
+        return None, 0
+    context = current.input_context
+    n = (len(context.sequence_measurement_query_ids) + len(context.contact_observation_ids)
+         + len(context.overlap_observation_ids) + len(context.separator_phase_support_ids)
+         + len(context.separator_center_source_ids))
+    points = sum(len(c.trace_intervals) + len(c.region.vertices) for c in strip.fronts.contacts)
+    walls = sum(len(w.original_face_pairs) for w in divider.dividers)
+    traces = sum(len(p.original_trace_bounds) for p in divider.roles.compartments)
+    visits = 1024+128*current.template.count+16*(n+points+traces+walls)
+    members = sum(len(s.members) for s in scopes)
+    cost = 1024 + visits*members
+    if cost + 3*members + 2*len(scopes) > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS:
+        return None, 0
+    return current, cost
+
+
+def registered_strip_grid(scope, member, registered, divider):
+    from .native_registered_contacts import contact_extent
+    from .template_initial_projection import RegisteredStripGrid
+
+    if registered is None or divider is None or member.projected_fit is not None:
+        return None
+    fit = member.input_fit
+    roles = fit.role_bindings
+    count = len(divider.roles.compartments)
+    if (fit.template.direction != 1 or fit.template.count != count or not member.input_residual_compatible
+            or fit.adjacency_relations or roles[1] is None or roles[-2] is None):
+        return None
+    wall_pairs = []
+    for i, wall in enumerate(divider.dividers, 1):
+        a, b = roles[2*i-1:2*i+1]
+        if a is not None and b is not None:
+            if (a.observation_id, b.observation_id) not in wall.original_face_pairs:
+                return None
+            wall_pairs.append((i, a.observation_id, b.observation_id))
+    if not wall_pairs:
+        return None
+    faces = divider.registered_strip.fronts
+    contacts = tuple(contact_extent(c, divider.source_shape[1]) for c in faces.contacts)
+    limits = _interior_partition_limits(divider, fit, (),
+        tuple(p.source_normal_extent_px for p in divider.roles.compartments))
+    if not limits:
+        return None
+    # Relations have not yet been derived. Even an advance spanning the
+    # entire source must not turn either end into a clipping constraint.
+    extra = len(wall_pairs)*(divider.source_shape[0]+fit.template.pitch_px.maximum+fit.template.frame_width_px.maximum)
+    limits = (FiniteInterval(limits[0].minimum-extra, limits[0].maximum), *limits[1:-1],
+              FiniteInterval(limits[-1].minimum, limits[-1].maximum+extra))
+    check = RegisteredStripGrid(faces.evidence.separator_material_ids, contacts, tuple(wall_pairs), limits)
+    return check if check.matches(scope, member, registered) else None
+
+
 def registered_opposite_support(divider, limits, ordinal):
     if not limits:
         return None
@@ -707,6 +774,9 @@ def registered_opposite_support(divider, limits, ordinal):
 
 def _independent_raster_width(width, fit):
     """The original complete pairs must establish the whole consumed W interval."""
+    if width.basis == SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS:
+        return (width.partition_width is not None and width.matches_placement(fit)
+                and width.supporting_frame_ordinals == (1, fit.template.count))
     if (width.basis not in (SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
                             SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS)
             or not width.matches_placement(fit)):
@@ -722,6 +792,11 @@ def _independent_raster_width(width, fit):
 def _raster_member_eligible(context, phase, width, native):
     cross = context.competition
     direct = phase.direct_role_binding_authority
+    if width.basis == SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS and (
+            not context.local_refinements_closed or not context.membership_projection_complete
+            or context.membership_state != MembershipState.COMPLETE or not context.membership_scope_states
+            or any(state != MembershipState.COMPLETE for state in context.membership_scope_states)):
+        return False
     return (cross.status == CrossFitStatus.UNRESOLVED and cross.best is not None
         and cross.failure_kind in (CrossFailureKind.DIRECT_ROLE_AUTHORITY_UNAVAILABLE,
                                    CrossFailureKind.DIRECT_EVIDENCE_UNAVAILABLE,
@@ -739,7 +814,7 @@ def _raster_member_eligible(context, phase, width, native):
 
 def _original_stock_spans(divider, placement, inputs, extent):
     """Bind the uncut original protection to the numbered source before any expansion."""
-    raster = _raster_stock(divider)
+    raster = _coverage_stock(divider)
     direction = placement.sequence_fit.template.direction
     length, height = ((extent.width, extent.height) if placement.width_axis == BoundaryAxis.X
                       else (extent.height, extent.width))
@@ -751,7 +826,29 @@ def _original_stock_spans(divider, placement, inputs, extent):
             or len(raster.ends.photo_limits) != placement.output_slot_count):
         return ()
     original = inputs.original_long_protection[::direction]
-    return original if all(-.5 <= span.minimum < span.maximum <= length - .5 for span in original) else ()
+    if not all(-.5 <= span.minimum < span.maximum <= length - .5 for span in original):
+        return ()
+    if getattr(divider, 'registered_scan', None) is None:
+        return original
+    # The original fit projection alone omits asymmetric raw peak tails.
+    # Only the edge actually bound to this wall and this photo can add a
+    # requirement. Every new obligation must be inside the protected scan.
+    guards = list(original)
+    bindings = placement.sequence_fit.role_bindings
+    for peak in raster.wall_peaks:
+        index = peak.role_index
+        binding = bindings[index]
+        if binding is None or binding.observation_id != peak.edge_id:
+            continue
+        span = peak.span
+        actual = inputs.measured_photo_limits[index//2]
+        own = original[index//2]
+        if (not actual.minimum <= span.minimum < span.maximum <= actual.maximum
+                or own.maximum < span.minimum or own.minimum > span.maximum):
+            return ()
+        old = guards[index//2]
+        guards[index//2] = FiniteInterval(min(old.minimum, span.minimum), max(old.maximum, span.maximum))
+    return tuple(guards)
 
 
 def _contains_original_cells(original, raster):
@@ -761,12 +858,15 @@ def _contains_original_cells(original, raster):
 
 
 def _stock_member_mapping(divider, placement, inputs, extent):
-    return _contains_original_cells(_original_stock_spans(divider, placement, inputs, extent), _raster_stock(divider))
+    return _contains_original_cells(_original_stock_spans(divider, placement, inputs, extent), _coverage_stock(divider))
 
 
 def _common_stock_mapping(divider, members):
     """A cell is in every original window iff it is in their same-slot intersection."""
-    raster = _raster_stock(divider)
+    raster = _coverage_stock(divider)
+    plan = RegisteredEndWidth.from_divider(divider)
+    if getattr(divider, 'registered_scan', None) is not None and plan is None:
+        return False
     common = ()
     for member in members:
         if member.physical_refutation is not None:
@@ -774,6 +874,13 @@ def _common_stock_mapping(divider, members):
         proof = member.raster_protection
         if proof is None or raster is None or proof.scene_parents != raster.scene_parents:
             return False
+        if plan is not None:
+            width = member.source_frame_width_authority
+            fit = member.placement.sequence_fit
+            if (width is None or width.basis != SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS
+                    or width.partition_width != plan.measured or not width.matches_placement(fit)
+                    or not plan.matches_fit(fit, complete=True)):
+                return False
         spans = _original_stock_spans(divider, member.placement, proof.coverage.scanner_stock,
                                       proof.coverage.source_extent)
         if not spans:
@@ -791,6 +898,10 @@ def _common_stock_mapping(divider, members):
     return _contains_original_cells(common, raster)
 
 
+def _scan_mapping_work(raster):
+    return 32*len(raster.confirmed) + 64*len(getattr(raster, 'wall_peaks', ()))
+
+
 def _raster_member_work(placement, measured):
     # One immutable projection, two independent comparisons to the actual
     # four lines, original vertex bounds, plan and frozen output per slot.
@@ -804,7 +915,7 @@ class PhaseMemberRasterProtection(RasterAxisProjection):
     unavailable_native: PhaseMemberNativeOutputProof | None
 
     def matches_source(self, divider, placement):
-        raster = _raster_stock(divider)
+        raster = _coverage_stock(divider)
         return (raster is not None and self.scene_parents == raster.scene_parents
                 and _stock_member_mapping(divider, placement, self.coverage.scanner_stock,
                                           self.coverage.source_extent))
@@ -812,7 +923,7 @@ class PhaseMemberRasterProtection(RasterAxisProjection):
     def verify_charge(self, member, divider):
         measured = self.coverage.scanner_stock
         work = _raster_member_work(member.placement, measured)
-        if member.work.guarded_coverage_work_units != work + 32 * len(_raster_stock(divider).confirmed):
+        if member.work.guarded_coverage_work_units != work + _scan_mapping_work(_coverage_stock(divider)):
             raise ValueError("member lost its registered texture or whole-axis work")
 
     def validate(self, member):
@@ -909,8 +1020,12 @@ class PhaseMemberOutputProof:
         if ((self.width_before_partition is not None) != (width is not None and width.partition_width is not None)
                 or self.width_before_partition is not None and (
                     self.width_completion is not None or self.stock_band_completion is not None
-                    or self.work.bracketed_size_work_units != BracketedProtection.cost(len(width.supporting_role_observation_ids))
-                    or self.phase_assessment is None or not self.gaps and self.bracketed_protection is None)):
+                    or self.work.bracketed_size_work_units < BracketedProtection.cost(len(width.supporting_role_observation_ids))
+                    or width.basis != SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS
+                    and self.work.bracketed_size_work_units != BracketedProtection.cost(len(width.supporting_role_observation_ids))
+                    or self.phase_assessment is None or not self.gaps and (
+                        self.raster_protection is None if width.basis == SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS
+                        else self.bracketed_protection is None))):
             raise ValueError("measured W lost its own prior assessment or output protection")
         if self.bracketed_protection is not None and (
                 self.width_before_partition is None or self.placement is None or self.native_photo_output is not None
@@ -1134,6 +1249,7 @@ def _registered_faces(lane):
 def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                member: PhaseCompetitionMember, *,
                                original_registration=None,
+                               strip_registration=None,
                                coarse_geometry_preparation=None,
                                direct_role_input_preparation=None,
                                maximum_photo_support_temporary_bytes=None,
@@ -1469,7 +1585,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             pair = measure_material_pair(fit, authority, stock_partition, registered_input.observations,
                                          registered_input.separator_bands, domain.source_extent,
                                          baseline=views.baseline_observations)
-    if pair is None and not unprojected and (not member.projection.eligible or member.projected_fit is None):
+    grid_check = registered_strip_grid(scope, member, strip_registration, registered_partition)
+    if pair is None and grid_check is None and not unprojected and (
+            not member.projection.eligible or member.projected_fit is None):
         gaps.append(PhaseMemberOutputGap.PROJECTION_FAILED)
         detail = member.projection.reason
         portfolio = getattr(lane, 'phase_projection_snapshots', None)
@@ -1527,6 +1645,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             and initial_mapping_allowed(scope, member, original_registration)):
         registered = original_registration
     project_initial = unprojected and registered is not None and initial_mapping_allowed(scope, member, registered)
+    if grid_check is not None:
+        registered = strip_registration
+        project_initial = True
     stripe = (measured_stripe_anchor(scope, member, texture_partition)
               if independently_restored_roles and material_qualification_bands is None else None)
     if stripe is not None:
@@ -1544,7 +1665,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if not member.phase_anchor_ceiling_satisfied:
         gaps.append(PhaseMemberOutputGap.PHASE_ANCHOR_CEILING_UNAVAILABLE)
     fit = pair.seed(member.input_fit) if pair is not None else (
-        member.input_fit if unprojected or stripe is not None else member.projected_fit)
+        member.input_fit if unprojected or stripe is not None or grid_check is not None else member.projected_fit)
     if independently_restored_roles and stripe is None:
         fit, restored_native_roles = restore_compartment_local_roles(
             fit, member.input_fit, independently_restored_roles)
@@ -1577,12 +1698,14 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             maximum_photo_support_temporary_bytes -= keep
         initial_calls = CandidateProjectionWork()
         initial_fit, original_projection = _project_late_local_candidate(fit, phase_input, allow_direct_rank=True,
+            registered_strip_grid=grid_check,
+            previous_strip_projection=member.projection if grid_check is not None else None,
             interior_pair=pair if isinstance(pair, InteriorMaterialHoldout) else None,
             direct_role_input_preparation=direct_role_input_preparation, projection_work=initial_calls,
             available_projection_work_units=visits+group_bound, initial_registered_projection=True)
         initial_projection = PhaseMemberInitialProjection(scope.scope_id, member.record_ordinal, registered.scope_id,
             original_projection, initial_fit, initial_calls.direct_fit_count, initial_calls.nominal_grid_solve_count,
-            initial_calls.nominal_grid_solve_success_count, pair, stripe)
+            initial_calls.nominal_grid_solve_success_count, pair, stripe, grid_check)
         visits, _ = initial_projection_bounds(fit, registered, len(phase_input.observations),
                                                len(phase_input.separator_bands), attempt=initial_projection)
         work = replace(work, initial_projection_work_units=visits, peak_temporary_bytes=max(work.peak_temporary_bytes, peak))
@@ -1864,19 +1987,30 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     ordinals = tuple(fact.relation_ordinal for fact in analysis.adjacency_facts)
     if (not gaps and stock_band_completion is None and width_completion is None
             and (isinstance(pair, InteriorMaterialHoldout)
-                 or pair is None and (transverse_scan
+                 or pair is None and (transverse_scan or getattr(registered_partition, 'registered_scan', None) is not None
                      or texture_partition is not None and texture_partition.bracketed_size is not None))):
         roles = len(fit.role_bindings)
         charge = BracketedProtection.cost(roles)
+        history = ()
+        if getattr(registered_partition, 'registered_scan', None) is not None:
+            history = BracketedProtection.history(member, initial_projection, local, snapshot, propagation, fit)
+            charge += RegisteredEndWidth.history_cost(history)
         space = 16384 + 1024*roles + chain_bytes
         if (current_work_units() + charge <= available_work_units and (maximum_photo_support_temporary_bytes is None
                 or space <= maximum_photo_support_temporary_bytes)):
             work = replace(work, bracketed_size_work_units=charge, peak_temporary_bytes=max(
                 work.peak_temporary_bytes, space))
-            plan = partition_protection(stock_partition)
+            plan = (RegisteredEndWidth.from_divider(registered_partition) if registered_partition is not None
+                    else partition_protection(stock_partition))
+            if isinstance(plan, RegisteredEndWidth) and not plan.contains_history(history):
+                plan = None
             calibrated = None if plan is None else plan.calibrate(source, fit, width)
             if calibrated is not None:
-                width_before_partition, bracketed = width, plan
+                width_before_partition = width
+                if isinstance(plan, RegisteredEndWidth):
+                    raster = registered_partition.registered_scan
+                else:
+                    bracketed = plan
                 source, width = calibrated
                 chain_bytes += width.evidence_retained_byte_bound
     phase_input = replace(phase_input, global_lattice_evidence=replace(
@@ -2078,7 +2212,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 peak_temporary_bytes=max(work.peak_temporary_bytes, native_output.work.peak_temporary_bytes))
             if native_output.state == EvidenceState.SUPPORTED:
                 return result()
-        use_raster = (not gaps and _raster_stock(texture_partition) is not None and domain is not None
+        use_raster = (not gaps and raster is not None and raster.scene_parents and domain is not None
+                      and (registered_partition is not None or _raster_stock(texture_partition) is not None)
                       and _raster_member_eligible(member_cross_context, assessed, width, native_output))
         if not use_raster:
             gaps.append(PhaseMemberOutputGap.CROSS_UNRESOLVED)
@@ -2227,7 +2362,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             stock_input = scanner_stock_axis_input(outputs, ends.photo_limits, placement.width_axis,
                                                   shared_contacts=ends.shared_contacts)
             _, temporary = raster_axis_coverage_bounds(placement, scanner_stock=stock_input)
-            visits = _raster_member_work(placement, stock_input) + 32 * len(raster.confirmed)
+            visits = _raster_member_work(placement, stock_input) + _scan_mapping_work(raster)
             temporary += 8192 * len(outputs)
             if (current_work_units() + visits > available_work_units or maximum_photo_support_temporary_bytes is not None
                     and temporary > maximum_photo_support_temporary_bytes - chain_bytes):
@@ -2235,7 +2370,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             else:
                 work = replace(work, guarded_coverage_work_units=visits,
                                peak_temporary_bytes=max(work.peak_temporary_bytes, temporary))
-                if _stock_member_mapping(texture_partition, placement, stock_input, source_extent):
+                if _stock_member_mapping(registered_partition or texture_partition, placement, stock_input, source_extent):
                     plan = plan_scanner_stock_axis_coverage(placement, assessed, source_extent, stock_input)
                     if plan is not None and (pair is None or pair.accepts_output(assessed, width, plan)):
                         lines = tuple(raster_projection_lines(frame) for frame in placement.frames)
@@ -2501,6 +2636,13 @@ class CompletePhaseOutputProof:
             charged += _member_work_units(proof.work, len(producer.input_fit.role_bindings))
             initial = proof.initial_projection
             original = producer.projection
+            if (proof.width_before_partition is not None and proof.source_frame_width_authority.basis
+                    == SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS):
+                history = BracketedProtection.history(producer, initial, proof.local_fit, proof.projection_snapshot,
+                                                      proof.adjacency_propagation, proof.phase_assessment.best)
+                charge = BracketedProtection.cost(len(producer.input_fit.role_bindings)) + RegisteredEndWidth.history_cost(history)
+                if proof.work.bracketed_size_work_units != charge:
+                    raise ValueError("registered widths lost the measured corner history charge")
             if proof.short_end_protection is not None:
                 scan = proof.short_end_protection
                 history = BracketedProtection.history(producer, initial, proof.local_fit, proof.projection_snapshot,
@@ -2751,23 +2893,24 @@ def _contained_ordinal_witness_counts(proof, evidence):
                 return None
         intervals = coverage.intervals
         compartments, witnesses, direction = evidence.partition.compartments, None, evidence.direction
-    elif isinstance(evidence, DividerOrdinalMeasurement) and _raster_stock(evidence) is not None and any(
+    elif isinstance(evidence, DividerOrdinalMeasurement) and _coverage_stock(evidence) is not None and any(
             member.raster_protection is not None for member in proof.members if member.physical_refutation is None):
         from .native_raster_strip_texture import shared_photo_extents
 
         # A complete common size still requires independent W and H. The
         # scan height only bounds what could be visible; it cannot supply H.
-        raster = _raster_stock(evidence)
+        raster = _coverage_stock(evidence)
         compartments, witnesses, direction = evidence.partition.compartments, evidence.roles.original_witnesses, evidence.roles.direction
         size = proof.source_size_proof
         height = raster.rim_height
         if (height is None or height.measured_height_px is None
                 or size.measured_compartment_height != DirectFrameHeightObservation(
                     height.observation_ids, height.measured_height_px)
+                or evidence.registered_scan is not None and size.measured_compartment_width is None
                 or size.measured_compartment_width is not None and size.measured_compartment_width != evidence.width_evidence):
             return None
         checks = (256 * len(proof.members) + 32 * len(raster.confirmed)
-                  + 128 * len(compartments) * len(proof.common_member_keys))
+                  + (128 * len(compartments) + 64 * len(getattr(raster, 'wall_peaks', ()))) * len(proof.common_member_keys))
         if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
                 or not _common_stock_mapping(evidence, proof.members)):
             return None
@@ -2911,7 +3054,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
         return compartments
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                                         or divider.short_end_domain is not None
-                                or guarded is None and (_raster_stock(divider) is not None
+                                or guarded is None and (_coverage_stock(divider) is not None
                                                         or divider.separated_size_ready or divider.bracketed_size is not None
                                                         or InteriorScanProtection.from_divider(divider) is not None
                                                         or divider.transverse_size is not None)):
@@ -2983,6 +3126,11 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     # The complete ledger remains payable even when a member exhausts the pool.
     partition_work = 3 * sum(len(scope.members) for scope in scopes) + 2 * len(scopes)
     registration = None
+    strip_registration = None
+    if material_qualification_bands is None:
+        strip_registration, cost = registered_strip_scope(scopes, lane.phase_competition.current_competition_scope_id,
+                                                         getattr(lane, 'native_divider_ordinals', None))
+        partition_work += cost
     if material_qualification_bands is None and _raster_stock(getattr(lane, 'native_divider_ordinals', None)) is not None:
         registration, cost = original_measurement_scope(scopes, lane.phase_competition.current_competition_scope_id)
         partition_work += cost
@@ -3011,7 +3159,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     exceeded = lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED or any(
         scope.bound_exceeded for scope in scopes)
     geometry_memo = None
-    if (divider is not None and memory_limit is not None and (_raster_stock(divider) is not None
+    if (divider is not None and memory_limit is not None and (_coverage_stock(divider) is not None
             or divider.separated_protection is not None or divider.bracketed_size is not None or divider.short_end_domain is not None
             or divider.interior_size is not None or divider.transverse_size is not None)
             and retained_review_bytes + retained_bytes + preparation_reserve + _MemberGeometryMemo.reserved_bytes <= memory_limit):
@@ -3039,6 +3187,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
             else:
                 proof = assess_phase_member_output(lane, scope, member,
                     original_registration=registration,
+                    strip_registration=strip_registration,
                     coarse_geometry_preparation=preparation, direct_role_input_preparation=direct_preparation,
                     available_work_units=MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS - units,
                     native_frame_preparation=native_preparation,
@@ -3088,7 +3237,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         rim = divider.interior_size.rim
     if divider is not None and divider.transverse_size is not None:
         rim = divider.transverse_size.measured_transverse_rim
-    raster = _raster_stock(divider)
+    raster = _coverage_stock(divider)
     if rim is None and raster is not None and any(m.raster_protection is not None for m in active):
         rim = raster.rim_height
     if (rim is None or rim.measured_height_px is None) and guarded is not None:

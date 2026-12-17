@@ -99,6 +99,17 @@ class BracketedOutputTest(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 replace(authority, **kwargs)
 
+    def test_registered_end_width_requires_first_and_last_independent_photos(self):
+        anchors = (None, Id("left"), Id("right"), None, Id("last"), None)
+        authority = SourceFrameWidthAuthority("width", EvidenceState.SUPPORTED, Scope.RETAINED_UNRESOLVED_PROPOSAL,
+            0, anchors, (None,)*6, Basis.MEASURED_REGISTERED_ENDS, (1, 3), (), Span(86., 94.), 90.,
+            self.width.separator_material_ids, None, None, partition_width=self.width)
+        for kwargs in (dict(supporting_frame_ordinals=(2, 3)), dict(supporting_frame_ordinals=(1, 2)),
+                       dict(basis=Basis.MEASURED_PARTITION), dict(placement_phase_anchor_observation_ids=(None,)*6),
+                       dict(width_px=Span(87., 94.)), dict(partition_width=None)):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                replace(authority, **kwargs)
+
     def test_measured_interior_width_requires_two_corresponding_same_side_anchors(self):
         anchors = (None, None, Id("left"), None, Id("right"), None, None, None)
         authority = SourceFrameWidthAuthority("width", EvidenceState.SUPPORTED, Scope.RETAINED_UNRESOLVED_PROPOSAL,

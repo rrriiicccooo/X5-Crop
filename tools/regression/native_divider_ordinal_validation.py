@@ -382,7 +382,7 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     strip = measure_registered_strip(None, shape, data.query, occupancy, proof.paired_scenes, proof.dividers,
         stock, template, roles, terminal_reads, compiled.projected_queries.cross_trace_positions_px,
         GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), intervals=intervals,
-        medians=proof.stripe_medians_hex, replay=proof.registered_strip)
+        medians=proof.stripe_medians_hex, edges=edges, replay=proof.registered_strip)
     if strip != proof.registered_strip:
         raise ValueError("registered strip changed its scanner samples, scene chains or rim")
     if roles!=proof.roles:

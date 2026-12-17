@@ -11,11 +11,122 @@ from x5crop.detection.photo_geometry.native_film_material import paired_stock_co
 from x5crop.detection.photo_geometry.native_registered_contacts import (
     _departure, _face, _independent_widths, _profiles, independent_end_relations,
 )
-from x5crop.detection.photo_geometry.native_registered_strip import RegisteredStripRead, _exterior
+from x5crop.detection.photo_geometry.model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from x5crop.detection.photo_geometry.native_registered_strip import (
+    RegisteredStripRead, _complete_exterior_depth, _exterior, _scanner_ends, _wall_peaks,
+)
+from x5crop.detection.photo_geometry.template_bracketed_output import RegisteredEndWidth
+from x5crop.detection.photo_geometry.template_initial_projection import RegisteredStripGrid
+from x5crop.detection.photo_geometry.template_phase_output import _original_stock_spans
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.template_model import SeparatorRelation, SeparatorRelationKind
 
 
 class RegisteredStripContract(unittest.TestCase):
+    def test_prior_measured_sloped_corner_and_connection_still_count_when_replaced(self):
+        spans = (FiniteInterval(0, 100), FiniteInterval(104, 200), FiniteInterval(204, 300))
+        faces = tuple(FiniteInterval(x, x+2) for x in (10, 90, 210, 290))
+        plan = RegisteredEndWidth(None, (1, 3), faces, spans, ((), ()), FiniteInterval(-.5, 99.5))
+        identity = ObservationId("old")
+        line = NS(observation_id=identity, physical_line_region=PhysicalLineRegion(50., ((90., 0.),)),
+                  reference_trace_px=50., fit_position_interval_px=faces[1], fit_direction_interval_degrees=FiniteInterval(0, 1),
+                  sequence_connection_constraint=None, physical_position_offset_px=FiniteInterval.exact(0))
+        edge = NS(observation_id=identity, full_position_interval_px=faces[1], line_evidence=line)
+        prior = NS(role_bindings=(None, edge, None, None, None, None), adjacency_relations=(),
+                   template=NS(count=3, direction=1))
+        later = NS(role_bindings=(None,)*6, adjacency_relations=(), template=prior.template)
+        self.assertTrue(plan.contains_history((prior, None, later)))
+        line.physical_line_region = PhysicalLineRegion(50., ((90., .25),))
+        self.assertFalse(plan.contains_history((prior, later)))
+        line.physical_line_region = PhysicalLineRegion(50., ((90., 0.),))
+        line.sequence_connection_constraint = NS(position_protection_interval_px=FiniteInterval(89, 101))
+        self.assertFalse(plan.contains_history((prior, later)))
+
+    def test_registered_grid_cannot_inherit_a_missing_reversed_or_renumbered_separator(self):
+        a, b, band = map(ObservationId, ("left", "right", "gap"))
+        grid = RegisteredStripGrid((), (), ((1, a, b),), ())
+        gap = SeparatorRelation(1, SeparatorRelationKind.WIDE, FiniteInterval.exact(1.), 1.,
+                                band, a, b, FiniteInterval(5., 8.), 6.)
+        self.assertTrue(grid.matches_relations((gap,)))
+        self.assertFalse(grid.matches_relations(()))
+        self.assertFalse(grid.matches_relations((replace(gap, relation_ordinal=2),)))
+        self.assertFalse(grid.matches_relations((replace(gap, end_edge_observation_id=b,
+                                                        next_start_edge_observation_id=a),)))
+
+    def test_exterior_stops_at_first_changed_channel_in_any_column(self):
+        stripes = np.full((8, 3, 3), (65534, 40000, 62000), dtype=np.uint16)
+        missing = stripes[:4].copy()
+        starts = [0, 4]
+        missing[1, 0, 0] = 65535
+        missing[2, 2, 1] += 257
+        self.assertEqual(_complete_exterior_depth(stripes, missing, starts), 4)
+        missing[2, 2, 1] += 1
+        self.assertEqual(_complete_exterior_depth(stripes, missing, starts), 2)
+        missing[1, 1, 2] -= 1
+        self.assertEqual(_complete_exterior_depth(stripes, missing, starts), 1)
+        stripes[4, 1] = (64000, 65535, 62000)
+        self.assertEqual(_complete_exterior_depth(stripes, missing, starts), 0)
+
+    def test_end_scan_reuses_registered_stripes_and_preserves_both_entire_dividers(self):
+        image = np.full((300, 10, 3), 65532, dtype=np.uint16)
+        query = NS(trace_positions_px=(2, 7), boundary_axis_scale_px_per_mm=FiniteInterval(50., 60.))
+        gap = SPEC.transition_gap_px(60.)
+        p = NS(outer_rows=((65532,)*3,)*20, inner_rows=((4000,)*3,))
+        end = NS(plan=NS(rays=(NS(trace=2), NS(trace=7)), radius=1), profiles=(p, p))
+        work = NS(reserve=lambda *a, **kw: True)
+        encoded, _ = _exterior(image, (end, end), 1, np.full(3, 3000), work, 0, None)
+        parts = tuple(NS(source_normal_extent_px=FiniteInterval(a, b))
+                      for a, b in ((-.5, 99.5), (103.5, 196.5), (200.5, 299.5)))
+        inventory = NS(geometry=NS(compartments=parts, unassigned=()))
+        template = NS(frame_width_px=FiniteInterval(75., 100.), count=3)
+        read = NS(exterior_rgb_hex=encoded, texture=NS(confirmed=()))
+        args = (image.shape[:2], query, template, inventory, (end, end), read, work, 0)
+        image[14, 5, 1] -= 1
+        saved = _scanner_ends(image, *args, None)
+        self.assertEqual(saved.photo_limits[0].minimum, 13.5-gap)
+        self.assertEqual(saved.photo_limits[-1].maximum, 279.5+gap)
+        self.assertEqual(saved.shared_contacts, ((1, FiniteInterval(99.5, 103.5)), (2, FiniteInterval(196.5, 200.5))))
+        self.assertEqual(_scanner_ends(None, *args, saved), saved)
+        with self.assertRaises(ValueError):
+            _scanner_ends(None, *args, replace(saved, remaining_rgb_hex=("00", saved.remaining_rgb_hex[1])))
+        with self.assertRaises(ValueError):
+            replace(saved, shared_contacts=saved.shared_contacts[:1])
+        image[-1, 9] = 0
+        self.assertFalse(_scanner_ends(image, *args, None).photo_limits)
+
+    def test_only_actual_bound_wall_peaks_can_extend_the_same_photo(self):
+        a, b, t, u = map(ObservationId, ("left", "right", "t", "u"))
+        limits = (FiniteInterval(0, 100), FiniteInterval(104, 200))
+        raw = {t: (10, FiniteInterval(86, 96)), u: (10, FiniteInterval(107, 112))}
+        roles = NS(raw_position_records=tuple(raw), positions_by_transition=raw, direction=1,
+                   compartments=(NS(original_trace_bounds=((10, None),)),)*2)
+        def edge(identity, transition, x):
+            span = FiniteInterval(x, x+1)
+            return NS(observation_id=identity, transition_ids=(transition,), trace_coordinates_px=(10,),
+                      full_position_interval_px=span, effective_full_position_interval_px=span)
+        edges = (edge(a, t, 87), edge(b, u, 110))
+        def read(items):
+            return _wall_peaks((NS(original_face_pairs=((a, b),)),), items, roles, limits,
+                               NS(reserve=lambda *a, **kw: True))
+        peaks = read(edges)
+        self.assertEqual(len(peaks), 2)
+        self.assertFalse(read(edges[:1]))
+        self.assertFalse(read((*edges, edges[0])))
+        self.assertFalse(read((edge(a, u, 87), edges[1])))
+        scan = NS(wall_peaks=peaks, ends=NS(photo_limits=limits, shared_contacts=()))
+        divider = NS(registered_scan=scan, roles=roles, width_axis=BoundaryAxis.X, lane_id="l", source_shape=(201, 40))
+        fit = NS(template=NS(direction=1), role_bindings=(None, NS(observation_id=a), None, None))
+        placement = NS(sequence_fit=fit, width_axis=BoundaryAxis.X, lane_id="l", output_slot_count=2)
+        original = (FiniteInterval(2, 90), FiniteInterval(110, 190))
+        inputs = NS(original_long_protection=original, measured_photo_limits=limits, shared_contacts=())
+        def spans():
+            return _original_stock_spans(divider, placement, inputs, NS(width=201, height=40))
+        self.assertEqual(spans(), (FiniteInterval(2, 96.5), original[1]))
+        fit.role_bindings[1].observation_id = b
+        self.assertEqual(spans(), original)
+        inputs.original_long_protection = (FiniteInterval(-1, 90), original[1])
+        self.assertFalse(spans())
+
     def test_scanner_upper_limit_uses_actual_outer_pixels_and_replays_each_original_median(self):
         image = np.full((12, 5, 3), 65400, dtype=np.uint16)
         image[1, 1, 1] = 65532
