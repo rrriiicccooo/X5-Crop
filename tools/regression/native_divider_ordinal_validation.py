@@ -43,7 +43,7 @@ from x5crop.detection.photo_geometry.native_stock_partition import (
     _stock_trace_sampling, reserve_stock_interval_registration, stock_candidate_runs,
 )
 from x5crop.detection.photo_geometry.native_strip_registration import (
-    missing_stock_windows, register_strip_windows, shared_width_possible,
+    missing_stock_windows, register_strip_windows, shared_width_possible, unbound_stock_confirmed, unbound_stock_windows,
 )
 from x5crop.detection.photo_geometry.observation_types import SeparatorBandMeasurementBasis
 from x5crop.detection.photo_geometry.sequence_connections import SequenceConnectionEvidence, apply_sequence_connections
@@ -297,6 +297,9 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
                                               entrance=entrance)
     requests = missing_stock_windows(data.query, shape, edges, data.points, data.raw_bands, resolutions,
                                      source_plans, template.gap_prior_px.maximum)
+    extra = () if registered else unbound_stock_windows(data.query, shape, all_edges, data.points, data.raw_bands,
+        resolutions, source_plans + requests, template.gap_prior_px.maximum, budget)
+    requests += tuple((item.pair, item.plan) for item in extra)
     if requests:
         intervals = ((0, _stock_trace_sampling(data.query, shape)[2]),)
     selected = plan_divider_stock(shape, data.query, all_edges, data.points, donors, budget,
@@ -335,6 +338,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         if read is None or read[0]!=recorded:
             raise ValueError('divider proof changed a literal original rail or material bridge')
         masks.append((first,read[1]))
+    if not unbound_stock_confirmed(extra, proof.dividers):
+        raise ValueError('unbound divider read lacks its own complete raw stock barrier')
     scene_read = measure_partition_scene_inventory(None, shape, tuple(masks), occupancy, data.query, planes,
         template, budget, replay=proof.paired_scenes, replay_colors=replay_measured_scene_cells)
     if scene_read is None or scene_read[2] != proof.partition:
@@ -359,7 +364,7 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
     roles = replace(roles, overlap_partner_exclusions=exclusions)
     faces, roles = measure_stock_faces(None, proof.dividers, registered, all_edges, data.points, roles, data.query,
                                       GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)),
-                                      replay=proof.stock_faces)
+                                      replay=proof.stock_faces, unbound=extra)
     if faces != proof.stock_faces:
         raise ValueError("divider faces changed the paid RGB rows or the common cut")
     from x5crop.detection.photo_geometry.native_divider_scene_pair import measure_divider_scene_pairs

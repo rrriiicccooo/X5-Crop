@@ -8,13 +8,17 @@ import numpy as np
 
 from x5crop.domain import EvidenceState, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
-from x5crop.detection.photo_geometry.model import BoundaryRole
+from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, BoundaryRole
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_divider_ordinal import SourceDividerRead, complete_registered_sequence
 from x5crop.detection.photo_geometry.native_divider_stock_face import measure_stock_faces
 from x5crop.detection.photo_geometry.native_optical_compartments import OpticalStockCorePlan
 from x5crop.detection.photo_geometry.native_ordinal_role_evidence import NativeOrdinalRoleEvidence
-from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
+from x5crop.detection.photo_geometry.native_strip_registration import unbound_stock_confirmed, unbound_stock_windows
+from x5crop.detection.photo_geometry.observation_types import (
+    AggregateEdgeResolutionKind as Resolution, BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis,
+    SeparatorMaterialPolarity,
+)
 from x5crop.detection.photo_geometry.template_direct_role_authority import (
     DirectRoleAuthorityBasis as Basis, DirectRoleAuthorityFact, DirectRoleBindingAuthority, confirmed_stock_face_authority,
 )
@@ -48,6 +52,107 @@ class DividerStockFaceTest(unittest.TestCase):
                                          persistent_input_bytes=0, maximum_temporary_bytes=1_000_000)
         return measure_stock_faces(self.rgb if replay is None else None, (self.read,), self.registered, self.edges,
                                    self.raw, self.roles, self.query, budget, replay=replay)
+
+    def prepare_disputed_pair(self):
+        self.query.trace_axis_scale_px_per_mm = self.query.boundary_axis_scale_px_per_mm = FiniteInterval.exact(12.)
+        traces = self.query.trace_positions_px = (5, 16, 30)
+        self.plan = replace(self.plan, original_trace_positions=traces)
+        self.read = replace(self.read, plan=self.plan)
+        self.query.lane_id = "lane:test"
+        self.regional = ObservationId('regional-a'), ObservationId('regional-b')
+        for i, name in enumerate(self.pair + self.regional):
+            x, sign = (31.5, -1) if i % 2 == 0 else (95.5, 1)
+            positions = traces[1:] if i == 1 else traces
+            keys = tuple(ObservationId(f'{name}-{t}') for t in positions)
+            for key, t in zip(keys, positions, strict=True):
+                self.raw[key] = SimpleNamespace(transition_id=key, trace_coordinate_px=t, query_id="anchor",
+                    physical_position_interval_px=FiniteInterval(x - 1, x + 1), polarity=sign)
+            self.edges[name] = SimpleNamespace(observation_id=name, transition_ids=keys, polarity=sign,
+                trace_coordinates_px=positions, sequence_connection_constraint=None, reference_trace_px=16.,
+                position_protection_interval_px=None, full_position_interval_px=FiniteInterval(x-1, x+1),
+                full_direction_interval_degrees=FiniteInterval.exact(0.),
+                physical_line_region=PhysicalLineRegion(16., ((x, 0.),)),
+                measurement_basis=(BoundaryEdgeMeasurementBasis.DIRECT_TRACE if i < 2
+                                   else BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE))
+        self.bands = tuple(SimpleNamespace(left_edge_observation_id=a, right_edge_observation_id=b,
+            measurement_basis=basis, material_support_region_count=n, material_polarity=SeparatorMaterialPolarity.DARK,
+            evidence_state=BoundaryEvidenceState.SUPPORT, gap_interval_px=FiniteInterval(60., 66.))
+            for (a, b), n, basis in ((self.pair, 2, SeparatorBandMeasurementBasis.DIRECT_TRACE),
+                                     (self.regional, 3, SeparatorBandMeasurementBasis.CROSS_HEIGHT_AGGREGATE)))
+        self.resolutions = (
+            SimpleNamespace(state=EvidenceState.SUPPORTED, kind=Resolution.REDUNDANT_EXISTING_EDGE,
+                support_observation_id=self.regional[0], final_edge_observation_id=self.pair[0],
+                compatible_existing_edge_ids=(self.pair[0],)),
+            SimpleNamespace(state=EvidenceState.SUPPORTED, kind=Resolution.STANDALONE_EDGE,
+                support_observation_id=self.regional[1], final_edge_observation_id=self.regional[1],
+                compatible_existing_edge_ids=()))
+
+    def disputed_requests(self, *, visits=10**7, plans=()):
+        budget = NativeCompartmentBudget("test", "lane:test", available_value_visits=visits,
+            persistent_input_bytes=0, maximum_temporary_bytes=10**7)
+        return unbound_stock_windows(self.query, self.plan.source_shape, self.edges, self.raw, self.bands,
+                                     self.resolutions, plans, 70., budget)
+
+    def measure_wide(self, requests, *, visits=10**7, replay=None):
+        budget = NativeCompartmentBudget("test", "lane:test", available_value_visits=visits,
+            persistent_input_bytes=0, maximum_temporary_bytes=10**7)
+        return measure_stock_faces(self.rgb if replay is None else None, (self.read,), (), self.edges,
+            self.raw, self.roles, self.query, budget, unbound=requests, replay=replay)
+
+    def test_read_must_have_unique_anchor_compatible_full_domains_and_own_budget(self):
+        self.prepare_disputed_pair()
+        request, = self.disputed_requests()
+        self.assertEqual((request.pair, request.side, request.regional_id), (self.pair, 1, self.regional[1]))
+        self.assertFalse(self.disputed_requests(visits=0))
+        self.assertFalse(self.disputed_requests(plans=((self.pair, self.plan),)))
+        self.assertFalse(unbound_stock_confirmed((request,), (replace(self.read, full_stock_barrier=False),)))
+        self.assertFalse(unbound_stock_confirmed((request,), (replace(self.read, original_face_pairs=()),)))
+        self.bands += (self.bands[1],)
+        self.assertFalse(self.disputed_requests())
+        self.bands = self.bands[:2]
+        regional = self.edges[self.regional[1]]
+        ray = self.raw[regional.transition_ids[0]]
+        ray.query_id = "unrelated"
+        self.assertFalse(self.disputed_requests())
+        ray.query_id = "anchor"
+        regional.physical_line_region = PhysicalLineRegion(16., ((95.5, .01),))
+        self.assertFalse(self.disputed_requests())
+
+    def test_wide_read_preserves_direct_holes_and_requires_every_trace_and_same_original_wall(self):
+        self.prepare_disputed_pair()
+        requests = self.disputed_requests()
+        reads, roles = self.measure_wide(requests)
+        self.assertEqual(reads[0].common_cuts, (96,))
+        self.assertFalse(roles.paired_stock_faces)
+        self.assertEqual(len(roles.wide_stock_faces), 1)
+        self.assertEqual(len(reads[0].raw_ids), 2)
+        self.assertEqual(self.measure_wide(requests, replay=reads), (reads, roles))
+        self.assertFalse(self.measure_wide(requests, visits=0)[0])
+        self.rgb[96:, :10, 0] = 100
+        failed, missing = self.measure_wide(requests)
+        self.assertFalse(failed[0].common_cuts)
+        self.assertFalse(missing.wide_stock_faces)
+        self.rgb[57, 5, 1] += 1
+        with self.assertRaisesRegex(ValueError, "own stock wall"):
+            self.measure_wide(requests)
+
+    def test_wide_read_does_not_upgrade_the_other_side_or_a_different_support_count(self):
+        self.prepare_disputed_pair()
+        reads, roles = self.measure_wide(self.disputed_requests())
+        left, right = self.pair
+        fit = SimpleNamespace(template=SimpleNamespace(count=2, direction=1),
+                              role_bindings=(None, self.edges[left], self.edges[right], None))
+        fact = DirectRoleAuthorityFact(2, 2, BoundaryRole.START, right, ObservationId("band"), 2,
+            (Basis.PARTIAL_HEIGHT_SEPARATOR_PAIR,), (), EvidenceState.SUPPORTED,
+            trace_coordinates_px=self.edges[right].trace_coordinates_px)
+        authority = DirectRoleBindingAuthority(EvidenceState.SUPPORTED, (fact,), (), None)
+        result = confirmed_stock_face_authority(authority, fit, roles)
+        self.assertEqual(result.facts[0].supporting_native_compartment_face_ids, (reads[0].face_id,))
+        self.assertEqual(result.facts[0].independent_support_region_count, 2)
+        wrong = replace(authority, facts=(replace(fact, independent_support_region_count=3),))
+        self.assertEqual(confirmed_stock_face_authority(wrong, fit, roles), wrong)
+        fit.role_bindings = (None, self.edges[right], self.edges[left], None)
+        self.assertEqual(confirmed_stock_face_authority(authority, fit, roles), authority)
 
     def test_only_complete_registered_sequence_can_precede_clipped_terminals(self):
         plans = ((self.pair, self.plan),)

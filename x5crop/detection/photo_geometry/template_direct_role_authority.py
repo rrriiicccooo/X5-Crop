@@ -1193,17 +1193,18 @@ def assess_direct_role_binding_authorities(
 def confirmed_stock_face_authority(authority, fit, ordinals):
     """Only the measured side can gain a role. Never transfer it to its peer."""
 
-    if (ordinals is None or not ordinals.paired_stock_faces
+    if (ordinals is None or not (ordinals.paired_stock_faces or ordinals.wide_stock_faces)
             or (fit.template.count, fit.template.direction) != (len(ordinals.compartments), ordinals.direction)):
         return authority
     facts = []
     for fact in authority.facts:
         if (0 < fact.role_index < len(fit.role_bindings) - 1 and fact.state == EvidenceState.SUPPORTED
-                and fact.independent_support_region_count == SPATIAL_SUPPORT_REGION_COUNT
                 and fact.bases == (DirectRoleAuthorityBasis.PARTIAL_HEIGHT_SEPARATOR_PAIR,)):
             index = fact.role_index
             partner = fit.role_bindings[index - 1 if index % 2 == 0 else index + 1]
-            ids = tuple(identity for role, edge, peer, identity in ordinals.paired_stock_faces
+            faces = (ordinals.paired_stock_faces if fact.independent_support_region_count == SPATIAL_SUPPORT_REGION_COUNT
+                     else ordinals.wide_stock_faces)
+            ids = tuple(identity for role, edge, peer, identity in faces
                         if role == index and edge == fact.observation_id
                         and partner is not None and partner.observation_id == peer)
             if len(ids) == 1:

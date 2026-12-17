@@ -109,6 +109,9 @@ and at both ends, then verify image detail in each photo. It treats the clipped 
 photos during this check. If the photo boundaries remain uncertain, it keeps the original scan for review.
 For narrow or slanted gaps, the program checks both measured edges before sampling the film base to avoid
 including colors from the neighboring photo.
+If one side of a gap is unclear, the program can trace the continuous film base toward the image.
+It can confirm that edge only if every measured strip identifies the same transition. All photos must
+still pass the image protection and fixed margin checks.
 If only parts of a gap are clear, the program can recheck the film base across the original scan. If a strip
 end is unclear, it can compare the spacing of image details in three regions to rule out positions that would
 cut into a photo. The original scan stays available for review if any crop remains uncertain.

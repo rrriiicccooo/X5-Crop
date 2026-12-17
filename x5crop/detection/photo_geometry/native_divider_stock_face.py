@@ -5,9 +5,12 @@ import math
 
 import numpy as np
 
-from ...domain import ObservationId
+from ...domain import FiniteInterval, ObservationId
 from .line_observations import PhysicalLineRegion
-from .model import BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, NATIVE_CODE
+from .model import (
+    BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, NATIVE_CODE,
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count,
+)
 from .native_compartment_work import NativeCompartmentStage
 from .native_exterior_contrast import outward_stock_contacts
 from .observation_types import BoundaryEdgeMeasurementBasis, SeparatorBandMeasurementBasis
@@ -26,6 +29,8 @@ class DividerStockFaceRead:
     source_range: tuple[int, int]
     original_rgb_hex: str
     common_cuts: tuple[int, ...]
+    transverse_radius: int = 0
+    regional_edge_id: ObservationId | None = None
 
 
 def _cuts(ray, kernels, low, high):
@@ -59,7 +64,93 @@ def _common_native_cuts(rows, intervals, kernels, edge, first, past, increasing)
         original, PhysicalLineRegion(original.reference_trace_px, ((cut - .5, 0.),))) is not None)
 
 
-def measure_stock_faces(source, records, registered, edges, raw, roles, query, work, *, replay=None):
+def _wide_stock_face(source, query, wall, index, edge, peer, regional, raw, roles, work, replay, number):
+    """Measure every original strip from the material core, including traces with no direct peak."""
+    traces = query.trace_positions_px
+    if (edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            or edge.sequence_connection_constraint is not None
+            or independent_spatial_support_count(traces, edge.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT - 1
+            or independent_spatial_support_count(traces, peer.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT
+            or regional.measurement_basis != BoundaryEdgeMeasurementBasis.CROSS_HEIGHT_AGGREGATE
+            or not wall.full_stock_barrier or wall.plan.original_trace_positions != traces):
+        return None
+    increasing = edge.polarity > 0
+    native = index if roles.direction > 0 else len(roles.compartments) - index
+    role = 2 * native - int(increasing != (roles.direction > 0))
+    radius = (SPEC.broad_material_window_px(query.trace_axis_scale_px_per_mm.maximum) - 1) // 2
+    length, breadth = wall.plan.source_shape
+    if (not 0 < radius <= traces[0] or traces[-1] + radius >= breadth
+            or any(a + 2 * radius >= b for a, b in zip(traces, traces[1:]))):
+        return None
+    # The registered peak constraints all apply at once. The new strips do
+    # not fill holes in the raw peak ledger or supply an alternate line fit.
+    points = tuple(raw[key] for key in (*edge.transition_ids, *regional.transition_ids))
+    anchor = points[0].query_id
+    if (any(p.query_id != anchor or p.polarity != edge.polarity for p in points)
+            or any(raw[key].query_id != anchor for key in peer.transition_ids)):
+        return None
+    low = max(p.physical_position_interval_px.minimum for p in points)
+    high = min(p.physical_position_interval_px.maximum for p in points)
+    first_cut, last_cut = math.ceil(low + .5), math.floor(high + .5)
+    if first_cut > last_cut:
+        return None
+    start, stop = wall.plan.core_interval
+    _, long, gap = wall.plan.exterior_kernels
+    first, past = (start, last_cut + long + gap) if increasing else (first_cut - long - gap, stop)
+    if not (0 <= first <= first_cut - long - gap and last_cut + long + gap <= past <= length
+            and (stop <= first_cut - gap if increasing else start >= last_cut + gap)):
+        return None
+    pixels = len(traces) * (past - first) * (2 * radius + 1)
+    vertices = len(edge.physical_line_region.vertices) + len(regional.physical_line_region.vertices)
+    cuts_count = last_cut - first_cut + 1
+    retained = 8192 + 16 * pixels + 256 * len(traces) + 128 * cuts_count
+    if not work.reserve(NativeCompartmentStage.MATERIAL_FACE_SAMPLE,
+            8192 + 512 * pixels + 512 * cuts_count * (1 + vertices)**2,
+            retained + 256 * pixels + 1024 * vertices, retain=retained):
+        return None
+    if replay is not None:
+        if number >= len(replay):
+            raise ValueError("missing original transverse contact read")
+        saved = replay[number].original_rgb_hex
+        if len(saved) != 12 * pixels or saved.strip("0123456789abcdef"):
+            raise ValueError("invalid transverse contact RGB16")
+        strips = np.frombuffer(bytes.fromhex(saved), dtype="<u2").reshape(len(traces), past-first, 2*radius+1, 3)
+    else:
+        strips = np.stack([source[first:past, t-radius:t+radius+1] for t in traces])
+    for t, strip in zip(traces, strips, strict=True):
+        offsets = (12 * (i * breadth + t - radius) for i in range(stop - start))
+        core = "".join(wall.original_rgb_hex[pos:pos + 12 * (2 * radius + 1)] for pos in offsets)
+        if np.asarray(strip[start-first:stop-first], dtype="<u2").tobytes().hex() != core:
+            raise ValueError("transverse contact does not start on its own stock wall")
+    rows = np.median(strips, axis=2).astype(np.uint16)
+    intervals = (FiniteInterval(low, high),) * len(traces)
+    common = _common_native_cuts(rows, intervals, wall.plan.exterior_kernels, edge, first, past, increasing)
+    original = regional.physical_line_region
+    cuts = tuple(cut for cut in common if intersect_physical_line_regions(
+        original, PhysicalLineRegion(original.reference_trace_px, ((cut - .5, 0.),))) is not None)
+    identity = ObservationId(physical_fact_id("wide-stock-divider-face", work.source_id, query.query_id,
+        anchor, index, role, edge.observation_id, peer.observation_id, edge.transition_ids,
+        regional.observation_id, regional.transition_ids, radius, traces, cuts))
+    return DividerStockFaceRead(identity, role, edge.observation_id, peer.observation_id, anchor,
+        edge.transition_ids, (first, past), np.asarray(strips, dtype="<u2").tobytes().hex(), cuts,
+        radius, regional.observation_id)
+
+
+def measure_stock_faces(source, records, registered, edges, raw, roles, query, work, *, replay=None, unbound=()):
+    if unbound:
+        if registered:
+            raise ValueError("unbound reads cannot replace the registered stock donor")
+        measured = []
+        for pair, _, regional_id, side in unbound:
+            for index, wall in enumerate(records, 1):
+                if wall.original_face_pairs != (pair,):
+                    continue
+                read = _wide_stock_face(source, query, wall, index, edges[pair[side]], edges[pair[1-side]],
+                    edges[regional_id], raw, roles, work, replay, len(measured))
+                if read is not None:
+                    measured.append(read)
+        facts = tuple((r.role_index, r.edge_id, r.partner_id, r.face_id) for r in measured if len(r.common_cuts) == 1)
+        return tuple(measured), replace(roles, wide_stock_faces=facts)
     pairs = dict(registered)
     plans = ((i, read.original_face_pairs[0], read.plan, read.original_rgb_hex)
              for i, read in enumerate(records, 1)

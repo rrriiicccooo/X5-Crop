@@ -47,7 +47,9 @@ from .native_connected_divider_ordinals import (
 from .native_overlap_partner import measure_overlap_exclusions
 from .native_stock_color_index import reserve_wall_stock_index, stock_blue_limits
 from .native_stock_partition import _stock_interval_registration, _stock_trace_sampling, stock_registration_bounds
-from .native_strip_registration import missing_stock_windows, register_strip_windows, shared_width_possible
+from .native_strip_registration import (
+    missing_stock_windows, register_strip_windows, shared_width_possible, unbound_stock_confirmed, unbound_stock_windows,
+)
 from .native_single_scene import SingleSceneRead, measure_single_scene
 from .observation_types import BoundaryEdgeMeasurementBasis
 from .template_photo_support import native_sequence_projection
@@ -493,7 +495,11 @@ class DividerOrdinalMeasurement:
         if (self.stock_faces and self.paired_scenes is None
                 or interior and (self.partition.unassigned or not self.roles.verified_terminal_scenes)
                 or tuple((face.role_index, face.edge_id, face.partner_id, face.face_id)
-                         for face in (*self.stock_faces, *interior) if face.common_cuts) != self.roles.paired_stock_faces):
+                         for face in (*self.stock_faces, *interior)
+                         if face.common_cuts and not face.transverse_radius) != self.roles.paired_stock_faces
+                or tuple((face.role_index, face.edge_id, face.partner_id, face.face_id)
+                         for face in self.stock_faces
+                         if len(face.common_cuts) == 1 and face.transverse_radius) != self.roles.wide_stock_faces):
             raise ValueError("divider roles lost their independent original stock faces")
         if (not self.source_id or not self.lane_id or not self.query_id
                 or not isinstance(self.width_axis, BoundaryAxis)
@@ -877,6 +883,9 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
             source.shape[:2], None, "", (), colors, partition, roles, connected_optical=optical)
     requests = missing_stock_windows(query, source.shape[:2], sequence_edges, raw, raw_bands, resolutions,
                                      plans, maximum_gap)
+    extra = () if registered else unbound_stock_windows(query, source.shape[:2], all_edges, raw, raw_bands,
+        resolutions, plans + requests, maximum_gap, work)
+    requests += tuple((item.pair, item.plan) for item in extra)
     entrance = entrance_plan(plans, raw_bands, resolutions, all_edges, maximum_gap)
     intervals = divider_stock_trace_intervals(query, source.shape[:2], plans, maximum_gap, entrance=entrance)
     if not intervals:
@@ -921,6 +930,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         record, mask = read
         records.append(record)
         masks.append((first, mask))
+    if not unbound_stock_confirmed(extra, records):
+        return None
     scene_read = measure_partition_scene_inventory(
         source, source.shape[:2], tuple(masks), occupancy, query, planes, template, work)
     if scene_read is None:
@@ -942,7 +953,7 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
                                             GuardedDividerEvidenceWork(work, *scope_work))
     roles = replace(roles, overlap_partner_exclusions=exclusions)
     faces, roles = measure_stock_faces(source, records, registered, all_edges, raw, roles, query,
-                                       GuardedDividerEvidenceWork(work, *scope_work))
+                                       GuardedDividerEvidenceWork(work, *scope_work), unbound=extra)
     divider_scenes, roles = measure_divider_scene_pairs(source, query, occupancy, scenes, records, masks,
         raw_bands, all_edges, raw, planes, maximum_gap, roles, GuardedDividerEvidenceWork(work, *scope_work))
     separated, roles = measure_separated_partition(source, source.shape[:2], query, occupancy, scenes,

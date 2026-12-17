@@ -70,6 +70,7 @@ class NativeOrdinalRoleEvidence:
     overlap_partner_exclusions: tuple[NativeOverlapPartnerExclusion, ...] = ()
     require_all_terminal_regions: bool = False
     paired_stock_faces: tuple[tuple[int, ObservationId, ObservationId, ObservationId], ...] = ()
+    wide_stock_faces: tuple[tuple[int, ObservationId, ObservationId, ObservationId], ...] = ()
     single_scene_contact: tuple[ObservationId, bool] | None = None
     raster_local_roles: tuple[tuple[int, ObservationId], ...] = ()
     terminal_strip_spans: tuple[tuple[int, int], ...] = ()

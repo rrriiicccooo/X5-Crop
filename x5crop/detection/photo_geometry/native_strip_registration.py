@@ -2,9 +2,11 @@
 
 import math
 from bisect import bisect_left
+from typing import NamedTuple
 
 import numpy as np
 
+from ...domain import FiniteInterval, ObservationId
 from .model import (
     NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
     independent_spatial_support_count, spatial_support_region_index,
@@ -13,7 +15,12 @@ from .native_aperture_raster import _material_bands, stock_reference_sampling
 from .native_compartment_work import NativeCompartmentStage
 from .native_divider_leader import _aliases
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels
-from .observation_types import BoundaryEdgeMeasurementBasis as Edge, SeparatorBandMeasurementBasis as Band
+from .observation_types import (
+    AggregateEdgeResolutionKind as Resolution, BoundaryEdgeMeasurementBasis as Edge,
+    SeparatorBandMeasurementBasis as Band,
+)
+from .robust_line_fit import intersect_physical_line_regions, physical_line_region_intersection_work_bound
+from .template_photo_support import native_sequence_projection
 
 
 def paired_stock_origins(shape, query, template, bands, edges, raw, maximum_gap, work):
@@ -226,6 +233,115 @@ def missing_stock_windows(query, shape, edges, raw, bands, resolutions, plans, m
         requests.append((pair, OpticalStockCorePlan(shape, (first, past), traces, short,
                                                     optical_compartment_kernels(query))))
     return tuple(requests)
+
+
+class UnboundStockWindow(NamedTuple):
+    pair: tuple[ObservationId, ObservationId]
+    plan: OpticalStockCorePlan
+    regional_id: ObservationId
+    side: int
+
+
+def _paired_read_core(query, shape, direct, aggregate, raw, maximum_gap, work):
+    """Use the shared geometry only to locate a read inside *both* original envelopes."""
+    traces = query.trace_positions_px
+    domain = FiniteInterval(traces[0] - .5, traces[-1] + .5)
+    short = SPEC.transition_gap_px(query.boundary_axis_scale_px_per_mm.maximum)
+    visits, scratch = 0, 0
+    for edge, peer in zip(direct, aggregate, strict=True):
+        if (edge.measurement_basis not in (Edge.DIRECT_TRACE, Edge.DIRECT_WITH_AGGREGATE)
+                or peer.measurement_basis != Edge.CROSS_HEIGHT_AGGREGATE
+                or edge.physical_line_region is None or peer.physical_line_region is None):
+            return None
+        cost = physical_line_region_intersection_work_bound(
+            len(edge.physical_line_region.vertices), len(peer.physical_line_region.vertices))
+        visits += 128 * (sum(cost.values()) + len(edge.transition_ids) + len(peer.transition_ids))
+        scratch = max(scratch, 512 * cost["scratch_vertex_bound"])
+    if (visits > work.remaining_visits or scratch > work.remaining_bytes
+            or not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE, visits, scratch)):
+        return None
+    lower, upper = -math.inf, math.inf
+    registered = frozenset(traces)
+    origin = None
+    for edge, peer, sign in zip(direct, aggregate, (-1, 1), strict=True):
+        if (independent_spatial_support_count(traces, edge.trace_coordinates_px) < SPATIAL_SUPPORT_REGION_COUNT - 1
+                or independent_spatial_support_count(traces, peer.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT
+                or intersect_physical_line_regions(edge.physical_line_region, peer.physical_line_region) is None):
+            return None
+        for face in (edge, peer):
+            if (face.polarity != sign or not face.transition_ids or face.full_direction_interval_degrees is None
+                    or len(face.trace_coordinates_px) != len(face.transition_ids)):
+                return None
+            for key, trace in zip(face.transition_ids, face.trace_coordinates_px, strict=True):
+                point = raw.get(key)
+                if (point is None or point.polarity != sign or trace not in registered or point.trace_coordinate_px != trace
+                        or point.transition_id != key or origin is not None and origin != point.query_id):
+                    return None
+                origin = point.query_id
+            box = face.full_position_interval_px
+            guard = face.position_protection_interval_px
+            if guard is not None:
+                box = FiniteInterval(min(box.minimum, guard.minimum), max(box.maximum, guard.maximum))
+            projection = native_sequence_projection(box, face.full_direction_interval_degrees,
+                face.reference_trace_px, face.physical_line_region, domain)
+            if sign < 0:
+                lower = max(lower, projection.maximum)
+            else:
+                upper = min(upper, projection.minimum)
+    first, past = math.ceil(lower) + short, math.floor(upper) - short + 1
+    if not 0 < upper - lower <= maximum_gap or not 0 <= first < past <= shape[0] or past - first < 2 * short:
+        return None
+    return OpticalStockCorePlan(shape, (first, past), traces, short, optical_compartment_kernels(query))
+
+
+def unbound_stock_windows(query, shape, edges, raw, bands, resolutions, plans, maximum_gap, work):
+    """One common flank locates two dark bands. The other flank remains two separate observations."""
+    if not any(b.measurement_basis == Band.DIRECT_TRACE and
+               b.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT - 1 for b in bands):
+        return ()
+    size = len(bands) + len(resolutions) + len(plans) + len(query.trace_positions_px)
+    visits, scratch = 8192 + 512 * size + 64 * len(bands) * size, 16384 + 1024 * size
+    if (visits > work.remaining_visits or scratch > work.remaining_bytes
+            or not work.reserve(NativeCompartmentStage.STOCK_STRIP_PROFILE, visits, scratch)):
+        return ()
+    aliases = _aliases(resolutions)
+    standalone = {r.support_observation_id for r in resolutions if r.kind == Resolution.STANDALONE_EDGE}
+    direct, regional = {}, {}
+    for band in _material_bands(bands):
+        if not 0 < band.gap_interval_px.minimum <= band.gap_interval_px.maximum <= maximum_gap:
+            continue
+        pair = band.left_edge_observation_id, band.right_edge_observation_id
+        if (band.measurement_basis == Band.DIRECT_TRACE
+                and band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT - 1):
+            for side, key in enumerate(pair):
+                direct.setdefault((side, key), []).append(pair)
+        if (band.measurement_basis == Band.CROSS_HEIGHT_AGGREGATE
+                and band.material_support_region_count == SPATIAL_SUPPORT_REGION_COUNT):
+            for side, key in enumerate(pair):
+                if key in aliases and pair[1-side] in standalone:
+                    regional.setdefault((side, aliases[key]), []).append(pair)
+    requests = []
+    for anchor, candidates in regional.items():
+        if len(candidates) != 1 or len(direct.get(anchor, ())) != 1:
+            continue
+        pair, = direct[anchor]
+        other, = candidates
+        if len(set(pair + other)) != 4 or any(key not in edges for key in pair + other):
+            continue
+        plan = _paired_read_core(query, shape, tuple(edges[key] for key in pair),
+            tuple(edges[key] for key in other), raw, maximum_gap, work)
+        if plan is not None:
+            a, b = plan.core_interval
+            if all(b <= p.core_interval[0] or p.core_interval[1] <= a for _, p in plans):
+                side = 1 - anchor[0]
+                requests.append(UnboundStockWindow(pair, plan, other[side], side))
+    return tuple(requests)
+
+
+def unbound_stock_confirmed(requests, records):
+    """Never use an inferred optical continuation to close a role-disputed pair."""
+    return all(any(wall.original_face_pairs == (request.pair,) and wall.full_stock_barrier for wall in records)
+               for request in requests)
 
 
 def closed_dark_bands(rgb, groups, step, half_width):
