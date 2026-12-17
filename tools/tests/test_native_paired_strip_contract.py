@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, ObservationId
+from x5crop.domain import Box, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
@@ -63,7 +63,7 @@ class TerminalRibbonTest(unittest.TestCase):
             self.source[b.top:b.top+10, b.left:b.left+10] = 46000
             self.source[b.top+10:b.bottom, b.left+10:b.right] = 46000
         self.query = NS(trace_positions_px=self.traces, boundary_axis=BoundaryAxis.Y,
-                        boundary_axis_scale_px_per_mm=80.)
+                        boundary_axis_scale_px_per_mm=PositiveInterval.exact(80.))
         self.walls = (NS(sides=(NS(outward_rgb_minimum=(61000,)*3),)*2),)*2
 
     def read(self, pixels, saved=None, work=None):
