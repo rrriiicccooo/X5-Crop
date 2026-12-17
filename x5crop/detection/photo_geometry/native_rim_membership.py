@@ -113,14 +113,44 @@ def _partition_reduction(divider, scopes, original_ids, registered, cross_traces
                                   tuple(sorted(collisions, key=lambda pair: str(pair[0]))), groups, peak)
 
 
+def _uniform_end_reduction(divider, scopes, original_ids, registered, cross_traces, clearance):
+    texture = getattr(divider, 'separated_scenes', None)
+    if texture is None or not texture.uniform_ends or not texture.chain or not texture.regional.chains:
+        return None
+    peak = _plan(scopes, len(original_ids), 2) + 128*(len(cross_traces)+len(texture.uniform_ends))
+    if peak > max(scope.cache_temporary_bytes for scope in scopes):
+        return None
+    lattice = frozenset(cross_traces)
+    # A continuous rail may constrain an enclosing boundary even outside
+    # the photos. This test only concerns isolated, unqualified fragments.
+    protected = {b.observation_id for side in (registered.top_bindings, registered.bottom_bindings) for b in side
+                 if b.role_authorized or b.source_spanning_continuous or b.enclosing_pair_id is not None
+                 or b.coarse_native_constraint is not None or b.native_continuity_constraint is not None
+                 or b.coarse_side_fact is not None or b.coarse_side_track is not None
+                 or b.photo_domain_support is not None or b.coherent_role_support is not None}
+    collisions = []
+    for row in _weak_observations(scopes, original_ids, registered):
+        traces = row.trace_coordinates_px
+        if (row.observation_id not in protected and all(t in lattice for t in traces)
+                and any(end.contains(row, clearance) for end in texture.uniform_ends)):
+            collisions.append((row.observation_id, (traces[0], traces[-1])))
+    if not collisions:
+        return None
+    groups = project_rim_groups(scopes, {key for key, _ in collisions})
+    return RimMembershipReduction(divider.source_id, divider.lane_id, divider.query_id, None, (),
+                                  tuple(sorted(collisions, key=lambda pair: str(pair[0]))), groups, peak)
+
+
 def measured_rim_reduction(divider, scopes, original_ids, registered, scale, cross_traces):
     """Entire membership must be known before testing weak optional atoms."""
     optical = None if divider is None else divider.connected_optical
-    if optical is None or not scopes or any(scope.state != MembershipState.COMPLETE
+    if divider is None or not scopes or any(scope.state != MembershipState.COMPLETE
             or scope.anchor_policy != MembershipAnchorPolicy.FIXED_ALL for scope in scopes):
         return None
     clearance = (SPEC.inlier_minimum_threshold_mm * scale + 2 * SPEC.transition_gap_px(scale)
                  + LINE_REGION_ARITHMETIC_EPSILON_PX)
+    if optical is None:
+        return _uniform_end_reduction(divider, scopes, original_ids, registered, cross_traces, clearance)
     scene = getattr(optical, 'partition_scenes', None)
     if scene is not None:
         return _partition_reduction(divider, scopes, original_ids, registered, cross_traces, clearance, scene)

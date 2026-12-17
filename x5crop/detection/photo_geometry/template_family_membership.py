@@ -594,7 +594,7 @@ def membership_fit_batch_admitted(budgets, source_raw_pool_sizes):
 
 @dataclass(frozen=True, slots=True)
 class RimMembershipReduction:
-    """Paired terminal contacts or two original scene tiles refute a weak global role."""
+    """Original contacts, scene tiles or the uniform area beyond all photos refute a weak global role."""
 
     source_id: str
     lane_id: str

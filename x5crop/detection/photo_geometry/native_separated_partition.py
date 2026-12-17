@@ -13,6 +13,8 @@ from .native_film_material import paired_stock_color_planes
 from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, separated_scene_rays
 from .native_paired_partition_texture import PairedScanEnd, _terminal_reads, _texture_cells
 from .native_paired_roles import paired_scene_parents
+from .native_separated_regions import SeparatedRegionRead, read_separated_regions
+from .native_uniform_scan_end import UniformScanEnd, measure_uniform_end
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,8 +24,19 @@ class SeparatedPartitionRead:
     original_cells: tuple[str, ...] = ()
     confirmed: tuple[GuardedSceneRay, ...] = ()
     chain: tuple[ObservationId, ...] = ()
+    regional: SeparatedRegionRead | None = None
+    uniform_ends: tuple[UniformScanEnd, ...] = ()
 
     def __post_init__(self):
+        if self.uniform_ends and (self.regional is None or not self.regional.chains or len(self.ends) != 2
+                or len({u.high for u in self.uniform_ends}) != len(self.uniform_ends)
+                or any(u.edge_id != self.ends[int(u.high)].exterior_edge for u in self.uniform_ends)):
+            raise ValueError("a uniform terminal field needs the complete measured photo sequence")
+        if self.regional is not None and (not self.chain or self.regional.chains and (
+                len(self.regional.chains[0]) != len(self.chain)
+                or set(self.chain).intersection(r.scene_parent_id for c in (*self.regional.chains, self.regional.leading)
+                                             for r in c))):
+            raise ValueError("additional regional reads must preserve the original full chain")
         if (len(self.ends) != 2 or len(self.confirmed) > len(self.original_cells)
                 or self.original_cells and not self.donor_rgb_hex
                 or any(not ray.separate_from_stock for ray in self.confirmed)
@@ -99,7 +112,7 @@ def _donor(source, shape, query, stock, work, scratch, replay):
 
 def measure_separated_partition(source, shape, query, occupancy, inventory, walls, stock, template,
                                edges, raw, roles, work, *, replay=None):
-    """Only the existing interior width test consumes the new scene identities."""
+    """Only a complete original chain can prompt further checks of already bound roles."""
     geometry = inventory.geometry
     parts = geometry.compartments
     count = len(parts)
@@ -155,4 +168,14 @@ def measure_separated_partition(source, shape, query, occupancy, inventory, wall
     chain = _scene_chain(confirmed, count, template.frame_width_px.maximum, shape[1], SPEC.local_window_px(scale)//2)
     if not chain:
         return result, roles
-    return replace(result, chain=chain), replace(roles, paired_scene_parents=parents)
+    result = replace(result, chain=chain)
+    if edges and all(e.reference_trace_px == (shape[1]-1)*.5 for e in edges):
+        regional = read_separated_regions(source, shape, query, inventory, selected, cells, plan, result,
+            parents, template.frame_width_px, (planes, stock_limit, limits[0]), work, scratch,
+            None if replay is None else replay.regional)
+        result = replace(result, regional=regional)
+        if regional is not None and regional.chains:
+            uniform = measure_uniform_end(source, shape, query, result, template.frame_width_px, limits[0],
+                work, scratch, () if replay is None else replay.uniform_ends)
+            result = replace(result, uniform_ends=uniform)
+    return result, replace(roles, paired_scene_parents=parents)

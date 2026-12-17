@@ -1059,6 +1059,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     whole_photo_coverage = None
     end_partition = None
     texture_partition = None
+    separated_partition = None
     scene_partition = None
     confirmed_divider_faces = guarded.confirmed_divider_faces if guarded is not None and compartment is None else None
     scene_apertures = ()
@@ -1068,6 +1069,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if divider is not None:
             interior_scene_sides = divider.interior_scene_sides
             optical = divider.connected_optical
+            separated = divider.separated_scenes
+            if separated is not None and separated.chain and divider.roles == ordinal_roles:
+                separated_partition = divider
             if optical is not None:
                 if ordinal_roles is not None and ordinal_roles.connected_scene_sides and divider.roles == ordinal_roles:
                     scene_partition = divider
@@ -1165,7 +1169,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             check_measured_trace_domains=guarded is not None or end_partition is not None,
             paired_terminal_partition=end_partition is not None)
         spent += ordinal_work
-        bound_partition = end_partition or texture_partition
+        bound_partition = end_partition or texture_partition or separated_partition
         views = getattr(lane, 'sequence_polarity_views', None)
         baseline = () if views is None else views.baseline_observations
         if not conflicts and scene_partition is not None:
@@ -1179,8 +1183,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 spent += charge
                 if conflict is not None:
                     return (conflict,), spent
-            raster_read = bound_partition.connected_optical.raster_texture
-            if raster_read is not None or bound_partition.connected_optical.terminal_texture is not None:
+            connected = bound_partition.connected_optical
+            raster_read = None if connected is None else connected.raster_texture
+            if connected is not None and (raster_read is not None or connected.terminal_texture is not None):
                 stock = _raster_stock(bound_partition)
                 conflicts, charge = bound_partition.bound_scene_roles.interior_width_conflicts(
                     variants, raw_edges, transition_guard_px=transition_guard, work_limit=work_limit-spent,

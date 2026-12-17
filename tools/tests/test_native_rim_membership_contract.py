@@ -9,6 +9,7 @@ from x5crop.detection.photo_geometry.native_rim_membership import (
     _collision_traces, _scene_collision, measured_rim_reduction, validate_rim_membership,
 )
 from x5crop.detection.photo_geometry.native_rim_types import NativeRimRead, NativeRimRayPair
+from x5crop.detection.photo_geometry.native_uniform_scan_end import UniformScanEnd
 from x5crop.detection.photo_geometry.template_cross_model import CrossEvidence
 from x5crop.detection.photo_geometry.template_family_membership import (
     MembershipAnchorPolicy, MembershipState,
@@ -42,6 +43,44 @@ class RimMembershipContractTest(unittest.TestCase):
 
     def _proof(self):
         return measured_rim_reduction(self.divider, (self.scope,), self.ids, self.registered, 50., self.traces)
+
+    def test_uniform_end_only_excludes_isolated_weak_roles_outside_all_photo_domains(self):
+        end = UniformScanEnd(ObservationId("scan:end"), True, Box(82, 10, 180, 71), 9, (0, 40, 100))
+        self.divider.connected_optical = None
+        texture = self.divider.separated_scenes = Row(chain=('verified',), regional=Row(chains=(1, 2, 3)),
+                                                      uniform_ends=(end,))
+        self.row.role = BoundaryRole.TOP
+        self.binding.source_spanning_continuous = False
+        protected = ('enclosing_pair_id', 'native_continuity_constraint', 'coarse_native_constraint',
+                     'coarse_side_fact', 'coarse_side_track', 'photo_domain_support', 'coherent_role_support')
+        for key in protected:
+            setattr(self.binding, key, None)
+        proof = self._proof()
+        proof.validate_scopes((self.scope,))
+        self.assertEqual(proof.collisions, ((self.b, (20, 60)),))
+        self.assertIsNone(self._proof_when_limited(proof.peak_temporary_bytes-1))
+        for key in protected:
+            setattr(self.binding, key, 'preserve')
+            self.assertIsNone(self._proof())
+            setattr(self.binding, key, None)
+        self.binding.source_spanning_continuous = True
+        self.assertIsNone(self._proof())
+        self.binding.source_spanning_continuous = False
+        self.row.role = BoundaryRole.BOTTOM
+        self.assertIsNone(self._proof())
+        self.row.trace_position_intervals_px = (FiniteInterval(208, 215),)*3
+        self.assertEqual(self._proof(), proof)
+        self.row.trace_coordinates_px = (20, 41, 60)
+        self.assertIsNone(self._proof())
+        self.row.trace_coordinates_px = self.traces
+        texture.uniform_ends = (replace(end, box=Box(82, 12, 180, 71)),)
+        self.assertIsNone(self._proof())
+        texture.uniform_ends = (end,)
+        texture.regional.chains = ()
+        self.assertIsNone(self._proof())
+        texture.regional.chains = (1, 2, 3)
+        self.scope.anchor_observation_ids = (self.a, self.b)
+        self.assertIsNone(self._proof())
 
     def test_weak_global_role_needs_two_disjoint_scene_cells_and_both_extreme_intervals(self):
         raw = tuple(PartitionCrossCell(1, x, False, Box(18, x-3, 25, x+4), 'rgb', True) for x in self.traces)

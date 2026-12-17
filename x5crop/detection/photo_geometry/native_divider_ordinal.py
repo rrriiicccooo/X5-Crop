@@ -147,6 +147,13 @@ class DividerOrdinalMeasurement:
     @cached_property
     def bound_scene_roles(self):
         """Extra texture is limited to the complete bound-role envelope, never a Grid or same-ray vote."""
+        separated = self.separated_scenes
+        if separated is not None and separated.chain:
+            count = len(separated.chain)
+            interior = tuple(r for r in separated.confirmed if 1 < r.ordinal < count)
+            chains = () if separated.regional is None else separated.regional.chains
+            leading = () if not chains else tuple(r for r in separated.regional.leading if r.ordinal == 1)
+            return replace(self.roles, original_scene_rays=(*interior, *leading, *(r for c in chains for r in c)))
         texture = None if self.connected_optical is None else self.connected_optical.paired_texture
         raster = None if self.connected_optical is None else self.connected_optical.raster_texture
         terminal = None if self.connected_optical is None else self.connected_optical.terminal_texture
@@ -299,7 +306,11 @@ class DividerOrdinalMeasurement:
         if separated is not None:
             if (self.stock is None or self.paired_scenes is None or optical is not None
                     or common_exterior(self.dividers) is None or self.paired_scenes.shared_wall_cells
-                    or self.paired_scenes.geometry.unassigned or separated.chain and (
+                    or self.paired_scenes.geometry.unassigned or self.roles.original_scene_rays
+                    or separated.regional is not None and any(
+                        r.scene_parent_id in self.roles.paired_scene_parents
+                        for c in (*separated.regional.chains, separated.regional.leading) for r in c)
+                    or separated.chain and (
                         len(separated.chain) != len(self.partition.compartments) or not self.roles.paired_scene_parents)):
                 raise ValueError("separated scenes lost their complete measured stock partition")
             texture = separated if separated.chain else None
