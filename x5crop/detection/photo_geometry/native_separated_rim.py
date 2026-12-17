@@ -287,6 +287,10 @@ def measure_separated_rim(source, shape, width, query, template, traces, exterio
                      for j, x in enumerate(group))
         value = _paired_rim_height(rays, group, template, plan, require_unpaired_consistency=True)
         attempts.append(NativeRimHeightAttempt(width.first_ordinal+i, rays, value))
+    return consistent_rim_height(query, attempts, "separated-rim")
+
+
+def consistent_rim_height(query, attempts, origin):
     heights = [a for a in attempts if a.measured_height_px is not None]
     ids, height = (), None
     # Keep the first complete original pair, never a favourable intersection.
@@ -295,6 +299,6 @@ def measure_separated_rim(source, shape, width, query, template, traces, exterio
                        and heights[0].measured_height_px.maximum <= a.measured_height_px.maximum for a in heights[1:]):
         item = heights[0]
         height = item.measured_height_px
-        ids = tuple(ObservationId(f"{query.query_id}:separated-rim:{item.physical_ordinal}:{side}")
+        ids = tuple(ObservationId(f"{query.query_id}:{origin}:{item.physical_ordinal}:{side}")
                     for side in ("top", "bottom"))
     return NativeRimHeightRead(tuple(attempts), ids, height)

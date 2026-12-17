@@ -554,13 +554,15 @@ def _check_partition_sizes(proof, divider, edges):
     interior = divider.interior_size
     transverse = divider.transverse_size
     registered = divider.registered_scan
+    strip = None if optical is None else optical.strip_rim
     if (proof.guarded_enclosing is not None or registered is None and transverse is None and interior is None
             and bracketed is None and not measured and not divider.partition_width_ready
-            and divider.short_end_domain is None
+            and divider.short_end_domain is None and strip is None
             and (texture is None or not texture.scene_parents)):
         raise ValueError("phase members lost the complete independent partition")
     rim = (registered.rim if registered is not None else transverse.measured_transverse_rim if transverse is not None else
            interior.rim if interior is not None else bracketed.rim if bracketed is not None else separated.rim if measured else
+           strip if strip is not None else
            None if divider.partition_width_ready or divider.short_end_domain is not None else texture.rim_height)
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
@@ -615,8 +617,10 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
         removed = [(row.role_index, row.observation_id) for p in projections if p is not None
                    for row in p.projected_out_bindings]
         fits = _recorded_role_variants(producer, member)
-        retired, charge = divider.roles.refute_removed_faces(fits, set(removed), by_id,
-            transition_guard_px=guard, work_limit=member.work.native_removed_face_work_units)
+        retired, charge = (), 0
+        if removed:
+            retired, charge = divider.roles.refute_removed_faces(fits, set(removed), by_id,
+                transition_guard_px=guard, work_limit=member.work.native_removed_face_work_units)
         fit = step.previous_fit
         if (retired != member.refuted_removed_faces or charge != member.work.native_removed_face_work_units
                 or {(r.role_index, r.observation_id) for r in retired} != set(removed)

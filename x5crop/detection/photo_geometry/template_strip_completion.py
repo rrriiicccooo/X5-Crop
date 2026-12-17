@@ -16,23 +16,34 @@ def strip_recovery_cost(fit, edge_count, band_count, registered, traces):
 
 
 def strip_recovery_plan(fit, divider, bands, retired):
-    """A retired face is only a routing key. Both complete ordered pairs are required."""
-    if (len(retired) != 1 or fit.template.direction != 1 or divider.signed_strip_order is None
-            or divider.roles.direction != 1 or fit.frame_width_inference is not None
-            or fit.calibrated_nominal_grid_fit_state is None):
+    """Require both ordered pairs, including the faces already bound to each neighbour."""
+    if (len(retired) > 1 or fit.template.direction != 1 or divider.signed_strip_order is None
+            or divider.roles.direction != 1 or fit.frame_width_inference is not None):
         return None
     strip = divider.connected_optical.paired_strip
     keys = strip.band_ids
     roles = fit.role_bindings
-    index, wrong = next(iter(retired))
-    # The other face of this same wall must already occupy the rejected
-    # role. Never replace a retained binding, including a local one.
-    if (len(keys)+1 != fit.template.count or not 0 < index < len(roles)-1
-            or roles[index] is None or wrong in fit.bound_observation_ids):
+    if len(keys)+1 != fit.template.count:
         return None
-    other = index+1 if index % 2 else index-1
-    first = other - other % 2
-    if not 4 <= first <= len(roles)-6 or roles[first:first+2] != (None, None):
+    if retired:
+        index, wrong = next(iter(retired))
+        # The other face of this same wall must already occupy the
+        # rejected role. Never replace any retained binding.
+        if (fit.calibrated_nominal_grid_fit_state is None or not 0 < index < len(roles)-1
+                or roles[index] is None or wrong in fit.bound_observation_ids):
+            return None
+        other = index+1 if index % 2 else index-1
+        first = other - other % 2
+        if roles[first:first+2] != (None, None):
+            return None
+    else:
+        # Exactly one incomplete photo. The two opposing edges must
+        # already be independently present before this local pass.
+        slots = {i//2 for i, b in enumerate(roles) if b is None}
+        if len(slots) != 1:
+            return None
+        first = 2*next(iter(slots))
+    if not 4 <= first <= len(roles)-6:
         return None
     slot = first//2
     if any(not cell.intersected_ordinals or any(slot <= i <= slot+2 for i in cell.intersected_ordinals)
@@ -47,11 +58,12 @@ def strip_recovery_plan(fit, divider, bands, retired):
         return None
     ids = (left.left_edge_observation_id, left.right_edge_observation_id,
            right.left_edge_observation_id, right.right_edge_observation_id)
-    if (len(set(ids)) != 4 or ids[other-first+1] != wrong or ids[index-first+1] != roles[index].observation_id
+    if (len(set(ids)) != 4 or retired and ids[other-first+1] != wrong
+            or any(roles[i] is not None and roles[i].observation_id != key for i, key in enumerate(ids, first-1))
             or any(b.gap_interval_px.minimum <= 0 for b in (left, right))):
         return None
     wanted = tuple((i, k) for i, k in enumerate(ids, first-1) if roles[i] is None)
-    if len(wanted) != 3 or any(k in fit.bound_observation_ids for _, k in wanted):
+    if (retired and len(wanted) != 3 or any(k in fit.bound_observation_ids for _, k in wanted)):
         return None
     return (left.observation_id, right.observation_id), wanted
 
@@ -76,7 +88,7 @@ def recover_strip_faces(fit, wanted, inputs, preparation, partition, guard):
         bindings[role] = binding
     # Both neighbours and the recovered frame must be possible with the
     # original physical format. No favourable subset of observed sides.
-    first = wanted[1][0]//2 - 1
+    first = wanted[len(wanted)//2][0]//2 - 1
     width = fit.template.frame_width_px
     for i in range(2*first, 2*first+6, 2):
         a, b = bindings[i:i+2]
@@ -102,4 +114,4 @@ def measured_strip_faces(keys, roles, relations):
     ids = (left.end_edge_observation_id, left.next_start_edge_observation_id,
            right.end_edge_observation_id, right.next_start_edge_observation_id)
     items = tuple(enumerate(ids, 2*left.relation_ordinal-1))
-    return len(roles) == 3 and tuple(roles) in (items[:3], items[1:])
+    return tuple(roles) in (items[:3], items[1:], items[1:3], items[1:2], items[2:3])

@@ -26,7 +26,17 @@ class MeasuredStripCompletionTest(unittest.TestCase):
         fit = Record(template=Record(direction=1, count=5), role_bindings=bindings,
             calibrated_nominal_grid_fit_state=object(), frame_width_inference=None,
             bound_observation_ids=tuple(b.observation_id for b in bindings if b))
-        return strip_recovery_plan(fit, self.source, self.walls, {retired})
+        return strip_recovery_plan(fit, self.source, self.walls, set() if retired is None else {retired})
+
+    def test_intact_neighbours_can_supply_one_or_both_faces_of_one_interior(self):
+        for missing in ((4,), (5,), (4,5)):
+            wanted = tuple((i,k) for i,k in ((4,'start-3'), (5,'end-3')) if i in missing)
+            self.assertEqual(self.plan(None, missing=missing), (('wall-2','wall-3'), wanted))
+        for missing in ((), (0,), (3,4), (4,5,6), (4,7), (9,)):
+            self.assertIsNone(self.plan(None, missing=missing))
+        for index in (2,3,4,6,7):
+            self.assertIsNone(self.plan(None, missing=(5,), replacements={index:'other'}))
+        self.assertIsNone(self.plan(None, missing=(5,), replacements={0:'end-3'}))
 
     def test_only_the_independently_retired_opposite_between_verified_neighbours(self):
         self.assertEqual(self.plan(), (('wall-2','wall-3'), ((3,'end-2'),(4,'start-3'),(5,'end-3'))))
@@ -60,6 +70,10 @@ class MeasuredStripCompletionTest(unittest.TestCase):
         a, b = relation(2), relation(3)
         keys, roles = self.plan()
         self.assertTrue(measured_strip_faces(keys, roles, (a,b)))
+        self.assertTrue(measured_strip_faces(keys, roles[1:], (a,b)))
+        self.assertTrue(measured_strip_faces(keys, roles[2:], (a,b)))
+        self.assertFalse(measured_strip_faces(keys, roles[2:], (b,)))
+        self.assertFalse(measured_strip_faces(keys, roles[:1], (a,b)))
         self.assertFalse(measured_strip_faces(keys, roles, (a,)))
         self.assertFalse(measured_strip_faces(keys, roles, (a,replace(b,relation_ordinal=4))))
         self.assertFalse(measured_strip_faces(keys, roles, (a,replace(b,end_edge_observation_id=ObservationId('other')))))

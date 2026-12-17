@@ -776,8 +776,10 @@ photo has little texture, it traces the image from two textured areas to see whe
 region. It preserves your frame count and any blank exposures.
 It also checks the frame order against two distinct sets of image details to rule out arrangements that
 would cut into a photo or leave too little room for a full frame.
-If the end of one photo was mistaken for the start of the next, X5 Crop can check both dividers around
-the affected frame. The scan stays in review if the top or bottom edge is still uncertain.
+If an interior photo has a missing edge or an edge was assigned to its neighbor, X5 Crop can recheck
+both dividers around that photo. For bright images, it compares the scanner background, film base and
+image at the same locations to measure photo height. The strip stays in review if the crops might still
+cut into the top or bottom of any photo.
 If it can also measure photo height, X5 Crop checks the scanner background across the full width of both
 ends and checks the corners of every photo. It keeps any material that could belong to either adjacent photo
 in both crops. The whole strip can be exported automatically when the same fixed crops are safe for every

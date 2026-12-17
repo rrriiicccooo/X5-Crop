@@ -1973,11 +1973,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                          if fit.role_bindings[role] is not None and fit.role_bindings[role].observation_id == identity)
     cleared = retired | restored
     counterevidence_roles = tuple(sorted({role for role, _ in removed - cleared}))
-    # After an independently refuted face has been retired, the original
-    # neighbouring walls can verify the opposite assignment as local data.
+    # Both neighbouring walls can supply a missing interior. Any
+    # displacement must first have its own independent refutation.
     if (not gaps and propagation is not None and stock_band_completion is None and not work.stock_band_completion_work_units
             and texture_partition is not None and texture_partition.signed_strip_order is not None
-            and retired and removed == retired and direct_role_input_preparation is not None
+            and removed == retired and any(b is None for b in fit.role_bindings)
+            and direct_role_input_preparation is not None
             and local_partition == texture_partition.roles and material_qualification_bands is None):
         bands = phase_input.separator_bands
         roles = len(fit.role_bindings)
@@ -3322,7 +3323,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     if compartment_width is None and divider is not None:
         compartment_width = divider.width_evidence
     optical = None if divider is None else divider.connected_optical
-    rim = None if optical is None else optical.aperture_rim_height or optical.terminal_height
+    rim = None if optical is None else optical.aperture_rim_height or optical.terminal_height or optical.strip_rim
     if divider is not None and divider.separated_scenes is not None:
         rim = divider.separated_scenes.rim
     if divider is not None and divider.bracketed_size is not None:
