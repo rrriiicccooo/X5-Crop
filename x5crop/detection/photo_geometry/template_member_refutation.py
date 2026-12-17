@@ -16,6 +16,7 @@ from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_partition_anchor import PartitionAnchorConflict, PartitionReferenceConflict
 from .native_reserved_role import ReservedRoleConflict
+from .native_registered_contacts import RegisteredEntryConflict
 from .native_interior_pair_conflict import (
     InteriorGapConflict, InteriorPairConflict, TransverseCellConflict, TransverseContactConflict,
 )
@@ -38,7 +39,7 @@ class PhaseMemberPhysicalRefutation:
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
-                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict
+                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
                                       | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict, ...] = ()
 
     def __post_init__(self) -> None:
@@ -49,7 +50,7 @@ class PhaseMemberPhysicalRefutation:
                                              TerminalStockRoleRefutation, GuardedUnboundRoleRefutation,
                                              GuardedBoundRoleRefutation, PairedExteriorConflict, PairedInteriorWidthConflict,
                                              DividerSpanConflict, PartitionAnchorConflict, PartitionReferenceConflict,
-                                             StripeSceneConflict, ReservedRoleConflict, InteriorPairConflict,
+                                             StripeSceneConflict, ReservedRoleConflict, InteriorPairConflict, RegisteredEntryConflict,
                                              InteriorGapConflict, TransverseCellConflict, TransverseContactConflict))
                        for fact in self.compartment_role_conflicts)
                 or len(set(self.registered_partner_conflicts)) != len(self.registered_partner_conflicts)
@@ -72,7 +73,7 @@ def phase_member_physical_refutation(
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
-                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict
+                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
                                       | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict, ...] = (),
 ) -> PhaseMemberPhysicalRefutation | None:
     """Consume the member's own already evaluated physical owners, once.

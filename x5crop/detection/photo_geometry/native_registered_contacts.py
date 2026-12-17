@@ -150,6 +150,78 @@ def independent_end_relations(fit, walls, high):
     return True
 
 
+@dataclass(frozen=True, slots=True)
+class RegisteredEntryConflict:
+    scanner_id: ObservationId
+    width_ids: tuple[ObservationId, ...]
+    guard_px: int
+    exterior_end_px: float
+    measured_entry: FiniteInterval
+    measured_exit: FiniteInterval
+    latest_entry_px: float
+    latest_exit_px: float
+
+    def __post_init__(self):
+        if (not isinstance(self.scanner_id, ObservationId) or len(self.width_ids) != 4
+                or len(set(self.width_ids)) != 4 or self.scanner_id in self.width_ids
+                or any(not isinstance(x, ObservationId) for x in self.width_ids) or self.guard_px <= 0
+                or not all(map(math.isfinite, (self.latest_entry_px, self.latest_exit_px, self.exterior_end_px)))
+                or not self.latest_entry_px + self.guard_px + 1e-7 <
+                    min(self.exterior_end_px, self.measured_entry.minimum)
+                or not self.latest_exit_px + self.guard_px + 1e-7 < self.measured_exit.minimum
+                or self.measured_entry.maximum >= self.measured_exit.minimum):
+            raise ValueError("entry conflict requires separate scanner and photo measurements on both faces")
+
+
+def registered_entry_conflict(divider, variants, guard, work_limit):
+    """Test a wholly inferred leading slot against two faces and the actual scanner background."""
+    if not variants or getattr(divider, 'registered_texture', None) is None:
+        return None, 0
+    strip = divider.registered_strip
+    if (strip.fronts is None or strip.fronts.evidence is None or strip.rim is None
+            or strip.rim.measured_height_px is None):
+        return None, 0
+    first, second = strip.fronts.contacts[:2]
+    scanner = divider.terminal_scenes[0]
+    count = len(divider.dividers)+1
+    work = 1024 + 128*(len(scanner.profiles) + sum(len(c.trace_intervals)+len(c.region.vertices)
+        for c in (first, second)) + len(variants)*(count+sum(len(w.original_face_pairs) for w in divider.dividers)))
+    if work > work_limit:
+        return None, 0
+    height = divider.source_shape[1]
+    center = (height-1)*.5
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    stretch = math.hypot(1., slope)
+    exterior = min(len(p.outer_rows) for p in scanner.profiles)-.5
+    entry, end = (contact_extent(c, height) for c in (first, second))
+    widths = strip.fronts.evidence
+    # A negative cycle offset starts before the source origin for *every*
+    # legal period. Allow even the limiting origin, the full format tilt
+    # and half a pixel. The measured W belongs to this same first photo.
+    start_max = (height*.5)*slope + .5
+    end_max = max(p.width_px.maximum for p in widths.pairs) * stretch + .5*(1+slope)
+    for fit in variants:
+        phase = fit.phase_lattice_fit
+        if (fit.template.count != count or fit.template.direction != 1 or phase.direction != 1
+                or phase.authority.cycle_origin_px != 0. or phase.integer_slot_offset >= 0
+                or fit.role_bindings[:2] != (None, None) or not fit.phase_anchor_observation_ids
+                or any(b is not None and (b.line_evidence is None or b.line_evidence.reference_trace_px != center)
+                       for b in fit.role_bindings)
+                or not independent_end_relations(fit, divider.dividers, False)):
+            return None, work
+        outer, inner = fit.model_full_role_intervals_px[:2]
+        latest = max(phase.absolute_phase_interval_px.maximum, outer.maximum)
+        if latest >= -.5:
+            return None, work
+        widest = max(fit.template.frame_width_px.maximum, fit.pitch_fit.frame_width_px.maximum)
+        end_max = max(end_max, max(inner.maximum, latest + widest*stretch) + .5*(1+slope))
+    if (start_max + guard + 1e-7 >= min(exterior, entry.minimum)
+            or end_max + guard + 1e-7 >= end.minimum):
+        return None, work
+    return RegisteredEntryConflict(scanner.plan.observation_id, widths.separator_material_ids, guard, exterior,
+                                   entry, end, start_max, end_max), work
+
+
 def _independent_widths(contacts, transverse, physical, query, source_id):
     extents = tuple(contact_extent(c, transverse) for c in contacts)
     if any(a.maximum >= b.minimum for a, b in zip(extents, extents[1:])):

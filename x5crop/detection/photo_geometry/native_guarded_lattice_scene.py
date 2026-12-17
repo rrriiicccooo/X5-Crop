@@ -47,6 +47,7 @@ class GuardedBoundRoleRefutation:
     transition_ids: tuple[ObservationId, ...]
     variant_count: int
     witnesses: tuple[GuardedModelSceneWitness, ...]
+    joint_witnesses: tuple[GuardedModelSceneWitness, ...] = ()
 
     def __post_init__(self):
         increasing = bool(self.role_index % 2) == (self.direction > 0)
@@ -61,6 +62,21 @@ class GuardedBoundRoleRefutation:
                 or any(not item.scene.separate_from_stock or not _side_excludes_scene(
                     increasing, item.scene, item.projected_role_px, self.guard_px) for item in self.witnesses)):
             raise ValueError("bound role requires native transitions and three original scene witnesses")
+        if self.joint_witnesses:
+            all_six = self.witnesses + self.joint_witnesses
+            if (tuple(w.scene.region for w in self.joint_witnesses) != tuple(range(SPATIAL_SUPPORT_REGION_COUNT))
+                    or not _disjoint_columns(all_six)
+                    or any(w.scene.ordinal != self.witnesses[0].scene.ordinal or not w.scene.separate_from_stock
+                           or not _side_excludes_scene(increasing, w.scene, w.projected_role_px, self.guard_px)
+                           for w in self.joint_witnesses)):
+                raise ValueError("joint line test needs two disjoint original scene cells in every region")
+
+
+def _disjoint_columns(items):
+    cells = sorted((w.scene.cell.left, w.scene.cell.right) for w in items)
+    return (len({w.scene.scene_parent_id for w in items}) == len(items)
+            and len({w.scene.trace for w in items}) == len(items)
+            and all(a[1] <= b[0] for a, b in zip(cells, cells[1:])))
 
 
 def _side_excludes_scene(increasing, scene, interval, guard):
@@ -227,13 +243,21 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
 
 def bound_role_envelope(transverse, index, variants, edge, options):
     """Include every originating trace and every registered model at both reference positions."""
+    bounds = _bound_role_terms(transverse, index, variants, edge, options)
+    if not bounds:
+        return ()
+    measured, offset_lo, offset_hi = bounds
+    slope = max(math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)), measured)
+    return _angular_envelope(options, slope), slope, offset_lo, offset_hi
+
+
+def _bound_role_terms(transverse, index, variants, edge, options):
     options.append((edge.reference_trace_px, edge.full_position_interval_px))
     if edge.position_protection_interval_px is not None:
         options.append((edge.reference_trace_px, edge.position_protection_interval_px))
     positions, slopes = zip(*edge.physical_line_region.vertices, strict=True)
     options.append((edge.reference_trace_px, FiniteInterval(min(positions), max(positions))))
-    angle = max(SPEC.maximum_measurable_line_angle_degrees, abs(edge.full_direction_interval_degrees.minimum),
-                abs(edge.full_direction_interval_degrees.maximum))
+    angle = max(abs(edge.full_direction_interval_degrees.minimum), abs(edge.full_direction_interval_degrees.maximum))
     offset_lo = offset_hi = 0.
     for fit in variants:
         binding = fit.role_bindings[index]
@@ -254,7 +278,77 @@ def bound_role_envelope(transverse, index, variants, edge, options):
     if angle >= 90:
         return ()
     slope = max(math.tan(math.radians(angle)), *map(abs, slopes))
-    return _angular_envelope(options, slope), slope, offset_lo, offset_hi
+    return slope, offset_lo, offset_hi
+
+
+def _both_signs_excluded(options, slope, items, increasing, guard):
+    """A single edge can tilt either way, but cannot switch sign between cells."""
+    for origin, span in options:
+        for signed in (-slope, slope):
+            count = 0
+            for item in items:
+                cell = item.scene.cell
+                a = signed * (cell.left - .5 - origin)
+                b = signed * (cell.right - .5 - origin)
+                projected = FiniteInterval(span.minimum + min(0., a, b), span.maximum + max(0., a, b))
+                if _side_excludes_scene(increasing, item.scene, projected, guard):
+                    count += 1
+                    if count == 2:
+                        break
+            if count < 2:
+                return False
+    return True
+
+
+def registered_joint_witnesses(divider, index, variants, edge, guard):
+    """Keep the full tilt range for each origin, including every raw transition."""
+    if getattr(divider, 'registered_texture', None) is None or not variants:
+        return ()
+    strip = divider.registered_strip
+    roles = divider.bound_scene_roles
+    count = len(roles.compartments)
+    if (not 2 <= index < 2*count-2 or roles.direction != 1 or strip.fronts is None
+            or strip.fronts.evidence is None or strip.rim is None or strip.rim.measured_height_px is None
+            or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            or edge.full_direction_interval_degrees is None or edge.sequence_connection_constraint is not None
+            or edge.physical_line_region is None or not edge.transition_ids
+            or len(set(edge.transition_ids)) != len(edge.transition_ids)
+            or any(v.adjacency_relations or v.template.direction != 1 or v.template.count != count
+                   or v.role_bindings[index] is None or v.role_bindings[index].use != SequenceBindingUse.PHASE_ANCHOR
+                   for v in variants)):
+        return ()
+    raw = roles.positions_by_transition
+    if any(t not in raw for t in edge.transition_ids):
+        return ()
+    options = [raw[t] for t in edge.transition_ids]
+    if {x for x, _ in options} != set(edge.trace_coordinates_px):
+        return ()
+    terms = _bound_role_terms(divider.source_shape[1], index, variants, edge, options)
+    if not terms or terms[1:] != (0., 0.):
+        return ()
+    measured = terms[0]
+    slope = max(math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees)), measured)
+    options = tuple((x, FiniteInterval(p.minimum-.5, p.maximum+.5)) for x, p in options)
+    envelope = _angular_envelope(options, measured)
+    increasing = bool(index % 2)
+    selected = [[] for _ in range(SPATIAL_SUPPORT_REGION_COUNT)]
+    for scene in roles.scene_rays_by_ordinal.get(index//2 + 1, ()):
+        if not scene.separate_from_stock:
+            continue
+        projected = project_cell_box(envelope, measured, scene.cell)
+        if not _side_excludes_scene(increasing, scene, projected, guard):
+            continue
+        group = selected[scene.region]
+        group.append(GuardedModelSceneWitness(scene, projected))
+        group.sort(key=lambda w: -w.scene.cell.top if increasing else w.scene.cell.bottom)
+        del group[2:]
+    if any(len(group) != 2 for group in selected):
+        return ()
+    first, second = zip(*selected, strict=True)
+    items = first + second
+    if not _disjoint_columns(items) or not _both_signs_excluded(options, slope, items, increasing, guard):
+        return ()
+    return first, second
 
 
 def _registered_direct_parent(edge, baseline):
@@ -345,6 +439,16 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
         if witnesses:
             return GuardedBoundRoleRefutation(index, roles.direction, transition_guard_px,
                 edge.observation_id, edge.transition_ids, len(variants), witnesses), spent
+        if getattr(guarded, 'registered_texture', None) is not None and 2 <= index < 2*count-2:
+            extra = 256*len(rays) + 1024*(len(edge.transition_ids) + 4*len(variants)
+                                        + len(edge.physical_line_region.vertices) + 8)
+            if extra > work_limit-spent:
+                break
+            spent += extra
+            joint = registered_joint_witnesses(guarded, index, variants, edge, transition_guard_px)
+            if joint:
+                return GuardedBoundRoleRefutation(index, roles.direction, transition_guard_px,
+                    edge.observation_id, edge.transition_ids, len(variants), *joint), spent
     return None, spent
 
 

@@ -18,8 +18,10 @@ from x5crop.detection.photo_geometry.native_aperture_compartments import NativeA
 from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
 from x5crop.detection.photo_geometry.native_guarded_lattice_scene import (
     GuardedBoundRoleRefutation, GuardedUnboundRoleRefutation, guarded_bound_role_witnesses,
+    registered_joint_witnesses,
 )
 from x5crop.detection.photo_geometry.native_material_compartments import NativeCompartmentRoleRefutation
+from x5crop.detection.photo_geometry.native_registered_contacts import RegisteredEntryConflict, registered_entry_conflict
 from x5crop.detection.photo_geometry.native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from x5crop.detection.photo_geometry.coarse_strip_support import CoarseStripSupport
 from x5crop.detection.photo_geometry.source_geometry import SourceScanGeometry
@@ -356,7 +358,8 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
                         or not (native.maximum < expected.minimum or expected.maximum < native.minimum)):
                     raise ValueError("guarded role conflict changed its measured wall or original trace")
     claims = tuple((member, conflict) for member in proof.members for conflict in member.compartment_role_conflicts
-                   if isinstance(conflict, (GuardedUnboundRoleRefutation, GuardedBoundRoleRefutation)))
+                   if isinstance(conflict, (GuardedUnboundRoleRefutation, GuardedBoundRoleRefutation,
+                                            RegisteredEntryConflict)))
     if not claims:
         return
     if guarded is None and (divider is None or any(
@@ -381,6 +384,14 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
             edges[key] = line.edge
     for member, conflict in claims:
         source = original_members[member.scope_id, member.record_ordinal]
+        if isinstance(conflict, RegisteredEntryConflict):
+            if divider is None or guarded is not None or width_scale is None:
+                raise ValueError("registered entry conflict lost its original source")
+            expected, _ = registered_entry_conflict(divider, _recorded_role_variants(source, member),
+                spec.local_window_px(width_scale)//2, member.work.native_compartment_check_work_units)
+            if conflict != expected:
+                raise ValueError("leading slot conflict changed a phase, measured face or scanner edge")
+            continue
         index = conflict.role_index // 2
         ordinal = index + 1 if roles.direction > 0 else count - index
         if (not 0 <= index < count or conflict.direction != roles.direction
@@ -403,6 +414,11 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
                         if material is not None or divider is not None and (
                             divider.roles.reserved_prefix or getattr(divider, 'registered_texture', None) is not None)
                         else (source.input_fit,))
+            if conflict.joint_witnesses:
+                expected = registered_joint_witnesses(owner, conflict.role_index, variants, edge, conflict.guard_px)
+                if expected != (conflict.witnesses, conflict.joint_witnesses):
+                    raise ValueError("registered joint line changed a measured cell or allowed tilt")
+                continue
             minimum = guarded_bound_role_witnesses(owner, conflict.role_index, variants, edge,
                 tuple(item.scene for item in conflict.witnesses), conflict.guard_px)
             if (not minimum or any(stated.projected_role_px.minimum > raw.projected_role_px.minimum

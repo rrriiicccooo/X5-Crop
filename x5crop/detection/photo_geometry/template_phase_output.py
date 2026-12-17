@@ -35,6 +35,7 @@ from .native_guarded_lattice_scene import (
 from .native_guarded_scene_aperture import GuardedSceneApertureFace, guarded_scene_aperture_supports
 from .native_compartment_output import _cover_measured_intervals
 from .native_material_compartments import NativeCompartmentRoleRefutation
+from .native_registered_contacts import RegisteredEntryConflict, registered_entry_conflict
 from .native_ordinal_role_evidence import local_binding_partition, ordinal_role_check_work
 from .native_partition_anchor import (
     PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes, refute_partition_anchor,
@@ -531,9 +532,12 @@ def _member_retained_bytes(proof, role_count):
         + sum(1024 + 64 * len(item.anchor_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedUnboundRoleRefutation, InteriorPairConflict)))
         + sum(2048 for item in proof.compartment_role_conflicts
-              if isinstance(item, (InteriorGapConflict, TransverseCellConflict, TransverseContactConflict)))
+              if isinstance(item, (InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
+                                   RegisteredEntryConflict)))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
+        + sum(1024 for item in proof.compartment_role_conflicts
+              if isinstance(item, GuardedBoundRoleRefutation) and item.joint_witnesses)
         + sum(3072 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (PartitionReferenceConflict, StripeSceneConflict, ReservedRoleConflict)))
         + sum(4096 + 512*len(item.crossing.traces) if isinstance(item, PairedInteriorWidthConflict)
@@ -863,7 +867,7 @@ class PhaseMemberOutputProof:
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
-                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict
+                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
                                       | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
@@ -1337,6 +1341,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     return conflicts, spent
             contradiction, charge = refute_guarded_bound_roles(bound_partition, variants, raw_edges,
                 transition_guard_px=transition_guard, work_limit=work_limit - spent, baseline=baseline)
+            if (contradiction is None and registered_partition is not None
+                    and variants[0].phase_lattice_fit.integer_slot_offset < 0):
+                spent += charge
+                contradiction, charge = registered_entry_conflict(registered_partition, variants,
+                    transition_guard, work_limit-spent)
             return (() if contradiction is None else (contradiction,)), spent + charge
         if conflicts or guarded is None:
             return conflicts, spent
