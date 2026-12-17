@@ -23,6 +23,7 @@ from x5crop.detection.photo_geometry import template_adjacency_topology as topol
 from x5crop.detection.photo_geometry import template_residual as residual_owner
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryEvidenceState, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
 from x5crop.detection.photo_geometry.native_separator_rails import (
+    _read_separator_rails, NativeSeparatorRailRead,
     observe_separator_rails, plan_separator_rails, replay_separator_rails,
 )
 from x5crop.detection.photo_geometry.observation_types import (
@@ -253,6 +254,47 @@ class FullSeparatorGapContractTest(unittest.TestCase):
 
         raster[7:16] = 1000
         self.assertIsNone(observe_separator_rails(raster, plan))
+
+    def test_joint_channels_need_two_connected_luma_faces_and_all_original_columns(self):
+        case = _case(end_physical=(99., 125.), start_physical=(114., 140.))
+        raw = {point.transition_id: point for point in case.raw}
+        measurement = phase_sequence_measurement(
+            'full-gap-native', FiniteInterval(0., 300.), trace_positions_px=tuple(range(0, 23, 2)),
+        )
+        plan = plan_separator_rails(case.band, *case.edges[1:3], raw, measurement.query,
+                                    trace_interval=(0, 72), coordinate_length=301)
+        # The green gradient broadens the luma response. The red and blue
+        # transitions remain on the two original faces of the dark band.
+        rgb = np.full((72, 301, 3), 42000, dtype=np.uint16)
+        rgb[:, 110:128] = 1000
+        rgb[:, 110:128, 1] += (np.maximum(np.abs(np.arange(18)-8)-2, 0)*640).astype(np.uint16)
+        rgb[24:] = 1000
+        initial = _read_separator_rails(rgb, plan, False)
+        self.assertEqual(initial, NativeSeparatorRailRead(plan, None))
+        read = _read_separator_rails(rgb, plan, True)
+        proof = read.observation
+        self.assertTrue(read.checked_channels)
+        self.assertGreater(proof.gap_across_lane_px.minimum, 0.)
+        self.assertTrue(proof.gap_at_reference_px.contains(18.))
+        self.assertEqual(replay_separator_rails(proof, plan), proof)
+        self.assertEqual(read.value_visit_bound, initial.value_visit_bound + plan.channel_visits)
+        self.assertEqual(read.temporary_byte_bound, initial.temporary_byte_bound + plan.channel_bytes)
+        left, right = proof.channel_masks
+        for altered in ((), (left,), (left[:2], right), (right, left),
+                        (('0'*len(left[0]), *left[1:]), right)):
+            with self.assertRaises(ValueError):
+                replay_separator_rails(replace(proof, channel_masks=altered), plan)
+        with self.assertRaises(ValueError):
+            replace(read, checked_channels=False)
+        for channel in range(3):
+            damaged = rgb.copy()
+            damaged[9:12, :, channel] = 42000
+            if channel == 1:
+                damaged[9:12, 110:128, 0] = 1000 + 4*(rgb[9:12, 110:128, 1]-1000)
+            failed = _read_separator_rails(damaged, plan, True)
+            self.assertIsNone(failed.observation)
+            self.assertTrue(failed.checked_channels)
+            self.assertEqual(failed.value_visit_bound, read.value_visit_bound)
 
     def test_native_same_trace_bound_reaches_both_consumers_without_moving_either_role(self):
         case = _case(end_physical=(108.0,130.0),start_physical=(124.0,138.0))

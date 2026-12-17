@@ -89,6 +89,7 @@ from .template_phase_observations import _refine_local_role_bindings
 from .template_initial_projection import (
     PhaseMemberInitialProjection, initial_mapping_allowed, initial_projection_bounds, initial_projection_retained_bytes,
     material_pair_candidate, measured_stripe_anchor, original_measurement_scope, registered_inputs_match,
+    signed_strip_grid_candidate, signed_strip_grid_work,
 )
 from .template_phase_projection import (
     CandidateProjectionWork, CandidateProjectionWorkBoundError, candidate_projection_work_bound,
@@ -1639,6 +1640,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 gaps.append(PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED)
         return result()
     if (unprojected and registered is None and material_qualification_bands is None
+            and texture_partition is not None and texture_partition.signed_strip_order is not None):
+        current = next((s for s in lane.phase_competition.competition_scopes
+                        if s.scope_id == lane.phase_competition.current_competition_scope_id), None)
+        if signed_strip_grid_candidate(member.input_fit, current, texture_partition, registered_input.separator_bands):
+            registered = current
+    if (unprojected and registered is None and material_qualification_bands is None
             and (transverse_scan or separated_partition is not None and separated_partition.separated_size_ready)):
         # The early mapping keeps its original bindings. Recompute its own
         # projection now that the same source has registered native observations.
@@ -3131,6 +3138,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     registration = None
     strip_registration = None
     divider = getattr(lane, 'native_divider_ordinals', None)
+    if material_qualification_bands is None and getattr(divider, 'signed_strip_order', None) is not None:
+        partition_work += signed_strip_grid_work(scopes, len(lane.phase_input.separator_bands))
     if material_qualification_bands is None and getattr(divider, 'registered_scan', None) is not None:
         strip_registration, cost = registered_strip_scope(scopes, lane.phase_competition.current_competition_scope_id, divider)
         partition_work += cost

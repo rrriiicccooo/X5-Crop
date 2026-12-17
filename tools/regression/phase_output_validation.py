@@ -580,7 +580,7 @@ def _check_partition_sizes(proof, divider, edges):
 def _check_initial_projections(lane, proof, divider, read_proof, edges):
     from x5crop.detection.photo_geometry.template_initial_projection import (
         initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, measured_stripe_anchor,
-        original_measurement_scope,
+        original_measurement_scope, signed_strip_grid_candidate, signed_strip_grid_work,
     )
     from x5crop.detection.photo_geometry.template_material_pair import measure_material_pair, pair_check_bounds
     from x5crop.detection.photo_geometry.template_phase_output import (
@@ -633,7 +633,8 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
                         or stage.calibrated_nominal_grid_fit_state.optical_compartment_limits != expected.limits):
                     raise ValueError("later projection lost the registered strip constraints")
         return cost
-    measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None)
+    signed = divider is not None and divider.signed_strip_order is not None
+    measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None or signed)
     interior = divider is not None and divider.interior_size is not None
     if not measured and not interior and (raster is None or not raster.scene_parents):
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
@@ -643,6 +644,9 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
     prior, cost = ((None, 0) if measured or interior else
                    original_measurement_scope(proof.scopes, lane['current_competition_scope_id']))
     baseline = bands = None
+    if signed:
+        bands = tuple(read_proof(row, SeparatorBandObservation) for row in lane['separator_bands'])
+        cost = signed_strip_grid_work(proof.scopes, len(bands))
     for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
         refit = member.adjacency_propagation
         if refit is not None:
@@ -661,6 +665,8 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
         attempt = member.initial_projection
         registered = prior if initial_mapping_allowed(scope, producer, prior) else current
         expected = initial_mapping_allowed(scope, producer, registered)
+        if signed and expected:
+            expected = signed_strip_grid_candidate(producer.input_fit, registered, divider, bands)
         pair = None if attempt is None else attempt.protected_pair
         if member.work.material_pair_work_units:
             if (measured or not material_pair_candidate(scope, producer, registered, interior=interior)
@@ -725,7 +731,7 @@ def read_common_phase_selection(lane, *, read_proof):
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
     measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
-                or divider.registered_scan is not None
+                or divider.registered_scan is not None or divider.signed_strip_order is not None
                 or divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))
     if measured or divider is not None and divider.registered_texture is not None or optical is not None and (divider.partition_width_ready or

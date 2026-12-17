@@ -750,6 +750,8 @@ When the scan clearly shows both strip ends and the internal dividers, the progr
 using the first and last frames. Unresolved top or bottom edges or uncertain frame identity keep the entire scan in review.
 If only one side of a divider is clear, the program checks whether that edge connects to the photo side of the film
 base. This helps distinguish the boundary from isolated spots inside the divider.
+For a narrow divider, the program can also check the red, green and blue channels to see whether the two
+edges stay apart all the way across the strip.
 When a dark area of a photo blends into a divider, the program checks whether the film base runs across the strip
 and looks for image texture in different parts of each frame. If the top and bottom edges are unclear in the
 middle frames, it can also follow the film base and measure photo height at several points in the first and

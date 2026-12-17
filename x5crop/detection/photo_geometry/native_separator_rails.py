@@ -84,6 +84,15 @@ class NativeSeparatorRailPlan:
         return 160 * self.raster_size + 128 * (trace_cells + 1) ** 2
 
     @property
+    def channel_visits(self):
+        cells = (self.trace_interval[1] - self.trace_interval[0]) // self.trace_stride
+        return 192*self.raster_size + 512*(cells+1)**2
+
+    @property
+    def channel_bytes(self):
+        return 128*self.raster_size + 65536
+
+    @property
     def temporary_byte_bound(self) -> int:
         return 72 * self.raster_size + 65536 + self.metadata_byte_bound
 
@@ -101,21 +110,33 @@ class NativeSeparatorRailObservation:
     right_region: PhysicalLineRegion
     gap_at_reference_px: FiniteInterval
     gap_across_lane_px: FiniteInterval
+    channel_masks: tuple[tuple[str, ...], ...] = ()
 
     @property
     def retained_byte_bound(self) -> int:
         vertices = len(self.left_region.vertices) + len(self.right_region.vertices)
-        return 8192 + 128 * vertices + len(self.left_mask) + len(self.right_mask)
+        return (8192 + 128 * vertices + len(self.left_mask) + len(self.right_mask)
+                + sum(len(item) for side in self.channel_masks for item in side))
 
 
 @dataclass(frozen=True, slots=True)
 class NativeSeparatorRailRead:
     plan: NativeSeparatorRailPlan
     observation: NativeSeparatorRailObservation | None
+    checked_channels: bool = False
 
     def __post_init__(self) -> None:
-        if self.observation is not None and self.observation.plan != self.plan:
+        if (type(self.checked_channels) is not bool or self.observation is not None and (
+                self.observation.plan != self.plan or bool(self.observation.channel_masks) != self.checked_channels)):
             raise ValueError("native separator read changed its scoped request")
+
+    @property
+    def value_visit_bound(self):
+        return self.plan.value_visit_bound + (self.plan.channel_visits if self.checked_channels else 0)
+
+    @property
+    def temporary_byte_bound(self):
+        return self.plan.temporary_byte_bound + (self.plan.channel_bytes if self.checked_channels else 0)
 
     @property
     def retained_byte_bound(self) -> int:
@@ -156,7 +177,7 @@ class NativeSeparatorRailStage:
 
     @property
     def value_visit_bound(self) -> int:
-        return (self.planning_value_visits + sum(read.plan.value_visit_bound for read in self.reads)
+        return (self.planning_value_visits + sum(read.value_visit_bound for read in self.reads)
                 + sum(read.value_visit_bound for read in self.frame_reads))
 
     @property
@@ -167,7 +188,10 @@ class NativeSeparatorRailStage:
     def source_peak_bytes(self) -> int:
         live = self.persistent_input_bytes + self.planning_bytes + 4096
         peak = live
-        for read in (*self.reads,*self.frame_reads):
+        for read in self.reads:
+            peak = max(peak, live + read.temporary_byte_bound)
+            live += read.retained_byte_bound
+        for read in self.frame_reads:
             peak = max(peak, live + read.plan.temporary_byte_bound)
             live += read.retained_byte_bound
         return max(peak, live)
@@ -234,7 +258,11 @@ def _original_anchor_slice(plan, trace, interval, height):
 
 def _select_native_rail(response, plan, parent):
     allowed = _projected_rows(plan,parent)
-    components,_ = label(allowed[:,None] & (-parent.polarity*response >= NATIVE_CODE))
+    return _anchored_component(allowed[:,None] & (-parent.polarity*response >= NATIVE_CODE), plan, parent)
+
+
+def _anchored_component(mask, plan, parent):
+    components,_ = label(mask)
     required = None
     for trace, interval in parent.original_samples:
         sample = _original_anchor_slice(plan,trace,interval,components.shape[0])
@@ -254,7 +282,6 @@ def _constrain_existing_rail(mask, plan, parent):
     if not all(np.any(mask[_original_anchor_slice(plan,trace,interval,mask.shape[0])])
                for trace,interval in parent.original_samples):
         return None
-    x0 = plan.coordinate_interval[0]+plan.kernel
     y0 = plan.trace_interval[0]
     span = set()
     registered = plan.registered_traces
@@ -264,7 +291,12 @@ def _constrain_existing_rail(mask, plan, parent):
     split = spatial_region_trace_ordinals(registered)
     if any(sum(int(index) in span for index in region) <= len(region)//2 for region in split):
         return None
-    original = parent.original_region
+    return _clip_rail(mask, plan, parent.original_region)
+
+
+def _clip_rail(mask, plan, original):
+    x0 = plan.coordinate_interval[0]+plan.kernel
+    y0 = plan.trace_interval[0]
     vertices = original.vertices
     guard = (plan.trace_stride-1)/2*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     for column in np.flatnonzero(mask.any(axis=0)):
@@ -285,22 +317,67 @@ def _gap(left, right, trace):
     return FiniteInterval(b.minimum-a.maximum,b.maximum-a.minimum)
 
 
-def _assemble_observation(plan, left_mask, right_mask):
-    if np.any(left_mask & right_mask):
+def _channel_region(plan, parent, mask, original, encoded):
+    if len(encoded) != 3:
+        raise ValueError("separator lost a channel of its original rail")
+    common = mask.copy()
+    for data in encoded:
+        channel = _unpack(data, mask.shape)
+        if np.any(channel & ~mask):
+            raise ValueError("channel support escaped its original luminance rail")
+        common &= channel
+    connected = _anchored_component(common, plan, parent)
+    if connected is None or any(not connected[:, (t-plan.trace_interval[0])//plan.trace_stride].any()
+                                for t in plan.registered_traces):
         return None
+    # Keep all agreeing responses on a measured column, including islands
+    # beside the component. Start with every original luminance constraint.
+    return _clip_rail(common & connected.any(axis=0), plan, original)
+
+
+def _channel_masks(patch, plan, left, right):
+    rows = patch.reshape(len(patch), -1, plan.trace_stride, 3)
+    response = _signed_flank_contrast(np.median(rows, axis=2), plan.kernel)
+    return tuple(tuple(_pack(mask & (-parent.polarity*response[:, :, k] >= NATIVE_CODE))
+                       for k in range(3)) for parent, mask in ((plan.left, left), (plan.right, right)))
+
+
+def _gaps(plan, left, right):
+    central = _gap(left,right,left.reference_trace_px)
+    sides = tuple(_gap(left,right,trace-.5) for trace in plan.lane_trace_interval)
+    return central, FiniteInterval(min(part.minimum for part in sides),max(part.maximum for part in sides))
+
+
+def _read_pair(plan, left_mask, right_mask, *, patch=None, recorded=()):
+    if np.any(left_mask & right_mask):
+        return NativeSeparatorRailRead(plan, None)
     left = _constrain_existing_rail(left_mask,plan,plan.left)
     right = _constrain_existing_rail(right_mask,plan,plan.right)
     if left is None or right is None:
-        return None
-    central = _gap(left,right,left.reference_trace_px)
-    sides = tuple(_gap(left,right,trace-.5) for trace in plan.lane_trace_interval)
-    across = FiniteInterval(min(part.minimum for part in sides),max(part.maximum for part in sides))
-    if across.minimum <= 0. or central.minimum <= 0.:
-        return None
-    return NativeSeparatorRailObservation(plan,_pack(left_mask),_pack(right_mask),left,right,central,across)
+        return NativeSeparatorRailRead(plan, None)
+    central, across = _gaps(plan, left, right)
+    if central.minimum <= 0.:
+        return NativeSeparatorRailRead(plan, None)
+    channels = ()
+    if across.minimum <= 0.:
+        if patch is None and not recorded:
+            return NativeSeparatorRailRead(plan, None)
+        channels = recorded if patch is None else _channel_masks(patch, plan, left_mask, right_mask)
+        if len(channels) != 2:
+            raise ValueError("separator lost one original face")
+        left = _channel_region(plan, plan.left, left_mask, left, channels[0])
+        right = _channel_region(plan, plan.right, right_mask, right, channels[1])
+        if left is None or right is None:
+            return NativeSeparatorRailRead(plan, None, True)
+        central, across = _gaps(plan, left, right)
+        if across.minimum <= 0. or central.minimum <= 0.:
+            return NativeSeparatorRailRead(plan, None, True)
+    result = NativeSeparatorRailObservation(plan, _pack(left_mask), _pack(right_mask), left, right,
+                                            central, across, channels)
+    return NativeSeparatorRailRead(plan, result, bool(channels))
 
 
-def observe_separator_rails(source_rgb, plan):
+def _read_separator_rails(source_rgb, plan, allow_channels):
     raster = source_rgb.transpose(1,0,2) if plan.boundary_axis == BoundaryAxis.X else source_rgb
     x0,x1 = plan.coordinate_interval
     y0,y1 = plan.trace_interval
@@ -310,8 +387,12 @@ def observe_separator_rails(source_rgb, plan):
     left = _select_native_rail(response,plan,plan.left)
     right = _select_native_rail(response,plan,plan.right)
     if left is None or right is None:
-        return None
-    return _assemble_observation(plan,left,right)
+        return NativeSeparatorRailRead(plan, None)
+    return _read_pair(plan, left, right, patch=raster[x0:x1,y0:y1] if allow_channels else None)
+
+
+def observe_separator_rails(source_rgb, plan):
+    return _read_separator_rails(source_rgb, plan, True).observation
 
 
 def replay_separator_rails(observation, plan):
@@ -322,7 +403,7 @@ def replay_separator_rails(observation, plan):
     shape = (x1-x0-2*plan.kernel+1,(y1-y0)//plan.trace_stride)
     left = _unpack(observation.left_mask,shape)
     right = _unpack(observation.right_mask,shape)
-    expected = _assemble_observation(plan,left,right)
+    expected = _read_pair(plan, left, right, recorded=observation.channel_masks).observation
     if observation != expected:
         raise ValueError("native separator lost its complete same-trace signed interval")
     return expected
@@ -336,7 +417,7 @@ def prepare_registered_separator_rails(
         field.source_id,field.source_extent,bands,edges,transitions,query,
         trace_interval=trace_interval,maximum_value_visits=maximum_value_visits,
         maximum_temporary_bytes=maximum_temporary_bytes,persistent_input_bytes=persistent_input_bytes,
-        observe=lambda plan: observe_separator_rails(field.source_rgb,plan),
+        observe=lambda plan, available: _read_separator_rails(field.source_rgb, plan, available),
         observe_frame=lambda plan: observe_frame_rail(field,plan),
     )
 
@@ -372,12 +453,13 @@ def _compile_separator_rail_stage(
         # the failed observation and a successful prefix keep their charges.
         if plan.value_visit_bound > remaining or live+plan.temporary_byte_bound > maximum_temporary_bytes:
             continue
-        observation = observe(plan)
-        read = NativeSeparatorRailRead(plan,observation)
-        if read.retained_byte_bound > plan.temporary_byte_bound:
+        available = (plan.value_visit_bound + plan.channel_visits <= remaining and
+                     live + plan.temporary_byte_bound + plan.channel_bytes <= maximum_temporary_bytes)
+        read = observe(plan, available)
+        if read.retained_byte_bound > read.temporary_byte_bound or read.checked_channels and not available:
             raise ValueError("native separator observation exceeded its reserved storage")
         reads.append(read)
-        remaining -= plan.value_visit_bound
+        remaining -= read.value_visit_bound
         live += read.retained_byte_bound
     frame_reads = []
     direction_qualified=False
@@ -404,11 +486,13 @@ def replay_registered_separator_rails(
     recorded = iter(stage.reads)
     frame_recorded = iter(stage.frame_reads)
 
-    def observe(plan):
+    def observe(plan, available):
         read = next(recorded,None)
         if read is None or read.plan != plan:
             raise ValueError("native separator stage lost an originally admitted band")
-        return None if read.observation is None else replay_separator_rails(read.observation,plan)
+        if read.observation is not None:
+            replay_separator_rails(read.observation,plan)
+        return read
 
     def observe_frame(plan):
         read = next(frame_recorded,None)

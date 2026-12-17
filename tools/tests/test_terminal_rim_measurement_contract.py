@@ -12,7 +12,9 @@ from x5crop.detection.photo_geometry.native_raster_rim_height import _RimPlan
 from x5crop.detection.photo_geometry.native_terminal_rim_measurement import (
     TerminalRimHeightRead, TerminalRimSection, _attached_stock, _full_support, _measured_contact,
 )
-from x5crop.detection.photo_geometry.template_initial_projection import first_grid_available, original_measurement_scope
+from x5crop.detection.photo_geometry.template_initial_projection import (
+    first_grid_available, original_measurement_scope, signed_strip_grid_candidate,
+)
 from x5crop.detection.photo_geometry.template_model import SequenceBindingUse
 
 
@@ -99,6 +101,27 @@ class MeasurementScopeTest(unittest.TestCase):
         prior.state = EvidenceState.SUPPORTED
         prior.template_id = 'foreign'
         self.assertFalse(first_grid_available(fit, measured))
+
+    def test_early_grid_uses_only_its_own_two_faces_at_the_measured_ordinal(self):
+        prior = Record(template_id='strip', state=EvidenceState.SUPPORTED)
+        registered = Record(source_domain=Record(native_ordinal_roles='order'), phase_authority_px=None,
+                            adjacency_relations=(), input_context=Record(calibrated_nominal_grid_prior=prior))
+        divider = Record(signed_strip_order='confirmed', source_id='source', roles='order',
+                         connected_optical=Record(paired_strip=Record(band_ids=('a', 'b'))))
+        end, start = (Record(use=SequenceBindingUse.PHASE_ANCHOR, observation_id=k) for k in ('end', 'start'))
+        fit = Record(template=Record(template_id='strip', count=3, direction=1), adjacency_relations=(),
+                     calibrated_nominal_grid_fit_state=None, frame_width_inference=None,
+                     role_bindings=(None, end, start, None, None, None))
+        band = Record(observation_id='a', left_edge_observation_id='end', right_edge_observation_id='start',
+                      native_gap_bound=Record(source_id='source'))
+        self.assertTrue(signed_strip_grid_candidate(fit, registered, divider, (band,)))
+        for key, value in (('observation_id', 'b'), ('native_gap_bound', None),
+                           ('native_gap_bound', Record(source_id='another')), ('left_edge_observation_id', 'other'),
+                           ('right_edge_observation_id', 'end')):
+            other = Record(**{**vars(band), key: value})
+            self.assertFalse(signed_strip_grid_candidate(fit, registered, divider, (other,)))
+        divider.signed_strip_order = None
+        self.assertFalse(signed_strip_grid_candidate(fit, registered, divider, (band,)))
 
     def test_empty_constrained_scope_keeps_only_one_matching_measurement_source(self):
         data = Record(sequence_measurement_query_ids=('source',), contact_observation_ids=(),

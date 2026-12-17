@@ -65,6 +65,33 @@ def first_grid_available(fit, registered):
             and any(fit.role_bindings[j:j+2] == (None, None) for j in range(0, len(fit.role_bindings), 2)))
 
 
+def signed_strip_grid_work(scopes, band_count):
+    return sum(32*(1 + len(scopes) + scope.template.count*(1+band_count))*len(scope.members)
+               for scope in scopes if not scope.projection_evaluated)
+
+
+def signed_strip_grid_candidate(fit, registered, divider, bands):
+    """Schedule the first Grid solve on the original roles before local refinement."""
+    if (registered is None or registered.source_domain is None or registered.input_context is None
+            or divider.signed_strip_order is None or registered.source_domain.native_ordinal_roles != divider.roles
+            or fit.template.direction != 1 or not first_grid_available(fit, registered)):
+        return False
+    strip = divider.connected_optical.paired_strip
+    roles = fit.role_bindings
+    if len(strip.band_ids)+1 != fit.template.count:
+        return False
+    for i, key in enumerate(strip.band_ids):
+        end, start = roles[2*i+1:2*i+3]
+        if end is None or start is None:
+            continue
+        if any(band.observation_id == key and band.native_gap_bound is not None
+               and band.native_gap_bound.source_id == divider.source_id
+               and band.left_edge_observation_id == end.observation_id
+               and band.right_edge_observation_id == start.observation_id for band in bands):
+            return True
+    return False
+
+
 def same_registered_strip(scope, registered):
     if (registered is None or registered.scope_id == scope.scope_id or not registered.projection_evaluated
             or scope.projection_evaluated or scope.bound_exceeded or registered.bound_exceeded
