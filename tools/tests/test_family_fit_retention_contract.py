@@ -60,6 +60,24 @@ class FamilyFitRetentionContractTest(unittest.TestCase):
         self.assertIs(receipt, family.receipt)
         self.assertEqual(set(receipt.robust_retained_transition_ids), set(canonical.transition_ids))
 
+    def test_indexed_union_keeps_input_order_and_never_crosses_measurements(self):
+        measurement = make_side_measurement_set(tuple((100.0 + i*.1,) for i in range(11)))
+        ids = tuple(p.transition_id for p in reversed(measurement.transitions))
+        index = boundary_fitting.BoundaryTransitionIndex(measurement)
+        self.assertEqual(index.select(measurement, ids, source_order=True), measurement.transitions)
+        self.assertEqual(index.select(measurement, ids, source_order=False), measurement.transitions[::-1])
+        with self.assertRaises(ValueError):
+            index.select(replace(measurement), ids, source_order=True)
+        args = dict(transition_ids=ids, role=BoundaryRole.TOP, source_axis_long=BoundaryAxis.Y,
+                    boundary_axis_scale_px_per_mm=PositiveInterval.exact(10.0))
+        with source_identity_scope():
+            ordinary = boundary_fitting.fit_boundary_family(measurement, **args)
+        with source_identity_scope():
+            indexed = boundary_fitting.fit_boundary_family(measurement, transition_index=index, **args)
+        self.assertIsNotNone(ordinary.canonical_observation)
+        self.assertEqual(ordinary.receipt, indexed.receipt)
+        self.assertEqual(ordinary.canonical_observation, indexed.canonical_observation)
+
     def test_incomplete_family_preserves_buffers_and_complete_recovery(self) -> None:
         measurement, family, residual_buffer = self._fit((100.0,) * 9 + (102.0,) * 2)
 

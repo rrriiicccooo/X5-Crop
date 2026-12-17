@@ -318,13 +318,21 @@ def _texture_supported(patch, column, color, planes, stock_limit, scanner_limit,
 def _separated_texture(patch, column, planes, scanner_limit, short, long):
     if not _read_scene_ray(column, planes, scanner_limit, short, long):
         return False
+    return _outside_stock(_uncertain_colors(patch, planes))
+
+
+def _uncertain_colors(patch, planes):
+    """Collect only pixels not already separated by a subset of the same hull."""
     values = patch.reshape(-1, 3)
     for hull in planes:
         subset = hull[np.argmax(hull[:, :3], axis=0)]
         uncertain = _distance(values, subset) <= 2 * NATIVE_CODE
-        if np.any(uncertain) and np.min(_distance(values[uncertain], hull)) <= NATIVE_CODE:
-            return False
-    return True
+        if np.any(uncertain):
+            yield values[uncertain], hull
+
+
+def _outside_stock(residuals):
+    return all(np.min(_distance(values, hull)) > NATIVE_CODE for values, hull in residuals)
 
 
 def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, scanner_limit, work, scratch, replay,

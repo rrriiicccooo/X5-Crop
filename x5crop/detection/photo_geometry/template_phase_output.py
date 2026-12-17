@@ -21,6 +21,7 @@ from .native_connected_optical_terminals import apply_connected_exterior_termina
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
 from .template_bracketed_output import BracketedProtection
+from .template_short_end_output import ShortEndProtection, history_cost
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from .native_guarded_opposite_face import refute_guarded_opposite_face
 from .native_guarded_divider_band import install_guarded_stock_band, missing_guarded_band_role
@@ -867,6 +868,7 @@ class PhaseMemberOutputProof:
     separated_protection: SeparatedProtection | None = None
     width_before_partition: SourceFrameWidthAuthority | None = None
     bracketed_protection: BracketedProtection | None = None
+    short_end_protection: ShortEndProtection | None = None
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
 
@@ -981,8 +983,14 @@ class PhaseMemberOutputProof:
         elif self.work.native_frame_output_work_units != (0 if raster is None or raster.unavailable_native is None
                 else raster.unavailable_native.work.work_units):
             raise ValueError('phase member lost its conditional native work body')
+        if self.short_end_protection is not None and (self.admission is None or self.phase_assessment is None
+                or self.gaps or self.bracketed_protection or self.separated_protection or self.raster_protection
+                or self.native_photo_output is not None or self.optical_original_outputs
+                or not self.work.guarded_coverage_work_units):
+            raise ValueError("short end requires an independent complete native projection")
         if self.admission is not None:
             if (not self.admission.current_holder_admitted
+                    and self.short_end_protection is None
                     and PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE not in self.gaps
                     or self.admission.current_source_domain_admitted is False
                     and PhaseMemberOutputGap.SOURCE_DOMAIN_UNAVAILABLE not in self.gaps):
@@ -1048,7 +1056,8 @@ class PhaseMemberOutputProof:
             outputs=self.output_footprints, budgets=self.budgets,
             gaps=self.gaps, native_output=native_output, optical_original_outputs=self.optical_original_outputs,
             guarded_optical_intervals=self.guarded_optical_intervals, guarded_scene_aperture_faces=self.guarded_scene_aperture_faces,
-            separated_protection=self.separated_protection, bracketed_protection=self.bracketed_protection)
+            separated_protection=self.separated_protection, bracketed_protection=self.bracketed_protection,
+            short_end_protection=self.short_end_protection)
         expected_checks = (0 if self.adjacency is None and native_grid is None else
             1 + (0 if self.adjacency is None else len(self.adjacency.registered_role_associations))
             + (0 if native_grid is None else len(native_grid.facts)))
@@ -1211,6 +1220,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     guarded_scene_aperture_faces = ()
     separated_protection = None
     width_before_partition = bracketed = bracketed_protection = None
+    short_plan = short_end_protection = None
     native_before = (0, 0) if direct_role_input_preparation is None else (
         direct_role_input_preparation.lookup_count, direct_role_input_preparation.preparation_count)
     group_before = (0 if direct_role_input_preparation is None else
@@ -1329,7 +1339,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 or own_admission.original_source_domain_admitted != member.source_domain_admitted
                 or own_admission.original_source_terminal_role_indices != member.source_terminal_role_indices):
             raise ValueError("phase member admission lost its frozen producer inputs")
-        if not own_admission.current_holder_admitted:
+        if not own_admission.current_holder_admitted and short_end_protection is None:
             gaps.append(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE)
         if own_admission.current_source_domain_admitted is False:
             gaps.append(PhaseMemberOutputGap.SOURCE_DOMAIN_UNAVAILABLE)
@@ -1376,7 +1386,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             optical_original_outputs=original_optical_outputs,
             guarded_optical_intervals=guarded_optical_intervals, guarded_scene_aperture_faces=guarded_scene_aperture_faces,
             separated_protection=separated_protection, width_before_partition=width_before_partition,
-            bracketed_protection=bracketed_protection)
+            bracketed_protection=bracketed_protection, short_end_protection=short_end_protection)
 
     unprojected = member.projection is None
     registered = None
@@ -2078,7 +2088,22 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         domain = assess_direct_role_aperture_domain_authority(fit, cross.best, direct)
         if domain.state != EvidenceState.SUPPORTED:
             gaps.append(PhaseMemberOutputGap.APERTURE_DOMAIN_UNAVAILABLE)
-    if gaps:
+    # Keep both holder failures. The independent scan proof can only
+    # authorize the complete visible end, never the latent Grid coordinate.
+    if (gaps and set(gaps) == {PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE}
+            and not use_raster and not use_guarded_coverage and terminal is None
+            and not partial and width_completion is None and stock_band_completion is None
+            and not work.guarded_coverage_work_units):
+        scan = getattr(getattr(lane, 'native_divider_ordinals', None), 'short_end_domain', None)
+        if scan is not None:
+            history = BracketedProtection.history(member, initial_projection, local, snapshot, propagation, fit)
+            charge = history_cost(history)
+            if current_work_units()+charge <= available_work_units:
+                work = replace(work, guarded_coverage_work_units=charge)
+                candidate = ShortEndProtection.build(scan, admission, history)
+                if candidate is not None and candidate.supports(admission, assessed, width, member_cross_context):
+                    short_plan = candidate
+    if gaps and short_plan is None:
         # The member keeps its own W/H/Cross facts. A failed prerequisite
         # cannot acquire output qualification through downstream geometry.
         # This is not physical exclusion from the complete common set.
@@ -2105,7 +2130,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         # Only share raw placement math. Each member constructs its own
         # placement and rechecks the scanner plan, all budgets and Gate.
         reuse = (geometry_memo is not None and compartment is None and end_partition is None
-                 and (use_raster or use_guarded_coverage and isinstance(whole_photo_coverage, FullScanProtection)))
+                 and (short_plan is not None or use_raster or use_guarded_coverage and isinstance(whole_photo_coverage, FullScanProtection)))
         outputs, charge = (geometry_memo.lookup(placement, measured_cells, available_work_units-current_work_units())
                            if reuse else ((), 0))
         work = replace(work, projection_comparison_units=charge)
@@ -2193,6 +2218,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 gaps.append(PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE)
         if any(item.state != EvidenceState.SUPPORTED for item in budgets):
             gaps.append(PhaseMemberOutputGap.OUTPUT_BUDGET_UNAVAILABLE)
+        if (short_plan is not None and set(gaps) == {PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE}
+                and short_plan.covers(outputs)):
+            # The original admission receipt keeps both failed holder checks.
+            gaps = [gap for gap in gaps if gap != PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE]
+            short_end_protection = short_plan
     except ValueError as error:
         if use_raster:
             if raster_protection is not None:
@@ -2209,8 +2239,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     if (geometry_memo is not None and proof.placement is not None and proof.work.projection_count
             and compartment is None and end_partition is None and not proof.gaps
             and (proof.raster_protection is not None or proof.separated_protection is not None
-                 or proof.bracketed_protection is not None)):
-        original = (proof.raster_protection.original_outputs if proof.raster_protection is not None
+                 or proof.bracketed_protection is not None or proof.short_end_protection is not None)):
+        original = (proof.output_footprints if proof.short_end_protection is not None else
+                    proof.raster_protection.original_outputs if proof.raster_protection is not None
                     else proof.optical_original_outputs)
         if original:
             geometry_memo.retain(proof.placement, measured_cells, original)
@@ -2411,6 +2442,13 @@ class CompletePhaseOutputProof:
             charged += _member_work_units(proof.work, len(producer.input_fit.role_bindings))
             initial = proof.initial_projection
             original = producer.projection
+            if proof.short_end_protection is not None:
+                scan = proof.short_end_protection
+                history = BracketedProtection.history(producer, initial, proof.local_fit, proof.projection_snapshot,
+                                                      proof.adjacency_propagation, proof.phase_assessment.best)
+                if (history_cost(history) != proof.work.guarded_coverage_work_units
+                        or scan != ShortEndProtection.build(scan.domain, proof.admission, history)):
+                    raise ValueError("short end lost an original binding or an independent terminal obligation")
             if proof.bracketed_protection is not None:
                 scan = proof.bracketed_protection
                 history = scan.history(producer, initial, proof.local_fit, proof.projection_snapshot,
@@ -2581,6 +2619,9 @@ def _contained_ordinal_witness_counts(proof, evidence):
     cuts = frozenset()
     separated = evidence.separated_protection if isinstance(evidence, DividerOrdinalMeasurement) else None
     bracketed = BracketedProtection.from_divider(evidence) if isinstance(evidence, DividerOrdinalMeasurement) else None
+    if any(m.short_end_protection is not None and (not isinstance(evidence, DividerOrdinalMeasurement)
+            or evidence.short_end_domain != m.short_end_protection.domain) for m in proof.members):
+        return None
     if any(m.bracketed_protection is not None and m.bracketed_protection != bracketed for m in proof.members):
         return None
     if any(m.separated_protection is not None and m.separated_protection != separated for m in proof.members):
@@ -2688,6 +2729,20 @@ def _contained_ordinal_witness_counts(proof, evidence):
                        for pair in evidence.width_evidence.pairs)):
             return None
         cuts = frozenset(separated.cut_indices)
+    elif isinstance(evidence, DividerOrdinalMeasurement) and evidence.short_end_domain is not None:
+        end = evidence.short_end_domain
+        size = proof.source_size_proof
+        compartments = evidence.partition.compartments
+        witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
+        checks = 256*len(proof.members)*(1+len(compartments))
+        if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+                or size.measured_compartment_width != end.width or size.height_pair is None
+                or size.measured_compartment_height is not None
+                or not all(p.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px) for p in end.width.pairs)
+                or any(m.short_end_protection is None or m.short_end_protection.domain != end
+                       or not m.short_end_protection.covers(proof.common_outputs)
+                       for m in proof.members if m.physical_refutation is None)):
+            return None
     elif isinstance(evidence, DividerOrdinalMeasurement) and evidence.partition_width_ready:
         size = proof.source_size_proof
         if (size.measured_compartment_width != evidence.width_evidence
@@ -2777,6 +2832,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
     if compartments is not None and (compartments.width_evidence is not None or compartments.raster_measurement is not None):
         return compartments
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
+                                                        or divider.short_end_domain is not None
                                 or guarded is None and (_raster_stock(divider) is not None
                                                         or divider.separated_size_ready or divider.bracketed_size is not None)):
         return divider
@@ -2875,7 +2931,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         scope.bound_exceeded for scope in scopes)
     geometry_memo = None
     if (divider is not None and memory_limit is not None and (_raster_stock(divider) is not None
-            or divider.separated_protection is not None or divider.bracketed_size is not None)
+            or divider.separated_protection is not None or divider.bracketed_size is not None or divider.short_end_domain is not None)
             and retained_review_bytes + retained_bytes + preparation_reserve + _MemberGeometryMemo.reserved_bytes <= memory_limit):
         geometry_memo = _MemberGeometryMemo()
         preparation_reserve += geometry_memo.reserved_bytes

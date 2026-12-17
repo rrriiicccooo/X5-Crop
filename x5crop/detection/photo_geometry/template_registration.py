@@ -10,6 +10,7 @@ from ...domain import EvidenceState, FiniteInterval, ObservationId, PositiveInte
 from ...run_local_identity import source_identity_scope
 from .boundary_fitting import (
     BoundaryFamilyFit,
+    BoundaryTransitionIndex,
     complete_boundary_family_proposal,
     fit_boundary_family,
     fit_format_bound_boundary_observation,
@@ -476,14 +477,14 @@ def validate_membership_registration(
     existing.update((family.role, family.member_transition_ids) for family in original)
     if receipt.rim_reduction is not None:
         original_groups = new_membership_groups(receipt.scopes, atoms, existing)
-        original_budgets = _membership_union_counts(receipt.fit_budgets, original_groups)
+        original_budgets = _membership_union_counts(receipt.fit_budgets, original_groups,
+                                                   receipt.scopes, receipt.source_raw_pool_sizes)
         if (membership_fit_batch_admitted(original_budgets, receipt.source_raw_pool_sizes)
                 or any(atoms[key].independent_support_region_count != 1
                        for key, _ in receipt.rim_reduction.collisions)):
             raise ValueError("rim reduction requires a withheld batch and weak original atoms")
         del original_groups
     groups = new_membership_groups(receipt.scopes, atoms, existing, receipt.rim_reduction)
-    unions = {(role, union) for role, _members, union in groups}
     expected_budgets = []
     for role in (BoundaryRole.TOP, BoundaryRole.BOTTOM):
         old = {family.member_transition_ids: family for family in original if family.role == role}
@@ -491,9 +492,10 @@ def validate_membership_registration(
         expected_budgets.append(MembershipFitBudget(
             role, run_counts[role], len(old),
             path_count + sum(family.refit_receipt.constrained_evaluation is not None for family in old.values()),
-            sum(union_role == role for union_role, _union in unions), receipt.native_fit_prefix,
+            0, receipt.native_fit_prefix,
             original_native_path_fit_count=path_count))
-    if tuple(expected_budgets) != receipt.fit_budgets:
+    if _membership_union_counts(expected_budgets, groups, receipt.scopes,
+                                receipt.source_raw_pool_sizes) != receipt.fit_budgets:
         raise ValueError("membership fit preflight changed original or proposed work")
     expected = groups if receipt.state == MembershipState.COMPLETE else {}
     actual = {(family.role, family.member_observation_ids, family.member_transition_ids): family.membership_parent_ids
@@ -1109,14 +1111,15 @@ def _project_cross_anchor(
 def _canonical_cross_run(
     observation: PhotoBoundaryObservation,
     measurement: PhotoBoundaryMeasurementSet,
+    transition_index: BoundaryTransitionIndex | None = None,
 ) -> ProfileRun:
-    transition_by_id = {
-        transition.transition_id: transition
-        for transition in measurement.transitions
-    }
-    transitions = tuple(
-        transition_by_id[identity] for identity in observation.transition_ids
-    )
+    if transition_index is None:
+        transition_by_id = {peak.transition_id: peak for peak in measurement.transitions}
+        transitions = tuple(transition_by_id[key] for key in observation.transition_ids)
+    else:
+        transitions = transition_index.select(measurement, observation.transition_ids, source_order=False)
+        if len(transitions) != len(observation.transition_ids):
+            raise ValueError("indexed Cross run lost a fitted transition")
     traces = tuple(sorted({item.trace_coordinate_px for item in transitions}))
     queried = measurement.query.trace_positions_px
     return ProfileRun(
@@ -1617,10 +1620,25 @@ def source_cross_fit_pool_sizes(top_measurement, bottom_measurement):
     return (len(top_measurement.transitions), len(bottom_measurement.transitions)) if same_lattice else None
 
 
-def _membership_union_counts(budgets, groups):
+def _membership_union_counts(budgets, groups, scopes, pool_sizes):
     unions = {(role, union) for role, _members, union in groups}
-    return tuple(replace(budget, additional_union_count=sum(role == budget.role for role, _ in unions))
-                 for budget in budgets)
+    # Reuse only the released search scratch. Both original pools, retained
+    # scope records and the largest ordered selection can coexist.
+    can_index = (pool_sizes is not None and scopes and
+                 16384 + 224 * sum(pool_sizes) + scopes[-1].identity_plan.retained_scope_prefix_bytes
+                 + scopes[-1].retained_bytes <= max(s.cache_temporary_bytes for s in scopes))
+    result = []
+    for i, budget in enumerate(budgets):
+        lengths = [len(union) for role, union in unions if role == budget.role]
+        bound = None
+        if can_index and lengths:
+            # Charge the complete index, both gathers and restoring original
+            # numerical order. Count each distinct raw union once, like cache.
+            cost = 2 * pool_sizes[i] + sum(n * (8 + 2 * n.bit_length()) for n in lengths)
+            if cost < pool_sizes[i] * len(lengths):
+                bound = cost
+        result.append(replace(budget, additional_union_count=len(lengths), indexed_raw_visit_bound=bound))
+    return tuple(result)
 
 
 def register_cross_membership(
@@ -1716,7 +1734,7 @@ def register_cross_membership(
             0,
             native_fit_prefix, original_native_path_fit_count=path_count,
         ))
-    budgets = _membership_union_counts(budgets, groups)
+    budgets = _membership_union_counts(budgets, groups, scope_records, source_pool_sizes)
     if registered.fit_attempt_count != sum(item.original_fit_count for item in budgets):
         raise ValueError("membership preflight lost original fit attempts")
     admitted = membership_fit_batch_admitted(budgets, source_pool_sizes)
@@ -1732,7 +1750,7 @@ def register_cross_membership(
             height_scale_px_per_mm.maximum, top_measurement.query.trace_positions_px)
         if proposed is not None:
             groups = new_membership_groups(scope_records, atoms, existing, proposed)
-            reduced_budgets = _membership_union_counts(budgets, groups)
+            reduced_budgets = _membership_union_counts(budgets, groups, scope_records, source_pool_sizes)
             if membership_fit_batch_admitted(reduced_budgets, source_pool_sizes):
                 reduction, budgets, admitted = proposed, reduced_budgets, True
     receipt = MembershipReceipt(MembershipState.COMPLETE if admitted else MembershipState.FIT_BOUND_EXCEEDED,
@@ -1741,6 +1759,8 @@ def register_cross_membership(
                                 source_pool_sizes, reduction)
     if not admitted:
         return replace(registered, membership_receipt=receipt)
+    indexes = {budget.role: BoundaryTransitionIndex(measurements[budget.role])
+               for budget in budgets if budget.indexed_raw_visit_bound is not None}
     cache = {}
     families = list(registered.family_resolutions)
     bindings = list((*registered.top_bindings, *registered.bottom_bindings))
@@ -1755,13 +1775,15 @@ def register_cross_membership(
             # Numerical materialization must not consume original line/run
             # ordinals used by later canonical refinement and sorting.
             with source_identity_scope():
+                index = indexes.get(role)
                 fitted = fit_boundary_family(measurements[role], transition_ids=union, role=role,
+                                             transition_index=index,
                                              source_axis_long=width_axis,
                                              boundary_axis_scale_px_per_mm=height_scale_px_per_mm)
                 proposal, numerical = fitted.canonical_observation, fitted.receipt
                 if proposal is None:
                     proposal, numerical = complete_boundary_family_proposal(fitted)
-                run = None if proposal is None else _canonical_cross_run(proposal, measurements[role])
+                run = None if proposal is None else _canonical_cross_run(proposal, measurements[role], index)
             if proposal is not None:
                 identity = physical_observation_id("membership-proposal-line", role.value, *union)
                 proposal = replace(proposal, observation_id=identity)

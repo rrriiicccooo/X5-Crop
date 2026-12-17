@@ -78,6 +78,24 @@ def _canonical_rotation_degrees(
     return math.degrees(math.atan(slope))
 
 
+class BoundaryTransitionIndex:
+    """Borrow one measured peak pool, preserving its order for every union fit."""
+
+    def __init__(self, measurement):
+        self.measurement = measurement
+        self.entries = {peak.transition_id: (i, peak) for i, peak in enumerate(measurement.transitions)}
+        if len(self.entries) != len(measurement.transitions):
+            raise ValueError("indexed boundary measurement repeats a transition")
+
+    def select(self, measurement, ids, *, source_order):
+        if measurement is not self.measurement:
+            raise ValueError("boundary index changed its measured pool")
+        entries = [self.entries[key] for key in ids if key in self.entries]
+        if source_order:
+            entries.sort(key=lambda entry: entry[0])
+        return tuple(point for _, point in entries)
+
+
 def _prepare_boundary_points(
     measurement_set: PhotoBoundaryMeasurementSet,
     *,
@@ -86,6 +104,7 @@ def _prepare_boundary_points(
     support_interval_px: FiniteInterval | None,
     minimum_independent_support_regions: int,
     spec: PhotoBoundaryMeasurementSpec,
+    transition_index: BoundaryTransitionIndex | None = None,
 ) -> tuple[tuple[TransitionPoint, ...], tuple[int, ...]] | None:
     """Check the one registered raw family before either numerical estimate."""
 
@@ -110,9 +129,11 @@ def _prepare_boundary_points(
         )
     )
     queried_set = set(queried_traces)
+    pool = (measurement_set.transitions if transition_index is None else
+            transition_index.select(measurement_set, transition_ids, source_order=True))
     transitions = tuple(
         transition
-        for transition in measurement_set.transitions
+        for transition in pool
         if str(transition.transition_id) in requested
         and transition.trace_coordinate_px in queried_set
     )
@@ -228,6 +249,7 @@ def fit_boundary_family(
     source_axis_long: BoundaryAxis,
     boundary_axis_scale_px_per_mm: PositiveInterval,
     spec: PhotoBoundaryMeasurementSpec = PHOTO_BOUNDARY_MEASUREMENT_SPEC,
+    transition_index: BoundaryTransitionIndex | None = None,
 ) -> BoundaryFamilyFit:
     """Evaluate the original canonical rule once for a complete raw union."""
     minimum_independent_support_regions = MINIMUM_INDEPENDENT_SUPPORT_REGIONS
@@ -235,7 +257,7 @@ def fit_boundary_family(
         measurement_set, transition_ids=transition_ids, role=role,
         support_interval_px=None,
         minimum_independent_support_regions=minimum_independent_support_regions,
-        spec=spec,
+        spec=spec, transition_index=transition_index,
     )
     if prepared is None:
         return BoundaryFamilyFit(

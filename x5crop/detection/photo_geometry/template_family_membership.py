@@ -546,6 +546,7 @@ class MembershipFitBudget:
     additional_union_count: int
     native_fit_prefix: NativeMembershipFitPrefix | None = None
     original_native_path_fit_count: int = 0
+    indexed_raw_visit_bound: int | None = None
 
     @property
     def original_fit_count(self) -> int:
@@ -569,6 +570,10 @@ class MembershipFitBudget:
                 self.original_native_path_fit_count)) or (
                     self.original_native_path_fit_count > self.original_constrained_fit_count):
             raise ValueError("membership fit preflight is invalid")
+        if self.indexed_raw_visit_bound is not None and (
+                type(self.indexed_raw_visit_bound) is not int or self.indexed_raw_visit_bound <= 0
+                or not self.additional_union_count or self.native_fit_prefix is not None):
+            raise ValueError("indexed membership needs a complete source pool and new unions")
         prefix = self.native_fit_prefix
         if prefix is not None:
             if not isinstance(prefix, NativeMembershipFitPrefix):
@@ -580,12 +585,14 @@ class MembershipFitBudget:
 
 def membership_fit_batch_admitted(budgets, source_raw_pool_sizes):
     if source_raw_pool_sizes is None:
-        return all(item.admits_all for item in budgets)
+        return all(item.admits_all and item.indexed_raw_visit_bound is None for item in budgets)
     registered = sum(item.registered_run_count for item in budgets)
     original = sum(item.original_fit_count for item in budgets)
     original_constrained = sum(item.original_constrained_fit_count for item in budgets)
     added = sum(item.additional_union_count for item in budgets)
-    planned_raw = sum(size * item.additional_union_count for size, item in zip(source_raw_pool_sizes, budgets, strict=True))
+    planned_raw = sum(item.indexed_raw_visit_bound if item.indexed_raw_visit_bound is not None
+                      else size * item.additional_union_count
+                      for size, item in zip(source_raw_pool_sizes, budgets, strict=True))
     original_raw_allowance = sum(size * (3 * item.registered_run_count - item.original_fit_count)
                                  for size, item in zip(source_raw_pool_sizes, budgets, strict=True))
     return (original + added <= 3 * registered and original_constrained + added <= 2 * registered

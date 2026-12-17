@@ -11,9 +11,10 @@ from .native_aperture_raster import _scene_candidate_cells
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_divider_scenes import _scene_structure
-from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan
-from .native_paired_partition_texture import _separated_texture, _stock_envelopes
+from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _read_scene_ray
+from .native_paired_partition_texture import _outside_stock, _stock_envelopes, _uncertain_colors
 from .native_raster_strip_texture import _distinct_scenes, _parents
+from .native_terminal_cross import TransverseStrip, transverse_strips
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, BoundaryEdgeObservation
 
 
@@ -42,11 +43,12 @@ class TerminalStripTexture:
     chain: tuple[ObservationId, ...] = ()
     scene_parents: tuple[ObservationId, ...] = ()
     material_lines: tuple[TerminalMaterialLine, ...] = ()
+    transverse: tuple[TransverseStrip, ...] = ()
 
     def __post_init__(self):
         if not self.original_cells or len(self.confirmed) > len(self.original_cells):
             raise ValueError("short terminal strip lost its original scene cells")
-        if not self.chain and not self.confirmed and not self.scene_parents and not self.material_lines:
+        if not self.chain and not self.confirmed and not self.scene_parents and not self.material_lines and not self.transverse:
             return
         n = len(self.chain)
         selected = {r.scene_parent_id: r.ordinal for r in self.confirmed}
@@ -176,23 +178,33 @@ def _screen_batch(source, plan, previous, planes, stock_limit, exterior, query, 
             raise ValueError("terminal scene disagrees with its earlier original median")
         if screened and _scene_structure(patch, median, planes[0]):
             pending.append(i)
-            visits += 32*facets*sizes[i] + (256+96*facets+64*guard)*box.height
+            visits += 96*len(planes)*sizes[i] + (256+96*facets+64*guard)*box.height
     rays = []
-    if pending and not work.reserve(Stage.INTERIOR_SCENE_READ, visits, memory-keep):
-        if require_complete:
-            return None
-    elif pending:
-        for i in pending:
-            ordinal, trace, parent, box, region = plan[i]
-            patch = _read_rgb(samples[i], (box.height, box.width))
-            column = patch[:, trace-box.left]
-            if _separated_texture(patch, column, planes, exterior, short, guard):
-                rays.append(GuardedSceneRay(ordinal, trace, parent, box, region, _rgb_bytes(column), True))
+    # Retain unresolved colors for the entire batch, never partial approvals.
+    live = memory-keep + sum(2048 + len(planes)*(512 + 8*sizes[i]) for i in pending)
+    if pending and not work.reserve(Stage.INTERIOR_SCENE_READ, visits, live):
+        return None if require_complete else (tuple(samples), [])
+    screened_cells = []
+    full = 0
+    for i in pending:
+        _, trace, _, box, _ = plan[i]
+        patch = _read_rgb(samples[i], (box.height, box.width))
+        column = patch[:, trace-box.left]
+        if _read_scene_ray(column, planes, exterior, short, guard):
+            residuals = tuple(_uncertain_colors(patch, planes))
+            full += sum(32 * len(values) * len(hull) for values, hull in residuals)
+            screened_cells.append((i, _rgb_bytes(column), residuals))
+    if full and not work.reserve(Stage.INTERIOR_SCENE_READ, full, live):
+        return None if require_complete else (tuple(samples), [])
+    for i, encoded_column, residuals in screened_cells:
+        ordinal, trace, parent, box, region = plan[i]
+        if _outside_stock(residuals):
+            rays.append(GuardedSceneRay(ordinal, trace, parent, box, region, encoded_column, True))
     return tuple(samples), rays
 
 
 def measure_terminal_strip_texture(source, shape, query, occupancy, inventory, partition, anchors,
-                                   stock, cores, blocks, template, work, *, edges, measurements, replay=None):
+                                   stock, cores, blocks, template, work, *, edges, measurements, cross_traces=(), replay=None):
     """Never assign a missing outer boundary or turn a stock run into a width measurement."""
     parts = inventory.geometry.compartments
     count = len(parts)
@@ -230,5 +242,8 @@ def measure_terminal_strip_texture(source, shape, query, occupancy, inventory, p
     result = _separate_photos(*reads, count, width, shape[1], guard)
     if not result.chain:
         return result
-    del reads, cells, plan, colors, planes
-    return replace(result, material_lines=_full_material_lines(query, measurements, edges, work))
+    del reads, cells, plan, colors
+    lines = _full_material_lines(query, measurements, edges, work)
+    transverse = transverse_strips(source, shape, query, parts, cross_traces, planes[0], stock_limit,
+                                   exterior, work, scratch, None if replay is None else replay.transverse)
+    return replace(result, material_lines=lines, transverse=transverse)

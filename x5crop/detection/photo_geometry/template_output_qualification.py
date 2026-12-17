@@ -330,7 +330,8 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
         resolved_guarded_optical_intervals=(),
         optical_adjacency=None,
-        guarded_scene_aperture_faces=(), scan_end_selection=None, separated_protection=None, bracketed_protection=None):
+        guarded_scene_aperture_faces=(), scan_end_selection=None, separated_protection=None, bracketed_protection=None,
+        short_end_protection=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -438,6 +439,14 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or source_reconciliation.lane_ids != (placement.lane_id,)):
                 return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
                     'the complete measured scan sequence does not protect every original photograph')
+        elif short_end_protection is not None:
+            from .template_short_end_output import ShortEndProtection
+
+            if (not isinstance(short_end_protection, ShortEndProtection) or source_reconciliation is not None
+                    or not short_end_protection.supports(admission, phase, width, cross_context)
+                    or not short_end_protection.covers(outputs)):
+                return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
+                    'fixed windows do not contain the measured terminal or original native edges')
         elif not admission.current_holder_admitted or not admission.original_holder_admitted:
             return unavailable(PhaseMemberOutputGap.HOLDER_ADMISSION_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')

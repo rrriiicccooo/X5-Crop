@@ -68,6 +68,11 @@ every column. If the same fixed crops safely cover every possible arrangement, i
 automatically, including the blank frame. If a crop could miss an image or match the wrong frame, the
 entire scan goes to review.
 
+If only part of a photo is visible at the start or end of the strip, X5 Crop can use complete photos
+on the strip to check the width and verify the visible part column by column. It exports the full set
+of TIFFs only if every possible arrangement preserves that area and all other photos with the fixed
+margins. Content outside the scan cannot be recovered.
+
 If the end of the scan is opaque, the program can follow the continuous film base between photos and check
 where it meets each image. Automatic TIFF export requires verified photo order, full image protection, and
 the fixed margins for every frame.

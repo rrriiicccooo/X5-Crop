@@ -236,6 +236,10 @@ def _validate_original_protection(proof, guarded, divider):
                 raise ValueError('member raster protection lost its measured photo sequence or stock contacts')
             raster.verify_charge(member, divider)
             originals = raster.original_outputs
+        elif getattr(member, 'short_end_protection', None) is not None:
+            if divider is None or member.short_end_protection.domain != divider.short_end_domain:
+                raise ValueError('short terminal changed its independent scan measurement')
+            originals = member.output_footprints
         elif getattr(member, 'bracketed_protection', None) is not None:
             from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection
             if (member.bracketed_protection != BracketedProtection.from_divider(divider)
@@ -390,8 +394,10 @@ def _check_projection_ledger(members, divider):
     for member in members:
         work = member.work
         raster = member.raster_protection
-        originals = raster.original_outputs if raster is not None else member.optical_original_outputs
-        eligible = (raster is not None or member.separated_protection is not None
+        short = getattr(member, 'short_end_protection', None)
+        originals = (member.output_footprints if short else
+                     raster.original_outputs if raster is not None else member.optical_original_outputs)
+        eligible = (short is not None or raster is not None or member.separated_protection is not None
                     or getattr(member, 'bracketed_protection', None) is not None)
         if not eligible or not originals or member.placement is None:
             if work.reused_projection_count and not member.gaps:
@@ -481,10 +487,11 @@ def _check_partition_sizes(proof, divider, edges):
     measured = separated is not None and separated.measured_width is not None
     bracketed = divider.bracketed_size
     if (proof.guarded_enclosing is not None or bracketed is None and not measured and not divider.partition_width_ready
+            and divider.short_end_domain is None
             and (texture is None or not texture.scene_parents)):
         raise ValueError("phase members lost the complete independent partition")
     rim = (bracketed.rim if bracketed is not None else separated.rim if measured else
-           None if divider.partition_width_ready else texture.rim_height)
+           None if divider.partition_width_ready or divider.short_end_domain is not None else texture.rim_height)
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
     active = {(m.scope_id, m.record_ordinal): m for m in proof.members if m.physical_refutation is None}
@@ -629,7 +636,7 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    measured = (divider is not None and (divider.bracketed_size is not None
+    measured = (divider is not None and (divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))
     if measured or optical is not None and (divider.partition_width_ready or
             optical.raster_texture is not None and optical.raster_texture.scene_parents):

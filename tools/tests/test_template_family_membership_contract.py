@@ -876,6 +876,13 @@ class TemplateFamilyMembershipContractTest(unittest.TestCase):
         self.assertFalse(membership.membership_fit_batch_admitted((top, bottom), (1, 10)))
         oversized = replace(bottom, additional_union_count=31)
         self.assertFalse(membership.membership_fit_batch_admitted((top, oversized), (10, 10)))
+        indexed = replace(bottom, indexed_raw_visit_bound=160)
+        self.assertTrue(membership.membership_fit_batch_admitted((top, indexed), (1, 10)))
+        self.assertFalse(membership.membership_fit_batch_admitted((top, indexed), None))
+        self.assertFalse(membership.membership_fit_batch_admitted(
+            (top, replace(oversized, indexed_raw_visit_bound=160)), (1, 10)))
+        with self.assertRaises(ValueError):
+            replace(indexed, indexed_raw_visit_bound=0)
 
     def test_same_union_preserves_distinct_members_and_parent_provenance(self):
         problem = _problem({'A': (0, 100), 'B': (40, 60)}, {'A'})

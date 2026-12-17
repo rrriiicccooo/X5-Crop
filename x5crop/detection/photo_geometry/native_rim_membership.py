@@ -101,6 +101,26 @@ def _partition_reduction(divider, scopes, original_ids, registered, cross_traces
                          or c.box.bottom - c.box.top != c.box.right - c.box.left for c in cells)
             or len({(c.trace, c.high_side) for c in cells}) != len(cells)):
         return None
+    return _cell_reduction(divider, scopes, original_ids, registered, clearance, cells, peak)
+
+
+def _strip_reduction(divider, scopes, original_ids, registered, cross_traces, clearance, texture):
+    if not texture.chain or not texture.transverse or len(texture.chain) != len(divider.partition.compartments):
+        return None
+    strips = texture.transverse
+    count = sum(len(s.contacts) for s in strips)
+    peak = _plan(scopes, len(original_ids), 2) + 128*(len(cross_traces)+len(strips)+count)
+    if not count or peak > max(scope.cache_temporary_bytes for scope in scopes):
+        return None
+    lattice = frozenset(cross_traces)
+    if (any(s.trace not in lattice or not 1 < s.ordinal < len(texture.chain) for s in strips)
+            or len({(s.trace, s.high_side) for s in strips}) != len(strips)):
+        return None
+    cells = tuple(sorted((c for s in strips for c in s.contacts), key=lambda c: c.box.top))
+    return _cell_reduction(divider, scopes, original_ids, registered, clearance, cells, peak)
+
+
+def _cell_reduction(divider, scopes, original_ids, registered, clearance, cells, peak):
     collisions = []
     for row in _weak_observations(scopes, original_ids, registered):
         hits = _scene_collision(row, cells, clearance)
@@ -154,6 +174,9 @@ def measured_rim_reduction(divider, scopes, original_ids, registered, scale, cro
     scene = getattr(optical, 'partition_scenes', None)
     if scene is not None:
         return _partition_reduction(divider, scopes, original_ids, registered, cross_traces, clearance, scene)
+    texture = getattr(optical, 'terminal_texture', None)
+    if texture is not None and texture.transverse:
+        return _strip_reduction(divider, scopes, original_ids, registered, cross_traces, clearance, texture)
     height, width = optical.terminal_height, optical.terminal_width
     if (height is None or height.measured_height_px is None or width is None or width.evidence is None
             or not width.references or (width.evidence.source_id, width.evidence.lane_id)

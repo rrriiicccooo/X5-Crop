@@ -138,6 +138,24 @@ class RimMembershipContractTest(unittest.TestCase):
         self.assertFalse(_scene_collision(self.row, tight, 7.25))
         self.assertEqual(_scene_collision(self.row, tight, 7), (4000, 4020))
 
+    def test_short_terminal_needs_registered_strips_and_two_separated_supports(self):
+        self.row.role = BoundaryRole.TOP
+        cells = tuple(PartitionCrossCell(2, x, False, Box(18, x-3, 25, x+4), 'rgb', True) for x in (35, 45))
+        strip = Row(ordinal=2, trace=40, high_side=False, contacts=cells)
+        self.divider.connected_optical.terminal_texture = Row(chain=(1, 2, 3), transverse=(strip,))
+        self.assertEqual(self._proof().collisions, ((self.b, (35, 45)),))
+        strip.contacts = cells[:1]
+        self.assertIsNone(self._proof())
+        strip.contacts = cells
+        strip.trace = 41
+        self.assertIsNone(self._proof())
+        strip.trace = 40
+        strip.ordinal = 1
+        self.assertIsNone(self._proof())
+        strip.ordinal = 2
+        self.scope.anchor_observation_ids = (self.a, self.b)
+        self.assertIsNone(self._proof())
+
     def test_one_slope_must_respect_both_endpoint_intervals(self):
         self.row.role = BoundaryRole.TOP
         self.row.trace_coordinates_px = (1000, 2000)

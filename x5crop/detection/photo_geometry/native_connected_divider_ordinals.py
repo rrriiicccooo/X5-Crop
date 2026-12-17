@@ -67,6 +67,8 @@ from .native_stock_partition import (
 )
 from .native_terminal_partition_coverage import TerminalPartitionCoverage, measure_terminal_coverage
 from .native_terminal_strip_texture import TerminalStripTexture, measure_terminal_strip_texture
+from .native_regional_stripe import RegionalStripeFace, regional_stripe_faces
+from .native_short_end import ShortEndRead
 from .native_sustained_stock import (
     SustainedStockRead, measure_sustained_stock, stripe_workspace, sustained_stock_plan,
 )
@@ -119,6 +121,8 @@ class ConnectedDividerOrdinalRead:
     stripe_faces: tuple[StripeFace, ...] = ()
     stripe_width: StripeWidthRead | None = None
     terminal_texture: TerminalStripTexture | None = None
+    regional_faces: tuple[RegionalStripeFace, ...] = ()
+    short_end: ShortEndRead | None = None
     sustained_stock: SustainedStockRead | None = None
 
     def __post_init__(self):
@@ -135,6 +139,10 @@ class ConnectedDividerOrdinalRead:
                 or self.raster_texture is not None or self.bounded_scene_read is None
                 or self.terminal_texture.chain and len(self.terminal_texture.chain) != len(self.divider_rgb_hex)+1):
             raise ValueError("short terminal scenes lost their complete optical strip")
+        if (self.regional_faces or self.short_end is not None) and (self.terminal_texture is None or not self.terminal_texture.chain
+                or self.stripe_faces or len({r.face.edge_id for r in self.regional_faces}) != len(self.regional_faces)
+                or len({r.face.role_index for r in self.regional_faces}) != len(self.regional_faces)):
+            raise ValueError('regional stripe lost the complete short-end partition')
         if self.stripe_faces and (self.paired_texture is None or not self.paired_texture.regional_chains
                 or len({f.edge_id for f in self.stripe_faces}) != len(self.stripe_faces)
                 or len({f.role_index for f in self.stripe_faces}) != len(self.stripe_faces)):
@@ -793,7 +801,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if end_spans and not rays and not roles.verified_terminal_scenes and terminal_stock is None:
             terminal_texture = measure_terminal_strip_texture(source, shape, query, occupancy, scene_read,
                 partition, anchors, stock, cores, divider_rgbs, template, additional, edges=edges, measurements=measurements,
-                replay=None if replay is None else replay.terminal_texture)
+                cross_traces=cross_traces, replay=None if replay is None else replay.terminal_texture)
+        regional = ()
+        short_end = None
+        if terminal_texture is not None and terminal_texture.chain:
+            regional, short_end = regional_stripe_faces(query, shape, template, end_spans, stripe_intervals, stripe_medians,
+                stock, edges, raw, measurements, additional, source=source, partition=partition, anchors=anchors,
+                replay=None if replay is None else replay.short_end)
         literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
             hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage)
         stripe_faces, stripe_width = measure_stripe_partition(query, shape, template, walls, stripe_intervals,
@@ -805,7 +819,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
             terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal,
             raster_texture=raster_texture, stripe_faces=stripe_faces, stripe_width=stripe_width,
-            terminal_texture=terminal_texture)
+            terminal_texture=terminal_texture, regional_faces=regional, short_end=short_end)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

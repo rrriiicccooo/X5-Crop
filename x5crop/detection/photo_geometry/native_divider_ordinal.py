@@ -107,8 +107,9 @@ class DividerOrdinalMeasurement:
     def material_face_role_ids(self):
         if self.connected_optical is None:
             return {}
+        optical = self.connected_optical
         return {(face.role_index, face.edge_id): (face.observation_id,)
-                for face in self.connected_optical.stripe_faces}
+                for face in (*optical.stripe_faces, *(r.face for r in optical.regional_faces))}
 
     @cached_property
     def restorable_roles(self):
@@ -125,7 +126,15 @@ class DividerOrdinalMeasurement:
         return size
 
     @property
+    def short_end_domain(self):
+        optical = self.connected_optical
+        short = None if optical is None else optical.short_end
+        return None if short is None else short.domain
+
+    @property
     def width_evidence(self):
+        if self.short_end_domain is not None:
+            return self.short_end_domain.width
         if self.bracketed_size is not None:
             return self.bracketed_size.width
         if self.separated_scenes is not None and self.separated_scenes.measured_width is not None:
@@ -331,6 +340,29 @@ class DividerOrdinalMeasurement:
                         or not any(f.edge_id == width.edge_ids[3] and f.stock_after and f.divider_ordinal == 2
                                    for f in self.connected_optical.stripe_faces))):
                 raise ValueError("leading stripe widths lost their independent source positions")
+        if self.short_end_domain is not None:
+            end = self.short_end_domain
+            if ((end.source_id, end.lane_id, end.axis, end.shape, end.direction, end.count) != (
+                    self.source_id, self.lane_id, self.width_axis, self.source_shape, self.direction, len(self.partition.compartments))
+                    or self.partition.unassigned or self.connected_optical.short_end.exterior.frame_ordinal != (end.count if end.high else 1)
+                    or end.compartments != tuple(p.source_normal_extent_px for p in self.partition.compartments)
+                    or end.walls != self.connected_optical.terminal_strip_spans or end.walls != self.roles.terminal_strip_spans
+                    or any(not p.witness_indices for p in self.partition.compartments)):
+                raise ValueError('short end lost its original physical compartment')
+        if self.connected_optical is not None and self.connected_optical.regional_faces:
+            from .model import independent_spatial_support_count, SPATIAL_SUPPORT_REGION_COUNT
+
+            parts = self.partition.compartments
+            traces = tuple(t for t, _ in parts[0].original_trace_bounds)
+            for record in self.connected_optical.regional_faces:
+                f = record.face
+                positions = tuple(t for t, _, _ in f.contacts)
+                divider = f.divider_ordinal if self.direction > 0 else len(parts)-f.divider_ordinal
+                if (not 2 <= f.role_index < 2*len(parts)-2 or self.partition.unassigned
+                        or f.role_index != 2*divider-int(f.stock_after == (self.direction > 0))
+                        or not set(positions) <= set(traces)
+                        or independent_spatial_support_count(traces, positions) != SPATIAL_SUPPORT_REGION_COUNT):
+                    raise ValueError("regional stock face lost its measured ordinal or support")
         if self.connected_optical is not None and self.connected_optical.stripe_faces:
             parts = self.partition.compartments
             for f in self.connected_optical.stripe_faces:

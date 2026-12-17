@@ -143,6 +143,12 @@ def _join(contacts, edges, raw, query, registered, radius, high, role, *, local=
         joint = tuple(_joint_contacts(contacts, channels))
         if len(joint) != len(contacts[channels[0]]) or not _same_line(edge.physical_line_region, joint, radius):
             return None
+    if not _supports_registered_edge(edge, joint, raw, query, registered, role, local):
+        return None
+    return edge.observation_id, channels
+
+
+def _supports_registered_edge(edge, joint, raw, query, registered, role, local):
     points = tuple(raw.get(i) for i in edge.transition_ids)
     regions = independent_spatial_support_count(query.trace_positions_px, edge.trace_coordinates_px)
     if (edge.measurement_basis not in (Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE)
@@ -154,7 +160,7 @@ def _join(contacts, edges, raw, query, registered, radius, high, role, *, local=
                    for p, i in zip(points, edge.transition_ids, strict=True))
             or len({p.query_id for p in points}) != 1
             or tuple(p.trace_coordinate_px for p in points) != edge.trace_coordinates_px):
-        return None
+        return False
     if not local:
         by_trace = {t: interval for t, _, interval in joint}
         for point in points:
@@ -162,13 +168,13 @@ def _join(contacts, edges, raw, query, registered, radius, high, role, *, local=
             # detected peak with a subthreshold gradient still has its raw
             # two-sided tone and interval. Never override a supported reversal.
             if edge.polarity * (point.right_tone_mean-point.left_tone_mean) <= 1:
-                return None
+                return False
             if point.polarity != edge.polarity:
                 span = by_trace.get(point.trace_coordinate_px)
                 if (point.gradient_z >= SPEC.gradient_z_minimum or point.tone_z < SPEC.tone_or_texture_z_minimum
                         or span is None or not span.contains(point.canonical_coordinate_px)):
-                    return None
-    return edge.observation_id, channels
+                    return False
+    return True
 
 
 def signed_stripe_edge(edge, raw, registered, traces, polarity):
