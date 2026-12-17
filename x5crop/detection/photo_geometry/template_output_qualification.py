@@ -330,7 +330,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
         resolved_guarded_optical_intervals=(),
         optical_adjacency=None,
-        guarded_scene_aperture_faces=(), scan_end_selection=None):
+        guarded_scene_aperture_faces=(), scan_end_selection=None, separated_protection=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -612,10 +612,19 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     if optical_ordinal_protection is None else
                     cover_optical_ordinal_output(placement, optical_original_outputs, optical_ordinal_protection))
             qualified_scene_faces = exact_guard and guarded_scene_aperture_supports(fit, direct, guarded_scene_aperture_faces)
+            if separated_protection is None:
+                own_source = placement.source_scan_geometry == cross_context.initial_source_scan_geometry
+            else:
+                own_source = (exact_guard and not direct.aperture_domain_required_role_indices
+                    and separated_protection.supports(cross_context)
+                    and placement.source_scan_geometry == cross_context.source_scan_geometry
+                    and separated_protection.contains_scan(guarded_optical_intervals)
+                    and separated_protection.preserves_originals(placement, optical_original_outputs,
+                        tuple(template_direct_use_budget_assessment(placement, x) for x in optical_original_outputs)))
             if (bool(direct.aperture_domain_required_role_indices) != qualified_scene_faces
                     or not (reconciled or exact_guard)
                     or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
-                    or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
+                    or not own_source
                     or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
                     or not (registered_cross or variable_cross)
                     or not covered or covered != outputs

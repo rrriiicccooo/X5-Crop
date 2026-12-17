@@ -9,6 +9,7 @@ from .native_guarded_scene_rays import GuardedSceneRay
 from .native_paired_partition_texture import _texture_cells
 from .native_separated_contact import measure_terminal_links
 from .native_separated_run import terminal_texture_run
+from .native_separated_rim import measure_separated_rim
 from .native_sustained_stock import _possible_cells
 from .native_uniform_scan_end import measure_uniform_end
 
@@ -111,7 +112,8 @@ def _leading_scenes(groups, chains, size, read, maximum, transverse, slope, guar
 
 
 def read_separated_regions(source, shape, query, inventory, parts, cells, plan, texture, parents, template,
-                           colors, work, scratch, replay, *, edges, raw, stock, stripe_medians, masks, walls, measurements):
+                           colors, work, scratch, replay, *, edges, raw, stock, stripe_medians, masks, walls,
+                           measurements, cross_traces):
     width = template.frame_width_px
     traces = query.trace_positions_px
     n, k = len(cells), len(traces)
@@ -193,5 +195,9 @@ def read_separated_regions(source, shape, query, inventory, parts, cells, plan, 
         if run is not None:
             used.add(run.ray.scene_parent_id)
         checked.append(replace(link, continuation=run))
+    rim = None
+    if len(checked) == 1 and checked[0].width is not None:
+        rim = measure_separated_rim(source, shape, checked[0].width, query, template, cross_traces,
+            walls[0].exterior_anchor.exterior_rgb, planes, work, memory, None if replay is None else replay.rim)
     return replace(texture, regional=replace(regional, original_cells=tuple(samples)), uniform_ends=ends,
-                   links=tuple(checked))
+                   links=tuple(checked), rim=rim)

@@ -1,14 +1,13 @@
 """Check the first clear image strip next to a measured terminal stock wall."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
 
 from ...domain import Box, FiniteInterval, ObservationId
 from .model import (
-    BoundaryEvidenceState, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
-    independent_spatial_support_count,
+    NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
 )
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
@@ -16,9 +15,9 @@ from .native_film_material import _distance
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_paired_partition_texture import _separated_texture
 from .native_separated_run import TerminalTextureRun
+from .native_separated_width import SeparatedWidthRead, measure_separated_width
 from .native_stock_partition import _stock_trace_sampling
-from .native_stripe_face import _contacts, _joint_contacts, _same_line, registered_stripe_points
-from .observation_types import BoundaryEdgeMeasurementBasis as Basis
+from .native_stripe_face import _contacts, _joint_contacts, _same_line, registered_stripe_points, signed_stripe_edge
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,9 +35,12 @@ class TerminalSceneLink:
     original_strips: tuple[str, ...]
     probes: tuple[GuardedSceneRay, ...] = ()
     continuation: TerminalTextureRun | None = None
+    width: SeparatedWidthRead | None = None
 
     def __post_init__(self):
         regions = tuple(range(SPATIAL_SUPPORT_REGION_COUNT))
+        if self.width is not None and not self.probes:
+            raise ValueError("measured film-base widths need a verified terminal sequence")
         if self.continuation is not None and (not self.probes or not self.anchors
                 or self.continuation.ray.ordinal != self.anchors[0].ordinal):
             raise ValueError("a terminal continuation needs independent links for the same photo")
@@ -88,25 +90,13 @@ def _registered_contact(hits, edges, raw, query, radius, polarity, complete, reg
     if len(matches) != 1:
         return None
     edge = matches[0]
-    if (edge.polarity != polarity or edge.measurement_basis != Basis.DIRECT_TRACE
-            or edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.raw_evidence_group_id is not None
-            or edge.added_regional_tone_role is not None or edge.native_broad_supports
-            or edge.native_terminal_interface_id is not None
-            or edge.sequence_connection_constraint is not None or edge.aggregate_support_id is not None
-            or complete and edge.trace_coordinates_px != traces
-            or independent_spatial_support_count(traces, edge.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT
-            or len(edge.trace_coordinates_px) != len(edge.transition_ids)):
-        return None
-    if len({raw[i].query_id for i in edge.transition_ids if i in raw}) != 1:
+    if (complete and edge.trace_coordinates_px != traces
+            or not signed_stripe_edge(edge, raw, registered, traces, polarity)):
         return None
     by_trace = {t: span for t, _, span in joint}
-    for t, identity in zip(edge.trace_coordinates_px, edge.transition_ids, strict=True):
-        p = raw.get(identity)
-        if (p is None or registered.get(identity) != p or p.transition_id != identity or p.trace_coordinate_px != t
-                or p.polarity != polarity or p.gradient_z < SPEC.gradient_z_minimum
-                or p.tone_z < SPEC.tone_or_texture_z_minimum or polarity*(p.right_tone_mean-p.left_tone_mean) <= 1
-                or t not in by_trace or not by_trace[t].contains(p.canonical_coordinate_px)):
-            return None
+    if any(not by_trace[raw[i].trace_coordinate_px].contains(raw[i].canonical_coordinate_px)
+           for i in edge.transition_ids):
+        return None
     return SeparatedContact(edge.observation_id, joint), edge
 
 
@@ -295,4 +285,8 @@ def measure_terminal_links(source, shape, query, uniform, groups, used, colors, 
         if link is not None:
             result.append(link)
             used.update(r.scene_parent_id for r in anchors)
+    if len(sides) == len(result) == 1 and result[0].probes:
+        width = measure_separated_width(rows, inside, walls, result[0], traces, (radius, step, small, broad, reach),
+            edges, raw, registered, query, template, work, memory)
+        result[0] = replace(result[0], width=width)
     return tuple(result)

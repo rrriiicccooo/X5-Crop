@@ -7,6 +7,7 @@ import numpy as np
 from ...domain import FiniteInterval, ObservationId
 from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_aperture_raster import _scene_candidate_cells
+from .native_aperture_rim import NativeRimHeightRead
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import paired_stock_color_planes
@@ -15,6 +16,7 @@ from .native_paired_partition_texture import PairedScanEnd, _terminal_reads, _te
 from .native_paired_roles import paired_scene_parents
 from .native_separated_regions import SeparatedRegionRead, read_separated_regions
 from .native_separated_contact import TerminalSceneLink
+from .native_separated_coverage import SeparatedScan, measure_separated_scan
 from .native_uniform_scan_end import UniformScanEnd
 
 
@@ -28,8 +30,18 @@ class SeparatedPartitionRead:
     regional: SeparatedRegionRead | None = None
     uniform_ends: tuple[UniformScanEnd, ...] = ()
     links: tuple[TerminalSceneLink, ...] = ()
+    rim: NativeRimHeightRead | None = None
+    scan: SeparatedScan | None = None
+
+    @property
+    def measured_width(self):
+        return self.links[0].width if len(self.links) == 1 else None
 
     def __post_init__(self):
+        if self.scan is not None and (self.rim is None or self.rim.measured_height_px is None):
+            raise ValueError("separated scan lacks its measured height")
+        if self.rim is not None and self.measured_width is None:
+            raise ValueError("measured height lost its independent photo scopes")
         if self.uniform_ends and (self.regional is None or not self.regional.chains or len(self.ends) != 2
                 or len({u.high for u in self.uniform_ends}) != len(self.uniform_ends)
                 or any(u.edge_id != self.ends[int(u.high)].exterior_edge for u in self.uniform_ends)):
@@ -124,7 +136,8 @@ def _donor(source, shape, query, stock, work, scratch, replay):
 
 
 def measure_separated_partition(source, shape, query, occupancy, inventory, walls, stock, template,
-                               edges, raw, roles, work, *, stripe_medians, masks, measurements, replay=None):
+                               edges, raw, roles, work, *, stripe_medians, masks, measurements, cross_traces,
+                               limits, verify_stock_mask=None, replay=None):
     """Only a complete original chain can prompt further checks of already bound roles."""
     geometry = inventory.geometry
     parts = geometry.compartments
@@ -148,8 +161,8 @@ def measure_separated_partition(source, shape, query, occupancy, inventory, wall
     middle = tuple((a+b)//2 for a, b in zip(traces, traces[1:]) if b-a > 1)
     lattice = tuple(sorted((*traces, *middle)))
     scanner = np.asarray(exterior, dtype=np.int32)
-    limits = (scanner-NATIVE_CODE, scanner+NATIVE_CODE)
-    ends = _terminal_reads(source, shape, lattice, query, template, edges, raw, limits, work, scratch, replay)
+    scanner_limits = (scanner-NATIVE_CODE, scanner+NATIVE_CODE)
+    ends = _terminal_reads(source, shape, lattice, query, template, edges, raw, scanner_limits, work, scratch, replay)
     if not ends:
         return None, roles
     result = SeparatedPartitionRead(ends)
@@ -170,7 +183,7 @@ def measure_separated_partition(source, shape, query, occupancy, inventory, wall
     if not planes:
         return result, roles
     scratch += 256*sum(map(len, planes[1:]))
-    read = _texture_cells(source, query, inventory, plan, (), planes, stock_limit, limits[0], work, scratch, replay)
+    read = _texture_cells(source, query, inventory, plan, (), planes, stock_limit, scanner_limits[0], work, scratch, replay)
     if read is None:
         return result, roles
     samples, confirmed, _ = read
@@ -184,7 +197,10 @@ def measure_separated_partition(source, shape, query, occupancy, inventory, wall
     result = replace(result, chain=chain)
     if edges and all(e.reference_trace_px == (shape[1]-1)*.5 for e in edges):
         result = read_separated_regions(source, shape, query, inventory, selected, cells, plan, result,
-            parents, template, (planes, stock_limit, limits[0]), work, scratch, replay,
+            parents, template, (planes, stock_limit, scanner_limits[0]), work, scratch, replay,
             edges=edges, raw=raw, stock=stock, stripe_medians=stripe_medians, masks=masks, walls=walls,
-            measurements=measurements)
+            measurements=measurements, cross_traces=cross_traces)
+        scan = measure_separated_scan(source, shape, query, template, result, walls, roles, planes[0], stock_limit,
+                                      work, None if replay is None else replay.scan, limits, verify_stock_mask)
+        result = replace(result, scan=scan)
     return result, replace(roles, paired_scene_parents=parents)

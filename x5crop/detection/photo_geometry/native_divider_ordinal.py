@@ -116,6 +116,8 @@ class DividerOrdinalMeasurement:
 
     @property
     def width_evidence(self):
+        if self.separated_scenes is not None and self.separated_scenes.measured_width is not None:
+            return self.separated_scenes.measured_width.evidence
         optical = self.connected_optical
         if self.stripe_width_ready:
             return optical.stripe_width.evidence
@@ -123,6 +125,22 @@ class DividerOrdinalMeasurement:
         if width is None and self.partition_width_ready:
             return optical.partition_scenes.width_read.evidence
         return None if width is None else width.evidence
+
+    @property
+    def separated_size_ready(self):
+        """A measured source size can start replay, never qualify a mapping on its own."""
+        scenes = self.separated_scenes
+        return (scenes is not None and scenes.measured_width is not None and scenes.rim is not None
+                and scenes.rim.measured_height_px is not None and not self.partition.unassigned
+                and bool(self.roles.original_witnesses) and bool(self.roles.paired_scene_parents)
+                and len(self.partition.compartments) == len(scenes.chain))
+
+    @property
+    def separated_protection(self):
+        scenes = self.separated_scenes
+        if not self.separated_size_ready or scenes.scan is None:
+            return None
+        return scenes.scan.protection
 
     @property
     def stripe_width_ready(self):
@@ -804,7 +822,7 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
         raw_bands, all_edges, raw, planes, maximum_gap, roles, GuardedDividerEvidenceWork(work, *scope_work))
     separated, roles = measure_separated_partition(source, source.shape[:2], query, occupancy, scenes,
         records, reference, template, sequence_edges, raw, roles, GuardedDividerEvidenceWork(work, *scope_work),
-        stripe_medians=medians, masks=masks, measurements=measurements)
+        stripe_medians=medians, masks=masks, measurements=measurements, cross_traces=cross_traces, limits=limits)
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
                                     paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces,

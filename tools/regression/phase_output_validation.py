@@ -213,6 +213,11 @@ def _validate_original_protection(proof, guarded, divider):
                 raise ValueError('member raster protection lost its measured photo sequence or stock contacts')
             raster.verify_charge(member, divider)
             originals = raster.original_outputs
+        elif getattr(member, 'separated_protection', None) is not None:
+            if (divider is None or member.separated_protection != divider.separated_protection
+                    or not member.optical_original_outputs):
+                raise ValueError('separated member lost the original source partition or output')
+            originals = member.optical_original_outputs
         else:
             if context is None or context.terminal_protection is None:
                 continue
@@ -383,10 +388,12 @@ def _check_partition_sizes(proof, divider, edges):
 
     optical = divider.connected_optical
     texture = None if optical is None else optical.raster_texture
-    if (proof.guarded_enclosing is not None or not divider.partition_width_ready
+    separated = divider.separated_scenes
+    measured = separated is not None and separated.measured_width is not None
+    if (proof.guarded_enclosing is not None or not measured and not divider.partition_width_ready
             and (texture is None or not texture.scene_parents)):
         raise ValueError("phase members lost the complete independent partition")
-    rim = None if divider.partition_width_ready else texture.rim_height
+    rim = separated.rim if measured else (None if divider.partition_width_ready else texture.rim_height)
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
     active = {(m.scope_id, m.record_ordinal): m for m in proof.members if m.physical_refutation is None}
@@ -443,12 +450,13 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
             if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
                 raise ValueError("stripe anchor lost its projection cost")
         return 0
-    if raster is None or not raster.scene_parents:
+    measured = divider is not None and divider.separated_size_ready
+    if not measured and (raster is None or not raster.scene_parents):
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
             raise ValueError("historical projection lost the independent raster partition")
         return 0
     current = next((s for s in proof.scopes if s.scope_id == lane['current_competition_scope_id']), None)
-    prior, cost = original_measurement_scope(proof.scopes, lane['current_competition_scope_id'])
+    prior, cost = (None, 0) if measured else original_measurement_scope(proof.scopes, lane['current_competition_scope_id'])
     baseline = bands = None
     for member, (scope, producer) in zip(proof.members, ((s, p) for s in proof.scopes for p in s.members), strict=True):
         refit = member.adjacency_propagation
@@ -470,7 +478,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
         expected = initial_mapping_allowed(scope, producer, registered)
         pair = None if attempt is None else attempt.protected_pair
         if member.work.material_pair_work_units:
-            if (not material_pair_candidate(scope, producer, registered)
+            if (measured or not material_pair_candidate(scope, producer, registered)
                     or registered.source_domain.native_ordinal_roles != divider.roles):
                 raise ValueError("material dispute changed its original producer or measured partition")
             charge, space = pair_check_bounds(registered, len(edges), len(lane["separator_bands"]), len(raster.confirmed))
@@ -528,7 +536,9 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    if optical is not None and (divider.partition_width_ready or
+    measured = (divider is not None and divider.separated_scenes is not None
+                and divider.separated_scenes.measured_width is not None)
+    if measured or optical is not None and (divider.partition_width_ready or
             optical.raster_texture is not None and optical.raster_texture.scene_parents):
         from .native_divider_ordinal_validation import raster_placement_edges
         with source_identity_scope():
@@ -547,7 +557,7 @@ def read_common_phase_selection(lane, *, read_proof):
             raster = member.raster_protection
             if raster is not None and parent != (raster.unavailable_native is not None):
                 raise ValueError("member raster protection lost its native evaluation parent")
-    if (divider is not None and divider.partition_width_ready
+    if (measured or divider is not None and divider.partition_width_ready
             or any(m.raster_protection is not None for m in proof.members)):
         with source_identity_scope():
             _check_partition_sizes(proof, divider, placement_edges)

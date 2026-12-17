@@ -8,7 +8,7 @@ import numpy as np
 from ...domain import FiniteInterval, ObservationId
 from .model import (
     BoundaryEvidenceState, BoundaryRole, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, NATIVE_CODE,
-    PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, independent_spatial_support_count,
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, independent_spatial_support_count,
 )
 from .native_compartment_work import NativeCompartmentStage
 from .native_film_material import _distance
@@ -169,6 +169,28 @@ def _join(contacts, edges, raw, query, registered, radius, high, role, *, local=
                         or span is None or not span.contains(point.canonical_coordinate_px)):
                     return None
     return edge.observation_id, channels
+
+
+def signed_stripe_edge(edge, raw, registered, traces, polarity):
+    """Require regional support and one completed, co-registered raw query for this edge."""
+    if (edge.polarity != polarity or edge.measurement_basis != Basis.DIRECT_TRACE
+            or edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.raw_evidence_group_id is not None
+            or edge.added_regional_tone_role is not None or edge.native_broad_supports
+            or edge.native_terminal_interface_id is not None
+            or edge.sequence_connection_constraint is not None or edge.aggregate_support_id is not None
+            or not set(edge.trace_coordinates_px) <= set(traces)
+            or independent_spatial_support_count(traces, edge.trace_coordinates_px) != SPATIAL_SUPPORT_REGION_COUNT
+            or len(edge.trace_coordinates_px) != len(edge.transition_ids)):
+        return False
+    if len({raw[i].query_id for i in edge.transition_ids if i in raw}) != 1:
+        return False
+    for t, identity in zip(edge.trace_coordinates_px, edge.transition_ids, strict=True):
+        p = raw.get(identity)
+        if (p is None or registered.get(identity) != p or p.transition_id != identity or p.trace_coordinate_px != t
+                or p.polarity != polarity or p.gradient_z < SPEC.gradient_z_minimum
+                or p.tone_z < SPEC.tone_or_texture_z_minimum or polarity*(p.right_tone_mean-p.left_tone_mean) <= 1):
+            return False
+    return True
 
 
 def registered_stripe_points(query, measurements):
