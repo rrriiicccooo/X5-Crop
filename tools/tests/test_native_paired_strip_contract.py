@@ -4,19 +4,88 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, ObservationId, PositiveInterval
+from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
+from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_optical_compartments import OpticalStockCorePlan, _ridge_run
+from x5crop.detection.photo_geometry.native_paired_partition_texture import PairedPartitionTexture
+from x5crop.detection.photo_geometry.native_paired_roles import _same_trace_interiors
 from x5crop.detection.photo_geometry.native_paired_strip import (
-    PairedStripRead, _ribbon_plan, measure_terminal_ribbons,
+    PairedStripRead, _ribbon_plan, _strip_scene_chains, measure_terminal_ribbons,
 )
 
 
 def budget(visits=10**8):
     return NativeCompartmentBudget('source', 'lane', available_value_visits=visits,
         persistent_input_bytes=0, maximum_temporary_bytes=10**8)
+
+
+class PairedStripOrderTest(unittest.TestCase):
+    def setUp(self):
+        self.rays = tuple(GuardedSceneRay(
+            i, t, ObservationId(f"original-{i}-{k}"), Box(t-5, y, t+5, y+10), k, '00'*60, True,
+        ) for i, y in enumerate((100, 248, 396), 1)
+            for k, t in enumerate((10, 50, 90)) if i != 3 or k != 2)
+
+    def chains(self, rays, maximum=100):
+        return _strip_scene_chains(rays, 3, PositiveInterval.exact(maximum), 100, 3)
+
+    def test_each_chain_needs_different_original_cells_and_all_photos(self):
+        rays = self.rays
+        chains = self.chains(rays)
+        self.assertEqual(tuple(map(len, chains)), (3, 3))
+        self.assertTrue(set(chains[0]).isdisjoint(chains[1]))
+        self.assertFalse(self.chains(rays[1:]))
+        self.assertFalse(self.chains(rays[:4]+rays[5:]))
+        self.assertFalse(self.chains(rays[:-1]))
+        self.assertFalse(self.chains((*rays[:-1], replace(rays[-1], scene_parent_id=rays[-2].scene_parent_id))))
+        self.assertFalse(self.chains((*rays[:-1], replace(rays[-1], scene_parent_id=rays[0].scene_parent_id))))
+        self.assertFalse(self.chains((*rays[:-1], replace(rays[-1], separate_from_stock=False))))
+        self.assertFalse(self.chains((*rays, replace(rays[0], region=1))))
+        self.assertFalse(self.chains((*rays[:-1], replace(rays[-1], trace=11, cell=rays[-2].cell))))
+        self.assertFalse(self.chains((*rays[:-1], replace(rays[-1], trace=10, cell=Box(5, 410, 15, 420)))))
+        self.assertFalse(self.chains(rays, maximum=120))  # midline alone fits, full transverse guard fails
+        self.assertFalse(self.chains(rays, maximum=140))
+
+    def test_strip_cannot_supply_a_missing_region_or_relabel_a_chain(self):
+        chains = self.chains(self.rays)
+        texture = PairedPartitionTexture((), ('00',)*3, self.rays, strip_samples=('00',)*5, strip_chains=chains)
+        self.assertEqual(texture.bound_rays, self.rays)
+        self.assertEqual({r.region for r in texture.bound_rays if r.ordinal == 3}, {0, 1})
+        self.assertFalse(texture.ends)
+        with self.assertRaises(ValueError):
+            replace(texture, strip_chains=(chains[0], chains[0]))
+        with self.assertRaises(ValueError):
+            replace(texture, strip_chains=(chains[0][::-1], chains[1]))
+        with self.assertRaises(ValueError):
+            replace(texture, strip_chains=(chains[0],))
+        with self.assertRaises(ValueError):
+            replace(texture, strip_samples=())
+        with self.assertRaises(ValueError):
+            replace(texture, strip_chains=(tuple(map(str, chains[0])), chains[1]))
+
+    def test_each_original_peak_needs_its_own_interior_on_the_same_trace(self):
+        rays = self.rays[3:6]
+        traces = tuple(r.trace for r in rays)
+        edge = NS(transition_ids=tuple(ObservationId(f"peak-{i}") for i in traces), trace_coordinates_px=traces)
+        part = NS(ordinal=2, original_trace_bounds=tuple((i, FiniteInterval(201, 307)) for i in traces))
+
+        def supported(cells, *, high=False, guard=3):
+            peak = FiniteInterval(280, 285) if high else FiniteInterval(215, 220)
+            positions = {k: (t, peak) for k, t in zip(edge.transition_ids, traces, strict=True)}
+            roles = NS(positions_by_transition=positions, original_scene_rays=cells)
+            return _same_trace_interiors(roles, part, edge, high, guard)
+
+        self.assertTrue(supported(rays))
+        self.assertTrue(supported(rays, high=True))
+        self.assertFalse(supported(rays[:-1]))
+        self.assertFalse(supported(rays, guard=28))
+        for change in (dict(scene_parent_id=rays[1].scene_parent_id), dict(ordinal=1),
+                       dict(cell=rays[0].cell), dict(separate_from_stock=False),
+                       dict(cell=Box(85, 219, 95, 230)), dict(cell=Box(85, 295, 95, 305))):
+            self.assertFalse(supported((*rays[:2], replace(rays[-1], **change))))
 
 
 class PairedStockRidgeTest(unittest.TestCase):

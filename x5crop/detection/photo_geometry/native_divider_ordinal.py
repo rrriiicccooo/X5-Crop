@@ -228,6 +228,15 @@ class DividerOrdinalMeasurement:
                 and self.roles.scan_end_faces is None and not self.partition.unassigned
                 and optical.width is None and optical.terminal_width is None)
 
+    @property
+    def signed_strip_order(self):
+        optical = self.connected_optical
+        if optical is not None and optical.paired_strip is not None:
+            texture = optical.paired_texture
+            if texture is not None and texture.strip_chains:
+                return texture
+        return None
+
     @cached_property
     def bound_scene_roles(self):
         """Extra texture is limited to the complete bound-role envelope, never a Grid or same-ray vote."""

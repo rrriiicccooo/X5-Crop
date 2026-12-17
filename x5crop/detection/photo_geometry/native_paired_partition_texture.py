@@ -114,15 +114,34 @@ class PairedPartitionTexture:
     terminal_reads: tuple[PairedTerminalRead, ...] = ()
     regional_chains: tuple[tuple[int, ...], ...] = ()
     projected_chain: tuple[ObservationId, ...] = ()
+    strip_samples: tuple[str, ...] = ()
+    strip_chains: tuple[tuple[ObservationId, ...], ...] = ()
 
     def __post_init__(self):
         if (len(self.ends) not in (0, 2) or not (self.original_cells or self.ends)
-                or len(self.confirmed) > len(self.original_cells) or len(self.links) > len(self.original_cells)
+                or len(self.confirmed) > len(self.original_cells) + len(self.strip_samples)
+                or len(self.links) > len(self.original_cells)
                 or any(not ray.separate_from_stock for ray in self.confirmed)
                 or len({r.high for r in self.terminal_reads}) != len(self.terminal_reads)
                 or any(len(self.ends) != 2 or r.exterior_edge_id != self.ends[int(r.high)].exterior_edge
                        or not self.confirmed for r in self.terminal_reads)):
             raise ValueError("partition texture lost its measured cell or stock separation")
+        if self.strip_samples or self.strip_chains:
+            if (not self.strip_samples or self.ends or self.links or self.regional_chains or self.projected_chain
+                    or not self.strip_chains and len(self.confirmed) > len(self.original_cells)
+                    or self.terminal_reads or not self.original_cells):
+                raise ValueError("signed strip samples cannot replace a scanner contact or an existing sequence")
+            if self.strip_chains:
+                keys = tuple(parent for chain in self.strip_chains for parent in chain)
+                owners = {r.scene_parent_id: (r.ordinal, r.region) for r in self.confirmed}
+                if (len(self.strip_chains) != 2 or len(self.strip_chains[0]) < 3
+                        or any(not isinstance(key, ObservationId) for key in keys)
+                        or len(set(keys)) != len(keys)
+                        or any(len(row) != len(self.strip_chains[0]) or any(
+                            parent not in owners or owners[parent][0] != i
+                            for i, parent in enumerate(row, 1)) for row in self.strip_chains)
+                        or any(owners[r.scene_parent_id] != (r.ordinal, r.region) for r in self.confirmed)):
+                    raise ValueError("signed strip order requires two complete independent sets of original cells")
         if self.projected_chain:
             from .native_raster_strip_texture import _parents
 

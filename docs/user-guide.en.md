@@ -763,6 +763,8 @@ It keeps any dark strip at the end in the area under review.
 When a long black leader is present, X5 Crop checks both edges of every divider. If part of the first or last
 photo has little texture, it traces the image from two textured areas to see whether it continues into that
 region. It preserves your frame count and any blank exposures.
+It also checks the frame order against two distinct sets of image details to rule out arrangements that
+would cut into a photo or leave too little room for a full frame.
 If it can also measure photo height, X5 Crop checks the scanner background across the full width of both
 ends and checks the corners of every photo. It keeps any material that could belong to either adjacent photo
 in both crops. The whole strip can be exported automatically when the same fixed crops are safe for every

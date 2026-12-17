@@ -103,8 +103,8 @@ def _separate_photos(samples, rays, count, width, transverse, guard):
     return TerminalStripTexture(samples, *sequence) if sequence else TerminalStripTexture(samples)
 
 
-def projected_scene_sequence(rays, count, width, transverse, guard):
-    """Use a single ordered chain and a separate full-raster span test for every adjacent pair."""
+def projected_scene_chain(rays, count, width, transverse, guard):
+    """Find one ordered set of disjoint measured cells after full angular projection."""
     angle = math.radians(SPEC.maximum_measurable_line_angle_degrees)
     slope = math.tan(angle)
     maximum = width.maximum / math.cos(angle)
@@ -129,6 +129,18 @@ def projected_scene_sequence(rays, count, width, transverse, guard):
         if scene.scene_parent_id in chosen:
             return ()
         chosen[scene.scene_parent_id] = scene
+    return tuple(chosen.values())
+
+
+def projected_scene_sequence(rays, count, width, transverse, guard):
+    """Use a single ordered chain and a separate full-raster span test for every adjacent pair."""
+    selected = projected_scene_chain(rays, count, width, transverse, guard)
+    if not selected:
+        return ()
+    chosen = {r.scene_parent_id: r for r in selected}
+    angle = math.radians(SPEC.maximum_measurable_line_angle_degrees)
+    slope = math.tan(angle)
+    maximum = width.maximum / math.cos(angle)
     chain = tuple(chosen)
     # One occupied parent may span several regions. It supplies at most one
     # original patch, even if several different direct reads confirm texture.

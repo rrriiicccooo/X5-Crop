@@ -243,12 +243,33 @@ def _trace_width_conflict(roles, part, variants, edge, index, high, guard, refer
     return None
 
 
+def _same_trace_interiors(roles, part, edge, high, guard):
+    """Require a different positive interior patch on every original peak ray."""
+    cells = dict(part.original_trace_bounds)
+    peaks = {trace: roles.positions_by_transition[key][1] for key, trace in
+             zip(edge.transition_ids, edge.trace_coordinates_px, strict=True)}
+    used = set()
+    confirmed = set()
+    for ray in roles.original_scene_rays:
+        trace = ray.trace
+        if (trace not in peaks or trace in confirmed or ray.ordinal != part.ordinal
+                or ray.scene_parent_id in used or not ray.separate_from_stock
+                or not ray.cell.left <= trace < ray.cell.right):
+            continue
+        cell, peak = cells[trace], peaks[trace]
+        low, upper = (cell.minimum, peak.minimum) if high else (peak.maximum, cell.maximum)
+        if low + guard < ray.cell.top - .5 and ray.cell.bottom - .5 < upper - guard:
+            confirmed.add(trace)
+            used.add(ray.scene_parent_id)
+    return len(confirmed) == len(edge.transition_ids)
+
+
 def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None, stock_flanks=(),
-                            separate_raster_cells=False):
+                            separate_raster_cells=False, strip_order=None):
     """A one-sided direct anchor has to leave room for the other face inside both measured walls."""
     count = len(roles.compartments)
     if (not variants or not 2 <= index < 2*count-2 or guard <= 0 or roles.direction not in (-1, 1)
-            or len(roles.paired_scene_parents) != count * SPATIAL_SUPPORT_REGION_COUNT
+            or strip_order is None and len(roles.paired_scene_parents) != count * SPATIAL_SUPPORT_REGION_COUNT
             or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
             or edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.sequence_connection_constraint is not None
             or edge.full_direction_interval_degrees is None or edge.physical_line_region is None):
@@ -314,6 +335,24 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
     extent = part.source_normal_extent_px
     high = bool(index % 2) == (direction > 0)
     span = native.maximum-extent.minimum if high else extent.maximum-native.minimum
+    if strip_order is not None:
+        # The two chains only establish order. They cannot substitute for
+        # local support, even if a nearby terminal ribbon reached that ray.
+        if (roles.paired_scene_parents or direction != 1 or needs_opposite_wall
+                or raster_height is None or reference != (raster_height - 1) * .5
+                or not 0 <= min(traces) <= max(traces) < raster_height
+                or span + guard + 1e-7 >= width.minimum or not strip_order.strip_chains
+                or roles.original_scene_rays is not strip_order.confirmed):
+            return None, visits
+        cost = 64*(1 + len(roles.original_scene_rays) + len(traces)
+                   + len(variants)*(1+count) + len(edge.transition_ids)*(4+len(region.vertices)))
+        if visits + cost > work_limit:
+            return None, visits
+        visits += cost
+        if not _same_trace_interiors(roles, part, edge, high, guard):
+            return None, visits
+        return _trace_width_conflict(roles, part, variants, edge, index, high, guard,
+                                     (native,), width.minimum), visits
     if (needs_opposite_wall and stock_flanks and reference == (raster_height - 1) * .5
             and 0 <= min(traces) <= max(traces) < raster_height
             and all(sum(b is not None for b in f.role_bindings) == 1 for f in variants)):

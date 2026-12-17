@@ -235,13 +235,17 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             edge = edges.get(claim.observation_id)
             if edge is None or width_scale is None:
                 raise ValueError("interior width requires the original native anchor and source scale")
-            roles = divider.bound_scene_roles if registered or optical is not None and texture is None else divider.roles
+            strip_order = divider.signed_strip_order
+            roles = (divider.bound_scene_roles if registered or strip_order is not None
+                     or optical is not None and texture is None else divider.roles)
             raster = None if optical is None else optical.raster_texture
             expected, _ = interior_width_conflict(roles, fits, edge, claim.role_index,
                 guard=spec.local_window_px(width_scale) // 2, work_limit=limit,
                 separate_raster_cells=bool(raster is not None and raster.scene_parents
                     and not divider.partition.unassigned and not raster.ends.shared_contacts),
-                raster_height=None if raster is None and not registered and (optical is None or optical.terminal_texture is None)
+                strip_order=strip_order,
+                raster_height=None if raster is None and not registered and strip_order is None
+                    and (optical is None or optical.terminal_texture is None)
                     else divider.source_shape[1],
                 stock_flanks=() if raster is None else raster.stock_flanks)
         else:
@@ -412,7 +416,8 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
                 raise ValueError("guarded bound role lost its original edge, peaks or guard")
             variants = (_recorded_role_variants(source, member)
                         if material is not None or divider is not None and (
-                            divider.roles.reserved_prefix or getattr(divider, 'registered_texture', None) is not None)
+                            divider.roles.reserved_prefix or getattr(divider, 'registered_texture', None) is not None
+                            or divider.signed_strip_order is not None)
                         else (source.input_fit,))
             if conflict.joint_witnesses:
                 expected = registered_joint_witnesses(owner, conflict.role_index, variants, edge, conflict.guard_px)

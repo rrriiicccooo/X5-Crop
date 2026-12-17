@@ -137,9 +137,17 @@ class ConnectedDividerOrdinalRead:
     transverse_shoulders: tuple[TransverseShoulder, ...] = ()
 
     def __post_init__(self):
+        if self.paired_texture is not None and self.paired_texture.strip_samples:
+            if self.paired_strip is None:
+                raise ValueError("ordered strip requires its signed divider read")
+            excluded = {link.parent for link in self.paired_strip.ribbons}
+            if (any(len(row) != len(self.divider_rgb_hex)+1 for row in self.paired_texture.strip_chains)
+                    or any(r.scene_parent_id in excluded for r in self.paired_texture.confirmed)):
+                raise ValueError("ordered strip cannot count ribbon continuations as texture")
         if self.paired_strip is not None and (self.raster_contacts or self.bounded_scene_read is None
                 or self.paired_texture is not None and (self.paired_texture.ends or self.paired_texture.links
-                    or any(not 1 < ray.ordinal <= len(self.divider_rgb_hex) for ray in self.paired_texture.confirmed))
+                    or not self.paired_texture.strip_chains and any(
+                        not 1 < ray.ordinal <= len(self.divider_rgb_hex) for ray in self.paired_texture.confirmed))
                 or self.terminal_width is not None or self.exact_exterior_anchors
                 or self.literal_coverage is not None or self.terminal_strip_spans or self.transverse_shoulders
                 or not self.paired_origins or self.stock.normal_windows != self.paired_strip.windows[
@@ -808,7 +816,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             if not paired_strip.valid_scene_cells(scene_read, cells):
                 return None
             # No end edge, texture chain, stock width or crop is implied by this read.
-            texture = measure_paired_interiors(source, shape, query, occupancy, paired_strip, stock, stock_colors,
+            texture = measure_paired_interiors(source, shape, query, template, occupancy, paired_strip, stock, stock_colors,
                 hull, walls, divider_rgbs, scene_read, additional, None if replay is None else replay.paired_texture)
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,

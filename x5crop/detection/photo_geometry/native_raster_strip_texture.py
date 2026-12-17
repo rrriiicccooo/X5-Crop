@@ -107,20 +107,20 @@ def _central_cells(parts, cells, traces, extents, reach):
     return tuple(plan)
 
 
-def _distinct_scenes(rays, count, maximum_span):
+def separate_adjacent_scenes(rays, count, maximum_span):
     """Each adjacent pair has whole positive cells too far apart to belong to one tilted photo."""
-    parents = _parents(rays, count)
-    if not parents:
-        return ()
     first = [math.inf] * count
     last = [-math.inf] * count
     for r in rays:
         i = r.ordinal-1
         first[i] = min(first[i], r.cell.bottom)
         last[i] = max(last[i], r.cell.top)
-    if any(b-a <= maximum_span + 1e-7 for a, b in zip(first, last[1:])):
-        return ()
-    return parents
+    return all(b-a > maximum_span + 1e-7 for a, b in zip(first, last[1:]))
+
+
+def _distinct_scenes(rays, count, maximum_span):
+    parents = _parents(rays, count)
+    return parents if parents and separate_adjacent_scenes(rays, count, maximum_span) else ()
 
 
 def measure_raster_strip_texture(source, shape, query, occupancy, inventory, partition, contacts, cores, blocks,
