@@ -26,6 +26,12 @@ _LANE_MEASUREMENT_PATHS = (
 
 # A None inside a schema path matches the entries in that list.
 _LANE_PROOF_PATHS = (
+    ("output_footprints", None),
+    ("complete_phase_output", "common_outputs", None),
+    ("complete_phase_output", "members", None, "output_footprints", None),
+    ("complete_phase_output", "common_outputs", None, "members", None),
+    ("base_cross_registration", "observations", None),
+    ("independent_phase_review", "cross_runner_parent_context", "raw_cross_observations", None),
     ("contact_material_stage",),
     ("independent_phase_review", "cross_runner_parent_context", "measurement_work", "contact_material_stage"),
     ("common_h_output", "placements", None, "photo_frame_measurement_scope"),

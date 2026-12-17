@@ -15,8 +15,8 @@ AFFINE_ROW_CHUNK_SIZE = 256
 # rotated, already-safe source polygon; deskew never changes crop authority.
 AFFINE_BACKGROUND_VALUE = 0
 
-# Keep the original block divisions and border modes. The working set fits
-# this conservative bound with two of the four index planes now eliminated.
+# Keep the original block divisions and border modes. Two index planes
+# hold the base addresses and two cover neighbor checks and sparse repairs.
 _AFFINE_RGB_ROW_CHUNK_SIZE = 64
 _AFFINE_RGB_BLOCK_BYTES = 6 * 1024 * 1024
 _AFFINE_RGB_SCRATCH_BYTES_PER_PIXEL = (
@@ -60,6 +60,24 @@ def _flat_spatial_rgb(
     return planes, row_step, column_step, origin
 
 
+def _adjacent_taps(indices: np.ndarray, column_step: int):
+    """Prove which right taps are the following left taps, even across row breaks."""
+    count = indices[0].size
+    if count < 4 or not indices.flags.c_contiguous:
+        return None
+    base, delta = indices.reshape(2, count)
+    np.subtract(base[1:], base[:-1], out=delta[:-1])
+    delta[-1] = 0  # the final right tap always requires an independent read
+    jumps = np.flatnonzero(delta != column_step)
+    if jumps.size > count // 4:
+        return None
+    # Reuse the retired second plane for one valid extra address. Its
+    # gathered value is overwritten by the final right tap before use.
+    starts = indices.reshape(-1)[:count + 1]
+    starts[-1] = base[-1]
+    return starts, jumps, base[jumps]
+
+
 def _sample_interior_rgb(
     planes: tuple[np.ndarray, ...],
     row_step: int,
@@ -93,22 +111,40 @@ def _sample_interior_rgb(
         indices[0] += origin + low
     gather = indices[0]
     value = coordinates[0]
-    remaining_taps = (
-        (column_step - low, weights[0], weights[3]),
-        (row_step - low, weights[2], weights[1]),
-    )
+    neighbors = _adjacent_taps(indices, column_step)
+    if neighbors is not None:
+        starts, jumps, missing = neighbors
     for channel, plane in enumerate(planes):
         # Preserve source * row weight * column weight, then the C-order tap
         # sum.  Combining weights first changes truncation at integer ties.
-        np.multiply(plane[-low:][gather], weights[0], out=value)
-        value *= weights[1]
-        for offset, row_weight, column_weight in remaining_taps:
-            np.multiply(plane[offset:][gather], row_weight, out=term)
-            term *= column_weight
-            value += term
-        np.multiply(plane[row_step + column_step - low:][gather], weights[2], out=term)
-        term *= weights[3]
-        np.add(value, term, out=output[..., channel], casting="unsafe")
+        for offset, row_weight in ((-low, weights[0]), (row_step - low, weights[2])):
+            if neighbors is None:
+                left = plane[offset:][gather]
+            else:
+                taps = plane[offset:][starts]
+                left = taps[:-1].reshape(gather.shape)
+            first = offset == -low
+            product = value if first else term
+            np.multiply(left, row_weight, out=product)
+            product *= weights[1]
+            if not first:
+                value += term
+            del left
+            if neighbors is None:
+                right = plane[offset + column_step:][gather]
+            else:
+                # All left products are complete. Repair only the proven
+                # discontinuities in this private channel copy.
+                taps[1:][jumps] = plane[offset + column_step:][missing]
+                right = taps[1:].reshape(gather.shape)
+                del taps
+            np.multiply(right, row_weight, out=term)
+            term *= weights[3]
+            if first:
+                value += term
+            else:
+                np.add(value, term, out=output[..., channel], casting="unsafe")
+            del right
 
 
 def _interior_rgb_columns(
@@ -311,7 +347,7 @@ def sample_affine_roi(
                 origin,
                 chunk_coordinates[:, :, columns],
                 weights[:, :row_count, columns],
-                indices[:, :row_count, columns],
+                indices.reshape(-1)[:2 * row_count * (stop - start)].reshape(2, row_count, stop - start),
                 chunk_value[:, columns],
                 chunk_output[:, columns],
             )

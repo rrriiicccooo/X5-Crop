@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+import cv2
 import numpy as np
 
 
@@ -18,8 +19,8 @@ REGISTERED_UINT8_QUANTIZATION_STEP = 1.0
 # Eight complete code alphabets cover the fixed histogram scratch within the
 # existing four float64 median/MAD workspaces, even for a single row.
 UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS = 8 * 256
-_REGISTERED_DIFFERENCE_BIN_COUNT = 512
-_REGISTERED_DIFFERENCE_BINS_PER_CODE = 32
+_REGISTERED_DIFFERENCE_BIN_COUNT = 256
+_REGISTERED_DIFFERENCE_BINS_PER_CODE = 16
 _REGISTERED_DIFFERENCE_LAST_BIN = (
     (_REGISTERED_DIFFERENCE_BIN_COUNT - 1) / _REGISTERED_DIFFERENCE_BINS_PER_CODE
 )
@@ -136,34 +137,44 @@ def positive_mad_z_rows(
     return result
 
 
+def _byte_histogram(row: np.ndarray) -> np.ndarray:
+    # Float32 counts and all partial sums are exact through 2**24. Preserve
+    # integer counting beyond that limit and for noncontiguous byte rows.
+    if row.size <= 2**24 and row.flags.c_contiguous:
+        return cv2.calcHist([row], [0], None, [256], [0, 256]).ravel()
+    return np.bincount(row, minlength=256)
+
+
 def _registered_difference_row_medians(values, *, pinned=None):
     """Use every value to locate the middle ranks, then select original floats."""
     _, columns = values.shape
     lower_rank, upper_rank = (columns - 1) // 2, columns // 2
+    ranks = np.array((lower_rank, upper_rank), dtype=np.intp)
     medians = np.zeros(values.shape[0], dtype=np.float64)
     rows = range(len(values)) if pinned is None else np.flatnonzero(~pinned)
+    indices = np.empty(columns, dtype=np.uint8)
     for index in rows:
         row = values[index]
-        # Saturating indices are monotone. Select the actual float64 ranks
-        # within the chosen bucket, including either saturated tail.
-        workspace = np.empty(columns, dtype=np.float64)
-        np.clip(row, 0.0, _REGISTERED_DIFFERENCE_LAST_BIN, out=workspace)
-        np.multiply(workspace, _REGISTERED_DIFFERENCE_BINS_PER_CODE, out=workspace)
-        indices = workspace.astype(np.intp)
+        # These monotone byte buckets only locate ranks. Even a saturated
+        # tail is partitioned in the original float64 coordinates.
+        workspace = np.clip(row, 0.0, _REGISTERED_DIFFERENCE_LAST_BIN)
+        np.multiply(workspace, _REGISTERED_DIFFERENCE_BINS_PER_CODE, out=indices, casting="unsafe")
         del workspace
-        counts = np.bincount(indices, minlength=_REGISTERED_DIFFERENCE_BIN_COUNT)
-        np.cumsum(counts, out=counts)
-        first, last = np.searchsorted(counts, (lower_rank, upper_rank), side="right")
+        counts = _byte_histogram(indices)
+        counts.cumsum(out=counts)
+        first, last = counts.searchsorted(ranks, side="right")
         if first != last:
-            medians[index] = np.median(row, overwrite_input=True)
+            selected = row
+            lower, upper = lower_rank, upper_rank
         else:
+            if first == 0 and np.count_nonzero(row) <= lower_rank:
+                continue
             prior = int(counts[first - 1]) if first else 0
             lower, upper = lower_rank - prior, upper_rank - prior
             selected = row[indices == first]
-            selected.partition((lower, upper))
-            medians[index] = np.mean(selected[lower:upper + 1])
-            del selected
-        del indices, counts
+        selected.partition((lower, upper))
+        medians[index] = (selected[lower] if lower == upper else (selected[lower] + selected[upper]) * .5)
+        del selected
     return medians
 
 
@@ -188,14 +199,17 @@ def positive_mad_z_uint8_rows(values: np.ndarray, *, minimum_scale: float = 0.0)
     center = np.empty(values.shape[0], dtype=np.float64)
     mad = np.empty_like(center)
     for index, row in enumerate(values):
-        counts = np.bincount(row, minlength=256)
-        middle = np.searchsorted(np.cumsum(counts), ranks, side='right')
+        counts = _byte_histogram(row)
+        middle = counts.cumsum().searchsorted(ranks, side='right')
         doubled_center = int(middle[0])+int(middle[1])
         center[index] = doubled_center/2.0
         distances = np.abs(doubled_codes-doubled_center)
-        deviations = np.zeros(511, dtype=np.int64)
-        np.add.at(deviations, distances, counts)
-        middle = np.searchsorted(np.cumsum(deviations), ranks, side='right')
+        if columns <= 2**24:
+            deviations = np.bincount(distances, weights=counts, minlength=511)
+        else:
+            deviations = np.zeros(511, dtype=np.int64)
+            np.add.at(deviations, distances, counts)
+        middle = deviations.cumsum().searchsorted(ranks, side='right')
         mad[index] = (int(middle[0])+int(middle[1]))/4.0
         del counts, distances, deviations, middle
     scale = np.maximum(minimum_scale, NORMAL_MAD_SCALE*mad)

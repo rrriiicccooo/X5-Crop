@@ -156,6 +156,23 @@ class RgbAffineSamplingEquivalenceContractTest(unittest.TestCase):
         self.assertTrue(actual.flags.c_contiguous)
         self.assertEqual(actual.dtype, np.dtype("uint16"))
 
+    def test_neighbor_reuse_checks_each_jump_and_the_last_tap(self):
+        for step in (-101, -1, 1, 101):
+            base = np.arange(24, dtype=np.intp) * step + 4000
+            base[7:11] += step
+            base[16:] -= step
+            indices = np.empty((2, 4, 6), dtype=np.intp)
+            indices[0].flat = base
+            starts, jumps, missing = transforms._adjacent_taps(indices, step)
+            np.testing.assert_array_equal(jumps, (6, 10, 15, 23))
+            np.testing.assert_array_equal(starts[:-1], base)
+            np.testing.assert_array_equal(missing, base[jumps])
+            np.testing.assert_array_equal(indices[0].ravel(), base)
+            self.assertTrue(np.shares_memory(starts, indices))
+            indices[0].fill(42)
+            self.assertIsNone(transforms._adjacent_taps(indices, step))
+            self.assertIsNone(transforms._adjacent_taps(indices[:, :, ::2], step))
+
     def test_random_rotations_authority_and_noncontinuous_rgb(self):
         rng = np.random.default_rng(20261201)
         for height, width in ((9, 13), (73, 97), (289, 47), (519, 43)):
@@ -475,11 +492,12 @@ class RgbAffineSamplingEquivalenceContractTest(unittest.TestCase):
                 )
             output, *scratch = allocations
             self.assertEqual(output.shape, (height, 29, 3))
-            # The only advanced-index temporary is one uint16 channel gather.
+            # Two spare index planes cover the jump list, sparse addresses
+            # and extra taps. Dense fallback retains a single channel gather.
             indices = next((buffer for buffer in scratch if buffer.dtype == np.dtype("intp")), None)
             if indices is not None:
                 self.assertEqual(indices.shape[0], 2)
-            gather = 0 if indices is None else np.dtype("uint16").itemsize * indices[0].size
+            gather = 0 if indices is None else (2 * indices.itemsize + 2) * indices[0].size
             self.assertLessEqual(
                 sum(buffer.nbytes for buffer in scratch) + gather,
                 24 * min(256, height) * 29,

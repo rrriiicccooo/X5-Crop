@@ -7,10 +7,12 @@ from functools import lru_cache
 from typing import Any
 
 from ..detection.gate_checks import GateCheck
+from ..detection.photo_geometry.line_observations import PhotoBoundaryObservation
 from ..detection.photo_geometry.measurement_model import (
     BroadMaterialTraceObservation, CrossHeightTransitionRegionObservation, NativeBackgroundTexture,
     NativeBackgroundTextureQuery, PhotoBoundaryMeasurementSet, PhotoBoundaryTransition,
 )
+from ..detection.photo_geometry.output_model import CommonOutputFootprint, OutputFootprint
 from ..detection.photo_geometry.transition_peak_source import TransitionPeakGroupSource, TransitionPeakReference
 from ..detection.photo_geometry.template_measurement_plan_model import MAX_REGISTERED_QUERIES
 from ..domain import Box, FiniteInterval, ObservationId, PositiveInterval
@@ -18,6 +20,8 @@ from ..domain import Box, FiniteInterval, ObservationId, PositiveInterval
 
 _SCALAR_TYPES = frozenset((str, int, float, bool, type(None), ObservationId))
 _INTERVAL_TYPES = frozenset((FiniteInterval, PositiveInterval))
+_REPLAY_MODELS = frozenset((CommonOutputFootprint, OutputFootprint, PhotoBoundaryObservation))
+_MAX_REPLAY_TEMPLATES = 1024
 _CONTAINER_TYPES = frozenset((dict, list))
 _MEASUREMENT_ROWS = frozenset((
     PhotoBoundaryTransition, CrossHeightTransitionRegionObservation, BroadMaterialTraceObservation,
@@ -67,6 +71,7 @@ def _convert_read_model(
     # the private write-only snapshot can retain the same converted template.
     memo: OrderedDict[int, tuple[object, dict[str, Any]]] = OrderedDict()
     registered_measurements: dict[int, tuple[object, dict[str, Any]]] = {}
+    replay: dict[int, tuple[object, dict[str, Any] | list[Any]]] = {}
     opaque_containers: set[int] = set()
     marker_seen = False
 
@@ -102,6 +107,19 @@ def _convert_read_model(
         # Exact built-in containers have no model fields. Subclasses still
         # use the original dataclass-before-container conversion precedence.
         if item_type is tuple or item_type is list:
+            # One trace vector can be referenced by many independently fitted
+            # bindings. Keep only exact immutable interval tuples in this view.
+            if (share_frozen_templates and item_type is tuple and len(item) > 1
+                    and type(item[0]) is FiniteInterval):
+                key = id(item)
+                previous = replay.get(key)
+                if previous is not None and previous[0] is item:
+                    return previous[1]
+                result = [convert(child) for child in item]
+                if (len(replay) < _MAX_REPLAY_TEMPLATES
+                        and all(type(child) is FiniteInterval for child in item)):
+                    replay[key] = item, result
+                return result
             return [child if type(child) in _SCALAR_TYPES else convert(child) for child in item]
         if item_type is dict:
             return {str(key): child if type(child) in _SCALAR_TYPES else convert(child)
@@ -129,6 +147,11 @@ def _convert_read_model(
                         for name in names}
             key = id(item)
             registered = share_frozen_templates and item_type is PhotoBoundaryMeasurementSet
+            repeated = share_frozen_templates and item_type in _REPLAY_MODELS
+            if repeated:
+                previous = replay.get(key)
+                if previous is not None and previous[0] is item:
+                    return previous[1]
             if registered:
                 previous = registered_measurements.get(key)
                 if previous is not None and previous[0] is item:
@@ -143,6 +166,10 @@ def _convert_read_model(
                 # A second proof may reference this complete measurement
                 # after thousands of descendant transitions evict the LRU.
                 registered_measurements[key] = item, result
+            elif repeated and len(replay) < _MAX_REPLAY_TEMPLATES:
+                # The original registration and the final output can be
+                # separated by thousands of unrelated historical facts.
+                replay[key] = item, result
             elif frozen:
                 memo[key] = item, result
                 if len(memo) > 4096:

@@ -6,6 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from x5crop.detection.robust_statistics import (
+    _byte_histogram,
     positive_mad_z, positive_mad_z_rows, positive_mad_z_uint8_rows,
     UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS,
 )
@@ -15,6 +16,24 @@ from x5crop.domain import FiniteInterval
 
 
 class Uint8RobustStatisticsContractTest(unittest.TestCase):
+    def test_histogram_never_rounds_away_one_sample_beyond_float32_limit(self):
+        values = np.full(2**24 + 1, 255, dtype=np.uint8)
+        for row in (values[:-1], values, values[::2]):
+            counts = _byte_histogram(row)
+            self.assertEqual(int(counts[-1]), len(row))
+            self.assertEqual(np.count_nonzero(counts), 1)
+
+    def test_neighboring_float_ranks_preserve_both_saturated_tails(self):
+        for columns in (2048, 2049):
+            data = np.zeros((6, columns), dtype=np.float64)
+            for index, edge in enumerate((0., 1/16, 255/16, 16., 255., 1024.)):
+                data[index, :columns // 2] = np.nextafter(edge, 0.)
+                data[index, columns // 2:] = np.nextafter(edge, np.inf)
+                data[index, -1] = 2000.
+            expected = positive_mad_z_rows(data, minimum_scale=1.)
+            actual = positive_mad_z_rows(data, registered_differences=True, minimum_scale=1.)
+            np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+
     def test_integer_inventory_matches_both_original_statistics_owners_exactly(self):
         rng = np.random.default_rng(71953)
         for columns in (0, 1, 2, 2047, 2048, 2049, 8193):

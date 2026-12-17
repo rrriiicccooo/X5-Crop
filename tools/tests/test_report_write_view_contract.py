@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from tools.tests.output_fixture_support import _case
 from tools.tests.template_test_support import phase_sequence_measurement
 from x5crop.app_info import REPORT_JSONL_NAME
 from x5crop.domain import Box, FiniteInterval, PositiveInterval, WorkspaceExtent
@@ -289,6 +290,41 @@ class ReportWriteViewContractTest(unittest.TestCase):
         self.assertIs(private[0], private[2])
         self.assertIsNot(public[0], public[2])
         self.assertEqual(_json_text(private), _json_text(public))
+
+    def test_complete_output_and_trace_reuse_does_not_change_report_bytes(self):
+        common = _case()[-1].output_footprints[0]
+        traces = (FiniteInterval(-0.0, 1.0), FiniteInterval(2.0, 3.0))
+        other = (FiniteInterval(0.0, 1.0), traces[1])
+        mutable = (traces[0], {"other": [1]})
+        lane = {
+            "traces": (traces, mutable),
+            "complete_phase_output": {
+                "members": tuple({"output_footprints": (member,)} for member in common.members),
+                "unrelated": tuple(_PickleNode(index, {}) for index in range(4096)),
+                "common_outputs": (common,),
+            },
+            "history": tuple(_PickleNode(index, {}) for index in range(4096)),
+            "output_footprints": (common,),
+            "other": (traces, other, mutable),
+        }
+        source = {"photo_geometry": {"lanes": [lane]}}
+        public = typed_read_model(source)
+        private = _report_write_view(source)
+        row = private["photo_geometry"]["lanes"][0]
+        proof = row["complete_phase_output"]
+        self.assertIs(row["output_footprints"][0], proof["common_outputs"][0])
+        self.assertIs(proof["members"][0]["output_footprints"][0], proof["common_outputs"][0]["members"][0])
+        self.assertIs(row["traces"][0], row["other"][0])
+        self.assertIsNot(row["traces"][0], row["other"][1])
+        self.assertIsNot(row["traces"][1][1], row["other"][2][1])
+        self.assertIn("minimum\":-0.0", _json_text(private))
+        expected = _json_text(public).encode("utf-8")
+        chunks = outputs._encode_shared_report_sections(private)
+        self.assertIsNotNone(chunks)
+        self.assertEqual(b"".join(chunks), expected)
+        with patch("x5crop.report.read_models._MAX_REPLAY_TEMPLATES", 0):
+            fallback = _report_write_view(source)
+        self.assertEqual(_json_text(fallback).encode("utf-8"), expected)
 
     def test_shared_frozen_dag_is_pickleable_and_json_value_equivalent(self):
         node = _PickleNode(7, {"说明": "共享事实", "values": [1, 2]})
