@@ -7,7 +7,10 @@ import numpy as np
 
 from ...domain import FiniteInterval, ObservationId
 from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT
-from .native_aperture_rim import NativeRimHeightAttempt, NativeRimHeightRead, _paired_rim_height
+from .broad_material_transition_measurement import broad_material_trace_support_qualified
+from .native_aperture_rim import (
+    NativeRimHeightAttempt, NativeRimHeightRead, _paired_rim_height, _physical_cell_rim_height,
+)
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
@@ -21,6 +24,7 @@ class _Rim:
     depth: int
     length: int
     exterior_ceiling: tuple[int, int, int] | None = None
+    measure_first_rise: bool = False
 
 
 def _first_shoulder(pixels, radius, reference, plan, scanner):
@@ -66,9 +70,22 @@ def _first_shoulder(pixels, radius, reference, plan, scanner):
     # Preserve the entire contiguous rise, not just the steepest step.
     limit = len(rows)-window-3
     for i in range(first+window, limit):
-        if len(_steps(rows[::-1], len(rows)-i, 1, window)) == 3:
+        channels = len(_steps(rows[::-1], len(rows)-i, 1, window))
+        if channels == 3:
             break
         if not stock[i]:
+            # At the very first eligible cut the outer comparison of
+            # _steps still includes the scanner fringe. Require the entire
+            # stock kernel to end below a monotone three-channel rise,
+            # with the next cut independently clearing the full test.
+            # Away from the scanner fringe two channels must already
+            # clear the broad test and all three must rise twice.
+            if (plan.measure_first_rise and plan.exterior_ceiling is not None and i+1 < limit
+                    and (i == first+window and np.all(rows[i] > rows[first:i].max(axis=0)+NATIVE_CODE)
+                         or channels == 2 and np.all(rows[i] > rows[i-1]))
+                    and np.all(rows[i+1] > rows[i]+NATIVE_CODE)
+                    and len(_steps(rows[::-1], len(rows)-i-1, 1, window)) == 3):
+                break
             return None
     else:
         return None
@@ -113,6 +130,83 @@ def _rim_pair(source, x, plan, scanner, planes, saved):
         sides.append(NativeRimRead(_rgb_bytes(pixels[:, radius]), _rgb_bytes(pixels),
                                   _measure_rim(pixels, plan, scanner, planes, high)))
     return NativeRimRayPair(x, *sides)
+
+
+def _gap_traces(rays, width):
+    original = tuple(r.trace for r in rays)
+    paired = tuple(r.trace for r in rays if r.top.contact is not None and r.bottom.contact is not None)
+    steps = tuple(b-a for a, b in zip(original, original[1:]))
+    if (not steps or min(steps) < width or max(steps)-min(steps) > 1
+            or not paired or paired[0] != original[0] or paired[-1] != original[-1]
+            or not broad_material_trace_support_qualified(original, paired)):
+        return ()
+    # Keep at least one full broad footprint between independent checks,
+    # including the original unpaired readings. Never replace a failed ray.
+    support = set(paired)
+    return tuple(a+(b-a)*i//parts for a, b in zip(original, original[1:])
+                 if a not in support or b not in support
+                 for parts in ((b-a)//(2*width),) for i in range(1, parts))
+
+
+def _read_group(source, group, rim, floor, hull, work, recorded, trace_count, previous=0):
+    local, broad, step = rim.kernels
+    radius, depth = (broad-1)//2, rim.depth
+    n = len(group)
+    sites, bins, window = depth*(2*radius+1), depth//step, math.ceil(local/step)
+    retained = 16384+2*n*(4096+12*(sites+depth))
+    cost = 8192+256*(n+previous)**2+2*n*(320*sites+bins*(256+128*len(hull)+1024*window))
+    peak = retained+32768+2048*(trace_count+previous)+256*sites+128*len(hull)*bins
+    if not work.reserve(Stage.STOCK_OPTICAL_RIM, cost, peak, retain=retained):
+        return ()
+    if source is None and (not recorded or tuple(r.trace for r in recorded) != group):
+        raise ValueError("enclosed height lost its original transverse sampling scope")
+    return tuple(_rim_pair(source, x, rim, floor, (hull,), None if source is not None
+                           else recorded[i]) for i, x in enumerate(group))
+
+
+def measure_enclosed_height(source, shape, query, template, traces, ordinal, span, sides, ceiling, hull, work, saved,
+                            *, interior=False):
+    prior = template.frame_height_px
+    if prior is None or not traces:
+        return None
+    scale = query.trace_axis_scale_px_per_mm.maximum
+    local, broad, step = SPEC.local_window_px(scale), SPEC.broad_material_window_px(scale), SPEC.transition_gap_px(scale)
+    depth = math.ceil((shape[1]-prior.minimum+broad)/step)*step
+    radius = (broad-1)//2
+    guard = radius+.5+shape[1]*.5*math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    if (depth < 2*broad or depth*2 >= shape[1] or not 0 < step < local < broad
+            or not work.reserve(Stage.STOCK_OPTICAL_RIM_PLAN, 8192+256*len(traces), 16384+1024*len(traces))):
+        return None
+    # Even at minimum W and maximum tilt both kernels must lie inside
+    # the same complete photo for every possible placement in the stock span.
+    lo = span.maximum - template.frame_width_px.minimum + guard
+    hi = span.minimum + template.frame_width_px.minimum - guard
+    group = tuple(x for x in traces if lo < x < hi)
+    if len(group) < 2*SPATIAL_SUPPORT_REGION_COUNT or any(a+2*radius >= b for a, b in zip(group, group[1:])):
+        return None
+    rim = _Rim((local, broad, step), depth, shape[1], ceiling, measure_first_rise=interior)
+    floor = np.min([s.outward_rgb_minimum for s in sides], axis=0)
+    recorded = None if saved is None or len(saved.attempts) != 1 else saved.attempts[0]
+    rays = _read_group(source, group, rim, floor, hull, work,
+                       None if recorded is None else recorded.original_rays, len(traces))
+    if not rays:
+        return None
+    extra = ()
+    if interior and not all(r.top.contact and r.bottom.contact for r in rays):
+        limit = (group[-1]-group[0])//(2*(2*radius+1)) + len(group)
+        if not work.reserve(Stage.STOCK_OPTICAL_RIM_PLAN, 8192+256*limit, 16384+1024*limit):
+            height = None
+        else:
+            missing = _gap_traces(rays, 2*radius+1)
+            if missing:
+                extra = _read_group(source, missing, rim, floor, hull, work,
+                    None if recorded is None else recorded.supplemental_rays, limit, len(group))
+            height = _physical_cell_rim_height(rays, extra, template, rim, require_unpaired_consistency=True)
+    else:
+        height = _paired_rim_height(rays, group, template, rim, require_unpaired_consistency=True)
+    ids = () if height is None else tuple(ObservationId(f"{query.query_id}:interior-rim:{ordinal}:{side}")
+                                        for side in ("top", "bottom"))
+    return NativeRimHeightRead((NativeRimHeightAttempt(ordinal, rays, height, extra),), ids, height)
 
 
 def measure_separated_rim(source, shape, width, query, template, traces, exterior, planes, work, scratch, replay):

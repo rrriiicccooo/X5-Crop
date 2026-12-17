@@ -38,21 +38,22 @@ class StripeFace:
             raise ValueError("a stock face needs an ordered complete signed crossing")
 
 
+def _step_channels(row, i, small, broad):
+    before, after = row[i-1-broad:i-1], row[i+1:i+1+broad]
+    for n in (small, broad):
+        delta = before[-n:].mean(axis=0) - after[:n].mean(axis=0)
+        if np.any(delta <= 0) or delta.mean() <= NATIVE_CODE:
+            return 0
+    valid = ((before.min(axis=0) - after.max(axis=0) > NATIVE_CODE)
+             & (row[i-1] - row[i] > NATIVE_CODE))
+    return sum(1 << c for c in range(3) if valid[c])
+
+
 def _steps(row, k, small, broad):
     """Row is in scene-to-stock order. Never step over a weak or missing bin."""
-    def signed(i):
-        before, after = row[i-1-broad:i-1], row[i+1:i+1+broad]
-        for n in (small, broad):
-            delta = before[-n:].mean(axis=0) - after[:n].mean(axis=0)
-            if np.any(delta <= 0) or delta.mean() <= NATIVE_CODE:
-                return 0
-        valid = ((before.min(axis=0) - after.max(axis=0) > NATIVE_CODE)
-                 & (row[i-1] - row[i] > NATIVE_CODE))
-        return sum(1 << c for c in range(3) if valid[c])
-
     if not broad + small + 1 <= k <= len(row) - broad - small - 1:
         return {}
-    center = signed(k)
+    center = _step_channels(row, k, small, broad)
     if not center:
         return {}
     bounds = {c: [k, k] for c in range(3) if center & (1 << c)}
@@ -60,7 +61,7 @@ def _steps(row, k, small, broad):
         active = center
         for j in range(1, small + 1):
             i = k + sign*j
-            active &= signed(i)
+            active &= _step_channels(row, i, small, broad)
             if not active:
                 break
             for channel in bounds:

@@ -59,7 +59,11 @@ def covers_all_template_domains(
 ) -> bool:
     """Whether every retained candidate has direct support in every Frame."""
 
-    traces = _ordered_finite_traces(trace_coordinates_px)
+    return ordered_traces_cover_all_domains(_ordered_finite_traces(trace_coordinates_px), domain_groups)
+
+
+def ordered_traces_cover_all_domains(traces, domain_groups):
+    """Check the original closed intervals using already ordered finite traces."""
     return bool(domain_groups) and all(
         bool(domains)
         and all(_domain_has_trace(traces, domain) for domain in domains)

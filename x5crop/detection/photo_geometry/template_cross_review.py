@@ -2,14 +2,78 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
+from itertools import chain
+
 from ...domain import EvidenceState, FiniteInterval
 from .model import SPATIAL_SUPPORT_REGION_COUNT
 from .template_cross_candidates import _Candidate, _retained_grid_candidate
-from .template_cross_longitudinal import covers_all_template_domains
+from .template_cross_longitudinal import covers_all_template_domains, ordered_traces_cover_all_domains
 from .template_cross_model import (
-    CrossEvidence, CrossHeightInferenceBasis, CrossRetainedProposalBasis,
+    CrossEvidence, CrossFitStatus, CrossHeightInferenceBasis, CrossRetainedProposalBasis,
     CrossRoleBinding, TemplateCrossInput,
 )
+from .template_measurement_plan_model import MAX_CROSS_FITTED_OBSERVATIONS
+
+
+_FIXED_REVIEW_FIELDS = tuple(f.name for f in fields(TemplateCrossInput)
+                             if f.name != 'review_support_domain_groups_px')
+
+
+def _review_coverage(inputs: TemplateCrossInput) -> int | None:
+    # The only two uses of Review domains in the numeric solver are their
+    # presence and complete coverage by each binding. Keep the ordered bit
+    # of every binding, including the conditional families in the second view.
+    if (inputs.longitudinal_support_domain_groups_px or inputs.photo_frame_measurement_scope is not None
+            or inputs.aperture_aspect_ratio_authority.state != EvidenceState.UNAVAILABLE
+            or inputs.fitted_observation_count > min(inputs.maximum_fitted_observations,
+                                                     MAX_CROSS_FITTED_OBSERVATIONS)
+            or len(inputs.top_bindings) + len(inputs.bottom_bindings) > MAX_CROSS_FITTED_OBSERVATIONS):
+        return None
+    domains = inputs.review_support_domain_groups_px
+    mask = int(bool(domains))
+    for binding in chain(inputs.top_bindings, inputs.bottom_bindings):
+        traces = binding.trace_coordinates_px
+        # CrossRoleBinding already requires strictly ordered coordinates.
+        # Use the same half-pixel comparisons without a temporary sorted
+        # copy only for integer coordinates represented exactly as floats.
+        if (binding.evidence != CrossEvidence.DIRECT or binding.photo_domain_support is not None
+                or any(type(t) is not int or abs(t) > 2**53 for t in traces)):
+            return None
+        mask = (mask << 1) | ordered_traces_cover_all_domains(traces, domains)
+    return mask
+
+
+class IndependentReviewCrossPreparation:
+    """One complete numeric result during a contiguous run of one lane's Reviews.
+
+    The previous input is retained by its own Review. The slot, one input and
+    result reference, and two masks (at most 513 bits each during comparison)
+    use the fixed 4096-byte Cross scratch. There is never a second numeric
+    ledger, and even a hit pays the original complete logical fit reservation.
+    """
+
+    __slots__ = ('_previous', '_mask', '_result')
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self):
+        self._previous = self._mask = self._result = None
+
+    def fit(self, inputs, solve):
+        mask = _review_coverage(inputs)
+        previous = self._previous
+        if (mask is not None and previous is not None and self._mask == mask
+                and all(getattr(inputs, key) == getattr(previous, key) for key in _FIXED_REVIEW_FIELDS)):
+            return self._result
+        # Release the old complete ledger before spending the next Cross
+        # scratch reservation. Never retain a failed bound or a partial prefix.
+        self.clear()
+        result = solve(inputs)
+        if mask is not None and result.status != CrossFitStatus.BOUND_EXCEEDED:
+            self._previous, self._mask, self._result = inputs, mask, result
+        return result
 
 
 def statistical_pair_height_compatible(

@@ -1,0 +1,213 @@
+"""Two independent interior exposures adjoining a registered stock reference."""
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+from ...domain import FiniteInterval, ObservationId
+from .model import (
+    NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
+    spatial_support_region_index,
+)
+from .native_aperture_rim import NativeRimHeightRead
+from .native_compartment_work import NativeCompartmentStage as Stage
+from .native_film_material import _distance
+from .native_separated_rim import measure_enclosed_height
+from .native_stock_partition import _stock_trace_sampling, _twice_stripe_medians
+from .native_stripe_face import _step_channels
+from .native_stripe_width import _width
+from .robust_line_fit import physical_line_region
+from .template_frame_width import NativeCompartmentWidthEvidence
+
+
+@dataclass(frozen=True, slots=True)
+class InteriorFront:
+    cuts: tuple[int, ...]
+    three_channel_traces: tuple[int, ...]
+    position: FiniteInterval
+
+
+@dataclass(frozen=True, slots=True)
+class InteriorPairRead:
+    first_ordinal: int
+    additional_medians_hex: str
+    fronts: tuple[InteriorFront, ...] = ()
+    evidence: NativeCompartmentWidthEvidence | None = None
+    rim: NativeRimHeightRead | None = None
+
+    def __post_init__(self):
+        if (self.first_ordinal < 2 or (self.evidence is None) != (not self.fronts)
+                or self.rim is not None and (not self.fronts or len(self.rim.attempts) != 1
+                    or self.rim.attempts[0].physical_ordinal != self.first_ordinal
+                    or self.rim.attempts[0].measured_height_px != self.rim.measured_height_px
+                    or len(set(self.rim.observation_ids)) != (0 if self.rim.measured_height_px is None else 2))
+                or self.fronts and (len(self.fronts) != 4 or len(self.evidence.pairs) != 2
+                    or len({len(f.cuts) for f in self.fronts}) != 1
+                    or any(not f.cuts or not f.three_channel_traces for f in self.fronts)
+                    or any(a.position.maximum >= b.position.minimum for a, b in zip(self.fronts, self.fronts[1:])))):
+            raise ValueError("interior widths require four separate stock contacts")
+
+
+def _complete_rows(source, profile, first, past, traces, step, radius, replay):
+    """The original intersection skipped every trace after its first failed bin."""
+    rows = profile.copy()
+    pieces = []
+    cursor = 0
+    for t, stripe in zip(traces, rows, strict=True):
+        missing = np.flatnonzero(stripe[:, 0] > 2*65535)
+        n = len(missing)
+        if not n:
+            continue
+        if source is None:
+            piece = '' if replay is None else replay.additional_medians_hex[cursor:cursor+24*n]
+            if len(piece) != 24*n or piece.strip("0123456789abcdef"):
+                raise ValueError("incomplete interior stock contact record")
+            medians = np.frombuffer(bytes.fromhex(piece), dtype='<u4').reshape(n, 3)
+        else:
+            locations = (first+missing[:, None])*step + np.arange(step)
+            medians = _twice_stripe_medians(source[locations, t-radius:t+radius+1], n, step, 2*radius+1)
+            pieces.append(medians.tobytes().hex())
+        stripe[missing] = medians
+        cursor += 24*n
+    if (rows.shape != (len(traces), past-first, 3) or np.any(rows > 2*65535)
+            or source is None and (replay is None or cursor != len(replay.additional_medians_hex))):
+        raise ValueError("interior contact changed its original lattice")
+    return rows*.5, ''.join(pieces) if source is not None else replay.additional_medians_hex
+
+
+def _front(rows, mask, start, high, traces, reference, radius, step, small, broad, planes, exterior):
+    # Walk out from the wall. No switching to a stronger peak or a later island.
+    cuts, signed, constraints = [], [], []
+    regions = [0]*SPATIAL_SUPPORT_REGION_COUNT
+    for trace, colors, covered in zip(traces, rows, mask, strict=True):
+        row, inside = (colors, covered) if high else (colors[::-1], covered[::-1])
+        nonstock = np.flatnonzero(~inside)
+        if not nonstock.size:
+            return None
+        k = int(nonstock[-1])+1
+        if k < broad+1 or k+broad+1 > len(row) or inside[k-small:k].any():
+            return None
+        channels = _step_channels(row, k, small, broad)
+        if not channels:
+            return None
+        photo = np.array([np.median(row[k-n:k], axis=0) for n in (small, broad)])
+        distinct = photo < exterior - NATIVE_CODE
+        if not distinct[0].all() or not distinct[1].any() or np.any(_distance(photo, planes) <= NATIVE_CODE):
+            return None
+        if channels == 0b111 and distinct.all():
+            signed.append(trace)
+            regions[spatial_support_region_index(traces, trace)] += 1
+        cut = (start + (k if high else len(row)-k))*step
+        cuts.append(cut)
+        # The full local kernel in both directions, even on single-channel rays.
+        box = FiniteInterval(cut-.5-small*step, cut-.5+small*step)
+        constraints.extend((t, box) for t in (trace-radius-.5, trace+radius+.5))
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    if min(regions) < 2 or physical_line_region(tuple(constraints), slope, reference) is None:
+        return None
+    position = FiniteInterval(min(cuts)-.5-small*step, max(cuts)-.5+small*step)
+    return InteriorFront(tuple(cuts), tuple(signed), position)
+
+
+def _pair(rows, first, centers, query, template, source_id, radius, step, reference, planes, exterior,
+          ordinal, chains):
+    traces = query.trace_positions_px
+    scale = query.boundary_axis_scale_px_per_mm.maximum
+    small = math.ceil(SPEC.local_window_px(scale)/step)
+    broad = math.ceil(SPEC.broad_material_window_px(scale)/step)
+    distance = _distance(rows, planes)
+    mask = distance == 0
+    faces, ids = [], []
+    for index, (lo, hi) in enumerate(zip(centers, centers[1:])):
+        span = slice(lo-first, hi-first)
+        for high in (False, True):
+            # Both sides of the central wall are separate, non-overlapping reads.
+            face = _front(rows[:, span], mask[:, span], lo, high, traces, reference, radius, step,
+                          small, broad, planes, exterior)
+            if face is None:
+                return (), None
+            ids.append(ObservationId(f"{query.query_id}:stock-exit:{lo}:{hi}:{int(high)}"))
+            faces.append(face)
+        left, right = faces[-2:]
+        if (left.position.maximum >= right.position.minimum
+                or any(r.cell.top-.5 <= left.position.maximum or r.cell.bottom-.5 >= right.position.minimum
+                       for chain in chains for r in (chain[ordinal+index-1],))):
+            return (), None
+        # Require an uninterrupted photo-side path all the way between the two contacts.
+        if not any(np.all(d[a//step-first:b//step-first] > NATIVE_CODE)
+                   for d, a, b in zip(distance, left.cuts, right.cuts, strict=True)):
+            return (), None
+    evidence = _width(tuple(ids[:2]), tuple(ids[2:]), tuple(f.position for f in faces), query, template, source_id)
+    return (tuple(faces), evidence) if evidence is not None else ((), None)
+
+
+def measure_interior_pair(source, shape, query, template, stock, walls, sustained, profile, base, work,
+                          cross_traces, *, replay=None):
+    sampling = _stock_trace_sampling(query, shape)
+    if (sampling is None or profile is None or len(walls) < 3 or not stock.normal_windows
+            or len(walls) != len(sustained.cores) or len(walls)+1 != template.count):
+        return None
+    radius, step, _ = sampling
+    spans = sustained.cores
+    low = min(a for _, a, _ in stock.normal_windows)
+    high = max(b for _, _, b in stock.normal_windows)
+    donors = [i for i, (a, b) in enumerate(spans) if a <= low < high <= b]
+    if len(donors) != 1 or not 0 < donors[0] < len(walls)-1:
+        return None
+    i, = donors
+    # Only bins entirely inside the two-sided optical support can start a scan.
+    left, donor, right = walls[i-1:i+2]
+    centers = (math.ceil((left.support.minimum+.5)/step),
+               math.floor((donor.support.minimum+donor.support.maximum+1)/(2*step)),
+               math.floor((right.support.maximum+.5)/step))
+    first, _, past = centers
+    traces = query.trace_positions_px
+    reference = (shape[1]-1)*.5
+    if (not base <= first < centers[1] < past <= base+profile.shape[1] or len(traces) < 2*SPATIAL_SUPPORT_REGION_COUNT
+            or not traces[0]+radius+.5 < reference < traces[-1]-radius-.5
+            or any(a+2*radius >= b for a, b in zip(traces, traces[1:]))):
+        return None
+    count = len(traces)
+    sites = count*(past-first)
+    facets = len(stock.planes)
+    width = step*(2*radius+1)
+    broad = math.ceil(SPEC.broad_material_window_px(query.boundary_axis_scale_px_per_mm.maximum)/step)
+    keep = 16384 + 24*sites + 2048*count
+    temp = 65536 + 512*count**2 + 64*sites*(8+facets+width)
+    visits = (16384 + 128*len(stock.normal_windows) + 2048*count*(count+broad**2)
+              + sites*(128+32*facets+64*width))
+    if not work.reserve(Stage.MATERIAL_FACE_PLAN, visits, keep+temp, retain=keep):
+        return None
+    for wall in (left, donor, right):
+        a, b = wall.original_stock_columns
+        lo = math.ceil((wall.support.minimum+.5)/step)
+        hi = math.floor((wall.support.maximum+.5)/step)
+        if (a > traces[0]-radius or b <= traces[-1]+radius or lo >= hi
+                or lo*step < wall.first or hi*step > wall.first+len(wall.material)):
+            return None
+        # Every stripe must touch the component. Check the majority at
+        # both measurement scales over every complete sliding window.
+        columns = np.asarray(traces)[:, None]+np.arange(-radius, radius+1)
+        contact = wall.material[lo*step-wall.first:hi*step-wall.first, columns]
+        votes = contact.reshape(hi-lo, step, count, 2*radius+1).sum(axis=(1, 3))
+        if hi-lo < broad or not votes.all():
+            return None
+        small = math.ceil(SPEC.local_window_px(query.boundary_axis_scale_px_per_mm.maximum)/step)
+        for length in (small, broad):
+            sums = np.lib.stride_tricks.sliding_window_view(votes, length, axis=0).sum(axis=-1)
+            if np.any(2*sums <= width*length):
+                return None
+    rows, extra = _complete_rows(source, profile[:, first-base:past-base], first, past, traces, step, radius, replay)
+    exterior = np.min([s.outward_rgb_minimum for w in walls[i-1:i+2] for s in w.sides], axis=0).astype(float)
+    faces, evidence = _pair(rows, first, centers, query, template, work.source_id, radius, step, reference,
+                            np.asarray(stock.planes), exterior, i+1, sustained.chains)
+    if evidence is None:
+        return InteriorPairRead(i+1, extra)
+    del rows, contact, votes, sums
+    sides = tuple(s for w in walls for s in w.sides)
+    ceiling = tuple(max(values) for values in zip(*(s.outward_rgb_maximum for s in sides), strict=True))
+    span = FiniteInterval(faces[0].position.minimum, faces[1].position.maximum)
+    rim = measure_enclosed_height(source, shape, query, template, cross_traces, i+1, span, sides, ceiling,
+        np.asarray(stock.planes), work, None if replay is None else replay.rim, interior=True)
+    return InteriorPairRead(i+1, extra, faces, evidence, rim)

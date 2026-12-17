@@ -126,6 +126,15 @@ class DividerOrdinalMeasurement:
         return size
 
     @property
+    def interior_size(self):
+        optical = self.connected_optical
+        pair = None if optical is None else optical.interior_pair
+        if (pair is None or pair.evidence is None or self.partition.unassigned
+                or pair.rim is None or pair.rim.measured_height_px is None):
+            return None
+        return pair
+
+    @property
     def short_end_domain(self):
         optical = self.connected_optical
         short = None if optical is None else optical.short_end
@@ -133,6 +142,8 @@ class DividerOrdinalMeasurement:
 
     @property
     def width_evidence(self):
+        if self.interior_size is not None:
+            return self.interior_size.evidence
         if self.short_end_domain is not None:
             return self.short_end_domain.width
         if self.bracketed_size is not None:
@@ -328,6 +339,13 @@ class DividerOrdinalMeasurement:
         reads = () if texture is None else texture.terminal_reads
         if self.connected_optical is not None and self.connected_optical.sustained_stock is not None:
             roles = self.roles
+            pair = self.connected_optical.interior_pair
+            if pair is not None and pair.evidence is not None:
+                traces = tuple(t for t, _ in roles.compartments[0].original_trace_bounds)
+                if ((pair.evidence.source_id, pair.evidence.lane_id) != (self.source_id, self.lane_id)
+                        or any(len(f.cuts) != len(traces) or not set(f.three_channel_traces) <= set(traces)
+                               for f in pair.fronts)):
+                    raise ValueError("interior contact lost its original sensor traces")
             if roles != NativeOrdinalRoleEvidence(roles.direction, self.partition.compartments,
                     roles.original_witnesses, roles.original_scene_parents, roles.raw_position_records,
                     allow_scene_role_refutation=False):

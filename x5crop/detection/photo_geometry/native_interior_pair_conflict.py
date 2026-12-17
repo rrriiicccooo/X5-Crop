@@ -1,0 +1,229 @@
+"""Check every recorded position against the two independently measured interior photos."""
+
+from dataclasses import dataclass
+import math
+
+from ...domain import Box, FiniteInterval, ObservationId
+from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .native_guarded_lattice_scene import _anchor_positions, _angular_envelope, _role_transfer, project_cell_box
+from .native_partition_anchor import _reference_range
+from .observation_types import BoundaryEdgeMeasurementBasis as Basis
+from .template_model import SequenceBindingUse
+
+
+@dataclass(frozen=True, slots=True)
+class InteriorPairConflict:
+    role_index: int
+    direction: int
+    anchor_ids: tuple[ObservationId, ...]
+    measured_id: ObservationId
+    contact: FiniteInterval
+    projected: FiniteInterval
+    guard_px: int
+    opposite_anchor: ObservationId | None = None
+
+    def __post_init__(self):
+        if (self.role_index < 2 or self.direction not in (-1, 1) or self.guard_px <= 0 or not self.anchor_ids
+                or tuple(sorted(set(self.anchor_ids), key=str)) != self.anchor_ids
+                or not self.measured_id or self.measured_id in self.anchor_ids
+                or self.opposite_anchor is not None and self.opposite_anchor not in self.anchor_ids
+                or not _inside_photo(self.role_index, self.direction, self.projected, self.contact, self.guard_px)):
+            raise ValueError("a phase must cut into the independently measured interior photo")
+
+
+def _inside_photo(index, direction, model, contact, guard):
+    increasing = bool(index % 2) == (direction > 0)
+    if increasing:
+        return model.maximum+guard+1e-7 < contact.minimum
+    return model.minimum-guard-1e-7 > contact.maximum
+
+
+def _registered(fits, raw, edges, reference):
+    plans = []
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    for fit in fits:
+        group = []
+        for index, binding in enumerate(fit.role_bindings):
+            if binding is None:
+                continue
+            edge = edges.get(binding.observation_id)
+            if (edge is None or edge.measurement_basis not in (Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE)
+                    or edge.reference_trace_px != reference or edge.physical_line_region is None
+                    or edge.physical_line_region.reference_trace_px != reference
+                    or edge.full_direction_interval_degrees is None or edge.sequence_connection_constraint is not None
+                    or not edge.transition_ids or any(k not in raw for k in edge.transition_ids)):
+                return None
+            originals = _anchor_positions(edge, binding, raw)
+            if originals is None:
+                return None
+            locations, tangent = originals
+            positions, slopes = zip(*edge.physical_line_region.vertices, strict=True)
+            locations.append((reference, FiniteInterval(min(positions), max(positions))))
+            if edge.position_protection_interval_px is not None:
+                locations.append((reference, edge.position_protection_interval_px))
+            offset_lo = offset_hi = 0.
+            line = binding.line_evidence
+            if line is not None:
+                if (line.reference_trace_px != reference or line.sequence_connection_constraint is not None
+                        or line.physical_line_region != edge.physical_line_region
+                        or line.observation_id != edge.observation_id):
+                    return None
+                offset_lo = min(0., line.physical_position_offset_px.minimum)
+                offset_hi = max(0., line.physical_position_offset_px.maximum)
+                angle = max(abs(line.fit_direction_interval_degrees.minimum),
+                            abs(line.fit_direction_interval_degrees.maximum))
+                if angle >= 90:
+                    return None
+                tangent = max(tangent, math.tan(math.radians(angle)))
+            slope = max(slope, tangent, *map(abs, slopes))
+            group.append((index, locations, offset_lo, offset_hi))
+        if not group or not any(fit.role_bindings[k].use == SequenceBindingUse.PHASE_ANCHOR for k, *_ in group):
+            return None
+        plans.append(group)
+    return plans, slope
+
+
+def _project(index, fits, plans, reference, width, slope, transverse):
+    # The target's recorded intervals and every original anchor projection
+    # are alternatives. Do not propagate another role's inferred model as
+    # a new observation (it already contains a correlated width and pitch).
+    options = []
+    for fit, group in zip(fits, plans, strict=True):
+        options.append((reference, fit.model_full_role_intervals_px[index]))
+        for anchor, locations, lo, hi in group:
+            delta = _role_transfer(fit, anchor, index, width)
+            options.extend((trace, FiniteInterval(span.minimum+delta.minimum+lo, span.maximum+delta.maximum+hi))
+                           for trace, span in locations)
+    # All contacts bracket the same midline. Enclose the two central
+    # pixel footprints for an even raster, the central pixel otherwise.
+    return project_cell_box(_angular_envelope(options, slope), slope,
+                            Box((transverse-1)//2, 0, transverse//2+1, 1))
+
+
+def _opposite_limit(divider, fits, edges, index, width):
+    """One persistent full-height anchor cannot move past the physical width of its photo."""
+    other = index ^ 1
+    binding = fits[0].role_bindings[other]
+    if (binding is None or binding.use != SequenceBindingUse.PHASE_ANCHOR
+            or any(f.adjacency_relations or f.role_bindings[other] != binding for f in fits)):
+        return None
+    edge = edges[binding.observation_id]
+    traces = tuple(t for t, _ in divider.roles.compartments[0].original_trace_bounds)
+    if (edge.measurement_basis != Basis.DIRECT_TRACE or edge.trace_coordinates_px != traces
+            or max(abs(edge.full_direction_interval_degrees.minimum), abs(edge.full_direction_interval_degrees.maximum))
+               > SPEC.maximum_measurable_line_angle_degrees):
+        return None
+    bounds = _reference_range(divider.roles, edge, fits, other)
+    if bounds is None:
+        return None
+    # Test the largest possible width, regardless of the predicted position
+    # of the other edge. The recorded binding must still hold at every stage.
+    reach = width.maximum/math.cos(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    return binding.observation_id, FiniteInterval(bounds.minimum-reach, bounds.maximum+reach)
+
+
+def pair_scratch(divider):
+    n = len(divider.roles.compartments)
+    traces = len(divider.roles.compartments[0].original_trace_bounds)
+    return 32768 + 1024*(traces+32)*4*n
+
+
+def _possible(fits, index, contact, guard, direction, reach):
+    # A full projection contains each variant's own model interval.
+    # A width check contains every recorded location of the persistent
+    # opposite anchor. Filter only when both proofs are already impossible.
+    if all(_inside_photo(index, direction, f.model_full_role_intervals_px[index], contact, guard)
+           for f in fits):
+        return True
+    other = index ^ 1
+    for fit in fits:
+        binding = fit.role_bindings[other]
+        if fit.adjacency_relations or binding is None or binding.use != SequenceBindingUse.PHASE_ANCHOR:
+            return False
+        span = fit.model_full_role_intervals_px[other]
+        if not _inside_photo(index, direction, FiniteInterval(span.minimum-reach, span.maximum+reach), contact, guard):
+            return False
+    return True
+
+
+def refute_interior_pair(divider, fits, edges, guard, limit):
+    pair = divider.connected_optical.interior_pair
+    count = len(divider.roles.compartments)
+    direction = divider.direction
+    if pair is None or pair.evidence is None or not fits:
+        return None, 0
+    work = 256*count*len(fits)
+    if work > limit:
+        return None, 0
+    if any(f.template.direction != direction or f.template.count != count for f in fits):
+        return None, work
+    values = (*(r.width_px for r in pair.evidence.pairs), *(f.template.frame_width_px for f in fits),
+              *(f.pitch_fit.frame_width_px for f in fits))
+    width = FiniteInterval(min(w.minimum for w in values), max(w.maximum for w in values))
+    reach = width.maximum/math.cos(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    pending = []
+    for k, face in enumerate(pair.fronts):
+        role = 2*(pair.first_ordinal-1)+k
+        index = role if direction > 0 else 2*count-1-role
+        if _possible(fits, index, face.position, guard, direction, reach):
+            pending.append((k, index, face))
+    if not pending:
+        return None, work
+    anchors = tuple(b for f in fits for b in f.role_bindings if b is not None)
+    if not anchors or any(b.observation_id not in edges for b in anchors):
+        return None, work
+    sites = sum(24+len(edges[b.observation_id].transition_ids)
+                +(len(edges[b.observation_id].physical_line_region.vertices)
+                  if edges[b.observation_id].physical_line_region is not None else 0)
+                +(len(b.line_evidence.effective_physical_line_region.vertices)
+                  if b.line_evidence is not None and b.line_evidence.effective_physical_line_region is not None else 0)
+                for b in anchors)
+    traces = len(divider.roles.compartments[0].original_trace_bounds)
+    cost = 128*(sites+count*len(anchors)+traces**2)
+    if work+cost > limit or 32768+512*sites > pair_scratch(divider):
+        return None, work
+    work += cost
+    transverse = divider.source_shape[1]
+    reference = (transverse-1)*.5
+    registered = _registered(fits, divider.roles.positions_by_transition, edges, reference)
+    if registered is None:
+        return None, work
+    plans, slope = registered
+    keys = tuple(sorted({b.observation_id for b in anchors}, key=str))
+    for k, index, face in pending:
+        envelope = _project(index, fits, plans, reference, width, slope, transverse)
+        if _inside_photo(index, direction, envelope, face.position, guard):
+            return InteriorPairConflict(index, direction, keys, pair.evidence.separator_material_ids[k],
+                                        face.position, envelope, guard), work
+        opposite = _opposite_limit(divider, fits, edges, index, width)
+        if opposite is not None and _inside_photo(index, direction, opposite[1], face.position, guard):
+            return InteriorPairConflict(index, direction, keys, pair.evidence.separator_material_ids[k],
+                                        face.position, opposite[1], guard, opposite[0]), work
+    return None, work
+
+
+def covers_interior_pair(proof, divider):
+    """Keep the original source extents and all independent scene cells in the shared windows."""
+    pair = divider.connected_optical.interior_pair
+    outputs = proof.common_outputs[::divider.direction]
+    if len(outputs) != len(divider.roles.compartments):
+        return False
+    axis = int(divider.width_axis == BoundaryAxis.Y)
+    for i, output in enumerate(outputs):
+        polygon = output.required_source_footprint
+        if polygon != output.requested_source_footprint:
+            return False
+        long, short = zip(*((p[axis], p[1-axis]) for p in polygon), strict=True)
+        if len(polygon) != 4 or set(zip(long, short)) != {
+                (x, y) for x in (min(long), max(long)) for y in (min(short), max(short))}:
+            return False
+        for chain in divider.connected_optical.sustained_stock.chains:
+            box = chain[i].cell
+            if (box.top-.5 < min(long) or box.bottom-.5 > max(long)
+                    or box.left-.5 < min(short) or box.right-.5 > max(short)):
+                return False
+        k = i-(pair.first_ordinal-1)
+        if k in (0, 1) and (min(long) > pair.fronts[2*k].position.minimum
+                            or max(long) < pair.fronts[2*k+1].position.maximum):
+            return False
+    return True

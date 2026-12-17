@@ -110,6 +110,7 @@ from .template_phase_admission import (
 from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
 from .native_stripe_width import StripeSceneConflict, refute_stripe_start, stripe_window_contains_proof
+from .native_interior_pair_conflict import InteriorPairConflict, covers_interior_pair, pair_scratch, refute_interior_pair
 from .native_reserved_role import ReservedRoleConflict, refute_reserved_role
 from .template_projection_snapshots import PhaseProjectionSnapshot
 from .template_registration import LOCAL_CROSS_REFINEMENT_CACHE_BYTES, LocalCrossRefinementCache
@@ -523,7 +524,7 @@ def _member_retained_bytes(proof, role_count):
         + width_bytes
         + (0 if proof.physical_refutation is None else 256 + role_count * 32)
         + sum(1024 + 64 * len(item.anchor_ids) for item in proof.compartment_role_conflicts
-              if isinstance(item, GuardedUnboundRoleRefutation))
+              if isinstance(item, (GuardedUnboundRoleRefutation, InteriorPairConflict)))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
         + sum(3072 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
@@ -855,7 +856,7 @@ class PhaseMemberOutputProof:
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
-                                      | StripeSceneConflict | ReservedRoleConflict, ...] = ()
+                                      | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -1151,6 +1152,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     texture_partition = None
     separated_partition = None
     scene_partition = None
+    pair_partition = None
     confirmed_divider_faces = guarded.confirmed_divider_faces if guarded is not None and compartment is None else None
     scene_apertures = ()
     if ordinal_roles is None and domain is not None:
@@ -1163,6 +1165,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if separated is not None and separated.chain and divider.roles == ordinal_roles:
                 separated_partition = divider
             if optical is not None:
+                pair = getattr(optical, 'interior_pair', None)
+                if pair is not None and pair.evidence is not None and divider.roles == ordinal_roles:
+                    pair_partition = divider
                 if ordinal_roles is not None and ordinal_roles.connected_scene_sides and divider.roles == ordinal_roles:
                     scene_partition = divider
                 if (optical.bounded_scene_read is not None and optical.terminal_width is not None
@@ -1263,6 +1268,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             check_measured_trace_domains=guarded is not None or end_partition is not None,
             paired_terminal_partition=end_partition is not None)
         spent += ordinal_work
+        if (not conflicts and pair_partition is not None and (maximum_photo_support_temporary_bytes is None
+                or pair_scratch(pair_partition) <= maximum_photo_support_temporary_bytes)):
+            contradiction, charge = refute_interior_pair(pair_partition, variants, raw_edges, transition_guard,
+                                                         work_limit-spent)
+            return (() if contradiction is None else (contradiction,)), spent + charge
         bound_partition = end_partition or texture_partition or separated_partition
         views = getattr(lane, 'sequence_polarity_views', None)
         baseline = () if views is None else views.baseline_observations
@@ -1350,6 +1360,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         measured_work = replace(work, physical_refutation_check_count=refutation_checks,
             raw_group_resolution_work_bound=group_work(),
             peak_temporary_bytes=max(work.peak_temporary_bytes,
+            0 if pair_partition is None else pair_scratch(pair_partition),
             0 if scene_partition is None else partition_anchor_bytes(
                 lane.phase_input.sequence_measurement_sets, fit.template.count),
             0 if initial_calls is None else initial_calls.raw_group_peak_temporary_bytes,
@@ -2614,6 +2625,11 @@ class CommonPhaseOutput:
 
 
 def _contained_ordinal_witness_counts(proof, evidence):
+    if any(isinstance(c, InteriorPairConflict) for m in proof.members for c in m.compartment_role_conflicts):
+        if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
+                or evidence.connected_optical.interior_pair is None
+                or evidence.connected_optical.interior_pair.evidence is None or not covers_interior_pair(proof, evidence)):
+            return None
     intervals = ()
     checks = 0
     cuts = frozenset()
@@ -3002,6 +3018,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         rim = divider.separated_scenes.rim
     if divider is not None and divider.bracketed_size is not None:
         rim = divider.bracketed_size.rim
+    if divider is not None and divider.interior_size is not None:
+        rim = divider.interior_size.rim
     raster = _raster_stock(divider)
     if rim is None and raster is not None and any(m.raster_protection is not None for m in active):
         rim = raster.rim_height

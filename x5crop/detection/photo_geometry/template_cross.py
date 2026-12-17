@@ -25,6 +25,7 @@ from .template_cross_candidates import (
     _single_candidate,
 )
 from .template_cross_review import (
+    IndependentReviewCrossPreparation,
     retained_single_side_candidates,
     statistical_pair_height_compatible,
 )
@@ -427,11 +428,22 @@ def _enclosing_support_cross_fit(inputs: TemplateCrossInput, candidate) -> Cross
     )
 
 
-def fit_template_cross(inputs: TemplateCrossInput, *, coarse_geometry_preparation=None) -> CrossFitCompetition:
+def fit_template_cross(
+    inputs: TemplateCrossInput, *, coarse_geometry_preparation=None,
+    independent_review_preparation: IndependentReviewCrossPreparation | None = None,
+) -> CrossFitCompetition:
     """Fit one fixed-H short-axis template with bounded interval search."""
 
     if not isinstance(inputs, TemplateCrossInput):
         raise TypeError("fit_template_cross requires TemplateCrossInput")
+    if independent_review_preparation is not None:
+        if coarse_geometry_preparation is not None:
+            raise ValueError("independent Review cannot reuse a separate coarse search")
+        return independent_review_preparation.fit(inputs, _fit_template_cross)
+    return _fit_template_cross(inputs, coarse_geometry_preparation=coarse_geometry_preparation)
+
+
+def _fit_template_cross(inputs, *, coarse_geometry_preparation=None):
     top = inputs.top_bindings
     bottom = inputs.bottom_bindings
     if any(item.role != BoundaryRole.TOP for item in top):

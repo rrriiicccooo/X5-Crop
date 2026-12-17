@@ -69,6 +69,7 @@ from .native_terminal_partition_coverage import TerminalPartitionCoverage, measu
 from .native_terminal_strip_texture import TerminalStripTexture, measure_terminal_strip_texture
 from .native_regional_stripe import RegionalStripeFace, regional_stripe_faces
 from .native_short_end import ShortEndRead
+from .native_interior_pair import InteriorPairRead, measure_interior_pair
 from .native_sustained_stock import (
     SustainedStockRead, measure_sustained_stock, stripe_workspace, sustained_stock_plan,
 )
@@ -124,8 +125,12 @@ class ConnectedDividerOrdinalRead:
     regional_faces: tuple[RegionalStripeFace, ...] = ()
     short_end: ShortEndRead | None = None
     sustained_stock: SustainedStockRead | None = None
+    interior_pair: InteriorPairRead | None = None
 
     def __post_init__(self):
+        if self.interior_pair is not None and (self.sustained_stock is None
+                or self.interior_pair.first_ordinal >= len(self.divider_rgb_hex)):
+            raise ValueError("interior pair lost its enclosing optical walls")
         if self.sustained_stock is not None and (
                 len(self.ordered_literal_origins) != 1 or self.bounded_scene_read is None
                 or len(self.divider_rgb_hex) != len(self.sustained_stock.cores)
@@ -588,7 +593,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     separate_leader = (leader is not None and profile is not None and not sustained
         and len(spans) >= 2 and len(spans)+2 == template.count and len(runs) == len(spans)+1
         and runs[1:] == spans and runs[0][0]-.5 <= leader[2] < leader[3] <= runs[0][1]-.5)
-    if not separate_leader:
+    if not separate_leader and not sustained:
         del profile
     if sustained:
         spans = sustained[0]
@@ -742,11 +747,14 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             if result is None:
                 return None
             measurement, partition = result
+            pair = measure_interior_pair(source, shape, query, template, stock, walls, measurement, profile,
+                stripe_intervals[0][0], additional, cross_traces, replay=None if replay is None else replay.interior_pair)
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
                 allow_scene_role_refutation=False)
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
-                bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, sustained_stock=measurement)
+                bounded_scene_read=scene_read, ordered_literal_origins=literal_origins,
+                sustained_stock=measurement, interior_pair=pair)
             return read, (), partition, roles
         from .native_terminal_partition_size import (
             measure_terminal_partition_width, measure_terminal_partition_height, terminal_photo_witnesses,

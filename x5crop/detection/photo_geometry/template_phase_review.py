@@ -20,6 +20,7 @@ from .template_acceptability_features import (
 )
 from .template_aspect_ratio_model import unavailable_aperture_aspect_ratio_authority
 from .template_cross import fit_template_cross
+from .template_cross_review import IndependentReviewCrossPreparation
 from .template_cross_model import (
     CrossEvidence,
     CrossFailureKind,
@@ -513,13 +514,18 @@ def independent_phase_cross_input(
     # Conditional DIRECT bindings remain in the provenance ledger.  The Cross
     # owner decides whether their family dependency leaves the result
     # unresolved; this constructor must not erase that explanation.
-    direct = lambda binding: binding.evidence == CrossEvidence.DIRECT and (
-        binding.photo_domain_support is None
-        or binding.independent_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS)
-    top_bindings = tuple(replace(item,photo_domain_support=None) for item in original.top_bindings if direct(item))
-    bottom_bindings = tuple(
-        replace(item,photo_domain_support=None) for item in original.bottom_bindings if direct(item)
-    )
+    def direct_bindings(bindings):
+        # Unscoped records are already immutable DIRECT inputs. Rebuild only
+        # the records whose photo-local support must actually be removed.
+        for item in bindings:
+            if item.evidence == CrossEvidence.DIRECT:
+                if item.photo_domain_support is None:
+                    yield item
+                elif item.independent_support_region_count >= MINIMUM_INDEPENDENT_SUPPORT_REGIONS:
+                    yield replace(item, photo_domain_support=None)
+
+    top_bindings = tuple(direct_bindings(original.top_bindings))
+    bottom_bindings = tuple(direct_bindings(original.bottom_bindings))
     return replace(
         original,
         fixed_height_px=initial_height,
@@ -973,6 +979,7 @@ def _build_independent_phase_review(
     diagnostic: PhaseReviewDiagnostic,
     *,
     capture: _IndependentPhaseCrossRunnerCapture | None = None,
+    preparation: IndependentReviewCrossPreparation | None = None,
     parent: IndependentPhaseReview | None = None,
     cross_runner: CrossFit | None = None,
     parent_review_index: int | None = None,
@@ -1032,12 +1039,14 @@ def _build_independent_phase_review(
                 fit,
             )
         except _IndependentPhaseCrossInputError as error:
+            if preparation is not None:
+                preparation.clear()
             failure = IndependentPhaseReviewFailure(error.kind, str(error))
 
     if failure is None and parent is None:
         assert cross_input is not None
         cross_call_count = 1
-        cross_competition = fit_template_cross(cross_input)
+        cross_competition = fit_template_cross(cross_input, independent_review_preparation=preparation)
         if not isinstance(cross_competition, CrossFitCompetition):
             raise TypeError(
                 "independent Cross owner returned an invalid competition"
@@ -1457,7 +1466,8 @@ def build_independent_phase_review(
     clipped = clipped if clipped is not None and clipped.diagnostics else None
     # Reserve every possible original refit and both original projection-input
     # positions before any Cross runs. The optional tail never displaces an
-    # original representative, and no unused Cross result is cached.
+    # original representative. Reuse only the last complete numeric ledger
+    # during adjacent Cross runs. Refit and selection need their own scratch.
     original_bound = _original_review_count_bound(
         0 if native is None else len(native.diagnostics), 0 if clipped is None else len(clipped.diagnostics))
     capture = (_IndependentPhaseCrossRunnerCapture(cross_runner_budget, original_bound,
@@ -1465,14 +1475,16 @@ def build_independent_phase_review(
             0 if native is None else native.peak_temporary_bytes,
             0 if clipped is None else clipped.peak_temporary_bytes))
         if cross_runner_requested and original_bound + 1 <= MAX_INDEPENDENT_PHASE_REVIEWS else None)
+    preparation = IndependentReviewCrossPreparation()
     native_reviews = tuple(
-        _build_independent_phase_review(lane, diagnostic, capture=capture)
+        _build_independent_phase_review(lane, diagnostic, capture=capture, preparation=preparation)
         for diagnostic in (() if native is None else native.diagnostics)
     )
     clipped_reviews = tuple(
-        _build_independent_phase_review(lane, diagnostic, capture=capture)
+        _build_independent_phase_review(lane, diagnostic, capture=capture, preparation=preparation)
         for diagnostic in (() if clipped is None else clipped.diagnostics)
     )
+    preparation.clear()
     refits = tuple(
         build_intrinsic_phase_refit(lane.phase_input, item.phase_diagnostic)
         for item in native_reviews
@@ -1480,9 +1492,10 @@ def build_independent_phase_review(
         and item.failure.kind == IndependentPhaseReviewFailureKind.COMPOSE_UNAVAILABLE
     )
     refit_reviews = tuple(
-        _build_independent_phase_review(lane, item.diagnostic, capture=capture)
+        _build_independent_phase_review(lane, item.diagnostic, capture=capture, preparation=preparation)
         for item in refits if item.diagnostic is not None
     )
+    preparation.clear()
     completed_reviews = native_reviews + clipped_reviews + refit_reviews
     raw_capacity = projection_input_review_capacity(len(completed_reviews))
     raw = (
@@ -1497,9 +1510,10 @@ def build_independent_phase_review(
         )
     )
     raw_reviews = tuple(
-        _build_independent_phase_review(lane, diagnostic, capture=capture)
+        _build_independent_phase_review(lane, diagnostic, capture=capture, preparation=preparation)
         for diagnostic in (() if raw is None else raw.diagnostics)
     )
+    preparation.clear()
     if not completed_reviews and raw is None:
         return None
     return IndependentPhaseReviewPortfolio(

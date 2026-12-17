@@ -259,21 +259,21 @@ def _half_step_rim_traces(original_rays):
     return tuple((left + right) // 2 for left, right in zip(traces, traces[1:]))
 
 
-def _physical_cell_rim_height(original_rays, supplemental_rays, template, plan):
+def _physical_cell_rim_height(original_rays, supplemental_rays, template, plan, *, require_unpaired_consistency=False):
     original = tuple(ray.trace for ray in original_rays)
     if not supplemental_rays or any(ray.top.budget_limited or ray.bottom.budget_limited
                                     for ray in supplemental_rays):
         return None
-    paired = tuple(ray for ray in sorted((*original_rays, *supplemental_rays), key=lambda ray: ray.trace)
-                   if ray.top.contact is not None and ray.bottom.contact is not None)
+    rays = tuple(sorted((*original_rays, *supplemental_rays), key=lambda ray: ray.trace))
+    paired = tuple(ray for ray in rays if ray.top.contact is not None and ray.bottom.contact is not None)
     covered = tuple(ray.trace for ray in paired)
     # The extra rays cannot fill in the old raw results. They shrink the
     # actual spacing between independently observed native pairs.
-    if (covered[0] != original[0] or covered[-1] != original[-1]
+    if (not covered or covered[0] != original[0] or covered[-1] != original[-1]
             or max(right - left for left, right in zip(covered, covered[1:]))
                > max(right - left for left, right in zip(original, original[1:]))):
         return None
-    return _fit_rim_height(paired, original, template, plan)
+    return _fit_rim_height(rays if require_unpaired_consistency else paired, original, template, plan)
 
 
 def measure_native_rim_height(source, query, cross_traces, template, guards, scene_read, rails, depths, width, work,

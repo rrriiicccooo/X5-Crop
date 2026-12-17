@@ -110,6 +110,9 @@ def _recorded_role_variants(parent, member):
 
 
 def _validate_partition_anchors(lane, proof, divider, read_proof):
+    from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
+        InteriorPairConflict, pair_scratch, refute_interior_pair,
+    )
     from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.native_partition_anchor import (
@@ -119,11 +122,12 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
 
     reserved = divider is not None and divider.roles.reserved_prefix
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
-              if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict))
+              if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict, InteriorPairConflict))
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))]
     if not claims:
         return
-    if divider is None or not (divider.roles.connected_scene_sides or divider.roles.reserved_prefix):
+    pair = None if divider is None or divider.connected_optical is None else divider.connected_optical.interior_pair
+    if divider is None or not (divider.roles.connected_scene_sides or divider.roles.reserved_prefix or pair is not None):
         raise ValueError("partition anchor lost its complete connected scene evidence")
     with source_identity_scope():
         data = _registered_raster_inputs(None, lane, read_proof)
@@ -133,6 +137,14 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     for member, claim in claims:
         variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
+        if isinstance(claim, InteriorPairConflict):
+            if pair is None or pair.evidence is None:
+                raise ValueError("interior pair conflict requires both original widths")
+            expected, _ = refute_interior_pair(divider, variants, data.source_edges, guard,
+                                               member.work.native_compartment_check_work_units)
+            if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
+                raise ValueError("interior contact conflict changed its member, original measurements or work")
+            continue
         if reserved and isinstance(claim, NativeCompartmentRoleRefutation):
             expected, _ = divider.roles.role_conflicts(variants, data.source_edges,
                 transition_guard_px=guard, work_limit=member.work.native_compartment_check_work_units)
@@ -486,11 +498,12 @@ def _check_partition_sizes(proof, divider, edges):
     separated = divider.separated_scenes
     measured = separated is not None and separated.measured_width is not None
     bracketed = divider.bracketed_size
-    if (proof.guarded_enclosing is not None or bracketed is None and not measured and not divider.partition_width_ready
+    interior = divider.interior_size
+    if (proof.guarded_enclosing is not None or interior is None and bracketed is None and not measured and not divider.partition_width_ready
             and divider.short_end_domain is None
             and (texture is None or not texture.scene_parents)):
         raise ValueError("phase members lost the complete independent partition")
-    rim = (bracketed.rim if bracketed is not None else separated.rim if measured else
+    rim = (interior.rim if interior is not None else bracketed.rim if bracketed is not None else separated.rim if measured else
            None if divider.partition_width_ready or divider.short_end_domain is not None else texture.rim_height)
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
@@ -636,7 +649,8 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    measured = (divider is not None and (divider.bracketed_size is not None or divider.short_end_domain is not None
+    measured = (divider is not None and (divider.interior_size is not None
+                or divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))
     if measured or optical is not None and (divider.partition_width_ready or
             optical.raster_texture is not None and optical.raster_texture.scene_parents):
