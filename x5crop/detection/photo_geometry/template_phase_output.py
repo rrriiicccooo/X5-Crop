@@ -3127,17 +3127,16 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     partition_work = 3 * sum(len(scope.members) for scope in scopes) + 2 * len(scopes)
     registration = None
     strip_registration = None
-    if material_qualification_bands is None:
-        strip_registration, cost = registered_strip_scope(scopes, lane.phase_competition.current_competition_scope_id,
-                                                         getattr(lane, 'native_divider_ordinals', None))
+    divider = getattr(lane, 'native_divider_ordinals', None)
+    if material_qualification_bands is None and getattr(divider, 'registered_scan', None) is not None:
+        strip_registration, cost = registered_strip_scope(scopes, lane.phase_competition.current_competition_scope_id, divider)
         partition_work += cost
-    if material_qualification_bands is None and _raster_stock(getattr(lane, 'native_divider_ordinals', None)) is not None:
+    if material_qualification_bands is None and _raster_stock(divider) is not None:
         registration, cost = original_measurement_scope(scopes, lane.phase_competition.current_competition_scope_id)
         partition_work += cost
     units = partition_work
     partition_bytes = 384 * sum(len(scope.members) for scope in scopes)
     retained_bytes = partition_bytes + sum(scope.retained_bytes for scope in scopes)
-    divider = getattr(lane, 'native_divider_ordinals', None)
     anchor_bytes = (partition_anchor_bytes(lane.phase_input.sequence_measurement_sets, len(divider.roles.compartments))
                     if divider is not None and divider.roles.connected_scene_sides else 0)
     preparation_reserve = (preparation.reserve_bytes(lane.coarse_support.enclosing_side_facts)
