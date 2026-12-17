@@ -593,15 +593,17 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.template_direct_role_authority import DirectRoleInputPreparation
     from x5crop.detection.photo_geometry.template_strip_completion import (
-        strip_recovery_plan, recover_strip_faces, strip_plan_cost, strip_recovery_cost,
+        fixed_strip_conflict, strip_recovery_plan, recover_strip_faces, strip_plan_cost, strip_recovery_cost,
     )
     from .native_compartment_validation import _registered_raster_inputs
 
     claims = [(m, m.stock_band_completion) for m in proof.members if m.stock_band_completion is not None
               and m.stock_band_completion.next_band_id is not None]
-    if not claims:
+    fixed = [m for m in proof.members if m.work.fixed_anchor_check_work_units]
+    if not claims and not fixed:
         return
-    if divider is None or divider.signed_strip_order is None or not edges:
+    if (divider is None or not edges or divider.signed_strip_order is None
+            and (claims or not divider.interleaved_scene_order)):
         raise ValueError("recovered frame lost its two original scene sequences")
     data = _registered_raster_inputs(None, lane, read_proof)
     guard = spec.local_window_px(data.query.boundary_axis_scale_px_per_mm.maximum) // 2
@@ -610,6 +612,21 @@ def _check_strip_recovery(lane, proof, divider, edges, read_proof):
     preparation = DirectRoleInputPreparation(edges, bands, data.polarity_source.measurements, ())
     original = {(s.scope_id, p.record_ordinal): p for s in proof.scopes for p in s.members}
     by_id = {e.observation_id:e for e in edges}
+    for member in fixed:
+        producer = original[member.scope_id, member.record_ordinal]
+        initial = member.initial_projection
+        projected = producer.projected_fit if initial is None else initial.projected_fit
+        if (initial is not None and (initial.protected_pair is not None or initial.stripe_anchor is not None)
+                or member.work.peak_temporary_bytes < 16384+1024*len(producer.input_fit.role_bindings)):
+            raise ValueError("fixed anchor check changed its original scope or storage")
+        conflicts, spent = fixed_strip_conflict(producer.input_fit, projected, divider.roles, by_id,
+            preparation.intrinsic_bases(), guard, member.work.fixed_anchor_check_work_units)
+        if (member.work.fixed_anchor_check_work_units != spent
+                or conflicts and (conflicts != member.compartment_role_conflicts or member.local_fit is not None
+                    or member.phase_assessment is not None or member.work.native_compartment_check_work_units)
+                or not conflicts and member.compartment_role_conflicts
+                    and not member.work.native_compartment_check_work_units):
+            raise ValueError("fixed anchor changed its original coordinate, physical counterexample or cost")
     for member, step in claims:
         producer = original[member.scope_id, member.record_ordinal]
         first = producer.projection if member.initial_projection is None else member.initial_projection.projection
@@ -1612,7 +1629,8 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
         if production_live is not None:
             expected = recover_guarded_phase_output(prepared, expected, production_live)
     if production_live is None and expected is not None and any(
-            m.stock_band_completion is not None and m.stock_band_completion.next_band_id is not None
+            m.work.fixed_anchor_check_work_units
+            or m.stock_band_completion is not None and m.stock_band_completion.next_band_id is not None
             for m in expected.members):
         with source_identity_scope():
             _check_strip_recovery(production, expected, divider, inputs.observations, read_proof)

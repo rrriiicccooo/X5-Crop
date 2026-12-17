@@ -1,9 +1,78 @@
 """Verify an interior frame between two independently registered stock walls."""
 
+from ...domain import FiniteInterval
+from .native_material_compartments import refute_material_compartment_role
 from .native_ordinal_role_evidence import ordinal_role_check_work
-from .template_model import SeparatorRelation, template_role_refinement_radius_px
+from .observation_types import BoundaryEdgeMeasurementBasis
+from .template_direct_role_authority import DirectRoleAuthorityBasis
+from .template_model import SeparatorRelation, SequenceBindingUse, template_role_refinement_radius_px
 from .template_phase_observations import local_role_binding
 from .template_phase_projection import attach_compartment_local_roles, candidate_projection_work_bound
+
+
+def _locked_anchor(bindings, edge, role, intrinsic):
+    """An explicit three-region phase anchor cannot leave via the unavailable-role projection."""
+    first = bindings[0]
+    if (first is None or first.use != SequenceBindingUse.PHASE_ANCHOR or edge is None
+            or first.observation_id != edge.observation_id
+            or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+            or DirectRoleAuthorityBasis.SOURCE_WIDE_EDGE not in intrinsic.get(edge.observation_id, ())
+            or role not in edge.qualified_anchor_roles or edge.sequence_connection_constraint is not None
+            or edge.physical_line_region is None or edge.full_direction_interval_degrees is None):
+        return False
+    line = first.line_evidence
+    return (line is not None and line.physical_position_offset_px == FiniteInterval.exact(0.)
+            and line.sequence_connection_constraint is None
+            and line.observation_id == edge.observation_id and line.reference_trace_px == edge.reference_trace_px
+            and line.physical_line_region == edge.physical_line_region
+            and line.fit_direction_interval_degrees == edge.fit_direction_interval_degrees
+            and line.fit_position_interval_px == first.fit_position_interval_px == edge.fit_position_interval_px
+            and first.full_position_interval_px == edge.effective_full_position_interval_px
+            and first.canonical_position_px == edge.canonical_position_px
+            and all(other == first for other in bindings[1:]))
+
+
+def fixed_strip_conflict(original, projected, roles, edges, intrinsic, guard, limit):
+    """Test only unmodified raw anchors before any conditional local fit is constructed."""
+    fits = (original,) if projected is None else (original, projected)
+    plan = 64+16*len(original.role_bindings)
+    if plan > limit:
+        return (), 0
+    if (roles.allow_scene_role_refutation or roles.reserved_prefix or roles.single_scene_contact is not None
+            or guard is None or guard <= 0
+            or original.template.count != len(roles.compartments)
+            or original.template.direction != roles.direction
+            or any(f.template != original.template for f in fits)):
+        return (), plan
+    spent = plan
+    for index, binding in enumerate(original.role_bindings):
+        if binding is None or binding.use != SequenceBindingUse.PHASE_ANCHOR:
+            continue
+        edge = edges.get(binding.observation_id)
+        if edge is None or edge.physical_line_region is None:
+            continue
+        part = roles.compartments[index//2 if roles.direction == 1 else -1-index//2]
+        if part.source_normal_extent_px.contains(edge.canonical_position_px):
+            continue
+        charge = 32+8*(len(edge.physical_line_region.vertices)+len(edge.transition_ids))
+        if spent+charge > limit:
+            break
+        spent += charge
+        bindings = tuple(f.role_bindings[index] for f in fits)
+        if not _locked_anchor(bindings, edge, original.template.roles[index].role, intrinsic):
+            continue
+        traces = roles.raw_positions_for(edge)
+        if not traces:
+            continue
+        cost = 12*(2+len(bindings))*len(traces)
+        if spent+cost > limit:
+            break
+        spent += cost
+        conflict = refute_material_compartment_role(roles.compartments, roles.direction, index, edge, traces,
+            bindings, native_transition_guard_px=guard)
+        if conflict is not None:
+            return (conflict,), spent
+    return (), spent
 
 
 def strip_plan_cost(fit, divider, bands):

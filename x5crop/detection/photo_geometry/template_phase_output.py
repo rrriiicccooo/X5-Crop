@@ -87,7 +87,7 @@ from .template_phase_model import (
 )
 from .template_phase_observations import _refine_local_role_bindings
 from .template_strip_completion import (
-    measured_strip_faces, recover_strip_faces, strip_plan_cost, strip_recovery_cost, strip_recovery_plan,
+    fixed_strip_conflict, measured_strip_faces, recover_strip_faces, strip_plan_cost, strip_recovery_cost, strip_recovery_plan,
 )
 from .template_initial_projection import (
     PhaseMemberInitialProjection, initial_mapping_allowed, initial_projection_bounds, initial_projection_retained_bytes,
@@ -469,6 +469,7 @@ class PhaseMemberOutputWork:
     material_pair_work_units: int = 0
     guarded_coverage_work_units: int = 0
     bracketed_size_work_units: int = 0
+    fixed_anchor_check_work_units: int = 0
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.__dict__.values()):
@@ -529,7 +530,7 @@ def _member_work_units(work, role_count):
         + work.local_partition_work_bound
         + work.initial_projection_work_units + work.material_pair_work_units
         + work.stock_band_completion_work_units + work.width_completion_work_units + work.guarded_coverage_work_units
-        + work.bracketed_size_work_units)
+        + work.bracketed_size_work_units + work.fixed_anchor_check_work_units)
 
 
 def _reserve_member_qualification_replay(work, phase, gaps, native_output, available_work_units):
@@ -1250,6 +1251,15 @@ class PhaseMemberOutputProof:
         if bool(self.compartment_role_conflicts) != (
                 PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED in self.gaps):
             raise ValueError('phase member lost its native photo compartment contradiction')
+        if self.compartment_role_conflicts and not self.work.native_compartment_check_work_units:
+            first = self.compartment_role_conflicts[0]
+            if (not self.work.fixed_anchor_check_work_units or len(self.compartment_role_conflicts) != 1
+                    or not isinstance(first, NativeCompartmentRoleRefutation)
+                    or first.opposite_face_id is not None or first.confirmed_face_observation_id is not None
+                    or self.local_fit is not None or self.late_projection is not None or self.phase_assessment is not None
+                    or self.projection_snapshot is not None or self.restored_native_roles or self.refuted_removed_faces
+                    or initial is not None and (initial.protected_pair is not None or initial.stripe_anchor is not None)):
+                raise ValueError("early compartment contradiction lacks its original fixed anchor and charge")
         refutation = phase_member_physical_refutation(self.adjacency, native_grid, self.compartment_role_conflicts)
         if pair is not None or initial is not None and initial.stripe_anchor is not None:
             # A failure of this sufficient, conditional construction cannot
@@ -1543,6 +1553,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     def result():
         nonlocal compartment_role_conflicts, work
         if ((ordinal_roles is not None or terminal_protections) and not work.native_compartment_check_work_units and gaps
+                and not compartment_role_conflicts
                 and not outputs and PhaseMemberOutputGap.WORK_BOUND_EXCEEDED not in gaps):
             early_variants = (member.input_fit, *(state for state in (prior_fit, initial_fit, local,
                 None if snapshot is None else snapshot.checked_fit, late_output,
@@ -1788,6 +1799,29 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             gaps.append(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE)
             return result()
         phase_input = inputs_for(fit)
+    # Local completion can bind an empty role, but cannot replace a
+    # source-wide, role-qualified original phase anchor. Compare that
+    # immutable line with the original walls before rebuilding the rest.
+    if (texture_partition is not None and pair is None and stripe is None and not independently_restored_roles
+            and material_qualification_bands is None and direct_role_input_preparation is not None
+            and (texture_partition.signed_strip_order is not None or texture_partition.interleaved_scene_order)
+            and texture_partition.roles == ordinal_roles and phase_input.observations is direct_role_input_preparation.inputs[0]):
+        guard = PHOTO_BOUNDARY_MEASUREMENT_SPEC.local_window_px(
+            lane.lane.scan_canvas.axis_scales.width_axis_px_per_mm.maximum) // 2
+        space = 16384 + 1024*len(fit.role_bindings)
+        # Reserve the two input lookups plus at most two cold preparations.
+        room = available_work_units-current_work_units()-4
+        if (room >= 2*len(phase_input.observations) + 64+16*len(fit.role_bindings)
+                and (maximum_photo_support_temporary_bytes is None or space <= maximum_photo_support_temporary_bytes)):
+            edges, index_cost = direct_role_input_preparation.local_registered_edges()
+            intrinsic = direct_role_input_preparation.intrinsic_bases()
+            compartment_role_conflicts, spent = fixed_strip_conflict(member.input_fit, initial_fit,
+                ordinal_roles, edges, intrinsic, guard, room-index_cost)
+            work = replace(work, fixed_anchor_check_work_units=spent, local_partition_work_bound=index_cost,
+                           peak_temporary_bytes=max(work.peak_temporary_bytes, space))
+            if compartment_role_conflicts:
+                gaps.append(PhaseMemberOutputGap.NATIVE_COMPARTMENT_ROLE_CONTRADICTED)
+                return result()
     # Separator support can add at most two aggregate edges per band.
     refine_bound = len(fit.role_bindings) * (len(phase_input.observations)
         + 2 * len(phase_input.separator_bands) + 1) + 4
@@ -1824,7 +1858,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     attempts = refined.partition_attempt_count
     if attempts > 2 * len(fit.role_bindings):
         raise ValueError("local divider checks exceeded the two original role passes")
-    charged = partition_scan + scene_plan
+    charged = work.local_partition_work_bound + partition_scan + scene_plan
     if attempts:
         charged += len(phase_input.observations) + ordinal_role_check_work(attempts, traces)
     work = replace(work, role_lookup_count=refined.role_lookup_count, local_partition_work_bound=charged,
