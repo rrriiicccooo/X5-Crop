@@ -587,6 +587,54 @@ def _check_partition_sizes(proof, divider, edges):
                     raise ValueError("partition window lost an original member budget")
 
 
+def _check_strip_recovery(lane, proof, divider, edges, read_proof):
+    from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
+    from x5crop.detection.photo_geometry.template_direct_role_authority import DirectRoleInputPreparation
+    from x5crop.detection.photo_geometry.template_strip_completion import (
+        strip_recovery_plan, recover_strip_faces, strip_plan_cost, strip_recovery_cost,
+    )
+    from .native_compartment_validation import _registered_raster_inputs
+
+    claims = [(m, m.stock_band_completion) for m in proof.members if m.stock_band_completion is not None
+              and m.stock_band_completion.next_band_id is not None]
+    if not claims:
+        return
+    if divider is None or divider.signed_strip_order is None or not edges:
+        raise ValueError("recovered frame lost its two original scene sequences")
+    data = _registered_raster_inputs(None, lane, read_proof)
+    guard = spec.local_window_px(data.query.boundary_axis_scale_px_per_mm.maximum) // 2
+    bands = tuple(read_proof(b, SeparatorBandObservation) for b in lane['separator_bands'])
+    inputs = SimpleNamespace(observations=edges, separator_bands=bands)
+    preparation = DirectRoleInputPreparation(edges, bands, data.polarity_source.measurements, ())
+    original = {(s.scope_id, p.record_ordinal): p for s in proof.scopes for p in s.members}
+    by_id = {e.observation_id:e for e in edges}
+    for member, step in claims:
+        producer = original[member.scope_id, member.record_ordinal]
+        first = producer.projection if member.initial_projection is None else member.initial_projection.projection
+        projections = (first, member.late_projection, member.adjacency_propagation.projection)
+        removed = [(row.role_index, row.observation_id) for p in projections if p is not None
+                   for row in p.projected_out_bindings]
+        fits = _recorded_role_variants(producer, member)
+        retired, charge = divider.roles.refute_removed_faces(fits, set(removed), by_id,
+            transition_guard_px=guard, work_limit=member.work.native_removed_face_work_units)
+        fit = step.previous_fit
+        if (retired != member.refuted_removed_faces or charge != member.work.native_removed_face_work_units
+                or {(r.role_index, r.observation_id) for r in retired} != set(removed)
+                or strip_recovery_plan(fit, divider, bands, set(removed)) != (
+                    (step.band_id, step.next_band_id), step.recovered_roles)):
+            raise ValueError("recovered frame changed the original rejected face, band or ordinal")
+        visits = member.source_frame_width_authority.evidence_value_visit_bound
+        registered, remainder = divmod(member.work.registered_fact_check_bound-visits-len(removed), 5)
+        traces = max(len(c.original_trace_bounds) for c in divider.roles.compartments)
+        cost, _ = strip_recovery_cost(fit, len(edges), len(bands), registered, traces)
+        if (remainder or registered < len(edges)+len(bands)
+                or member.work.stock_band_completion_work_units != strip_plan_cost(fit, divider, bands)+cost):
+            raise ValueError("recovered frame lost its original registration or refit charge")
+        expected = recover_strip_faces(fit, step.recovered_roles, inputs, preparation, divider.roles, guard)
+        if expected != step.propagation.input_fit:
+            raise ValueError("recovered frame changed the measured local lines or their envelopes")
+
+
 def _check_initial_projections(lane, proof, divider, read_proof, edges):
     from x5crop.detection.photo_geometry.template_initial_projection import (
         initial_projection_bounds, initial_mapping_allowed, material_pair_candidate, measured_stripe_anchor,
@@ -751,6 +799,8 @@ def read_common_phase_selection(lane, *, read_proof):
         with source_identity_scope():
             placement_edges = raster_placement_edges(lane, divider.roles.direction, read_proof)
     cost = _check_initial_projections(lane, proof, divider, read_proof, placement_edges)
+    with source_identity_scope():
+        _check_strip_recovery(lane, proof, divider, placement_edges, read_proof)
     _check_common_ledger(proof, registration_cost=cost)
     if any(member.width_before_partition is not None for member in proof.members):
         with source_identity_scope():
@@ -1557,6 +1607,11 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
             native_output_parent=attempt if production_live is None else None)
         if production_live is not None:
             expected = recover_guarded_phase_output(prepared, expected, production_live)
+    if production_live is None and expected is not None and any(
+            m.stock_band_completion is not None and m.stock_band_completion.next_band_id is not None
+            for m in expected.members):
+        with source_identity_scope():
+            _check_strip_recovery(production, expected, divider, inputs.observations, read_proof)
     native_ids = {str(observation.observation_id) for observation in base.observations}
     native_ids.update(raw["observation_id"] for raw in lane["observations"]["raw_top_bottom_lines"])
     native_ids.update(scope["fitted_observation"]["observation_id"]

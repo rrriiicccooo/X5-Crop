@@ -11,7 +11,7 @@ from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC
 from .robust_line_fit import (
     LINE_PREFIX_CACHE_MAXIMUM_ENTRIES, LINE_PREFIX_RAW_INTERVALS, LinePrefixPreparation,
-    line_prefix_cache_bound, physical_line_region,
+    line_prefix_cache_bound, line_prefix_capacities, physical_line_region,
 )
 from .template_measurement_plan_model import (
     MAX_CROSS_REGISTERED_RUNS_PER_ROLE,
@@ -200,6 +200,9 @@ class MembershipWork:
     polygon_prefix_lookup_count: int = 0
     polygon_prefix_reuse_count: int = 0
     polygon_prefix_cache_entry_count: int = 0
+    polygon_extension_lookup_count: int = 0
+    polygon_extension_reuse_count: int = 0
+    polygon_extension_cache_entry_count: int = 0
     polygon_clip_count: int = 0
     polygon_vertex_evaluation_count: int = 0
     empty_region_count: int = 0
@@ -264,7 +267,10 @@ class MembershipWork:
             or self.polygon_clip_count > 2 * self.raw_interval_count
             or not (self.polygon_prefix_reuse_count + self.polygon_prefix_cache_entry_count
                     <= self.polygon_prefix_lookup_count <= self.physical_region_count)
-            or self.polygon_prefix_lookup_count * LINE_PREFIX_RAW_INTERVALS > self.raw_interval_count
+            or not (self.polygon_extension_reuse_count + self.polygon_extension_cache_entry_count
+                    <= self.polygon_extension_lookup_count <= self.polygon_prefix_reuse_count)
+            or (self.polygon_prefix_lookup_count + self.polygon_extension_lookup_count)
+            * LINE_PREFIX_RAW_INTERVALS > self.raw_interval_count
             or self.identity_precheck_pass_without_actual_count > 1
             or self.identity_reject_count > self.identity_precheck_count
             or self.identity_word_access_count != (
@@ -343,6 +349,9 @@ class MembershipScope:
         if not isinstance(self.anchor_policy, MembershipAnchorPolicy):
             raise ValueError("membership anchor policy is invalid")
         plan = self.identity_plan
+        short_slots, long_slots = line_prefix_capacities(
+            _line_prefix_capacity(plan.trace_identity_count, plan.visit_budget)
+            if plan.polygon_prefix_cache_byte_bound else 0)
         fixed_anchor_count = (len(self.anchor_observation_ids)
                               if self.anchor_policy == MembershipAnchorPolicy.FIXED_ALL else 0)
         variable_count = self.atom_count - fixed_anchor_count
@@ -464,8 +473,12 @@ class MembershipScope:
             or self.work.raw_union_input_count > self.raw_transition_count * self.work.raw_union_atom_visit_count
             or self.work.raw_identity_check_count > self.raw_transition_count * self.work.visited_count
             or self.work.raw_interval_count > self.query_trace_count * self.work.physical_region_count
-            or self.work.polygon_prefix_cache_entry_count > _line_prefix_capacity(plan.trace_identity_count, plan.visit_budget)
-            or (plan.polygon_prefix_cache_byte_bound == 0 and self.work.polygon_prefix_lookup_count)
+            or self.work.polygon_prefix_cache_entry_count != min(short_slots,
+                self.work.polygon_prefix_lookup_count - self.work.polygon_prefix_reuse_count)
+            or self.work.polygon_extension_cache_entry_count != min(long_slots,
+                self.work.polygon_extension_lookup_count - self.work.polygon_extension_reuse_count)
+            or (not self.work.polygon_prefix_cache_entry_count and self.work.polygon_prefix_lookup_count)
+            or (not self.work.polygon_extension_cache_entry_count and self.work.polygon_extension_lookup_count)
             or self.work.polygon_vertex_evaluation_count > self.work.physical_region_count * (
                 4 * self.query_trace_count ** 2 + 10 * self.query_trace_count)
             or self.work.maximality_variable_visit_count > self.atom_count * self.work.search_node_count

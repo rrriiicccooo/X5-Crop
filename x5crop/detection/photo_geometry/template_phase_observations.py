@@ -1073,6 +1073,20 @@ def _has_joint_trace_span(a: tuple[int, ...], b: tuple[int, ...]) -> bool:
     return False
 
 
+def local_role_binding(fact: _candidate_model._AnchorFact) -> SequenceRoleBinding:
+    return SequenceRoleBinding(
+        use=SequenceBindingUse.LOCAL_REFINEMENT,
+        observation_id=fact.observation_id,
+        evidence_group_id=fact.evidence_group_id,
+        binding_group_id=fact.binding_group_id,
+        correlated_binding_group_ids=fact.correlated_binding_group_ids,
+        canonical_position_px=fact.coordinate_px,
+        fit_position_interval_px=fact.interval_px,
+        full_position_interval_px=fact.full_interval_px,
+        line_evidence=fact.line_evidence,
+    )
+
+
 def _refine_local_role_bindings(
     fit: SequenceFit,
     observations: Sequence[BoundaryEdgeObservation],
@@ -1215,18 +1229,7 @@ def _refine_local_role_bindings(
             if item.observation_id in intrinsic_coordinate_authority_ids
         )
 
-    def binding_for(fact: _candidate_model._AnchorFact) -> SequenceRoleBinding:
-        return SequenceRoleBinding(
-            use=SequenceBindingUse.LOCAL_REFINEMENT,
-            observation_id=fact.observation_id,
-            evidence_group_id=fact.evidence_group_id,
-            binding_group_id=fact.binding_group_id,
-            correlated_binding_group_ids=fact.correlated_binding_group_ids,
-            canonical_position_px=fact.coordinate_px,
-            fit_position_interval_px=fact.interval_px,
-            full_position_interval_px=fact.full_interval_px,
-            line_evidence=fact.line_evidence,
-        )
+    binding_for = local_role_binding
 
     def normalized_interval(interval: FiniteInterval) -> FiniteInterval:
         return (interval if fit.template.direction > 0 else

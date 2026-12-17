@@ -126,9 +126,8 @@ def physical_line_region_in_slopes(
         raise ValueError("physical line inputs are invalid")
     remaining = trace_intervals
     if prefix_preparation is not None and len(trace_intervals) >= LINE_PREFIX_RAW_INTERVALS:
-        vertices = prefix_preparation.clip(trace_intervals[:LINE_PREFIX_RAW_INTERVALS],
-                                           slopes, reference_trace_px, work)
-        remaining = remaining[LINE_PREFIX_RAW_INTERVALS:]
+        vertices, consumed = prefix_preparation.clip(trace_intervals, slopes, reference_trace_px, work)
+        remaining = remaining[consumed:]
     else:
         vertices = _line_region_seed(trace_intervals[0], slopes, reference_trace_px)
     if vertices:
@@ -165,19 +164,35 @@ LINE_PREFIX_CACHE_MAXIMUM_ENTRIES = 32
 
 
 def line_prefix_cache_bound(entry_count):
-    # Include input pairs, tuple/slice scratch, at most 12 retained vertices
-    # and the dictionary entry for each four-interval prefix.
+    # One unit covers four input pairs, tuple/slice scratch, <=12 vertices
+    # and the dictionary entry. Eight pairs and <=20 vertices cost two units.
     return 512 + 3072 * entry_count if entry_count else 0
 
 
+def line_prefix_capacities(units):
+    extended = units // 4
+    return units - 2*extended, extended
+
+
 class LinePrefixPreparation:
-    """Reuse only a completely clipped initial raw prefix within one scope."""
+    """Two bounded FIFO tables. Only a repeated prefix can extend by another block."""
 
     def __init__(self, capacity):
-        self.capacity = capacity
+        self.capacity, self.extension_capacity = line_prefix_capacities(capacity)
         self.clipped = {}
+        self.extended = {}
 
-    def clip(self, prefix, slopes, reference, work):
+    @staticmethod
+    def _store(table, capacity, key, vertices, work, field):
+        if len(table) == capacity:
+            del table[next(iter(table))]
+        elif work is not None:
+            work[field] += 1
+        table[key] = vertices
+
+    def clip(self, intervals, slopes, reference, work):
+        n = LINE_PREFIX_RAW_INTERVALS
+        prefix = intervals[:n]
         key = (prefix, slopes, reference)
         vertices = self.clipped.get(key)
         if work is not None:
@@ -185,16 +200,29 @@ class LinePrefixPreparation:
         if vertices is None:
             initial = _line_region_seed(prefix[0], slopes, reference)
             vertices = _clip_trace_intervals(initial, prefix, reference, work=work)
-            if len(self.clipped) < self.capacity:
-                self.clipped[key] = vertices
-                if work is not None:
-                    work["polygon_prefix_cache_entry_count"] += 1
-        elif work is not None:
+            if self.capacity:
+                self._store(self.clipped, self.capacity, key, vertices, work, "polygon_prefix_cache_entry_count")
+            return vertices, n
+        if work is not None:
             work["polygon_prefix_reuse_count"] += 1
-        return vertices
+        if not vertices or not self.extension_capacity or len(intervals) < 2*n:
+            return vertices, n
+        # The whole key is required even after the shorter entry is evicted.
+        complete = (intervals[:2*n], slopes, reference)
+        extended = self.extended.get(complete)
+        if work is not None:
+            work["polygon_extension_lookup_count"] += 1
+        if extended is None:
+            extended = _clip_trace_intervals(vertices, intervals[n:2*n], reference, work=work)
+            self._store(self.extended, self.extension_capacity, complete, extended,
+                        work, "polygon_extension_cache_entry_count")
+        elif work is not None:
+            work["polygon_extension_reuse_count"] += 1
+        return extended, 2*n
 
     def clear(self):
         self.clipped.clear()
+        self.extended.clear()
 
 
 def physical_line_region_intersection_work_bound(

@@ -66,7 +66,9 @@ def first_grid_available(fit, registered):
 
 
 def signed_strip_grid_work(scopes, band_count):
-    return sum(32*(1 + len(scopes) + scope.template.count*(1+band_count))*len(scope.members)
+    # Index the registration once per check. Inspect the two sides of the
+    # current wall and its immediate neighbour without rescanning all bands.
+    return sum(32*(1 + len(scopes) + band_count + 3*scope.template.count)*len(scope.members)
                for scope in scopes if not scope.projection_evaluated)
 
 
@@ -80,15 +82,31 @@ def signed_strip_grid_candidate(fit, registered, divider, bands):
     roles = fit.role_bindings
     if len(strip.band_ids)+1 != fit.template.count:
         return False
+    by_id = {band.observation_id: band for band in bands}
+    if len(by_id) != len(bands):
+        return False
     for i, key in enumerate(strip.band_ids):
-        end, start = roles[2*i+1:2*i+3]
-        if end is None or start is None:
+        band = by_id.get(key)
+        if (band is None or band.native_gap_bound is None
+                or band.native_gap_bound.source_id != divider.source_id):
             continue
-        if any(band.observation_id == key and band.native_gap_bound is not None
-               and band.native_gap_bound.source_id == divider.source_id
-               and band.left_edge_observation_id == end.observation_id
-               and band.right_edge_observation_id == start.observation_id for band in bands):
+        end, start = roles[2*i+1:2*i+3]
+        if (end is not None and start is not None and band.left_edge_observation_id == end.observation_id
+                and band.right_edge_observation_id == start.observation_id):
             return True
+        # An entire interior exposure can also identify the original mapping.
+        # Both faces must be the inward sides of consecutive registered walls.
+        # This only schedules the original Grid solve, with no new anchors.
+        if i+1 < len(strip.band_ids) and start is not None and start.observation_id == band.right_edge_observation_id:
+            following = by_id.get(strip.band_ids[i+1])
+            last = roles[2*i+3]
+            if following is not None and last is not None and last.observation_id == following.left_edge_observation_id:
+                return True
+        if i and end is not None and end.observation_id == band.left_edge_observation_id:
+            preceding = by_id.get(strip.band_ids[i-1])
+            first = roles[2*i]
+            if preceding is not None and first is not None and first.observation_id == preceding.right_edge_observation_id:
+                return True
     return False
 
 

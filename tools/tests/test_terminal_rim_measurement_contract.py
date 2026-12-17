@@ -123,6 +123,32 @@ class MeasurementScopeTest(unittest.TestCase):
         divider.signed_strip_order = None
         self.assertFalse(signed_strip_grid_candidate(fit, registered, divider, (band,)))
 
+    def test_first_grid_accepts_a_frame_only_between_the_registered_inward_faces(self):
+        prior = Record(template_id='strip', state=EvidenceState.SUPPORTED)
+        measured = Record(source_domain=Record(native_ordinal_roles='order'), phase_authority_px=None,
+            adjacency_relations=(), input_context=Record(calibrated_nominal_grid_prior=prior))
+        strip = Record(band_ids=('left', 'right'))
+        divider = Record(signed_strip_order='confirmed', source_id='scan', roles='order',
+                         connected_optical=Record(paired_strip=strip))
+        first, last = (Record(use=SequenceBindingUse.PHASE_ANCHOR, observation_id=k) for k in ('start', 'end'))
+        fit = Record(template=Record(template_id='strip', count=3, direction=1), adjacency_relations=(),
+                     calibrated_nominal_grid_fit_state=None, frame_width_inference=None,
+                     role_bindings=(None, None, first, last, None, None))
+        a = Record(observation_id='left', left_edge_observation_id='previous', right_edge_observation_id='start',
+                   native_gap_bound=Record(source_id='scan'))
+        b = Record(observation_id='right', left_edge_observation_id='end', right_edge_observation_id='next',
+                   native_gap_bound=None)
+        self.assertTrue(signed_strip_grid_candidate(fit, measured, divider, (b,a)))
+        self.assertFalse(signed_strip_grid_candidate(fit, measured, divider, (a,)))
+        self.assertFalse(signed_strip_grid_candidate(fit, measured, divider, (a,b,b)))
+        a.native_gap_bound, b.native_gap_bound = None, a.native_gap_bound
+        self.assertTrue(signed_strip_grid_candidate(fit, measured, divider, (a,b)))
+        b.native_gap_bound.source_id = 'foreign'
+        self.assertFalse(signed_strip_grid_candidate(fit, measured, divider, (a,b)))
+        b.native_gap_bound.source_id = 'scan'
+        strip.band_ids = ('right', 'left')
+        self.assertFalse(signed_strip_grid_candidate(fit, measured, divider, (a,b)))
+
     def test_empty_constrained_scope_keeps_only_one_matching_measurement_source(self):
         data = Record(sequence_measurement_query_ids=('source',), contact_observation_ids=(),
                       overlap_observation_ids=(), separator_phase_support_ids=(), separator_center_source_ids=())

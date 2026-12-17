@@ -88,6 +88,26 @@ class PhysicalLineRegionContractTest(unittest.TestCase):
         self.assertEqual(work["polygon_prefix_reuse_count"], 1)
         self.assertLess(work["polygon_clip_count"], 2 * sum(len(row[0]) for row in scopes))
 
+    def test_long_prefix_needs_the_exact_ordered_inputs_and_clears_both_tables(self) -> None:
+        raw = tuple((t, FiniteInterval(20., 23.)) for t in range(10))
+        other = ((0, FiniteInterval(19., 22.)), *raw[1:])
+        empty = (*raw[:7], (7, FiniteInterval(45., 46.)), *raw[8:])
+        tail = (*raw[:9], (9, FiniteInterval(45., 46.)))
+        cache = LinePrefixPreparation(4)
+        work = Counter()
+        for items in (raw, raw, raw, tail, other, other, empty, empty, raw, raw[::-1], raw[::-1]):
+            with self.subTest(items=items):
+                actual = compile_physical_line_region(items, 0.1, 4., work=work, prefix_preparation=cache)
+                self.assertEqual(actual, compile_physical_line_region(items, 0.1, 4.))
+        self.assertEqual(work["polygon_prefix_cache_entry_count"], 2)
+        self.assertEqual(work["polygon_extension_cache_entry_count"], 1)
+        self.assertEqual(work["polygon_extension_reuse_count"], 3)
+        cache.clear()
+        self.assertFalse(cache.clipped or cache.extended)
+        prior = work["polygon_clip_count"]
+        compile_physical_line_region(raw, 0.1, 4., work=work, prefix_preparation=cache)
+        self.assertEqual(work["polygon_clip_count"] - prior, 2*len(raw))
+
     def test_shuffled_fit_residuals_remain_paired_with_their_selected_points(self) -> None:
         points = _points((0, 100, 200, 300), ((90, 110), (91, 111), (92, 112), (95, 115)))
         points = tuple(replace(point, transition=replace(point.transition,

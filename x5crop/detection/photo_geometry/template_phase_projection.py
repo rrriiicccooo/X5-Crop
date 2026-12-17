@@ -387,13 +387,18 @@ def _restore_authorized_local_bindings(
 
 def restore_compartment_local_roles(projected, original, proved_roles):
     """Reuse observed geometry without reviving the old absolute phase anchors."""
+    return attach_compartment_local_roles(projected, original.role_bindings, proved_roles)
+
+
+def attach_compartment_local_roles(projected, observed_bindings, proved_roles):
+    """Only attach distinct original observations intersecting the member's full domain."""
     bindings = list(projected.role_bindings)
     intervals = list(projected.model_role_intervals_px)
     full = list(projected.model_full_role_intervals_px)
     kept = []
     assigned_ids = set(projected.bound_observation_ids)
     for role, identity in sorted(proved_roles):
-        raw = original.role_bindings[role]
+        raw = observed_bindings[role]
         if (raw is None or raw.observation_id != identity or bindings[role] is not None
                 or identity in assigned_ids):
             continue
