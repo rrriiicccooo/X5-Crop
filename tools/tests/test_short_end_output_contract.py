@@ -60,7 +60,10 @@ class RegionalStockTest(unittest.TestCase):
 
     def test_three_connected_tiles_need_structure_and_the_same_stock_run(self):
         data = np.full((27, 27, 3), 2000, dtype="<u2")
-        data[:, :9] = np.random.default_rng(0).integers(12000, 49000, (27, 9, 3))
+        # Each tile needs gradients in two directions. A symmetric highlight
+        # gives equal support on the two axes without stochastic texture.
+        y, x = np.indices((9, 9)) - 4
+        data[:, :9] = np.tile(50000 - 1000*(x*x + y*y), (3, 1))[:, :, None]
         scanner = np.full(3, 63000)
         stock = np.full(3, 6000)
         planes = np.array([[1., 0., 0., -5000.]])
