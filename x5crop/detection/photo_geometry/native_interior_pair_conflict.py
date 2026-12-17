@@ -306,6 +306,104 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
     return None, work
 
 
+@dataclass(frozen=True, slots=True)
+class TransverseContactConflict:
+    role_index: int
+    observation_id: ObservationId
+    contact_id: ObservationId
+    original_extent: FiniteInterval
+    contact_extent: FiniteInterval
+    guard_px: int
+
+    def __post_init__(self):
+        if (self.role_index < 2 or not self.observation_id or not self.contact_id
+                or self.observation_id == self.contact_id or self.guard_px <= 0
+                or not _disjoint(self.original_extent, self.contact_extent, self.guard_px)):
+            raise ValueError("a registered position can still coincide with its measured photo contact")
+
+
+def _disjoint(original, contact, guard):
+    return (original.maximum + 2*guard + 1e-7 < contact.minimum
+            or contact.maximum + 2*guard + 1e-7 < original.minimum)
+
+
+def _extent(ranges):
+    return FiniteInterval(min(r.minimum for r in ranges), max(r.maximum for r in ranges))
+
+
+def _contact_conflict(divider, fits, edges, guard, limit):
+    """Only a persistent original edge can contradict a signed physical face.
+
+    Compare at the shared reference and on every actual ray. Each domain
+    includes its original unsolved intervals as well as the complete region.
+    No extrapolation of a two-ray observation is needed to rule out a match.
+    """
+    pair = divider.connected_optical.interior_pair
+    contacts = pair.transverse.contacts
+    count = len(divider.roles.compartments)
+    traces = tuple(t for t, _ in divider.roles.compartments[0].original_trace_bounds)
+    reference = (divider.source_shape[1]-1)*.5
+    raw = divider.roles.positions_by_transition
+    work = 128*(len(traces)+len(fits)*count)
+    if work > limit:
+        return None, 0
+    if not contacts or guard <= 0:
+        return None, work
+    for k, contact in enumerate(contacts):
+        role = 2*(pair.first_ordinal-1)+k
+        index = role if divider.direction > 0 else 2*count-1-role
+        first = fits[0].role_bindings[index]
+        if first is None:
+            continue
+        key = first.observation_id
+        edge = edges.get(key)
+        if (edge is None or edge.measurement_basis != Basis.DIRECT_TRACE or edge.observation_id != key
+                or edge.reference_trace_px != reference or contact.region.reference_trace_px != reference
+                or edge.physical_line_region is None or edge.sequence_connection_constraint is not None
+                or edge.physical_line_region.reference_trace_px != reference or not edge.transition_ids
+                or len(edge.transition_ids) != len(edge.trace_coordinates_px)
+                or len(edge.transition_ids) > len(traces) or len(contact.sites) != len(traces)):
+            continue
+        sites = len(edge.transition_ids)
+        vertices = len(contact.region.vertices) + len(edge.physical_line_region.vertices)
+        cost = 128*(1+sites+len(fits))*(1+vertices+len(traces))
+        if work+cost > limit or 32768+512*(vertices+sites) > pair_scratch(divider):
+            return None, work
+        work += cost
+        bindings = tuple(f.role_bindings[index] for f in fits)
+        if any(b is None or b.use != SequenceBindingUse.PHASE_ANCHOR or b.observation_id != key
+               or b.line_evidence is None or b.line_evidence.observation_id != key
+               or b.line_evidence.reference_trace_px != reference
+               or b.line_evidence.sequence_connection_constraint is not None
+               or b.line_evidence.physical_line_region != edge.physical_line_region
+               or b.line_evidence.physical_position_offset_px != FiniteInterval.exact(0.)
+               for b in bindings):
+            continue
+        rays = tuple(raw.get(t) for t in edge.transition_ids)
+        if (any(r is None or r[0] not in traces for r in rays)
+                or tuple(r[0] for r in rays) != edge.trace_coordinates_px
+                or len(set(edge.trace_coordinates_px)) != len(rays)):
+            continue
+        original = [edge.full_position_interval_px, edge.effective_full_position_interval_px,
+                    edge.physical_line_region.project(reference)]
+        if edge.position_protection_interval_px is not None:
+            original.append(edge.position_protection_interval_px)
+        original.extend(b.full_position_interval_px for b in bindings)
+        original.extend(f.model_full_role_intervals_px[index] for f in fits)
+        measured = [contact.region.project(reference)]
+        for t, span in rays:
+            original.append(span)
+            for x in (t-.5, t+.5):
+                original.append(edge.physical_line_region.project(x))
+                measured.append(contact.region.project(x))
+            measured.append(contact.trace_intervals[traces.index(t)])
+        actual, face = _extent(original), _extent(measured)
+        if _disjoint(actual, face, guard):
+            return TransverseContactConflict(index, key, pair.evidence.separator_material_ids[k],
+                                             actual, face, guard), work
+    return None, work
+
+
 def refute_interior_pair(divider, fits, edges, guard, limit):
     pair = divider.connected_optical.interior_pair
     count = len(divider.roles.compartments)
@@ -317,6 +415,9 @@ def refute_interior_pair(divider, fits, edges, guard, limit):
         return None, 0
     if any(f.template.direction != direction or f.template.count != count for f in fits):
         return None, work
+    if pair.transverse is not None:
+        conflict, charged = _contact_conflict(divider, fits, edges, guard, limit-work)
+        return conflict, work+charged
     values = (*(r.width_px for r in pair.evidence.pairs), *(f.template.frame_width_px for f in fits),
               *(f.pitch_fit.frame_width_px for f in fits))
     width = FiniteInterval(min(w.minimum for w in values), max(w.maximum for w in values))

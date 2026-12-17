@@ -19,6 +19,7 @@ from .native_separated_rim import measure_enclosed_height
 from .native_stock_partition import _stock_trace_sampling, _twice_stripe_medians
 from .native_stripe_face import _step_channels
 from .native_stripe_width import _width
+from .native_transverse_contact import TransverseContactRead, connected_stock_rows, measure_transverse_contacts
 from .robust_line_fit import physical_line_region
 from .template_frame_width import NativeCompartmentWidthEvidence
 
@@ -39,8 +40,14 @@ class InteriorPairRead:
     rim: NativeRimHeightRead | None = None
     opposite_rims: tuple[OppositeRimRead, ...] = ()
     scan: InteriorScanRead | None = None
+    transverse: TransverseContactRead | None = None
 
     def __post_init__(self):
+        if self.transverse is not None and (self.additional_medians_hex or self.fronts and (
+                len(self.transverse.contacts) != len(self.fronts)
+                or any(_transverse_front(item) != front for item, front in zip(
+                    self.transverse.contacts, self.fronts, strict=True)))):
+            raise ValueError("interior proof changed its registered transverse contours")
         if (self.first_ordinal < 2 or (self.evidence is None) != (not self.fronts)
                 or self.scan is not None and (self.rim is None or self.rim.measured_height_px is None
                     or len(self.opposite_rims) != 2 or any(r.face is None for r in self.opposite_rims))
@@ -203,8 +210,34 @@ def _opposite_rims(source, profile, base, traces, query, sustained, ordinal, fac
     return tuple(results)
 
 
+def _transverse_front(contact):
+    # cuts retain the first supported site for indexing. The full set of
+    # alternatives, never that representative, determines the width.
+    return InteriorFront(tuple(row[0] for row in contact.sites), contact.three_channel_traces,
+                         contact.region.project(contact.region.reference_trace_px))
+
+
+def _transverse_width(read, ordinal, chains, centers, query, template, source_id):
+    if not read.contacts:
+        return (), None
+    faces = tuple(map(_transverse_front, read.contacts))
+    if any(a.position.maximum >= b.position.minimum for a, b in zip(faces, faces[1:])):
+        return (), None
+    for index in (0, 1):
+        left, right = read.contacts[2*index:2*index+2]
+        for chain in chains:
+            box = chain[ordinal+index-1].cell
+            if any(box.top-.5 <= left.region.project(t).maximum or box.bottom-.5 >= right.region.project(t).minimum
+                   for t in (box.left-.5, box.right-.5)):
+                return (), None
+    ids = tuple(ObservationId(f"{query.query_id}:transverse-contact:{a}:{b}:{high}")
+                for a, b in zip(centers, centers[1:]) for high in (0, 1))
+    evidence = _width(ids[:2], ids[2:], tuple(f.position for f in faces), query, template, source_id)
+    return (faces, evidence) if evidence is not None else ((), None)
+
+
 def measure_interior_pair(source, shape, query, template, stock, walls, sustained, profile, base, work,
-                          cross_traces, *, scene=None, replay=None):
+                          cross_traces, *, scene=None, transverse=False, replay=None):
     sampling = _stock_trace_sampling(query, shape)
     if (sampling is None or profile is None or len(walls) < 3 or not stock.normal_windows
             or len(walls) != len(sustained.cores) or len(walls)+1 != template.count):
@@ -247,6 +280,11 @@ def measure_interior_pair(source, shape, query, template, stock, walls, sustaine
         if (a > traces[0]-radius or b <= traces[-1]+radius or lo >= hi
                 or lo*step < wall.first or hi*step > wall.first+len(wall.material)):
             return None
+        if transverse:
+            outer = (SPEC.broad_material_window_px(query.trace_axis_scale_px_per_mm.maximum)-1)//2
+            if not connected_stock_rows(wall, traces, step, radius, outer, broad, work):
+                return None
+            continue
         # Every stripe must touch the component. Check the majority at
         # both measurement scales over every complete sliding window.
         columns = np.asarray(traces)[:, None]+np.arange(-radius, radius+1)
@@ -261,11 +299,21 @@ def measure_interior_pair(source, shape, query, template, stock, walls, sustaine
                 return None
     rows, extra = _complete_rows(source, profile[:, first-base:past-base], first, past, traces, step, radius, replay)
     exterior = np.min([s.outward_rgb_minimum for w in walls[i-1:i+2] for s in w.sides], axis=0).astype(float)
-    faces, evidence = _pair(rows, first, centers, query, template, work.source_id, radius, step, reference,
-                            np.asarray(stock.planes), exterior, i+1, sustained.chains)
+    reading = None
+    if transverse:
+        reading = measure_transverse_contacts(source, rows, first, centers, query, template, step, reference,
+            np.asarray(stock.planes), exterior, work, None if replay is None else replay.transverse)
+        if reading is None:
+            return None
+        faces, evidence = _transverse_width(reading, i+1, sustained.chains, centers, query, template, work.source_id)
+    else:
+        faces, evidence = _pair(rows, first, centers, query, template, work.source_id, radius, step, reference,
+                                np.asarray(stock.planes), exterior, i+1, sustained.chains)
     if evidence is None:
-        return InteriorPairRead(i+1, extra)
-    del rows, contact, votes, sums
+        return InteriorPairRead(i+1, extra, transverse=reading)
+    del rows
+    if not transverse:
+        del contact, votes, sums
     sides = tuple(s for w in walls for s in w.sides)
     ceiling = tuple(max(values) for values in zip(*(s.outward_rgb_maximum for s in sides), strict=True))
     span = FiniteInterval(faces[0].position.minimum, faces[1].position.maximum)
@@ -278,4 +326,4 @@ def measure_interior_pair(source, shape, query, template, stock, walls, sustaine
             and len(opposite) == 2 and all(r.face is not None for r in opposite)):
         scan = measure_interior_scan(source, shape, query, template, walls, scene, work,
                                      None if replay is None else replay.scan)
-    return InteriorPairRead(i+1, extra, faces, evidence, rim, opposite, scan)
+    return InteriorPairRead(i+1, extra, faces, evidence, rim, opposite, scan, reading)

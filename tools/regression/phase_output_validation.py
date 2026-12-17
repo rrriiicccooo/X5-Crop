@@ -112,7 +112,7 @@ def _recorded_role_variants(parent, member):
 def _validate_partition_anchors(lane, proof, divider, read_proof):
     from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
         InteriorGapConflict, InteriorPairConflict, pair_scratch, refute_interior_pair,
-        TransverseCellConflict, refute_transverse_cell,
+        TransverseCellConflict, TransverseContactConflict, refute_transverse_cell,
     )
     from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
@@ -124,7 +124,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     reserved = divider is not None and divider.roles.reserved_prefix
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
-                                InteriorPairConflict, InteriorGapConflict, TransverseCellConflict))
+                                InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict))
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))]
     if not claims:
         return
@@ -150,7 +150,7 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
             if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
                 raise ValueError("transverse conflict changed its anchor, registered cell or work")
             continue
-        if isinstance(claim, (InteriorPairConflict, InteriorGapConflict)):
+        if isinstance(claim, (InteriorPairConflict, InteriorGapConflict, TransverseContactConflict)):
             if pair is None or pair.evidence is None:
                 raise ValueError("interior pair conflict requires both original widths")
             expected, _ = refute_interior_pair(divider, variants, data.source_edges, guard,

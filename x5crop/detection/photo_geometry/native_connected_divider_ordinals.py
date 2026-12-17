@@ -137,11 +137,14 @@ class ConnectedDividerOrdinalRead:
                 or self.interior_pair.first_ordinal >= len(self.divider_rgb_hex)):
             raise ValueError("interior pair lost its enclosing optical walls")
         if self.transverse_shoulders and (
-                self.sustained_stock is None or self.interior_pair is not None or self.ordered_literal_origins
+                self.sustained_stock is None or self.ordered_literal_origins
                 or self.paired_origins != (self.stock.observation_id,) or self.paired_texture is not None
                 or len(self.transverse_shoulders) < 2*SPATIAL_SUPPORT_REGION_COUNT
                 or len({s.trace for s in self.transverse_shoulders}) != len(self.transverse_shoulders)):
             raise ValueError("transverse strip requires a unique original donor and complete scene chains")
+        if self.interior_pair is not None and (
+                bool(self.transverse_shoulders) != (self.interior_pair.transverse is not None)):
+            raise ValueError("interior contacts changed their original stock measurement")
         if self.sustained_stock is not None and (
                 (not self.transverse_shoulders and len(self.ordered_literal_origins) != 1)
                 or self.bounded_scene_read is None
@@ -772,11 +775,12 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             if result is None:
                 return None
             measurement, expanded_partition = result
-            pair = None
-            if not shoulders:
-                pair = measure_interior_pair(source, shape, query, template, stock, walls, measurement, profile,
-                    stripe_intervals[0][0], additional, cross_traces, scene=partition,
-                    replay=None if replay is None else replay.interior_pair)
+            if shoulders:
+                from .native_transverse_contact import transverse_profile
+                profile = transverse_profile(query, stripe_intervals, stripe_medians, additional)
+            pair = measure_interior_pair(source, shape, query, template, stock, walls, measurement, profile,
+                stripe_intervals[0][0], additional, cross_traces, scene=partition, transverse=bool(shoulders),
+                replay=None if replay is None else replay.interior_pair)
             partition = expanded_partition
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,

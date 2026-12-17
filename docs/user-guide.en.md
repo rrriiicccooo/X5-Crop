@@ -497,6 +497,8 @@ gaps in the original scan. When several top and bottom edges are plausible for o
 whether the fixed crop protects the image for each pair. Unresolved scans go to Review.
 When shadows resemble the film base, the program compares both sides of the gap along several scan lines.
 If image detail at the gap could belong to either photo, it includes that detail in the area protected for both.
+When the scan shows continuous image detail on both sides of a gap, the program measures each photo's
+width separately to check whether the end of one photo was mistaken for the start of the next.
 Once a gap is confirmed, the program can measure the width of the photos on both sides and take extra
 readings where the top or bottom edge is unclear. It rules out an arrangement if every allowed position
 would cut into a photo. If a bright band lies beside a gap, the program also checks both sides of the gap
