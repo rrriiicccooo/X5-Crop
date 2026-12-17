@@ -757,6 +757,9 @@ last frames. When only one edge of a photo is visible, the program can check the
 divider. It rules out a placement if even the minimum photo width would put the opposite edge beyond the entire
 divider after accounting for measurement uncertainty. If the order or extent of the photos remains uncertain,
 the entire scan stays in review.
+When the scan background is visible at both ends and every divider is clear, X5 Crop measures the first
+and last photos from both sides and checks the frame order against the image texture in each photo.
+It keeps any dark strip at the end in the area under review.
 If the scanner edges have a color cast, X5 Crop compares channel levels and color differences with texture
 in each photo to check the order. The entire scan stays in review if any photo's extent is still uncertain.
 If two neighboring photos claim that same edge, the program checks it at multiple positions in the original scan.

@@ -122,6 +122,10 @@ def _sample_interior_rgb(
                 left = plane[offset:][gather]
             else:
                 taps = plane[offset:][starts]
+                if indices.itemsize == 8:
+                    # Both products use the same exact uint16 values in
+                    # double precision. The sparse repairs also cast exactly.
+                    taps = taps.astype(np.float64)
                 left = taps[:-1].reshape(gather.shape)
             first = offset == -low
             product = value if first else term

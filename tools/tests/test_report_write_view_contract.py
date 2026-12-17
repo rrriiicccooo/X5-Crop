@@ -348,6 +348,21 @@ class ReportWriteViewContractTest(unittest.TestCase):
         with patch.object(outputs, "_MAX_PROOF_LIST_ENTRIES", 0):
             self.assertIsNone(outputs._encode_shared_report_sections(private))
 
+    def test_review_cross_bindings_reuse_identity_without_merging_equal_copies(self):
+        shared = {"signed": -0., "name": "原始测线"}
+        fit = {"width": 54.}
+        reviews = [{"cross_input": {"top_bindings": [shared], "bottom_bindings": [dict(shared)]},
+                    "cross_best": fit, "placement": {"cross_fit": fit}} for _ in range(2)]
+        lane = {"independent_phase_review": {"reviews": reviews}}
+        view = {"photo_geometry": {"lanes": [lane]}}
+        values = [value for path, value in outputs._proof_locations(view)]
+        self.assertEqual(sum(item is shared for item in values), 2)
+        self.assertEqual(sum(item is fit for item in values), 4)
+        expected = _json_text(view).encode("utf-8")
+        self.assertEqual(b"".join(outputs._encode_shared_report_sections(view)), expected)
+        with patch.object(outputs, "_MAX_SHARED_ENCODINGS", 0):
+            self.assertEqual(b"".join(outputs._encode_shared_report_sections(view)), expected)
+
     def test_shared_frozen_dag_is_pickleable_and_json_value_equivalent(self):
         node = _PickleNode(7, {"说明": "共享事实", "values": [1, 2]})
         view = _report_write_view({"left": node, "right": node})

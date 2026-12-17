@@ -66,6 +66,10 @@ _LANE_PROOF_PATHS = (
     ("complete_phase_output", "guarded_enclosing", "groups", None, "leaves", None, "outputs", None),
     ("complete_phase_output", "guarded_enclosing", "groups", None, "leaves", None, "placement", "cross_fit"),
     ("complete_phase_output", "guarded_enclosing", "groups", None, "vetoes", None, "placement", "cross_fit"),
+    ("independent_phase_review", "reviews", None, "cross_input", "top_bindings", None),
+    ("independent_phase_review", "reviews", None, "cross_input", "bottom_bindings", None),
+    ("independent_phase_review", "reviews", None, "cross_best"),
+    ("independent_phase_review", "reviews", None, "placement", "cross_fit"),
 )
 _MAX_PROOF_LIST_ENTRIES = 8192
 _MAX_SHARED_ENCODINGS = 1024

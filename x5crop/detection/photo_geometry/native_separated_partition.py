@@ -100,13 +100,13 @@ def _sampling_regions(parts, ends, length, template, gap):
             FiniteInterval(last, last+width))
 
 
-def _donor(source, shape, query, stock, work, scratch, replay):
+def _donor(source, shape, query, stock, work, scratch, replay, *, point_reference=False):
     """Re-read a wider ribbon around the same donor, checking the full overlapping RGB."""
     scale = query.trace_axis_scale_px_per_mm.maximum
-    inner = stock.sample_radius
+    inner = (SPEC.local_window_px(scale)-1)//2
     outer = (SPEC.broad_material_window_px(scale)-1)//2
     windows = stock.normal_windows
-    if (inner != (SPEC.local_window_px(scale)-1)//2 or inner >= outer or not windows
+    if (stock.sample_radius != (0 if point_reference else inner) or inner >= outer or not windows
             or any(not outer <= t < shape[1]-outer or not 0 <= a < b <= shape[0] for t, a, b in windows)):
         return "", (), None
     rows = sum(b-a for _, a, b in windows)
@@ -124,7 +124,8 @@ def _donor(source, shape, query, stock, work, scratch, replay):
         pixels = np.concatenate([source[a:b, t-outer:t+outer+1] for t, a, b in windows])
         encoded = _rgb_bytes(pixels)
     center = pixels[:, outer-inner:outer+inner+1]
-    if not np.array_equal(center, _read_rgb(stock.original_rgb_hex, (rows, 2*inner+1))):
+    original = center[:, inner:inner+1] if point_reference else center
+    if not np.array_equal(original, _read_rgb(stock.original_rgb_hex, original.shape[:2])):
         raise ValueError("separated photo scenes changed their measured film donor")
     planes = [np.asarray(stock.planes)]
     for sample in (center, pixels):
@@ -132,7 +133,7 @@ def _donor(source, shape, query, stock, work, scratch, replay):
         if not hull:
             return encoded, (), None
         planes.append(np.asarray(hull))
-    return encoded, tuple(planes), center.max(axis=(0, 1)).astype(np.int32) + NATIVE_CODE
+    return encoded, tuple(planes), original.max(axis=(0, 1)).astype(np.int32) + NATIVE_CODE
 
 
 def measure_separated_partition(source, shape, query, occupancy, inventory, walls, stock, template,

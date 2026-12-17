@@ -156,8 +156,15 @@ def _registered_difference_row_medians(values, *, pinned=None):
         row = values[index]
         # These monotone byte buckets only locate ranks. Even a saturated
         # tail is partitioned in the original float64 coordinates.
-        workspace = np.clip(row, 0.0, _REGISTERED_DIFFERENCE_LAST_BIN)
-        np.multiply(workspace, _REGISTERED_DIFFERENCE_BINS_PER_CODE, out=indices, casting="unsafe")
+        if columns <= 2**24 and row.min() >= 0.0 and row.max() <= 255.0:
+            # Floor in the original precision. Every remaining integer
+            # (0..4080) is exact even on a single-precision saturating path.
+            workspace = row * _REGISTERED_DIFFERENCE_BINS_PER_CODE
+            np.floor(workspace, out=workspace)
+            cv2.convertScaleAbs(workspace, dst=indices.reshape(-1, 1))
+        else:
+            workspace = np.clip(row, 0.0, _REGISTERED_DIFFERENCE_LAST_BIN)
+            np.multiply(workspace, _REGISTERED_DIFFERENCE_BINS_PER_CODE, out=indices, casting="unsafe")
         del workspace
         counts = _byte_histogram(indices)
         counts.cumsum(out=counts)
@@ -170,7 +177,7 @@ def _registered_difference_row_medians(values, *, pinned=None):
                 continue
             prior = int(counts[first - 1]) if first else 0
             lower, upper = lower_rank - prior, upper_rank - prior
-            selected = row[indices == first]
+            selected = row[(indices == first).nonzero()[0]]
         selected.partition((lower, upper))
         medians[index] = (selected[lower] if lower == upper else (selected[lower] + selected[upper]) * .5)
         del selected

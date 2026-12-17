@@ -199,10 +199,12 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
         return
     optical = None if divider is None else divider.connected_optical
     texture = None if optical is None else optical.paired_texture
+    registered = getattr(divider, "registered_texture", None)
     if texture is not None:
         reads = texture.terminal_reads
-    elif optical is not None and (optical.raster_texture is not None and optical.raster_texture.scene_parents
-                                  or optical.terminal_texture is not None and optical.terminal_texture.chain):
+    elif registered is not None or optical is not None and (
+            optical.raster_texture is not None and optical.raster_texture.scene_parents
+            or optical.terminal_texture is not None and optical.terminal_texture.chain):
         if any(isinstance(item, PairedExteriorConflict) for _, item in claims):
             raise ValueError("clipped stock cannot establish a scanner boundary role")
         reads = ()
@@ -231,13 +233,13 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             edge = edges.get(claim.observation_id)
             if edge is None or width_scale is None:
                 raise ValueError("interior width requires the original native anchor and source scale")
-            roles = divider.bound_scene_roles if optical is not None and texture is None else divider.roles
+            roles = divider.bound_scene_roles if registered or optical is not None and texture is None else divider.roles
             raster = None if optical is None else optical.raster_texture
             expected, _ = interior_width_conflict(roles, fits, edge, claim.role_index,
                 guard=spec.local_window_px(width_scale) // 2, work_limit=limit,
                 separate_raster_cells=bool(raster is not None and raster.scene_parents
                     and not divider.partition.unassigned and not raster.ends.shared_contacts),
-                raster_height=None if raster is None and (optical is None or optical.terminal_texture is None)
+                raster_height=None if raster is None and not registered and (optical is None or optical.terminal_texture is None)
                     else divider.source_shape[1],
                 stock_flanks=() if raster is None else raster.stock_flanks)
         else:
@@ -398,7 +400,8 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
                     or edge.sequence_connection_constraint is not None or edge.transition_ids != conflict.transition_ids):
                 raise ValueError("guarded bound role lost its original edge, peaks or guard")
             variants = (_recorded_role_variants(source, member)
-                        if material is not None or divider is not None and divider.roles.reserved_prefix
+                        if material is not None or divider is not None and (
+                            divider.roles.reserved_prefix or getattr(divider, 'registered_texture', None) is not None)
                         else (source.input_fit,))
             minimum = guarded_bound_role_witnesses(owner, conflict.role_index, variants, edge,
                 tuple(item.scene for item in conflict.witnesses), conflict.guard_px)

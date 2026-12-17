@@ -16,6 +16,21 @@ from x5crop.domain import FiniteInterval
 
 
 class Uint8RobustStatisticsContractTest(unittest.TestCase):
+    def test_registered_original_ranks_survive_every_byte_boundary_and_signed_outliers(self):
+        edges = np.arange(256, dtype=np.float64)/16
+        row = np.stack((np.nextafter(edges, 0.), edges, np.nextafter(edges, np.inf)), axis=1).ravel()
+        for n in (2048, 2049):
+            data = np.resize(row, (5, n))
+            data[1] += 239.
+            data[2, ::2] = -1.e60
+            data[3, ::2] = 1.e60
+            data[4] = np.linspace(1., np.nextafter(1.+1/16, 1.), n)
+            for value in (data, np.asfortranarray(data), data[:, ::-1]):
+                value.flags.writeable = False
+                expected = positive_mad_z_rows(value, minimum_scale=.125)
+                actual = positive_mad_z_rows(value, minimum_scale=.125, registered_differences=True)
+                np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+
     def test_histogram_never_rounds_away_one_sample_beyond_float32_limit(self):
         values = np.full(2**24 + 1, 255, dtype=np.uint8)
         for row in (values[:-1], values, values[::2]):

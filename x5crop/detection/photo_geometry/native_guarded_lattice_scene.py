@@ -167,7 +167,8 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
         return ()
     envelope, slope, offset_lo, offset_hi = bounds
     increasing = bool(index % 2) == (roles.direction > 0)
-    bounded_ends = separate is not None or optical is not None and (
+    registered = getattr(guarded, 'registered_texture', None)
+    bounded_ends = separate is not None or registered is not None or optical is not None and (
         optical.paired_texture is not None and (
             optical.paired_texture.regional_chains or optical.paired_texture.projected_chain)
         or getattr(optical, 'terminal_texture', None) and optical.terminal_texture.chain)
@@ -181,7 +182,25 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
         far = project_cell_box(envelope, slope, Box(0, 0, guarded.source_shape[1], 1))
         span = (far.maximum + offset_hi - extent.minimum if increasing
                 else extent.maximum - far.minimum - offset_lo)
-        if any(f.adjacency_relations or span + guard + 1e-7 >= f.template.frame_width_px.minimum for f in variants):
+        adjacent = any(f.adjacency_relations for f in variants)
+        if registered is not None:
+            from .native_registered_contacts import contact_extent, independent_end_relations
+
+            # The first signed departure from the *opposite* wall is
+            # independent of the near-end scene patches. A complete photo
+            # must still fit across its central one or two sensor columns.
+            fronts = guarded.registered_strip.fronts
+            if fronts is not None and fronts.evidence is not None:
+                transverse = guarded.source_shape[1]
+                middle = Box((transverse-1)//2, 0, transverse//2+1, 1)
+                bound = project_cell_box(envelope, slope, middle)
+                other = contact_extent(fronts.contacts[2 if increasing else 1], transverse)
+                adjacent = any(not independent_end_relations(f, guarded.dividers, increasing) for f in variants)
+                span = (bound.maximum+offset_hi-other.minimum if increasing
+                        else other.maximum-bound.minimum-offset_lo)
+                rays = tuple(r for r in rays if (r.cell.top-.5 > other.maximum+guard if increasing
+                             else r.cell.bottom-.5 < other.minimum-guard))
+        if adjacent or any(span + guard + 1e-7 >= f.template.frame_width_px.minimum for f in variants):
             return ()
     selected = {}
     if separate is not None and separate.links:
@@ -304,6 +323,11 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
         rays = roles.scene_rays_by_ordinal[ordinal]
         cost = 32 * (len(rays) + len(edge.transition_ids) + len(edge.trace_coordinates_px)
                      + (1 + len(variants)) * (12 + len(edge.physical_line_region.vertices)))
+        if getattr(guarded, 'registered_texture', None) is not None and index in (0, 2*count-1):
+            contacts = guarded.registered_strip.fronts
+            if contacts is not None and contacts.evidence is not None:
+                cost += 256*(len(rays)+sum(len(t.region.vertices)+len(t.sites) for t in contacts.contacts)
+                             + len(variants)*sum(1+len(w.original_face_pairs) for w in guarded.dividers))
         if tagged:
             cost += 4 * len(baseline) + 128 + 16 * (len(edge.transition_ids) + len(edge.trace_coordinates_px)
                                                    + len(edge.physical_line_region.vertices))

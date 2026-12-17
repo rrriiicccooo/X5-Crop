@@ -23,7 +23,7 @@ from .native_contact_separator import (
     _both_rails_reach_exterior, _complete_stock_core, _observe_stock_color,
     reserve_spectral_contact_core,
 )
-from .native_contact_separator_model import NativeContactExteriorAnchor
+from .native_contact_separator_model import NativeContactExteriorAnchor, NativeOpticalRailSide
 from .native_film_material import paired_stock_color_planes
 from .native_material_compartments import NativeMaterialPartition
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
@@ -36,6 +36,7 @@ from .native_divider_terminal_scene import DividerTerminalSceneRead, measure_div
 from .native_divider_stock_face import DividerStockFaceRead, measure_stock_faces
 from .native_divider_scene_pair import DividerSceneRead, measure_divider_scene_pairs
 from .native_partition_scene_inventory import NativePartitionSceneRead, measure_partition_scene_inventory
+from .native_registered_strip import RegisteredStripRead, measure_registered_strip
 from .native_photo_material_membership import _pack
 from .native_raster_guarded_partition import (
     guarded_direct_positions, guarded_stock_donors, reserve_guarded_ordinal_membership,
@@ -71,8 +72,11 @@ class SourceDividerRead:
     used_optical_rails: bool
     exterior_anchor: NativeContactExteriorAnchor | None
     full_stock_barrier: bool = False
+    optical_sides: tuple[NativeOpticalRailSide, ...] = ()
 
     def __post_init__(self):
+        if self.optical_sides and (not self.used_optical_rails or len(self.optical_sides) != 2):
+            raise ValueError("registered stock lost its original optical contacts")
         if self.full_stock_barrier and (self.used_optical_rails or self.exterior_anchor is not None):
             raise ValueError("an unextended stock barrier does not establish scanner contacts")
 
@@ -98,6 +102,12 @@ class DividerOrdinalMeasurement:
     single_scene: SingleSceneRead | None = None
     divider_scenes: tuple[DividerSceneRead, ...] = ()
     separated_scenes: SeparatedPartitionRead | None = None
+    registered_strip: RegisteredStripRead | None = None
+
+    @property
+    def registered_texture(self):
+        item = self.registered_strip
+        return None if item is None or not item.regional_chains else item.texture
 
     @property
     def direction(self):
@@ -211,6 +221,9 @@ class DividerOrdinalMeasurement:
         """Extra texture is limited to the complete bound-role envelope, never a Grid or same-ray vote."""
         if self.roles.reserved_prefix:
             return replace(self.roles, original_scene_rays=self.connected_optical.literal_coverage.reserved.scene_rays)
+        if self.registered_texture is not None:
+            texture = self.registered_texture
+            return replace(self.roles, original_scene_rays=texture.confirmed, paired_scene_parents=texture.scene_parents)
         separated = self.separated_scenes
         if separated is not None and separated.chain:
             count = len(separated.chain)
@@ -402,6 +415,19 @@ class DividerOrdinalMeasurement:
         if self.roles.paired_scanner_boundaries != paired_scanner_boundaries(reads):
             raise ValueError("scanner boundary roles lost their original paired stock crossing")
         separated = self.separated_scenes
+        if self.registered_strip is not None and (self.stock is None or self.stock.sample_radius != 0
+                or self.paired_scenes is None or optical is not None or separated is not None
+                or self.paired_scenes.shared_wall_cells or self.paired_scenes.geometry.unassigned
+                or self.roles.original_scene_rays or self.roles.verified_terminal_scenes
+                or len(self.terminal_scenes) != 2 or self.direction != 1
+                or any(len(w.optical_sides) != 2 for w in self.dividers)
+                or self.registered_texture is not None and len(self.registered_texture.chain) != len(self.dividers)+1):
+            raise ValueError("registered strip lost its complete original partitions or scanner contacts")
+        fronts = None if self.registered_strip is None else self.registered_strip.fronts
+        if fronts is not None and fronts.evidence is not None and (
+                (fronts.evidence.source_id, fronts.evidence.lane_id) != (self.source_id, self.lane_id)
+                or any(len(face.sites) != len(self.terminal_scenes[0].plan.rays) for face in fronts.contacts)):
+            raise ValueError("registered strip lost its original contact measurements")
         if separated is not None:
             if (self.stock is None or self.paired_scenes is None or optical is not None
                     or common_exterior(self.dividers) is None or self.paired_scenes.shared_wall_cells
@@ -769,7 +795,7 @@ def measure_divider_barrier(original, plan, face_pairs, planes, query, work, lim
             rails = None if connected is None else _both_rails_reach_exterior(plan, original, connected)
             anchor = None if rails is None else rails[1]
     record = SourceDividerRead(face_pairs, plan, np.asarray(original, dtype="<u2").tobytes().hex(),
-                               color, _pack(mask), wall is not None, anchor, full)
+                               color, _pack(mask), wall is not None, anchor, full, () if wall is None else wall.sides)
     return record, mask
 
 
@@ -901,7 +927,10 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     separated, roles = measure_separated_partition(source, source.shape[:2], query, occupancy, scenes,
         records, reference, template, sequence_edges, raw, roles, GuardedDividerEvidenceWork(work, *scope_work),
         stripe_medians=medians, masks=masks, measurements=measurements, cross_traces=cross_traces, limits=limits)
+    strip = measure_registered_strip(source, source.shape[:2], query, occupancy, scenes, records, reference,
+        template, roles, terminal_reads, cross_traces, GuardedDividerEvidenceWork(work, *scope_work),
+        intervals=intervals, medians=medians)
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
                                     paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces,
-                                    divider_scenes=divider_scenes, separated_scenes=separated)
+                                    divider_scenes=divider_scenes, separated_scenes=separated, registered_strip=strip)

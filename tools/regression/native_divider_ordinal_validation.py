@@ -377,6 +377,14 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         cross_traces=compiled.projected_queries.cross_trace_positions_px, limits=limits, verify_stock_mask=_verify_wall_mask)
     if separated != proof.separated_scenes:
         raise ValueError("divider proof changed the original separated scenes or their spacing")
+    from x5crop.detection.photo_geometry.native_registered_strip import measure_registered_strip
+
+    strip = measure_registered_strip(None, shape, data.query, occupancy, proof.paired_scenes, proof.dividers,
+        stock, template, roles, terminal_reads, compiled.projected_queries.cross_trace_positions_px,
+        GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), intervals=intervals,
+        medians=proof.stripe_medians_hex, replay=proof.registered_strip)
+    if strip != proof.registered_strip:
+        raise ValueError("registered strip changed its scanner samples, scene chains or rim")
     if roles!=proof.roles:
         raise ValueError('divider proof changed the registered original role evidence')
     return _finish_replay(proof, budget, work_data, lane, read_proof)
