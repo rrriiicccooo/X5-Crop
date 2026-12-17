@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from hashlib import sha256
+import math
 from types import SimpleNamespace
 import unittest
 
@@ -10,7 +11,10 @@ import numpy as np
 from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
-from x5crop.detection.photo_geometry.native_aperture_raster import _registered_width_face_plans
+from x5crop.detection.photo_geometry.native_aperture_raster import (
+    _divider_plan, _measure_scene_cells, _project_raster, _registered_width_face_plans,
+)
+from x5crop.detection.photo_geometry.template_photo_support import native_sequence_projection
 from x5crop.detection.photo_geometry.native_aperture_terminals import TerminalReadPlan
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget, NativeCompartmentStage
 from x5crop.detection.photo_geometry.native_connected_optical_terminals import (
@@ -66,6 +70,67 @@ class NativeRasterDividerContractTest(unittest.TestCase):
         (np.column_stack((np.eye(3), np.full(3, -1200))),
          np.column_stack((-np.eye(3), np.full(3, 800)))),
     )
+
+    def test_raster_matches_every_marginal_and_joint_projection_before_integer_cuts(self):
+        width = 91
+        pixels = np.empty((180, width, 3), np.uint16)
+        left = SimpleNamespace(
+            observation_id=ObservationId("left"),
+            effective_full_position_interval_px=FiniteInterval(35.5, 36.0),
+            full_direction_interval_degrees=None,
+            reference_trace_px=37.0,
+            physical_line_region=PhysicalLineRegion(
+                15.25, ((34.25, -.065), (37.75, .075), (37.5, -.012))),
+        )
+        right = SimpleNamespace(
+            observation_id=ObservationId("right"),
+            effective_full_position_interval_px=FiniteInterval(65.0, 65.5),
+            full_direction_interval_degrees=FiniteInterval(-1.75, 3.0),
+            reference_trace_px=40.0, physical_line_region=None,
+        )
+        def reference(edge):
+            guard = SPEC.maximum_measurable_line_angle_degrees
+            return tuple(native_sequence_projection(
+                edge.effective_full_position_interval_px,
+                edge.full_direction_interval_degrees or FiniteInterval(-guard, guard),
+                edge.reference_trace_px, edge.physical_line_region, FiniteInterval.exact(trace),
+            ) for trace in range(width))
+        first, second = reference(left), reference(right)
+        for edge, expected in ((left, first), (right, second)):
+            low, high = _project_raster(edge, width)
+            np.testing.assert_array_equal(low, [value.minimum for value in expected])
+            np.testing.assert_array_equal(high, [value.maximum for value in expected])
+        gap = 22.5
+        for edges, direction, expected in (
+            ((left, right), 1, [(math.floor(a.maximum)+1, math.ceil(b.minimum))
+                                for a, b in zip(first, second, strict=True)]),
+            ((left,), 1, [(math.ceil(a.maximum-gap), math.ceil(a.minimum)) for a in first]),
+            ((right,), -1, [(math.floor(b.maximum)+1, math.floor(b.minimum+gap)+1) for b in second]),
+        ):
+            budget = self._budget()
+            plan = _divider_plan(pixels, edges, None, [], direction=direction,
+                                 maximum_material_gap=gap, work_budget=budget)
+            self.assertEqual(list(zip(plan.starts, plan.stops, strict=True)), expected)
+            terms = sum(1 + (len(edge.physical_line_region.vertices) if edge.physical_line_region else 0)
+                        for edge in edges)
+            self.assertEqual(budget.steps[0].value_visit_bound, 16 * width * terms)
+        right.full_direction_interval_degrees = FiniteInterval(3, 90)
+        with self.assertRaises(ValueError):
+            _project_raster(right, width)
+
+    def test_scene_medians_match_strided_original_and_preserve_half_codes(self):
+        original = np.random.default_rng(83).integers(0, 65536, (17, 17, 3), dtype=np.uint16)
+        original[0, :2] = ((65534, 0, 2), (65535, 1, 4))
+        original.setflags(write=False)
+        cells = tuple((ObservationId(str(i)), box) for i, box in enumerate((
+            Box(0, 0, 2, 1), Box(1, 3, 10, 8), Box(1, 4, 8, 14))))
+        for pixels in (original, original.transpose(1, 0, 2), original[::-1, ::-1]):
+            observed = []
+            _measure_scene_cells(pixels, cells, (0, 3, 7, 12, 16), self._STOCK_BOUNDS,
+                                 work_budget=self._budget(), record_colors=observed)
+            self.assertEqual(observed, [(b, parent, tuple(np.median(
+                pixels[b.top:b.bottom, b.left:b.right].reshape(-1, 3), axis=0)))
+                for parent, b in cells])
 
     def test_partial_edge_needs_scene_on_both_trace_sides_in_its_own_photo(self):
         box = Box(0, 0, 30, 14)

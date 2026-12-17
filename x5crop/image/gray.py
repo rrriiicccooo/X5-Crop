@@ -156,7 +156,7 @@ def make_base_gray_u8(
                 chunk_normalized,
                 0.0,
                 float(UINT8_MAX_VALUE),
-                out=chunk_normalized,
+                out=output_view[start:stop],
+                casting="unsafe",  # truncate only after clipping in float64
             )
-            output_view[start:stop] = chunk_normalized
     return out

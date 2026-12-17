@@ -7,7 +7,7 @@ from ...domain import Box, FiniteInterval, ObservationId
 from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_aperture_raster import RasterDividerPlan, _scene_cells
 from .native_compartment_work import NativeCompartmentStage
-from .native_film_material import NativeFilmMaterialReference, _distance
+from .native_film_material import NativeFilmMaterialReference, _distance, twice_rgb_medians as _twice_stripe_medians
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
 from .native_material_direct_rails import observe_guarded_raster_divider
 from .native_photo_material_membership import _pack
@@ -240,20 +240,6 @@ def reserve_unclosed_stock_read(budget, length, transverse):
     retained = 4096 + 12 * sites
     return budget.reserve(NativeCompartmentStage.STOCK_UNCLOSED_RGB, 24 * sites,
                           retained + 12 * sites, retain=retained)
-
-
-def _twice_stripe_medians(stripe, rows, step, width):
-    count = step * width
-    channels = stripe.reshape(rows, step, width, 3).transpose(0, 3, 1, 2)
-    values = np.array(channels, copy=True, order="C").reshape(rows, 3, count)
-    middle = count // 2
-    if count % 2:
-        values.partition(middle, axis=-1)
-        medians = np.multiply(values[..., middle], 2, dtype=np.uint32)
-    else:
-        values.partition((middle - 1, middle), axis=-1)
-        medians = np.add(values[..., middle - 1], values[..., middle], dtype=np.uint32)
-    return medians.astype("<u4", copy=False)
 
 
 def _stock_interval_registration(pixels, query, reference, budget, *, minimum_length=None, row_intervals=None,

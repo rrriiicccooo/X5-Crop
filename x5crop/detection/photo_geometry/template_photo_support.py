@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from functools import cached_property
 import math
 
+import numpy as np
+
 from ...domain import EvidenceState, FiniteInterval, ObservationId, WorkspaceExtent
 from .measurement_model import (
     NativeBackgroundTexture, PhotoBoundaryTransition,
@@ -142,6 +144,15 @@ class PhotoDomainSupportWork:
             raise ValueError('photo-local support changed its complete geometry work bound')
 
 
+def _sequence_tangents(direction_degrees, reference_trace_px):
+    if (not math.isfinite(reference_trace_px)
+            or direction_degrees.minimum <= -90.0
+            or direction_degrees.maximum >= 90.0):
+        raise ValueError('photo support requires finite native line directions')
+    return (math.tan(math.radians(direction_degrees.minimum)),
+            math.tan(math.radians(direction_degrees.maximum)))
+
+
 def full_line_projection(
     position_px: FiniteInterval,
     direction_degrees: FiniteInterval,
@@ -155,14 +166,11 @@ def full_line_projection(
     It cannot select a favorable native line state.
     Sequence line direction uses x(y)=p-tan(angle)*(y-reference).
     """
-    if (not math.isfinite(reference_trace_px)
-            or direction_degrees.minimum <= -90.0
-            or direction_degrees.maximum >= 90.0):
-        raise ValueError('photo support requires finite native line directions')
+    tangents = _sequence_tangents(direction_degrees, reference_trace_px)
     values = tuple(
-        position - math.tan(math.radians(angle)) * (trace-reference_trace_px)
+        position - tangent * (trace-reference_trace_px)
         for position in (position_px.minimum, position_px.maximum)
-        for angle in (direction_degrees.minimum, direction_degrees.maximum)
+        for tangent in tangents
         for trace in (trace_domain_px.minimum, trace_domain_px.maximum)
     )
     return FiniteInterval(min(values), max(values))
@@ -181,6 +189,40 @@ def native_sequence_projection(
         for trace in (trace_domain.minimum, trace_domain.maximum)))
     return FiniteInterval(min((box.minimum, *(point.minimum for point in native))),
         max((box.maximum, *(point.maximum for point in native))))
+
+
+def native_sequence_raster_bounds(
+    position_px: FiniteInterval,
+    direction_degrees: FiniteInterval,
+    reference_trace_px: float,
+    physical_line_region: PhysicalLineRegion | None,
+    width: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pointwise native_sequence_projection on the reserved divider lattice."""
+    tangents = _sequence_tangents(direction_degrees, reference_trace_px)
+    traces = np.arange(width, dtype=np.float64)
+    distances = traces - reference_trace_px
+    low = np.full(width, np.inf)
+    high = np.full(width, -np.inf)
+    point = np.empty_like(traces)
+    # Separate multiply and subtract, as in full_line_projection. The native
+    # polygon is an *additional* obligation with its own reference and sign.
+    for tangent in tangents:
+        scaled = np.multiply(tangent, distances)
+        for position in (position_px.minimum, position_px.maximum):
+            np.subtract(position, scaled, out=point)
+            np.minimum(low, point, out=low)
+            np.maximum(high, point, out=high)
+    if physical_line_region is not None:
+        np.subtract(traces, physical_line_region.reference_trace_px, out=distances)
+        for position, slope in physical_line_region.vertices:
+            np.multiply(slope, distances, out=point)
+            np.add(position, point, out=point)
+            np.minimum(low, point, out=low)
+            np.maximum(high, point, out=high)
+    if not (np.isfinite(low).all() and np.isfinite(high).all()):
+        raise ValueError('nonfinite native raster projection')
+    return low, high
 
 
 def full_native_sequence_projection(

@@ -71,14 +71,18 @@ def merge_sequence_edge_families(
     if profile.axis_name != "sequence" or len(profile.runs) < 2:
         return profile
     runs = profile.runs
+    polarities = tuple(_dominant_polarity(run, transitions) for run in runs)
     fit_cache: dict[tuple[int, ...], tuple[ProfileRun, float] | None] = {}
 
     def fit_members(indices: tuple[int, ...]) -> tuple[ProfileRun, float] | None:
         key = tuple(sorted(indices))
         if key in fit_cache:
             return fit_cache[key]
+        polarity = polarities[key[0]]
+        if not polarity or any(polarities[index] != polarity for index in key):
+            fit_cache[key] = None
+            return None
         members = tuple(runs[index] for index in key)
-        polarities = {_dominant_polarity(run, transitions) for run in members}
         identities = tuple(
             ObservationId(value)
             for value in sorted(
@@ -89,9 +93,6 @@ def merge_sequence_edge_families(
                 }
             )
         )
-        if polarities in ({0}, {-1, 0}, {0, 1}) or len(polarities) != 1:
-            fit_cache[key] = None
-            return None
         points = tuple(
             TransitionPoint(
                 transition=transitions[str(identity)],
@@ -194,7 +195,7 @@ def merge_sequence_edge_families(
                 frontier.extend(
                     candidate
                     for candidate in remaining
-                    if tuple(sorted((member, candidate))) in mergeable
+                    if ((member, candidate) if member < candidate else (candidate, member)) in mergeable
                 )
             remaining.difference_update(component)
             components.append(tuple(sorted(component)))
@@ -255,6 +256,8 @@ def merge_sequence_edge_families(
     if duplicate_pairs:
         runs = merge_components(duplicate_pairs)
         fit_cache.clear()
+        # Both the indices and the distinct peak votes can change on merge.
+        polarities = tuple(_dominant_polarity(run, transitions) for run in runs)
 
     pairs = disjoint_family_pairs(
         tuple(

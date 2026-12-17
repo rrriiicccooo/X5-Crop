@@ -22,6 +22,7 @@ from .native_compartment_work import NativeCompartmentStage
 from .native_exterior_cross_support import NATIVE_CODE
 from .native_film_material import (
     NativeFilmMaterialReference, _sample_interior_windows, _strict_interior_windows, paired_stock_color_planes,
+    twice_rgb_medians,
 )
 from .native_material_compartments import observe_material_compartments
 from .native_material_direct_rails import (
@@ -35,7 +36,7 @@ from .observation_types import (
     BoundaryEdgeMeasurementBasis, BoundaryEdgeObservation, SeparatorBandObservation, SeparatorMaterialPolarity,
 )
 from .template_frame_width import NativeCompartmentWidthEvidence
-from .template_photo_support import native_sequence_projection
+from .template_photo_support import native_sequence_raster_bounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,12 +54,12 @@ def _material_bands(bands):
                  and band.material_polarity == SeparatorMaterialPolarity.DARK)
 
 
-def _project_read(edge, trace):
+def _project_raster(edge, width):
     guard = SPEC.maximum_measurable_line_angle_degrees
-    return native_sequence_projection(
+    return native_sequence_raster_bounds(
         edge.effective_full_position_interval_px,
         edge.full_direction_interval_degrees or FiniteInterval(-guard, guard),
-        edge.reference_trace_px, edge.physical_line_region, FiniteInterval.exact(float(trace)),
+        edge.reference_trace_px, edge.physical_line_region, width,
     )
 
 
@@ -69,21 +70,17 @@ def _divider_plan(pixels, edges, band, attempts, *, direction, maximum_material_
     if not work_budget.reserve(NativeCompartmentStage.BARRIER_PLAN, 16 * width * projection_terms,
                                4096 + 256 * width, retain=4096 + 96 * width):
         return None
-    starts = []
-    stops = []
-    for trace in range(width):
-        if len(edges) == 2:
-            left, right = (_project_read(edge, trace) for edge in edges)
-            starts.append(math.floor(left.maximum) + 1)
-            stops.append(math.ceil(right.minimum))
-        else:
-            face = _project_read(edges[0], trace)
-            if direction > 0:
-                starts.append(math.ceil(face.maximum - maximum_material_gap))
-                stops.append(math.ceil(face.minimum))
-            else:
-                starts.append(math.floor(face.maximum) + 1)
-                stops.append(math.floor(face.minimum + maximum_material_gap) + 1)
+    low, high = _project_raster(edges[0], width)
+    if len(edges) == 2:
+        low, _ = _project_raster(edges[1], width)
+        starts = [math.floor(value) + 1 for value in high]
+        stops = list(map(math.ceil, low))
+    elif direction > 0:
+        starts = list(map(math.ceil, high - maximum_material_gap))
+        stops = list(map(math.ceil, low))
+    else:
+        starts = [math.floor(value) + 1 for value in high]
+        stops = [math.floor(value) + 1 for value in low + maximum_material_gap]
     first, past = min(starts), max(stops)
     accepted = 0 < first < past < rows and all(stop - start >= 2 for start, stop in zip(starts, stops, strict=True))
     attempts.append(NativeRasterPlanAttempt(
@@ -360,8 +357,8 @@ def _measure_scene_cells(pixels, cells, traces, planes, *, work_budget, record_c
     offsets = planes[:, 3] - NATIVE_CODE * np.abs(normals).sum(axis=1)
     witnesses = []
     for parent, box in cells:
-        original = pixels[box.top:box.bottom, box.left:box.right].reshape(-1, 3)
-        median = np.median(original, axis=0)
+        original = pixels[box.top:box.bottom, box.left:box.right]
+        median = twice_rgb_medians(original, 1, box.height, box.width)[0] * 0.5
         if record_colors is not None:
             record_colors.append((box, parent, tuple(map(float, median))))
         if np.max(median @ normals.T + offsets) > 0:

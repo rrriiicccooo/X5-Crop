@@ -52,12 +52,9 @@ class _Budget:
         self.maximum_temporary_bytes = maximum_temporary_bytes
         self.persistent_input_bytes = persistent_input_bytes
         self.counts = Counter()
+        self.visits = 0
         self.bucket = 'planning'
         self.peak = 0
-
-    @property
-    def visits(self):
-        return sum(self.counts.values())
 
     def preflight_work(self, bound):
         if type(bound) is not int or bound < 0:
@@ -68,6 +65,7 @@ class _Budget:
     def charge(self, bound):
         self.preflight_work(bound)
         self.counts[self.bucket] += bound
+        self.visits += bound
 
     def reserve(self, own_bytes):
         if type(own_bytes) is not int or own_bytes < 0:

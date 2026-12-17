@@ -1297,6 +1297,19 @@ def _partition_cross_families(
         + 1.0e-9
     ))
     cache: dict[tuple[int, ...], bool] = {}
+    prepared: dict[ObservationId, tuple[float, FiniteInterval]] = {}
+
+    def raw_interval(identity):
+        # Only the measurement and allowance determine this constraint.
+        # Keep at most the distinct raw identities of one current component.
+        point = prepared.get(identity)
+        if point is None:
+            raw = by_id[identity]
+            interval = raw.physical_position_interval_px
+            point = (float(raw.trace_coordinate_px),
+                     FiniteInterval(interval.minimum - allowance, interval.maximum + allowance))
+            prepared[identity] = point
+        return point
 
     def compatible(members: tuple[int, ...]) -> bool:
         key = tuple(sorted(members))
@@ -1307,19 +1320,14 @@ def _partition_cross_families(
             if conditional and len({by_id[identity].trace_coordinate_px for identity in identities}) != len(identities):
                 cache[key] = False
                 return False
-            intervals = tuple(
-                (float(by_id[identity].trace_coordinate_px), FiniteInterval(
-                    by_id[identity].physical_position_interval_px.minimum - allowance,
-                    by_id[identity].physical_position_interval_px.maximum + allowance,
-                ))
-                for identity in identities
-            )
+            intervals = tuple(raw_interval(identity) for identity in identities)
             cache[key] = physical_line_region(intervals, maximum_slope, reference) is not None
         return cache[key]
 
     result: list[tuple[int, ...]] = []
     alternative_components = []
     for component in components:
+        prepared.clear()
         if len(component) == 1 or compatible(component):
             result.append(component)
             continue

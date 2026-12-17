@@ -905,6 +905,7 @@ def enumerate_membership_scope(
         raw_bits, trace_bits = anchor_raw_bits.copy(), anchor_trace_bits.copy()
         work['identity_precheck_copy_word_count'] += raw_words + trace_words
         work['identity_word_access_count'] += 2 * (raw_words + trace_words)
+        visited = limb_span = 0
         while mask:
             # Source-level conservative bound, not a CPython instruction or
             # machine-read counter: for L positive mask limbs, 32(L+1)
@@ -913,21 +914,24 @@ def enumerate_membership_scope(
             # the actual width at every selection; a high sparse bit still
             # costs its full width, not one selected-atom visit.
             mask_limbs = (mask.bit_length() + _IDENTITY_WORD_BITS - 1) // _IDENTITY_WORD_BITS
-            work['identity_precheck_mask_limb_span_count'] += mask_limbs
-            work['identity_precheck_mask_control_logical_limb_bound'] += 32 * (mask_limbs + 1)
+            limb_span += mask_limbs
             bit = mask & -mask
             index = bit.bit_length() - 1
-            work['identity_precheck_atom_visit_count'] += 1
+            visited += 1
             atom_raw, atom_trace = variable_bits[index]
             for word_index in range(raw_words):
                 raw_bits[word_index] |= atom_raw[word_index]
-                work['identity_precheck_or_word_count'] += 1
-                work['identity_word_access_count'] += 3
             for word_index in range(trace_words):
                 trace_bits[word_index] |= atom_trace[word_index]
-                work['identity_precheck_or_word_count'] += 1
-                work['identity_word_access_count'] += 3
             mask ^= bit
+        # Each selected atom visits both complete fixed-length vectors.
+        # Account once per mask, including zero words and sparse high bits.
+        or_words = visited * (raw_words + trace_words)
+        work['identity_precheck_mask_limb_span_count'] += limb_span
+        work['identity_precheck_mask_control_logical_limb_bound'] += 32 * (limb_span + visited)
+        work['identity_precheck_atom_visit_count'] += visited
+        work['identity_precheck_or_word_count'] += or_words
+        work['identity_word_access_count'] += 3 * or_words
         raw_cardinality = sum(word.bit_count() for word in raw_bits)
         trace_cardinality = sum(word.bit_count() for word in trace_bits)
         work['identity_precheck_popcount_word_count'] += raw_words + trace_words

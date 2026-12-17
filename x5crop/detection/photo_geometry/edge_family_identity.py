@@ -15,14 +15,11 @@ def disjoint_family_pairs(
     complete union supports one common line before merging them.
     """
 
-    pairs = {
+    # Enumeration is already lexicographic and each index pair occurs once.
+    return tuple(
         (left_index, right_index)
         for left_index, left in enumerate(supports)
-        for right_index, right in enumerate(supports)
-        if left_index < right_index
-        and (
-            left.maximum < right.minimum
-            or right.maximum < left.minimum
-        )
-    }
-    return tuple(sorted(pairs))
+        for right_index in range(left_index + 1, len(supports))
+        if left.maximum < supports[right_index].minimum
+        or supports[right_index].maximum < left.minimum
+    )

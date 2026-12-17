@@ -61,11 +61,10 @@ def _unique_nearest(
 ) -> int | None:
     if not distances:
         return None
+    if len(distances) == 1:
+        return distances[0][1]
     ordered = sorted(distances)
-    if (
-        len(ordered) > 1
-        and ordered[1][0] - ordered[0][0] <= tie_tolerance_px
-    ):
+    if ordered[1][0] - ordered[0][0] <= tie_tolerance_px:
         return None
     return ordered[0][1]
 
@@ -378,17 +377,10 @@ def _track_transition_regions(
                     + 64
                 )
             coordinates = tuple(point.coordinate for point in current)
-            eligible: list[_SideTrack] = []
+            # The previous iteration expired every track older than the
+            # missing-step limit. This pass advances exactly one lattice
+            # index, even on a trace with no observations. Keep the charge.
             charge(64 * max(1, len(active)))
-            for track in active:
-                if (
-                    trace_index - track.last_trace_index
-                    <= spec.maximum_missing_lattice_steps + 1
-                ):
-                    eligible.append(track)
-                else:
-                    completed.append(track)
-            active = eligible
             connected_points: set[int] = set()
             if _charge is not None:
                 active_count = len(active)
@@ -422,7 +414,9 @@ def _track_transition_regions(
                 proposed_by_point: dict[int, list[tuple[float, int]]] = (
                     defaultdict(list)
                 )
-                nearest_by_track: dict[int, int | None] = {}
+                # A gap identifies one actual previous trace in this query.
+                previous_trace = float(queried_traces[trace_index - gap])
+                distance_limit = abs(float(trace) - previous_trace) * maximum_slope + connection_px + 1.0e-12
                 for track_index in track_indices:
                     if _charge is not None:
                         charge(
@@ -430,11 +424,6 @@ def _track_transition_regions(
                         )
                     track = active[track_index]
                     last = track.points[-1]
-                    allowance = (
-                        abs(float(trace) - last.trace) * maximum_slope
-                        + connection_px
-                    )
-                    distance_limit = allowance + 1.0e-12
                     candidate_range = _coordinate_window(
                         coordinates, last.coordinate, distance_limit,
                     )
@@ -464,7 +453,6 @@ def _track_transition_regions(
                             + 64
                         )
                     nearest = _unique_nearest(distances, tie_tolerance)
-                    nearest_by_track[track_index] = nearest
                     if nearest is not None:
                         distance = abs(
                             coordinates[nearest] - last.coordinate
@@ -484,18 +472,12 @@ def _track_transition_regions(
                         * max(1, proposal_count.bit_length())
                         + 64
                     )
-                nearest_track_by_point = {
-                    point_index: _unique_nearest(proposals, tie_tolerance)
-                    for point_index, proposals in proposed_by_point.items()
-                }
+                # Every track proposed to at most one point. Decide after
+                # collecting the whole gap, so point ties remain unresolved.
                 charge(64 * max(1, len(track_indices)))
-                for track_index in track_indices:
-                    point_index = nearest_by_track[track_index]
-                    if (
-                        point_index is not None
-                        and nearest_track_by_point.get(point_index)
-                        == track_index
-                    ):
+                for point_index, proposals in proposed_by_point.items():
+                    track_index = _unique_nearest(proposals, tie_tolerance)
+                    if track_index is not None:
                         active[track_index].points.append(current[point_index])
                         active[track_index].last_trace_index = trace_index
                         connected_points.add(point_index)
