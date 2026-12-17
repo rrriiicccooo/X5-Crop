@@ -264,6 +264,12 @@ def refute_guarded_bound_roles(guarded, variants, edges, *, transition_guard_px,
     count = len(guarded.partition.compartments)
     if any(fit.template.direction != roles.direction or fit.template.count != count for fit in variants):
         return None, spent
+    if getattr(roles, 'reserved_prefix', False):
+        if spent+len(variants)*count > work_limit:
+            return None, spent
+        spent += len(variants)*count
+        if not roles.permits_prefix_order(variants):
+            return None, spent
     for index, binding in enumerate(variants[0].role_bindings):
         if spent + 8 > work_limit:
             break

@@ -110,17 +110,20 @@ def _recorded_role_variants(parent, member):
 
 
 def _validate_partition_anchors(lane, proof, divider, read_proof):
+    from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
     from x5crop.detection.photo_geometry.native_partition_anchor import (
         PartitionAnchorConflict, PartitionReferenceConflict, partition_anchor_bytes, refute_partition_anchor,
     )
     from .native_compartment_validation import _registered_raster_inputs
 
+    reserved = divider is not None and divider.roles.reserved_prefix
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
-              if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict))]
+              if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict))
+              or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))]
     if not claims:
         return
-    if divider is None or not divider.roles.connected_scene_sides:
+    if divider is None or not (divider.roles.connected_scene_sides or divider.roles.reserved_prefix):
         raise ValueError("partition anchor lost its complete connected scene evidence")
     with source_identity_scope():
         data = _registered_raster_inputs(None, lane, read_proof)
@@ -130,6 +133,26 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     for member, claim in claims:
         variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
+        if reserved and isinstance(claim, NativeCompartmentRoleRefutation):
+            expected, _ = divider.roles.role_conflicts(variants, data.source_edges,
+                transition_guard_px=guard, work_limit=member.work.native_compartment_check_work_units)
+            if expected != member.compartment_role_conflicts:
+                raise ValueError("reserved slot changed its original trace or step authority")
+            continue
+        if reserved and isinstance(claim, GuardedBoundRoleRefutation):
+            if not divider.roles.permits_prefix_order(variants):
+                raise ValueError("reserved slot cannot assume a full final step")
+            # The complete set of recorded model envelopes is checked with
+            # the original scene rays in validate_guarded_model_scene_sources.
+            continue
+        if isinstance(claim, ReservedRoleConflict):
+            expected, _ = refute_reserved_role(divider, variants, data.source_edges, guard,
+                                               member.work.native_compartment_check_work_units)
+            if claim != expected:
+                raise ValueError("reserved role lost its measured wall, scanner exit or registered scene")
+            continue
+        if not divider.roles.connected_scene_sides:
+            raise ValueError("partition anchor lost its original connected scene sides")
         expected, _ = refute_partition_anchor(divider, variants, data.source_edges, baseline,
             data.polarity_source.measurements, guard=guard, work_limit=member.work.native_compartment_check_work_units)
         if (claim != expected or member.work.peak_temporary_bytes < partition_anchor_bytes(
@@ -339,7 +362,9 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
                     or edge.full_direction_interval_degrees is None or edge.physical_line_region is None
                     or edge.sequence_connection_constraint is not None or edge.transition_ids != conflict.transition_ids):
                 raise ValueError("guarded bound role lost its original edge, peaks or guard")
-            variants = (source.input_fit,) if material is None else _recorded_role_variants(source, member)
+            variants = (_recorded_role_variants(source, member)
+                        if material is not None or divider is not None and divider.roles.reserved_prefix
+                        else (source.input_fit,))
             minimum = guarded_bound_role_witnesses(owner, conflict.role_index, variants, edge,
                 tuple(item.scene for item in conflict.witnesses), conflict.guard_px)
             if (not minimum or any(stated.projected_role_px.minimum > raw.projected_role_px.minimum
@@ -349,6 +374,37 @@ def validate_guarded_model_scene_sources(proof, guarded, *, width_scale=None, or
         elif (guarded.width_evidence is None or source.input_fit.role_bindings[2*index:2*index+2] != (None, None)
                 or not set(source.input_fit.bound_observation_ids).issubset(conflict.anchor_ids)):
             raise ValueError("guarded unbound role conflict changed its original anchors or independent width")
+
+
+def _check_projection_ledger(members, divider):
+    """A hit has to follow a paid, complete projection of exactly these inputs."""
+    from x5crop.detection.photo_geometry.template_phase_output import _MemberGeometryMemo, partition_fit_limits
+
+    memo = _MemberGeometryMemo()
+    for member in members:
+        work = member.work
+        raster = member.raster_protection
+        originals = raster.original_outputs if raster is not None else member.optical_original_outputs
+        eligible = raster is not None or member.separated_protection is not None
+        if not eligible or not originals or member.placement is None:
+            if work.reused_projection_count and not member.gaps:
+                raise ValueError("reused projection lost its original output")
+            continue
+        limits = ()
+        if raster is not None and member.adjacency_propagation is not None:
+            refit = member.adjacency_propagation
+            limits = partition_fit_limits(divider, refit.input_fit, refit.analysis.relations)
+        if work.projection_comparison_units or work.reused_projection_count:
+            hit, charge = memo.lookup(member.placement, limits, memo.remaining+1)
+            if (charge != work.projection_comparison_units or bool(hit) != bool(work.reused_projection_count)
+                    or hit and len(hit) != len(originals)):
+                raise ValueError("projection reuse lost the original inputs, paid parent or comparison charge")
+        if not work.reused_projection_count:
+            if (work.projection_count != 1 or any(
+                    row.envelope.extreme_evaluation_count != work.projection_extreme_count for row in originals)):
+                raise ValueError("phase output lost its original projection charge")
+            if not member.gaps:
+                memo.retain(member.placement, limits, originals)
 
 
 def _check_common_ledger(proof, *, registration_cost=0):
@@ -532,6 +588,8 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
     _validate_partition_anchors(lane, proof, divider, read_proof)
+    with source_identity_scope():
+        _check_projection_ledger(proof.members, divider)
     guarded = None if raw_guarded is None else read_proof(raw_guarded, GuardedRasterOrdinalEvidence)
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()

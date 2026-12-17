@@ -102,13 +102,15 @@ def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=())
 
 def measure_partition_scene_inventory(source, shape, barriers, occupancy, query, planes, template, work, *,
                                       replay=None, replay_colors=None, retain_wall_contacts=False,
-                                      include_wall_midpoints=False):
+                                      include_wall_midpoints=False, separate_leader=False):
     """Read all uncertain cells and confirm independent scenes within each proved compartment."""
     if not reserve_scene_inventory(work, occupancy.occupied_cell_count, retain_inventory=True):
         return None
     cells = _scene_candidate_cells(occupancy, (), query, source_limits=(0, shape[0]))
     traces = query.trace_positions_px
-    count = template.count
+    # The reserved leader is measured separately. It gets neither an invented
+    # positive scene nor permission to supply the first picture's witnesses.
+    count = template.count - int(separate_leader)
     footprints = tuple((box, spatial_support_region_index(traces, (box.left + box.right - 1) / 2))
                        for _, box in cells)
     # Project the actual material mask at every additional texture site.

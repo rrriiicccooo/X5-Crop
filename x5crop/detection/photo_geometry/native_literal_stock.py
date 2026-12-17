@@ -15,7 +15,10 @@ from .native_optical_compartments import (
     reserve_optical_compartment_prefixes, reserve_optical_compartment_terminals,
 )
 from .native_optical_exterior import (
-    _original_prefix_lengths, _signed_cuts, replay_optical_prefix_lengths, replay_optical_signed_cuts,
+    _original_prefix_lengths, _signed_cuts, _trace_window, replay_optical_prefix_lengths, replay_optical_signed_cuts,
+)
+from .native_reserved_leader import (
+    ReservedStockPrefix, confirmed_picture_sequence, measure_picture_extremes, measure_reserved_prefix,
 )
 from .native_scoped_optical_coverage import _normal_interval
 from .native_separator_face_extension import _original_face
@@ -36,6 +39,7 @@ class LiteralStockCoverage:
     terminal_columns: tuple[str, ...] = ()
     prefix_masks: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
     intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
+    reserved: ReservedStockPrefix | None = None
 
     def __post_init__(self):
         first, past = self.head_core
@@ -48,7 +52,13 @@ class LiteralStockCoverage:
                     (self.stock_span, *self.divider_intervals[:-1]), self.divider_intervals, strict=True))
                 or bool(self.intervals) != all(self.prefix_masks)
                 or self.intervals and (not all(self.rail_medians) or len(self.terminal_columns) != 2
-                    or len(self.intervals) != 1 + len(self.divider_intervals))):
+                    or len(self.intervals) != 1 + len(self.divider_intervals) + int(self.reserved is not None))
+                or self.reserved is not None and (not self.intervals
+                    or self.reserved.last_start_id not in self.signed_full_edges
+                    or self.reserved.last_start_id in (self.scanner_id, self.first_photo_id)
+                    or self.reserved.last_start_px.minimum <= self.divider_intervals[-1][1]-.5
+                    or self.intervals[-1][0].maximum != self.reserved.scan_limits[1]-.5
+                    or self.intervals[0][0].maximum < self.stock_span[1]-.5)):
             raise ValueError('literal film coverage lost the leader, divider sequence or scan exterior')
 
 
@@ -69,6 +79,7 @@ class LiteralStockPartition:
 def literal_stock_partition(divider):
     optical = None if divider is None else divider.connected_optical
     if (optical is None or optical.literal_coverage is None or not optical.literal_coverage.intervals
+            or optical.literal_coverage.reserved is not None
             or divider.partition.unassigned or len(optical.ordered_literal_origins) != 1
             or len(optical.literal_coverage.intervals) != len(divider.partition.compartments)):
         return None
@@ -156,7 +167,7 @@ def plan_literal_leader(query, edges, raw, template, work):
 
 
 def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock, hull, partition,
-                             roles, work, *, replay=None):
+                             roles, work, *, replay=None, prefix_inputs=None):
     """Keep failed reads too. A stripe run only schedules a full new stock crossing and two rail tracks."""
     if (leader is None or partition.unassigned or len(walls) < 2 or len(walls)+1 != len(partition.compartments)
             or any(not hasattr(wall, 'sides') for wall in walls)):
@@ -227,6 +238,9 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
     if connection is None:
         return result
     contacts, cuts = connection
+    original_first = contacts[0]
+    if prefix_inputs is not None:
+        contacts = (original_first + plan.cell_stride, contacts[1])
     if not reserve_optical_compartment_terminals(plan, contacts, work):
         return result
     codes = optical_terminal_columns(pixels, contacts) if source is not None else replay.terminal_columns
@@ -235,11 +249,40 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
     if measured is None:
         return result
     (low, high), _ = measured
-    if not (low-.5 <= min(r.position_px.minimum for r in outside.rays) and high > cores[-1][1]
+    scan_start = low if prefix_inputs is None else original_first
+    if not (scan_start-.5 <= min(r.position_px.minimum for r in outside.rays) and high > cores[-1][1]
             and all(roles.original_witnesses[i][0].bottom <= high for i in partition.compartments[-1].witness_indices)):
         return result
     # Keep the entire leading core and all columns through the far scanner end.
     plan, spans = optical_compartment_intervals(plan, partition, (first, high))
+    reserved = None
+    if prefix_inputs is not None:
+        template, edges, raw, measurements, profile, occupancy, geometry = prefix_inputs
+        if (not 0 < original_first <= low <= start or low-gap < original_first
+                or not high < contacts[1]+plan.cell_stride
+                or len(runs) != len(walls)+1 or span != runs[0]
+                or any(s.maximum-s.minimum >= 2*template.frame_width_px.minimum for s in spans)):
+            return result
+        reserved = measure_reserved_prefix(source, shape, query, template, edges, raw, measurements, hull,
+            walls[-1], profile, (low, high), plan, work, None if replay is None else replay.reserved)
+        if reserved is None or reserved.last_start_id not in signed:
+            return result
+        rays = measure_picture_extremes(source, shape, occupancy, query, stock, plan, geometry, past, work,
+            None if replay is None else replay.reserved.scene_rays)
+        if not confirmed_picture_sequence(rays, template, shape, reserved, work):
+            return result
+        reserved = replace(reserved, scene_rays=rays)
+        # Both slots keep the unresolved interface, including all original
+        # peak intervals. A dark prefix has no observed exposure end of its own.
+        edge = next(e for e in edges if e.observation_id == inside.observation_id)
+        if edge.physical_line_region is None:
+            return result
+        ceiling = max(span[1]-.5, *(r.position_px.maximum for r in inside.rays),
+                      *(edge.physical_line_region.project(t).maximum for t in (-.5, shape[1]-.5)))
+        if ceiling >= walls[0].first-.5:
+            return result
+        spans = (FiniteInterval(low-gap-.5, ceiling), *spans)
+        plan = replace(plan, protected_trace_windows=tuple(map(_trace_window, spans)))
     if not reserve_optical_compartment_prefixes(plan, work):
         return result
     if source is not None:
@@ -253,4 +296,4 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
             for record, rail in zip(records, plan.rails, strict=True))
     intervals = tuple((span, _normal_interval(plan, cuts, prefixes, window))
                       for span, window in zip(spans, plan.protected_trace_windows, strict=True))
-    return replace(result, prefix_masks=tuple(map(tuple, records)), intervals=intervals)
+    return replace(result, prefix_masks=tuple(map(tuple, records)), intervals=intervals, reserved=reserved)

@@ -165,6 +165,8 @@ class DividerOrdinalMeasurement:
     @cached_property
     def bound_scene_roles(self):
         """Extra texture is limited to the complete bound-role envelope, never a Grid or same-ray vote."""
+        if self.roles.reserved_prefix:
+            return replace(self.roles, original_scene_rays=self.connected_optical.literal_coverage.reserved.scene_rays)
         separated = self.separated_scenes
         if separated is not None and separated.chain:
             count = len(separated.chain)
@@ -294,6 +296,10 @@ class DividerOrdinalMeasurement:
 
     def __post_init__(self) -> None:
         optical = self.clipped_optical if self.clipped_optical is not None else self.connected_optical
+        literal = None if self.connected_optical is None else self.connected_optical.literal_coverage
+        reserved = None if literal is None else literal.reserved
+        if self.roles.reserved_prefix != (reserved is not None):
+            raise ValueError('reserved prefix lost its original scan and signed terminal proof')
         scene = self.single_scene
         raster_faces = () if self.connected_optical is None else self.connected_optical.raster_local_faces
         terminal_spans = () if self.connected_optical is None else self.connected_optical.terminal_strip_spans
@@ -383,7 +389,7 @@ class DividerOrdinalMeasurement:
                 or self.roles.require_all_terminal_regions != bool(
                     (self.paired_scenes or scene) and self.roles.verified_terminal_scenes)
                 or self.roles.complete_optical_compartments != (self.clipped_optical is not None)
-                or (len(self.dividers) if optical is None else len(optical.divider_rgb_hex))
+                or (len(self.dividers) if optical is None else len(optical.divider_rgb_hex)+int(reserved is not None))
                     != len(self.partition.compartments) - 1
                 or optical is not None and (self.dividers or self.stripe_medians_hex or self.roles.allow_scene_role_refutation)
                 or self.connected_optical is not None and (self.roles.verified_terminal_scenes and (

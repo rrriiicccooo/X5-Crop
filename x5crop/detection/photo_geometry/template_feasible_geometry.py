@@ -868,6 +868,21 @@ def _divider_scene_limits(placement, divider):
     return tuple(limits)
 
 
+def placement_projection_id(placement, constraint_basis, constraint_ids, *, scene_limits=(), measured_cells=()):
+    scope = placement.photo_frame_measurement_scope
+    return run_local_id(
+        "joint-placement-projection",
+        placement.placement_id,
+        constraint_basis.value,
+        constraint_ids,
+        *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
+        *(() if not scene_limits else (scene_limits,)),
+        *(() if not measured_cells else (measured_cells,)),
+        *(() if not placement.native_support_connections else
+          (tuple(item.connection_id for item in placement.native_support_connections),)),
+    )
+
+
 def project_format_placement(
     placement: FormatPlacement, *, frame_sequence: FrameSequenceProjection | None = None, divider_ordinals=None,
     measured_cells: tuple[FiniteInterval, ...] = (),
@@ -967,17 +982,8 @@ def project_format_placement(
             raise ValueError("selected placement projected no feasible frame state")
         frames.append(tuple(states))
     return FeasiblePlacementProjection(
-        projection_id=run_local_id(
-            "joint-placement-projection",
-            placement.placement_id,
-            constraint_basis.value,
-            constraint_ids,
-            *(() if scope is None else (scope.scope_id, scope.domain.frame_ordinal)),
-            *(() if not scene_limits else (scene_limits,)),
-            *(() if not measured_cells else (measured_cells,)),
-            *(() if not placement.native_support_connections else
-              (tuple(item.connection_id for item in placement.native_support_connections),)),
-        ),
+        projection_id=placement_projection_id(placement, constraint_basis, constraint_ids,
+                                              scene_limits=scene_limits, measured_cells=measured_cells),
         placement_id=placement.placement_id,
         frame_states=tuple(frames),
         extreme_evaluation_count=evaluation_count,

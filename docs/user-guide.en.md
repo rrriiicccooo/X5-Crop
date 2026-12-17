@@ -61,6 +61,10 @@ When a seam in the film leader looks like a divider, the program checks the cont
 background, and image detail in the first photo. If a pair of edges could mark either the photo or the outer
 scan area, the same fixed crop must preserve the entire photo under both interpretations.
 
+If your count includes a blank first exposure, X5 Crop keeps that slot and checks the positions of the
+following photos and the end of the scan. The darkness of the leader alone cannot establish the edges of
+a blank frame. If a crop could miss an image or match the wrong frame, the entire scan goes to review.
+
 If the end of the scan is opaque, the program can follow the continuous film base between photos and check
 where it meets each image. Automatic TIFF export requires verified photo order, full image protection, and
 the fixed margins for every frame.

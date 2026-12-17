@@ -21,6 +21,7 @@ from .native_terminal_stock_protection import terminal_stock_protections
 from .template_feasible_geometry import (
     FeasiblePlacementProjection,
     JointFrameState,
+    placement_projection_id,
 )
 from .model import (
     BoundaryAxis,
@@ -1228,6 +1229,17 @@ def output_footprint_from_template_placement(
 
     return _output_footprint_from_template_placement(
         placement, projection, lane=lane, lane_ordinal=lane_ordinal, layout=layout)
+
+
+def rebind_output_footprints(outputs, placement, *, measured_cells=()):
+    """Only after exact equality of the inputs. Budgets remain the new owner's responsibility."""
+    identity = placement.placement_id
+    parent = outputs[0].envelope
+    projection = placement_projection_id(placement, parent.sequence_constraint_basis,
+        parent.global_lattice_constraint_ids, measured_cells=measured_cells)
+    return tuple(replace(output, geometry_id=run_local_id('template-output-footprint', identity, output.lane_ordinal),
+                         envelope=replace(output.envelope, placement_id=identity, projection_id=projection))
+                 for output in outputs)
 
 
 def _output_footprint_from_template_placement(

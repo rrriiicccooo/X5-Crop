@@ -577,7 +577,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     if profile is not None and edges and all(e.reference_trace_px == (shape[1]-1)*.5 for e in edges):
         sustained = sustained_stock_plan(query, shape, template, spans, windows, short, stripe_intervals[0][0],
             profile, maximum_gap, GuardedDividerEvidenceWork(work, *scope_work))
-    del profile
+    separate_leader = (leader is not None and profile is not None and not sustained
+        and len(spans) >= 2 and len(spans)+2 == template.count and len(runs) == len(spans)+1
+        and runs[1:] == spans and runs[0][0]-.5 <= leader[2] < leader[3] <= runs[0][1]-.5)
+    if not separate_leader:
+        del profile
     if sustained:
         spans = sustained[0]
     signed = None
@@ -595,7 +599,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         end_spans = terminal_strip_spans(runs, template, stripe_intervals[0][1] * short)
         spans = end_spans
-    if len(spans) != template.count - 1 or replay is not None and len(replay.divider_rgb_hex) != len(spans):
+    if len(spans) != template.count - 1 - int(separate_leader) or replay is not None and len(replay.divider_rgb_hex) != len(spans):
         return None
     kernels = optical_compartment_kernels(query)
     if sustained:
@@ -695,7 +699,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
             occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
             replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins),
-            include_wall_midpoints=bool(end_spans))
+            include_wall_midpoints=bool(end_spans), separate_leader=separate_leader)
         if scene is None:
             return None
         scene_read, cells, partition = scene
@@ -704,6 +708,24 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         positions = guarded_direct_positions(edges, measurements)
         if not reserve_guarded_ordinal_membership(additional, cells, positions):
             return None
+        if separate_leader:
+            from .native_reserved_leader import prefix_compartments
+
+            if raster_contacts or partition.unassigned:
+                return None
+            roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
+                tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
+                allow_scene_role_refutation=False)
+            literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
+                hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage,
+                prefix_inputs=(template, edges, raw, measurements, profile, occupancy, scene_read.geometry))
+            if literal is None or literal.reserved is None:
+                return None
+            partition = prefix_compartments(partition, literal)
+            roles = replace(roles, compartments=partition.compartments, reserved_prefix=True)
+            read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
+                bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, literal_coverage=literal)
+            return read, (), partition, roles
         if sustained:
             result = measure_sustained_stock(source, shape, query, template, occupancy, scene_read,
                 partition, walls, stock, runs, cores, divider_rgbs, additional,

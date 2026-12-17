@@ -6,7 +6,7 @@ It does not select a phase, grant an ordinal mapping, or publish an output.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 
 from ...domain import EvidenceState, FiniteInterval, ObservationId
@@ -67,9 +67,10 @@ from .template_measurement_plan_model import MAX_CROSS_PAIRS, MAX_WORK_UNITS
 from .template_model import (SequenceFit, SeparatorRelation, SourceFrameWidthAuthorityBasis,
     TemplateSearchReceipt, adjacency_relation_evidence_identity)
 from .template_model import MAX_TEMPLATE_FIT_PASSES
+from .template_member_numeric_work import MemberNumericWork, MemberNumericWorkBoundExceeded, exact_frozen_value_equal
 from .template_output import (
     _output_footprint_from_template_placement, common_direct_use_budget_assessment, common_phase_output_footprint,
-    template_direct_use_budget_assessment,
+    rebind_output_footprints, template_direct_use_budget_assessment,
 )
 from .template_phase_candidate_model import _phase_residual_compatible
 from .template_phase_membership import (
@@ -107,6 +108,7 @@ from .template_phase_admission import (
 from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_member_physical_refutation
 from .native_stripe_width import StripeSceneConflict, refute_stripe_start, stripe_window_contains_proof
+from .native_reserved_role import ReservedRoleConflict, refute_reserved_role
 from .template_projection_snapshots import PhaseProjectionSnapshot
 from .template_registration import LOCAL_CROSS_REFINEMENT_CACHE_BYTES, LocalCrossRefinementCache
 from .template_photo_support_reuse import MAX_RETAINED_BYTES as PHOTO_SUPPORT_REUSE_BYTES, PhotoDomainSupportPreparation
@@ -136,6 +138,41 @@ class PhaseMemberDisposition(str, Enum):
 # numerical bounds still apply; reaching this aggregate cap invalidates the
 # complete proof, including any already evaluated prefix.
 MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS = MAX_TEMPLATE_FIT_PASSES * MAX_WORK_UNITS
+
+
+class _MemberGeometryMemo:
+    """References to original, unadjusted footprints within one lane and one complete replay."""
+
+    reserved_bytes = 64 * 1024
+
+    def __init__(self):
+        self.entries = []
+        self.remaining = 65536
+
+    def lookup(self, placement, measured, available):
+        if not self.entries or not self.remaining or available <= self.remaining:
+            return (), 0
+        work = MemberNumericWork(self.remaining)
+        try:
+            for prior, cells, outputs in self.entries:
+                # Prefer inexpensive mismatches, but never authorize from a
+                # subset of fields. Include every original protection.
+                if not exact_frozen_value_equal(measured, cells, work, signed_zero=True):
+                    continue
+                if all(exact_frozen_value_equal(getattr(placement, f.name), getattr(prior, f.name),
+                        work, signed_zero=True) for f in fields(placement) if f.name != 'placement_id'):
+                    self.remaining -= work.charged_work_units
+                    return rebind_output_footprints(outputs, placement, measured_cells=measured), work.charged_work_units
+        except MemberNumericWorkBoundExceeded:
+            self.remaining = 0
+            return (), work.maximum_work_units
+        self.remaining -= work.charged_work_units
+        return (), work.charged_work_units
+
+    def retain(self, placement, measured, outputs):
+        if (self.remaining and len(self.entries) < MAX_TEMPLATE_FIT_PASSES and len(measured) <= 16
+                and len(outputs) == placement.output_slot_count):
+            self.entries.append((placement, measured, outputs))
 
 
 def _physical_relation_identities(relations):
@@ -355,6 +392,8 @@ class PhaseMemberOutputWork:
     adjacency_trace_check_count: int = 0
     registered_fact_check_bound: int = 0
     projection_extreme_count: int = 0
+    projection_comparison_units: int = 0
+    reused_projection_count: int = 0
     composition_count: int = 0
     projection_count: int = 0
     output_evaluation_count: int = 0
@@ -393,7 +432,8 @@ class PhaseMemberOutputWork:
                 or self.cross_context_count > 1 or self.composition_count > 1
                 or self.cross_local_anchor_preflight_binding_count > 0 and not self.cross_context_count
                 or self.cross_photo_support_role_check_bound > 0 and not self.cross_context_count
-                or self.projection_count > self.composition_count
+                or self.projection_count + self.reused_projection_count > self.composition_count
+                or self.reused_projection_count and (not self.projection_comparison_units or self.projection_extreme_count)
                 or self.coarse_geometry_preparation_count > self.coarse_geometry_lookup_count
                 or self.direct_role_input_preparation_count > self.direct_role_input_lookup_count
                 or self.budget_evaluation_count > self.output_evaluation_count):
@@ -412,7 +452,7 @@ def _member_work_units(work, role_count):
         + work.cross_photo_support_role_check_bound
         + work.cross_photo_support_work_units
         + work.adjacency_trace_check_count + work.registered_fact_check_bound
-        + work.projection_extreme_count + work.composition_count
+        + work.projection_extreme_count + work.composition_count + work.projection_comparison_units
         + work.projection_count + work.width_evaluation_count + work.cross_context_count
         + work.coarse_geometry_lookup_count + work.coarse_geometry_preparation_count
         + work.direct_role_input_lookup_count + work.direct_role_input_preparation_count
@@ -481,7 +521,7 @@ def _member_retained_bytes(proof, role_count):
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
         + sum(3072 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
-              if isinstance(item, (PartitionReferenceConflict, StripeSceneConflict)))
+              if isinstance(item, (PartitionReferenceConflict, StripeSceneConflict, ReservedRoleConflict)))
         + sum(4096 + 512*len(item.crossing.traces) if isinstance(item, PairedInteriorWidthConflict)
               and isinstance(item.crossing, OriginalTraceWidthCrossing)
               else 4096 if isinstance(item, PairedInteriorWidthConflict)
@@ -803,7 +843,7 @@ class PhaseMemberOutputProof:
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
-                                      | StripeSceneConflict, ...] = ()
+                                      | StripeSceneConflict | ReservedRoleConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -1042,6 +1082,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                                maximum_photo_support_temporary_bytes=None,
                                photo_support_preparation=None,
                                local_cross_refinement_cache=None,
+                               geometry_memo=None,
                                material_qualification_bands=None,
                                guarded_stock_band_id=None,
                                native_frame_preparation=None,
@@ -1092,7 +1133,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                         and optical.terminal_width.evidence is not None and divider.roles.verified_terminal_scenes
                         and len(optical.exact_exterior_anchors) == len(divider.partition.compartments) - 1):
                     end_partition = divider
-                if (optical.paired_texture is not None and optical.paired_texture.confirmed
+                if (getattr(divider.roles, 'reserved_prefix', False) and divider.roles == ordinal_roles
+                        or optical.paired_texture is not None and optical.paired_texture.confirmed
                         or optical.terminal_texture is not None and optical.terminal_texture.chain
                         or optical.raster_texture is not None and optical.raster_texture.scene_parents):
                     texture_partition = divider
@@ -1191,6 +1233,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 lane.phase_input.sequence_measurement_sets, guard=transition_guard, work_limit=work_limit-spent)
             return (() if contradiction is None else (contradiction,)), spent + charge
         if not conflicts and bound_partition is not None:
+            if getattr(bound_partition.roles, 'reserved_prefix', False):
+                conflict, charge = refute_reserved_role(bound_partition, variants, raw_edges,
+                                                        transition_guard, work_limit-spent)
+                spent += charge
+                if conflict is not None:
+                    return (conflict,), spent
             if bound_partition.stripe_width_ready:
                 conflict, charge = refute_stripe_start(bound_partition, variants, raw_edges,
                                                        transition_guard, work_limit-spent)
@@ -1989,32 +2037,42 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             placement_id=run_local_id("phase-member-output", scope.scope_id, member.record_ordinal))
         if placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED:
             gaps.append(PhaseMemberOutputGap.ENCLOSING_APERTURE_CONFLICT)
-        work = replace(work, projection_count=1)
         measured_cells = measured_limits if use_raster and propagation is not None else ()
-        projection = project_format_placement(placement, measured_cells=measured_cells)
-        work = replace(work, projection_extreme_count=projection.extreme_evaluation_count)
-        native = []
-        raw_edges = ({} if compartment is None else
-                     {edge.observation_id: edge for edge in phase_input.observations})
-        source_extent = (None if phase_input.source_domain is None else phase_input.source_domain.source_extent)
-        end_limits = {}
-        if use_guarded_coverage and end_partition is not None and end_partition.terminal_aperture_ready:
-            checks = (2048 + 128 * len(variants) + 64 * len(end_partition.roles.raw_position_records)
-                      + 32 * len(phase_input.observations))
-            if current_work_units() + checks <= available_work_units:
-                work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units + checks)
-                raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
-                end_limits = {i: end_partition.terminal_output_limits(variants, raw_edges, i)
-                              for i in (1, placement.output_slot_count)}
-        for ordinal in range(1, placement.output_slot_count + 1):
-            work = replace(work, output_evaluation_count=work.output_evaluation_count + 1)
-            limits = end_limits.get(ordinal) if compartment is None else compartment.output_limits(
-                lane_id=placement.lane_id, fit=fit, source_extent=source_extent, direct=assessed.direct_role_binding_authority,
-                edges=raw_edges, lane_ordinal=ordinal)
-            native.append(_output_footprint_from_template_placement(placement, projection,
-                measured_opposite=registered_opposite_support(texture_partition, measured_cells, ordinal),
-                lane=lane.lane, lane_ordinal=ordinal, layout=lane.layout, native_compartment_limits=limits))
-        outputs = tuple(native)
+        source_extent = None if phase_input.source_domain is None else phase_input.source_domain.source_extent
+        # Only share raw placement math. Each member constructs its own
+        # placement and rechecks the scanner plan, all budgets and Gate.
+        reuse = (geometry_memo is not None and compartment is None and end_partition is None
+                 and (use_raster or use_guarded_coverage and isinstance(whole_photo_coverage, SeparatedProtection)))
+        outputs, charge = (geometry_memo.lookup(placement, measured_cells, available_work_units-current_work_units())
+                           if reuse else ((), 0))
+        work = replace(work, projection_comparison_units=charge)
+        if outputs:
+            work = replace(work, reused_projection_count=1, output_evaluation_count=len(outputs))
+        else:
+            work = replace(work, projection_count=1)
+            projection = project_format_placement(placement, measured_cells=measured_cells)
+            work = replace(work, projection_extreme_count=projection.extreme_evaluation_count)
+            raw_edges = ({} if compartment is None else
+                         {edge.observation_id: edge for edge in phase_input.observations})
+            end_limits = {}
+            if use_guarded_coverage and end_partition is not None and end_partition.terminal_aperture_ready:
+                checks = (2048 + 128 * len(variants) + 64 * len(end_partition.roles.raw_position_records)
+                          + 32 * len(phase_input.observations))
+                if current_work_units() + checks <= available_work_units:
+                    work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units + checks)
+                    raw_edges = {edge.observation_id: edge for edge in phase_input.observations}
+                    end_limits = {i: end_partition.terminal_output_limits(variants, raw_edges, i)
+                                  for i in (1, placement.output_slot_count)}
+            native = []
+            for ordinal in range(1, placement.output_slot_count + 1):
+                work = replace(work, output_evaluation_count=work.output_evaluation_count + 1)
+                limits = end_limits.get(ordinal) if compartment is None else compartment.output_limits(
+                    lane_id=placement.lane_id, fit=fit, source_extent=source_extent, direct=assessed.direct_role_binding_authority,
+                    edges=raw_edges, lane_ordinal=ordinal)
+                native.append(_output_footprint_from_template_placement(placement, projection,
+                    measured_opposite=registered_opposite_support(texture_partition, measured_cells, ordinal),
+                    lane=lane.lane, lane_ordinal=ordinal, layout=lane.layout, native_compartment_limits=limits))
+            outputs = tuple(native)
         if use_raster:
             # All visible transverse positions remain possible. Keep the raw
             # footprints separately, including their original saturations.
@@ -2084,7 +2142,15 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = replace(work, peak_temporary_bytes=max(work.peak_temporary_bytes,
         4096 + len(fit.role_bindings) * 1024
         + work.cross_evaluated_fit_count * 1024 + work.output_evaluation_count * 4096))
-    return result()
+    proof = result()
+    if (geometry_memo is not None and proof.placement is not None and proof.work.projection_count
+            and compartment is None and end_partition is None and not proof.gaps
+            and (proof.raster_protection is not None or proof.separated_protection is not None)):
+        original = (proof.raster_protection.original_outputs if proof.raster_protection is not None
+                    else proof.optical_original_outputs)
+        if original:
+            geometry_memo.retain(proof.placement, measured_cells, original)
+    return proof
 
 
 @dataclass(frozen=True)
@@ -2717,6 +2783,12 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         preparation_reserve += LOCAL_CROSS_REFINEMENT_CACHE_BYTES
     exceeded = lane.phase_competition.status == PhaseFitStatus.BOUND_EXCEEDED or any(
         scope.bound_exceeded for scope in scopes)
+    geometry_memo = None
+    if (divider is not None and memory_limit is not None and (_raster_stock(divider) is not None
+            or divider.separated_protection is not None)
+            and retained_review_bytes + retained_bytes + preparation_reserve + _MemberGeometryMemo.reserved_bytes <= memory_limit):
+        geometry_memo = _MemberGeometryMemo()
+        preparation_reserve += geometry_memo.reserved_bytes
     for scope in scopes:
         for member in scope.members:
             temporary_bound = (4096 + anchor_bytes + len(member.input_fit.role_bindings) * 1024
@@ -2744,6 +2816,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
                     native_frame_preparation=native_preparation,
                     photo_support_preparation=photo_support_preparation,
                     local_cross_refinement_cache=local_cross_refinement_cache,
+                    geometry_memo=geometry_memo,
                     material_qualification_bands=material_qualification_bands,
                     guarded_stock_band_id=guarded_stock_band_id,
                     maximum_photo_support_temporary_bytes=(None if memory_limit is None else
@@ -2874,7 +2947,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     retained += 0 if size_proof is None else 4096 + len(active) * 256 + len(size_proof.width_pairs) * 512
     peak = (retained + max((proof.work.peak_temporary_bytes for proof in proofs), default=0)
             + preparation.retained_bytes + direct_preparation.retained_bytes
-            + (0 if photo_support_preparation is None else photo_support_preparation.retained_bytes))
+            + (0 if photo_support_preparation is None else photo_support_preparation.retained_bytes)
+            + (0 if geometry_memo is None else geometry_memo.reserved_bytes))
     return CompletePhaseOutputProof(scopes, tuple(proofs), outputs, failure, units, peak, exceeded,
                                    common_work_units=common_work, source_size_proof=size_proof,
                                    scope_outputs=tuple(scope_outputs))

@@ -15,6 +15,7 @@ from .native_guarded_lattice_scene import GuardedBoundRoleRefutation, GuardedUnb
 from .native_guarded_scene_rays import NativeSameTraceSceneRoleRefutation
 from .native_material_compartments import NativeCompartmentRoleRefutation
 from .native_partition_anchor import PartitionAnchorConflict, PartitionReferenceConflict
+from .native_reserved_role import ReservedRoleConflict
 from .native_stripe_width import StripeSceneConflict
 from .native_terminal_content import NativeSceneRoleRefutation, NativeTerminalRoleRefutation
 from .native_paired_roles import DividerSpanConflict, PairedExteriorConflict, PairedInteriorWidthConflict
@@ -34,7 +35,7 @@ class PhaseMemberPhysicalRefutation:
                                       | TerminalStockRoleRefutation | GuardedUnboundRoleRefutation
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
-                                      | StripeSceneConflict, ...] = ()
+                                      | StripeSceneConflict | ReservedRoleConflict, ...] = ()
 
     def __post_init__(self) -> None:
         if (not (self.registered_partner_conflicts or self.native_grid_conflicts or self.compartment_role_conflicts)
@@ -44,7 +45,7 @@ class PhaseMemberPhysicalRefutation:
                                              TerminalStockRoleRefutation, GuardedUnboundRoleRefutation,
                                              GuardedBoundRoleRefutation, PairedExteriorConflict, PairedInteriorWidthConflict,
                                              DividerSpanConflict, PartitionAnchorConflict, PartitionReferenceConflict,
-                                             StripeSceneConflict))
+                                             StripeSceneConflict, ReservedRoleConflict))
                        for fact in self.compartment_role_conflicts)
                 or len(set(self.registered_partner_conflicts)) != len(self.registered_partner_conflicts)
                 or len(set(self.native_grid_conflicts)) != len(self.native_grid_conflicts)

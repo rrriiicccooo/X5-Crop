@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
 from enum import Enum
+from math import copysign
 
 
 class MemberNumericWorkBoundExceeded(RuntimeError):
@@ -79,7 +80,7 @@ def charge_native_direction_verification(top, bottom):
         work.direction_verification_count += 1
 
 
-def exact_frozen_value_equal(first, second, work):
+def exact_frozen_value_equal(first, second, work, *, signed_zero=False):
     """Charge stable field/tuple/scalar comparison events before executing them.
 
     There is no float tolerance, ID normalization, hash-only acceptance or
@@ -95,12 +96,16 @@ def exact_frozen_value_equal(first, second, work):
     if is_dataclass(first):
         members = tuple(field for field in fields(first) if field.init)
         work.charge(len(members))
-        return all(exact_frozen_value_equal(getattr(first, field.name), getattr(second, field.name), work)
+        return all(exact_frozen_value_equal(getattr(first, field.name), getattr(second, field.name), work,
+                                            signed_zero=signed_zero)
                    for field in members)
     if isinstance(first, tuple):
         if len(first) != len(second):
             return False
-        return all(exact_frozen_value_equal(a, b, work) for a, b in zip(first, second, strict=True))
+        return all(exact_frozen_value_equal(a, b, work, signed_zero=signed_zero)
+                   for a, b in zip(first, second, strict=True))
+    if signed_zero and isinstance(first, float) and first == second == 0.:
+        return copysign(1., first) == copysign(1., second)
     if isinstance(first, str):
         return first == second
     if isinstance(first, (float, bool, type(None))):

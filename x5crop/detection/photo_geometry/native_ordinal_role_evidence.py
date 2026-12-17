@@ -78,8 +78,14 @@ class NativeOrdinalRoleEvidence:
     divider_scene_pairs: tuple[DividerScenePair, ...] = ()
     connected_scene_sides: tuple[InteriorSceneSideRead, ...] = ()
     scan_end_faces: ScanEndFaces | None = None
+    reserved_prefix: bool = False
 
     def __post_init__(self):
+        if self.reserved_prefix and (self.direction != 1 or self.allow_scene_role_refutation
+                or len(self.compartments) < 4 or self.compartments[0].witness_indices
+                or any({self.original_witnesses[i][1] for i in part.witness_indices}
+                       != set(range(SPATIAL_SUPPORT_REGION_COUNT)) for part in self.compartments[1:])):
+            raise ValueError('an unobserved prefix cannot supply a scene or displace measured photos')
         if self.scan_end_faces is not None and (not self.connected_scene_sides or self.direction != 1
                 or len(self.scan_end_faces.photo_start_ids) != len(self.compartments)):
             raise ValueError('scanner truncation requires complete positive photo scenes')
@@ -142,7 +148,7 @@ class NativeOrdinalRoleEvidence:
 
     def contradicts_local_binding(self, template, index, edge, binding, guard):
         """A later local completion cannot place a raw edge across its original stock wall."""
-        if (edge is None or guard is None or template.direction != self.direction
+        if (self.reserved_prefix or edge is None or guard is None or template.direction != self.direction
                 or template.count != len(self.compartments) or edge.observation_id != binding.observation_id):
             return False
         return refute_material_compartment_role(
@@ -188,6 +194,14 @@ class NativeOrdinalRoleEvidence:
                 return None
         return conflict
 
+    def permits_prefix_order(self, variants):
+        from .template_model import ContactRelation, OverlapRelation
+
+        return all(f.pitch_fit.pitch_interval_px.minimum >= f.template.pitch_px.minimum - 1e-7
+                   and not any(isinstance(r, OverlapRelation) or r.relation_ordinal == f.template.count-1
+                               and (isinstance(r, ContactRelation) or r.delta_interval_px.minimum < 0)
+                               for r in f.adjacency_relations) for f in variants)
+
     def role_conflicts(self, variants, edges, *, transition_guard_px, work_limit, unowned_roles=(),
                        target_role_indices=None, interior_scene_sides=(), confirmed_divider_faces=None,
                        check_measured_trace_domains=False, paired_terminal_partition=False):
@@ -195,6 +209,14 @@ class NativeOrdinalRoleEvidence:
                                or fit.template.count != len(self.compartments) for fit in variants):
             return (), 0
         spent = 0
+        if self.reserved_prefix:
+            # A local contact or overlap at the last seam need not advance by
+            # the minimum pitch. It must be tested without this order proof.
+            spent = sum(1+len(f.adjacency_relations) for f in variants)
+            if spent > work_limit:
+                return (), 0
+            if not self.permits_prefix_order(variants):
+                return (), spent
         for index in range(2 * len(self.compartments)):
             if index in unowned_roles or target_role_indices is not None and index not in target_role_indices:
                 continue

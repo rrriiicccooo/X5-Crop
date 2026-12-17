@@ -17,7 +17,7 @@ from .template_measurement_plan_model import MAX_CROSS_PAIRS
 from .template_output import (
     SUPPORT_DEPARTURE_CACHE_BYTES, _enclosing_support_aperture_risk, _output_footprint_from_template_placement,
     common_member_budget_assessment, common_phase_output_footprint, reprotect_with_carrier,
-    template_direct_use_budget_assessment,
+    rebind_output_footprints, template_direct_use_budget_assessment,
 )
 from .template_phase_model import best_placement_lattice_authority
 from .template_output_qualification import PhaseMemberOutputGap
@@ -153,9 +153,7 @@ def guarded_enclosing_bounds(slot_count, leaf_count, distinct_count):
 
 def _rebind_leaf(previous, identity):
     placement = replace(previous.placement, placement_id=identity)
-    outputs = tuple(replace(output, geometry_id=run_local_id('template-output-footprint', identity, output.lane_ordinal),
-                            envelope=replace(output.envelope, placement_id=identity))
-                    for output in previous.outputs)
+    outputs = rebind_output_footprints(previous.outputs, placement)
     budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in outputs)
     return GuardedEnclosingPlacement(placement, outputs, budgets)
 
