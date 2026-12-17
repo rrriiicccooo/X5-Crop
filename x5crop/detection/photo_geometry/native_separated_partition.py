@@ -14,7 +14,8 @@ from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, se
 from .native_paired_partition_texture import PairedScanEnd, _terminal_reads, _texture_cells
 from .native_paired_roles import paired_scene_parents
 from .native_separated_regions import SeparatedRegionRead, read_separated_regions
-from .native_uniform_scan_end import UniformScanEnd, measure_uniform_end
+from .native_separated_contact import TerminalSceneLink
+from .native_uniform_scan_end import UniformScanEnd
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,12 +27,24 @@ class SeparatedPartitionRead:
     chain: tuple[ObservationId, ...] = ()
     regional: SeparatedRegionRead | None = None
     uniform_ends: tuple[UniformScanEnd, ...] = ()
+    links: tuple[TerminalSceneLink, ...] = ()
 
     def __post_init__(self):
         if self.uniform_ends and (self.regional is None or not self.regional.chains or len(self.ends) != 2
                 or len({u.high for u in self.uniform_ends}) != len(self.uniform_ends)
                 or any(u.edge_id != self.ends[int(u.high)].exterior_edge for u in self.uniform_ends)):
             raise ValueError("a uniform terminal field needs the complete measured photo sequence")
+        if self.links:
+            if (len({r.high for r in self.links}) != len(self.links)
+                    or not {r.high for r in self.links} <= {u.high for u in self.uniform_ends}
+                    or any(r.ordinal != (len(self.chain) if link.high else 1) for link in self.links
+                           for r in link.anchors)):
+                raise ValueError("a terminal link must belong to its measured spare-film end")
+            parents = (*self.chain, *(r.scene_parent_id for c in (*self.regional.chains, self.regional.leading)
+                                      for r in c), *(r.scene_parent_id for link in self.links for r in link.anchors),
+                       *(link.continuation.ray.scene_parent_id for link in self.links if link.continuation))
+            if len(set(parents)) != len(parents):
+                raise ValueError("terminal links must preserve separate scene identities")
         if self.regional is not None and (not self.chain or self.regional.chains and (
                 len(self.regional.chains[0]) != len(self.chain)
                 or set(self.chain).intersection(r.scene_parent_id for c in (*self.regional.chains, self.regional.leading)
@@ -111,7 +124,7 @@ def _donor(source, shape, query, stock, work, scratch, replay):
 
 
 def measure_separated_partition(source, shape, query, occupancy, inventory, walls, stock, template,
-                               edges, raw, roles, work, *, replay=None):
+                               edges, raw, roles, work, *, stripe_medians, masks, measurements, replay=None):
     """Only a complete original chain can prompt further checks of already bound roles."""
     geometry = inventory.geometry
     parts = geometry.compartments
@@ -170,12 +183,8 @@ def measure_separated_partition(source, shape, query, occupancy, inventory, wall
         return result, roles
     result = replace(result, chain=chain)
     if edges and all(e.reference_trace_px == (shape[1]-1)*.5 for e in edges):
-        regional = read_separated_regions(source, shape, query, inventory, selected, cells, plan, result,
-            parents, template.frame_width_px, (planes, stock_limit, limits[0]), work, scratch,
-            None if replay is None else replay.regional)
-        result = replace(result, regional=regional)
-        if regional is not None and regional.chains:
-            uniform = measure_uniform_end(source, shape, query, result, template.frame_width_px, limits[0],
-                work, scratch, () if replay is None else replay.uniform_ends)
-            result = replace(result, uniform_ends=uniform)
+        result = read_separated_regions(source, shape, query, inventory, selected, cells, plan, result,
+            parents, template, (planes, stock_limit, limits[0]), work, scratch, replay,
+            edges=edges, raw=raw, stock=stock, stripe_medians=stripe_medians, masks=masks, walls=walls,
+            measurements=measurements)
     return result, replace(roles, paired_scene_parents=parents)

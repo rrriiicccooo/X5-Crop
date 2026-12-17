@@ -183,6 +183,14 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
         if any(f.adjacency_relations or span + guard + 1e-7 >= f.template.frame_width_px.minimum for f in variants):
             return ()
     selected = {}
+    if separate is not None and separate.links:
+        # A connected start strip cannot disprove an outer end. Conversely the
+        # two-cell continuation is only licensed for the full minimum-width test.
+        adjacent = any(v.adjacency_relations for v in variants)
+        reject = {r for link in separate.links for r in link.probes if increasing == link.high or adjacent}
+        reject.update(link.continuation.ray for link in separate.links if link.continuation is not None
+                      and (increasing != link.high or index not in (0, 2*len(roles.compartments)-1)))
+        rays = tuple(r for r in rays if r not in reject)
     for scene in rays:
         if scene.region in selected or not scene.separate_from_stock:
             continue

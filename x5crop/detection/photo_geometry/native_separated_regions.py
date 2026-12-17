@@ -1,13 +1,16 @@
 """Read separate full photo chains in the original spare-film partition."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_paired_partition_texture import _texture_cells
+from .native_separated_contact import measure_terminal_links
+from .native_separated_run import terminal_texture_run
 from .native_sustained_stock import _possible_cells
+from .native_uniform_scan_end import measure_uniform_end
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,15 +110,16 @@ def _leading_scenes(groups, chains, size, read, maximum, transverse, slope, guar
     return ()
 
 
-def read_separated_regions(source, shape, query, inventory, parts, cells, plan, texture, parents, width,
-                           colors, work, scratch, replay):
+def read_separated_regions(source, shape, query, inventory, parts, cells, plan, texture, parents, template,
+                           colors, work, scratch, replay, *, edges, raw, stock, stripe_medians, masks, walls, measurements):
+    width = template.frame_width_px
     traces = query.trace_positions_px
     n, k = len(cells), len(traces)
     keep = 8192 + 4096*len(parts)*SPATIAL_SUPPORT_REGION_COUNT
     memory = scratch + 2048*n + 1024*(len(plan)+len(texture.confirmed))
     cost = 8192 + 256*(len(plan)+n*(k+n.bit_length()+len(parts)+1))
     if not work.reserve(Stage.INTERIOR_SCENE_PLAN, cost, memory+keep, retain=keep):
-        return None
+        return texture
     # Never count a second column of a previously read tile as an independent scene.
     original = {r[3] for r in plan}
     exclude = frozenset((*texture.chain, *parents))
@@ -124,29 +128,33 @@ def read_separated_regions(source, shape, query, inventory, parts, cells, plan, 
     reach = width.maximum/math.cos(angle) + 2*(shape[1]*math.tan(angle)+guard) + 1e-7
     groups = _possible_cells(parts, cells, traces, width.maximum/math.cos(angle))
     if not groups:
-        return None
+        return texture
     groups = tuple(tuple(r for r in group if r[2] not in exclude and r[3] not in original) for group in groups)
     if len({r[3] for group in groups for r in group}) != sum(map(len, groups)):
-        return None
+        return texture
     samples = []
     planes, stock_limit, scanner = colors
     cache = {}
+    originals = {}
 
-    def measure(batch):
-        saved = None if replay is None else SeparatedRegionRead(
-            replay.original_cells[len(samples):len(samples)+len(batch)])
+    measured = {(box, parent): color for box, parent, color in inventory.original_medians}
+
+    def measure(batch, live):
+        saved = None if replay is None or replay.regional is None else SeparatedRegionRead(
+            replay.regional.original_cells[len(samples):len(samples)+len(batch)])
         result = _texture_cells(source, query, inventory, tuple(batch), (), planes, stock_limit, scanner,
-                                work, memory, saved)
+                                work, live, saved, measured=measured)
         if result is None:
             return None
         raw, rays, _ = result
         samples.extend(raw)
+        originals.update((row[3], rgb) for row, rgb in zip(batch, raw, strict=True))
         return rays
 
-    def read(batch):
+    def read(batch, live=memory):
         pending = tuple(r for r in batch if r[3] not in cache)
         if pending:
-            rays = measure(pending)
+            rays = measure(pending, live)
             if rays is None:
                 return None
             cache.update((row[3], None) for row in pending)
@@ -166,4 +174,24 @@ def read_separated_regions(source, shape, query, inventory, parts, cells, plan, 
                 chains = ()
                 leading = ()
                 break
-    return SeparatedRegionRead(tuple(samples), chains, leading)
+    regional = SeparatedRegionRead(tuple(samples), chains, leading)
+    texture = replace(texture, regional=regional)
+    if not chains:
+        return texture
+    ends = measure_uniform_end(source, shape, query, texture, width, scanner,
+        work, memory, () if replay is None else replay.uniform_ends)
+    if not ends:
+        return texture
+    used = {r.scene_parent_id for chain in (*chains, leading) for r in chain}
+    links = measure_terminal_links(source, shape, query, ends, groups, used, colors, read, work, memory,
+        () if replay is None else replay.links, template=template, edges=edges, raw=raw, stock=stock,
+        stripe_medians=stripe_medians, masks=masks, walls=walls, measurements=measurements)
+    checked = []
+    for link in links:
+        run = terminal_texture_run(query, link, groups[-1 if link.high else 0],
+                                   chains, used, originals, colors, work, memory)
+        if run is not None:
+            used.add(run.ray.scene_parent_id)
+        checked.append(replace(link, continuation=run))
+    return replace(texture, regional=replace(regional, original_cells=tuple(samples)), uniform_ends=ends,
+                   links=tuple(checked))

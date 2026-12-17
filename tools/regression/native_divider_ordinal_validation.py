@@ -372,7 +372,8 @@ def validate_divider_ordinals_report(lane,measurement,compiled,*,read_proof,inde
         raise ValueError("divider proof changed its original two-sided scenes")
     separated, roles = measure_separated_partition(None, shape, data.query, occupancy, proof.paired_scenes,
         proof.dividers, stock, template, edges, data.points, roles,
-        GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), replay=proof.separated_scenes)
+        GuardedDividerEvidenceWork(budget, *_remaining_scope_work(work_data)), replay=proof.separated_scenes,
+        stripe_medians=proof.stripe_medians_hex, masks=masks, measurements=original)
     if separated != proof.separated_scenes:
         raise ValueError("divider proof changed the original separated scenes or their spacing")
     if roles!=proof.roles:

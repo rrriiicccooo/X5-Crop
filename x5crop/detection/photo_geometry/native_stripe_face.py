@@ -171,6 +171,16 @@ def _join(contacts, edges, raw, query, registered, radius, high, role, *, local=
     return edge.observation_id, channels
 
 
+def registered_stripe_points(query, measurements):
+    """Search windows may differ, but only completed queries on the original lattice can supply a peak."""
+    def lattice(q):
+        return (q.lane_id, q.boundary_axis, q.trace_positions_px,
+                q.boundary_axis_scale_px_per_mm, q.trace_axis_scale_px_per_mm)
+
+    return {p.transition_id: p for m in measurements if m.coverage.complete and lattice(m.query) == lattice(query)
+            for p in m.transitions if p.query_id == m.query.query_id}
+
+
 def measure_stripe_partition(query, shape, template, walls, stripe_intervals, medians, stock, texture, edges, raw,
                              measurements, work, *, source=None, replay=None):
     """Measure faces and, when both sides are available, two independent widths."""
@@ -204,14 +214,7 @@ def measure_stripe_partition(query, shape, template, walls, stripe_intervals, me
     scratch = keep + 8192 + 128*sites + 32*planes*length + 1024*(size+vertices+n) + 256*original
     if not work.reserve(NativeCompartmentStage.MATERIAL_FACE_SAMPLE, visits, scratch, retain=keep):
         return (), None
-    # An anchor window and the baseline may have different search limits.
-    # Require the original completed query on the identical native lattice.
-    def lattice(q):
-        return (q.lane_id, q.boundary_axis, q.trace_positions_px,
-                q.boundary_axis_scale_px_per_mm, q.trace_axis_scale_px_per_mm)
-
-    registered = {p.transition_id: p for m in measurements if m.coverage.complete and lattice(m.query) == lattice(query)
-                  for p in m.transitions if p.query_id == m.query.query_id}
+    registered = registered_stripe_points(query, measurements)
     rows = np.frombuffer(bytes.fromhex(medians), dtype='<u4').reshape(n, length, 3)*.5
     hull = np.asarray(stock.planes)
     mask = np.stack([_distance(row, hull) == 0 for row in rows])

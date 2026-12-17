@@ -153,7 +153,10 @@ class DividerOrdinalMeasurement:
             interior = tuple(r for r in separated.confirmed if 1 < r.ordinal < count)
             chains = () if separated.regional is None else separated.regional.chains
             leading = () if not chains else tuple(r for r in separated.regional.leading if r.ordinal == 1)
-            return replace(self.roles, original_scene_rays=(*interior, *leading, *(r for c in chains for r in c)))
+            probes = tuple(r for link in separated.links for r in link.probes)
+            runs = tuple(link.continuation.ray for link in separated.links if link.continuation)
+            return replace(self.roles, original_scene_rays=(*interior, *leading, *(r for c in chains for r in c),
+                                                          *probes, *runs))
         texture = None if self.connected_optical is None else self.connected_optical.paired_texture
         raster = None if self.connected_optical is None else self.connected_optical.raster_texture
         terminal = None if self.connected_optical is None else self.connected_optical.terminal_texture
@@ -800,7 +803,8 @@ def measure_divider_ordinals(field, query, occupancy, sequence_edges, all_edges,
     divider_scenes, roles = measure_divider_scene_pairs(source, query, occupancy, scenes, records, masks,
         raw_bands, all_edges, raw, planes, maximum_gap, roles, GuardedDividerEvidenceWork(work, *scope_work))
     separated, roles = measure_separated_partition(source, source.shape[:2], query, occupancy, scenes,
-        records, reference, template, sequence_edges, raw, roles, GuardedDividerEvidenceWork(work, *scope_work))
+        records, reference, template, sequence_edges, raw, roles, GuardedDividerEvidenceWork(work, *scope_work),
+        stripe_medians=medians, masks=masks, measurements=measurements)
     return DividerOrdinalMeasurement(field.source_id, query.lane_id, query.query_id, query.boundary_axis,
                                     source.shape[:2], reference, medians, tuple(records), (), partition, roles,
                                     paired_scenes=scenes, terminal_scenes=terminal_reads, stock_faces=faces,

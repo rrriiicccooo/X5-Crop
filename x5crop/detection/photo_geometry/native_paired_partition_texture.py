@@ -327,7 +327,8 @@ def _separated_texture(patch, column, planes, scanner_limit, short, long):
     return True
 
 
-def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, scanner_limit, work, scratch, replay):
+def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, scanner_limit, work, scratch, replay,
+                   *, measured=None):
     """Read the paid cells and check any previous observation of the same original patch."""
     plan = inner + outer
     facet_count = sum(map(len, planes))
@@ -343,7 +344,8 @@ def _texture_cells(source, query, inventory, inner, outer, planes, stock_limit, 
         return None
     if source is None and (replay is None or len(replay.original_cells) != len(plan)):
         raise ValueError("paired photo partition lost its paid texture reads")
-    measured = {(box, parent): color for box, parent, color in inventory.original_medians}
+    if measured is None:
+        measured = {(box, parent): color for box, parent, color in inventory.original_medians}
     samples, confirmed, candidates = [], [], []
     for i, (ordinal, trace, parent, box, region) in enumerate(plan):
         if source is None:
