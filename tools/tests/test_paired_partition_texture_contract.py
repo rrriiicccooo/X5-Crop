@@ -6,6 +6,10 @@ import numpy as np
 
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
+from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
+from x5crop.detection.photo_geometry.native_paired_exterior import _outside_rails, _rail_limits, projected_texture
+from x5crop.detection.photo_geometry.native_paired_roles import paired_scene_parents
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_paired_partition_texture import (
     PairedPartitionTexture, PairedScanEnd, _linked_texture, _regional_chains, _scan_end, _texture_plan,
@@ -22,6 +26,57 @@ def budget(visits=10**7):
 
 
 class PairedPartitionTextureTest(unittest.TestCase):
+    def test_original_colored_fringe_and_both_scales_still_exclude_scanner_pixels(self):
+        pixels = np.full((3, 32, 3), 60000, dtype=np.uint16)
+        pixels[1, 11] = (30000, 20000, 7000)
+        pixels[2, -12] = (30000, 20000, 7000)
+        side = NativeOpticalRailSide((13, 14), 12, (30000, 20000, 7000), (60000,)*3)
+        wall = Record(material=pixels[:, :, 0], sides=(side, side))
+        def limits():
+            return _rail_limits((wall,), (_rgb_bytes(pixels),), 32, 3, 6)
+        measured = limits()
+        patch = np.full((5, 5, 3), (33000, 39500, 35000), dtype=np.uint16)
+        median = np.median(patch, axis=(0, 1))
+        self.assertTrue(_outside_rails(patch, median, measured))
+        self.assertFalse(_outside_rails(patch, measured[2], measured))
+        for color in ((30000, 20000, 7000), (33000, 33514, 33000), (33000, 59000, 35000)):
+            patch[-1, 0] = color
+            self.assertFalse(_outside_rails(patch, median, measured))
+        pixels[2, -12] = 60000
+        self.assertIsNone(limits())
+
+    def test_projected_chain_is_all_or_nothing_and_never_registers_scan_ends(self):
+        scale = FiniteInterval.exact(80.)
+        query = Record(trace_axis_scale_px_per_mm=scale, boundary_axis_scale_px_per_mm=scale)
+        rail = np.full((3, 160, 3), 60000, dtype=np.uint16)
+        rail[:, (59, -60)] = (30000, 20000, 7000)
+        side = NativeOpticalRailSide((62, 65), 60, (30000, 20000, 7000), (60000,)*3)
+        wall = Record(material=rail[:, :, 0], sides=(side, side))
+        plan = tuple((i, t, ObservationId(f"patch:{i}:{k}"), Box(t-10, y, t+10, y+20), k)
+                     for i, y in enumerate((5, 210, 415), 1) for k, t in enumerate((20, 80, 140)))
+        patch = np.full((20, 20, 3), 9000, dtype=np.uint16)
+        patch[5:15, 5:15] = (33000, 39500, 35000)
+        samples = (_rgb_bytes(patch),)*len(plan)
+        hull = np.array(paired_stock_color_planes(np.full((3, 3), 100.)))
+        def read(rows=plan, values=samples, visits=10**8, width=100.):
+            return projected_texture(query, (500, 160), (wall, wall), (_rgb_bytes(rail),)*2,
+                rows, values, (hull,)*3, np.full(3, 357), FiniteInterval.exact(width), budget(visits), 0)
+        selected, chain, parents = read()
+        ends = (PairedScanEnd("ff", None, ()),)*2
+        proof = PairedPartitionTexture(ends, samples, selected, projected_chain=chain)
+        self.assertEqual(proof.chain_length, 3)
+        self.assertEqual(paired_scene_parents(proof, (None,)*3), parents)
+        self.assertFalse(proof.regional_chains or proof.terminal_reads)
+        self.assertFalse(read(rows=plan[:-1], values=samples[:-1]))
+        self.assertFalse(read(width=200.))
+        self.assertFalse(read(visits=1))
+        patch[0, 0] = (30000, 20000, 7000)
+        self.assertFalse(read(values=(*samples[:-1], _rgb_bytes(patch))))
+        with self.assertRaises(ValueError):
+            replace(proof, projected_chain=chain[::-1])
+        with self.assertRaises(ValueError):
+            replace(proof, ends=(PairedScanEnd("ff", ObservationId("end:1"), ((2, 3),)),)*2)
+
     def test_regional_chains_keep_exact_cells_and_never_mix_regions_or_supply_scan_limits(self):
         rays = tuple(GuardedSceneRay(i, x, ObservationId(f"patch:{k}:{i}"),
             Box(x, top, x+5, top+10), k, "ff", True)

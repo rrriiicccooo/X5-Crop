@@ -99,8 +99,12 @@ def _full_material_lines(query, measurements, edges, work):
 
 
 def _separate_photos(samples, rays, count, width, transverse, guard):
+    sequence = projected_scene_sequence(rays, count, width, transverse, guard)
+    return TerminalStripTexture(samples, *sequence) if sequence else TerminalStripTexture(samples)
+
+
+def projected_scene_sequence(rays, count, width, transverse, guard):
     """Use a single ordered chain and a separate full-raster span test for every adjacent pair."""
-    empty = TerminalStripTexture(samples)
     angle = math.radians(SPEC.maximum_measurable_line_angle_degrees)
     slope = math.tan(angle)
     maximum = width.maximum / math.cos(angle)
@@ -109,7 +113,7 @@ def _separate_photos(samples, rays, count, width, transverse, guard):
         box = r.cell
         if not (1 <= r.ordinal <= count and 0 <= box.left <= r.trace < box.right <= transverse
                 and r.separate_from_stock):
-            return empty
+            return ()
         # Project the entire closed pixel cell to the common midline.
         # Each side may independently take either extreme angle.
         delta = max(abs(box.left - transverse*.5), abs(box.right - transverse*.5))*slope + guard
@@ -120,10 +124,10 @@ def _separate_photos(samples, rays, count, width, transverse, guard):
         candidate = min((row for row in group if row[0]-end > maximum+1e-7),
                         key=lambda row: row[1], default=None)
         if candidate is None:
-            return empty
+            return ()
         _, end, scene = candidate
         if scene.scene_parent_id in chosen:
-            return empty
+            return ()
         chosen[scene.scene_parent_id] = scene
     chain = tuple(chosen)
     # One occupied parent may span several regions. It supplies at most one
@@ -133,8 +137,8 @@ def _separate_photos(samples, rays, count, width, transverse, guard):
     unique = tuple(chosen.values())
     parents = _distinct_scenes(unique, count, maximum + 2*(transverse*slope+guard))
     if not parents or len({r.cell for r in unique}) != len(unique):
-        return empty
-    return TerminalStripTexture(samples, unique, chain, parents)
+        return ()
+    return unique, chain, parents
 
 
 def _screen_cells(source, plan, inventory, planes, stock_limit, exterior, query, work, scratch, replay):

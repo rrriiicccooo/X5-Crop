@@ -18,6 +18,7 @@ from .native_film_material import _distance, paired_stock_color_planes
 from .native_guarded_divider_scenes import _verified_texture
 from .native_guarded_scene_rays import GuardedSceneRay, _interior_scene_plan, _read_scene_ray, separated_scene_rays
 from .native_optical_compartments import optical_compartment_kernels
+from .native_paired_exterior import projected_texture
 from .native_paired_terminal import PairedTerminalRead, measure_paired_terminals
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 
@@ -112,6 +113,7 @@ class PairedPartitionTexture:
     links: tuple[str, ...] = ()
     terminal_reads: tuple[PairedTerminalRead, ...] = ()
     regional_chains: tuple[tuple[int, ...], ...] = ()
+    projected_chain: tuple[ObservationId, ...] = ()
 
     def __post_init__(self):
         if (len(self.ends) not in (0, 2) or not (self.original_cells or self.ends)
@@ -121,6 +123,19 @@ class PairedPartitionTexture:
                 or any(len(self.ends) != 2 or r.exterior_edge_id != self.ends[int(r.high)].exterior_edge
                        or not self.confirmed for r in self.terminal_reads)):
             raise ValueError("partition texture lost its measured cell or stock separation")
+        if self.projected_chain:
+            from .native_raster_strip_texture import _parents
+
+            count = len(self.projected_chain)
+            by_parent = {r.scene_parent_id: r.ordinal for r in self.confirmed}
+            if (count < 3 or len(self.ends) != 2 or all(e.exterior_edge is not None for e in self.ends)
+                    or self.regional_chains or self.terminal_reads or self.links
+                    or len(by_parent) != len(self.confirmed)
+                    or len({r.cell for r in self.confirmed}) != len(by_parent)
+                    or any(not r.cell.left <= r.trace < r.cell.right for r in self.confirmed)
+                    or any(by_parent.get(key) != i for i, key in enumerate(self.projected_chain, 1))
+                    or not _parents(self.confirmed, count)):
+                raise ValueError("projected photo order lost separate scenes or acquired scanner authority")
         if self.regional_chains:
             count = len(self.regional_chains[0])
             if (count < 3 or len(self.ends) != 2 or all(end.exterior_edge is not None for end in self.ends)
@@ -135,6 +150,10 @@ class PairedPartitionTexture:
                     r = self.confirmed[k]
                     if owners.setdefault(r.scene_parent_id, (r.ordinal, r.region)) != (r.ordinal, r.region):
                         raise ValueError("terminal photo chains reused a scene for different regions or photos")
+
+    @property
+    def chain_length(self):
+        return len(self.regional_chains[0] if self.regional_chains else self.projected_chain)
 
     @property
     def bound_rays(self):
@@ -427,6 +446,13 @@ def measure_paired_partition_texture(source, shape, query, occupancy, inventory,
         verified = (*confirmed, *candidates)
         chains = _regional_chains(verified, count, template.frame_width_px.maximum, shape[1], half) if candidates else ()
         result = PairedPartitionTexture(ends, samples, verified if chains else tuple(confirmed), regional_chains=chains)
+        if (not verified and outer and len(parts) == template.count and edges
+                and all(e.reference_trace_px == (shape[1]-1)*.5 for e in edges)):
+            sequence = projected_texture(query, shape, walls, blocks, inner+outer, samples, planes,
+                                         stock_limit, template.frame_width_px, work, scratch)
+            if sequence:
+                selected, chain, _ = sequence
+                result = PairedPartitionTexture(ends, samples, selected, projected_chain=chain)
         if source is None and result != replay:
             raise ValueError("original strip lost a regional scene or separation chain")
         return result

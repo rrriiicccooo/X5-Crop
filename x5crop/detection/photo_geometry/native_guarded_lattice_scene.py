@@ -168,7 +168,8 @@ def guarded_bound_role_witnesses(guarded, index, variants, edge, rays, guard):
     envelope, slope, offset_lo, offset_hi = bounds
     increasing = bool(index % 2) == (roles.direction > 0)
     bounded_ends = separate is not None or optical is not None and (
-        optical.paired_texture is not None and optical.paired_texture.regional_chains
+        optical.paired_texture is not None and (
+            optical.paired_texture.regional_chains or optical.paired_texture.projected_chain)
         or getattr(optical, 'terminal_texture', None) and optical.terminal_texture.chain)
     if bounded_ends and index in (0, 2 * len(roles.compartments) - 1):
         if separate is not None and (separate.regional is None or not separate.regional.chains):

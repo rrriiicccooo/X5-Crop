@@ -757,6 +757,8 @@ last frames. When only one edge of a photo is visible, the program can check the
 divider. It rules out a placement if even the minimum photo width would put the opposite edge beyond the entire
 divider after accounting for measurement uncertainty. If the order or extent of the photos remains uncertain,
 the entire scan stays in review.
+If the scanner edges have a color cast, X5 Crop compares channel levels and color differences with texture
+in each photo to check the order. The entire scan stays in review if any photo's extent is still uncertain.
 If two neighboring photos claim that same edge, the program checks it at multiple positions in the original scan.
 It rules out the incorrect assignment only when the measurements resolve ownership within their error bounds.
 When the original scan independently establishes the photo order and each photo's extent, several interpretations

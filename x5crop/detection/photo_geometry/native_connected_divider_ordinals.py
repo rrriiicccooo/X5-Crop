@@ -215,8 +215,8 @@ class ConnectedDividerOrdinalRead:
             raise ValueError('scene bounds lost their complete connected scan rails')
         if self.paired_texture is not None and (
                 not self.paired_origins or self.bounded_scene_read is None or self.raster_contacts
-                or self.paired_texture.regional_chains and (
-                    len(self.paired_texture.regional_chains[0]) != len(self.divider_rgb_hex) + 1
+                or self.paired_texture.chain_length and (
+                    self.paired_texture.chain_length != len(self.divider_rgb_hex) + 1
                     or self.bounded_scene_read.geometry.unassigned or self.bounded_scene_read.shared_wall_cells)
                 or any(not 1 <= ray.ordinal <= len(self.divider_rgb_hex)+1 for ray in self.paired_texture.confirmed)):
             raise ValueError('paired texture lost its measured optical stock partition')

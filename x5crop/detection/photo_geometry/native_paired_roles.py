@@ -79,6 +79,10 @@ def registered_exterior_conflict(boundaries, variants, edges, *, work_limit):
 
 def paired_scene_parents(texture, parts):
     """Bind a complete sequence of original three-region scenes. No photo positions are inferred."""
+    if getattr(texture, "projected_chain", ()):
+        from .native_raster_strip_texture import _parents
+
+        return _parents(texture.confirmed, len(parts))
     if (texture is None or len(parts) < 3 or len(texture.ends) != 2
             or any(end.exterior_edge is None for end in texture.ends)
             or texture.ends[0].exterior_edge == texture.ends[1].exterior_edge):
