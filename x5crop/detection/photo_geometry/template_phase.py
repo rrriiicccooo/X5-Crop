@@ -365,6 +365,13 @@ def fit_template_phase_candidate_with_adjacency_relations(
         else ()
     )
 
+    # The first need for a partition can arise only after adjacency is
+    # imposed. A failed read spends the source's opportunity as well.
+    def measure_once(record_count):
+        nonlocal observe_native_ordinals
+        read, observe_native_ordinals = observe_native_ordinals, None
+        return None if read is None else read(record_count)
+
     normal = _competition.fit_template_phase(
         observations,
         template,
@@ -389,7 +396,7 @@ def fit_template_phase_candidate_with_adjacency_relations(
         max_observations=max_observations,
         projection_snapshot_capture=projection_snapshot_capture,
         observe_competing_contacts=observe_competing_contacts,
-        observe_native_ordinals=observe_native_ordinals,
+        observe_native_ordinals=measure_once if observe_native_ordinals is not None else None,
     )
     if normal.competition_scopes and normal.competition_scopes[0].source_domain != phase_input.source_domain:
         phase_input = replace(phase_input,source_domain=normal.competition_scopes[0].source_domain)
@@ -570,7 +577,10 @@ def fit_template_phase_candidate_with_adjacency_relations(
         ),
         max_observations=max_observations,
         projection_snapshot_capture=projection_snapshot_capture,
+        observe_native_ordinals=observe_native_ordinals,
     )
+    if adjusted.competition_scopes and adjusted.competition_scopes[0].source_domain != phase_input.source_domain:
+        phase_input = replace(phase_input, source_domain=adjusted.competition_scopes[0].source_domain)
     adjusted = replace(
         adjusted,
         eliminated_candidate_authority_projections=(

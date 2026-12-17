@@ -17,6 +17,7 @@ from .source_geometry import SourceScanGeometry
 from .template_aspect_ratio_model import ApertureAspectRatioAuthority
 from .template_common_output import CommonHOutputAuthority
 from .template_cross_numeric_reuse import reuse_frame_cross_numbers
+from .template_cross_model import CrossFitStatus
 from .template_cross_numeric_work import frame_cross_input_work_bound, frame_cross_collection_work_bound
 from .template_frame_width import SourceFrameWidthAuthority
 from .template_member_numeric_work import (
@@ -59,6 +60,7 @@ class NativePhaseOutputWork:
     budget_count: int = 0
     retained_byte_bound: int = 0
     peak_temporary_bytes: int = 0
+    rebound_output_count: int = 0
 
     @property
     def work_units(self):
@@ -68,6 +70,7 @@ class NativePhaseOutputWork:
         if (any(type(value) is not int or value < 0 for value in vars(self).values())
                 or self.projection_count > self.composition_count
                 or self.output_count > self.projection_count
+                or self.rebound_output_count > self.output_count
                 or self.numeric_memo_hit_count > self.numeric_reuse_count
                 or self.retained_byte_bound > self.peak_temporary_bytes):
             raise ValueError('conditional native output lost its actual bounded work')
@@ -91,6 +94,17 @@ class ConditionalNativeFrameContext:
                 or any(domain.source_width_authority is not None
                        and domain.source_width_authority != self.own_width_authority for domain in self.domains)):
             raise ValueError('conditional Frame context lost its independent complete native input')
+
+    def member_lattice(self, phase):
+        """The same independent fit check as for a single historical placement."""
+        from .template_lattice_authority import global_lattice_authority_matches_fit
+
+        lattice = getattr(phase, 'global_lattice_authority', None)
+        if (lattice is not None and lattice.state == EvidenceState.SUPPORTED and self.matches_phase(phase)
+                and phase.direct_role_binding_authority.state == EvidenceState.SUPPORTED
+                and global_lattice_authority_matches_fit(lattice, phase.best)):
+            return lattice
+        return None
 
     def matches_phase(self, phase):
         if (phase.status != PhaseFitStatus.UNRESOLVED or phase.best is None
@@ -159,7 +173,8 @@ class PhaseMemberNativeOutputProof:
                        for index in indices):
                     raise ValueError('conditional native output borrowed another photo measurement')
             if self.output_footprints:
-                if (len(self.output_footprints) != count
+                if (self.work.rebound_output_count not in (0, len(self.placements))
+                        or len(self.output_footprints) != count
                         or tuple(output.lane_ordinal for output in self.output_footprints) != tuple(range(1, count+1))
                         or any(tuple(member.envelope.placement_id for member in output.members)
                                != tuple(self.placements[index].placement_id for index in indices)
@@ -235,9 +250,12 @@ class ConditionalNativeFramePreparation:
     These memos hold frozen input/math facts, never output qualifications.
     Failed comparisons do not change the complete producer ledger.
     """
-    def __init__(self, lane, measurement_parent, *, source_output_count=None):
+    def __init__(self, lane, measurement_parent, *, source_output_count=None, native_output_parent=None):
+        from .template_retained_frame_geometry import retained_frame_parent
+
         self.lane = lane
         self.parent = measurement_parent
+        self.retained = retained_frame_parent(native_output_parent, measurement_parent)
         self.source_output_count = source_output_count
         self.domain_key = self.domains = None
         count = lane.phase_input.template.count
@@ -259,6 +277,8 @@ class ConditionalNativeFramePreparation:
             return None
         work.charge(1 + len(phase.best.role_bindings)**2 + len(self.lane.sequence_edges))
         if (not isinstance(parent, PhotoFrameCrossCollection) or not parent.complete
+                or any(stage is not None for stage in (parent.material_membership, parent.scoped_texture,
+                                                        parent.scoped_exterior, parent.scoped_stock_front))
                 or phase.status != PhaseFitStatus.UNRESOLVED or phase.best is None
                 or any(not isinstance(scope.domain, PhotoFrameDomain) for scope in parent.frame_scopes)
                 or not width.matches_placement(phase.best)
@@ -311,7 +331,8 @@ class ConditionalNativeFramePreparation:
             receipt = NativePhaseOutputWork(work.comparison_units, work.direction_units,
                 work.materialization_units, work.direction_verification_count, reused, hits,
                 work.composition_count, work.projection_count, work.projection_extreme_count,
-                work.output_count, work.common_output_count, work.budget_count, retained, max(peak, retained))
+                work.output_count, work.common_output_count, work.budget_count, retained, max(peak, retained),
+                work.rebound_output_count)
             return PhaseMemberNativeOutputProof(context,
                 () if context is None else tuple(scope.scope_id for scope in context.measurement_scopes),
                 () if context is None else tuple(len(item.member_fits) for item in self.parent.assessments),
@@ -337,6 +358,9 @@ class ConditionalNativeFramePreparation:
                 if context is None or global_context.competition.best is None:
                     return result()
                 retained = 4096 + 1024*len(context.domains)
+                multiple = any(p.competition.status == CrossFitStatus.UNRESOLVED for p in self.parent.assessments)
+                if multiple and self.retained is None:
+                    return result()
                 work.charge(len(global_context.cross_input.top_bindings)+len(global_context.cross_input.bottom_bindings))
                 coarse = tuple(binding for binding in (*global_context.cross_input.top_bindings,
                     *global_context.cross_input.bottom_bindings) if binding.coarse_side_fact is not None)
@@ -372,7 +396,8 @@ class ConditionalNativeFramePreparation:
                     outer = compose_format_placement(lane_id=self.lane.lane.domain.lane_id,
                         frame_spec=global_context.source_scan_geometry.frame_spec,
                         source_scan_geometry=global_context.source_scan_geometry, sequence_fit=phase.best,
-                        global_lattice_authority=best_placement_lattice_authority(phase),
+                        global_lattice_authority=(context.member_lattice(phase) if multiple
+                                                  else best_placement_lattice_authority(phase)),
                         cross_fit=global_context.competition.best, width_axis=self.lane.width_axis,
                         height_axis=self.lane.height_axis, width_authority_px=self.lane.width_authority_px,
                         height_authority_px=self.lane.height_authority_px, template=phase.template,
@@ -387,6 +412,8 @@ class ConditionalNativeFramePreparation:
                     outer_placement=outer, source_output_count=self.source_output_count,
                     terminal_stock_protections=terminal_stock_protections(outer),
                     conditional_context=context, numeric_work=work,
+                    original_frames=None if not multiple else (self.retained,
+                        (self.lane.source_frame_width_authority.authority_id, width.authority_id)),
                     remaining_temporary_bytes=maximum_temporary_bytes-context_bytes)
                 peak = work.peak_temporary_bytes + context_bytes
                 if not attempt.plan.admitted:
@@ -397,9 +424,10 @@ class ConditionalNativeFramePreparation:
                     failure = NativePhaseOutputFailure.OUTPUT_UNAVAILABLE
                 else:
                     retained = attempt.plan.retained_byte_bound + 4096 + 1024*len(context.domains)
-                    failure = (None if attempt.authority.state == EvidenceState.SUPPORTED
-                        and common.failure is None and common.budget_supported
-                        else NativePhaseOutputFailure.OUTPUT_BUDGET_UNAVAILABLE)
+                    if common.failure is not None or attempt.authority.state != EvidenceState.SUPPORTED:
+                        failure = NativePhaseOutputFailure.OUTPUT_UNAVAILABLE
+                    else:
+                        failure = None if common.budget_supported else NativePhaseOutputFailure.OUTPUT_BUDGET_UNAVAILABLE
                 detail = None if attempt.failure is None else attempt.failure.detail
         except (MemberNumericWorkBoundExceeded, MemberNumericMemoryBoundExceeded) as error:
             common = attempt = None

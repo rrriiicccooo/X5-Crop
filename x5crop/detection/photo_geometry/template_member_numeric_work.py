@@ -28,6 +28,7 @@ class MemberNumericWork:
         self.direction_verification_count = 0
         self.composition_count = self.projection_count = self.projection_extreme_count = 0
         self.output_count = self.common_output_count = self.budget_count = 0
+        self.rebound_output_count = 0
         self.peak_temporary_bytes = 0
 
     @property

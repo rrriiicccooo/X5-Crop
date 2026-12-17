@@ -29,6 +29,7 @@ from x5crop.detection.photo_geometry.template_cross_model import (
 from x5crop.detection.photo_geometry.template_photo_frame_output_size import (
     NativePhotoFrameOutputSizeProof,
     native_photo_frame_output_size_bounds,
+    native_photo_frame_output_size_work,
     native_photo_frame_output_size_assessment,
     native_photo_frame_output_size_proof,
 )
@@ -475,6 +476,13 @@ class NativePhotoOutputSizeBoundsContractTest(unittest.TestCase):
             member_fits=((fits[0], non_donor), (fits[1],), (fits[2],)),
         )
         member_bounds = native_photo_frame_output_size_bounds(member_variant)
+        self.assertEqual(native_photo_frame_output_size_work(batch), (baseline, baseline[0]))
+        reservation, charged = native_photo_frame_output_size_work(member_variant)
+        self.assertEqual(reservation, member_bounds)
+        self.assertLess(charged, baseline[0])
+        unresolved = _view_batch(batch, fits, statuses=(
+            CrossFitStatus.UNRESOLVED, CrossFitStatus.RESOLVED, CrossFitStatus.RESOLVED))
+        self.assertEqual(native_photo_frame_output_size_work(unresolved), (baseline, charged - 128))
 
         registration = batch.registrations[0]
         extra_raw = ObservationId("parent:extra-raw")

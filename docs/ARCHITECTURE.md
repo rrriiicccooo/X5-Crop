@@ -4474,7 +4474,18 @@ context 编译 Cross input，逐字段核对原 native／coarse binding、全部
 全部结构上限与剩余 pair／fit 额度。唯一可不同的派生字段是 `aperture_aspect_ratio_authority.authority_id`；
 成员仍由自己的 W 重新生成该 authority，再由唯一的 `resolved_cross_aperture_authority` 重建 direct-H／
 ratio consumed／blocking 权限，不复制旧权限标记或改写任何真实 ID。原全部 group、conditional 与 enclosing
-成员保持。输入不同、旧数值结果未 resolved 或完整成员不成立时，保留原缺口，不启动新的原峰跟踪或 Cross 拟合。
+成员保持。输入不同或完整成员不成立时保留原缺口，不启动新的原峰跟踪或 Cross 拟合。
+
+未 resolved 的逐照片结果只允许完整的 `NON_EQUIVALENT_FITS` 多解集。此时保留调用者原有的
+aspect authority，禁止用展示解取得唯一解的 H 权限。仅在 Gate 后已有原生 `retained_best_review`
+完整输出且没有材料、纹理、外部、片基前沿或接触追加处理时，才可为该历史成员重建全部叶。
+成员用自己的 direct-role 和通过原拟合复核的格网，逐叶重新投影。`template_retained_frame_geometry.py`
+逐格核对全部约束、原测量、通道、尺寸和保护输入。仅允许新 placement 编号、各自已核对的 W 编号和
+直接最小二乘与有界直接最小二乘之间的求解来源不同。全部输入一致才可复用原叶的几何计算，重绑到
+新投影；共同窗口、资格和预算全部重算。回放按原观测、跨度和高度恢复包围边的中心证据编号，
+保留原几何编号，新共同窗口只允许一一对应改名。报告 schema 368 记录 `rebound_output_count`。
+全源预留不变，成员累计计入比较、投影、重绑和全部预算，仅扣除尺寸测量不会对未决或多解照片
+启动的供样投影。没有合格父项、约束不符或超限时保留缺口。
 
 该分支始终为 `conditional_member`，phase 保持 unresolved。`ConditionalNativeFrameContext` 将历史 key、
 自己的 W／domain 与原测量 scope 分别保存；输出逐 leaf 重新 compose／project，并重算本成员所有 slot 的
@@ -4714,7 +4725,9 @@ TIFF 外缘时，才可为原边恢复同一区域的支撑。完整片带分区
 预算不足则保留原接面方向。报告保存已读横线原 RGB 与两处接点，回放复算连续性、交点与接面。
 报告 schema 为 302。
 
-常规长轴仍有多种解释时，`native_divider_ordinal.py` 可用同一原查询中成对登记的相反极性边和实测
+常规长轴或加入邻接约束后的长轴首次需要分区时，`template_phase.py` 仅交出一次原测量机会，
+读取失败也计入。后一次新取得的分区传入后续精测，保留较早各轮原有的输入域与完整竞争记录。
+`native_divider_ordinal.py` 可用同一原查询中成对登记的相反极性边和实测
 片基颜色，核验贯通两侧的原图分隔。实际分隔数量须与已确认的格数一致，原场景须支持每个分区。
 跨越分隔或无法归属的实测场景使此次证明不成立。首末分区延伸到真实 TIFF 边缘。对每个历史解释，只按原测线和
 完整方向、位置域反证不属于该照片的边。分区不直接确定宽高或裁切范围。

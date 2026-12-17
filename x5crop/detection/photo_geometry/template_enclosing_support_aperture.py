@@ -211,34 +211,35 @@ def not_applicable_enclosing_support_aperture_authority(
     )
 
 
+def unavailable_center_key(cross_fit: CrossFit):
+    support = cross_fit.enclosing_support_pair
+    if support is None:
+        raise ValueError("unavailable aperture authority requires support")
+    height = cross_fit.bottom_canonical_px - cross_fit.top_canonical_px
+    observations = (
+        *support.top_provenance_ids,
+        *support.bottom_provenance_ids,
+    )
+    return "enclosing-support-aperture-unavailable", (observations, support.observed_span_px, height)
+
+
 def unavailable_enclosing_support_aperture_authority(
     cross_fit: CrossFit,
     *,
     detail: str = "enclosing-support aperture calibration was not registered",
 ) -> EnclosingSupportApertureAuthority:
-    support = cross_fit.enclosing_support_pair
-    if support is None:
-        raise ValueError("unavailable aperture authority requires support")
-    height = cross_fit.bottom_canonical_px - cross_fit.top_canonical_px
-    slack = 0.5 * (support.observed_span_px.minimum - height)
-    observations = (
-        *support.top_provenance_ids,
-        *support.bottom_provenance_ids,
-    )
+    prefix, parts = unavailable_center_key(cross_fit)
+    observations, span, height = parts
+    slack = 0.5 * (span.minimum - height)
     return EnclosingSupportApertureAuthority(
-        authority_id=physical_fact_id(
-            "enclosing-support-aperture-unavailable",
-            observations,
-            support.observed_span_px,
-            height,
-        ),
+        authority_id=physical_fact_id(prefix, *parts),
         state=EvidenceState.UNAVAILABLE,
         calibration_id=None,
         calibration_cohort_sha256=None,
         calibration_observation_set_sha256=None,
         eligibility_revision=None,
         support_observation_ids=observations,
-        support_span_px=support.observed_span_px,
+        support_span_px=span,
         canonical_height_px=height,
         calibrated_center_offset_ratio=None,
         calibrated_center_offset_px=None,

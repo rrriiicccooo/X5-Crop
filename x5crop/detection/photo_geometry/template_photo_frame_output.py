@@ -33,7 +33,7 @@ from .template_photo_frame_collection import photo_frame_interpretation_scope, r
 from .template_phase_model import best_placement_lattice_authority
 from .template_placement import compose_format_placement
 from .template_photo_frame_output_size import (
-    native_photo_frame_output_size_assessment, native_photo_frame_output_size_bounds,
+    native_photo_frame_output_size_assessment, native_photo_frame_output_size_bounds, native_photo_frame_output_size_work,
 )
 
 
@@ -272,7 +272,7 @@ class PhotoFrameOutputAttempt:
 
 def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
         width_authority_px,height_authority_px,outer_placement,source_output_count,
-        conditional_context=None,numeric_work=None,remaining_temporary_bytes=None,
+        conditional_context=None,numeric_work=None,remaining_temporary_bytes=None,original_frames=None,
         support_connection_evidence=None, exterior_source_id=None, exterior_observe=None, exterior_value_visit_bound=0,
         exterior_prior_retained_bytes=0, partial_contact_stage=None, native_stock_partition=None,
         terminal_stock_protections=(), contact_separator_reads=(), divider_ordinals=None):
@@ -300,7 +300,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     contact_peak = 0 if partial_contact_stage is None else partial_contact_stage.source_peak_bytes
     if conditional_context is None:
         interpretation_scope = photo_frame_interpretation_scope(phase)
-        if numeric_work is not None or remaining_temporary_bytes is not None:
+        if numeric_work is not None or remaining_temporary_bytes is not None or original_frames is not None:
             raise ValueError('conditional output work has no independent member context')
     else:
         from .template_phase_native_output import ConditionalNativeFrameContext
@@ -324,7 +324,7 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     height_bounds=(native_photo_frame_height_measurement_bounds(batch.frame_scopes,batch.frozen_member_fits)
                    if height_possible else (0,0))
     partial_bounds=native_photo_frame_partial_projection_bounds(batch.frame_scopes,batch.frozen_member_fits)
-    size_bounds=native_photo_frame_output_size_bounds(batch) if size_possible else (0,0)
+    size_bounds, donor_visits = native_photo_frame_output_size_work(batch) if size_possible else ((0,0),0)
     maximum_bytes = batch.budget.maximum_temporary_bytes
     if remaining_temporary_bytes is not None:
         maximum_bytes = min(maximum_bytes, remaining_temporary_bytes)
@@ -349,7 +349,8 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             photo_frame_compose_work_bound,photo_frame_projection_work_bound,native_photo_output_work_bound,
             common_photo_output_work_bound,completed_photo_output_work_bound,
         )
-        numeric_work.charge(height_bounds[0]+partial_bounds[0]+size_bounds[0], 'materialization')
+        size_charge = donor_visits if original_frames is not None else size_bounds[0]
+        numeric_work.charge(height_bounds[0]+partial_bounds[0]+size_charge, 'materialization')
         numeric_work.reserve_temporary_bytes(plan.peak_temporary_byte_bound)
     failure=None
     height_started=height_possible
@@ -370,7 +371,8 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
     aspects=[];domains=[];membership=[]
     partial_count=composition_count=0
     direct=phase.direct_role_binding_authority
-    lattice=best_placement_lattice_authority(phase)
+    lattice = (conditional_context.member_lattice(phase) if original_frames is not None
+               else best_placement_lattice_authority(phase))
     try:
         for assessment in batch.assessments:
             scope=assessment.registration.scope
@@ -436,6 +438,15 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
             placements = retain_compatible_frame_support(placements, member_ordinals)
             frame_sequence = FrameSequenceProjection(placements[0])
             scene_dividers = resolved_frame_dividers(batch, divider_ordinals)
+            previous = ()
+            if original_frames is not None:
+                from .template_retained_frame_geometry import matching_frame_leaves, rebind_frame_leaf
+
+                common_parent, width_ids = original_frames
+                previous = matching_frame_leaves(common_parent, placements, frame_indices, width_ids,
+                                                 lane, layout, numeric_work)
+                if len(previous) != len(placements):
+                    raise ValueError("conditional Frame geometry lacks a complete exact measurement parent")
             for placement,ordinal in zip(placements,member_ordinals,strict=True):
                 projection_count+=1
                 if numeric_work is not None:
@@ -447,6 +458,12 @@ def build_photo_frame_common_output(batch,*,phase,source_geometry,lane,layout,
                     numeric_work.projection_extreme_count += projection.extreme_evaluation_count
                 projections.append(projection)
                 output_count+=1
+                if previous:
+                    output = rebind_frame_leaf(previous[len(native)], placement, projection, numeric_work)
+                    native.append(output)
+                    numeric_work.output_count += 1
+                    numeric_work.rebound_output_count += 1
+                    continue
                 if numeric_work is not None:
                     numeric_work.charge(native_photo_output_work_bound(placement,projection,ordinal), 'materialization')
                     numeric_work.output_count += 1

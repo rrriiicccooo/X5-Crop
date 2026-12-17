@@ -164,6 +164,43 @@ class TemplatePhaseSourceDomainContractTest(unittest.TestCase):
             _merge_continuous_placement(_BoundFit(fit, True), _BoundFit(other, True))
 
     def test_normal_and_adjacency_refit_share_the_registered_source_proof(self) -> None:
+        phase_input, analysis = self._adjacency_case()
+        domain = phase_input.source_domain
+        with (
+            patch.object(phase_competition, "fit_template_phase", wraps=fit_template_phase) as fits,
+            patch("x5crop.detection.photo_geometry.template_residual.derive_adjacency_relations", return_value=analysis),
+        ):
+            fit_template_phase_candidate_with_adjacency_relations(phase_input)
+        self.assertEqual(fits.call_count, 2)
+        self.assertTrue(all(call.kwargs["source_domain"] is domain for call in fits.call_args_list))
+
+    def test_first_ambiguity_can_request_one_source_read_even_in_the_adjusted_pass(self) -> None:
+        phase_input, analysis = self._adjacency_case()
+        for first_read in (False, True):
+            with self.subTest(first_read=first_read):
+                attempts = []
+                def compete(*args, **kwargs):
+                    read = kwargs.pop("observe_native_ordinals", None)
+                    adjusted = bool(kwargs.get("adjacency_relations"))
+                    if adjusted or first_read:
+                        if adjusted and first_read:
+                            self.assertIsNone(read)
+                        else:
+                            self.assertIsNone(read(3 if adjusted else 9))
+                    return fit_template_phase(*args, **kwargs)
+
+                with (
+                    patch.object(phase_competition, "fit_template_phase", side_effect=compete),
+                    patch("x5crop.detection.photo_geometry.template_residual.derive_adjacency_relations",
+                          return_value=analysis),
+                ):
+                    result = fit_template_phase_candidate_with_adjacency_relations(
+                        phase_input, observe_native_ordinals=attempts.append)
+                self.assertEqual(attempts, [9 if first_read else 3])
+                self.assertEqual(len(result.result.competition_scopes), 2)
+
+    @staticmethod
+    def _adjacency_case():
         compiled = template(2)
         observations = tuple(edge(f"proof:{index}", value) for index, value in enumerate((10.0, 110.0, 130.0, 230.0)))
         domain = PhaseSourceDomain("lane:test", Box(0, 0, 600, 100), WorkspaceExtent(600, 100), BoundaryAxis.X)
@@ -179,13 +216,7 @@ class TemplatePhaseSourceDomainContractTest(unittest.TestCase):
             next_start_edge_observation_id=observations[2].observation_id,
             signed_gap_interval_px=FiniteInterval.exact(20.0), canonical_signed_gap_px=20.0)
         analysis = SimpleNamespace(unresolved_reason=None, adjacency_facts=(), relations=(relation,), evaluated_adjacency_count=1)
-        with (
-            patch.object(phase_competition, "fit_template_phase", wraps=fit_template_phase) as fits,
-            patch("x5crop.detection.photo_geometry.template_residual.derive_adjacency_relations", return_value=analysis),
-        ):
-            fit_template_phase_candidate_with_adjacency_relations(phase_input)
-        self.assertEqual(fits.call_count, 2)
-        self.assertTrue(all(call.kwargs["source_domain"] is domain for call in fits.call_args_list))
+        return phase_input, analysis
 
 
 if __name__ == "__main__":

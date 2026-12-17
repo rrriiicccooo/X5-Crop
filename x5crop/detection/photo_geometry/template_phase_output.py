@@ -2910,7 +2910,8 @@ def select_proven_phase_output(proof, compartments):
 
 
 def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
-                                native_measurement_parent=None, source_output_count=None) -> CompletePhaseOutputProof | None:
+                                native_measurement_parent=None, source_output_count=None,
+                                native_output_parent=None) -> CompletePhaseOutputProof | None:
     if type(retained_review_bytes) is not int or retained_review_bytes < 0:
         raise ValueError("retained Review bytes must be a nonnegative integer")
     # Resolved single-winner and no-runner cases do not ask for a plural
@@ -2938,7 +2939,7 @@ def build_complete_phase_output(lane, *, retained_review_bytes: int = 0,
             guarded_ordinals=_registered_faces(lane)), material_qualification_bands=qualification_bands,
         guarded_stock_band_id=guarded_stock_band_id,
         native_preparation=ConditionalNativeFramePreparation(lane,native_measurement_parent,
-            source_output_count=source_output_count))
+            source_output_count=source_output_count, native_output_parent=native_output_parent))
 
 
 def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, direct_preparation,

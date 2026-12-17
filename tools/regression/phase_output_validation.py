@@ -786,8 +786,8 @@ def assert_replayed_facts(expected, actual, *, protected_native_ids=None,
     compare(expected, actual, "proof")
 
 
-def _registered_replay_identity_context(lane, read_proof, *, native_compartments=None):
-    names, keys = set(), []
+def _registered_replay_identity_context(lane, read_proof, *, native_compartments=None, frame_keys=()):
+    names, keys = set(), list(frame_keys)
     def collect(value):
         if isinstance(value, str):
             names.add(value)
@@ -1466,13 +1466,28 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
                     + photo_frame_post_gate_retained_byte_bound(batch, attempt))
         if retained != production_live:
             raise ValueError("complete phase production replay changed its actual pre-Gate live parents")
-    with _registered_replay_identity_context(lane, read_proof, native_compartments=raw_compartments):
+    from x5crop.detection.photo_geometry.template_enclosing_support_aperture import unavailable_center_key
+    from x5crop.detection.photo_geometry.template_retained_frame_geometry import retained_frame_parent
+
+    retained_parent = None if production_live is not None else retained_frame_parent(attempt, batch)
+    frame_keys = () if retained_parent is None else tuple(
+        (*unavailable_center_key(p.cross_fit), p.enclosing_support_aperture_authority.authority_id)
+        for p in retained_parent.placements if p.cross_fit.enclosing_support_pair is not None)
+    with _registered_replay_identity_context(lane, read_proof, native_compartments=raw_compartments,
+                                              frame_keys=frame_keys):
         expected = build_complete_phase_output(prepared, retained_review_bytes=retained,
-            native_measurement_parent=batch, source_output_count=source_output_count)
+            native_measurement_parent=batch, source_output_count=source_output_count,
+            native_output_parent=attempt if production_live is None else None)
         if production_live is not None:
             expected = recover_guarded_phase_output(prepared, expected, production_live)
     native_ids = {str(observation.observation_id) for observation in base.observations}
     native_ids.update(raw["observation_id"] for raw in lane["observations"]["raw_top_bottom_lines"])
     native_ids.update(scope["fitted_observation"]["observation_id"]
         for scope in lane["cross_registration_work"]["local_refinement_scopes"] if scope["fitted_observation"] is not None)
-    assert_replayed_facts(typed_read_model(expected), value, protected_native_ids=native_ids)
+    preserved = {key[2] for key in frame_keys}
+    if retained_parent is not None:
+        preserved.update(o.geometry_id for o in retained_parent.output_footprints)
+        preserved.update(m.geometry_id for o in retained_parent.output_footprints for m in o.members)
+    allocated = () if retained_parent is None else ('common-h-footprint',)
+    assert_replayed_facts(typed_read_model(expected), value, protected_native_ids=native_ids,
+                          additional_allocated_prefixes=allocated, preserved_ids=preserved)

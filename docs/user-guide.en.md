@@ -492,6 +492,9 @@ Pixels that cannot be confirmed as background stay within the protected area.
 Verified film stock and original image content from both neighboring photos can also rule out a proposed starting edge inside an image.
 When there are more dark bands than expected gaps, the program can check photo order from both ends of the strip.
 Darkness alone cannot establish a crop boundary.
+If checking adjacent photos reveals uncertainty about their order, the program can still examine the
+gaps in the original scan. When several top and bottom edges are plausible for one photo, it checks
+whether the fixed crop protects the image for each pair. Unresolved scans go to Review.
 When shadows resemble the film base, the program compares both sides of the gap along several scan lines.
 If image detail at the gap could belong to either photo, it includes that detail in the area protected for both.
 Once a gap is confirmed, the program can measure the width of the photos on both sides and take extra

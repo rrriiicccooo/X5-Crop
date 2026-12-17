@@ -969,7 +969,8 @@ def reconstruct_photo_geometry(
         complete = lane.complete_phase_output
         if complete is None and complete_phase_validation_requested:
             complete = build_complete_phase_output(lane.prepared, retained_review_bytes=retained,
-                    native_measurement_parent=lane.photo_frame_cross, source_output_count=resolved.output_slot_count)
+                    native_measurement_parent=lane.photo_frame_cross, source_output_count=resolved.output_slot_count,
+                    native_output_parent=lane.photo_frame_output_attempt)
         complete_peak = 0 if complete is None or lane.complete_phase_live_bytes is not None else complete.peak_temporary_bytes
         evidence_lanes.append(replace(lane, independent_phase_review=independent, source_native_size_review=sized,
             native_member_review=members,

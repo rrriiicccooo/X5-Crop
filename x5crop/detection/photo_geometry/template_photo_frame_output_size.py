@@ -318,13 +318,17 @@ def native_photo_output_size_donors(batch):
 
 
 def native_photo_frame_output_size_bounds(batch):
+    return native_photo_frame_output_size_work(batch)[0]
+
+
+def native_photo_frame_output_size_work(batch):
     """Reserve complete parent indexing and same-reference donor measurement.
 
     All assessments and bindings are counted before any donor is chosen. The
     full registered raw universe bounds the maps used to check provenance.
     No pixel reads, extra Cross fits, or alternative representatives occur.
     """
-    visits = retained = 0
+    visits = retained = excluded_projections = 0
     for assessment in batch.assessments:
         observations = assessment.registration.registered.observations
         raw_count = len(assessment.registration.original_transition_ids)
@@ -332,11 +336,17 @@ def native_photo_frame_output_size_bounds(batch):
         member_count = len(members)
         visits += 512 + 128 * (len(observations) + raw_count + member_count)
         retained += 4096 + 256 * (len(observations) + raw_count + member_count)
+        # Keep the original complete source reservation. For conditional
+        # replay only count donor projections the metrology owner can start.
+        excluded = member_count != 1 or assessment.competition.status != CrossFitStatus.RESOLVED
         for fit in members:
             trace_count = sum(len(binding.effective_trace_coordinates_px)
                               for binding in fit.direct_bindings)
             vertex_count = sum(_native_projection_size_bound(binding,binding.native_continuity_constraint)
                                for binding in fit.direct_bindings)
-            visits += 128 * (1 + trace_count) * (8 + vertex_count)
+            projection_bound = 128 * (1 + trace_count) * (8 + vertex_count)
+            visits += projection_bound
+            if excluded:
+                excluded_projections += projection_bound
             retained += 4096 + 256 * (trace_count + vertex_count)
-    return 4096 + visits, 16384 + retained
+    return (4096 + visits, 16384 + retained), 4096 + visits - excluded_projections

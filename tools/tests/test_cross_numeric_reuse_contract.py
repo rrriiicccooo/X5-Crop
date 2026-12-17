@@ -22,7 +22,7 @@ from x5crop.detection.photo_geometry.template_aspect_ratio_model import (
     ApertureAspectRatioFailureKind,
 )
 from x5crop.detection.photo_geometry.template_cross_model import (
-    CrossFitStatus,
+    CrossFailureKind, CrossFitStatus,
 )
 from x5crop.detection.photo_geometry.template_cross import (
     resolved_cross_aperture_authority,
@@ -139,6 +139,36 @@ class CrossNumericReuseContractTest(unittest.TestCase):
         )
         self.assertEqual(result.membership_coverage, parent.membership_coverage)
         self.assertGreater(work.charged_work_units, 0)
+
+    def test_complete_alternatives_reuse_all_members_without_consuming_the_presentation_fit(self):
+        batch, _ = _produce_frame(_frame_fixture(alternate_top=4.0, bridge=(60, 70)))
+        parent = batch.assessments[0]
+        self.assertTrue(parent.competition.conditional_fit_groups)
+        self.assertGreater(len(parent.member_fits), 1)
+        original = parent.cross_input.aperture_aspect_ratio_authority
+        competition = replace(parent.competition, status=CrossFitStatus.UNRESOLVED, winner_basis=None,
+            reason="several complete input fits", failure_kind=CrossFailureKind.NON_EQUIVALENT_FITS,
+            aperture_aspect_ratio_authority=original)
+        parent = replace(parent, competition=competition)
+        current = replace(original, authority_id="aspect:conditional-current")
+        inputs = replace(parent.cross_input, aperture_aspect_ratio_authority=current)
+        with patch("x5crop.detection.photo_geometry.template_cross_numeric_reuse.resolved_cross_aperture_authority",
+                   side_effect=AssertionError("no single fit owns H")):
+            result = reuse_frame_cross_numbers(parent, inputs, MemberNumericWork(REUSE_WORK_LIMIT))
+        self.assertIsNotNone(result)
+        self.assertEqual(result.competition.status, CrossFitStatus.UNRESOLVED)
+        self.assertIs(result.competition.aperture_aspect_ratio_authority, current)
+        self.assertEqual(result.competition, replace(competition, aperture_aspect_ratio_authority=current))
+        self.assertEqual(result.member_fits, parent.member_fits)
+        self.assertEqual(result.group_member_indices, parent.group_member_indices)
+        self.assertEqual(result.enclosing_member_indices, parent.enclosing_member_indices)
+        self.assertEqual(result.membership_coverage, parent.membership_coverage)
+        fewer = replace(inputs, maximum_evaluated_fits=inputs.maximum_evaluated_fits-1)
+        self.assertIsNone(reuse_frame_cross_numbers(parent, fewer, MemberNumericWork(REUSE_WORK_LIMIT)))
+        with self.assertRaises(MemberNumericWorkBoundExceeded):
+            reuse_frame_cross_numbers(parent, inputs, MemberNumericWork(1))
+        with self.assertRaises(ValueError):
+            replace(parent, member_fits=parent.member_fits[:-1])
 
     def test_any_real_scoped_input_change_rejects_reuse_without_normalization(self):
         parent = self.parent

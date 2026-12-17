@@ -316,6 +316,17 @@ class CompletePhaseOutputContractTest(unittest.TestCase):
             with self.subTest(actual=actual), self.assertRaisesRegex(ValueError, "physical facts changed"):
                 assert_replayed_facts(expected, actual)
 
+    def test_replay_only_renames_new_conditional_outputs_bijectively(self):
+        kwargs = dict(additional_allocated_prefixes=("common-h-footprint",),
+                      preserved_ids={"common-h-footprint:1"})
+        def outputs(*ids):
+            return [f"common-h-footprint:{i}" for i in ids]
+        expected = outputs(1, 2, 2, 3)
+        assert_replayed_facts(expected, outputs(1, 4, 4, 5), **kwargs)
+        for changed in ((6, 4, 4, 5), (1, 1, 1, 5), (1, 4, 5, 6), (1, 4, 4, 4)):
+            with self.subTest(ids=changed), self.assertRaisesRegex(ValueError, "physical facts changed"):
+                assert_replayed_facts(expected, outputs(*changed), **kwargs)
+
     def test_work_receipt_does_not_allow_a_second_member_search(self):
         with self.assertRaisesRegex(ValueError, "single reconstruction"):
             PhaseMemberOutputWork(late_projection_count=2)

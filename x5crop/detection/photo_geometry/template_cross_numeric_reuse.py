@@ -9,7 +9,7 @@ from dataclasses import fields, replace
 
 from .template_aspect_ratio_model import ApertureAspectRatioAuthority
 from .template_cross import resolved_cross_aperture_authority
-from .template_cross_model import CrossFitStatus, TemplateCrossInput
+from .template_cross_model import CrossFailureKind, CrossFitStatus, TemplateCrossInput
 from .template_cross_numeric_work import frame_cross_replay_work_bound, frame_cross_aperture_authority_work_bound
 from .template_member_numeric_work import exact_frozen_value_equal, member_numeric_work_scope
 from .template_photo_frame_cross import PhotoFrameCrossAssessment
@@ -30,8 +30,13 @@ def exact_aspect_numeric_inputs(first, second, work):
 def reuse_frame_cross_numbers(parent, current_input, work):
     """Return no result unless every scoped numerical input is exactly equal."""
     if (not isinstance(parent, PhotoFrameCrossAssessment) or not isinstance(current_input, TemplateCrossInput)
-            or parent.competition.status != CrossFitStatus.RESOLVED or parent.competition.best is None
-            or parent.member_fits is None):
+            or parent.competition.best is None or not parent.member_fits
+            or parent.material_refutations or parent.edge_refutations or parent.independently_measured_enclosing_edges):
+        return None
+    multiple = (parent.competition.status == CrossFitStatus.UNRESOLVED
+        and parent.competition.failure_kind == CrossFailureKind.NON_EQUIVALENT_FITS
+        and len(parent.member_fits) > 1 and parent.membership_coverage is not None)
+    if parent.competition.status != CrossFitStatus.RESOLVED and not multiple:
         return None
     previous_input = parent.cross_input
     members = tuple(field for field in fields(previous_input) if field.init)
@@ -43,15 +48,20 @@ def reuse_frame_cross_numbers(parent, current_input, work):
                  else exact_frozen_value_equal(first, second, work))
         if not equal:
             return None
-    best = parent.competition.best
-    work.charge(frame_cross_aperture_authority_work_bound(
-        previous_input.aperture_aspect_ratio_authority,best,work),'materialization')
-    previous_authority = resolved_cross_aperture_authority(previous_input.aperture_aspect_ratio_authority, best)
+    def rebuild(inputs):
+        authority = inputs.aperture_aspect_ratio_authority
+        if multiple:
+            # An unresolved set cannot consume a direct H or a ratio
+            # selected by its presentation fit. Keep the caller's facts.
+            return authority
+        best = parent.competition.best
+        work.charge(frame_cross_aperture_authority_work_bound(authority,best,work),'materialization')
+        return resolved_cross_aperture_authority(authority, best)
+
+    previous_authority = rebuild(previous_input)
     if not exact_frozen_value_equal(previous_authority, parent.competition.aperture_aspect_ratio_authority, work):
         return None
-    work.charge(frame_cross_aperture_authority_work_bound(
-        current_input.aperture_aspect_ratio_authority,best,work),'materialization')
-    authority = resolved_cross_aperture_authority(current_input.aperture_aspect_ratio_authority, best)
+    authority = rebuild(current_input)
     if not exact_aspect_numeric_inputs(previous_authority, authority, work):
         return None
     # The complete original group/conditional/enclosing set stays intact.
