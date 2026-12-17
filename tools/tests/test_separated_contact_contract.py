@@ -77,7 +77,7 @@ class SeparatedLinkTest(unittest.TestCase):
         contact = self.face(68)
         hits = dict.fromkeys(range(3), contact.contacts)
         line = Row(reference_trace_px=40., vertices=((67.5, 0.),))
-        identity = ObservationId("edge:1")
+        identity = contact.edge_id
         points = {ObservationId(f"point:{t}"): Row(transition_id=ObservationId(f"point:{t}"),
             query_id="same", trace_coordinate_px=t, polarity=1, canonical_coordinate_px=67.5, gradient_z=6.,
             tone_z=5., left_tone_mean=4., right_tone_mean=50., localization_interval_px=FiniteInterval(66., 69.))
@@ -104,8 +104,11 @@ class SeparatedLinkTest(unittest.TestCase):
         parent = ObservationId("scene:pair")
         a, b = Box(31, 0, 49, 18), Box(31, 18, 49, 36)
         row = (3, 40, parent, a, 1)
-        generator = np.random.default_rng(603)
-        texture = generator.integers(9000, 58000, size=(36, 18, 3), dtype=np.uint16)
+        # A central bright square supplies gradients on both axes in each
+        # registered cell. Random fine grain may average out on the 4x4 grid.
+        texture = np.full((36, 18, 3), 9000, dtype=np.uint16)
+        for start in (0, 18):
+            texture[start+5:start+13, 5:13] = 50000
 
         def run(data):
             encoded = {a: _rgb_bytes(data[:18]), b: _rgb_bytes(data[18:])}
@@ -115,6 +118,8 @@ class SeparatedLinkTest(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(selected.ray.scene_parent_id, parent)
         self.assertEqual(selected.ray.cell, Box(31, 0, 49, 36))
+        with self.assertRaises(ValueError):
+            replace(selected, bands=(Box(31, 0, 40, 18), Box(39, 18, 49, 36)))
         self.assertIsNone(run(np.full_like(texture, 9000)))
         split = texture.copy()
         split[:18, 10:] = 100
