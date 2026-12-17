@@ -6,7 +6,10 @@ import math
 import numpy as np
 
 from ...domain import ObservationId
-from .model import BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .model import (
+    BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS, NATIVE_CODE,
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT,
+)
 from .native_aperture_raster import (
     _material_bands, _scene_candidate_cells, _scene_cells, reserve_scene_color_reads,
     reserve_scene_inventory, stock_reference_sampling,
@@ -70,6 +73,7 @@ from .native_terminal_strip_texture import TerminalStripTexture, measure_termina
 from .native_regional_stripe import RegionalStripeFace, regional_stripe_faces
 from .native_short_end import ShortEndRead
 from .native_interior_pair import InteriorPairRead, measure_interior_pair
+from .native_transverse_strip import TransverseShoulder, transverse_plan
 from .native_sustained_stock import (
     SustainedStockRead, measure_sustained_stock, stripe_workspace, sustained_stock_plan,
 )
@@ -126,18 +130,27 @@ class ConnectedDividerOrdinalRead:
     short_end: ShortEndRead | None = None
     sustained_stock: SustainedStockRead | None = None
     interior_pair: InteriorPairRead | None = None
+    transverse_shoulders: tuple[TransverseShoulder, ...] = ()
 
     def __post_init__(self):
         if self.interior_pair is not None and (self.sustained_stock is None
                 or self.interior_pair.first_ordinal >= len(self.divider_rgb_hex)):
             raise ValueError("interior pair lost its enclosing optical walls")
+        if self.transverse_shoulders and (
+                self.sustained_stock is None or self.interior_pair is not None or self.ordered_literal_origins
+                or self.paired_origins != (self.stock.observation_id,) or self.paired_texture is not None
+                or len(self.transverse_shoulders) < 2*SPATIAL_SUPPORT_REGION_COUNT
+                or len({s.trace for s in self.transverse_shoulders}) != len(self.transverse_shoulders)):
+            raise ValueError("transverse strip requires a unique original donor and complete scene chains")
         if self.sustained_stock is not None and (
-                len(self.ordered_literal_origins) != 1 or self.bounded_scene_read is None
+                (not self.transverse_shoulders and len(self.ordered_literal_origins) != 1)
+                or self.bounded_scene_read is None
                 or len(self.divider_rgb_hex) != len(self.sustained_stock.cores)
                 or self.raster_contacts or self.exact_exterior_anchors or self.connected_rails is not None
                 or self.width is not None or self.terminal_width is not None or self.terminal_height is not None
                 or self.literal_coverage is not None or self.interior_stock_faces or self.raw_guards
-                or self.paired_origins or self.terminal_strip_spans or self.raster_local_faces):
+                or bool(self.paired_origins) != bool(self.transverse_shoulders)
+                or self.terminal_strip_spans or self.raster_local_faces):
             raise ValueError("sustained stock requires one registered origin and independent optical walls")
         if self.terminal_texture is not None and (
                 not self.terminal_strip_spans or self.paired_texture is not None
@@ -581,12 +594,20 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         runs = stock_candidate_runs(query, shape, stock, stripe_medians, minimum_length=minimum_length,
                                     row_intervals=stripe_intervals, trace_search_radius=search_radius)
+    shoulders = ()
+    sustained = ()
     if transverse and not transverse_stock_contrast(query, template.frame_width_px, windows, stock_colors,
                                                      stripe_intervals, stripe_medians, work):
-        return None
+        if (work.exhausted or len(paired_origins) != 1 or terminal_stock is not None or not edges
+                or any(e.reference_trace_px != (shape[1]-1)*.5 for e in edges)):
+            return None
+        plan = transverse_plan(query, shape, template, stock, stock_colors, stripe_intervals, stripe_medians,
+                               maximum_gap, GuardedDividerEvidenceWork(work, *scope_work))
+        if plan is None:
+            return None
+        runs, sustained, shoulders = plan
     spans = tuple((first, past) for first, past in runs
                   if width <= first < past <= shape[0] - width and past - first <= maximum_gap)
-    sustained = ()
     if profile is not None and edges and all(e.reference_trace_px == (shape[1]-1)*.5 for e in edges):
         sustained = sustained_stock_plan(query, shape, template, spans, windows, short, stripe_intervals[0][0],
             profile, maximum_gap, GuardedDividerEvidenceWork(work, *scope_work))
@@ -709,10 +730,14 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 or any(c.clipped or c.narrow_exterior or c.second_exterior_depths for c in raster_contacts)):
             return None
         additional = GuardedDividerEvidenceWork(work, *scope_work)
+        matched = None
+        if shoulders:
+            ceiling = np.min([side.outward_rgb_minimum for wall in walls for side in wall.sides], axis=0)
+            matched = (stock, cores, divider_rgbs, shape, ceiling.astype(np.int32))
         scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
             occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
             replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins),
-            include_wall_midpoints=bool(end_spans), separate_leader=separate_leader)
+            include_wall_midpoints=bool(end_spans), separate_leader=separate_leader, matched_stock=matched)
         if scene is None:
             return None
         scene_read, cells, partition = scene
@@ -743,20 +768,23 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if sustained:
             result = measure_sustained_stock(source, shape, query, template, occupancy, scene_read,
                 partition, walls, stock, runs, cores, divider_rgbs, additional,
-                replay=None if replay is None else replay.sustained_stock)
+                replay=None if replay is None else replay.sustained_stock, transverse=bool(shoulders))
             if result is None:
                 return None
             measurement, expanded_partition = result
-            pair = measure_interior_pair(source, shape, query, template, stock, walls, measurement, profile,
-                stripe_intervals[0][0], additional, cross_traces, scene=partition,
-                replay=None if replay is None else replay.interior_pair)
+            pair = None
+            if not shoulders:
+                pair = measure_interior_pair(source, shape, query, template, stock, walls, measurement, profile,
+                    stripe_intervals[0][0], additional, cross_traces, scene=partition,
+                    replay=None if replay is None else replay.interior_pair)
             partition = expanded_partition
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
                 allow_scene_role_refutation=False)
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, ordered_literal_origins=literal_origins,
-                sustained_stock=measurement, interior_pair=pair)
+                sustained_stock=measurement, interior_pair=pair, paired_origins=paired_origins,
+                transverse_shoulders=shoulders)
             return read, (), partition, roles
         from .native_terminal_partition_size import (
             measure_terminal_partition_width, measure_terminal_partition_height, terminal_photo_witnesses,

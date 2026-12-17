@@ -9,6 +9,7 @@ from .native_aperture_raster import (
 )
 from .native_compartment_work import NativeCompartmentStage
 from .native_material_compartments import NativeMaterialPartition, observe_material_partition
+from .native_transverse_strip import MatchedStockCell, matched_region_cell
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +19,7 @@ class NativePartitionSceneRead:
     measured_indices: tuple[int, ...]
     original_medians: tuple[tuple[Box, ObservationId, tuple[float, float, float]], ...]
     shared_wall_cells: tuple[tuple[int, int], ...] = ()
+    matched_cell: MatchedStockCell | None = None
 
 
 def _scene_representatives(geometry, cells, footprints, traces):
@@ -102,7 +104,7 @@ def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=())
 
 def measure_partition_scene_inventory(source, shape, barriers, occupancy, query, planes, template, work, *,
                                       replay=None, replay_colors=None, retain_wall_contacts=False,
-                                      include_wall_midpoints=False, separate_leader=False):
+                                      include_wall_midpoints=False, separate_leader=False, matched_stock=None):
     """Read all uncertain cells and confirm independent scenes within each proved compartment."""
     if not reserve_scene_inventory(work, occupancy.occupied_cell_count, retain_inventory=True):
         return None
@@ -167,6 +169,7 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
             return None
     missing = {divmod(i, SPATIAL_SUPPORT_REGION_COUNT) for i, bank in enumerate(representatives)
                if not any(cells[index] in verified for index in bank)}
+    matched = None
     if missing:
         visits = 4096 + 64 * len(cells)
         memory = 4096 + 96 * len(cells)
@@ -175,16 +178,22 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
         measured = set(indices)
         remaining = tuple(index for i, part in enumerate(geometry.compartments) for index in part.witness_indices
                           if index not in measured and (i, footprints[index][1]) in missing)
-        if not remaining:
+        if not remaining and matched_stock is None:
             return None
-        observed += original_read(remaining)
+        if remaining:
+            observed += original_read(remaining)
         indices += remaining
         if len(colors) != len(indices):
             return None
+        if matched_stock is not None:
+            matched = matched_region_cell(source, query, geometry, cells, indices, colors, observed,
+                matched_stock, work, None if replay is None else replay.matched_cell)
+            if matched is not None:
+                observed += ((matched.box, matched.region, matched.parent),)
     partition = _retain_measured_scenes(geometry, cells, indices, observed, work, shared)
     if partition is None:
         return None
-    recorded = NativePartitionSceneRead(geometry, representatives, indices, tuple(colors), shared)
+    recorded = NativePartitionSceneRead(geometry, representatives, indices, tuple(colors), shared, matched)
     if source is None and recorded != replay:
         raise ValueError("native stock partition changed its original RGB scheduling or geometry")
     return recorded, observed, partition

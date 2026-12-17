@@ -112,6 +112,7 @@ def _recorded_role_variants(parent, member):
 def _validate_partition_anchors(lane, proof, divider, read_proof):
     from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
         InteriorGapConflict, InteriorPairConflict, pair_scratch, refute_interior_pair,
+        TransverseCellConflict, refute_transverse_cell,
     )
     from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
@@ -123,12 +124,15 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     reserved = divider is not None and divider.roles.reserved_prefix
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
-                                InteriorPairConflict, InteriorGapConflict))
+                                InteriorPairConflict, InteriorGapConflict, TransverseCellConflict))
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))]
     if not claims:
         return
     pair = None if divider is None or divider.connected_optical is None else divider.connected_optical.interior_pair
-    if divider is None or not (divider.roles.connected_scene_sides or divider.roles.reserved_prefix or pair is not None):
+    transverse = (divider is not None and divider.connected_optical is not None
+                  and divider.connected_optical.transverse_shoulders)
+    if divider is None or not (divider.roles.connected_scene_sides or divider.roles.reserved_prefix
+                               or pair is not None or transverse):
         raise ValueError("partition anchor lost its complete connected scene evidence")
     with source_identity_scope():
         data = _registered_raster_inputs(None, lane, read_proof)
@@ -138,6 +142,14 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     for member, claim in claims:
         variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
+        if isinstance(claim, TransverseCellConflict):
+            if not transverse:
+                raise ValueError("scene conflict requires the complete transverse strip")
+            expected, _ = refute_transverse_cell(divider, variants, data.source_edges, guard,
+                                                 member.work.native_compartment_check_work_units)
+            if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
+                raise ValueError("transverse conflict changed its anchor, registered cell or work")
+            continue
         if isinstance(claim, (InteriorPairConflict, InteriorGapConflict)):
             if pair is None or pair.evidence is None:
                 raise ValueError("interior pair conflict requires both original widths")

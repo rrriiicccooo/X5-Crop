@@ -208,6 +208,104 @@ def _possible(fits, index, contact, guard, direction, reach):
     return True
 
 
+def _registration_sites(anchors, edges):
+    if not anchors or any(b.observation_id not in edges for b in anchors):
+        return 0
+    return sum(24+len(edges[b.observation_id].transition_ids)
+                +(len(edges[b.observation_id].physical_line_region.vertices)
+                  if edges[b.observation_id].physical_line_region is not None else 0)
+                +(len(b.line_evidence.effective_physical_line_region.vertices)
+                  if b.line_evidence is not None and b.line_evidence.effective_physical_line_region is not None else 0)
+                for b in anchors)
+
+
+@dataclass(frozen=True, slots=True)
+class TransverseCellConflict:
+    role_index: int
+    direction: int
+    observation_id: ObservationId
+    scene_id: ObservationId
+    cell: Box
+    projection: FiniteInterval
+    maximum_span_px: float
+    guard_px: int
+
+    def __post_init__(self):
+        if (self.role_index < 0 or self.direction not in (-1, 1) or not self.observation_id
+                or not self.scene_id or self.scene_id == self.observation_id or not self.cell.valid()
+                or not math.isfinite(self.maximum_span_px) or self.maximum_span_px <= 0 or self.guard_px <= 0
+                or not _misses_cell(self.role_index, self.direction, self.cell, self.projection,
+                                    self.maximum_span_px, self.guard_px)):
+            raise ValueError("recorded photo edge can still cover the measured scene cell")
+
+
+def _misses_cell(index, direction, box, projection, maximum, guard):
+    # A cell only proves that some scene lies in its footprint. Include
+    # the whole pixel cell, both transition guards and the widest photo.
+    high = bool(index % 2) == (direction > 0)
+    lo = box.top-.5 - (0. if high else maximum) - 2*guard
+    hi = box.bottom-.5 + (maximum if high else 0.) + 2*guard
+    return projection.maximum + 1e-7 < lo or projection.minimum - 1e-7 > hi
+
+
+def refute_transverse_cell(divider, fits, edges, guard, limit):
+    """Use the independent ordered chains only against a persistent measured edge."""
+    optical = divider.connected_optical
+    if not fits or not optical.transverse_shoulders or not optical.sustained_stock or guard <= 0:
+        return None, 0
+    count = len(divider.roles.compartments)
+    direction = divider.direction
+    chains = optical.sustained_stock.chains
+    work = 256*count*len(fits)
+    if work > limit:
+        return None, 0
+    if (direction != divider.roles.direction or len(chains) != 2 or any(len(row) != count for row in chains)
+            or any(f.template.direction != direction or f.template.count != count for f in fits)):
+        return None, work
+    width = max(max(f.template.frame_width_px.maximum, f.pitch_fit.frame_width_px.maximum) for f in fits)
+    reach = width/math.cos(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    candidates = []
+    for index, binding in enumerate(fits[0].role_bindings):
+        if binding is None or any(f.role_bindings[index] is None
+                or f.role_bindings[index].use != SequenceBindingUse.PHASE_ANCHOR
+                or f.role_bindings[index].observation_id != binding.observation_id for f in fits):
+            continue
+        ordinal = index//2 if direction > 0 else count-1-index//2
+        for chain in chains:
+            ray = chain[ordinal]
+            if all(_misses_cell(index, direction, ray.cell, f.model_full_role_intervals_px[index],
+                                reach, guard) for f in fits):
+                candidates.append((index, binding.observation_id, ray))
+    if not candidates:
+        return None, work
+    anchors = tuple(b for f in fits for b in f.role_bindings if b is not None)
+    sites = _registration_sites(anchors, edges)
+    if not sites or 32768+512*sites > pair_scratch(divider):
+        return None, work
+    cost = 128*sites*(1+len(candidates))
+    if work+cost > limit:
+        return None, work
+    work += cost
+    reference = (divider.source_shape[1]-1)*.5
+    registered = _registered(fits, divider.roles.positions_by_transition, edges, reference)
+    if registered is None:
+        return None, work
+    plans, slope = registered
+    reach = width * math.hypot(1., slope)
+    for index, identity, ray in candidates:
+        locations = []
+        for f, group in zip(fits, plans, strict=True):
+            locations.append((reference, f.model_full_role_intervals_px[index]))
+            for i, positions, lo, hi in group:
+                if i == index:
+                    locations.extend((t, FiniteInterval(span.minimum+lo, span.maximum+hi)) for t, span in positions)
+        projection = project_cell_box(_angular_envelope(locations, slope), slope, ray.cell)
+        if _misses_cell(index, direction, ray.cell, projection, reach, guard):
+            return TransverseCellConflict(index, direction, identity, ray.scene_parent_id, ray.cell,
+                                          projection, reach, guard), work
+    return None, work
+
+
 def refute_interior_pair(divider, fits, edges, guard, limit):
     pair = divider.connected_optical.interior_pair
     count = len(divider.roles.compartments)
@@ -233,14 +331,9 @@ def refute_interior_pair(divider, fits, edges, guard, limit):
     if not pending and not shared:
         return None, work
     anchors = tuple(b for f in fits for b in f.role_bindings if b is not None)
-    if not anchors or any(b.observation_id not in edges for b in anchors):
+    sites = _registration_sites(anchors, edges)
+    if not sites:
         return None, work
-    sites = sum(24+len(edges[b.observation_id].transition_ids)
-                +(len(edges[b.observation_id].physical_line_region.vertices)
-                  if edges[b.observation_id].physical_line_region is not None else 0)
-                +(len(b.line_evidence.effective_physical_line_region.vertices)
-                  if b.line_evidence is not None and b.line_evidence.effective_physical_line_region is not None else 0)
-                for b in anchors)
     traces = len(divider.roles.compartments[0].original_trace_bounds)
     cost = 128*(sites+count*len(anchors)+(5 if shared else 1)*traces**2)
     if work+cost > limit or 32768+512*sites > pair_scratch(divider):

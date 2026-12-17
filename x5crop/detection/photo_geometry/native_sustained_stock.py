@@ -191,12 +191,14 @@ def _expand_partition(partition, chains, reach):
 
 
 def measure_sustained_stock(source, shape, query, template, occupancy, inventory, partition, walls,
-                            stock, runs, cores, blocks, work, *, replay=None):
+                            stock, runs, cores, blocks, work, *, replay=None, transverse=False):
     """Only actual two-sided stock walls and independent full-raster photo separations establish order."""
     parts = inventory.geometry.compartments
     count = len(parts)
     width = template.frame_width_px
-    if (count != template.count or len(walls) != count-1 or inventory.shared_wall_cells or partition.unassigned
+    if (count != template.count or len(walls) != count-1
+            or not transverse and (inventory.shared_wall_cells or partition.unassigned)
+            or len(inventory.shared_wall_cells) != len(partition.unassigned)
             or any(p.source_normal_extent_px.width < width.minimum for p in parts)
             or any(len(w.sides) != 2 for w in walls)):
         return None
@@ -232,6 +234,10 @@ def measure_sustained_stock(source, shape, query, template, occupancy, inventory
     chains = tuple(separated_scene_rays(rays, count, maximum, shape[1], guard, reverse=reverse)
                    for reverse in (False, True))
     if not all(chains) or len({r.scene_parent_id for chain in chains for r in chain}) != 2*count:
+        return None
+    if transverse and inventory.matched_cell is not None and any(
+            r.scene_parent_id == inventory.matched_cell.parent or r.cell == inventory.matched_cell.box
+            for chain in chains for r in chain):
         return None
     expanded = _expand_partition(partition, chains, reach)
     if expanded is None:
