@@ -114,7 +114,7 @@ def _recorded_role_variants(parent, member):
 def _validate_partition_anchors(lane, proof, divider, read_proof):
     from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
         InteriorGapConflict, InteriorPairConflict, pair_scratch, refute_interior_pair,
-        TransverseCellConflict, TransverseContactConflict, refute_transverse_cell,
+        TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
     )
     from x5crop.detection.photo_geometry.native_reserved_role import ReservedRoleConflict, refute_reserved_role
     from x5crop.detection.photo_geometry.model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as spec
@@ -133,8 +133,10 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     pair = None if divider is None or divider.connected_optical is None else divider.connected_optical.interior_pair
     transverse = (divider is not None and divider.connected_optical is not None
                   and (divider.connected_optical.transverse_shoulders or divider.connected_optical.interleaved_chains))
+    departures = (divider is not None and divider.connected_optical is not None
+                  and divider.connected_optical.strip_departures is not None)
     if divider is None or not (divider.roles.connected_scene_sides or divider.roles.reserved_prefix
-                               or pair is not None or transverse):
+                               or pair is not None or transverse or departures):
         raise ValueError("partition anchor lost its complete connected scene evidence")
     with source_identity_scope():
         data = _registered_raster_inputs(None, lane, read_proof)
@@ -151,6 +153,14 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
                                                  member.work.native_compartment_check_work_units)
             if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
                 raise ValueError("transverse conflict changed its anchor, registered cell or work")
+            continue
+        if isinstance(claim, TransverseContactConflict) and claim.strip_wall_ordinal is not None:
+            if not departures:
+                raise ValueError("strip conflict lost its original measurements")
+            expected, _ = refute_strip_departure(divider, variants, data.source_edges, guard,
+                                                member.work.native_compartment_check_work_units)
+            if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
+                raise ValueError("strip contact lost its two chains or a signed original trace")
             continue
         if isinstance(claim, (InteriorPairConflict, InteriorGapConflict, TransverseContactConflict)):
             if pair is None or pair.evidence is None:

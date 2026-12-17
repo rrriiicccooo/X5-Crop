@@ -244,6 +244,11 @@ def _profiles(source, ranges, step, traces, radii, intervals, original, saved):
     n = len(traces)
     length = sum(b-a for a, b in intervals)
     previous = np.frombuffer(bytes.fromhex(original), dtype='<u4').reshape(n, length, 3)
+    return profile_batches(source, ranges, step, traces, radii, intervals, previous, saved)
+
+
+def profile_batches(source, ranges, step, traces, radii, intervals, previous, saved):
+    n = len(traces)
     pieces, batches = [], []
     cursor = 0
     for first, past in ranges:

@@ -49,6 +49,7 @@ from .native_optical_exterior import _signed_cuts, replay_optical_signed_cuts
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_partition_width import measure_partition_width
 from .native_stripe_face import StripeFace, measure_stripe_partition
+from .native_strip_departure import StripDepartureRead, measure_strip_departures
 from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
@@ -138,6 +139,7 @@ class ConnectedDividerOrdinalRead:
     interior_pair: InteriorPairRead | None = None
     transverse_shoulders: tuple[TransverseShoulder, ...] = ()
     interleaved: InterleavedShoulderRead | None = None
+    strip_departures: StripDepartureRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -147,6 +149,11 @@ class ConnectedDividerOrdinalRead:
         return tuple(tuple(texture.confirmed[i] for i in row) for row in texture.strip_chain_sites)
 
     def __post_init__(self):
+        if self.strip_departures is not None and (
+                self.paired_strip is None and self.interleaved is None
+                or self.paired_texture is None or not self.paired_texture.strip_chains
+                or any(f.role_index > 2*len(self.divider_rgb_hex) for f in self.strip_departures.faces)):
+            raise ValueError("strip departures need both complete photo chains and their original walls")
         if self.interleaved is not None and (
                 self.paired_origins != (self.stock.observation_id,) or self.ordered_literal_origins
                 or self.sustained_stock is not None or self.paired_strip is not None or self.raster_contacts
@@ -857,12 +864,16 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             texture = measure_paired_interiors(source, shape, query, template, occupancy, paired_strip, stock, stock_colors,
                 hull, walls, divider_rgbs, scene_read, additional, None if replay is None else replay.paired_texture,
                 transverse_cores=cores if interleaved is not None else ())
+            departures = None
+            if texture is not None and texture.strip_chains and template.direction == 1:
+                departures = measure_strip_departures(source, shape, query, walls, stripe_intervals, stripe_medians,
+                    hull, maximum_gap, additional, None if replay is None else replay.strip_departures)
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
                 tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
                 allow_scene_role_refutation=False)
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, paired_origins=paired_origins, paired_strip=paired_strip,
-                paired_texture=texture, interleaved=interleaved)
+                paired_texture=texture, interleaved=interleaved, strip_departures=departures)
             return read, (), partition, roles
         if separate_leader:
             from .native_reserved_leader import prefix_compartments

@@ -4,7 +4,10 @@ from dataclasses import dataclass
 import math
 
 from ...domain import Box, FiniteInterval, ObservationId
-from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
+from .model import (
+    BoundaryAxis, BoundaryEvidenceState, MINIMUM_INDEPENDENT_SUPPORT_REGIONS,
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, independent_spatial_support_count,
+)
 from .native_guarded_lattice_scene import _anchor_positions, _angular_envelope, _role_transfer, project_cell_box
 from .native_partition_anchor import _reference_range
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -317,12 +320,22 @@ class TransverseContactConflict:
     original_extent: FiniteInterval
     contact_extent: FiniteInterval
     guard_px: int
+    strip_wall_ordinal: int | None = None
 
     def __post_init__(self):
-        if (self.role_index < 2 or not self.observation_id or not self.contact_id
+        first = 2 if self.strip_wall_ordinal is None else 1
+        if (self.role_index < first or not self.observation_id or not self.contact_id
                 or self.observation_id == self.contact_id or self.guard_px <= 0
-                or not _disjoint(self.original_extent, self.contact_extent, self.guard_px)):
+                or not _disjoint(self.original_extent, self.contact_extent, self.guard_px)
+                or self.strip_wall_ordinal is not None and (
+                    type(self.strip_wall_ordinal) is not int or self.strip_wall_ordinal != (self.role_index+1)//2
+                    or not _inward(self.role_index, self.original_extent, self.contact_extent, self.guard_px))):
             raise ValueError("a registered position can still coincide with its measured photo contact")
+
+
+def _inward(index, original, contact, guard):
+    return (original.maximum + 2*guard + 1e-7 < contact.minimum if index % 2
+            else original.minimum - 2*guard - 1e-7 > contact.maximum)
 
 
 def _disjoint(original, contact, guard):
@@ -334,26 +347,63 @@ def _extent(ranges):
     return FiniteInterval(min(r.minimum for r in ranges), max(r.maximum for r in ranges))
 
 
+def refute_strip_departure(divider, fits, edges, guard, limit):
+    optical = divider.connected_optical
+    count = len(divider.roles.compartments)
+    if (not fits or guard <= 0 or divider.direction != 1 or divider.roles.direction != 1
+            or optical is None or optical.strip_departures is None or optical.paired_texture is None
+            or len(optical.paired_texture.strip_chains) != 2):
+        return None, 0
+    cost = 64*(count+len(fits)+1)
+    if cost > limit:
+        return None, 0
+    if (any(len(row) != count for row in optical.paired_texture.strip_chains)
+            or any(f.template.direction != 1 or f.template.count != count or f.adjacency_relations for f in fits)):
+        return None, cost
+    # Each final comparison includes the first model and the measured
+    # region at its reference. An overlap here already rules out a veto.
+    contacts = []
+    for face in optical.strip_departures.faces:
+        i = face.role_index
+        if i < 1 or i > 2*count-2 or fits[0].role_bindings[i] is None:
+            continue
+        line = face.contact.region
+        charge = 32+8*len(line.vertices)
+        if cost+charge > limit:
+            return None, cost
+        cost += charge
+        if _inward(i, fits[0].model_full_role_intervals_px[i], line.project(line.reference_trace_px), guard):
+            contacts.append((i, face.contact_id, face.contact))
+    if not contacts:
+        return None, cost
+    conflict, charge = _check_contacts(divider, fits, edges, guard, limit-cost, contacts, strip=True)
+    return conflict, cost+charge
+
+
 def _contact_conflict(divider, fits, edges, guard, limit):
+    pair = divider.connected_optical.interior_pair
+    contacts = tuple((2*(pair.first_ordinal-1)+k, pair.evidence.separator_material_ids[k], c)
+                     for k, c in enumerate(pair.transverse.contacts))
+    return _check_contacts(divider, fits, edges, guard, limit, contacts, strip=False)
+
+
+def _check_contacts(divider, fits, edges, guard, limit, contacts, *, strip):
     """Only a persistent original edge can contradict a signed physical face.
 
     Compare at the shared reference and on every actual ray. Each domain
     includes its original unsolved intervals as well as the complete region.
     No extrapolation of a two-ray observation is needed to rule out a match.
     """
-    pair = divider.connected_optical.interior_pair
-    contacts = pair.transverse.contacts
     count = len(divider.roles.compartments)
     traces = tuple(t for t, _ in divider.roles.compartments[0].original_trace_bounds)
     reference = (divider.source_shape[1]-1)*.5
     raw = divider.roles.positions_by_transition
-    work = 128*(len(traces)+len(fits)*count)
+    work = (64*(len(traces)+len(contacts)+len(fits)) if strip else 128*(len(traces)+len(fits)*count))
     if work > limit:
         return None, 0
     if not contacts or guard <= 0:
         return None, work
-    for k, contact in enumerate(contacts):
-        role = 2*(pair.first_ordinal-1)+k
+    for role, contact_id, contact in contacts:
         index = role if divider.direction > 0 else 2*count-1-role
         first = fits[0].role_bindings[index]
         if first is None:
@@ -367,12 +417,20 @@ def _contact_conflict(divider, fits, edges, guard, limit):
                 or len(edge.transition_ids) != len(edge.trace_coordinates_px)
                 or len(edge.transition_ids) > len(traces) or len(contact.sites) != len(traces)):
             continue
+        if strip and edge.evidence_state != BoundaryEvidenceState.SUPPORT:
+            continue
         sites = len(edge.transition_ids)
         vertices = len(contact.region.vertices) + len(edge.physical_line_region.vertices)
-        cost = 128*(1+sites+len(fits))*(1+vertices+len(traces))
+        # Affine extrema occur at the outer pixel limits. Every trace
+        # still contributes its own independent raw and contact interval.
+        cost = 32*(16+len(fits)*(8+vertices)+4*len(traces)+3*vertices+12*sites)
         if work+cost > limit or 32768+512*(vertices+sites) > pair_scratch(divider):
             return None, work
         work += cost
+        if strip and (independent_spatial_support_count(traces, edge.trace_coordinates_px)
+                      < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
+                      or not set(edge.trace_coordinates_px).issubset(contact.three_channel_traces)):
+            continue
         bindings = tuple(f.role_bindings[index] for f in fits)
         if any(b is None or b.use != SequenceBindingUse.PHASE_ANCHOR or b.observation_id != key
                or b.line_evidence is None or b.line_evidence.observation_id != key
@@ -383,7 +441,8 @@ def _contact_conflict(divider, fits, edges, guard, limit):
                for b in bindings):
             continue
         rays = tuple(raw.get(t) for t in edge.transition_ids)
-        if (any(r is None or r[0] not in traces for r in rays)
+        by_trace = dict(zip(traces, contact.trace_intervals, strict=True))
+        if (any(r is None or r[0] not in by_trace for r in rays)
                 or tuple(r[0] for r in rays) != edge.trace_coordinates_px
                 or len(set(edge.trace_coordinates_px)) != len(rays)):
             continue
@@ -394,16 +453,18 @@ def _contact_conflict(divider, fits, edges, guard, limit):
         original.extend(b.full_position_interval_px for b in bindings)
         original.extend(f.model_full_role_intervals_px[index] for f in fits)
         measured = [contact.region.project(reference)]
+        for x in (min(edge.trace_coordinates_px)-.5, max(edge.trace_coordinates_px)+.5):
+            original.append(edge.physical_line_region.project(x))
+            measured.append(contact.region.project(x))
         for t, span in rays:
             original.append(span)
-            for x in (t-.5, t+.5):
-                original.append(edge.physical_line_region.project(x))
-                measured.append(contact.region.project(x))
-            measured.append(contact.trace_intervals[traces.index(t)])
+            measured.append(by_trace[t])
         actual, face = _extent(original), _extent(measured)
+        if strip and not _inward(index, actual, face, guard):
+            continue
         if _disjoint(actual, face, guard):
-            return TransverseContactConflict(index, key, pair.evidence.separator_material_ids[k],
-                                             actual, face, guard), work
+            return TransverseContactConflict(index, key, contact_id, actual, face, guard,
+                                             (index+1)//2 if strip else None), work
     return None, work
 
 

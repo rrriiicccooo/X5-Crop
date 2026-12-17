@@ -116,7 +116,7 @@ from .template_member_refutation import PhaseMemberPhysicalRefutation, phase_mem
 from .native_stripe_width import StripeSceneConflict, refute_stripe_start, stripe_window_contains_proof
 from .native_interior_pair_conflict import (
     InteriorGapConflict, InteriorPairConflict, covers_interior_pair, pair_scratch, refute_interior_pair,
-    TransverseCellConflict, TransverseContactConflict, refute_transverse_cell,
+    TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
 )
 from .native_reserved_role import ReservedRoleConflict, refute_reserved_role
 from .template_projection_snapshots import PhaseProjectionSnapshot
@@ -1292,6 +1292,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     scene_partition = None
     pair_partition = None
     transverse_partition = None
+    departure_partition = None
     confirmed_divider_faces = guarded.confirmed_divider_faces if guarded is not None and compartment is None else None
     scene_apertures = ()
     if ordinal_roles is None and domain is not None:
@@ -1312,6 +1313,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 if (getattr(optical, 'transverse_shoulders', ()) or getattr(divider, 'interleaved_scene_order', False)) and (
                         divider.roles == ordinal_roles):
                     transverse_partition = divider
+                if (getattr(optical, 'strip_departures', None) is not None and optical.strip_departures.faces
+                        and divider.roles == ordinal_roles):
+                    departure_partition = divider
                 if ordinal_roles is not None and ordinal_roles.connected_scene_sides and divider.roles == ordinal_roles:
                     scene_partition = divider
                 if (optical.bounded_scene_read is not None and optical.terminal_width is not None
@@ -1462,6 +1466,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     return conflicts, spent
             contradiction, charge = refute_guarded_bound_roles(bound_partition, variants, raw_edges,
                 transition_guard_px=transition_guard, work_limit=work_limit - spent, baseline=baseline)
+            if (contradiction is None and departure_partition is bound_partition
+                    and (maximum_photo_support_temporary_bytes is None
+                         or pair_scratch(bound_partition) <= maximum_photo_support_temporary_bytes)):
+                spent += charge
+                contradiction, charge = refute_strip_departure(bound_partition, variants, raw_edges,
+                                                               transition_guard, work_limit-spent)
             if (contradiction is None and registered_partition is not None
                     and variants[0].phase_lattice_fit.integer_slot_offset < 0):
                 spent += charge
@@ -1522,6 +1532,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             peak_temporary_bytes=max(work.peak_temporary_bytes,
             0 if pair_partition is None else pair_scratch(pair_partition),
             0 if transverse_partition is None else pair_scratch(transverse_partition),
+            0 if departure_partition is None else pair_scratch(departure_partition),
             0 if scene_partition is None else partition_anchor_bytes(
                 lane.phase_input.sequence_measurement_sets, fit.template.count),
             0 if initial_calls is None else initial_calls.raw_group_peak_temporary_bytes,
@@ -2828,7 +2839,15 @@ class CommonPhaseOutput:
 
 
 def _contained_ordinal_witness_counts(proof, evidence):
-    check_interior = any(isinstance(c, (InteriorPairConflict, InteriorGapConflict, TransverseContactConflict))
+    if any(isinstance(c, TransverseContactConflict) and c.strip_wall_ordinal is not None
+           for m in proof.members for c in m.compartment_role_conflicts):
+        # A counterexample has no W/H or protection authority. In particular
+        # it cannot consume an unrelated partition's ready output.
+        if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
+                or evidence.connected_optical.strip_departures is None):
+            return None
+    check_interior = any(isinstance(c, (InteriorPairConflict, InteriorGapConflict))
+                         or isinstance(c, TransverseContactConflict) and c.strip_wall_ordinal is None
                          for m in proof.members for c in m.compartment_role_conflicts)
     if check_interior:
         if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
