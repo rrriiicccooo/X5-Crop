@@ -350,8 +350,6 @@ class DividerOrdinalMeasurement:
                     or any(not p.witness_indices for p in self.partition.compartments)):
                 raise ValueError('short end lost its original physical compartment')
         if self.connected_optical is not None and self.connected_optical.regional_faces:
-            from .model import independent_spatial_support_count, SPATIAL_SUPPORT_REGION_COUNT
-
             parts = self.partition.compartments
             traces = tuple(t for t, _ in parts[0].original_trace_bounds)
             for record in self.connected_optical.regional_faces:

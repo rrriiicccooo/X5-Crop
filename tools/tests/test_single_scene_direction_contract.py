@@ -9,6 +9,7 @@ import numpy as np
 from x5crop.domain import Box, FiniteInterval, ObservationId
 from x5crop.detection.photo_geometry.model import BoundaryAxis, BoundaryRole
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
+from x5crop.detection.photo_geometry.native_divider_ordinal import DividerOrdinalMeasurement
 from x5crop.detection.photo_geometry.native_partition_exterior import exact_exterior_columns, observe_partition_exterior
 from x5crop.detection.photo_geometry.native_single_scene import _uniform_span, measure_single_scene
 from x5crop.detection.photo_geometry.observation_types import BoundaryEdgeMeasurementBasis
@@ -65,6 +66,15 @@ class SingleSceneDirectionTest(TestCase):
         self.assertIsNone(self.measure(visits=0))
         self.template.count = 2
         self.assertIsNone(self.measure())
+
+    def test_single_exposure_validates_all_regions_without_a_divider(self):
+        scene, partition, roles = self.measure()
+        measurement = DividerOrdinalMeasurement(
+            "source", self.query.lane_id, "query", self.query.boundary_axis, self.shape,
+            None, "", (), (), partition, roles, single_scene=scene)
+        self.assertEqual(measurement.roles.single_scene_contact, (self.edge.observation_id, True))
+        with self.assertRaisesRegex(ValueError, "single exposure"):
+            replace(measurement, roles=replace(roles, verified_terminal_scenes=roles.verified_terminal_scenes[:-1]))
 
     def add_exterior(self):
         self.rgb = np.pad(self.rgb, ((0, 0), (32, 32), (0, 0)), constant_values=65000)
