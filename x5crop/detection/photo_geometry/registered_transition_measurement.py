@@ -391,6 +391,15 @@ def _window_means(
               if preparation is None else preparation.for_values(values))
     if dense:
         begin, count = int(coordinates[0]) - prefix_origin, coordinates.size
+        offset = window + 2 * gap
+        if values.ndim == 2 and prefix_dtype is np.uint32 and offset < count:
+            # Right(i) and left(i + offset) use the very same source samples.
+            # The union is contiguous, so it needs only count + offset means.
+            start = begin - gap - window
+            stop = start + count + offset
+            means = (prefix[:, start+window:stop+window] - prefix[:, start:stop]) / float(window)
+            means.setflags(write=False)
+            return means[:, :count], means[:, offset:]
         left = (prefix[..., begin-gap:begin-gap+count]
                 - prefix[..., begin-gap-window:begin-gap-window+count])/float(window)
         right = (prefix[..., begin+gap+window:begin+gap+window+count]
@@ -860,20 +869,24 @@ def measure_trace_rows(
         values = values_u8.astype(np.float64, copy=False)
         differences = np.abs(np.diff(values, axis=1))
     left_tone, right_tone = _window_means(values, coordinates, window, gap)
-    tone = np.abs(right_tone - left_tone)
+    tone = right_tone - left_tone
+    np.abs(tone, out=tone)
     left_texture, right_texture = _window_means(
         differences,
         coordinates,
         window,
         gap,
     )
-    texture = np.abs(right_texture - left_texture)
+    texture = right_texture - left_texture
+    np.abs(texture, out=texture)
     signed_gradient = np.subtract(values[:, lower+gap-1:upper+gap-1],
                                   values[:, lower-gap:upper-gap], dtype=np.float64)
-    gradient = np.abs(signed_gradient)
-    gradient_z = (positive_mad_z_uint8_rows(gradient.astype(np.uint8), minimum_scale=quantum)
-        if values_u8.dtype == np.uint8 and gradient.shape[1] >= UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS
-        else positive_mad_z_rows(gradient, minimum_scale=quantum))
+    if values_u8.dtype == np.uint8 and coordinates.size >= UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS:
+        gradient = np.empty(signed_gradient.shape, dtype=np.uint8)
+        np.abs(signed_gradient, out=gradient, casting="unsafe")
+        gradient_z = positive_mad_z_uint8_rows(gradient, minimum_scale=quantum)
+    else:
+        gradient_z = positive_mad_z_rows(np.abs(signed_gradient), minimum_scale=quantum)
     tone_z = positive_mad_z_rows(
         tone,
         minimum_scale=quantum,

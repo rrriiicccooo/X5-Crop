@@ -60,6 +60,12 @@ _LANE_PROOF_PATHS = (
     ("complete_phase_output", "guarded_enclosing", "groups", None, "leaves", None, "placement", "sequence_fit"),
     ("common_h_output", "placements", None, "global_lattice_authority"),
     ("template_alignment", "global_lattice_authority"),
+    ("complete_phase_output", "members", None, "placement", "cross_fit"),
+    ("complete_phase_output", "guarded_enclosing", "outputs", None),
+    ("complete_phase_output", "guarded_enclosing", "outputs", None, "members", None),
+    ("complete_phase_output", "guarded_enclosing", "groups", None, "leaves", None, "outputs", None),
+    ("complete_phase_output", "guarded_enclosing", "groups", None, "leaves", None, "placement", "cross_fit"),
+    ("complete_phase_output", "guarded_enclosing", "groups", None, "vetoes", None, "placement", "cross_fit"),
 )
 _MAX_PROOF_LIST_ENTRIES = 8192
 _MAX_SHARED_ENCODINGS = 1024
@@ -130,6 +136,7 @@ def _proof_locations(result: dict[str, Any]) -> Iterator[tuple[tuple[str | int, 
         elif type(value) is dict:
             yield from visit(value.get(field), fields, index + 1, (*path, field))
 
+    yield from visit(result, ("output", "finalization", "output_footprints", None), 0, ())
     for index, lane in enumerate(lanes):
         for fields in _LANE_PROOF_PATHS:
             yield from visit(lane, fields, 0, ("photo_geometry", "lanes", index))

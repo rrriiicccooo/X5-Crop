@@ -13,6 +13,7 @@ from ..detection.photo_geometry.measurement_model import (
     NativeBackgroundTextureQuery, PhotoBoundaryMeasurementSet, PhotoBoundaryTransition,
 )
 from ..detection.photo_geometry.output_model import CommonOutputFootprint, OutputFootprint
+from ..detection.photo_geometry.template_cross_model import CrossFit
 from ..detection.photo_geometry.transition_peak_source import TransitionPeakGroupSource, TransitionPeakReference
 from ..detection.photo_geometry.template_measurement_plan_model import MAX_REGISTERED_QUERIES
 from ..domain import Box, FiniteInterval, ObservationId, PositiveInterval
@@ -20,7 +21,7 @@ from ..domain import Box, FiniteInterval, ObservationId, PositiveInterval
 
 _SCALAR_TYPES = frozenset((str, int, float, bool, type(None), ObservationId))
 _INTERVAL_TYPES = frozenset((FiniteInterval, PositiveInterval))
-_REPLAY_MODELS = frozenset((CommonOutputFootprint, OutputFootprint, PhotoBoundaryObservation))
+_REPLAY_MODELS = frozenset((CommonOutputFootprint, OutputFootprint, PhotoBoundaryObservation, CrossFit))
 _MAX_REPLAY_TEMPLATES = 1024
 _CONTAINER_TYPES = frozenset((dict, list))
 _MEASUREMENT_ROWS = frozenset((

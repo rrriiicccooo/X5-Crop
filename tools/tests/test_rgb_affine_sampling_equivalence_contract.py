@@ -454,6 +454,8 @@ class RgbAffineSamplingEquivalenceContractTest(unittest.TestCase):
                 self.assertGreater(inside, 0)
                 self.assertGreater(scipy_pixels, 0)
                 self.assertEqual(inside * 3 + scipy_pixels, box.width * box.height * 3)
+                for call in kernel.call_args_list:
+                    self.assertTrue(all(buffer.flags.c_contiguous for buffer in call.args[5:8]))
                 self.assertEqual({call.kwargs["mode"] for call in scipy_sampling.call_args_list}, {"grid-constant"})
 
     def test_wide_crops_use_bounded_row_blocks_and_retain_all_taps(self):

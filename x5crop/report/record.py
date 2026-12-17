@@ -44,6 +44,7 @@ def report_record_for_final_detection(
     frame_export_requested: bool,
 ) -> dict:
     export_performed = bool(output_files)
+    geometry, final_footprints = _photo_geometry_write_view(detection)
     record = {
         "schema_id": REPORT_SCHEMA_ID,
         "schema_revision": REPORT_SCHEMA_REVISION,
@@ -55,7 +56,7 @@ def report_record_for_final_detection(
         "input": {"profile": dict(profile)},
         "configuration": dict(configuration),
         "measurement": dict(measurement),
-        "photo_geometry": _photo_geometry_write_view(detection),
+        "photo_geometry": geometry,
         "candidate_gate": gate_read_model(detection.candidate.gate),
         "decision": {
             "status": detection.decision.status,
@@ -74,9 +75,7 @@ def report_record_for_final_detection(
                 "deskew_assessment": typed_read_model(
                     detection.deskew_assessment
                 ),
-                "output_footprints": typed_read_model(
-                    detection.output_footprints
-                ),
+                "output_footprints": final_footprints,
                 "final_boxes": typed_read_model(detection.final_boxes),
             },
             "tiff_fidelity": {

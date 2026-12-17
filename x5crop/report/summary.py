@@ -151,14 +151,15 @@ def photo_geometry_summary(detection: object) -> dict[str, Any]:
         typed_read_model(_photo_geometry_facts(detection)), detection, typed_read_model)
 
 
-def _photo_geometry_write_view(detection: object) -> dict[str, Any]:
-    """Private snapshot consumed without mutation by record output sinks."""
+def _photo_geometry_write_view(detection: object) -> tuple[dict[str, Any], list]:
+    """Project both sections together, sharing only identical frozen facts."""
     # Both typed markers are found during conversion. A positive occurrence
     # still needs its precise lane and complete original measurement parents.
-    snapshot, replay_possible = _report_write_view_with_marker_presence(
-        _photo_geometry_facts(detection), CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION, NativePhotoPathFit)
+    (snapshot, final), replay_possible = _report_write_view_with_marker_presence(
+        (_photo_geometry_facts(detection), detection.output_footprints),
+        CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION, NativePhotoPathFit)
     return _attach_native_coverage_replay_measurements(
-        snapshot, detection, _report_write_view, replay_possible=replay_possible)
+        snapshot, detection, _report_write_view, replay_possible=replay_possible), final
 
 
 def _photo_geometry_facts(detection: object) -> dict[str, Any]:

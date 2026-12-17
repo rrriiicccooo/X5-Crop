@@ -16,6 +16,19 @@ def _gather(values, coordinates, window, gap):
 
 
 class WindowMeanViewsContractTest(unittest.TestCase):
+    def test_only_overlapping_byte_batches_borrow_the_same_means(self):
+        rng = np.random.default_rng(83531)
+        original = rng.integers(0, 256, size=(3, 401), dtype=np.uint8)
+        for values in (original, original[::-1, ::-1], np.asfortranarray(original)):
+            for count in (14, 15, 16, 360):
+                coordinates = np.arange(20, 20 + count, dtype=np.int32)
+                left, right = _window_means(values, coordinates, 9, 3)
+                self.assertEqual(np.shares_memory(left, right), count > 15)
+                for result, reference in zip((left, right), _gather(values, coordinates, 9, 3)):
+                    np.testing.assert_array_equal(result.view(np.uint64), reference.view(np.uint64))
+                    if count > 15:
+                        self.assertFalse(result.flags.writeable)
+
     def test_full_integer_ranges_preserve_values_and_make_row_contiguous_results(self):
         rng = np.random.default_rng(52013)
         original = rng.normal(size=(5, 401))

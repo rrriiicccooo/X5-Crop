@@ -340,15 +340,19 @@ def sample_affine_roi(
                     chunk_output[:, columns, channel] = border_value
         if start < stop:
             columns = slice(start, stop)
+            # The border is complete. Pack the interior scratch into flat
+            # prefixes even when its coordinate and output rows have padding.
+            width = stop - start
+            count = row_count * width
             _sample_interior_rgb(
                 planes,
                 row_step,
                 column_step,
                 origin,
                 chunk_coordinates[:, :, columns],
-                weights[:, :row_count, columns],
-                indices.reshape(-1)[:2 * row_count * (stop - start)].reshape(2, row_count, stop - start),
-                chunk_value[:, columns],
+                weights.reshape(-1)[:4 * count].reshape(4, row_count, width),
+                indices.reshape(-1)[:2 * count].reshape(2, row_count, width),
+                chunk_value.reshape(-1)[:count].reshape(row_count, width),
                 chunk_output[:, columns],
             )
     return output

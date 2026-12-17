@@ -8,7 +8,7 @@ import pickle
 import sys
 import unittest
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, IntEnum
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -325,6 +325,28 @@ class ReportWriteViewContractTest(unittest.TestCase):
         with patch("x5crop.report.read_models._MAX_REPLAY_TEMPLATES", 0):
             fallback = _report_write_view(source)
         self.assertEqual(_json_text(fallback).encode("utf-8"), expected)
+
+    def test_guarded_and_final_outputs_keep_identity_order_and_full_json(self):
+        common = _case()[-1].output_footprints[0]
+        fit = _case()[-1].placements[0].cross_fit
+        leaf = {"placement": {"cross_fit": fit}, "outputs": (common.members[0],)}
+        guarded = {"groups": ({"leaves": (leaf,), "vetoes": (leaf,)},), "outputs": (common,)}
+        lane = {"complete_phase_output": {"guarded_enclosing": guarded}, "output_footprints": (common,)}
+        source = {"photo_geometry": {"lanes": (lane,)},
+                  "output": {"finalization": {"output_footprints": (replace(common), common)}}}
+        private = _report_write_view(source)
+        first, second = private["output"]["finalization"]["output_footprints"]
+        self.assertIsNot(first, second)
+        self.assertIs(second, private["photo_geometry"]["lanes"][0]["output_footprints"][0])
+        paths = dict(outputs._proof_locations(private))
+        self.assertIs(paths[("output", "finalization", "output_footprints", 1)], second)
+        group = ("photo_geometry", "lanes", 0, "complete_phase_output", "guarded_enclosing", "groups", 0)
+        self.assertIs(paths[(*group, "leaves", 0, "placement", "cross_fit")],
+                      paths[(*group, "vetoes", 0, "placement", "cross_fit")])
+        expected = _json_text(typed_read_model(source)).encode("utf-8")
+        self.assertEqual(b"".join(outputs._encode_shared_report_sections(private)), expected)
+        with patch.object(outputs, "_MAX_PROOF_LIST_ENTRIES", 0):
+            self.assertIsNone(outputs._encode_shared_report_sections(private))
 
     def test_shared_frozen_dag_is_pickleable_and_json_value_equivalent(self):
         node = _PickleNode(7, {"说明": "共享事实", "values": [1, 2]})

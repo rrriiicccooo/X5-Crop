@@ -102,15 +102,14 @@ def positive_mad_z_rows(
         raise ValueError("row robust normalization requires finite values")
     if numeric.shape[1] == 0:
         return numeric
-    # Row responses can be column-contiguous views. Partition one private
-    # row-contiguous buffer, then reuse it for deviations and the final result.
-    # Neither partition changes the caller's measurements or normalization
-    # domain, and no extra median copy remains live beside this workspace.
-    result = np.array(numeric, dtype=np.float64, copy=True, order="C")
     use_buckets = registered_differences and numeric.shape[1] >= UINT8_MAD_HISTOGRAM_MINIMUM_COLUMNS
     if use_buckets:
-        center = _registered_difference_row_medians(result)
+        # Read source ranks directly. Only the selected values need to be
+        # copied, leaving the one full workspace for deviations and scores.
+        center = _registered_difference_row_medians(numeric)
+        result = np.empty(numeric.shape, dtype=np.float64)
     else:
+        result = np.array(numeric, dtype=np.float64, copy=True, order="C")
         center = np.median(result, axis=1, overwrite_input=True)
     np.subtract(numeric, center[:, None], out=result)
     np.abs(result, out=result)
@@ -164,7 +163,7 @@ def _registered_difference_row_medians(values, *, pinned=None):
         counts.cumsum(out=counts)
         first, last = counts.searchsorted(ranks, side="right")
         if first != last:
-            selected = row
+            selected = row.copy()
             lower, upper = lower_rank, upper_rank
         else:
             if first == 0 and np.count_nonzero(row) <= lower_rank:
@@ -214,8 +213,8 @@ def positive_mad_z_uint8_rows(values: np.ndarray, *, minimum_scale: float = 0.0)
         del counts, distances, deviations, middle
     scale = np.maximum(minimum_scale, NORMAL_MAD_SCALE*mad)
     valid = scale > np.finfo(np.float64).eps
-    result = np.array(values, dtype=np.float64, copy=True, order='C')
-    np.subtract(result, center[:, None], out=result)
+    result = np.empty(values.shape, dtype=np.float64)
+    np.subtract(values, center[:, None], out=result)
     if valid.all():
         np.divide(result, scale[:, None], out=result)
     else:

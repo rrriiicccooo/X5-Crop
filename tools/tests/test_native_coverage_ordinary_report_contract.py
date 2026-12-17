@@ -90,7 +90,9 @@ class NativeCoverageOrdinaryReportContractTest(unittest.TestCase):
                     first['family'] = {'use': CrossBoundaryFamilyUse.CANONICAL_COVERAGE_RETENTION}
                 with patch('x5crop.report.summary._photo_geometry_facts',
                            return_value={'lanes': [first, second]}):
-                    result = _photo_geometry_write_view(detection)
+                    detection.output_footprints = ()
+                    result, final = _photo_geometry_write_view(detection)
+                    self.assertEqual(final, [])
                     self.assertEqual(result, photo_geometry_summary(detection))
                 actual = result['lanes'][0]['native_coverage_replay_measurements']
                 self.assertEqual(actual, list(raw) if retains else None)

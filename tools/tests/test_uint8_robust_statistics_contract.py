@@ -84,12 +84,14 @@ class Uint8RobustStatisticsContractTest(unittest.TestCase):
             different[::2, ::2] = np.nextafter(different[::2, ::2], np.inf)
             different[1, 1::2] = np.nextafter(different[1, 1::2], 0.0)
             data = different[:, ::-1]
+            original = data.copy()
             data.setflags(write=False)
             for minimum in (0.0, 0.125, 1.0, 5.0):
                 with self.subTest(columns=columns, minimum=minimum):
                     actual = positive_mad_z_rows(data, minimum_scale=minimum, registered_differences=True)
                     expected = positive_mad_z_rows(data, minimum_scale=minimum)
                     np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+                    np.testing.assert_array_equal(data, original)
 
     def test_histogram_constant_and_row_scratch_fit_the_existing_four_workspaces(self):
         # Input cast + result, one row's bincount conversion, <=16 KiB of
