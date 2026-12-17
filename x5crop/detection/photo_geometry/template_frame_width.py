@@ -397,6 +397,7 @@ class SourceFrameWidthAuthority:
     native_complete_width_component: NativeFrameWidthComponent | None = None
     lattice_role_facts: tuple[DirectRoleAuthorityFact, ...] = ()
     lattice_gap_dependencies: tuple[SourceWidthGapDependency, ...] = ()
+    partition_width: NativeCompartmentWidthEvidence | None = None
 
     def __post_init__(self) -> None:
         supported = self.state == EvidenceState.SUPPORTED
@@ -405,6 +406,27 @@ class SourceFrameWidthAuthority:
             EvidenceState.CONTRADICTED,
         }
         connected = self.basis == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
+        partitioned = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_PARTITION
+        if partitioned != (self.partition_width is not None):
+            raise ValueError("measured source W lost the independent partition")
+        if partitioned:
+            if not isinstance(self.partition_width, NativeCompartmentWidthEvidence):
+                raise ValueError("measured W requires typed independent observations")
+            pairs = self.partition_width.pairs
+            identities = tuple(sorted((x for p in pairs for x in
+                (p.start_observation_id, p.end_observation_id)), key=str))
+            if (not supported or len(pairs) != 2 or self.observation_ids != identities
+                    or self.placement_scope != SourceFrameWidthAuthorityPlacementScope.RETAINED_UNRESOLVED_PROPOSAL
+                    or set(self.partition_width.separator_material_ids) != set(identities)
+                    or any(self.supporting_role_observation_ids) or self.supporting_constraint_ids
+                    or len(self.supporting_frame_ordinals) != 2 or self.native_chain_adjacency_ordinals
+                    or not 2 < self.supporting_frame_ordinals[0] < self.supporting_frame_ordinals[1]-1
+                    or self.supporting_frame_ordinals[-1]*2 != len(self.placement_phase_anchor_observation_ids)
+                    or self.width_px is None or self.canonical_width_px is None
+                    or abs(self.width_px.minimum - min(p.width_px.minimum for p in pairs)) > 1e-9
+                    or abs(self.width_px.maximum - max(p.width_px.maximum for p in pairs)) > 1e-9
+                    or any(not p.width_px.contains(self.canonical_width_px) for p in pairs)):
+                raise ValueError("partition W must retain both measured photo extents and their common representative")
         proof = self.connected_native_evidence
         component = self.native_complete_width_component
         if component is not None:
@@ -498,13 +520,12 @@ class SourceFrameWidthAuthority:
                 and any(self.placement_phase_anchor_observation_ids)
                 and len(self.supporting_role_observation_ids)
                 == len(self.placement_phase_anchor_observation_ids)
-                and any(self.supporting_role_observation_ids)
-                and {
+                and (partitioned or any(self.supporting_role_observation_ids) and {
                     identity
                     for identity in self.supporting_role_observation_ids
                     if identity is not None
                 }
-                == set(self.observation_ids)
+                == set(self.observation_ids))
                 and isinstance(self.basis, SourceFrameWidthAuthorityBasis)
                 and isinstance(self.width_px, FiniteInterval)
                 and self.canonical_width_px is not None
@@ -512,7 +533,7 @@ class SourceFrameWidthAuthority:
                     float(self.canonical_width_px), epsilon=1.0e-9
                 )
                 and (
-                    (
+                    partitioned or (
                         self.basis
                         == SourceFrameWidthAuthorityBasis
                         .INDEPENDENT_COMPLETE_FRAMES
@@ -580,6 +601,10 @@ class SourceFrameWidthAuthority:
 
         if self.state != EvidenceState.SUPPORTED:
             return False
+        if self.partition_width is not None and (fit.template.direction != 1
+                or len(fit.role_bindings) != len(self.placement_phase_anchor_observation_ids)
+                or any(isinstance(r, OverlapRelation) for r in fit.adjacency_relations)):
+            return False
         if (self.native_complete_width_component is not None
                 and not self.native_complete_width_component.matches_placement(fit)):
             return False
@@ -645,14 +670,16 @@ class SourceFrameWidthAuthority:
 
     @property
     def evidence_retained_byte_bound(self) -> int:
-        return ((0 if self.connected_native_evidence is None else self.connected_native_evidence.retained_byte_bound)
+        return ((4096 if self.partition_width is not None else 0)
+                + (0 if self.connected_native_evidence is None else self.connected_native_evidence.retained_byte_bound)
                 + (0 if self.native_complete_width_component is None else self.native_complete_width_component.retained_byte_bound)
                 + sum(role_fact_retained_byte_bound(fact) for fact in self.lattice_role_facts)
                 + sum(dependency.retained_byte_bound for dependency in self.lattice_gap_dependencies))
 
     @property
     def evidence_value_visit_bound(self) -> int:
-        return ((0 if self.connected_native_evidence is None else self.connected_native_evidence.value_visit_bound)
+        return ((1024 if self.partition_width is not None else 0)
+                + (0 if self.connected_native_evidence is None else self.connected_native_evidence.value_visit_bound)
                 + (0 if self.native_complete_width_component is None else self.native_complete_width_component.value_visit_bound)
                 + 64 * len(self.lattice_role_facts)
                 + sum(dependency.value_visit_bound for dependency in self.lattice_gap_dependencies))

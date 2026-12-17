@@ -115,7 +115,19 @@ class DividerOrdinalMeasurement:
         return frozenset(self.material_face_role_ids)
 
     @property
+    def bracketed_size(self):
+        literal = None if self.connected_optical is None else self.connected_optical.literal_coverage
+        if literal is None or literal.reserved is None or self.partition.unassigned:
+            return None
+        size = literal.measured_size
+        if size is None or size.rim is None or size.rim.measured_height_px is None:
+            return None
+        return size
+
+    @property
     def width_evidence(self):
+        if self.bracketed_size is not None:
+            return self.bracketed_size.width
         if self.separated_scenes is not None and self.separated_scenes.measured_width is not None:
             return self.separated_scenes.measured_width.evidence
         optical = self.connected_optical

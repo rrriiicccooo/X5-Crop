@@ -236,6 +236,12 @@ def _validate_original_protection(proof, guarded, divider):
                 raise ValueError('member raster protection lost its measured photo sequence or stock contacts')
             raster.verify_charge(member, divider)
             originals = raster.original_outputs
+        elif getattr(member, 'bracketed_protection', None) is not None:
+            from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection
+            if (member.bracketed_protection != BracketedProtection.from_divider(divider)
+                    or not member.optical_original_outputs):
+                raise ValueError('bracketed member lost its original partition or output')
+            originals = member.optical_original_outputs
         elif getattr(member, 'separated_protection', None) is not None:
             if (divider is None or member.separated_protection != divider.separated_protection
                     or not member.optical_original_outputs):
@@ -385,7 +391,8 @@ def _check_projection_ledger(members, divider):
         work = member.work
         raster = member.raster_protection
         originals = raster.original_outputs if raster is not None else member.optical_original_outputs
-        eligible = raster is not None or member.separated_protection is not None
+        eligible = (raster is not None or member.separated_protection is not None
+                    or getattr(member, 'bracketed_protection', None) is not None)
         if not eligible or not originals or member.placement is None:
             if work.reused_projection_count and not member.gaps:
                 raise ValueError("reused projection lost its original output")
@@ -434,6 +441,32 @@ def _check_common_ledger(proof, *, registration_cost=0):
         raise ValueError("production phase output lost complete membership, size or window work")
 
 
+def _check_bracketed_widths(proof, divider, edges, bands):
+    """Rebuild the prior W, its physical restriction and the width actually sent to Cross."""
+    from x5crop.detection.photo_geometry.template_frame_width import calibrate_source_frame_width
+    from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection
+
+    plan = BracketedProtection.from_divider(divider)
+    for member in proof.members:
+        before = member.width_before_partition
+        if before is None:
+            continue
+        phase = member.phase_assessment
+        initial = proof.source_size_proof.initial_source_geometry
+        source = SourceScanGeometry.create(initial.frame_spec, scale_authority=initial.scale_authority)
+        prior_source, prior = calibrate_source_frame_width(source, phase, edges, bands)
+        if plan is None or replace(prior, authority_id=before.authority_id) != before:
+            raise ValueError("measured partition replaced a different prior width or ignored counterevidence")
+        expected = plan.calibrate(prior_source, phase.best, prior)
+        width = member.source_frame_width_authority
+        context = member.cross_context
+        if (expected is None or before.authority_id == width.authority_id
+                or replace(expected[1], authority_id=width.authority_id) != width
+                or context is not None and replace(expected[0], geometry_id=context.initial_source_scan_geometry.geometry_id)
+                    != context.initial_source_scan_geometry):
+            raise ValueError("bracketed width changed the physical source or the original Cross input")
+
+
 def _check_partition_sizes(proof, divider, edges):
     """Rebuild original width pairs, measured H and every conditional source extent together."""
     from x5crop.detection.photo_geometry.template_common_source_size import (
@@ -446,10 +479,12 @@ def _check_partition_sizes(proof, divider, edges):
     texture = None if optical is None else optical.raster_texture
     separated = divider.separated_scenes
     measured = separated is not None and separated.measured_width is not None
-    if (proof.guarded_enclosing is not None or not measured and not divider.partition_width_ready
+    bracketed = divider.bracketed_size
+    if (proof.guarded_enclosing is not None or bracketed is None and not measured and not divider.partition_width_ready
             and (texture is None or not texture.scene_parents)):
         raise ValueError("phase members lost the complete independent partition")
-    rim = separated.rim if measured else (None if divider.partition_width_ready else texture.rim_height)
+    rim = (bracketed.rim if bracketed is not None else separated.rim if measured else
+           None if divider.partition_width_ready else texture.rim_height)
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
     active = {(m.scope_id, m.record_ordinal): m for m in proof.members if m.physical_refutation is None}
@@ -594,8 +629,8 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    measured = (divider is not None and divider.separated_scenes is not None
-                and divider.separated_scenes.measured_width is not None)
+    measured = (divider is not None and (divider.bracketed_size is not None
+                or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))
     if measured or optical is not None and (divider.partition_width_ready or
             optical.raster_texture is not None and optical.raster_texture.scene_parents):
         from .native_divider_ordinal_validation import raster_placement_edges
@@ -603,6 +638,10 @@ def read_common_phase_selection(lane, *, read_proof):
             placement_edges = raster_placement_edges(lane, divider.roles.direction, read_proof)
     cost = _check_initial_projections(lane, proof, divider, read_proof, placement_edges)
     _check_common_ledger(proof, registration_cost=cost)
+    if any(member.width_before_partition is not None for member in proof.members):
+        with source_identity_scope():
+            _check_bracketed_widths(proof, divider, placement_edges,
+                                    tuple(read_proof(row, SeparatorBandObservation) for row in lane["separator_bands"]))
     if any(member.width_completion is not None or member.raster_protection is not None for member in proof.members):
         if not placement_edges:
             raise ValueError("member completion lost its native scanner observations")

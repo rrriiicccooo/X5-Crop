@@ -330,7 +330,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         measured_optical_windows=None, scoped_optical_coverage=None, guarded_optical_intervals=(),
         resolved_guarded_optical_intervals=(),
         optical_adjacency=None,
-        guarded_scene_aperture_faces=(), scan_end_selection=None, separated_protection=None):
+        guarded_scene_aperture_faces=(), scan_end_selection=None, separated_protection=None, bracketed_protection=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -495,6 +495,26 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                 or cross_context is None):
             return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                 'qualified phase member lacks complete safe output')
+        elif bracketed_protection is not None:
+            from .native_compartment_output import _cover_measured_intervals
+            from .template_bracketed_output import BracketedProtection
+            from .template_output import template_direct_use_budget_assessment
+
+            if (not isinstance(bracketed_protection, BracketedProtection)
+                    or not bracketed_protection.supports(cross_context, width, fit)
+                    or direct.aperture_domain_required_role_indices or source_reconciliation is not None
+                    or separated_protection is not None or guarded_scene_aperture_faces
+                    or raster_axis_coverage is not None or measured_optical_windows is not None
+                    or optical_compartment_protection is not None or optical_ordinal_protection is not None
+                    or resolved_guarded_optical_intervals or scoped_optical_coverage is not None
+                    or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED
+                    or not bracketed_protection.contains_scan(guarded_optical_intervals)
+                    or not bracketed_protection.preserves_originals(placement, optical_original_outputs,
+                        tuple(template_direct_use_budget_assessment(placement, x) for x in optical_original_outputs))
+                    or _cover_measured_intervals(placement, optical_original_outputs, guarded_optical_intervals) != outputs
+                    or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):
+                return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                    'bracketed output lost its measured dimensions, original obligations or visible scan')
         elif raster_axis_coverage is not None:
             from .template_raster_axis_coverage import (
                 plan_raster_axis_coverage, plan_scanner_stock_axis_coverage, raster_axis_output_footprint,

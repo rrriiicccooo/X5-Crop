@@ -30,6 +30,7 @@ _SOURCE_FRAME_WIDTH_AUTHORITY_FIELDS = {
     "native_complete_width_component",
     "lattice_role_facts",
     "lattice_gap_dependencies",
+    "partition_width",
 }
 
 _SOURCE_FRAME_WIDTH_FAILURE_KINDS = {
@@ -457,6 +458,8 @@ def _validate_source_frame_width_authority(value: object, *, read_proof=None) ->
     if (
         not isinstance(value, dict)
         or set(value) != _SOURCE_FRAME_WIDTH_AUTHORITY_FIELDS
+        # Only the conditional complete-member proof can consume a bracketed partition.
+        or value["partition_width"] is not None
         or not isinstance(value["authority_id"], str)
         or not value["authority_id"]
     ):

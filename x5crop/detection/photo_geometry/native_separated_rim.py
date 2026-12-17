@@ -20,23 +20,49 @@ class _Rim:
     kernels: tuple[int, int, int]
     depth: int
     length: int
+    exterior_ceiling: tuple[int, int, int] | None = None
 
 
 def _first_shoulder(pixels, radius, reference, plan, scanner):
     # Only the end of the literal, continuous exterior can initiate the search.
-    local, _, step = plan.kernels
+    local, broad, step = plan.kernels
     window = math.ceil(local/step)
     mid = pixels.shape[1]//2
     patch = pixels[:, mid-radius:mid+radius+1]
     rows = np.median(patch.reshape(len(pixels)//step, step*(2*radius+1), 3), axis=1)
-    outside = np.all(rows == scanner, axis=1)
-    edge = int(np.argmax(~outside))
-    if edge <= window or not np.all(patch[:(edge-window)*step] == scanner):
-        return None
+    if plan.exterior_ceiling is None:
+        outside = np.all(rows == scanner, axis=1)
+        edge = int(np.argmax(~outside))
+        if edge <= window or not np.all(patch[:(edge-window)*step] == scanner):
+            return None
+        stop = edge+window+2
+    else:
+        # A measured variable background must be continuous over the
+        # entire patch. Its first departure can precede the film itself.
+        outside = np.all((patch >= scanner) & (patch <= plan.exterior_ceiling), axis=(1, 2))
+        edge = int(np.argmax(~outside))//step
+        if edge <= window:
+            return None
+        stop = edge + math.ceil(2*broad/step) + 1
     stock = (_distance(rows, reference[0]) == 0) & (rows > NATIVE_CODE).all(axis=1)
-    first = next((i for i in range(edge, min(len(rows)-window, edge+window+2)) if stock[i:i+window].all()), None)
+    first = next((i for i in range(edge, min(len(rows)-window, stop)) if stock[i:i+window].all()), None)
     if first is None:
         return None
+    if plan.exterior_ceiling is not None:
+        # A scanner fringe can undershoot in a colour channel. It must
+        # fit inside one local transition, never across a previous stock
+        # sample. Only the subsequent complete film run supports the rim.
+        film = rows[first:first+window]
+        outer = rows[edge:first]
+        cutoff = film.max(axis=0)+NATIVE_CODE
+        # Up to the final local transition, every channel of the fringe
+        # must stay closer to scanner background than to the film. A
+        # separate image plateau cannot be skipped to reach a later rim.
+        transition = np.flatnonzero(np.any(2*outer <= cutoff+scanner, axis=1))
+        if (stock[edge:first].any() or np.any(film >= scanner-NATIVE_CODE)
+                or transition.size and (len(outer)-transition[0] > window
+                    or np.any(np.all(outer[transition[0]:] >= scanner, axis=1)))):
+            return None
     # Preserve the entire contiguous rise, not just the steepest step.
     limit = len(rows)-window-3
     for i in range(first+window, limit):
@@ -53,8 +79,9 @@ def _first_shoulder(pixels, radius, reference, plan, scanner):
         return None
     before, after = rows[i-window:i], rows[last:last+window]
     contrast = float(np.min(after.min(axis=0)-before.max(axis=0)))
+    checks = reference if plan.exterior_ceiling is not None else reference[1:]
     if (contrast <= NATIVE_CODE or np.any(np.median(after, axis=0) >= scanner-NATIVE_CODE)
-            or any(np.any(_distance(after, hull) <= NATIVE_CODE) for hull in reference[1:])):
+            or any(np.any(_distance(after, hull) <= NATIVE_CODE) for hull in checks)):
         return None
     return (first*step, i*step, FiniteInterval(i*step-(step+1)*.5, last*step+(step-1)*.5), contrast)
 

@@ -33,6 +33,7 @@ class ReservedStockPrefix:
     scanner_exit_id: ObservationId
     scanner_rgb: str
     scene_rays: tuple[GuardedSceneRay, ...] = ()
+    scanner_entry_px: FiniteInterval | None = None
 
     def __post_init__(self):
         if (not self.last_start_id or not self.scanner_exit_id or not self.scanner_rgb

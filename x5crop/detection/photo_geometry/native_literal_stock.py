@@ -15,11 +15,12 @@ from .native_optical_compartments import (
     reserve_optical_compartment_prefixes, reserve_optical_compartment_terminals,
 )
 from .native_optical_exterior import (
-    _original_prefix_lengths, _signed_cuts, _trace_window, replay_optical_prefix_lengths, replay_optical_signed_cuts,
+    _original_prefix_lengths, _signed_cuts, replay_optical_prefix_lengths, replay_optical_signed_cuts,
 )
 from .native_reserved_leader import (
     ReservedStockPrefix, confirmed_picture_sequence, measure_picture_extremes, measure_reserved_prefix,
 )
+from .native_bracketed_size import BracketedPhotoSize, measure_bracketed_size
 from .native_scoped_optical_coverage import _normal_interval
 from .native_separator_face_extension import _original_face
 from .native_stock_partition import stock_divider_core_interval
@@ -40,6 +41,7 @@ class LiteralStockCoverage:
     prefix_masks: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
     intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
     reserved: ReservedStockPrefix | None = None
+    measured_size: BracketedPhotoSize | None = None
 
     def __post_init__(self):
         first, past = self.head_core
@@ -51,6 +53,7 @@ class LiteralStockCoverage:
                 or any(a[1] >= b[0] or b[0] >= b[1] for a, b in zip(
                     (self.stock_span, *self.divider_intervals[:-1]), self.divider_intervals, strict=True))
                 or bool(self.intervals) != all(self.prefix_masks)
+                or self.measured_size is not None and self.reserved is None
                 or self.intervals and (not all(self.rail_medians) or len(self.terminal_columns) != 2
                     or len(self.intervals) != 1 + len(self.divider_intervals) + int(self.reserved is not None))
                 or self.reserved is not None and (not self.intervals
@@ -257,7 +260,7 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
     plan, spans = optical_compartment_intervals(plan, partition, (first, high))
     reserved = None
     if prefix_inputs is not None:
-        template, edges, raw, measurements, profile, occupancy, geometry = prefix_inputs
+        template, edges, raw, measurements, profile, occupancy, geometry, cross_traces, stock_colors = prefix_inputs
         if (not 0 < original_first <= low <= start or low-gap < original_first
                 or not high < contacts[1]+plan.cell_stride
                 or len(runs) != len(walls)+1 or span != runs[0]
@@ -271,7 +274,14 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
             None if replay is None else replay.reserved.scene_rays)
         if not confirmed_picture_sequence(rays, template, shape, reserved, work):
             return result
-        reserved = replace(reserved, scene_rays=rays)
+        entry = next(e for e in edges if e.observation_id == outside.observation_id)
+        if entry.physical_line_region is None:
+            return result
+        bounds = (entry.full_position_interval_px, entry.effective_full_position_interval_px,
+                  *(r.position_px for r in outside.rays),
+                  *(entry.physical_line_region.project(t) for t in (-.5, shape[1]-.5)))
+        entry_span = FiniteInterval(min(p.minimum for p in bounds), max(p.maximum for p in bounds))
+        reserved = replace(reserved, scene_rays=rays, scanner_entry_px=entry_span)
         # Both slots keep the unresolved interface, including all original
         # peak intervals. A dark prefix has no observed exposure end of its own.
         edge = next(e for e in edges if e.observation_id == inside.observation_id)
@@ -282,7 +292,9 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
         if ceiling >= walls[0].first-.5:
             return result
         spans = (FiniteInterval(low-gap-.5, ceiling), *spans)
-        plan = replace(plan, protected_trace_windows=tuple(map(_trace_window, spans)))
+        # Cover every column, including the interiors of the stock walls.
+        # Beyond the two terminals the full columns are already exterior.
+        plan = replace(plan, protected_trace_windows=((low-gap, high),))
     if not reserve_optical_compartment_prefixes(plan, work):
         return result
     if source is not None:
@@ -294,6 +306,15 @@ def measure_literal_coverage(source, shape, query, kernels, leader, runs, walls,
         records = replay.prefix_masks
         prefixes = tuple(replay_optical_prefix_lengths(record, rail, plan)
             for record, rail in zip(records, plan.rails, strict=True))
-    intervals = tuple((span, _normal_interval(plan, cuts, prefixes, window))
-                      for span, window in zip(spans, plan.protected_trace_windows, strict=True))
-    return replace(result, prefix_masks=tuple(map(tuple, records)), intervals=intervals, reserved=reserved)
+    if reserved is None:
+        intervals = tuple((span, _normal_interval(plan, cuts, prefixes, window))
+                          for span, window in zip(spans, plan.protected_trace_windows, strict=True))
+    else:
+        normal = _normal_interval(plan, cuts, prefixes, plan.protected_trace_windows[0])
+        intervals = tuple((span, normal) for span in spans)
+    result = replace(result, prefix_masks=tuple(map(tuple, records)), intervals=intervals, reserved=reserved)
+    if reserved is None:
+        return result
+    size = measure_bracketed_size(source, shape, query, template, cross_traces, plan, hull, stock_colors, result, work,
+                                  None if replay is None else replay.measured_size)
+    return replace(result, measured_size=size)

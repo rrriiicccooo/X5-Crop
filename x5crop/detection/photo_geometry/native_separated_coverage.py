@@ -11,8 +11,32 @@ from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 
 
+class FullScanProtection:
+    """Shared obligations for full-scan extensions of the unmodified source projection."""
+
+    __slots__ = ()
+
+    def contains_scan(self, intervals):
+        return (len(intervals) == len(self.intervals)
+                and all(x.minimum <= a.minimum < a.maximum <= x.maximum and y == b
+                        for (a, b), (x, y) in zip(self.intervals, intervals, strict=True)))
+
+    def preserves_originals(self, placement, originals, budgets):
+        n, t = self.source_shape
+        w, h = (n, t) if self.width_axis == BoundaryAxis.X else (t, n)
+        return (placement.lane_id == self.lane_id and placement.width_axis == self.width_axis
+                and len(originals) == len(budgets) == len(self.intervals)
+                and all(row.source_authority_supported and row.native_compartment_protection is None
+                        and (row.source_extent.width, row.source_extent.height) == (w, h)
+                        and row.sampling_authority_box == Box(0, 0, w, h)
+                        and row.envelope.placement_id == placement.placement_id and row.lane_ordinal == i
+                        and row.fixed_size == placement.source_scan_geometry.fixed_output_size
+                        and budget.state == EvidenceState.SUPPORTED
+                        for i, (row, budget) in enumerate(zip(originals, budgets, strict=True), 1)))
+
+
 @dataclass(frozen=True, slots=True)
-class SeparatedProtection:
+class SeparatedProtection(FullScanProtection):
     source_id: str
     lane_id: str
     width_axis: BoundaryAxis
@@ -62,24 +86,6 @@ class SeparatedProtection:
                     return ()
                 bounds[i] = FiniteInterval(low, high), lateral
         return tuple(bounds)
-
-    def contains_scan(self, intervals):
-        return (len(intervals) == len(self.intervals)
-                and all(x.minimum <= a.minimum < a.maximum <= x.maximum and y == b
-                        for (a, b), (x, y) in zip(self.intervals, intervals, strict=True)))
-
-    def preserves_originals(self, placement, originals, budgets):
-        n, t = self.source_shape
-        w, h = (n, t) if self.width_axis == BoundaryAxis.X else (t, n)
-        return (placement.lane_id == self.lane_id and placement.width_axis == self.width_axis
-                and len(originals) == len(budgets) == len(self.intervals)
-                and all(row.source_authority_supported and row.native_compartment_protection is None
-                        and (row.source_extent.width, row.source_extent.height) == (w, h)
-                        and row.sampling_authority_box == Box(0, 0, w, h)
-                        and row.envelope.placement_id == placement.placement_id and row.lane_ordinal == i
-                        and row.fixed_size == placement.source_scan_geometry.fixed_output_size
-                        and budget.state == EvidenceState.SUPPORTED
-                        for i, (row, budget) in enumerate(zip(originals, budgets, strict=True), 1)))
 
     def supports(self, context):
         from .template_cross_model import CrossFitStatus

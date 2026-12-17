@@ -63,7 +63,10 @@ scan area, the same fixed crop must preserve the entire photo under both interpr
 
 If your count includes a blank first exposure, X5 Crop keeps that slot and checks the positions of the
 following photos and the end of the scan. The darkness of the leader alone cannot establish the edges of
-a blank frame. If a crop could miss an image or match the wrong frame, the entire scan goes to review.
+a blank frame. X5 Crop can measure width and height from other photos and check the visible image in
+every column. If the same fixed crops safely cover every possible arrangement, it can write the TIFFs
+automatically, including the blank frame. If a crop could miss an image or match the wrong frame, the
+entire scan goes to review.
 
 If the end of the scan is opaque, the program can follow the continuous film base between photos and check
 where it meets each image. Automatic TIFF export requires verified photo order, full image protection, and

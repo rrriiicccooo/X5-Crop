@@ -19,7 +19,8 @@ from .model import BoundaryAxis, PHOTO_BOUNDARY_MEASUREMENT_SPEC, QueryPurpose
 from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_divider_ordinal import DividerOrdinalMeasurement
-from .native_separated_coverage import SeparatedProtection
+from .native_separated_coverage import FullScanProtection, SeparatedProtection
+from .template_bracketed_output import BracketedProtection
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from .native_guarded_opposite_face import refute_guarded_opposite_face
 from .native_guarded_divider_band import install_guarded_stock_band, missing_guarded_band_role
@@ -411,6 +412,7 @@ class PhaseMemberOutputWork:
     initial_projection_work_units: int = 0
     material_pair_work_units: int = 0
     guarded_coverage_work_units: int = 0
+    bracketed_size_work_units: int = 0
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 0 for value in self.__dict__.values()):
@@ -470,7 +472,8 @@ def _member_work_units(work, role_count):
         + work.native_compartment_check_work_units + work.native_removed_face_work_units
         + work.local_partition_work_bound
         + work.initial_projection_work_units + work.material_pair_work_units
-        + work.stock_band_completion_work_units + work.width_completion_work_units + work.guarded_coverage_work_units)
+        + work.stock_band_completion_work_units + work.width_completion_work_units + work.guarded_coverage_work_units
+        + work.bracketed_size_work_units)
 
 
 def _reserve_member_qualification_replay(work, phase, gaps, native_output, available_work_units):
@@ -501,6 +504,8 @@ def _member_retained_bytes(proof, role_count):
            + len(proof.stock_band_completion.previous_fit.role_bindings) * 3072)
         + (0 if proof.width_completion is None else 8192 + role_count * 3072
            + proof.width_completion.previous_width.evidence_retained_byte_bound)
+        + (0 if proof.width_before_partition is None else 8192 + 512 * role_count
+           + proof.width_before_partition.evidence_retained_byte_bound)
         + 4096 * len(proof.optical_original_outputs)
         + (0 if proof.raster_protection is None else 4096 + 8192 * len(proof.output_footprints)
            + (0 if proof.raster_protection.unavailable_native is None else
@@ -816,6 +821,12 @@ class PhaseMemberRasterProtection(RasterAxisProjection):
         return SourceGeometryReconciliation((placement.lane_id,), (placement.source_scan_geometry,))
 
 
+def _guarded_window_cost(outputs):
+    vertices = tuple(len(output.mandatory_source_footprint) + 4 for output in outputs)
+    return (4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices),
+            4096 * len(outputs) + 512 * sum(vertices))
+
+
 @dataclass(frozen=True)
 class PhaseMemberOutputProof:
     scope_id: str
@@ -854,6 +865,8 @@ class PhaseMemberOutputProof:
     guarded_optical_intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...] = ()
     guarded_scene_aperture_faces: tuple[GuardedSceneApertureFace, ...] = ()
     separated_protection: SeparatedProtection | None = None
+    width_before_partition: SourceFrameWidthAuthority | None = None
+    bracketed_protection: BracketedProtection | None = None
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
 
@@ -877,6 +890,20 @@ class PhaseMemberOutputProof:
             raise ValueError('guarded member output requires both original windows and physical protection')
         if self.guarded_scene_aperture_faces and not self.guarded_optical_intervals:
             raise ValueError('guarded scene aperture requires its complete original optical protection')
+        width = self.source_frame_width_authority
+        if ((self.width_before_partition is not None) != (width is not None and width.partition_width is not None)
+                or self.width_before_partition is not None and (
+                    self.width_completion is not None or self.stock_band_completion is not None
+                    or self.work.bracketed_size_work_units != BracketedProtection.cost(len(width.supporting_role_observation_ids))
+                    or self.phase_assessment is None or not self.gaps and self.bracketed_protection is None)):
+            raise ValueError("measured W lost its own prior assessment or output protection")
+        if self.bracketed_protection is not None and (
+                self.width_before_partition is None or self.placement is None or self.native_photo_output is not None
+                or self.separated_protection is not None or self.raster_protection is not None
+                or self.guarded_scene_aperture_faces or not self.work.guarded_coverage_work_units
+                or not self.bracketed_protection.contains_scan(self.guarded_optical_intervals)
+                or not self.bracketed_protection.supports(self.cross_context, width, self.phase_assessment.best)):
+            raise ValueError("measured partition lost the complete original scan or its own Cross")
         if self.separated_protection is not None and (
                 self.cross_context is None or self.cross_context.terminal_protection is not None
                 or self.placement is None or self.native_photo_output is not None or self.raster_protection is not None
@@ -1021,7 +1048,7 @@ class PhaseMemberOutputProof:
             outputs=self.output_footprints, budgets=self.budgets,
             gaps=self.gaps, native_output=native_output, optical_original_outputs=self.optical_original_outputs,
             guarded_optical_intervals=self.guarded_optical_intervals, guarded_scene_aperture_faces=self.guarded_scene_aperture_faces,
-            separated_protection=self.separated_protection)
+            separated_protection=self.separated_protection, bracketed_protection=self.bracketed_protection)
         expected_checks = (0 if self.adjacency is None and native_grid is None else
             1 + (0 if self.adjacency is None else len(self.adjacency.registered_role_associations))
             + (0 if native_grid is None else len(native_grid.facts)))
@@ -1183,6 +1210,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     original_optical_outputs = guarded_optical_intervals = ()
     guarded_scene_aperture_faces = ()
     separated_protection = None
+    width_before_partition = bracketed = bracketed_protection = None
     native_before = (0, 0) if direct_role_input_preparation is None else (
         direct_role_input_preparation.lookup_count, direct_role_input_preparation.preparation_count)
     group_before = (0 if direct_role_input_preparation is None else
@@ -1347,7 +1375,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             raster_protection=raster_protection,
             optical_original_outputs=original_optical_outputs,
             guarded_optical_intervals=guarded_optical_intervals, guarded_scene_aperture_faces=guarded_scene_aperture_faces,
-            separated_protection=separated_protection)
+            separated_protection=separated_protection, width_before_partition=width_before_partition,
+            bracketed_protection=bracketed_protection)
 
     unprojected = member.projection is None
     registered = None
@@ -1766,6 +1795,21 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     phase, fit, source, width = updated, output, updated_source, updated_width
                     analysis = derive_adjacency_relations(fit, phase.adjacency_continuity_observations)
                     ordinals = tuple(fact.relation_ordinal for fact in analysis.adjacency_facts)
+    if (not gaps and texture_partition is not None and texture_partition.bracketed_size is not None
+            and stock_band_completion is None and width_completion is None and pair is None):
+        roles = len(fit.role_bindings)
+        charge = BracketedProtection.cost(roles)
+        space = 16384 + 1024*roles + chain_bytes
+        if (current_work_units() + charge <= available_work_units and (maximum_photo_support_temporary_bytes is None
+                or space <= maximum_photo_support_temporary_bytes)):
+            work = replace(work, bracketed_size_work_units=charge, peak_temporary_bytes=max(
+                work.peak_temporary_bytes, space))
+            plan = BracketedProtection.from_divider(texture_partition)
+            calibrated = None if plan is None else plan.calibrate(source, fit, width)
+            if calibrated is not None:
+                width_before_partition, bracketed = width, plan
+                source, width = calibrated
+                chain_bytes += width.evidence_retained_byte_bound
     phase_input = replace(phase_input, global_lattice_evidence=replace(
         phase_input.global_lattice_evidence,
         frame_width_observation_ids=(width.observation_ids
@@ -1929,7 +1973,23 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     work = replace(work, cross_evaluated_fit_count=cross.receipt.evaluated_fit_count,
     )
     use_raster = False
-    if cross.status != CrossFitStatus.RESOLVED or cross.best is None:
+    bracketed_intervals = ()
+    if bracketed is not None:
+        direct = assessed.direct_role_binding_authority
+        if (not gaps and direct is not None and direct.state == EvidenceState.SUPPORTED
+                and not direct.aperture_domain_required_role_indices and whole_photo_coverage is None
+                and bracketed.supports(member_cross_context, width, fit)):
+            history = bracketed.history(member, initial_projection, local, snapshot, propagation, fit)
+            charge = bracketed.terminal_cost(history)
+            if current_work_units() + charge <= available_work_units:
+                work = replace(work, guarded_coverage_work_units=charge)
+                bracketed_intervals = bracketed.member_intervals(history)
+            else:
+                gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+        if not bracketed_intervals:
+            gaps.append(PhaseMemberOutputGap.CROSS_UNRESOLVED)
+            return result()
+    elif cross.status != CrossFitStatus.RESOLVED or cross.best is None:
         if (not gaps and native_frame_preparation is not None
                 and native_frame_preparation.parent is not None
                 and maximum_photo_support_temporary_bytes is not None):
@@ -1979,7 +2039,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         and cross.best.boundary_use == OutputBoundaryUse.APERTURE_PAIR
         and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
         and direct is not None and (not partial or scene_domain))
-    separated_intervals = ()
+    measured_intervals = bracketed_intervals
+    if bracketed_intervals:
+        whole_photo_coverage = bracketed
+        use_guarded_coverage = True
     if (not gaps and not use_raster and whole_photo_coverage is None and separated_partition is not None
             and stock_band_completion is None and width_completion is None
             and direct is not None and not partial and not member_cross_context.local_refinements_closed):
@@ -1989,9 +2052,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if current_work_units() + charge <= available_work_units:
                 work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units+charge)
                 if scan.supports(member_cross_context):
-                    separated_intervals = scan.with_original_models(scope, member, initial_projection, local,
-                                                                    snapshot, propagation, fit)
-                    if separated_intervals:
+                    measured_intervals = scan.with_original_models(scope, member, initial_projection, local,
+                                                                   snapshot, propagation, fit)
+                    if measured_intervals:
                         whole_photo_coverage = scan
                         use_guarded_coverage = True
     terminal = None
@@ -2042,7 +2105,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         # Only share raw placement math. Each member constructs its own
         # placement and rechecks the scanner plan, all budgets and Gate.
         reuse = (geometry_memo is not None and compartment is None and end_partition is None
-                 and (use_raster or use_guarded_coverage and isinstance(whole_photo_coverage, SeparatedProtection)))
+                 and (use_raster or use_guarded_coverage and isinstance(whole_photo_coverage, FullScanProtection)))
         outputs, charge = (geometry_memo.lookup(placement, measured_cells, available_work_units-current_work_units())
                            if reuse else ((), 0))
         work = replace(work, projection_comparison_units=charge)
@@ -2103,14 +2166,12 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in outputs)
         work = replace(work, budget_evaluation_count=len(budgets))
         if use_guarded_coverage or terminal is not None:
-            vertices = tuple(len(output.mandatory_source_footprint) + 4 for output in outputs)
-            visits = 4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices)
-            temporary = 4096 * len(outputs) + 512 * sum(vertices)
+            visits, temporary = _guarded_window_cost(outputs)
             if (current_work_units() + visits <= available_work_units and (maximum_photo_support_temporary_bytes is None
                     or temporary <= maximum_photo_support_temporary_bytes)):
                 included = (terminal.cover(placement, outputs) if terminal is not None else
-                            _cover_measured_intervals(placement, outputs, separated_intervals or whole_photo_coverage.intervals))
-                if (isinstance(whole_photo_coverage, SeparatedProtection)
+                            _cover_measured_intervals(placement, outputs, measured_intervals or whole_photo_coverage.intervals))
+                if (isinstance(whole_photo_coverage, FullScanProtection)
                         and not whole_photo_coverage.preserves_originals(placement, outputs, budgets)):
                     included = ()
                 work = replace(work, guarded_coverage_work_units=work.guarded_coverage_work_units + visits,
@@ -2121,8 +2182,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 original_optical_outputs = outputs
                 if isinstance(whole_photo_coverage, SeparatedProtection):
                     separated_protection = whole_photo_coverage
+                if isinstance(whole_photo_coverage, BracketedProtection):
+                    bracketed_protection = whole_photo_coverage
                 guarded_optical_intervals = (terminal.intervals if terminal is not None else
-                                             separated_intervals or whole_photo_coverage.intervals)
+                                             measured_intervals or whole_photo_coverage.intervals)
                 guarded_scene_aperture_faces = own_scene_faces
                 outputs = included
                 budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in included)
@@ -2145,7 +2208,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     proof = result()
     if (geometry_memo is not None and proof.placement is not None and proof.work.projection_count
             and compartment is None and end_partition is None and not proof.gaps
-            and (proof.raster_protection is not None or proof.separated_protection is not None)):
+            and (proof.raster_protection is not None or proof.separated_protection is not None
+                 or proof.bracketed_protection is not None)):
         original = (proof.raster_protection.original_outputs if proof.raster_protection is not None
                     else proof.optical_original_outputs)
         if original:
@@ -2347,6 +2411,15 @@ class CompletePhaseOutputProof:
             charged += _member_work_units(proof.work, len(producer.input_fit.role_bindings))
             initial = proof.initial_projection
             original = producer.projection
+            if proof.bracketed_protection is not None:
+                scan = proof.bracketed_protection
+                history = scan.history(producer, initial, proof.local_fit, proof.projection_snapshot,
+                                       proof.adjacency_propagation, proof.phase_assessment.best)
+                visits, space = _guarded_window_cost(proof.optical_original_outputs)
+                if (proof.work.guarded_coverage_work_units != visits + scan.terminal_cost(history)
+                        or proof.work.peak_temporary_bytes < space
+                        or proof.guarded_optical_intervals != scan.member_intervals(history)):
+                    raise ValueError("bracketed window lost its initial roles, exposures or protection charge")
             if proof.separated_protection is not None and (
                     proof.guarded_optical_intervals != proof.separated_protection.with_original_models(
                         producer_scope, producer, initial, proof.local_fit, proof.projection_snapshot,
@@ -2507,6 +2580,9 @@ def _contained_ordinal_witness_counts(proof, evidence):
     checks = 0
     cuts = frozenset()
     separated = evidence.separated_protection if isinstance(evidence, DividerOrdinalMeasurement) else None
+    bracketed = BracketedProtection.from_divider(evidence) if isinstance(evidence, DividerOrdinalMeasurement) else None
+    if any(m.bracketed_protection is not None and m.bracketed_protection != bracketed for m in proof.members):
+        return None
     if any(m.separated_protection is not None and m.separated_protection != separated for m in proof.members):
         return None
     if not isinstance(evidence, GuardedRasterOrdinalEvidence) and any(
@@ -2582,6 +2658,20 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
+    elif bracketed is not None:
+        size = proof.source_size_proof
+        compartments = evidence.partition.compartments
+        witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
+        intervals = bracketed.intervals
+        checks = 512*len(proof.members)*(1+len(compartments)) + 128*len(witnesses)
+        if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+                or compartments[0].witness_indices or any(not part.witness_indices for part in compartments[1:])
+                or size.measured_compartment_width != bracketed.measured
+                or size.measured_compartment_height != DirectFrameHeightObservation(bracketed.height_ids, bracketed.height)
+                or any(m.bracketed_protection != bracketed for m in proof.members if m.physical_refutation is None)
+                or any(not pair.width_px.contains(size.source_geometry.fixed_output_size.frame_width_px)
+                       for pair in bracketed.measured.pairs)):
+            return None
     elif separated is not None:
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
@@ -2688,7 +2778,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
         return compartments
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                 or guarded is None and (_raster_stock(divider) is not None
-                                                        or divider.separated_size_ready)):
+                                                        or divider.separated_size_ready or divider.bracketed_size is not None)):
         return divider
     return guarded if guarded is not None and (
         guarded.source_protection is not None or guarded.terminal_exterior is not None) else None
@@ -2785,7 +2875,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         scope.bound_exceeded for scope in scopes)
     geometry_memo = None
     if (divider is not None and memory_limit is not None and (_raster_stock(divider) is not None
-            or divider.separated_protection is not None)
+            or divider.separated_protection is not None or divider.bracketed_size is not None)
             and retained_review_bytes + retained_bytes + preparation_reserve + _MemberGeometryMemo.reserved_bytes <= memory_limit):
         geometry_memo = _MemberGeometryMemo()
         preparation_reserve += geometry_memo.reserved_bytes
@@ -2854,6 +2944,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     rim = None if optical is None else optical.aperture_rim_height or optical.terminal_height
     if divider is not None and divider.separated_scenes is not None:
         rim = divider.separated_scenes.rim
+    if divider is not None and divider.bracketed_size is not None:
+        rim = divider.bracketed_size.rim
     raster = _raster_stock(divider)
     if rim is None and raster is not None and any(m.raster_protection is not None for m in active):
         rim = raster.rim_height

@@ -718,7 +718,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 allow_scene_role_refutation=False)
             literal = measure_literal_coverage(source, shape, query, kernels, leader, runs, walls, cores, stock,
                 hull, partition, roles, additional, replay=None if replay is None else replay.literal_coverage,
-                prefix_inputs=(template, edges, raw, measurements, profile, occupancy, scene_read.geometry))
+                prefix_inputs=(template, edges, raw, measurements, profile, occupancy, scene_read.geometry,
+                               cross_traces, stock_colors))
             if literal is None or literal.reserved is None:
                 return None
             partition = prefix_compartments(partition, literal)
