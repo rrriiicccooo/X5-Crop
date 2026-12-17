@@ -469,6 +469,23 @@ def covers_interior_pair(proof, divider):
     outputs = proof.common_outputs[::divider.direction]
     if len(outputs) != len(divider.roles.compartments):
         return False
+    shared = {}
+    if divider.partition.unassigned:
+        optical = divider.connected_optical
+        if (pair.measured_transverse_rim is None or optical.bounded_scene_read is None
+                or len(optical.bounded_scene_read.shared_wall_cells) != len(divider.partition.unassigned)):
+            return False
+        for pending, (_, wall) in zip(divider.partition.unassigned, optical.bounded_scene_read.shared_wall_cells,
+                                      strict=True):
+            if (not 1 <= wall < len(outputs) or pending.intersected_ordinals not in ((wall,), (wall+1,))
+                    or not 0 <= pending.witness_index < len(divider.roles.original_witnesses)):
+                return False
+            box, _ = divider.roles.original_witnesses[pending.witness_index]
+            first, past = optical.sustained_stock.cores[wall-1]
+            if not (box.top < past and first < box.bottom):
+                return False
+            for index in (wall-1, wall):
+                shared.setdefault(index, []).append(box)
     axis = int(divider.width_axis == BoundaryAxis.Y)
     for i, output in enumerate(outputs):
         polygon = output.required_source_footprint
@@ -478,8 +495,8 @@ def covers_interior_pair(proof, divider):
         if len(polygon) != 4 or set(zip(long, short)) != {
                 (x, y) for x in (min(long), max(long)) for y in (min(short), max(short))}:
             return False
-        for chain in divider.connected_optical.sustained_stock.chains:
-            box = chain[i].cell
+        cells = (chain[i].cell for chain in divider.connected_optical.sustained_stock.chains)
+        for box in (*cells, *shared.get(i, ())):
             if (box.top-.5 < min(long) or box.bottom-.5 > max(long)
                     or box.left-.5 < min(short) or box.right-.5 > max(short)):
                 return False
@@ -492,4 +509,10 @@ def covers_interior_pair(proof, divider):
         if k in (0, 1) and (min(long) > pair.fronts[2*k].position.minimum
                             or max(long) < pair.fronts[2*k+1].position.maximum):
             return False
+        if k in (0, 1) and pair.transverse is not None:
+            for face in pair.transverse.contacts[2*k:2*k+2]:
+                for t in (min(short), max(short)):
+                    span = face.region.project(t)
+                    if min(long) > span.minimum or max(long) < span.maximum:
+                        return False
     return True

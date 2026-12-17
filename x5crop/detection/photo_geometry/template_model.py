@@ -462,6 +462,7 @@ class SourceFrameWidthAuthorityBasis(str, Enum):
     INDEPENDENT_COMPLETE_FRAMES = "independent_complete_frames"
     MEASURED_PARTITION = "measured_partition"
     MEASURED_INTERIOR_PAIR = "measured_interior_pair"
+    MEASURED_TRANSVERSE_PAIR = "measured_transverse_pair"
     CONNECTED_COMPLETE_FRAMES = "connected_complete_frames"
     COMPLETE_SINGLE_FRAME = "complete_single_frame"
     DIRECT_LATTICE_CLOSURE = "direct_lattice_closure"
@@ -542,6 +543,7 @@ class FrameWidthInferenceAssessment:
                     in {SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES,
                         SourceFrameWidthAuthorityBasis.MEASURED_PARTITION,
                         SourceFrameWidthAuthorityBasis.MEASURED_INTERIOR_PAIR,
+                        SourceFrameWidthAuthorityBasis.MEASURED_TRANSVERSE_PAIR,
                         SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES}
                     and (
                         len(self.supporting_frame_ordinals) < 2

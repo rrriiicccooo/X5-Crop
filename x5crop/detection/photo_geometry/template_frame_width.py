@@ -139,13 +139,14 @@ class NativeCompartmentWidthEvidence:
             raise ValueError('native source width requires independently measured physical photos')
 
 
-def _partition_layout(ordinals, anchors, interior):
+def _partition_layout(ordinals, anchors, interior, transverse=False):
     a, b = ordinals
-    if not interior:
+    if not interior and not transverse:
         return 2 < a < b-1 and b*2 == len(anchors)
     roles = tuple(i for i, identity in enumerate(anchors) if identity is not None)
+    allowed = ((0, len(anchors)-1),) if transverse else ((2*a-2, 2*b-2), (2*a-1, 2*b-1))
     return (1 < a and b == a+1 and 2*b < len(anchors) and len(anchors)%2 == 0
-            and roles in ((2*a-2, 2*b-2), (2*a-1, 2*b-1)) and anchors[roles[0]] != anchors[roles[1]])
+            and roles in allowed and anchors[roles[0]] != anchors[roles[1]])
 
 
 def _connected_frame_width_chain_ordinals(direction, relations, measured_pairs, sequence_edges, separator_bands,
@@ -417,7 +418,8 @@ class SourceFrameWidthAuthority:
         }
         connected = self.basis == SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES
         interior = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_INTERIOR_PAIR
-        partitioned = interior or self.basis == SourceFrameWidthAuthorityBasis.MEASURED_PARTITION
+        transverse = self.basis == SourceFrameWidthAuthorityBasis.MEASURED_TRANSVERSE_PAIR
+        partitioned = interior or transverse or self.basis == SourceFrameWidthAuthorityBasis.MEASURED_PARTITION
         if partitioned != (self.partition_width is not None):
             raise ValueError("measured source W lost the independent partition")
         if partitioned:
@@ -432,7 +434,7 @@ class SourceFrameWidthAuthority:
                     or any(self.supporting_role_observation_ids) or self.supporting_constraint_ids
                     or len(self.supporting_frame_ordinals) != 2 or self.native_chain_adjacency_ordinals
                     or not _partition_layout(self.supporting_frame_ordinals, self.placement_phase_anchor_observation_ids,
-                                             interior)
+                                             interior, transverse)
                     or self.width_px is None or self.canonical_width_px is None
                     or abs(self.width_px.minimum - min(p.width_px.minimum for p in pairs)) > 1e-9
                     or abs(self.width_px.maximum - max(p.width_px.maximum for p in pairs)) > 1e-9

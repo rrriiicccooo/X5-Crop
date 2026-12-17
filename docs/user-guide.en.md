@@ -499,8 +499,9 @@ When shadows resemble the film base, the program compares both sides of the gap 
 If image detail at the gap could belong to either photo, it includes that detail in the area protected for both.
 When the scan shows continuous image detail on both sides of a gap, the program measures each photo's
 width separately to check whether the end of one photo was mistaken for the start of the next.
-Once a gap is confirmed, the program can measure the width of the photos on both sides and take extra
-readings where the top or bottom edge is unclear. It rules out an arrangement if every allowed position
+If the top or bottom edge is unclear, it can check the photo height using the adjacent frame.
+On a tilted strip, the visible area can sit higher or lower in each frame. The program checks each
+fixed crop against the full visible area of its photo. It rules out an arrangement if every allowed position
 would cut into a photo. If a bright band lies beside a gap, the program also checks both sides of the gap
 and both ends of the strip. It can export automatically when every remaining arrangement passes its checks
 and the same fixed crops preserve every photo. Otherwise the whole scan goes to Review.

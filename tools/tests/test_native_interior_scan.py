@@ -26,13 +26,41 @@ class WholeScanTest(unittest.TestCase):
             Row(ordinal=i, witness_indices=(i,), source_normal_extent_px=Span(a-.5, b-.5))
             for i, (a, b) in enumerate(((0, 305), (320, 545), (560, 785), (800, 1100)), 1)))
 
-    def read(self, saved=None, budget=2):
+    def read(self, saved=None, budget=2, *, transverse=False):
         def reserve(*args, **kwargs):
             nonlocal budget
             budget -= 1
             return budget >= 0
         return measure_interior_scan(self.data if saved is None else None, self.data.shape[:2], self.query,
-            self.template, self.walls, self.scene, Row(reserve=reserve), saved)
+            self.template, self.walls, self.scene, Row(reserve=reserve), saved, transverse=transverse)
+
+    def test_visible_height_is_local_but_a_full_stock_wall_is_protected_twice(self):
+        for i, wall in enumerate(self.walls):
+            wall.first = 290+240*i
+            wall.material = np.ones((40, 300), dtype=bool)
+        self.data[110, 52, 2] = 2500
+        self.data[970, 246, 0] = 2500
+        read = self.read(transverse=True)
+        self.assertEqual(self.read(read, transverse=True), read)
+        self.assertFalse(read.grid_limits)
+        first, second, third, last = read.frame_extents
+        self.assertEqual(first[1], Span(51.5-read.guard, 227.5+read.guard))
+        self.assertEqual(last[1], Span(71.5-read.guard, 246.5+read.guard))
+        self.assertEqual(second[0].maximum, self.walls[1].support.maximum)
+        self.assertEqual(third[0].minimum, self.walls[1].support.minimum)
+        self.assertFalse(self.read(budget=1, transverse=True).frame_extents)
+        self.walls[1].support = Span(545., 551.)
+        self.data[533, 0:50] = 1000
+        self.assertFalse(self.read(transverse=True).frame_extents)
+
+    def test_one_ray_without_a_full_film_run_blocks_the_scan(self):
+        for i, wall in enumerate(self.walls):
+            wall.first = 290+240*i
+            wall.material = np.ones((40, 300), dtype=bool)
+        self.data[90:102, 90] = (65000, 65535, 65535)
+        self.assertTrue(self.read(transverse=True).frame_extents)
+        self.data[115, 90, 1] = 65535
+        self.assertFalse(self.read(transverse=True).frame_extents)
 
     def test_first_departure_in_any_channel_is_protected_even_between_rays(self):
         scan = self.read()

@@ -5425,6 +5425,36 @@ g 为半局部核。先按几何可达性双向剔除无法接成整条的格。
 回放。原分隔预算按测线数、双尺度样本总数、色域面数和条带数预付，保留失败补读。历史成员按
 阶段数、全部原峰和直线域顶点数计费，沿用原总量上限。
 
+**暗部接面的独立高度和逐格可见范围**（报告 schema 370）。仅在上述四处接面和两张照片各自的
+宽度均已成立时，沿用首张的双侧高度测量。首张有读数但不能确立高度时，按同样的宽核、最小 W
+和最大倾斜，在第二张照片完全位于画面内的测线上独立取样。从两侧扫描背景进入连续片基，再测量
+首次三色上升，保留原先的双尺度方向、位置与颜色要求。原测线有缺口时，在相邻原测线间按不重叠
+宽核能容纳的最大等分数一次补齐。原测线至少两对成立，原域三区各至少两对，首末有效对之间超过
+原域一半，相邻有效对距离不超过原步距。全部成功的单侧及双侧读数共同拟合上下两条物理线域，
+向原域两端投影，完整高度须在先验内。首张已有的任一有效成对读数加双侧过渡间隔后与此高度
+冲突时停止。该高度只用于共同尺寸，缺读处不能据此获得坐标。
+
+逐列从两端量出三色均在白端一个原码值内的连续扫描背景，首次离开即停止。每道分隔复核整个
+原始片基核心与两侧背景前缀。两端所有原测线均须有一个宽核的背景，从首次离开起一个局部核内
+三色须全部离开白端两个原码值，且保持一个宽核。保留整段过渡。每格从原始连通分区向两侧包含
+完整光学接点，首末格纳入整条扫描最早和最晚的可见像素及过渡间隔。以全短轴最大斜移和过渡
+间隔扩展逐列查询范围，保护本格所有可见行再外加过渡间隔。共享内容保持未分配，同时核对前后
+两格完整包含该像素格。双向画面链、原纹理格和四个接面向输出两端的完整投影也须全部保住。
+
+只接受正向、两端锚定的已校准格网。早期未投影记录只能按原有同源登记合同独立重算。各成员
+分别用两份实测宽度的外包和相同代表值建立 `measured_transverse_pair`，核验原准入、邻接、
+原生与格网关联。短轴须已由单侧直接观察和这份 W 的相关比例推导唯一闭合，纵向覆盖获权，
+登记集合完整，独立 H 落在该成员的完整 H 内。比例推导没有独立秩。局部细化仍未闭合时，逐格
+保护完整可见范围，不能借此删除细化解释或替换成员原有短轴。保留所有阶段的实测边、物理偏移
+和倾斜角点。仅对首末锚点共同约束且没有局部过片变量的格网，未绑定的同侧边与端边之差严格
+等于格序差乘步距。用该等式和完整端边区间向外取界，保留 1e-7 px 容差。若原代表点不在其中
+则失败。原始输出和扩大保护后的输出各自核验余量，再核对所有存活成员的同一固定窗口及整源判断。
+
+补读按原高度采样的测线数、像素、色域面数和核宽预付，保留所有原值和失败记录。逐列扫描复用
+既有全片前缀读取，长轴 L、照片数 N 时额外预付 `8192+128NL` 次，终端按实际扩大后的像素数计费。
+各成员复核按全部阶段角色数和原生线域顶点数预付，共同范围另计接面顶点及共享格检查。任一预算
+不足均不能提供缺失的资格。报告重放原片基分区、全部测线、尺寸、成员保护范围和共同窗口。
+
 **供样分隔两侧的独立测量**（报告 schema 365）。上述双向画面链完整、原供样只在一道内部分隔
 中时，另取这道分隔和左右相邻的两道分隔。三处均须与原片基连通，覆盖所有不相交的原测线条带。
 每个完整采样格均有连通像素，任意完整局部核和宽核内均须过半。复用既有两倍 RGB 中位数，
@@ -7255,7 +7285,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_sustained_stock.py` | 多余暗带的连续行排程、原图两向画面序列及逐测线完整范围扩展 |
 | `photo_geometry/native_interior_pair.py`、`native_interior_pair_conflict.py` | 供样分隔两侧四面实测、共同尺寸证据与原绑定全域反证 |
 | `photo_geometry/native_transverse_contact.py` | 片基分量的双尺度连接、连续暗部画面和两张内格的四处有向接面 |
-| `photo_geometry/native_opposite_stock_rim.py`、`native_interior_scan.py` | 两道外墙另一侧的接面、扫描前缀和整条可见范围 |
+| `photo_geometry/native_opposite_stock_rim.py`、`native_interior_scan.py` | 两道外墙另一侧的接面、扫描前缀、整条及逐格可见范围 |
 | `photo_geometry/template_material_pair.py`、`template_bracketed_output.py` | 材料争议的原边保留、独立分区宽度与逐成员全片保护 |
 | `photo_geometry/native_scan_end.py`、`native_scan_end_model.py`、`template_scan_sequence.py` | 引片、独立起边、实测扫描截断和完整排列的可见域资格 |
 | `photo_geometry/native_divider_review.py` | 贯通分隔内的逐格场景范围、原整源提案与次选的实际覆盖比较 |
@@ -7267,7 +7297,7 @@ Linux开发/CI使用`renameat2(RENAME_NOREPLACE)`。目标在最终检查之后�
 | `photo_geometry/native_separated_partition.py` | 片带端部有余量时，按独立原图纹理与保守间隔核对各格画面身份 |
 | `photo_geometry/native_separated_regions.py`、`native_uniform_scan_end.py` | 余片分区内的三区独立画面、首格投影和全部照片之外的恒色片端 |
 | `photo_geometry/native_separated_contact.py`、`native_separated_run.py` | 余片端格的双面分隔、原图连续色带与相接纹理格复核 |
-| `photo_geometry/native_separated_width.py`、`native_separated_rim.py` | 余片分区的实测照片宽高、独立边对和片基台阶 |
+| `photo_geometry/native_separated_width.py`、`native_separated_rim.py` | 余片分区的实测照片宽高、内格双侧高度、独立边对和片基台阶 |
 | `photo_geometry/native_separated_coverage.py` | 余片端贯通片基、逐列可见范围、斜切口与完整原模型保护 |
 | `photo_geometry/native_raster_local_face.py` | 沿原拟合方向逐线核对从实测片基到未分配角色的照片边界的连续接面 |
 | `photo_geometry/native_terminal_partition_size.py`、`native_terminal_partition_coverage.py` | 由首末格的实测接面、原内容格和独立分隔核验宽高，逐列核验分区外域与完整保护范围 |

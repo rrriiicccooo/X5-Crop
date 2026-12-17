@@ -6,10 +6,12 @@ import math
 import numpy as np
 
 from ...domain import FiniteInterval, ObservationId
-from .model import NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT
+from .model import (
+    NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index,
+)
 from .broad_material_transition_measurement import broad_material_trace_support_qualified
 from .native_aperture_rim import (
-    NativeRimHeightAttempt, NativeRimHeightRead, _paired_rim_height, _physical_cell_rim_height,
+    NativeRimHeightAttempt, NativeRimHeightRead, _fit_rim_height, _paired_rim_height, _physical_cell_rim_height,
 )
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
@@ -164,8 +166,41 @@ def _read_group(source, group, rim, floor, hull, work, recorded, trace_count, pr
                            else recorded[i]) for i, x in enumerate(group))
 
 
+def _transverse_chords(group, width):
+    # Fill the original lattice once, using all mutually disjoint broad
+    # footprints. The plan does not depend on which shoulders succeeded.
+    steps = tuple(b-a for a, b in zip(group, group[1:]))
+    if not steps or max(steps)-min(steps) > 1 or min(steps) < 2*width:
+        return ()
+    n = min(steps)//width
+    return tuple(a+(b-a)*i//n for a, b in zip(group, group[1:]) for i in range(1, n))
+
+
+def _transverse_chord_height(original, extra, template, plan):
+    # A size measurement, never a position estimate for a missing edge.
+    # Keep the end-to-end uncertainty over the original field, including
+    # every singly observed contact and the unsupported ends of both lines.
+    traces = tuple(ray.trace for ray in original)
+    rays = tuple(sorted(original+extra, key=lambda ray: ray.trace))
+    paired = tuple(ray.trace for ray in rays if ray.top.contact and ray.bottom.contact)
+    width = 2*((plan.kernels[1]-1)//2)+1
+    if (not extra or len(traces) < 2*SPATIAL_SUPPORT_REGION_COUNT
+            or tuple(ray.trace for ray in extra) != _transverse_chords(traces, width)
+            or len(set(traces).intersection(paired)) < 2
+            or any(ray.top.budget_limited or ray.bottom.budget_limited for ray in rays)):
+        return None
+    pitch = max(b-a for a, b in zip(traces, traces[1:]))
+    counts = [0]*SPATIAL_SUPPORT_REGION_COUNT
+    for x in paired:
+        counts[spatial_support_region_index(traces, x)] += 1
+    if (min(counts) < 2 or 2*(paired[-1]-paired[0]) <= traces[-1]-traces[0]
+            or any(b-a > pitch for a, b in zip(paired, paired[1:]))):
+        return None
+    return _fit_rim_height(rays, traces, template, plan)
+
+
 def measure_enclosed_height(source, shape, query, template, traces, ordinal, span, sides, ceiling, hull, work, saved,
-                            *, interior=False):
+                            *, interior=False, transverse=False):
     prior = template.frame_height_px
     if prior is None or not traces:
         return None
@@ -193,15 +228,17 @@ def measure_enclosed_height(source, shape, query, template, traces, ordinal, spa
         return None
     extra = ()
     if interior and not all(r.top.contact and r.bottom.contact for r in rays):
-        limit = (group[-1]-group[0])//(2*(2*radius+1)) + len(group)
+        spacing = (2*radius+1) * (1 if transverse else 2)
+        limit = (group[-1]-group[0])//spacing + len(group)
         if not work.reserve(Stage.STOCK_OPTICAL_RIM_PLAN, 8192+256*limit, 16384+1024*limit):
             height = None
         else:
-            missing = _gap_traces(rays, 2*radius+1)
+            missing = _transverse_chords(group, 2*radius+1) if transverse else _gap_traces(rays, 2*radius+1)
             if missing:
                 extra = _read_group(source, missing, rim, floor, hull, work,
                     None if recorded is None else recorded.supplemental_rays, limit, len(group))
-            height = _physical_cell_rim_height(rays, extra, template, rim, require_unpaired_consistency=True)
+            height = (_transverse_chord_height(rays, extra, template, rim) if transverse else
+                      _physical_cell_rim_height(rays, extra, template, rim, require_unpaired_consistency=True))
     else:
         height = _paired_rim_height(rays, group, template, rim, require_unpaired_consistency=True)
     ids = () if height is None else tuple(ObservationId(f"{query.query_id}:interior-rim:{ordinal}:{side}")

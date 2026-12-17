@@ -78,7 +78,7 @@ class InteriorContactsTest(unittest.TestCase):
                     positions_by_transition={})
         optical = Row(interior_pair=pair, sustained_stock=Row(chains=self.chains))
         return Row(roles=roles, direction=1, width_axis=BoundaryAxis.X, source_shape=(800, 91),
-                   connected_optical=optical)
+                   connected_optical=optical, partition=Row(unassigned=()))
 
     def test_protection_keeps_both_chains_and_original_unclipped_contacts(self):
         divider = self.divider()

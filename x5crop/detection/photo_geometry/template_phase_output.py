@@ -20,7 +20,9 @@ from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
-from .template_bracketed_output import BracketedProtection, InteriorScanProtection, partition_protection
+from .template_bracketed_output import (
+    BracketedProtection, InteriorScanProtection, TransverseScanProtection, partition_protection,
+)
 from .template_short_end_output import ShortEndProtection, history_cost
 from .native_raster_guarded_partition import GuardedRasterOrdinalEvidence
 from .native_guarded_opposite_face import refute_guarded_opposite_face
@@ -874,7 +876,7 @@ class PhaseMemberOutputProof:
     guarded_scene_aperture_faces: tuple[GuardedSceneApertureFace, ...] = ()
     separated_protection: SeparatedProtection | None = None
     width_before_partition: SourceFrameWidthAuthority | None = None
-    bracketed_protection: BracketedProtection | InteriorScanProtection | None = None
+    bracketed_protection: BracketedProtection | InteriorScanProtection | TransverseScanProtection | None = None
     short_end_protection: ShortEndProtection | None = None
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
@@ -1428,7 +1430,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     registered = None
     pair = None
     interior = pair_partition is not None and pair_partition.interior_size is not None
-    stock_partition = pair_partition if interior else texture_partition
+    transverse_scan = pair_partition is not None and pair_partition.transverse_size is not None
+    stock_partition = pair_partition if interior or transverse_scan else texture_partition
     if material_qualification_bands is None and (interior or _raster_stock(texture_partition) is not None):
         registered = next((s for s in lane.phase_competition.competition_scopes
                            if s.scope_id == lane.phase_competition.current_competition_scope_id), None)
@@ -1501,8 +1504,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if adjacency.state == EvidenceState.CONTRADICTED:
                 gaps.append(PhaseMemberOutputGap.NATIVE_ADJACENCY_CONTRADICTED)
         return result()
-    if (unprojected and registered is None and separated_partition is not None
-            and material_qualification_bands is None and separated_partition.separated_size_ready):
+    if (unprojected and registered is None and material_qualification_bands is None
+            and (transverse_scan or separated_partition is not None and separated_partition.separated_size_ready)):
         # The early mapping keeps its original bindings. Recompute its own
         # projection now that the same source has registered native observations.
         registered = next((s for s in lane.phase_competition.competition_scopes
@@ -1848,7 +1851,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     ordinals = tuple(fact.relation_ordinal for fact in analysis.adjacency_facts)
     if (not gaps and stock_band_completion is None and width_completion is None
             and (isinstance(pair, InteriorMaterialHoldout)
-                 or pair is None and texture_partition is not None and texture_partition.bracketed_size is not None)):
+                 or pair is None and (transverse_scan
+                     or texture_partition is not None and texture_partition.bracketed_size is not None))):
         roles = len(fit.role_bindings)
         charge = BracketedProtection.cost(roles)
         space = 16384 + 1024*roles + chain_bytes
@@ -2249,7 +2253,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 original_optical_outputs = outputs
                 if isinstance(whole_photo_coverage, SeparatedProtection):
                     separated_protection = whole_photo_coverage
-                if isinstance(whole_photo_coverage, (BracketedProtection, InteriorScanProtection)):
+                if isinstance(whole_photo_coverage, (BracketedProtection, InteriorScanProtection, TransverseScanProtection)):
                     bracketed_protection = whole_photo_coverage
                 guarded_optical_intervals = (terminal.intervals if terminal is not None else
                                              measured_intervals or whole_photo_coverage.intervals)
@@ -2662,13 +2666,22 @@ def _contained_ordinal_witness_counts(proof, evidence):
     if check_interior:
         if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
                 or evidence.connected_optical.interior_pair is None
-                or evidence.connected_optical.interior_pair.evidence is None or not covers_interior_pair(proof, evidence)):
+                or evidence.connected_optical.interior_pair.evidence is None):
             return None
     intervals = ()
     checks = 0
     cuts = frozenset()
     separated = evidence.separated_protection if isinstance(evidence, DividerOrdinalMeasurement) else None
     bracketed = partition_protection(evidence) if isinstance(evidence, DividerOrdinalMeasurement) else None
+    interior_check_cost = 0
+    if check_interior or isinstance(bracketed, (InteriorScanProtection, TransverseScanProtection)):
+        pair = evidence.connected_optical.interior_pair
+        if pair.transverse is not None:
+            interior_check_cost = (1024 + 128*sum(len(c.region.vertices) for c in pair.transverse.contacts)
+                                   + 256*len(evidence.partition.unassigned))
+        if (proof.work_units + interior_check_cost > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+                or not covers_interior_pair(proof, evidence)):
+            return None
     if any(m.short_end_protection is not None and (not isinstance(evidence, DividerOrdinalMeasurement)
             or evidence.short_end_domain != m.short_end_protection.domain) for m in proof.members):
         return None
@@ -2755,10 +2768,9 @@ def _contained_ordinal_witness_counts(proof, evidence):
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
         intervals = bracketed.intervals
         checks = 512*len(proof.members)*(1+len(compartments)) + 128*len(witnesses)
+        interior = isinstance(bracketed, (InteriorScanProtection, TransverseScanProtection))
         if (proof.work_units + checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
-                or bool(compartments[0].witness_indices) != isinstance(bracketed, InteriorScanProtection)
-                or isinstance(bracketed, InteriorScanProtection) and not check_interior
-                    and not covers_interior_pair(proof, evidence)
+                or bool(compartments[0].witness_indices) != interior
                 or any(not part.witness_indices for part in compartments[1:])
                 or size.measured_compartment_width != bracketed.measured
                 or size.measured_compartment_height != DirectFrameHeightObservation(bracketed.height_ids, bracketed.height)
@@ -2841,7 +2853,7 @@ def _contained_ordinal_witness_counts(proof, evidence):
         compartments, witnesses, direction = evidence.partition.compartments, evidence.roles.original_witnesses, evidence.roles.direction
     else:
         compartments, witnesses, direction = evidence.compartments, evidence.original_witnesses, evidence.direction
-    ordinal_work = checks + 16 * (len(compartments) if witnesses is None else len(witnesses))
+    ordinal_work = interior_check_cost + checks + 16 * (len(compartments) if witnesses is None else len(witnesses))
     budget_work = 8 * sum(len(output.member_budgets) for output in proof.common_outputs)
     if (len(compartments) != len(proof.common_outputs)
             or intervals and len(intervals) != len(compartments)
@@ -2888,7 +2900,8 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
                                                         or divider.short_end_domain is not None
                                 or guarded is None and (_raster_stock(divider) is not None
                                                         or divider.separated_size_ready or divider.bracketed_size is not None
-                                                        or InteriorScanProtection.from_divider(divider) is not None)):
+                                                        or InteriorScanProtection.from_divider(divider) is not None
+                                                        or divider.transverse_size is not None)):
         return divider
     return guarded if guarded is not None and (
         guarded.source_protection is not None or guarded.terminal_exterior is not None) else None
@@ -2987,7 +3000,7 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
     geometry_memo = None
     if (divider is not None and memory_limit is not None and (_raster_stock(divider) is not None
             or divider.separated_protection is not None or divider.bracketed_size is not None or divider.short_end_domain is not None
-            or divider.interior_size is not None)
+            or divider.interior_size is not None or divider.transverse_size is not None)
             and retained_review_bytes + retained_bytes + preparation_reserve + _MemberGeometryMemo.reserved_bytes <= memory_limit):
         geometry_memo = _MemberGeometryMemo()
         preparation_reserve += geometry_memo.reserved_bytes
@@ -3060,6 +3073,8 @@ def _build_complete_phase_output(lane, *, retained_review_bytes, preparation, di
         rim = divider.bracketed_size.rim
     if divider is not None and divider.interior_size is not None:
         rim = divider.interior_size.rim
+    if divider is not None and divider.transverse_size is not None:
+        rim = divider.transverse_size.measured_transverse_rim
     raster = _raster_stock(divider)
     if rim is None and raster is not None and any(m.raster_protection is not None for m in active):
         rim = raster.rim_height

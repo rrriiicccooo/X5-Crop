@@ -135,6 +135,16 @@ class DividerOrdinalMeasurement:
         return pair
 
     @property
+    def transverse_size(self):
+        optical = self.connected_optical
+        pair = None if optical is None else optical.interior_pair
+        if (pair is None or pair.measured_transverse_rim is None or self.direction != 1
+                or len(pair.scan.frame_extents) != len(self.partition.compartments)
+                or any(not p.witness_indices for p in self.partition.compartments)):
+            return None
+        return pair
+
+    @property
     def short_end_domain(self):
         optical = self.connected_optical
         short = None if optical is None else optical.short_end
@@ -142,6 +152,8 @@ class DividerOrdinalMeasurement:
 
     @property
     def width_evidence(self):
+        if self.transverse_size is not None:
+            return self.transverse_size.evidence
         if self.interior_size is not None:
             return self.interior_size.evidence
         if self.short_end_domain is not None:

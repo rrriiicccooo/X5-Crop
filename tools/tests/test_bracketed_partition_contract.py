@@ -111,6 +111,17 @@ class BracketedOutputTest(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 replace(authority, **kwargs)
 
+    def test_independent_transverse_width_requires_both_terminal_anchors(self):
+        anchors = (Id("first"), None, None, None, None, None, None, Id("last"))
+        authority = SourceFrameWidthAuthority("width", EvidenceState.SUPPORTED, Scope.RETAINED_UNRESOLVED_PROPOSAL,
+            0, anchors, (None,)*8, Basis.MEASURED_TRANSVERSE_PAIR, (2, 3), (), Span(86., 94.), 90.,
+            self.width.separator_material_ids, None, None, partition_width=self.width)
+        for kwargs in (dict(supporting_frame_ordinals=(1, 2)), dict(basis=Basis.MEASURED_INTERIOR_PAIR),
+                       dict(placement_phase_anchor_observation_ids=(*anchors[:7], Id("first"))),
+                       dict(placement_phase_anchor_observation_ids=(*anchors[:6], Id("last"), None))):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                replace(authority, **kwargs)
+
     def test_removed_terminal_keeps_all_corners_offsets_and_scanner_entry(self):
         line = Row(observation_id=Id("far"), physical_line_region=PhysicalLineRegion(50., ((494., .05),)),
                    physical_position_offset_px=Span.exact(0.), sequence_connection_constraint=None)

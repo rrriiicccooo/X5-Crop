@@ -41,16 +41,33 @@ class InteriorPairRead:
     opposite_rims: tuple[OppositeRimRead, ...] = ()
     scan: InteriorScanRead | None = None
     transverse: TransverseContactRead | None = None
+    adjoining_rim: NativeRimHeightRead | None = None
+
+    @property
+    def measured_transverse_rim(self):
+        if self.transverse is None or self.scan is None or not self.scan.frame_extents:
+            return None
+        return self.adjoining_rim or self.rim
 
     def __post_init__(self):
+        if self.adjoining_rim is not None:
+            rim = self.adjoining_rim
+            if (self.transverse is None or not self.fronts or self.rim is None or self.rim.measured_height_px is not None
+                    or len(rim.attempts) != 1 or rim.attempts[0].physical_ordinal != self.first_ordinal+1
+                    or rim.attempts[0].measured_height_px != rim.measured_height_px
+                    or len(set(rim.observation_ids)) != (0 if rim.measured_height_px is None else 2)):
+                raise ValueError("adjoining photo lost its own signed transverse measurements")
+        size = self.adjoining_rim or self.rim
         if self.transverse is not None and (self.additional_medians_hex or self.fronts and (
                 len(self.transverse.contacts) != len(self.fronts)
                 or any(_transverse_front(item) != front for item, front in zip(
                     self.transverse.contacts, self.fronts, strict=True)))):
             raise ValueError("interior proof changed its registered transverse contours")
         if (self.first_ordinal < 2 or (self.evidence is None) != (not self.fronts)
-                or self.scan is not None and (self.rim is None or self.rim.measured_height_px is None
-                    or len(self.opposite_rims) != 2 or any(r.face is None for r in self.opposite_rims))
+                or self.scan is not None and (size is None or size.measured_height_px is None
+                    or self.transverse is None and (len(self.opposite_rims) != 2
+                        or any(r.face is None for r in self.opposite_rims) or self.scan.frame_extents)
+                    or self.transverse is not None and self.scan.grid_limits)
                 or self.opposite_rims and (not self.fronts or tuple(r.high for r in self.opposite_rims)
                     != tuple(sorted({r.high for r in self.opposite_rims})))
                 or self.rim is not None and (not self.fronts or len(self.rim.attempts) != 1
@@ -236,6 +253,24 @@ def _transverse_width(read, ordinal, chains, centers, query, template, source_id
     return (faces, evidence) if evidence is not None else ((), None)
 
 
+def _consistent_chords(rim, adjoining, gap):
+    # An incomplete first photo cannot calibrate H. A complete ray pair
+    # on it can still contradict the other photo's measured size.
+    if adjoining is None:
+        return rim.measured_height_px is not None
+    extent = adjoining.measured_height_px
+    if extent is None:
+        return False
+    attempt, = rim.attempts
+    for ray in (*attempt.original_rays, *attempt.supplemental_rays):
+        if ray.top.contact and ray.bottom.contact:
+            a, b = ray.top.contact.position_px, ray.bottom.contact.position_px
+            if (b.minimum-a.maximum-2*gap > extent.maximum
+                    or b.maximum-a.minimum+2*gap < extent.minimum):
+                return False
+    return True
+
+
 def measure_interior_pair(source, shape, query, template, stock, walls, sustained, profile, base, work,
                           cross_traces, *, scene=None, transverse=False, replay=None):
     sampling = _stock_trace_sampling(query, shape)
@@ -321,9 +356,19 @@ def measure_interior_pair(source, shape, query, template, stock, walls, sustaine
         np.asarray(stock.planes), work, None if replay is None else replay.rim, interior=True)
     opposite = _opposite_rims(source, profile, base, traces, query, sustained, i+1, faces, walls, step, radius,
         np.asarray(stock.planes), exterior, reference, work, () if replay is None else replay.opposite_rims)
-    scan = None
-    if (scene is not None and rim is not None and rim.measured_height_px is not None
+    scan = adjoining = None
+    if transverse and scene is not None and rim is not None:
+        if rim.measured_height_px is None:
+            span = FiniteInterval(faces[2].position.minimum, faces[3].position.maximum)
+            adjoining = measure_enclosed_height(source, shape, query, template, cross_traces, i+2, span, sides, ceiling,
+                np.asarray(stock.planes), work, None if replay is None else replay.adjoining_rim,
+                interior=True, transverse=True)
+        gap = SPEC.transition_gap_px(query.trace_axis_scale_px_per_mm.maximum)
+        if _consistent_chords(rim, adjoining, gap):
+            scan = measure_interior_scan(source, shape, query, template, walls, scene, work,
+                                         None if replay is None else replay.scan, transverse=True)
+    elif (scene is not None and rim is not None and rim.measured_height_px is not None
             and len(opposite) == 2 and all(r.face is not None for r in opposite)):
         scan = measure_interior_scan(source, shape, query, template, walls, scene, work,
                                      None if replay is None else replay.scan)
-    return InteriorPairRead(i+1, extra, faces, evidence, rim, opposite, scan, reading)
+    return InteriorPairRead(i+1, extra, faces, evidence, rim, opposite, scan, reading, adjoining)

@@ -512,11 +512,14 @@ def _check_partition_sizes(proof, divider, edges):
     measured = separated is not None and separated.measured_width is not None
     bracketed = divider.bracketed_size
     interior = divider.interior_size
-    if (proof.guarded_enclosing is not None or interior is None and bracketed is None and not measured and not divider.partition_width_ready
+    transverse = divider.transverse_size
+    if (proof.guarded_enclosing is not None or transverse is None and interior is None
+            and bracketed is None and not measured and not divider.partition_width_ready
             and divider.short_end_domain is None
             and (texture is None or not texture.scene_parents)):
         raise ValueError("phase members lost the complete independent partition")
-    rim = (interior.rim if interior is not None else bracketed.rim if bracketed is not None else separated.rim if measured else
+    rim = (transverse.measured_transverse_rim if transverse is not None else
+           interior.rim if interior is not None else bracketed.rim if bracketed is not None else separated.rim if measured else
            None if divider.partition_width_ready or divider.short_end_domain is not None else texture.rim_height)
     height = None if rim is None or rim.measured_height_px is None else DirectFrameHeightObservation(
         rim.observation_ids, rim.measured_height_px)
@@ -574,7 +577,7 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
             if visits != member.work.initial_projection_work_units or member.work.peak_temporary_bytes < peak:
                 raise ValueError("stripe anchor lost its projection cost")
         return 0
-    measured = divider is not None and divider.separated_size_ready
+    measured = divider is not None and (divider.separated_size_ready or divider.transverse_size is not None)
     interior = divider is not None and divider.interior_size is not None
     if not measured and not interior and (raster is None or not raster.scene_parents):
         if any(m.initial_projection is not None or m.work.material_pair_work_units for m in proof.members):
@@ -665,7 +668,7 @@ def read_common_phase_selection(lane, *, read_proof):
     compartments = phase_output_ordinal_source(compartments, divider, guarded)
     placement_edges = ()
     optical = None if divider is None else divider.connected_optical
-    measured = (divider is not None and (divider.interior_size is not None
+    measured = (divider is not None and (divider.interior_size is not None or divider.transverse_size is not None
                 or divider.bracketed_size is not None or divider.short_end_domain is not None
                 or divider.separated_scenes is not None and divider.separated_scenes.measured_width is not None))
     if measured or optical is not None and (divider.partition_width_ready or
