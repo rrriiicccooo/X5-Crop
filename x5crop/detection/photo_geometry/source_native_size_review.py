@@ -223,7 +223,8 @@ def build_source_native_size_review(lane, *, source_output_count, retained_revie
     proposal=lane.placement_proposal
     prior_count=retained_source_proposal_count(
         (item.placement_id for item in (proposal,*lane.alternative_placement_proposals)),
-        independent_review_count=independent_review_count,has_common_output=lane.common_h_output is not None)
+        independent_review_count=independent_review_count,has_common_output=lane.common_h_output is not None,
+        has_common_phase=getattr(lane.placement_competition, 'common_phase_output', None) is not None)
     plan=source_native_size_review_plan(parent,batch,proposal.output_footprints,
         prior_source_value_visit_bound=source_native_size_prior_value_visits(lane),
         prior_peak_temporary_bytes=template_placement_peak_temporary_bytes(

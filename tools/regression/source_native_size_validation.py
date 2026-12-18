@@ -110,6 +110,8 @@ def _assert_review_protection(parent, native, projection, lane, read_proof):
             expected, budgets, _ = result
     elif proof is not None:
         units, temporary, retained = rim_cost(proof.measurement, originals)
+        if lane.get('complete_phase_live_bytes') is not None:
+            temporary += lane['complete_phase_output']['peak_temporary_bytes']
         measured = measure_inferred_rim(parent, batch.frame_scopes, originals, proof.measurement,
                                        proof.measurement.peak_source_groups[0].source.source_id)
         if measured is None or measured[0] != proof:
@@ -192,7 +194,8 @@ def validate_source_native_size_review(lane, *, source_output_count, source_geom
                 (item['placement_id'] for item in (proposal,*lane['alternative_placement_proposals'])),
                 independent_review_count=(0 if lane['independent_phase_review'] is None
                                           else len(lane['independent_phase_review']['reviews'])),
-                has_common_output=lane['common_h_output'] is not None))
+                has_common_output=lane['common_h_output'] is not None,
+                has_common_phase=lane.get('common_phase_selection') is not None))
         if plan!=review.work.plan:
             raise ValueError('source-size Review changed its measured work or original source limits')
         expected=evaluate_source_native_size_review(parent,batch,native,plan)

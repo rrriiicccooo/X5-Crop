@@ -547,6 +547,18 @@ class DividerOrdinalMeasurement:
                     or (rails.source_trace_length, rails.source_normal_length) != self.source_shape
                     or rails.contact_id != self.connected_optical.stock.observation_id or rails.protected_trace_windows):
                 raise ValueError('source divider rails lost their original source or stock wall')
+            optical = self.connected_optical
+            if optical.strip_scan is not None and optical.strip_scan.protection is not None:
+                scan = optical.strip_scan.protection
+                if (self.signed_strip_order is None or self.roles.direction != 1
+                        or (scan.source_id, scan.lane_id, scan.source_shape, scan.width_axis)
+                        != (self.source_id, self.lane_id, self.source_shape, self.width_axis)
+                        or scan.bands != optical.paired_strip.band_ids
+                        or scan.terminals[0] != optical.paired_strip.leader_ids[1]
+                        or len(scan.intervals) != len(self.partition.compartments)
+                        or scan.height_ids != optical.strip_rim.observation_ids
+                        or scan.height != optical.strip_rim.measured_height_px):
+                    raise ValueError("ordered scan changed its physical source, measurements or ordinals")
             if ((self.connected_optical.width is not None or self.connected_optical.interior_scenes is not None
                     or self.connected_optical.terminals is not None or self.connected_optical.aperture_rim_height is not None
                     or self.connected_optical.qualified_stock_band is not None or self.connected_optical.whole_photo_coverage is not None)

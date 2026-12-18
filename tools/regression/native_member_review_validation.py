@@ -38,6 +38,7 @@ def _context(lane, *, source_output_count, read_proof, prepared=None, placements
         common_h_output=optional('common_h_output', CommonHOutput),
         placement_competition=SimpleNamespace(
             placements=placements,
+            common_phase_output=lane.get("common_phase_selection"),
             common_h_authority=optional('common_h_authority', CommonHOutputAuthority)),
         placement_proposal=SimpleNamespace(placement_id=lane['placement_proposal']['placement_id']),
         alternative_placement_proposals=tuple(SimpleNamespace(placement_id=item['placement_id'])
@@ -54,7 +55,8 @@ def _prior_count(context):
     count = retained_source_proposal_count(
         (item.placement_id for item in (context.placement_proposal, *context.alternative_placement_proposals)),
         independent_review_count=0 if independent is None else len(independent.reviews),
-        has_common_output=context.common_h_output is not None)
+        has_common_output=context.common_h_output is not None,
+        has_common_phase=context.placement_competition.common_phase_output is not None)
     sized = context.source_native_size_review
     return count + int(sized is not None and sized.work.plan.retention_available)
 

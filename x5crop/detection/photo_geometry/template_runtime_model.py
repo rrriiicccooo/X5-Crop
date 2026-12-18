@@ -1407,7 +1407,9 @@ class TemplatePlacementCompetition:
         phase_output = self.common_phase_output
         if phase_output is not None:
             from .template_phase_output import CommonPhaseOutput
-            if (not isinstance(phase_output, CommonPhaseOutput) or common is not None
+            from .template_strip_output import strip_review_only
+            if (not isinstance(phase_output, CommonPhaseOutput) or common is not None and (
+                    common_id == phase_output.placement_id or not strip_review_only(phase_output.compartments, common, authority))
                     or phase_output.placement_id in ids or self.direct_role_aperture_domain_authority is not None
                     or self.selected_placement_id not in {None, phase_output.placement_id}):
                 raise ValueError("common phase output cannot borrow another placement authority")
@@ -1894,7 +1896,8 @@ class TemplateLaneReconstruction:
                 (item.placement_id for item in (self.placement_proposal,*self.alternative_placement_proposals)),
                 independent_review_count=(0 if self.independent_phase_review is None
                                           else len(self.independent_phase_review.reviews)),
-                has_common_output=self.common_h_output is not None)
+                has_common_output=self.common_h_output is not None,
+                has_common_phase=self.placement_competition.common_phase_output is not None)
             if (not isinstance(sized,SourceNativeSizeReview)
                     or sized.lane_id != self.lane_id or self.photo_frame_cross is None
                     or sized.parent_placement not in self.placement_competition.placements

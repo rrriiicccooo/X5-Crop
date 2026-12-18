@@ -331,7 +331,7 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
         resolved_guarded_optical_intervals=(),
         optical_adjacency=None,
         guarded_scene_aperture_faces=(), scan_end_selection=None, separated_protection=None, bracketed_protection=None,
-        short_end_protection=None):
+        short_end_protection=None, strip_protection=None):
     """Validate frozen evidence for one unchanged interpretation.
 
     The caller retains producer/history and work receipts. A resolved ordinary
@@ -479,7 +479,24 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     or fact.state != EvidenceState.SUPPORTED):
                 return unavailable(PhaseMemberOutputGap.PHASE_GEOMETRY_UNAVAILABLE,
                     'qualified output lacks its own direct-role authority')
-        if cross_context is not None and cross_context.terminal_protection is not None:
+        if strip_protection is not None:
+            from .native_compartment_output import _cover_measured_intervals
+            from .template_strip_output import strip_supports
+            from .template_output import template_direct_use_budget_assessment
+
+            scan = strip_protection.scan
+            if (placement is None or source_reconciliation is not None or not optical_original_outputs
+                    or len(outputs) != fit.template.count or any(not row.source_authority_supported for row in outputs)
+                    or native_output is not None or not strip_supports(scan, phase, cross_context, width)
+                    or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED
+                    or not scan.preserves_originals(placement, optical_original_outputs, tuple(
+                        template_direct_use_budget_assessment(placement, row) for row in optical_original_outputs))
+                    or not guarded_optical_intervals or guarded_optical_intervals != strip_protection.intervals
+                    or _cover_measured_intervals(placement, optical_original_outputs, guarded_optical_intervals) != outputs
+                    or tuple(template_direct_use_budget_assessment(placement, row) for row in outputs) != budgets):
+                return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
+                    "strip output lost an independent measured cell or original projection")
+        elif cross_context is not None and cross_context.terminal_protection is not None:
             from .template_output import template_direct_use_budget_assessment
 
             terminal = cross_context.terminal_protection

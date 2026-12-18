@@ -1217,7 +1217,6 @@ def _retained_placement_gold_labels(
                 "direct_use_budget_assessments": typed_read_model(phase_common.direct_use_budget_assessments),
                 "acceptability_features": None,
             }),)
-            continue
         if role == "common_output" and lane.get("native_member_review") is not None:
             if common is None:
                 raise ValueError("native-member Review lost its complete Common parent")
@@ -1236,6 +1235,8 @@ def _retained_placement_gold_labels(
         if common_record is None:
             continue
         physical = _read_common_proof(common_record, proof_type)
+        if role == "common_output" and phase_common is not None:
+            role = "common_height_review"
         if role in {"source_size_review", "window_center_review"} and not physical.work.plan.retention_available:
             # A refused position retains its typed diagnostic and scan fees,
             # but has not allocated another retained output position.
@@ -1294,10 +1295,11 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         ids = [item["placement_id"] for item in labels]
         roles = [item["role"] for item in labels]
         common_count = roles.count("common_output")
+        height_count = roles.count("common_height_review")
         sized_count = roles.count("source_size_review")
         member_count = roles.count("native_member_review")
         centered_count = roles.count("window_center_review")
-        derived_count = common_count + sized_count + member_count + centered_count
+        derived_count = common_count + height_count + sized_count + member_count + centered_count
         native_roles = roles[:len(roles)-derived_count]
         derived_roles = roles[len(roles)-derived_count:]
         independent_kinds = (
@@ -1311,9 +1313,10 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
         canonical_roles = native_roles[:independent_start]
         independent_roles = native_roles[independent_start:]
         if (
-            common_count > 1 or sized_count > 1 or centered_count > 1
+            common_count > 1 or height_count > common_count or sized_count > 1 or centered_count > 1
             or derived_roles != (["source_size_review"] * sized_count
-                + ["native_member_review"] * member_count + ["common_output"] * common_count
+                + ["common_output"] * height_count + ["native_member_review"] * member_count
+                + ["common_height_review" if height_count else "common_output"] * common_count
                 + ["window_center_review"] * centered_count)
             or len(native_roles) > 4 + MAX_INDEPENDENT_PHASE_REVIEWS
             or len(labels) > MAX_RETAINED_SOURCE_PROPOSALS or len(set(ids)) != len(ids)
@@ -1356,7 +1359,7 @@ def _retained_placement_summary(records: Sequence[dict[str, Any]]) -> dict[str, 
                 raise ValueError("invalid retained placement gold label")
             counts[conformance] += 1
             budget_matrix[conformance][item["budget_state"]] += 1
-            if item["role"] in {"common_output", "source_size_review", "native_member_review", "window_center_review"}:
+            if item["role"] in {"common_output", "common_height_review", "source_size_review", "native_member_review", "window_center_review"}:
                 if item["acceptability_features"] is not None:
                     raise ValueError("derived output cannot borrow one native member's ranking features")
             else:

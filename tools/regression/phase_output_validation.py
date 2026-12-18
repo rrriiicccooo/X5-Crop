@@ -284,6 +284,15 @@ def _validate_original_protection(proof, guarded, divider):
             if divider is None or member.short_end_protection.domain != divider.short_end_domain:
                 raise ValueError('short terminal changed its independent scan measurement')
             originals = member.output_footprints
+        elif getattr(member, 'strip_protection', None) is not None:
+            from x5crop.detection.photo_geometry.template_strip_output import alternative_obligations, strip_scan
+
+            scan = strip_scan(divider)
+            originals = member.optical_original_outputs
+            if (not originals or scan is None or scan != member.strip_protection.scan
+                    or alternative_obligations(scan, member.placement, originals, context)
+                    != member.strip_protection.alternate_mandatory):
+                raise ValueError("ordered strip lost its own alternate fixed placement or unmodified budget")
         elif getattr(member, 'bracketed_protection', None) is not None:
             from x5crop.detection.photo_geometry.template_bracketed_output import partition_protection
             if (member.bracketed_protection != partition_protection(divider)
@@ -458,6 +467,7 @@ def _check_projection_ledger(members, divider):
         originals = (member.output_footprints if short else
                      raster.original_outputs if raster is not None else member.optical_original_outputs)
         eligible = (short is not None or raster is not None or member.separated_protection is not None
+                    or getattr(member, 'strip_protection', None) is not None
                     or getattr(member, 'bracketed_protection', None) is not None)
         if not eligible or not originals or member.placement is None:
             if work.reused_projection_count and not member.gaps:
@@ -796,6 +806,19 @@ def _check_initial_projections(lane, proof, divider, read_proof, edges):
     return cost
 
 
+def _phase_available(lane, divider, read_proof):
+    from x5crop.detection.photo_geometry.template_strip_output import strip_review_only, strip_scan
+    from x5crop.detection.photo_geometry.template_common_output import CommonHOutput, CommonHOutputAuthority
+
+    if lane["common_h_output"] is None:
+        return True
+    if strip_scan(divider) is None:
+        return False
+    with source_identity_scope():
+        return strip_review_only(divider, read_proof(lane["common_h_output"], CommonHOutput),
+                                 read_proof(lane["common_h_authority"], CommonHOutputAuthority))
+
+
 def read_common_phase_selection(lane, *, read_proof):
     """Bind a production selection to its full proof and original native ordinals."""
     selection = lane.get("common_phase_selection")
@@ -808,7 +831,6 @@ def read_common_phase_selection(lane, *, read_proof):
     raw_divider = lane.get("native_divider_ordinals")
     raw_guarded = lane.get("guarded_raster_ordinals")
     if (type(live) is not int or live < 0 or lane.get("complete_phase_output") is None
-            or lane["common_h_output"] is not None
             or lane["phase_status"] in {PhaseFitStatus.RESOLVED.value, PhaseFitStatus.BOUND_EXCEEDED.value}
             or lane["cross_status"] == "bound_exceeded"):
         raise ValueError("complete phase production replay stage is invalid")
@@ -818,6 +840,8 @@ def read_common_phase_selection(lane, *, read_proof):
         raise ValueError("common phase production stage changed its live parents")
     compartments = None if raw_compartments is None else read_proof(raw_compartments, NativeApertureCompartmentEvidence)
     divider = None if raw_divider is None else read_proof(raw_divider, DividerOrdinalMeasurement)
+    if not _phase_available(lane, divider, read_proof):
+        raise ValueError("common phase cannot replace an existing height decision")
     _validate_partition_anchors(lane, proof, divider, read_proof)
     with source_identity_scope():
         _check_projection_ledger(proof.members, divider)
@@ -1284,7 +1308,7 @@ def validate_complete_phase_output(lane, production, measurement, *, layout, rea
     production_live = production.get("complete_phase_live_bytes")
     should_start_production = (len(measurement["source_lanes"]) == 1 and (guarded is not None
         or phase_output_ordinal_source(compartments, divider) is not None)
-        and production["common_h_output"] is None
+        and _phase_available(production, divider, read_proof)
         and phase.runner_up is not None and phase.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
         and cross.status != CrossFitStatus.BOUND_EXCEEDED)
     if should_start_production != (production_live is not None):

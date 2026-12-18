@@ -233,19 +233,48 @@ def _ridge_channels(raw, first, end, gap, side):
     return (first, end, channels) if channels else None
 
 
+def _ridge_depths(stock, rows, kernels, work):
+    # The same original component is tested from each end. A valid ridge
+    # starts before its first stock pixel. A bridge can read at most one
+    # broad flank beyond that pixel. Empty rays cannot supply either test.
+    sites = len(rows)*stock.shape[1]
+    if not rows or not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK,
+                                    4096+8*sites, 8192+4*sites+64*len(rows)):
+        return ()
+    extent = stock[rows.start:rows.stop]
+    return tuple(min(stock.shape[1], int(extent[:, ::step].argmax(axis=1).max())+max(kernels)+1)
+                 for step in (1, -1))
+
+
 def _ridge_run(plan, rgb, stock, classified, sides, maximum, rows, work):
     """Require a continuous same-channel ridge at one scanner rail and ordinary contact at the other."""
-    sites = len(rows)*rgb.shape[1]
+    depths = _ridge_depths(stock, rows, plan.exterior_kernels, work)
+    if not depths:
+        return ()
+    sites = len(rows)*sum(depths)
     visits, temporary = 8192 + 512*sites, 16384 + 128*sites
     if not work.reserve(NativeCompartmentStage.STOCK_OPTICAL_BRIDGE_RECHECK, visits, temporary):
         return ()
     for index, step in enumerate((1, -1)):
         runs = [[], [], []]
+        confirmed = None
         for row in rows:
             raw, material = rgb[row, ::step], stock[row, ::step]
-            ridge = _ridge_contact(raw, material, classified[row, ::step], sides[index], maximum, plan.exterior_kernels)
-            other = None if ridge is None else _bridge_column(raw[::-1], material[::-1], sides[1-index],
-                                                              maximum, plan.exterior_kernels)
+            near, far = depths[::step]
+            ridge = _ridge_contact(raw[:near], material[:near], classified[row, ::step][:near],
+                                   sides[index], maximum, plan.exterior_kernels)
+            other = None if ridge is None else _bridge_column(raw[::-1][:far], material[::-1][:far],
+                                                              sides[1-index], maximum, plan.exterior_kernels)
+            if confirmed is not None:
+                # The first complete kernel fixes the side and channel.
+                # Keep measuring that same connected ridge until its first
+                # break. An unvisited column would otherwise be open film.
+                run = runs[confirmed]
+                if (other is None or confirmed not in ridge[2]
+                        or max(run[-1][1], ridge[0]) >= min(run[-1][2], ridge[1])):
+                    break
+                run.append((row, ridge[0], ridge[1], other))
+                continue
             for channel, run in enumerate(runs):
                 if other is None or channel not in ridge[2]:
                     run.clear()
@@ -255,7 +284,11 @@ def _ridge_run(plan, rgb, stock, classified, sides, maximum, rows, work):
                     run.clear()
                 run.append((row, first, end, other))
                 if len(run) >= plan.short_kernel:
-                    return tuple((r, inner, far) if not index else (r, far, inner) for r, _, inner, far in run)
+                    confirmed = channel
+                    break
+        if confirmed is not None:
+            return tuple((r, inner, far) if not index else (r, far, inner)
+                         for r, _, inner, far in runs[confirmed])
     return ()
 
 

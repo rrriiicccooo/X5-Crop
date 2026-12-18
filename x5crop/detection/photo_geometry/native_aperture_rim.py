@@ -221,9 +221,11 @@ def _paired_rim_height(rays, traces, template, plan, *, require_unpaired_consist
     return _fit_rim_height(rays if require_unpaired_consistency else paired, traces, template, plan)
 
 
-def _fit_rim_height(rays, traces, template, plan):
+def rim_contact_regions(rays, gap):
+    """Both physical line families, including contacts observed on only one side."""
     positions = tuple(ray.trace for ray in rays if ray.top.contact is not None and ray.bottom.contact is not None)
-    gap = plan.kernels[2]
+    if not positions:
+        return None
     reference = (positions[0] + positions[-1]) * .5
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     lines = []
@@ -236,6 +238,13 @@ def _fit_rim_height(rays, traces, template, plan):
         if line is None:
             return None
         lines.append(line)
+    return tuple(lines)
+
+
+def _fit_rim_height(rays, traces, template, plan):
+    lines = rim_contact_regions(rays, plan.kernels[2])
+    if lines is None:
+        return None
     top, bottom = lines
     measured = tuple((top.project(x), bottom.project(x)) for x in (float(traces[0]), float(traces[-1])))
     low = min(second.minimum-first.maximum for first, second in measured)

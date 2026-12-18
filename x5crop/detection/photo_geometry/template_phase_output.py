@@ -20,6 +20,10 @@ from .native_aperture_compartments import NativeApertureCompartmentEvidence
 from .native_connected_optical_terminals import apply_connected_exterior_terminals
 from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
+from .template_strip_output import (
+    StripMemberProtection, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
+    strip_history, strip_witnesses_covered,
+)
 from .template_bracketed_output import (
     BracketedProtection, InteriorScanProtection, RegisteredEndWidth, TransverseScanProtection, partition_protection,
 )
@@ -580,6 +584,8 @@ def _member_retained_bytes(proof, role_count):
         + (0 if proof.width_before_partition is None else 8192 + 512 * role_count
            + proof.width_before_partition.evidence_retained_byte_bound)
         + 4096 * len(proof.optical_original_outputs)
+        + (0 if proof.strip_protection is None else 4096 + 1024*len(proof.guarded_optical_intervals)
+           + 128*sum(len(p) for p in proof.strip_protection.alternate_mandatory))
         + (0 if proof.raster_protection is None else 4096 + 8192 * len(proof.output_footprints)
            + (0 if proof.raster_protection.unavailable_native is None else
               proof.raster_protection.unavailable_native.work.retained_byte_bound))
@@ -1058,6 +1064,7 @@ class PhaseMemberOutputProof:
     width_before_partition: SourceFrameWidthAuthority | None = None
     bracketed_protection: BracketedProtection | InteriorScanProtection | TransverseScanProtection | None = None
     short_end_protection: ShortEndProtection | None = None
+    strip_protection: StripMemberProtection | None = None
     physical_refutation: PhaseMemberPhysicalRefutation | None = field(init=False)
     disposition: PhaseMemberDisposition = field(init=False)
 
@@ -1099,6 +1106,13 @@ class PhaseMemberOutputProof:
                 or not self.bracketed_protection.contains_scan(self.guarded_optical_intervals)
                 or not self.bracketed_protection.supports(self.cross_context, width, self.phase_assessment.best)):
             raise ValueError("measured partition lost the complete original scan or its own Cross")
+        if self.strip_protection is not None and (
+                self.cross_context is None or self.placement is None or self.phase_assessment is None
+                or self.native_photo_output is not None or self.raster_protection is not None
+                or self.guarded_scene_aperture_faces or self.bracketed_protection or self.separated_protection
+                or not self.optical_original_outputs or self.guarded_optical_intervals != self.strip_protection.intervals
+                or not strip_supports(self.strip_protection.scan, self.phase_assessment, self.cross_context, width)):
+            raise ValueError("strip scan lost an original aperture, placement or measured interval")
         if self.separated_protection is not None and (
                 self.cross_context is None or self.cross_context.terminal_protection is not None
                 or self.placement is None or self.native_photo_output is not None or self.raster_protection is not None
@@ -1273,7 +1287,7 @@ class PhaseMemberOutputProof:
             gaps=self.gaps, native_output=native_output, optical_original_outputs=self.optical_original_outputs,
             guarded_optical_intervals=self.guarded_optical_intervals, guarded_scene_aperture_faces=self.guarded_scene_aperture_faces,
             separated_protection=self.separated_protection, bracketed_protection=self.bracketed_protection,
-            short_end_protection=self.short_end_protection)
+            short_end_protection=self.short_end_protection, strip_protection=self.strip_protection)
         expected_checks = (0 if self.adjacency is None and native_grid is None else
             1 + (0 if self.adjacency is None else len(self.adjacency.registered_role_associations))
             + (0 if native_grid is None else len(native_grid.facts)))
@@ -1460,6 +1474,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     original_optical_outputs = guarded_optical_intervals = ()
     guarded_scene_aperture_faces = ()
     separated_protection = None
+    strip_protection = None
     width_before_partition = bracketed = bracketed_protection = None
     short_plan = short_end_protection = None
     native_before = (0, 0) if direct_role_input_preparation is None else (
@@ -1658,6 +1673,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             optical_original_outputs=original_optical_outputs,
             guarded_optical_intervals=guarded_optical_intervals, guarded_scene_aperture_faces=guarded_scene_aperture_faces,
             separated_protection=separated_protection, width_before_partition=width_before_partition,
+            strip_protection=strip_protection,
             bracketed_protection=bracketed_protection, short_end_protection=short_end_protection)
 
     unprojected = member.projection is None
@@ -2339,6 +2355,19 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
     )
     use_raster = False
     bracketed_intervals = ()
+    strip = strip_scan(texture_partition)
+    lengths = ()
+    if (strip is not None and not gaps and pair is None and bracketed is None and whole_photo_coverage is None
+            and width_completion is None and cross.status == CrossFitStatus.UNRESOLVED):
+        history = strip_history(member, initial_projection, local, snapshot, propagation, stock_band_completion, fit)
+        charge = strip_work(history, member_cross_context, strip)
+        extra_bytes = 65536+32768*fit.template.count
+        if (current_work_units()+charge <= available_work_units and (maximum_photo_support_temporary_bytes is None
+                or extra_bytes+chain_bytes <= maximum_photo_support_temporary_bytes)):
+            work = replace(work, guarded_coverage_work_units=charge,
+                           peak_temporary_bytes=max(work.peak_temporary_bytes, extra_bytes+chain_bytes))
+            if strip_supports(strip, assessed, member_cross_context, width):
+                lengths = strip_history_bounds(strip, history, refuted_removed_faces)
     if bracketed is not None:
         direct = assessed.direct_role_binding_authority
         if (not gaps and direct is not None and direct.state == EvidenceState.SUPPORTED
@@ -2354,7 +2383,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         if not bracketed_intervals:
             gaps.append(PhaseMemberOutputGap.CROSS_UNRESOLVED)
             return result()
-    elif cross.status != CrossFitStatus.RESOLVED or cross.best is None:
+    elif not lengths and (cross.status != CrossFitStatus.RESOLVED or cross.best is None):
         if (not gaps and native_frame_preparation is not None
                 and native_frame_preparation.parent is not None
                 and maximum_photo_support_temporary_bytes is not None):
@@ -2406,6 +2435,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         and not cross.aperture_aspect_ratio_authority.blocks_cross_resolution
         and direct is not None and (not partial or scene_domain))
     measured_intervals = bracketed_intervals
+    if lengths:
+        whole_photo_coverage = strip
+        use_guarded_coverage = True
     if bracketed_intervals:
         whole_photo_coverage = bracketed
         use_guarded_coverage = True
@@ -2437,10 +2469,10 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 terminal = None
             if terminal is not None:
                 member_cross_context = replace(member_cross_context, terminal_protection=terminal)
-    if not use_raster and (not member_cross_context.membership_projection_complete
+    if not use_raster and not lengths and (not member_cross_context.membership_projection_complete
             or not member_cross_context.local_refinements_closed and not use_guarded_coverage and terminal is None):
         gaps.append(PhaseMemberOutputGap.CROSS_MEMBERSHIP_INCOMPLETE)
-    if partial and not (scene_domain and use_guarded_coverage):
+    if partial and not lengths and not (scene_domain and use_guarded_coverage):
         domain = assess_direct_role_aperture_domain_authority(fit, cross.best, direct)
         if domain.state != EvidenceState.SUPPORTED:
             gaps.append(PhaseMemberOutputGap.APERTURE_DOMAIN_UNAVAILABLE)
@@ -2550,8 +2582,15 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             visits, temporary = _guarded_window_cost(outputs)
             if (current_work_units() + visits <= available_work_units and (maximum_photo_support_temporary_bytes is None
                     or temporary <= maximum_photo_support_temporary_bytes)):
-                included = (terminal.cover(placement, outputs) if terminal is not None else
-                            _cover_measured_intervals(placement, outputs, measured_intervals or whole_photo_coverage.intervals))
+                if lengths:
+                    alternate = alternative_obligations(strip, placement, outputs, member_cross_context)
+                    protected = StripMemberProtection(strip, lengths, alternate)
+                    measured_intervals = protected.intervals
+                    included = (_cover_measured_intervals(placement, outputs, measured_intervals)
+                                if measured_intervals else ())
+                else:
+                    included = (terminal.cover(placement, outputs) if terminal is not None else
+                                _cover_measured_intervals(placement, outputs, measured_intervals or whole_photo_coverage.intervals))
                 if (isinstance(whole_photo_coverage, FullScanProtection)
                         and not whole_photo_coverage.preserves_originals(placement, outputs, budgets)):
                     included = ()
@@ -2561,6 +2600,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 included = ()
             if included:
                 original_optical_outputs = outputs
+                if lengths:
+                    strip_protection = protected
                 if isinstance(whole_photo_coverage, SeparatedProtection):
                     separated_protection = whole_photo_coverage
                 if isinstance(whole_photo_coverage, (BracketedProtection, InteriorScanProtection, TransverseScanProtection)):
@@ -2822,6 +2863,15 @@ class CompletePhaseOutputProof:
                         or proof.guarded_optical_intervals != scan.member_intervals(history,
                             None if initial is None else initial.protected_pair)):
                     raise ValueError("bracketed window lost its initial roles, exposures or protection charge")
+            if proof.strip_protection is not None:
+                protection = proof.strip_protection
+                history = strip_history(producer, initial, proof.local_fit, proof.projection_snapshot,
+                                        proof.adjacency_propagation, proof.stock_band_completion, proof.phase_assessment.best)
+                visits, space = _guarded_window_cost(proof.optical_original_outputs)
+                if (proof.work.guarded_coverage_work_units != visits+strip_work(history, proof.cross_context, protection.scan)
+                        or proof.work.peak_temporary_bytes < max(space, 65536+32768*len(protection.scan.intervals))
+                        or protection.original_lengths != strip_history_bounds(protection.scan, history, proof.refuted_removed_faces)):
+                    raise ValueError("strip protection lost the measured history or projection work")
             if proof.separated_protection is not None and (
                     proof.guarded_optical_intervals != proof.separated_protection.with_original_models(
                         producer_scope, producer, initial, proof.local_fit, proof.projection_snapshot,
@@ -3014,6 +3064,9 @@ def _contained_ordinal_witness_counts(proof, evidence):
         return None
     if any(m.separated_protection is not None and m.separated_protection != separated for m in proof.members):
         return None
+    strip = strip_scan(evidence)
+    if any(m.strip_protection is not None and m.strip_protection.scan != strip for m in proof.members):
+        return None
     if not isinstance(evidence, GuardedRasterOrdinalEvidence) and any(
             member.cross_context is not None and member.cross_context.terminal_protection is not None
             for member in proof.members if member.physical_refutation is None):
@@ -3088,6 +3141,21 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
+    elif strip is not None:
+        size = proof.source_size_proof
+        compartments = evidence.partition.compartments
+        witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
+        intervals = strip.intervals
+        checks = (256*len(proof.members)+512*len(proof.common_member_keys)*(1+len(compartments))
+                  +128*len(witnesses)+32*len(evidence.signed_strip_order.confirmed)
+                  +128*len(evidence.partition.unassigned)*len(compartments))
+        if (proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
+                or size.measured_compartment_height != DirectFrameHeightObservation(strip.height_ids, strip.height)
+                or size.measured_compartment_width is not None or not size.width_pairs
+                or direction != 1 or any(not part.witness_indices for part in compartments)
+                or any(m.strip_protection is None for m in proof.members if m.physical_refutation is None)
+                or not strip_witnesses_covered(strip, evidence)):
+            return None
     elif bracketed is not None:
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
@@ -3224,7 +3292,7 @@ def phase_output_ordinal_source(compartments, divider, guarded=None):
         return compartments
     if divider is not None and (divider.guarded_aperture_ready or divider.terminal_aperture_ready or divider.partition_width_ready
                                                         or divider.short_end_domain is not None
-                                or guarded is None and (_coverage_stock(divider) is not None
+                                or guarded is None and (_coverage_stock(divider) is not None or strip_scan(divider) is not None
                                                         or divider.separated_size_ready or divider.bracketed_size is not None
                                                         or InteriorScanProtection.from_divider(divider) is not None
                                                         or divider.transverse_size is not None)):

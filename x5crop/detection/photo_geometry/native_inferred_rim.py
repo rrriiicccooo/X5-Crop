@@ -162,7 +162,7 @@ def protect_review_outputs(placement, outputs, points):
     return updated, budgets
 
 
-def review_inferred_rim(qualification, proposal, common, attempt, measurements, source_id):
+def review_inferred_rim(qualification, proposal, common, attempt, measurements, source_id, *, phase_bytes=0):
     """After selection failed, reuse the measured Frame domains of this same primary."""
     from .template_acceptability_features import build_placement_acceptability_features
     from .template_runtime_model import photo_frame_post_gate_retained_byte_bound
@@ -184,7 +184,7 @@ def review_inferred_rim(qualification, proposal, common, attempt, measurements, 
     batch = common.photo_frame_cross
     work = qualification.work
     units, temporary, retained = rim_cost(measurement, outputs)
-    peak = photo_frame_post_gate_retained_byte_bound(batch, attempt) + temporary
+    peak = photo_frame_post_gate_retained_byte_bound(batch, attempt) + temporary + phase_bytes
     if units + work.work_units > work.maximum_work_units or peak > work.maximum_temporary_bytes:
         return qualification, proposal
     work = replace(work, inferred_rim_work_bound=units,

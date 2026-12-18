@@ -3985,10 +3985,14 @@ def _validate_geometry(
         _validate_complete_height_source(lane, holder=matched_holder)
         if common is not None:
             expected_source = frame_output_sources[lane_id]
+            # A review-only height attempt remains bound to its own geometry.
+            # Only the selected phase proof supplies the new shared dimensions.
+            phase = phase_selections.get(lane_id)
+            selected_phase = phase is not None and lane["selected_placement_id"] == phase.placement_id
             for placement in common["placements"]:
                 member_source = _read_common_proof(placement["source_scan_geometry"], SourceScanGeometry)
                 if (placement["lane_id"] != lane_id
-                        or shared is not None and placement["source_scan_geometry"] != shared
+                        or shared is not None and not selected_phase and placement["source_scan_geometry"] != shared
                         or member_source.frame_spec != expected_source.frame_spec
                         or member_source.width_state != expected_source.width_state
                         or member_source.height_state != expected_source.height_state

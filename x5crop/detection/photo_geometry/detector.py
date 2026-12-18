@@ -652,10 +652,12 @@ def reconstruct_photo_geometry(
         complete = None
         complete_live = None
         common_phase_output = None
+        from .template_strip_output import strip_review_only
         compartments = phase_output_ordinal_source(lane.native_aperture_compartments, lane.native_divider_ordinals,
                                                    lane.guarded_raster_ordinals)
         if (len(prepared) == 1 and (lane.guarded_raster_ordinals is not None or compartments is not None)
-                and common_h_output is None and lane.phase_competition.runner_up is not None
+                and (common_h_output is None or strip_review_only(compartments, common_h_output, common_h_authority))
+                and lane.phase_competition.runner_up is not None
                 and lane.phase_competition.status not in {PhaseFitStatus.RESOLVED, PhaseFitStatus.BOUND_EXCEEDED}
                 and lane.cross_competition.status != CrossFitStatus.BOUND_EXCEEDED):
             complete_live = (current_output_parent_live_temporary_bytes(lane)
@@ -679,7 +681,8 @@ def reconstruct_photo_geometry(
             or common_phase_output is None and (lane.phase_competition.status != PhaseFitStatus.RESOLVED
                 or common_h_output is None and lane.cross_competition.status != CrossFitStatus.RESOLVED
                     and not independent_cross_coverage)
-            or (common_h_authority is not None and common_h_authority.state != EvidenceState.SUPPORTED)
+            or (common_phase_output is None and common_h_authority is not None
+                and common_h_authority.state != EvidenceState.SUPPORTED)
             else content_veto_assessment(
                 target, tuple(item.required_source_footprint for item in target_outputs),
                 build_content_topology_index(content, layout=layout),
@@ -717,7 +720,8 @@ def reconstruct_photo_geometry(
             from .native_inferred_rim import review_inferred_rim
 
             primary_qualification, proposal = review_inferred_rim(primary_qualification, proposal, common_h_output,
-                photo_frame_output_attempt, lane.measurement_sets, field.source_id)
+                photo_frame_output_attempt, lane.measurement_sets, field.source_id,
+                phase_bytes=0 if complete is None else complete.peak_temporary_bytes)
         elif (len(prepared) == 1 and competition.selected_placement_id is None and common_h_output is None
                 and common_phase_output is None and global_size_recovery is None
                 and lane.phase_competition.status == PhaseFitStatus.AMBIGUOUS):

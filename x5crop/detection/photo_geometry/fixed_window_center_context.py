@@ -28,7 +28,8 @@ def fixed_window_center_prior_count(lane, *, independent, sized, members):
     count = retained_source_proposal_count(
         (item.placement_id for item in (lane.placement_proposal, *lane.alternative_placement_proposals)),
         independent_review_count=0 if independent is None else len(independent.reviews),
-        has_common_output=lane.common_h_output is not None)
+        has_common_output=lane.common_h_output is not None,
+        has_common_phase=getattr(lane.placement_competition, 'common_phase_output', None) is not None)
     count += int(sized is not None and sized.work.plan.retention_available)
     count += 0 if members is None else len(members.reviews)
     return count
