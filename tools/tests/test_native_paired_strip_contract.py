@@ -114,9 +114,14 @@ class PairedStockRidgeTest(unittest.TestCase):
     def test_rail_and_two_stock_flanks_need_a_continuous_spectral_ridge(self):
         work = budget()
         contact = self.contacts(self.rgb, work)
-        self.assertEqual(contact, ((0, 16, 8), (1, 16, 8), (2, 16, 8)))
-        self.assertEqual(self.contacts(self.rgb, step=-1), tuple((i, 8, 16) for i in range(3)))
+        self.assertEqual(contact, tuple((i, 16, 8) for i in range(4)))
+        self.assertEqual(self.contacts(self.rgb, step=-1), tuple((i, 8, 16) for i in range(4)))
+        broken = self.rgb.copy()
+        broken[-1, 14:16] = 5000
+        self.assertEqual(self.contacts(broken), contact[:3])
+        self.assertEqual(self.contacts(broken, step=-1), tuple((i, 8, 16) for i in range(3)))
         self.assertFalse(self.contacts(self.rgb, budget(work.steps[0].value_visit_bound-1)))
+        self.assertFalse(self.contacts(self.rgb, budget(sum(s.value_visit_bound for s in work.steps)-1)))
         self.assertFalse(self.connected[:, :16].any())
         for column, value in ((14, (5000,)*3), (15, (60000,)*3), (0, (1,)*3), (-1, (1,)*3)):
             changed = self.rgb.copy()
