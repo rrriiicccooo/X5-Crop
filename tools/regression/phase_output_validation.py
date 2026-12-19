@@ -246,7 +246,7 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
             edge = edges.get(claim.observation_id)
             if edge is None or width_scale is None:
                 raise ValueError("interior width requires the original native anchor and source scale")
-            strip_order = divider.signed_strip_order
+            strip_order = divider.strip_width_order
             roles = (divider.bound_scene_roles if registered or strip_order is not None
                      or optical is not None and texture is None else divider.roles)
             raster = None if optical is None else optical.raster_texture
@@ -254,7 +254,7 @@ def _validate_paired_roles(proof, divider, original_edges, read_proof, *, width_
                 guard=spec.local_window_px(width_scale) // 2, work_limit=limit,
                 separate_raster_cells=bool(raster is not None and raster.scene_parents
                     and not divider.partition.unassigned and not raster.ends.shared_contacts),
-                strip_order=strip_order,
+                strip_order=strip_order, entry=getattr(optical, 'strip_entry', None),
                 raster_height=None if raster is None and not registered and strip_order is None
                     and (optical is None or optical.terminal_texture is None)
                     else divider.source_shape[1],

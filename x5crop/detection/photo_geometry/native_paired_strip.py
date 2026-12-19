@@ -335,9 +335,16 @@ def measure_paired_interiors(source, shape, query, template, occupancy, strip, s
         return None
     originals, confirmed = reads
     texture = PairedPartitionTexture((), originals, tuple(confirmed))
-    return _strip_scene_order(source, query, shape, template, cores, ribbons, inventory, cells, lattice, plan, texture,
-                              planes, stock_limit, scanner, work, scratch+256*sum(map(len, planes[1:])), replay,
-                              interleaved=strip is None)
+    measured = _strip_scene_order(source, query, shape, template, cores, ribbons, inventory, cells, lattice, plan,
+                                 texture, planes, stock_limit, scanner, work, scratch+256*sum(map(len, planes[1:])),
+                                 replay, interleaved=strip is None)
+    # The single literal donor is also the reference on both transverse
+    # scales. A mixture of stock bands cannot stand in for that reference.
+    if strip is None and measured is not None and measured.strip_chains:
+        retained = 4096+256*sum(map(len, planes[1:]))
+        if work.reserve(NativeCompartmentStage.STOCK_OPTICAL_RIM_PLAN, 4096, retained, retain=retained):
+            return measured, planes[1:]
+    return measured, ()
 
 
 def complete_paired_strip(source, shape, query, template, candidates, edges, sequence, raw, measurements, donors,

@@ -6,9 +6,12 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import FiniteInterval as Span
+from x5crop.domain import FiniteInterval as Span, ObservationId
+from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.native_separated_rim import consistent_rim_height
+from x5crop.detection.photo_geometry.native_strip_end import measure_strip_end
 from x5crop.detection.photo_geometry.native_strip_rim import measure_strip_rim
+from x5crop.detection.photo_geometry.native_transverse_contact import TransverseContact
 
 
 class OrderedStripRimTests(unittest.TestCase):
@@ -27,7 +30,7 @@ class OrderedStripRimTests(unittest.TestCase):
         self.hull = np.array([(1,0,0,-6000), (-1,0,0,4000), (0,1,0,-6000),
                               (0,-1,0,4000), (0,0,1,-6000), (0,0,-1,4000)], dtype=float)
 
-    def measure(self, saved=None, *, limit=None):
+    def measure(self, saved=None, *, limit=None, spectra=()):
         self.bill = []
 
         def reserve(*args, **kwargs):
@@ -35,7 +38,72 @@ class OrderedStripRimTests(unittest.TestCase):
             return limit is None or len(self.bill) <= limit
 
         return measure_strip_rim(self.source if saved is None else None, self.source.shape[:2], self.query,
-            self.template, self.traces, self.partition, self.walls, self.hull, Row(reserve=reserve), saved)
+            self.template, self.traces, self.partition, self.walls, self.hull, Row(reserve=reserve), saved, spectra=spectra)
+
+    def test_spectral_departure_retains_the_first_plateau_and_the_same_signed_channel(self):
+        self.source[:, 45:255] = (2000, 34000, 29000)
+        self.assertIsNone(self.measure().measured_height_px)
+        spectra = self.hull, self.hull
+        read = self.measure(spectra=spectra)
+        self.assertTrue(read.measured_height_px.contains(210.))
+        item = read.attempts[0].spectra[0]
+        self.assertEqual(item.rising_channels, (1, 2))
+        self.assertIsNone(item.original_contact)
+        billed = self.bill
+        self.assertEqual(self.measure(read, spectra=spectra), read)
+        self.assertEqual(billed, self.bill)
+        self.assertIsNone(self.measure(spectra=spectra, limit=5).measured_height_px)
+        # Switch the only rising channel between the two kernels.
+        self.source[:, 45:50] = (2000, 34000, 2000)
+        self.source[:, 50:55] = (2000, 2000, 34000)
+        self.assertIsNone(self.measure(spectra=spectra).measured_height_px)
+        self.source[:, 50:55] = 5000
+        self.assertIsNone(self.measure(spectra=spectra).measured_height_px)
+
+    def test_bright_colour_requires_opposite_order_from_the_local_scanner(self):
+        spectra = self.hull, self.hull
+        self.source[:, 45:255] = (40000, 40000, 56000)
+        self.source[:, :30] = self.source[:, 270:] = (61000, 60000, 55000)
+        read = self.measure(spectra=spectra)
+        self.assertTrue(read.measured_height_px.contains(210.))
+        self.assertEqual(read.attempts[0].spectra[0].bright_channel, 2)
+        self.source[:, :30] = (55000, 55000, 55000)
+        self.assertIsNone(self.measure(spectra=spectra).measured_height_px)
+        self.source[:, :30] = (61000, 60000, 55000)
+        self.source[:, 45:255, 1] = 60000
+        self.assertIsNone(self.measure(spectra=spectra).measured_height_px)
+
+    def test_terminal_trace_requires_the_entire_image_back_to_the_inner_face(self):
+        source = self.source.transpose(1, 0, 2)
+        traces = self.traces
+        normal = self.query.trace_axis_scale_px_per_mm
+        query = Row(query_id=ObservationId('q'), trace_positions_px=traces,
+                    trace_axis_scale_px_per_mm=normal, boundary_axis_scale_px_per_mm=normal)
+        start = TransverseContact(((45,),)*len(traces), (Span(44., 45.),)*len(traces), traces,
+                                  PhysicalLineRegion(99.5, ((44.5, 0.),)))
+        template = Row(direction=1, count=3, frame_width_px=Span(200., 220.))
+        departures = Row(faces=(Row(role_index=4, contact=start),))
+
+        def measure(saved=None):
+            self.bill = []
+            def reserve(*args, **kwargs):
+                self.bill.append((args, kwargs))
+                return True
+            return measure_strip_end(source if saved is None else None, source.shape[:2], query, template,
+                self.walls, departures, (self.hull, self.hull), self.hull, Row(reserve=reserve), saved)
+
+        read = measure()
+        self.assertEqual(read.face.role_index, 5)
+        self.assertEqual(read.through_traces, traces)
+        paid = self.bill
+        self.assertEqual(measure(read), read)
+        self.assertEqual(self.bill, paid)
+        source[150:153] = 5000
+        self.assertIsNone(measure().face)
+        source[150:153] = 55000
+        source[270:, 38:43] = 5000
+        self.assertIsNone(measure().face)
+        self.assertIsNone(measure().rays[0].contact)
 
     def test_real_rims_have_their_own_height_and_replay_cost(self):
         read = self.measure()

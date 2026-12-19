@@ -156,7 +156,8 @@ class PairedInteriorWidthConflict:
         high = bool(self.role_index % 2) == (self.direction > 0)
         span = (self.native_reference_px.maximum - self.source_extent_px.minimum if high
                 else self.source_extent_px.maximum - self.native_reference_px.minimum)
-        if (self.direction not in (-1, 1) or self.role_index < 2 or self.guard_px <= 0
+        leading = self.role_index == 1 and self.direction == 1 and isinstance(self.crossing, OriginalTraceWidthCrossing)
+        if (self.direction not in (-1, 1) or self.role_index < 2 and not leading or self.guard_px <= 0
                 or not isinstance(self.observation_id, ObservationId)
                 or not math.isfinite(self.minimum_width_px) or self.minimum_width_px <= 0.
                 or span + self.guard_px + 1e-7 >= self.minimum_width_px
@@ -211,12 +212,19 @@ def _opposite_wall(roles, part, high, opposite, guard):
     return proof if proof.beyond(high, guard) else None
 
 
-def _trace_width_conflict(roles, part, variants, edge, index, high, guard, reference_boxes, minimum):
+def _trace_width_conflict(roles, part, variants, edge, index, high, guard, reference_boxes, minimum, *, entry=None):
     # Distinct tests: every reference-coordinate box must fail even against
     # the full raster extent, and every raw peak against its actual local wall.
     boxes = (*reference_boxes, *(fit.model_full_role_intervals_px[index] for fit in variants))
     reference = FiniteInterval(min(x.minimum for x in boxes), max(x.maximum for x in boxes))
     extent = part.source_normal_extent_px
+    if entry is not None:
+        # The barrier only limits a specific attempted complete first
+        # photo. Do not move the partition or discard any earlier content.
+        if (part.ordinal != 1 or not high or not extent.minimum < entry.minimum < entry.maximum < extent.maximum
+                or any(f.model_full_role_intervals_px[0].maximum + guard + 1e-7 >= entry.minimum for f in variants)):
+            return None
+        extent = FiniteInterval(entry.minimum, extent.maximum)
     if (not extent.minimum <= reference.minimum <= reference.maximum <= extent.maximum
             or (reference.maximum - extent.minimum if high else extent.maximum - reference.minimum)
                + guard + 1e-7 >= minimum
@@ -231,6 +239,10 @@ def _trace_width_conflict(roles, part, variants, edge, index, high, guard, refer
         peak = roles.positions_by_transition[key][1]
         at = edge.physical_line_region.project(trace)
         cell = cells[trace]
+        if entry is not None:
+            if not cell.minimum < entry.minimum < entry.maximum < cell.maximum:
+                return None
+            cell = FiniteInterval(entry.minimum, cell.maximum)
         if (not cell.minimum <= peak.minimum <= peak.maximum <= cell.maximum
                 or at.minimum < peak.minimum - 1e-7 or at.maximum > peak.maximum + 1e-7):
             return None
@@ -264,11 +276,41 @@ def _same_trace_interiors(roles, part, edge, high, guard):
     return len(confirmed) == len(edge.transition_ids)
 
 
+def _interleaved_width(roles, variants, edge, index, part, high, guard, height, minimum, native):
+    """Both the native translation and every model must cross the opposite wall over the full raster."""
+    from .native_guarded_lattice_scene import bound_role_envelope, project_cell_box
+    from .native_raster_strip_texture import _parents
+
+    if not _parents(roles.original_scene_rays, len(roles.compartments)):
+        return None
+    locations = [roles.positions_by_transition[k] for k in edge.transition_ids]
+    locations.append((edge.reference_trace_px, edge.effective_full_position_interval_px))
+    terms = bound_role_envelope(height, index, variants, edge, locations)
+    if not terms or terms[2:] != (0., 0.):
+        return None
+    envelope, slope, _, _ = terms
+    near = project_cell_box(envelope, slope, Box(0, 0, height, 1))
+    extent = part.source_normal_extent_px
+    far = tuple(f.model_full_role_intervals_px[index ^ 1] for f in variants)
+    reach = height * .5 * slope
+    if high:
+        upper = max(near.maximum-minimum, max(t.maximum for t in far)+reach)
+        if upper + 2*guard + 1e-7 >= extent.minimum:
+            return None
+    else:
+        lower = min(near.minimum+minimum, min(t.minimum for t in far)-reach)
+        if lower - 2*guard - 1e-7 <= extent.maximum:
+            return None
+    return _trace_width_conflict(roles, part, variants, edge, index, high, guard, (native,), minimum)
+
+
 def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, raster_height=None, stock_flanks=(),
-                            separate_raster_cells=False, strip_order=None):
+                            separate_raster_cells=False, strip_order=None, entry=None):
     """A one-sided direct anchor has to leave room for the other face inside both measured walls."""
     count = len(roles.compartments)
-    if (not variants or not 2 <= index < 2*count-2 or guard <= 0 or roles.direction not in (-1, 1)
+    leading = (index == 1 and entry is not None and entry.barrier is not None
+               and bool(getattr(strip_order, 'strip_chain_sites', ())) and roles.direction == 1)
+    if (not variants or not (leading or 2 <= index < 2*count-2) or guard <= 0 or roles.direction not in (-1, 1)
             or strip_order is None and len(roles.paired_scene_parents) != count * SPATIAL_SUPPORT_REGION_COUNT
             or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
             or edge.evidence_state != BoundaryEvidenceState.SUPPORT or edge.sequence_connection_constraint is not None
@@ -333,12 +375,33 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
         positions.append(FiniteInterval(raw[1].minimum-margin, raw[1].maximum+margin))
     native = FiniteInterval(min(t.minimum for t in positions), max(t.maximum for t in positions))
     extent = part.source_normal_extent_px
+    if leading:
+        from .native_raster_strip_texture import _parents
+
+        # Both chains and all three measured scene regions must be on the
+        # image side. Retain the entire raw reference family, not just a fit.
+        if (raster_height is None or reference != (raster_height-1)*.5
+                or not 0 <= min(traces) <= max(traces) < raster_height
+                or roles.original_scene_rays is not strip_order.confirmed
+                or native.maximum - entry.barrier.minimum + guard + 1e-7 >= width.minimum):
+            return None, visits
+        cost = 128*(1+len(roles.original_scene_rays)+len(traces)+len(variants)*(1+count)
+                     +len(edge.transition_ids)*(4+len(region.vertices)))
+        if visits+cost > work_limit:
+            return None, visits
+        if (not _parents(roles.original_scene_rays, count)
+                or any(r.cell.top-.5 <= entry.barrier.maximum+guard for r in roles.original_scene_rays if r.ordinal == 1)):
+            return None, visits+cost
+        return _trace_width_conflict(roles, part, variants, edge, index, True, guard,
+                                     (native,), width.minimum, entry=entry.barrier), visits+cost
     high = bool(index % 2) == (direction > 0)
     span = native.maximum-extent.minimum if high else extent.maximum-native.minimum
     if strip_order is not None:
-        # The two chains only establish order. They cannot substitute for
-        # local support, even if a nearby terminal ribbon reached that ray.
-        if (roles.paired_scene_parents or direction != 1 or needs_opposite_wall
+        interleaved = bool(getattr(strip_order, 'strip_chain_sites', ()))
+        # The two chains only establish order. A signed strip needs
+        # individual same-ray support. Interleaved walls instead require
+        # an impossible opposite face across the entire raster as well.
+        if (roles.paired_scene_parents or direction != 1 or needs_opposite_wall and not interleaved
                 or raster_height is None or reference != (raster_height - 1) * .5
                 or not 0 <= min(traces) <= max(traces) < raster_height
                 or span + guard + 1e-7 >= width.minimum or not strip_order.strip_chains
@@ -349,6 +412,9 @@ def interior_width_conflict(roles, variants, edge, index, *, guard, work_limit, 
         if visits + cost > work_limit:
             return None, visits
         visits += cost
+        if interleaved:
+            return _interleaved_width(roles, variants, edge, index, part, high, guard,
+                                      raster_height, width.minimum, native), visits
         if not _same_trace_interiors(roles, part, edge, high, guard):
             return None, visits
         return _trace_width_conflict(roles, part, variants, edge, index, high, guard,

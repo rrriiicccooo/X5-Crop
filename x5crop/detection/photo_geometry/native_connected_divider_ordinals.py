@@ -51,6 +51,7 @@ from .native_partition_width import measure_partition_width
 from .native_stripe_face import StripeFace, measure_stripe_partition
 from .native_strip_departure import StripDepartureRead, measure_strip_departures
 from .native_strip_rim import measure_strip_rim
+from .native_strip_end import StripEndRead, StripEntryRead, measure_strip_end, measure_strip_entry
 from .native_strip_scan import StripScanRead, measure_strip_scan
 from .native_first_strip_scene import FirstStripScene, measure_first_strip_scene
 from .template_strip_end import NestedStripEnd, register_nested_ends
@@ -148,6 +149,8 @@ class ConnectedDividerOrdinalRead:
     first_strip_scene: FirstStripScene | None = None
     nested_ends: tuple[NestedStripEnd, ...] = ()
     strip_scan: StripScanRead | None = None
+    strip_end: StripEndRead | None = None
+    strip_entry: StripEntryRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -157,6 +160,12 @@ class ConnectedDividerOrdinalRead:
         return tuple(tuple(texture.confirmed[i] for i in row) for row in texture.strip_chain_sites)
 
     def __post_init__(self):
+        if (self.strip_end is not None or self.strip_entry is not None) and (
+                self.interleaved is None or self.strip_departures is None or self.paired_texture is None
+                or not self.paired_texture.strip_chain_sites or self.strip_rim is None
+                or self.strip_rim.measured_height_px is None or self.strip_end is not None and self.strip_end.face is not None
+                and self.strip_end.face.role_index != 2*len(self.divider_rgb_hex)+1):
+            raise ValueError("strip end requires its own scene order, measured height and last wall")
         if self.strip_scan is not None and (
                 self.paired_strip is None or self.paired_texture is None or len(self.paired_texture.strip_chains) != 2
                 or self.strip_rim is None or self.strip_rim.measured_height_px is None or self.interleaved is not None):
@@ -889,17 +898,26 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             if paired_strip is not None and not paired_strip.valid_scene_cells(scene_read, cells):
                 return None
             # No end edge, texture chain, stock width or crop is implied by this read.
-            texture = measure_paired_interiors(source, shape, query, template, occupancy, paired_strip, stock, stock_colors,
+            interiors = measure_paired_interiors(source, shape, query, template, occupancy, paired_strip, stock, stock_colors,
                 hull, walls, divider_rgbs, scene_read, additional, None if replay is None else replay.paired_texture,
                 transverse_cores=cores if interleaved is not None else ())
+            texture, spectra = interiors if interiors is not None else (None, ())
             departures = None
             strip_rim = None
+            strip_end = None
+            strip_entry = None
             first_strip_scene = None
             if texture is not None and texture.strip_chains and template.direction == 1:
                 departures = measure_strip_departures(source, shape, query, walls, stripe_intervals, stripe_medians,
                     hull, maximum_gap, additional, None if replay is None else replay.strip_departures)
                 strip_rim = measure_strip_rim(source, shape, query, template, cross_traces, partition, walls,
-                    hull, additional, None if replay is None else replay.strip_rim)
+                    hull, additional, None if replay is None else replay.strip_rim, spectra=spectra)
+                if (interleaved is not None and departures is not None and strip_rim is not None
+                        and strip_rim.measured_height_px is not None):
+                    strip_end = measure_strip_end(source, shape, query, template, walls, departures, spectra, hull,
+                        additional, None if replay is None else replay.strip_end)
+                    strip_entry = measure_strip_entry(source, shape, query, kernels, walls, texture, stripe_intervals,
+                        stripe_medians, hull, additional, None if replay is None else replay.strip_entry)
                 first_strip_scene = measure_first_strip_scene(source, shape, query, paired_strip, texture,
                     stock_colors, walls, edges, additional, None if replay is None else replay.first_strip_scene)
             roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
@@ -913,7 +931,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, paired_origins=paired_origins, paired_strip=paired_strip,
                 paired_texture=texture, interleaved=interleaved, strip_departures=departures, strip_rim=strip_rim,
-                first_strip_scene=first_strip_scene, nested_ends=nested, strip_scan=scan)
+                first_strip_scene=first_strip_scene, nested_ends=nested, strip_scan=scan, strip_end=strip_end,
+                strip_entry=strip_entry)
             return read, (), partition, roles
         if separate_leader:
             from .native_reserved_leader import prefix_compartments

@@ -14,6 +14,17 @@ class NativeApertureRimContact:
 
 
 @dataclass(frozen=True, slots=True)
+class RimSpectrum:
+    trace: int
+    high: bool
+    rising_channels: tuple[int, ...]
+    bright_channel: int | None
+    spectral_contact: NativeApertureRimContact
+    original_contact: NativeApertureRimContact | None
+    conflict: bool
+
+
+@dataclass(frozen=True, slots=True)
 class NativeRimRead:
     original_column_hex: str
     original_patch_hex: str

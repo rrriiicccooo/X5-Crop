@@ -14,7 +14,7 @@ from .native_compartment_work import NativeCompartmentStage
 from .native_contact_spectral_faces import spectral_face_contrast
 from .native_exterior_contrast import outward_stock_contacts
 from .native_film_material import _distance
-from .native_rim_types import NativeApertureRimContact, NativeRimRead, NativeRimRayPair
+from .native_rim_types import NativeApertureRimContact, NativeRimRead, NativeRimRayPair, RimSpectrum
 from .native_scoped_optical_coverage import _literal_prefix
 from .robust_line_fit import physical_line_region
 
@@ -25,6 +25,7 @@ class NativeRimHeightAttempt:
     original_rays: tuple[NativeRimRayPair, ...]
     measured_height_px: FiniteInterval | None
     supplemental_rays: tuple[NativeRimRayPair, ...] = ()
+    spectra: tuple[RimSpectrum, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

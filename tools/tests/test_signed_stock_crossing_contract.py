@@ -67,6 +67,50 @@ class SignedStockTest(unittest.TestCase):
         self.contacts = (replace(self.contacts[0], depths=((1, 4, 1),)*20), self.contacts[1])
         self.assertEqual(len(self.read()), 1)
 
+    def test_interleaved_width_checks_all_rays_models_and_the_original_entry(self):
+        ids = tuple(ObservationId(f"peak:{t}") for t in self.traces)
+        angle = FiniteInterval(-1., 1.)
+        width = PositiveInterval(110., 120.)
+        for index, x, far in ((1, 115., 5.), (3, 210., 100.)):
+            region = PhysicalLineRegion(20., ((x, 0.),))
+            edge = replace(phase_edge("edge", x), reference_trace_px=20., transition_ids=ids,
+                trace_coordinates_px=self.traces, physical_line_region=region, canonical_direction_degrees=0.,
+                fit_direction_interval_degrees=angle, full_direction_interval_degrees=angle)
+            peaks = tuple((key, t, FiniteInterval(x-.5, x+.5)) for key, t in zip(ids, self.traces, strict=True))
+            line = Record(observation_id=edge.observation_id, reference_trace_px=20., physical_line_region=region,
+                sequence_connection_constraint=None, physical_position_offset_px=FiniteInterval.exact(0.),
+                fit_direction_interval_degrees=angle)
+            bindings = [None]*6
+            bindings[index] = Record(observation_id=edge.observation_id, use=SequenceBindingUse.PHASE_ANCHOR,
+                line_evidence=line, full_position_interval_px=edge.full_position_interval_px)
+            wall = Record(barrier=FiniteInterval(20., 30.)) if index == 1 else None
+
+            def check(*, base=wall, budget=100000, opposite=far, rays=self.rays, raw=peaks):
+                roles = NativeOrdinalRoleEvidence(1, self.parts, (), (), raw,
+                    allow_scene_role_refutation=False, original_scene_rays=rays)
+                order = Record(confirmed=rays, strip_chain_sites=((0, 3, 6), (1, 4, 7)),
+                               strip_chains=tuple(tuple(rays[i].scene_parent_id for i in row)
+                                                  for row in ((0, 3, 6), (1, 4, 7))))
+                model = [FiniteInterval(0., 400.)]*6
+                model[index] = edge.full_position_interval_px
+                model[index ^ 1] = FiniteInterval.exact(opposite)
+                fit = Record(template=Record(count=3, direction=1, frame_width_px=width),
+                    pitch_fit=Record(frame_width_px=width), role_bindings=tuple(bindings),
+                    model_full_role_intervals_px=tuple(model), adjacency_relations=())
+                return interior_width_conflict(roles, (fit,), edge, index, guard=5, work_limit=budget,
+                    raster_height=41, strip_order=order, entry=base)
+
+            conflict, spent = check()
+            self.assertEqual(conflict.crossing.traces, self.traces)
+            self.assertIsNone(check(budget=spent-1)[0])
+            self.assertIsNone(check(opposite=155.)[0])
+            self.assertIsNone(check(rays=self.rays[:-1])[0])
+            self.assertIsNone(check(raw=peaks[:-1])[0])
+            if index == 1:
+                self.assertIsNone(check(base=None)[0])
+                self.assertIsNone(check(base=Record(barrier=FiniteInterval(8., 18.)))[0])
+                self.assertEqual(self.parts[0].source_normal_extent_px.minimum, 0.)
+
     def test_signed_conflict_requires_the_same_line_full_width_and_six_scene_identities(self):
         reads = self.read()
         peaks = tuple(ObservationId(f"peak:{t}") for t in self.traces[1:])

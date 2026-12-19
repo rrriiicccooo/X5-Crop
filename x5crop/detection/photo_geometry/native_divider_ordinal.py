@@ -237,6 +237,13 @@ class DividerOrdinalMeasurement:
                 and optical.paired_texture is not None and bool(optical.paired_texture.strip_chain_sites))
 
     @property
+    def strip_width_order(self):
+        """Two verified scene sequences. This does not confer a signed edge pair."""
+        if self.interleaved_scene_order:
+            return self.connected_optical.paired_texture
+        return self.signed_strip_order
+
+    @property
     def signed_strip_order(self):
         optical = self.connected_optical
         if optical is not None and optical.paired_strip is not None:

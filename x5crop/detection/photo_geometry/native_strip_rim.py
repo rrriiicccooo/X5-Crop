@@ -11,7 +11,7 @@ from .native_aperture_rim import NativeRimHeightAttempt, NativeRimHeightRead
 from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
-from .native_rim_types import NativeApertureRimContact, NativeRimRayPair, NativeRimRead
+from .native_rim_types import NativeApertureRimContact, NativeRimRayPair, NativeRimRead, RimSpectrum
 from .native_separated_rim import _Rim, _transverse_chord_height, _transverse_chords, consistent_rim_height
 
 
@@ -20,7 +20,7 @@ def _departure(pixels, floor, ceiling):
     return len(pixels) if outside.all() else int(outside.argmin())
 
 
-def _plateau(patch, plan, floor, hull):
+def _profile(patch, plan, floor, hull):
     local, broad, gap = plan.kernels
     window = math.ceil(local/gap)
     # No local edge search from the interior. The complete literal prefix
@@ -38,7 +38,10 @@ def _plateau(patch, plan, floor, hull):
     if not starts.size or int(starts[0])*gap > 2*broad:
         return None
     first = window+int(starts[0])
-    last = first+int(stock[first:].argmin())
+    return rows, stock, distance, offset, first
+
+
+def _levels(rows, first, last, window, floor):
     if last-first < window:
         return None
     film, fringe = rows[first:last], rows[window:first]
@@ -52,6 +55,18 @@ def _plateau(patch, plan, floor, hull):
     # very ray and from both the film plateau and its measured colour hull.
     dark = film[-window:].max(axis=0)
     light = rows[:window].min(axis=0)
+    return dark, light
+
+
+def _plateau(profile, plan, floor):
+    rows, stock, distance, offset, first = profile
+    local, _, gap = plan.kernels
+    window = math.ceil(local/gap)
+    last = first+int(stock[first:].argmin())
+    levels = _levels(rows, first, last, window, floor)
+    if levels is None:
+        return None
+    dark, light = levels
     for start in range(last, last+3):
         end = start+2*window
         if end > len(rows) or stock[last:start].any():
@@ -72,11 +87,7 @@ def _plateau(patch, plan, floor, hull):
     return ((first+offset)*gap, lo, FiniteInterval(lo-(gap+1)*.5, hi+(gap-1)*.5), contrast)
 
 
-def _contact(pixels, plan, floor, hull, high):
-    mid = pixels.shape[1]//2
-    radius = (plan.kernels[0]-1)//2
-    readings = (_plateau(pixels[:, mid-radius:mid+radius+1], plan, floor, hull),
-                _plateau(pixels, plan, floor, hull))
+def _combine(readings, plan, high):
     if any(r is None for r in readings):
         return None
     a, b = readings
@@ -89,7 +100,102 @@ def _contact(pixels, plan, floor, hull, high):
     return NativeApertureRimContact(FiniteInterval(low, upper), (first, past), (), min(a[3], b[3]))
 
 
-def _read_side(source, x, high, plan, floor, hull, work, saved):
+def _spectral_plateau(profile, plan, floor, reference):
+    """Test the first sustained colour change against the donor at this very scale."""
+    rows, stock, _, offset, first = profile
+    local, broad, gap = plan.kernels
+    window = math.ceil(local/gap)
+    wide = math.ceil(broad/gap)
+    distance = _distance(rows, reference)
+    changed = distance[first:] > NATIVE_CODE
+    departures = np.flatnonzero(changed[:-1] & changed[1:])
+    if not departures.size:
+        return None
+    last = first+int(departures[0])
+    end = last+2*window
+    if (last-first < window or wide > 2*window or end > len(rows)
+            or not stock[first:last].all() or distance[last-1] > NATIVE_CODE
+            or np.any(distance[last:last+wide] <= NATIVE_CODE) or np.any(distance[last:end] <= 0)):
+        return None
+    levels = _levels(rows, first, last, window, floor)
+    if levels is None:
+        return None
+    dark, light = levels
+    blocks = rows[last-window:end].reshape(3, window, 3)
+    medians = _distance(np.median(blocks, axis=1), reference)
+    scene = rows[last:end]
+    if medians[0] != 0 or np.any(medians[1:] <= NATIVE_CODE):
+        return None
+    # A dark image can lose red while gaining green and blue. The
+    # *same* channel must stay above the stock on both entire footprints.
+    lo = (last+offset)*gap
+    limits = (first+offset)*gap, lo, FiniteInterval(lo-(gap+1)*.5, lo+(gap-1)*.5)
+    return limits, rows[:window], rows[last-window:last], scene, scene.min(axis=0)-dark, light-scene
+
+
+def _colour_separation(readings):
+    # Usually all three channels lie below the local scanner palette. A
+    # highlight can reach ONE of them. In that case a common rising
+    # channel must prove the opposite colour order to the scanner, and
+    # lie outside every mixture of the local scanner and the stock.
+    clearance = np.minimum(*(r[5].min(axis=0) for r in readings))
+    bright = np.flatnonzero(clearance <= NATIVE_CODE)
+    if len(bright) > 1:
+        return None
+    contrast = np.minimum(*(r[4] for r in readings))
+    if not bright.size:
+        return np.minimum(contrast, clearance.min()), None
+    i = int(bright[0])
+    contrast = np.minimum(contrast, np.delete(clearance, i).min())
+    contrast[i] = 0
+    for _, prefix, film, scene, _, left in readings:
+        reached = scene[left[:, i] <= NATIVE_CODE]
+        if len(reached):
+            order = (prefix-prefix[:, i:i+1]).min(axis=0)
+            base = np.maximum(0, (film[:, i:i+1]-film).max(axis=0))
+            reversed_order = (reached[:, i:i+1]-reached).min(axis=0)-base
+            # The difference of two channels carries both code uncertainties.
+            contrast = np.minimum(contrast, .5*np.minimum(order, reversed_order))
+    return contrast, i
+
+
+def _contact(pixels, plan, floor, hull, high, x, spectra, evidence):
+    mid = pixels.shape[1]//2
+    radius = (plan.kernels[0]-1)//2
+    profiles = tuple(_profile(area, plan, floor, hull) for area in (pixels[:, mid-radius:mid+radius+1], pixels))
+    if any(profile is None for profile in profiles):
+        return None
+    original = _combine(tuple(_plateau(p, plan, floor) for p in profiles), plan, high)
+    if not spectra:
+        return original
+    readings = tuple(_spectral_plateau(p, plan, floor, plane) for p, plane in zip(profiles, spectra, strict=True))
+    if any(r is None for r in readings):
+        return original
+    separation = _colour_separation(readings)
+    if separation is None:
+        return original
+    contrast, bright = separation
+    channels = tuple(map(int, np.flatnonzero(contrast > NATIVE_CODE)))
+    if not channels:
+        return original
+    measured = _combine(tuple((*r[0], float(contrast.max())) for r in readings), plan, high)
+    if measured is None:
+        return original
+    conflict = False
+    result = measured
+    if original is not None:
+        a, b = measured.position_px, original.position_px
+        start = max(original.material_run[0], measured.material_run[0])
+        past = min(original.material_run[1], measured.material_run[1])
+        conflict = max(a.minimum, b.minimum) > min(a.maximum, b.maximum) or past-start < plan.kernels[0]
+        if not conflict:
+            result = NativeApertureRimContact(FiniteInterval(min(a.minimum, b.minimum), max(a.maximum, b.maximum)),
+                (start, past), (), min(original.minimum_signed_contrast, measured.minimum_signed_contrast))
+    evidence.append(RimSpectrum(x, high, channels, bright, measured, original, conflict))
+    return None if conflict else result
+
+
+def _read_side(source, x, high, plan, floor, hull, work, saved, spectra, evidence):
     local, broad, gap = plan.kernels
     radius = (broad-1)//2
     depth = plan.depth
@@ -114,7 +220,12 @@ def _read_side(source, x, high, plan, floor, hull, work, saved):
     # Prefix comparisons cover every original pixel. Only the bounded
     # region on both sides of that first exit needs order statistics.
     cost = 8192+64*sites+320*bins*gap*(2*radius+1)+bins*(512+128*len(hull))
-    if not work.reserve(Stage.STOCK_OPTICAL_RIM, cost, keep+32768+192*sites+128*bins*len(hull), retain=keep):
+    facets = sum(map(len, spectra))
+    if spectra:
+        cost += 8192+128*(bins+3)*(facets+16)
+        keep += 4096
+    space = keep+32768+192*sites+128*bins*(len(hull)+facets)
+    if not work.reserve(Stage.STOCK_OPTICAL_RIM, cost, space, retain=keep):
         return NativeRimRead(encoded, '', None, budget_limited=True)
     if source is None:
         patch = _read_rgb(saved.original_patch_hex, (past, 2*radius+1))
@@ -122,17 +233,19 @@ def _read_side(source, x, high, plan, floor, hull, work, saved):
             raise ValueError("strip rim changed the original centre of its broad footprint")
     else:
         patch = oriented[x-radius:x+radius+1, :past].transpose(1, 0, 2)
-    return NativeRimRead(encoded, _rgb_bytes(patch), _contact(patch, plan, floor, hull, high))
+    contact = _contact(patch, plan, floor, hull, high, x, spectra, evidence)
+    return NativeRimRead(encoded, _rgb_bytes(patch), contact)
 
 
-def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, work, saved):
+def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, work, saved, spectra):
     rays = []
+    evidence = []
     for i, x in enumerate(group+extra):
         prior = saved[i] if source is None and i < len(saved) else None
         if source is None and (prior is None or prior.trace != x):
             raise ValueError("ordered strip changed its original or supplemental height rays")
-        top = _read_side(source, x, False, plan, floor, hull, work, None if prior is None else prior.top)
-        bottom = _read_side(source, x, True, plan, floor, hull, work, None if prior is None else prior.bottom)
+        top = _read_side(source, x, False, plan, floor, hull, work, None if prior is None else prior.top, spectra, evidence)
+        bottom = _read_side(source, x, True, plan, floor, hull, work, None if prior is None else prior.bottom, spectra, evidence)
         rays.append(NativeRimRayPair(x, top, bottom))
         if top.budget_limited or bottom.budget_limited:
             break
@@ -145,15 +258,15 @@ def _measure_cell(source, ordinal, group, extra, plan, floor, hull, template, wo
                 break
     original, supplemental = tuple(rays[:len(group)]), tuple(rays[len(group):])
     height = None
-    if len(supplemental) == len(extra) and extra:
+    if len(supplemental) == len(extra) and extra and not any(item.conflict for item in evidence):
         positions = tuple(sorted(group+extra))
         paired = tuple(r.trace for r in rays if r.top.contact and r.bottom.contact)
         if broad_material_trace_support_qualified(positions, paired):
             height = _transverse_chord_height(original, supplemental, template, plan)
-    return NativeRimHeightAttempt(ordinal, original, height, supplemental)
+    return NativeRimHeightAttempt(ordinal, original, height, supplemental, tuple(evidence))
 
 
-def measure_strip_rim(source, shape, query, template, traces, partition, walls, hull, work, saved):
+def measure_strip_rim(source, shape, query, template, traces, partition, walls, hull, work, saved, *, spectra=()):
     """All independently enclosed interiors are considered. No template position is a measurement."""
     if (not traces or template.frame_height_px is None or len(walls)+1 != len(partition.compartments)
             or len(walls) < 2 or template.direction != 1):
@@ -189,8 +302,9 @@ def measure_strip_rim(source, shape, query, template, traces, partition, walls, 
             continue
         earlier = saved.attempts[len(attempts)] if saved and len(saved.attempts) > len(attempts) else None
         recorded = () if earlier is None else earlier.original_rays+earlier.supplemental_rays
-        attempt = _measure_cell(source, part.ordinal, group, extra, plan, floor, hull, template, work, recorded)
+        attempt = _measure_cell(source, part.ordinal, group, extra, plan, floor, hull, template, work, recorded, spectra)
         attempts.append(attempt)
-        if any(r.top.budget_limited or r.bottom.budget_limited for r in attempt.original_rays+attempt.supplemental_rays):
+        if (any(r.top.budget_limited or r.bottom.budget_limited for r in attempt.original_rays+attempt.supplemental_rays)
+                or any(item.conflict for item in attempt.spectra)):
             return NativeRimHeightRead(tuple(attempts), (), None)
     return consistent_rim_height(query, attempts, "strip-rim")

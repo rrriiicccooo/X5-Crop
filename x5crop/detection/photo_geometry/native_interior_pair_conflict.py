@@ -363,9 +363,11 @@ def refute_strip_departure(divider, fits, edges, guard, limit):
     # Each final comparison includes the first model and the measured
     # region at its reference. An overlap here already rules out a veto.
     contacts = []
-    for face in optical.strip_departures.faces:
+    end = getattr(optical, 'strip_end', None)
+    last = () if end is None or end.face is None else (end.face,)
+    for face in optical.strip_departures.faces + last:
         i = face.role_index
-        if i < 1 or i > 2*count-2 or fits[0].role_bindings[i] is None:
+        if i < 1 or i > 2*count-2+len(last) or fits[0].role_bindings[i] is None:
             continue
         line = face.contact.region
         charge = 32+8*len(line.vertices)
@@ -427,10 +429,24 @@ def _check_contacts(divider, fits, edges, guard, limit, contacts, *, strip):
         if work+cost > limit or 32768+512*(vertices+sites) > pair_scratch(divider):
             return None, work
         work += cost
-        if strip and (independent_spatial_support_count(traces, edge.trace_coordinates_px)
-                      < MINIMUM_INDEPENDENT_SUPPORT_REGIONS
-                      or not set(edge.trace_coordinates_px).issubset(contact.three_channel_traces)):
-            continue
+        if strip:
+            if index == 2*count-1:
+                # Only the independently closed terminal has continuous
+                # image paths all the way to the opposite stock contact.
+                # Compare every peak, even outside these paths.
+                end = divider.connected_optical.strip_end
+                if end is None or end.face is None or end.face.contact_id != contact_id or end.face.contact != contact:
+                    continue
+                paths = set(end.through_traces).intersection(contact.three_channel_traces)
+                supported = tuple(t for t in edge.trace_coordinates_px if t in paths)
+                if 2*len(supported) <= sites:
+                    continue
+            else:
+                supported = edge.trace_coordinates_px
+                if not set(supported).issubset(contact.three_channel_traces):
+                    continue
+            if independent_spatial_support_count(traces, supported) < MINIMUM_INDEPENDENT_SUPPORT_REGIONS:
+                continue
         bindings = tuple(f.role_bindings[index] for f in fits)
         if any(b is None or b.use != SequenceBindingUse.PHASE_ANCHOR or b.observation_id != key
                or b.line_evidence is None or b.line_evidence.observation_id != key
