@@ -550,6 +550,21 @@ class DividerOrdinalMeasurement:
         width = self.width_evidence
         if width is not None and (width.source_id, width.lane_id) != (self.source_id, self.lane_id):
             raise ValueError('source divider width lost its original source or lane')
+        optical = self.connected_optical
+        if optical is not None and optical.exterior_strip is not None and optical.exterior_strip.protection is not None:
+            scan = optical.exterior_strip.protection
+            from .native_registered_contacts import contact_extent
+            if (not self.interleaved_scene_order or self.roles.direction != 1
+                    or (scan.source_id, scan.lane_id, scan.source_shape, scan.width_axis)
+                    != (self.source_id, self.lane_id, self.source_shape, self.width_axis)
+                    or scan.height_ids != optical.strip_rim.observation_ids
+                    or scan.height != optical.strip_rim.measured_height_px
+                    or scan.entry != optical.strip_entry.barrier
+                    or scan.exit != contact_extent(optical.strip_end.face.contact, self.source_shape[1])
+                    or len(scan.intervals) != len(self.partition.compartments)
+                    or scan.exterior_indices != tuple(sorted(i for i in self.partition.compartments[0].witness_indices
+                        if self.roles.original_witnesses[i][0].bottom-.5 < scan.entry.minimum))):
+                raise ValueError("scanner opening changed its measured source or exterior cells")
         if self.connected_optical is not None and self.connected_optical.connected_rails is not None:
             rails = self.connected_optical.connected_rails.plan
             if ((rails.source_id, rails.lane_id, rails.width_axis) != (self.source_id, self.lane_id, self.width_axis)

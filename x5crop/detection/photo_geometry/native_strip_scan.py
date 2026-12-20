@@ -208,6 +208,29 @@ def _cell_apertures(rim, parts, shape, gap, edges, raw):
         result.append(StripAperture(i, span, FiniteInterval(a, b), tuple(supported)))
     return tuple(result)
 
+def strip_background(walls):
+    sides = [s for wall in walls for s in wall.sides]
+    floor = tuple(map(int, np.min([s.outward_rgb_minimum for s in sides], axis=0)))
+    ceiling = tuple(min(65535, int(v)+NATIVE_CODE) for v in np.max([s.outward_rgb_maximum for s in sides], axis=0))
+    depth = tuple(min(w.sides[i].prefix_depth for w in walls) for i in range(2))
+    return floor, ceiling, depth
+
+
+def strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved):
+    groups, inset = [], []
+    span = ((begin, past),)
+    for i, n in enumerate(depth):
+        if pixels is None:
+            blocks = saved.prefixes[i]
+            counts = decode_optical_prefixes(blocks, length, n, span)
+        else:
+            blocks = []
+            counts = read_optical_prefixes(pixels, floor, ceiling, n, span, bool(i), observed_masks=blocks)
+        groups.append(tuple(blocks))
+        inset.append(min(cuts[i], int(counts[begin:past].min()))-gap)
+    return tuple(groups), tuple(inset)
+
+
 def measure_strip_scan(source, shape, query, template, strip, texture, rim, partition, walls, edges, raw, kernels, work, saved):
     if (strip is None or template.direction != 1 or len(texture.strip_chains) != 2
             or rim is None or rim.measured_height_px is None or not walls
@@ -241,10 +264,7 @@ def measure_strip_scan(source, shape, query, template, strip, texture, rim, part
     if anchored is None:
         return read
     stop, cuts = anchored
-    sides = [s for wall in walls for s in wall.sides]
-    floor = tuple(map(int, np.min([s.outward_rgb_minimum for s in sides], axis=0)))
-    ceiling = tuple(min(65535, int(v)+NATIVE_CODE) for v in np.max([s.outward_rgb_maximum for s in sides], axis=0))
-    depth = tuple(min(w.sides[i].prefix_depth for w in walls) for i in range(2))
+    floor, ceiling, depth = strip_background(walls)
     tail = length-stop
     low = stop-plan.cell_stride
     if not (local <= tail <= plan.maximum_terminal_columns and walls[-1].first+len(walls[-1].material) < low
@@ -284,25 +304,15 @@ def measure_strip_scan(source, shape, query, template, strip, texture, rim, part
     # the last departure in ANY channel at ANY height. Include both fringes.
     begin = origin+broad-gap
     past = stop+residual+gap
-    span = ((begin, past),)
     columns = past-begin
     sites = columns*sum(depth)
     keep = 16384+sites+64*columns
     visits = 8192+(10 if query.boundary_axis == BoundaryAxis.X else 16)*sites+64*length+512*len(walls)
     if not work.reserve(Stage.STOCK_OPTICAL_PREFIX, visits, keep+plan.temporary_byte_bound+64*length, retain=keep):
         return read
-    groups, inset = [], []
-    for i, n in enumerate(depth):
-        if pixels is None:
-            blocks = saved.prefixes[i]
-            counts = decode_optical_prefixes(blocks, length, n, span)
-        else:
-            blocks = []
-            counts = read_optical_prefixes(pixels, floor, ceiling, n, span, bool(i), observed_masks=blocks)
-        groups.append(tuple(blocks))
-        inset.append(min(cuts[i], int(counts[begin:past].min()))-gap)
+    groups, inset = strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved)
     read = StripScanRead(rails, read.tail_ranges_hex, read.tail_traces_hex, read.leader_hex, read.entry_hex,
-                         tuple(groups))
+                         groups)
     if min(inset) <= 0 or sum(inset) >= width:
         return read
     normal = FiniteInterval(inset[0]-.5, width-.5-inset[1])

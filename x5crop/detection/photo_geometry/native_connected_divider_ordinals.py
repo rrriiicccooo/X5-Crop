@@ -50,6 +50,7 @@ from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_partition_width import measure_partition_width
 from .native_stripe_face import StripeFace, measure_stripe_partition
 from .native_strip_departure import StripDepartureRead, measure_strip_departures
+from .native_exterior_strip import ExteriorStripRead, measure_exterior_strip
 from .native_strip_rim import measure_strip_rim
 from .native_strip_end import StripEndRead, StripEntryRead, measure_strip_end, measure_strip_entry
 from .native_strip_scan import StripScanRead, measure_strip_scan
@@ -151,6 +152,7 @@ class ConnectedDividerOrdinalRead:
     strip_scan: StripScanRead | None = None
     strip_end: StripEndRead | None = None
     strip_entry: StripEntryRead | None = None
+    exterior_strip: ExteriorStripRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -160,6 +162,10 @@ class ConnectedDividerOrdinalRead:
         return tuple(tuple(texture.confirmed[i] for i in row) for row in texture.strip_chain_sites)
 
     def __post_init__(self):
+        if self.exterior_strip is not None and (self.strip_entry is None or self.strip_entry.barrier is None
+                or self.strip_end is None or self.strip_end.face is None or self.strip_scan is not None
+                or self.interleaved is None or len(self.interleaved_chains) != 2):
+            raise ValueError("scanner opening requires both original terminals and scene chains")
         if (self.strip_end is not None or self.strip_entry is not None) and (
                 self.interleaved is None or self.strip_departures is None or self.paired_texture is None
                 or not self.paired_texture.strip_chain_sites or self.strip_rim is None
@@ -930,11 +936,14 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             scan = (measure_strip_scan(source, shape, query, template, paired_strip, texture, strip_rim, partition,
                     walls, edges, raw, kernels, additional, None if replay is None else replay.strip_scan)
                     if texture is not None else None)
+            exterior = measure_exterior_strip(source, shape, query, template, stock, walls, scene_read,
+                partition, roles, texture, strip_rim, strip_entry, strip_end, kernels, additional,
+                None if replay is None else replay.exterior_strip)
             read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
                 bounded_scene_read=scene_read, paired_origins=paired_origins, paired_strip=paired_strip,
                 paired_texture=texture, interleaved=interleaved, strip_departures=departures, strip_rim=strip_rim,
                 first_strip_scene=first_strip_scene, nested_ends=nested, strip_scan=scan, strip_end=strip_end,
-                strip_entry=strip_entry)
+                strip_entry=strip_entry, exterior_strip=exterior)
             return read, (), partition, roles
         if separate_leader:
             from .native_reserved_leader import prefix_compartments
