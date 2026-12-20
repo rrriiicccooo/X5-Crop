@@ -70,7 +70,8 @@ def read_current_cross_recovery_source(lane, *, source_output_count, read_proof)
 
 def validate_current_output_geometry(lane, *, reconciliation, output_authority_supported, source_id, read_proof,
                                      common_phase_selected=False, optical_window=None, terminal_stock=None,
-                                     source_extent=None, pixel_bounds=None, divider_ordinals=None, measurement=None):
+                                     source_extent=None, pixel_bounds=None, divider_ordinals=None, measurement=None,
+                                     resolved_count=None):
     capture, qualification = read_current_output_records(lane, read_proof=read_proof)
     source = read_proof(lane['source_scan_geometry'], SourceScanGeometry)
     if capture is not None and (
@@ -208,6 +209,10 @@ def validate_current_output_geometry(lane, *, reconciliation, output_authority_s
                 or work.available_value_visits > pixel_bounds.max_pixel_queries):
             raise ValueError('scoped optical proof changed the original lane budget')
         validate_scoped_optical_attempt(evidence, divider_ordinals, lane, read_proof=read_proof)
+        from .native_scoped_optical_validation import replay_neighboring_content
+
+        if replay_neighboring_content(qualification, lane, resolved_count, read_proof) is not None:
+            _validate_measured_optical_crop(evidence)
     alignment = lane['template_alignment']
     context = evidence.cross_context
     competition = context.competition
@@ -292,7 +297,7 @@ def _validate_measured_optical_crop(evidence):
         raise ValueError('optical windows changed their original placement requirements')
 
 
-def validate_current_output_context(lane, production, prepared, *, layout, read_proof, source_id):
+def validate_current_output_context(lane, production, prepared, *, layout, read_proof, source_id, resolved_count=None):
     """Replay actual registry/fees, retaining the recorded native/Grid result."""
     for name in ('initial_cross_source_input', 'initial_cross_source_input_work_bound',
                  'primary_output_qualification'):
@@ -302,6 +307,15 @@ def validate_current_output_context(lane, production, prepared, *, layout, read_
     if work_raw != production['primary_output_qualification_work']:
         raise ValueError('development current primary geometry changed its complete work receipt')
     capture, qualification = read_current_output_records(production, read_proof=read_proof)
+    result = None
+    if (qualification is not None and qualification.evidence is not None
+            and qualification.evidence.scoped_optical_attempt is not None):
+        from .native_scoped_optical_validation import replay_neighboring_content
+
+        result = replay_neighboring_content(qualification, production, resolved_count, read_proof)
+    if (lane.get('preceding_content') != (None if result is None else typed_read_model(result.preceding_content))
+            or result is not None and typed_read_model(result.facts) != lane['content_veto_facts']):
+        raise ValueError('original first-photo clearance or final content veto changed')
     if qualification is None:
         return
     work = qualification.work

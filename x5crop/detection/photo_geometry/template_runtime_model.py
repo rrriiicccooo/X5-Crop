@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 from ...domain import EvidenceState, FiniteInterval
 from ..gate_checks import DetectionFailureFact, TypedAssessment
 from ..source_core import SourceLaneEvidence
-from .content_veto_model import ContentVetoFact
+from .content_veto_model import ContentVetoFact, PrecedingContentSeparation
 from .coarse_strip_support import CoarseStripSupport
 from .coarse_native_association_model import CoarseNativeAssociationWork, CoarseNativeLineAssociation
 from .native_trace_continuity import NativeTraceContinuityEvidence, NativeTraceContinuityWork
@@ -1784,6 +1784,7 @@ class TemplateLaneReconstruction:
     global_common_size_recovery: GlobalCommonSizeRecovery | None = None
     native_member_review: NativeMemberReviewPortfolio | None = None
     fixed_window_center_review: FixedWindowCenterReview | None = None
+    preceding_content: PrecedingContentSeparation | None = None
 
     @property
     def common_h_output(self) -> CommonHOutput | None:

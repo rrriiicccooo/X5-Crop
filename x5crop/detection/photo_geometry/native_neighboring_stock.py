@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 import math
 
+from ...domain import FiniteInterval
 from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
+from .native_contact_separator_model import NativeOpticalRailSide
 from .native_aperture_raster import _scene_candidate_cells
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_scene_rays import GuardedSceneRay
@@ -36,15 +38,27 @@ class NeighboringStockPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class StockRailAnchor:
+    support: FiniteInterval
+    sides: tuple[NativeOpticalRailSide, NativeOpticalRailSide]
+
+
+@dataclass(frozen=True, slots=True)
 class NeighboringStockRead:
     plan: NeighboringStockPlan
     other_rgb_hex: tuple[str, ...]
     original_cells: tuple[str, ...]
     chains: tuple[tuple[GuardedSceneRay, ...], ...]
+    anchors: tuple[StockRailAnchor, ...]
+    kernels: tuple[int, int, int]
 
     def __post_init__(self):
         n = len(self.plan.selected)+1
-        if (len(self.other_rgb_hex) != len(self.plan.cores)-n+1 or not all(self.other_rgb_hex)
+        local, broad, gap = self.kernels
+        if (not 0 < gap < local < broad or len(self.anchors) != len(self.plan.cores)
+                or any(len(a.sides) != 2 or not low-.5 <= a.support.minimum < a.support.maximum <= past-.5
+                       for a, (low, past) in zip(self.anchors, self.plan.cores, strict=True))
+                or len(self.other_rgb_hex) != len(self.plan.cores)-n+1 or not all(self.other_rgb_hex)
                 or len(self.chains) != 2 or len(self.original_cells) < 2*n
                 or any(tuple(r.ordinal for r in row) != tuple(range(1, n+1)) for row in self.chains)
                 or any(not r.separate_from_stock for row in self.chains for r in row)
@@ -125,7 +139,7 @@ def measure_neighboring_stock(source, shape, query, occupancy, template, stock, 
     if len(parts) != count or len(walls) != len(plan.cores) or any(len(w.sides) != 2 for w in walls):
         return None
     sites = tuple((b-a)*shape[1] for a, b in plan.cores)
-    retain = 8192+4096*count
+    retain = 8192+4096*count+2048*len(walls)
     live = 32768+1024*n+4096*count
     if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 16384+512*sum(sites)+256*n*(len(traces)+count),
                         live+retain+512*max(sites), retain=retain):
@@ -162,4 +176,5 @@ def measure_neighboring_stock(source, shape, query, occupancy, template, stock, 
     if not chains:
         return None
     other = tuple(block for i, block in enumerate(blocks) if i not in plan.selected)
-    return NeighboringStockRead(plan, other, samples, chains)
+    anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
+    return NeighboringStockRead(plan, other, samples, chains, anchors, kernels)

@@ -2,11 +2,12 @@ from dataclasses import replace
 from types import SimpleNamespace as NS
 import unittest
 
-from x5crop.domain import Box, ObservationId, PositiveInterval
+from x5crop.domain import Box, FiniteInterval, ObservationId, PositiveInterval
+from x5crop.detection.photo_geometry.native_contact_separator_model import NativeOpticalRailSide
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_neighboring_stock import (
-    NeighboringStockRead, _scene_windows, _two_chains, neighboring_stock_plan,
+    NeighboringStockRead, StockRailAnchor, _scene_windows, _two_chains, neighboring_stock_plan,
 )
 
 
@@ -61,7 +62,13 @@ class NeighboringStockTest(unittest.TestCase):
 
         valid = chains(rays)
         self.assertEqual(len(valid), 2)
-        read = NeighboringStockRead(self.plan(), ('00',), ('00',)*6, valid)
+        side = NativeOpticalRailSide((12, 14), 10, (50,)*3, (100,)*3)
+        anchors = tuple(StockRailAnchor(FiniteInterval(low, high-1), (side, side)) for low, high in self.plan().cores)
+        read = NeighboringStockRead(self.plan(), ('00',), ('00',)*6, valid, anchors, (4, 8, 1))
+        with self.assertRaises(ValueError):
+            replace(read, anchors=anchors[:-1])
+        with self.assertRaises(ValueError):
+            replace(read, anchors=anchors[::-1])
         with self.assertRaises(ValueError):
             replace(read, chains=valid[:1])
         with self.assertRaises(ValueError):

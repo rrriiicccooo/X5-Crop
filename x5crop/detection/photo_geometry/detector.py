@@ -639,7 +639,8 @@ def reconstruct_photo_geometry(
                 qualify_optical_compartments, qualify_scanner_stock_partition, qualify_scoped_optical_compartments,
             )
 
-            primary_qualification = qualify_scoped_optical_compartments(lane, primary_qualification, photo_frame_cross, field)
+            primary_qualification = qualify_scoped_optical_compartments(lane, primary_qualification, photo_frame_cross,
+                                                                        field, content)
             if primary_qualification.state != EvidenceState.SUPPORTED:
                 primary_qualification = qualify_optical_compartments(lane, primary_qualification, photo_frame_cross, field, content)
             primary_qualification = qualify_scanner_stock_partition(lane, primary_qualification,
@@ -686,6 +687,7 @@ def reconstruct_photo_geometry(
             else content_veto_assessment(
                 target, tuple(item.required_source_footprint for item in target_outputs),
                 build_content_topology_index(content, layout=layout),
+                primary_qualification=primary_qualification, resolved_slot_count=resolved_slot_count,
             )
         )
         competition = select_lane_template_placement(
@@ -892,6 +894,7 @@ def reconstruct_photo_geometry(
                 content_veto_facts=(
                     () if content_assessment is None else content_assessment.facts
                 ),
+                preceding_content=None if content_assessment is None else content_assessment.preceding_content,
                 work=TemplatePlacementWorkReceipt(
                     placement_evaluation_count=len(competition.placements),
                     boundary_evaluation_count=sum(

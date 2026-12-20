@@ -44,6 +44,22 @@ class ContentVetoFact:
 
 
 @dataclass(frozen=True)
+class PrecedingContentSeparation:
+    """Every crossing's inward support lies strictly before the first possible exposure."""
+
+    end_observation_id: ObservationId
+    observation_ids: tuple[ObservationId, ...]
+    crossing_row_count: int
+    minimum_clearance_px: float
+
+    def __post_init__(self):
+        if (not self.end_observation_id or not self.observation_ids
+                or self.crossing_row_count < len(self.observation_ids)
+                or not 0 < self.minimum_clearance_px < float('inf')):
+            raise ValueError("preceding content requires the complete strictly separated crossing")
+
+
+@dataclass(frozen=True)
 class ContentVetoAssessment:
     assessment_id: str
     placement_id: str
@@ -51,6 +67,7 @@ class ContentVetoAssessment:
     adjacent_start_end_content_is_neutral: bool = True
     contact_or_overlap_crossing_is_neutral: bool = True
     missing_content_is_neutral: bool = True
+    preceding_content: PrecedingContentSeparation | None = None
 
     def __post_init__(self) -> None:
         if (

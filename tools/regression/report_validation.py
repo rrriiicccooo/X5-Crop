@@ -2549,6 +2549,7 @@ def _common_proof_reader(kind):
 
 def _read_common_proof(value: Any, model: type) -> Any:
     """Rehydrate only explicitly allowed current evidence roots for pure owners."""
+    from x5crop.configuration.model import ResolvedSlotCount
     from x5crop.detection.photo_geometry.native_optical_compartments import NativeOpticalCompartmentProtection
     from x5crop.detection.photo_geometry.coarse_native_association_model import (
         CoarseNativeAssociationWork, CoarseNativeLineAssociation,
@@ -2589,7 +2590,7 @@ def _read_common_proof(value: Any, model: type) -> Any:
                      RobustLineFitReceipt, ConstrainedLineFitReceipt,
                      SourceScanGeometry, HolderFillAssessment, FormatPlacement, ExteriorRegionMeasurement,
                      TemplateCrossInput, CoarseStripSupport, PhotoBoundaryMeasurementSet, CrossRegistrationWorkReceipt,
-                     IndependentPhaseReview, IndependentPhaseReviewPortfolio, MatchedHolder, TemplatePhaseInput,
+                     IndependentPhaseReview, IndependentPhaseReviewPortfolio, MatchedHolder, ResolvedSlotCount, TemplatePhaseInput,
                      TemplateSpec, PhaseSourceDomain, PhotoBoundaryCoverageReceipt,
                      SeparatorBandObservation, NativeSeparatorCoreWork, BoundaryEdgeObservation, AggregateEdgeResolution,
                      AggregateEdgeWork, AggregateEdgeWorkFailure,
@@ -4014,7 +4015,7 @@ def _validate_geometry(
                 for check in record['candidate_gate']['checks'])), read_proof=_read_common_proof,
             common_phase_selected=phase_selected, optical_window=optical_window, terminal_stock=terminal,
             source_extent=expected_source_extent, pixel_bounds=measurement_plans[lane_id].pixel_bounds,
-            divider_ordinals=divider_ordinals, measurement=record['measurement'])
+            divider_ordinals=divider_ordinals, measurement=record['measurement'], resolved_count=resolved)
         alternatives = lane.get("alternative_placement_proposals")
         runner_id = lane.get("runner_up_placement_id")
         cross_runner_id = lane.get("cross_runner_proposal_placement_id")
@@ -6014,6 +6015,7 @@ def _validate_development(record: dict[str, Any], *, phase_selections=None) -> N
         from .current_output_validation import validate_current_output_context
         validate_current_output_context(lane, production_lane, prepared_native,
             layout=record["measurement"]["layout"], read_proof=_read_common_proof,
+            resolved_count=production_geometry.get("resolved_slot_count"),
             source_id=record["measurement"]["source_id"])
         from .source_native_size_validation import validate_source_native_size_context
         validate_source_native_size_context(lane,production_lane,prepared_native,

@@ -7,7 +7,7 @@ from ...run_local_identity import run_local_id
 from .content_boundary_queries import (
     StripFootprint,
     content_cross_boundary_ids,
-    content_sequence_boundary_ids,
+    sequence_crossing_rows,
     content_occupies_sequence_core,
 )
 from .content_topology import ContentTopologyIndex
@@ -15,6 +15,7 @@ from .content_veto_model import (
     ContentVetoAssessment,
     ContentVetoFact,
     ContentVetoReason,
+    PrecedingContentSeparation,
 )
 from .model import BoundaryAxis, BoundaryRole
 from .template_common_output import CommonHOutput
@@ -37,10 +38,38 @@ def _strip_footprint(
     )
 
 
+def _preceding_content(qualification, count, placement, polygons, index, identities, mask, boundary):
+    from ...configuration.model import SlotCountAuthority
+    from ...domain import EvidenceState
+    from .native_neighboring_output import preceding_clearance
+
+    if (qualification is None or qualification.state != EvidenceState.SUPPORTED
+            or count is None or count.authority != SlotCountAuthority.USER_EXPLICIT
+            or count.output_count != len(polygons) or count.output_count >= count.holder_full_count):
+        return None
+    proof = qualification.evidence
+    if (proof is None or proof.placement != placement or not proof.optical_original_outputs
+            or proof.scoped_optical_attempt is None
+            or tuple(row.required_source_footprint for row in proof.outputs) != polygons):
+        return None
+    coverage = proof.scoped_optical_attempt.coverage
+    if coverage is None or coverage.neighboring is None:
+        return None
+    end = proof.phase.best.role_bindings[1]
+    clearance = preceding_clearance(end, proof.phase.best.template.frame_width_px, proof.width.width_px,
+                                    index, mask, boundary, coverage.neighboring.guard)
+    if clearance is None:
+        return None
+    return PrecedingContentSeparation(end.observation_id, identities, int(mask.sum()), clearance)
+
+
 def content_veto_assessment(
     placement: FormatPlacement | CommonHOutput | CommonPhaseOutput,
     required_source_footprints: tuple[ConvexPolygon, ...],
     content_index: ContentTopologyIndex,
+    *,
+    primary_qualification=None,
+    resolved_slot_count=None,
 ) -> ContentVetoAssessment:
     """Veto only when content crosses the crop after fixed-window placement and legal source clipping.
 
@@ -84,15 +113,21 @@ def content_veto_assessment(
                     )
                 )
 
+    preceding = None
     for role, ordinal, footprint in (
         (BoundaryRole.START, 1, footprints[0]),
         (BoundaryRole.END, len(footprints), footprints[-1]),
     ):
-        crossing_ids = content_sequence_boundary_ids(
+        crossing_ids, mask, boundary = sequence_crossing_rows(
             content_index,
             footprint=footprint,
             role=role,
         )
+        if crossing_ids and role == BoundaryRole.START:
+            preceding = _preceding_content(primary_qualification, resolved_slot_count, placement,
+                required_source_footprints, content_index.by_cross, crossing_ids, mask, boundary)
+            if preceding is not None:
+                continue
         if crossing_ids:
             facts.append(
                 ContentVetoFact(
@@ -159,4 +194,5 @@ def content_veto_assessment(
         assessment_id=assessment_id,
         placement_id=placement.placement_id,
         facts=ordered,
+        preceding_content=preceding,
     )

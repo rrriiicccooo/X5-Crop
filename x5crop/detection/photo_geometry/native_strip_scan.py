@@ -216,12 +216,12 @@ def strip_background(walls):
     return floor, ceiling, depth
 
 
-def strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved):
+def strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved_masks):
     groups, inset = [], []
     span = ((begin, past),)
     for i, n in enumerate(depth):
         if pixels is None:
-            blocks = saved.prefixes[i]
+            blocks = saved_masks[i]
             counts = decode_optical_prefixes(blocks, length, n, span)
         else:
             blocks = []
@@ -310,7 +310,8 @@ def measure_strip_scan(source, shape, query, template, strip, texture, rim, part
     visits = 8192+(10 if query.boundary_axis == BoundaryAxis.X else 16)*sites+64*length+512*len(walls)
     if not work.reserve(Stage.STOCK_OPTICAL_PREFIX, visits, keep+plan.temporary_byte_bound+64*length, retain=keep):
         return read
-    groups, inset = strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved)
+    groups, inset = strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap,
+                                  None if saved is None else saved.prefixes)
     read = StripScanRead(rails, read.tail_ranges_hex, read.tail_traces_hex, read.leader_hex, read.entry_hex,
                          groups)
     if min(inset) <= 0 or sum(inset) >= width:

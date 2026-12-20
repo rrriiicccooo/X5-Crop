@@ -24,10 +24,29 @@ class ConnectedOpticalRails:
 
 
 @dataclass(frozen=True, slots=True)
+class NeighboringExterior:
+    rail_blocks: tuple[tuple[str, ...], tuple[str, ...]]
+    terminal_columns: tuple[str, str]
+    visible_band: FiniteInterval
+    guard: int
+
+    def __post_init__(self):
+        if (self.guard <= 0 or self.visible_band.width <= 0 or len(self.rail_blocks) != 2
+                or len(self.terminal_columns) != 2 or not all(self.rail_blocks) or not all(self.terminal_columns)):
+            raise ValueError("neighboring exterior lost a measured rail or terminal")
+
+
+@dataclass(frozen=True, slots=True)
 class ScopedOpticalCoverage:
     intervals: tuple[tuple[FiniteInterval, FiniteInterval], ...]
     prefix_masks: tuple[tuple[str, ...], tuple[str, ...]]
     literal_reads: tuple[LiteralRailRead, ...]
+    neighboring: NeighboringExterior | None = None
+
+    def __post_init__(self):
+        if self.neighboring is not None and (self.literal_reads or len(self.prefix_masks) != 2
+                or not all(self.prefix_masks) or any(y != self.neighboring.visible_band for _, y in self.intervals)):
+            raise ValueError("whole-strip coverage must retain the same visible band in every window")
 
 
 @dataclass(frozen=True, slots=True)

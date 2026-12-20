@@ -547,23 +547,27 @@ def qualify_optical_compartments(lane, qualification, frame_cross, field, conten
     return replace(qualification, evidence=replace(evidence, optical_attempt=result))
 
 
-def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field):
+def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field, content):
     from .model import BoundaryAxis
     from .native_compartment_output import _cover_measured_intervals
+    from .native_neighboring_output import (
+        measure_neighboring_coverage, neighboring_context_supported, neighboring_scopes_complete, reserve_neighboring_scope,
+    )
     from .template_lattice_photo_domain import LatticePhotoFrameDomain, PhotoFrameSpatialDomainBasis
 
     evidence = qualification.evidence
     divider = lane.native_divider_ordinals
     if (evidence is None or qualification.gap != PhaseMemberOutputGap.CROSS_UNRESOLVED
-            or frame_cross is None or frame_cross.complete or divider is None or divider.connected_optical is None
-            or divider.connected_optical.connected_rails is None):
+            or frame_cross is None or frame_cross.complete or divider is None or divider.connected_optical is None):
         return qualification
     context = evidence.cross_context
     cross = context.competition
     placement = evidence.placement
+    neighboring = divider.connected_optical.neighboring_stock is not None
+    rails = divider.connected_optical.connected_rails
     if (lane.phase_competition.status != PhaseFitStatus.RESOLVED
-            or cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS or cross.runner_up is None
-            or cross.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or not neighboring and (rails is None or cross.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
+                or cross.runner_up is None or cross.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR)
             or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
             or placement.source_scan_geometry != context.initial_source_scan_geometry
             or evidence.phase.direct_role_binding_authority.aperture_domain_required_role_indices
@@ -576,13 +580,22 @@ def qualify_scoped_optical_compartments(lane, qualification, frame_cross, field)
                    or domain.lattice_input.basis != PhotoFrameSpatialDomainBasis.DIRECT_LATTICE
                    or not domain.matches_sequence(lane.phase_competition.best) for domain in domains)):
         return qualification
-    rails = divider.connected_optical.connected_rails
     work = current_source_compartment_budget(lane, frame_cross, field.source_id,
                                              retained_primary_bytes=qualification.work.retained_byte_bound)
-    if not reserve_scoped_optical_domains(domains, rails, work):
-        return qualification
     pixels = field.source_rgb if placement.width_axis == BoundaryAxis.X else field.source_rgb.transpose(1, 0, 2)
-    measured = measure_scoped_optical_coverage(pixels, rails, divider.partition, domains, evidence.outputs, work)
+    if neighboring:
+        if (rails is not None or divider.width_axis != placement.width_axis
+                or not neighboring_scopes_complete(frame_cross, domains)
+                or not neighboring_context_supported(evidence.phase, evidence.width, context, placement, evidence.outputs)
+                or content.lane_id != divider.lane_id
+                or not reserve_neighboring_scope(domains, content.occupied_cell_count, work)):
+            return qualification
+        measured = measure_neighboring_coverage(pixels, divider, domains, evidence.phase.best, evidence.width,
+                                               evidence.outputs, work)
+    else:
+        if not reserve_scoped_optical_domains(domains, rails, work):
+            return qualification
+        measured = measure_scoped_optical_coverage(pixels, rails, divider.partition, domains, evidence.outputs, work)
     attempt = ScopedOpticalAttempt(tuple(scope.scope_id for scope in scopes), measured,
         work.work(0 if measured is None else work.retained_bytes))
     attempted = replace(qualification, evidence=replace(evidence, scoped_optical_attempt=attempt))
@@ -826,7 +839,15 @@ def qualify_current_primary(lane, proposal, placement, source_reconciliation, *,
                 optical_adjacency = phase.source_frame_width_topology_assessment
                 guarded_intervals, guarded_faces = resolved_guarded_optical_intervals(stock or divider, phase, cross, placement,
                     source_reconciliation, phase_resolved=True, optical_adjacency=optical_adjacency)
-        if raster_proof is None and not physical_cross_candidate and not guarded_intervals:
+        neighboring_candidate = (cross.status == CrossFitStatus.UNRESOLVED
+            and cross.failure_kind == CrossFailureKind.PAIR_SUPPORT_UNAVAILABLE
+            and phase.status == PhaseFitStatus.RESOLVED and divider is not None and divider.connected_optical is not None
+            and divider.connected_optical.neighboring_stock is not None
+            and source_domain is not None and divider.roles == source_domain.native_ordinal_roles
+            and phase.source_frame_width_topology_assessment is not None
+            and phase.source_frame_width_topology_assessment.state == EvidenceState.SUPPORTED
+            and source_reconciliation.lane_ids == (placement.lane_id,) and placement.source_scan_geometry == captured.source_geometry)
+        if raster_proof is None and not physical_cross_candidate and not guarded_intervals and not neighboring_candidate:
             return unavailable(PhaseMemberOutputGap.CROSS_UNRESOLVED, 'the actual current Cross competition is unresolved')
     groups = lane.cross_input.longitudinal_support_domain_groups_px
     try:

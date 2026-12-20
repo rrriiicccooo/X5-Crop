@@ -594,17 +594,21 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     'optical windows lost an independently measured photo, original fit or fixed crop')
         elif scoped_optical_coverage is not None and optical_original_outputs:
             from .native_compartment_output import _cover_measured_intervals
+            from .native_neighboring_output import neighboring_context_supported
             from .output_model import OutputBoundaryUse
             from .template_output import template_direct_use_budget_assessment
 
             competition = cross_context.competition
+            neighboring = scoped_optical_coverage.neighboring is not None
             if (direct.aperture_domain_required_role_indices
                     or source_reconciliation is None or source_reconciliation.lane_ids != (placement.lane_id,)
                     or placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
                     or placement.source_scan_geometry != cross_context.initial_source_scan_geometry
                     or competition.status != CrossFitStatus.UNRESOLVED
-                    or competition.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
-                    or competition.runner_up is None or competition.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+                    or neighboring and not neighboring_context_supported(phase, width, cross_context, placement,
+                                                                        optical_original_outputs)
+                    or not neighboring and (competition.failure_kind != CrossFailureKind.NON_EQUIVALENT_FITS
+                        or competition.runner_up is None or competition.runner_up.boundary_use != OutputBoundaryUse.APERTURE_PAIR)
                     or competition.aperture_aspect_ratio_authority.blocks_cross_resolution
                     or _cover_measured_intervals(placement, optical_original_outputs, scoped_optical_coverage.intervals) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, output) for output in outputs) != budgets):

@@ -210,7 +210,8 @@ def measure_exterior_strip(source, shape, query, template, stock, walls, scene, 
     if not work.reserve(Stage.STOCK_OPTICAL_PREFIX, 16384+16*sites+128*area+64*length,
                         keep+plan.temporary_byte_bound+64*length+64*area, retain=keep):
         return read
-    groups, inset = strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap, saved)
+    groups, inset = strip_prefixes(pixels, length, floor, ceiling, depth, begin, past, cuts, gap,
+                                  None if saved is None else saved.prefixes)
     read = replace(read, prefixes=groups)
     if min(inset) <= 0 or sum(inset) >= width:
         return read

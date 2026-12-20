@@ -206,18 +206,14 @@ def content_cross_boundary_ids(
     )
 
 
-def content_sequence_boundary_ids(
-    content_index: ContentTopologyIndex,
-    *,
-    footprint: StripFootprint,
-    role: BoundaryRole,
-) -> tuple[ObservationId, ...]:
+def sequence_crossing_rows(content_index: ContentTopologyIndex, *, footprint: StripFootprint, role: BoundaryRole):
+    """Keep every crossing row until ownership has been checked, including repeated identities."""
     if role not in {BoundaryRole.START, BoundaryRole.END}:
         raise ValueError("sequence query requires start or end")
     index = content_index.by_cross
     overlap = _interior_rows(index, footprint.cross_bounds)
     if not np.any(overlap):
-        return ()
+        return (), None, None
     boundary_minimum, boundary_maximum = _boundary_ranges(
         footprint,
         index.coordinate_minimum,
@@ -225,8 +221,7 @@ def content_sequence_boundary_ids(
         coordinate_axis=1,
         lower_boundary=role == BoundaryRole.START,
     )
-    return _identities(
-        index,
+    mask = (
         overlap
         & np.isfinite(boundary_minimum)
         & np.isfinite(boundary_maximum)
@@ -237,8 +232,9 @@ def content_sequence_boundary_ids(
         & (
             index.orthogonal_maximum - index.support_depth_px
             >= boundary_maximum
-        ),
+        )
     )
+    return _identities(index, mask), mask, boundary_maximum
 
 
 def content_occupies_sequence_core(
