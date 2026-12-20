@@ -113,6 +113,7 @@ def _recorded_role_variants(parent, member):
 
 
 def _validate_partition_anchors(lane, proof, divider, read_proof):
+    from x5crop.detection.photo_geometry.native_tapered_faces import ReversedFaceConflict, refute_reversed_face
     from x5crop.detection.photo_geometry.native_interior_pair_conflict import (
         InteriorGapConflict, InteriorPairConflict, pair_scratch, refute_interior_pair,
         TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
@@ -127,7 +128,8 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     reserved = divider is not None and divider.roles.reserved_prefix
     claims = [(m, c) for m in proof.members for c in m.compartment_role_conflicts
               if isinstance(c, (PartitionAnchorConflict, PartitionReferenceConflict, ReservedRoleConflict,
-                                InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict))
+                                InteriorPairConflict, InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
+                                ReversedFaceConflict))
               or reserved and isinstance(c, (NativeCompartmentRoleRefutation, GuardedBoundRoleRefutation))]
     if not claims:
         return
@@ -148,6 +150,14 @@ def _validate_partition_anchors(lane, proof, divider, read_proof):
     sources = {(scope.scope_id, row.record_ordinal): row for scope in proof.scopes for row in scope.members}
     for member, claim in claims:
         variants = _recorded_role_variants(sources[member.scope_id, member.record_ordinal], member)
+        if isinstance(claim, ReversedFaceConflict):
+            if not transverse or divider.connected_optical.tapered_stock is None:
+                raise ValueError("reversed face lost the original signed strips")
+            expected, _ = refute_reversed_face(divider, variants, data.source_edges,
+                                               member.work.native_compartment_check_work_units)
+            if expected != claim or member.work.peak_temporary_bytes < pair_scratch(divider):
+                raise ValueError("reversed face changed its measurement or historical anchor")
+            continue
         if isinstance(claim, TransverseCellConflict):
             if not transverse:
                 raise ValueError("scene conflict requires the complete transverse strip")

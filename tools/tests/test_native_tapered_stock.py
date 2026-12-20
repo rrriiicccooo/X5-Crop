@@ -16,6 +16,10 @@ from x5crop.detection.photo_geometry.native_material_compartments import (
 from x5crop.detection.photo_geometry.native_tapered_stock import (
     _separate_from_neighbor, _shared_extent, measure_tapered_gap, split_tapered_interval,
 )
+from x5crop.detection.photo_geometry.native_tapered_faces import (
+    ReversedFaceConflict, measure_tapered_faces, refute_reversed_face,
+)
+from x5crop.detection.photo_geometry.template_model import SequenceBindingUse as Use
 from x5crop.detection.photo_geometry.observation_types import (
     BoundaryEdgeMeasurementBasis as Edge, SeparatorBandMeasurementBasis as Band, SeparatorMaterialPolarity,
 )
@@ -45,6 +49,7 @@ class TaperedStockTest(unittest.TestCase):
                 ids.extend(peaks)
                 position = Span(x-.5, x+.5)
                 self.edges[obs] = Row(observation_id=obs, transition_ids=peaks, trace_coordinates_px=traces,
+                    evidence_state=BoundaryEvidenceState.SUPPORT, raw_evidence_group_id=None,
                     measurement_basis=Edge.CROSS_HEIGHT_AGGREGATE if j else Edge.DIRECT_TRACE,
                     polarity=polarity, physical_line_region=PhysicalLineRegion(50., ((float(x), 0.),)),
                     canonical_position_px=x, full_direction_interval_degrees=Span(-1., 1.),
@@ -54,6 +59,7 @@ class TaperedStockTest(unittest.TestCase):
                     self.raw[k] = Row(transition_id=k, query_id='original', polarity=polarity,
                                       trace_coordinate_px=t, physical_position_interval_px=position)
             self.bands.append(Row(observation_id=Id(f'gap:{j}'), transition_ids=tuple(ids),
+                material_support_region_count=2+j, material_regions=(),
                 left_edge_observation_id=keys[0], right_edge_observation_id=keys[1],
                 evidence_state=BoundaryEvidenceState.SUPPORT, material_polarity=SeparatorMaterialPolarity.DARK,
                 measurement_basis=Band.CROSS_HEIGHT_AGGREGATE if j else Band.DIRECT_TRACE, gap_interval_px=Span(7., 11.)))
@@ -76,6 +82,93 @@ class TaperedStockTest(unittest.TestCase):
         self.assertIsNone(self.read(altered)[0])
         self.source[121:129, 70] = 65535
         self.assertIsNone(self.read()[0])
+
+    def signed(self, gap, saved=None, visits=10**8):
+        work = budget(visits)
+        rails = (np.full(6, 46000), np.full(6, 65535), np.full(3, 50000), np.full(3, 52000))
+        faces = measure_tapered_faces(self.source if saved is None else None, self.source.shape[:2],
+            self.query, gap, self.bands, self.edges, self.raw, (4, 8, 1), self.stock, rails, work, saved)
+        return faces, work.steps
+
+    def signed_gap(self):
+        self.source.fill(12000)
+        self.source[120:129] = 1000
+        return self.read()[0]
+
+    def test_local_strips_require_real_pixels_in_each_region_and_both_exterior_kernels(self):
+        gap = self.signed_gap()
+        faces, steps = self.signed(gap)
+        self.assertTrue(faces.confirmed)
+        self.assertEqual(faces.traces, self.traces)
+        self.assertEqual(self.signed(gap, faces), (faces, steps))
+        self.assertIsNone(self.signed(gap, visits=sum(s.value_visit_bound for s in steps)-1)[0])
+        with self.assertRaises(ValueError):
+            self.signed(replace(gap, original_rgb_hex='0000'+gap.original_rgb_hex[4:]), faces)
+        self.source[120:129, 49] = 12000
+        self.assertFalse(self.signed(gap)[0].confirmed)
+        self.source[120:129, 49] = 1000
+        self.source[130:134, 51] = 1000
+        self.assertFalse(self.signed(gap)[0].confirmed)
+        self.source[130:138, 51] = 65535
+        self.assertFalse(self.signed(gap)[0].confirmed)
+        self.source[130:138, 51] = 12000
+        self.source[124, 49:52] = 12000
+        with self.assertRaises(ValueError):
+            self.signed(gap)
+        self.assertFalse(self.signed(self.read()[0])[0].confirmed)
+
+    def test_alternate_direct_pair_shared_peaks_or_unmatched_projection_cannot_assign_sides(self):
+        gap = self.signed_gap()
+        self.bands.append(Row(observation_id=Id('other'), left_edge_observation_id=Id('face:0:120'),
+                              right_edge_observation_id=Id('another')))
+        self.assertIsNone(self.signed(gap)[0])
+        self.bands.pop()
+        self.edges['extra'] = Row(transition_ids=(Id('p:0:129:10'),), physical_line_region=None)
+        self.assertIsNone(self.signed(gap)[0])
+        self.edges.pop('extra')
+        self.raw['p:0:120:50'].physical_position_interval_px = Span(110., 111.)
+        self.assertIsNone(self.signed(gap)[0])
+
+    def test_reversed_identity_requires_an_unchanged_direct_anchor_in_every_variant(self):
+        gap = self.signed_gap()
+        faces, _ = self.signed(gap)
+        taper = Row(gap=gap, faces=faces, chains=((1, 2, 3, 4),))
+        divider = Row(direction=1, connected_optical=Row(tapered_stock=taper))
+        left, right = faces.direct_pair
+
+        def fit(a, b):
+            def binding(key):
+                if key is None:
+                    return None
+                line = Row(observation_id=key, physical_line_region=self.edges[key].physical_line_region,
+                           physical_position_offset_px=Span.exact(0.), sequence_connection_constraint=None)
+                return Row(observation_id=key, use=Use.PHASE_ANCHOR, line_evidence=line)
+            return Row(template=self.template, role_bindings=(None, binding(a), binding(b))+(None,)*5,
+                       adjacency_relations=())
+
+        def check(*fits, limit=10**5):
+            return refute_reversed_face(divider, fits, self.edges, limit)
+
+        bad = fit(right, None)
+        claim, cost = check(bad)
+        self.assertEqual((claim.observation_id, claim.role_index), (right, 1))
+        self.assertIsNone(check(bad, limit=cost-1)[0])
+        self.assertEqual(check(fit(None, left))[0].role_index, 2)
+        self.assertIsNone(check(fit(left, right))[0])
+        self.assertIsNone(check(bad, fit(None, left))[0])
+        later = fit(right, None)
+        later.role_bindings[1].use = Use.LOCAL_REFINEMENT
+        self.assertIsNone(check(bad, later)[0])
+        later.role_bindings[1].use = Use.PHASE_ANCHOR
+        later.role_bindings[1].line_evidence.physical_position_offset_px = Span(-1., 1.)
+        self.assertIsNone(check(bad, later)[0])
+        later = fit(right, None)
+        later.adjacency_relations = (object(),)
+        self.assertIsNone(check(bad, later)[0])
+        taper.faces = replace(faces, confirmed=False)
+        self.assertIsNone(check(bad)[0])
+        with self.assertRaises(ValueError):
+            ReversedFaceConflict(1, left, 1, faces.direct_pair, gap.band_ids)
 
     def test_no_other_query_wrong_sign_missing_region_or_disjoint_lines(self):
         point = self.raw['p:0:120:30']

@@ -137,8 +137,17 @@ def measure_neighboring_stock(source, shape, query, occupancy, template, stock, 
     if measured is None:
         return None
     other = tuple(block for i, block in enumerate(blocks) if i not in plan.selected)
-    samples, chains, anchors, _, _ = measured
-    return NeighboringStockRead(plan, other, samples, chains, anchors, kernels)
+    return NeighboringStockRead(plan, other, measured.samples, measured.chains, measured.anchors, kernels)
+
+
+@dataclass(slots=True)
+class _StockChains:
+    samples: tuple[str, ...]
+    chains: tuple[tuple[GuardedSceneRay, ...], ...]
+    anchors: tuple[StockRailAnchor, ...]
+    flank_reads: tuple[GuardedSceneRay, ...]
+    wall_scenes: tuple
+    rail_limits: tuple
 
 
 def measure_stock_chains(source, shape, query, occupancy, template, stock, cores, walls, blocks,
@@ -215,4 +224,4 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
     wall_scenes = () if partial_gap is None else measure_wall_scenes(
         source, query, partial_gap, kernels, batch, samples, flank_reads, chains, planes, floor, limits, work, live, replay)
-    return samples, chains, anchors, flank_reads, wall_scenes
+    return _StockChains(samples, chains, anchors, flank_reads, wall_scenes, limits)

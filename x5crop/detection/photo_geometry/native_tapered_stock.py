@@ -17,6 +17,7 @@ from .native_guarded_scene_rays import GuardedSceneRay
 from .native_material_compartments import NativeCompartmentUnassignedWitness, NativeMaterialPartition
 from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
 from .native_strip_registration import paired_stock_probes
+from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
 from .native_wall_scene import WallSceneRead
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorBandMeasurementBasis as Band
 from .robust_line_fit import intersect_physical_line_regions, physical_line_region_intersection_work_bound
@@ -59,6 +60,7 @@ class TaperedStockRead:
     kernels: tuple[int, int, int]
     flanks: tuple[tuple[GuardedSceneRay, ...], ...]
     wall_scenes: tuple[tuple[WallSceneRead, ...], ...]
+    faces: TaperedFaceRead | None
 
     def __post_init__(self):
         n = len(self.gap.cores)+2
@@ -82,6 +84,8 @@ class TaperedStockRead:
                        or any(item.origin.ordinal != i for item in group)
                        for i, group in enumerate(self.wall_scenes, 1))):
             raise ValueError("wall texture needs two actual neighboring separators")
+        if self.faces is not None and self.faces.traces != tuple(t for t, _ in self.gap.paired_bounds):
+            raise ValueError("partial divider color check must include every measured pair")
 
 
 def _line_extent(projections, first, last):
@@ -311,7 +315,7 @@ def _separate_from_neighbor(ray, chains, ordinal, width, guard, transverse):
 
 
 def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap, walls, blocks,
-                           inventory, kernels, maximum_gap, work, replay):
+                           inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw):
     """Spread the search across the strip. Neither search centers nor a chain alone can assign an edge."""
     count, width = template.count, template.frame_width_px.minimum
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
@@ -327,9 +331,9 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
         blocks, inventory, kernels, work, replay, windows, center_radius=maximum_gap, partial_gap=gap)
     if measured is None:
         return None
-    samples, chains, anchors, extra, wall_scenes = measured
+    chains = measured.chains
     used = {r.scene_parent_id for chain in chains for r in chain}
-    eligible = tuple(r for r in extra if 1 < r.ordinal < count and _separate_from_neighbor(
+    eligible = tuple(r for r in measured.flank_reads if 1 < r.ordinal < count and _separate_from_neighbor(
         r, chains, gap.ordinal, template.frame_width_px, kernels[0]//2, shape[1]))
     flanks = []
     for i in range(1, count+1):
@@ -341,4 +345,7 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
                 used.add(ray.scene_parent_id)
                 group.append(ray)
         flanks.append(tuple(group))
-    return TaperedStockRead(gap, samples, chains, anchors, kernels, tuple(flanks), wall_scenes)
+    faces = measure_tapered_faces(source, shape, query, gap, bands, edges, raw, kernels,
+                                  stock, measured.rail_limits, work, None if replay is None else replay.faces)
+    return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, tuple(flanks),
+                            measured.wall_scenes, faces)

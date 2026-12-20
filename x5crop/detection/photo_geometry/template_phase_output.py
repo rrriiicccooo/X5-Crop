@@ -129,6 +129,7 @@ from .native_interior_pair_conflict import (
     TransverseCellConflict, TransverseContactConflict, refute_strip_departure, refute_transverse_cell,
 )
 from .native_reserved_role import ReservedRoleConflict, refute_reserved_role
+from .native_tapered_faces import ReversedFaceConflict, refute_reversed_face
 from .template_projection_snapshots import PhaseProjectionSnapshot
 from .template_registration import LOCAL_CROSS_REFINEMENT_CACHE_BYTES, LocalCrossRefinementCache
 from .template_photo_support_reuse import MAX_RETAINED_BYTES as PHOTO_SUPPORT_REUSE_BYTES, PhotoDomainSupportPreparation
@@ -606,7 +607,7 @@ def _member_retained_bytes(proof, role_count):
               if isinstance(item, (GuardedUnboundRoleRefutation, InteriorPairConflict)))
         + sum(2048 for item in proof.compartment_role_conflicts
               if isinstance(item, (InteriorGapConflict, TransverseCellConflict, TransverseContactConflict,
-                                   RegisteredEntryConflict)))
+                                   RegisteredEntryConflict, ReversedFaceConflict)))
         + sum(1024 + 64 * len(item.transition_ids) for item in proof.compartment_role_conflicts
               if isinstance(item, (GuardedBoundRoleRefutation, PartitionAnchorConflict)))
         + sum(1024 for item in proof.compartment_role_conflicts
@@ -1052,7 +1053,8 @@ class PhaseMemberOutputProof:
                                       | GuardedBoundRoleRefutation | PairedExteriorConflict | PairedInteriorWidthConflict
                                       | DividerSpanConflict | PartitionAnchorConflict | PartitionReferenceConflict
                                       | StripeSceneConflict | ReservedRoleConflict | InteriorPairConflict | RegisteredEntryConflict
-                                      | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict, ...] = ()
+                                      | InteriorGapConflict | TransverseCellConflict | TransverseContactConflict
+                                      | ReversedFaceConflict, ...] = ()
     refuted_removed_faces: tuple[NativeCompartmentRoleRefutation | NativeTerminalRoleRefutation
                                 | NativeSceneRoleRefutation | NativeSameTraceSceneRoleRefutation | RetiredSceneEnd, ...] = ()
     restored_native_roles: tuple[tuple[int, ObservationId], ...] = ()
@@ -1527,6 +1529,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             contradiction, charge = refute_transverse_cell(transverse_partition, variants, raw_edges,
                                                            transition_guard, work_limit-spent)
             spent += charge
+            if contradiction is None and getattr(transverse_partition.connected_optical, 'tapered_stock', None):
+                contradiction, charge = refute_reversed_face(transverse_partition, variants, raw_edges, work_limit-spent)
+                spent += charge
             if contradiction is not None or pair_partition is None and texture_partition is None:
                 return (() if contradiction is None else (contradiction,)), spent
         if (not conflicts and pair_partition is not None and (maximum_photo_support_temporary_bytes is None
@@ -3037,6 +3042,10 @@ class CommonPhaseOutput:
 
 
 def _contained_ordinal_witness_counts(proof, evidence):
+    if any(isinstance(c, ReversedFaceConflict) for m in proof.members for c in m.compartment_role_conflicts):
+        if (not isinstance(evidence, DividerOrdinalMeasurement) or evidence.connected_optical is None
+                or evidence.connected_optical.tapered_stock is None):
+            return None
     if any(isinstance(c, TransverseContactConflict) and c.strip_wall_ordinal is not None
            for m in proof.members for c in m.compartment_role_conflicts):
         # A counterexample has no W/H or protection authority. In particular
