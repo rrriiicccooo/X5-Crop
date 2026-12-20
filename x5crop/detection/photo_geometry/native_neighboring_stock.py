@@ -13,6 +13,7 @@ from .native_paired_exterior import _rail_limits
 from .native_paired_partition_texture import _stock_envelopes
 from .native_strip_registration import paired_stock_cores, paired_stock_probes
 from .native_terminal_strip_texture import _screen_batch, projected_scene_chain
+from .native_wall_scene import measure_wall_scenes
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,12 +137,13 @@ def measure_neighboring_stock(source, shape, query, occupancy, template, stock, 
     if measured is None:
         return None
     other = tuple(block for i, block in enumerate(blocks) if i not in plan.selected)
-    return NeighboringStockRead(plan, other, *measured, kernels)
+    samples, chains, anchors, _, _ = measured
+    return NeighboringStockRead(plan, other, samples, chains, anchors, kernels)
 
 
 def measure_stock_chains(source, shape, query, occupancy, template, stock, cores, walls, blocks,
                          inventory, kernels, work, replay, windows, *, center_radius=None,
-                         flank_reads=None):
+                         partial_gap=None):
     """Verify two ordered series with distinct parents using only the actual optical walls."""
     local, broad, _ = kernels
     guard = local//2
@@ -176,7 +178,7 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
                 continue
             if low < box.top and box.bottom < high:
                 batch.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
-            if flank_reads is not None and 1 < part.ordinal < count:
+            if partial_gap is not None and 1 < part.ordinal < count:
                 span = part.source_normal_extent_px
                 if span.minimum+guard < box.top-.5 and box.bottom-.5 < span.maximum-guard:
                     for side, position in ((False, box.top), (True, -box.bottom)):
@@ -203,8 +205,7 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     if readings is None:
         return None
     samples, rays = readings
-    if flank_reads is not None:
-        flank_reads.extend(rays)
+    flank_reads = tuple(rays) if partial_gap is not None else ()
     if extra:
         frontier = {b for _, _, _, b, _ in extra}
         rays = tuple(r for r in rays if r.cell not in frontier)
@@ -212,4 +213,6 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     if not chains:
         return None
     anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
-    return samples, chains, anchors
+    wall_scenes = () if partial_gap is None else measure_wall_scenes(
+        source, query, partial_gap, kernels, batch, samples, flank_reads, chains, planes, floor, limits, work, live, replay)
+    return samples, chains, anchors, flank_reads, wall_scenes

@@ -41,7 +41,7 @@ def _inside_photo(index, direction, model, contact, guard):
     return model.minimum-guard-1e-7 > contact.maximum
 
 
-def _registered(fits, raw, edges, reference):
+def _registered(fits, raw, edges, reference, *, isolated_role=None):
     plans = []
     slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
     for fit in fits:
@@ -50,11 +50,18 @@ def _registered(fits, raw, edges, reference):
             if binding is None:
                 continue
             edge = edges.get(binding.observation_id)
-            if (edge is None or edge.measurement_basis not in (Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE)
+            # Refinements of other photos cannot supply a position for a
+            # single measured anchor. Still include their full angular veto.
+            angular_only = (isolated_role is not None and index//2 != isolated_role//2
+                            and binding.use == SequenceBindingUse.LOCAL_REFINEMENT)
+            if (edge is None or edge.measurement_basis not in (
+                        Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE, Basis.CROSS_HEIGHT_AGGREGATE)
                     or edge.reference_trace_px != reference or edge.physical_line_region is None
                     or edge.physical_line_region.reference_trace_px != reference
-                    or edge.full_direction_interval_degrees is None or edge.sequence_connection_constraint is not None
-                    or not edge.transition_ids or any(k not in raw for k in edge.transition_ids)):
+                    or edge.full_direction_interval_degrees is None or not edge.transition_ids
+                    or not angular_only and (edge.measurement_basis == Basis.CROSS_HEIGHT_AGGREGATE
+                                             or edge.sequence_connection_constraint is not None
+                                             or any(k not in raw for k in edge.transition_ids))):
                 return None
             originals = _anchor_positions(edge, binding, raw)
             if originals is None:
@@ -67,7 +74,8 @@ def _registered(fits, raw, edges, reference):
             offset_lo = offset_hi = 0.
             line = binding.line_evidence
             if line is not None:
-                if (line.reference_trace_px != reference or line.sequence_connection_constraint is not None
+                if (line.reference_trace_px != reference
+                        or not angular_only and line.sequence_connection_constraint is not None
                         or line.physical_line_region != edge.physical_line_region
                         or line.observation_id != edge.observation_id):
                     return None
@@ -79,7 +87,8 @@ def _registered(fits, raw, edges, reference):
                     return None
                 tangent = max(tangent, math.tan(math.radians(angle)))
             slope = max(slope, tangent, *map(abs, slopes))
-            group.append((index, locations, offset_lo, offset_hi))
+            if not angular_only:
+                group.append((index, locations, offset_lo, offset_hi))
         if not group or not any(fit.role_bindings[k].use == SequenceBindingUse.PHASE_ANCHOR for k, *_ in group):
             return None
         plans.append(group)
@@ -251,6 +260,29 @@ def _misses_cell(index, direction, box, projection, maximum, guard):
     return projection.maximum + 1e-7 < lo or projection.minimum - 1e-7 > hi
 
 
+def _single_wall_anchor(fits, candidates, extensions):
+    if not extensions or sum(b is not None for b in fits[0].role_bindings) != 1:
+        return None
+    index = candidates[0][0]
+    if (any(i != index for i, _, _ in candidates)
+            or not any(any(r is site for site in extensions[index//2]) for _, _, r in candidates)
+            or any(f.adjacency_relations or any(b and b.use != SequenceBindingUse.LOCAL_REFINEMENT
+                for i, b in enumerate(f.role_bindings) if i != index) for f in fits)):
+        return None
+    return index
+
+
+def _wall_witnesses(group, edge, roles):
+    if (not group or edge is None or edge.measurement_basis != Basis.DIRECT_TRACE
+            or len(edge.trace_coordinates_px) != len(edge.transition_ids)):
+        return ()
+    raw = roles.positions_by_transition
+    if any(k not in raw or raw[k][0] != t for k, t in zip(
+            edge.transition_ids, edge.trace_coordinates_px, strict=True)):
+        return ()
+    return tuple(r for r in group if r.verified and r.trace in edge.trace_coordinates_px)
+
+
 def refute_transverse_cell(divider, fits, edges, guard, limit):
     """Use the independent ordered chains only against a persistent measured edge."""
     optical = divider.connected_optical
@@ -264,10 +296,16 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
         return None, 0
     count = len(divider.roles.compartments)
     direction = divider.direction
+    extensions = () if taper is None else taper.wall_scenes
     work = (512 if taper is not None else 256)*count*len(fits)
+    if extensions:
+        work += 256*count*len(fits)+64*sum(len(edges[b.observation_id].transition_ids)
+            for i, b in enumerate(fits[0].role_bindings) if b and i//2 < len(extensions)
+            and extensions[i//2] and b.observation_id in edges)
     if work > limit:
         return None, 0
-    if (direction != divider.roles.direction or len(chains) != 2 or any(len(row) != count for row in chains)
+    if (direction != divider.roles.direction or extensions and (direction != 1 or len(extensions) != count)
+            or len(chains) != 2 or any(len(row) != count for row in chains)
             or any(f.template.direction != direction or f.template.count != count for f in fits)):
         return None, work
     width = max(max(f.template.frame_width_px.maximum, f.pitch_fit.frame_width_px.maximum) for f in fits)
@@ -280,6 +318,8 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
             continue
         ordinal = index//2 if direction > 0 else count-1-index//2
         extra = () if taper is None else taper.flanks[ordinal]
+        if extensions:
+            extra += _wall_witnesses(extensions[ordinal], edges.get(binding.observation_id), divider.roles)
         for ray in (chains[0][ordinal], chains[1][ordinal], *extra):
             if all(_misses_cell(index, direction, ray.cell, f.model_full_role_intervals_px[index],
                                 reach, guard) for f in fits):
@@ -290,24 +330,28 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
     sites = _registration_sites(anchors, edges)
     if not sites or 32768+512*sites > pair_scratch(divider):
         return None, work
-    cost = 128*sites*(1+len(candidates))
+    # Register and enclose each anchor once, even when several original
+    # cells challenge the same role. Project the entire envelope at each cell.
+    cost = 256*sites+128*len(candidates)
     if work+cost > limit:
         return None, work
     work += cost
     reference = (divider.source_shape[1]-1)*.5
-    registered = _registered(fits, divider.roles.positions_by_transition, edges, reference)
+    isolated = _single_wall_anchor(fits, candidates, extensions)
+    registered = _registered(fits, divider.roles.positions_by_transition, edges, reference, isolated_role=isolated)
     if registered is None:
         return None, work
     plans, slope = registered
     reach = width * math.hypot(1., slope)
+    locations = {i: [] for i, _, _ in candidates}
+    for f, group in zip(fits, plans, strict=True):
+        for i, positions, lo, hi in group:
+            if i in locations:
+                locations[i].append((reference, f.model_full_role_intervals_px[i]))
+                locations[i].extend((t, FiniteInterval(span.minimum+lo, span.maximum+hi)) for t, span in positions)
+    envelopes = {i: _angular_envelope(group, slope) for i, group in locations.items()}
     for index, identity, ray in candidates:
-        locations = []
-        for f, group in zip(fits, plans, strict=True):
-            locations.append((reference, f.model_full_role_intervals_px[index]))
-            for i, positions, lo, hi in group:
-                if i == index:
-                    locations.extend((t, FiniteInterval(span.minimum+lo, span.maximum+hi)) for t, span in positions)
-        projection = project_cell_box(_angular_envelope(locations, slope), slope, ray.cell)
+        projection = project_cell_box(envelopes[index], slope, ray.cell)
         if _misses_cell(index, direction, ray.cell, projection, reach, guard):
             return TransverseCellConflict(index, direction, identity, ray.scene_parent_id, ray.cell,
                                           projection, reach, guard), work

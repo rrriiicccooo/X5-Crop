@@ -161,7 +161,7 @@ class TransverseCellTest(unittest.TestCase):
         self.assertEqual((result.role_index, result.observation_id, result.scene_id), (2, key, Id('5:660')))
         divider.connected_optical = Row(transverse_shoulders=(), interleaved_chains=chains)
         self.assertEqual(measure(member), (result, cost))
-        taper = Row(chains=chains, flanks=((), (), ()))
+        taper = Row(chains=chains, flanks=((), (), ()), wall_scenes=())
         divider.connected_optical.tapered_stock = taper
         extra, charge = measure(member)
         self.assertEqual(extra, result)

@@ -134,7 +134,9 @@ rows and check photo order using two independent sets of image details. Uncertai
 When a gap narrows and disappears, X5 Crop checks the original image on both sides and protects the
 uncertain area for both photos. If the fixed crop cannot preserve that area, the whole scan goes to review.
 Changes in brightness within a photo can look like a frame edge. X5 Crop can trace the image back from
-the gap between photos to rule out positions that would cut into the picture. It writes TIFFs automatically
+the gap between photos to rule out positions that would cut into the picture. It can also follow image detail
+toward a gap. If film base or scanner background interrupts the detail, the edge stays under consideration.
+X5 Crop writes TIFFs automatically
 only when every photo on the strip passes the boundary and fixed margin checks.
 If only parts of a gap are clear, the program can recheck the film base across the original scan. If a strip
 end is unclear, it can compare the spacing of image details in three regions to rule out positions that would
