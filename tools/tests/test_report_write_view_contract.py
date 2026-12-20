@@ -84,11 +84,14 @@ class ReportWriteViewContractTest(unittest.TestCase):
         query = NativeBackgroundTextureQuery("original", BoundaryAxis.X, 30, 32, WorkspaceExtent(96, 64), 4, 2, 2)
         expected = typed_read_model(query)
         self.assertTrue(query.observable)
+        self.assertIn("axis_bounds", vars(query))
+        self.assertEqual(query.requested_box, Box(25, 28, 40, 33))
         self.assertIn("requested_box", vars(query))
         for member, model in ((BoundaryAxis.X, _PickleNode), (BoundaryAxis.Y, type(query))):
             actual, seen = _report_write_view_with_marker_presence(query, member, model)
             self.assertTrue(seen)
             self.assertEqual(_json_text(actual), _json_text(expected))
+            self.assertNotIn("axis_bounds", actual)
             self.assertNotIn("requested_box", actual)
 
     def test_public_copies_branches_while_write_view_reuses_frozen_template(self):
