@@ -119,8 +119,10 @@ class TaperedStockTest(unittest.TestCase):
 
     def test_alternate_direct_pair_shared_peaks_or_unmatched_projection_cannot_assign_sides(self):
         gap = self.signed_gap()
-        self.bands.append(Row(observation_id=Id('other'), left_edge_observation_id=Id('face:0:120'),
-                              right_edge_observation_id=Id('another')))
+        other = Row(**vars(self.bands[0]))
+        other.observation_id = Id('other')
+        other.right_edge_observation_id = Id('another')
+        self.bands.append(other)
         self.assertIsNone(self.signed(gap)[0])
         self.bands.pop()
         self.edges['extra'] = Row(transition_ids=(Id('p:0:129:10'),), physical_line_region=None)
