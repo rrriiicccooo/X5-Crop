@@ -59,6 +59,7 @@ from .template_strip_end import NestedStripEnd, register_nested_ends
 from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
+from .native_neighboring_stock import NeighboringStockRead, measure_neighboring_stock, neighboring_stock_plan
 from .native_paired_strip import (
     PairedStripRead, complete_paired_strip, measure_paired_interiors, measure_terminal_ribbons,
 )
@@ -153,6 +154,7 @@ class ConnectedDividerOrdinalRead:
     strip_end: StripEndRead | None = None
     strip_entry: StripEntryRead | None = None
     exterior_strip: ExteriorStripRead | None = None
+    neighboring_stock: NeighboringStockRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -162,6 +164,11 @@ class ConnectedDividerOrdinalRead:
         return tuple(tuple(texture.confirmed[i] for i in row) for row in texture.strip_chain_sites)
 
     def __post_init__(self):
+        if self.neighboring_stock is not None and (
+                self.paired_origins != (self.stock.observation_id,) or self.bounded_scene_read is None
+                or self.raster_contacts or self.interleaved is not None or self.sustained_stock is not None
+                or self.paired_strip is not None or len(self.neighboring_stock.plan.selected) != len(self.divider_rgb_hex)):
+            raise ValueError("neighboring stock requires a single donor and the complete optical partition")
         if self.exterior_strip is not None and (self.strip_entry is None or self.strip_entry.barrier is None
                 or self.strip_end is None or self.strip_end.face is None or self.strip_scan is not None
                 or self.interleaved is None or len(self.interleaved_chains) != 2):
@@ -759,10 +766,18 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             return None
         paired_strip, stock_colors, planes = schedule
         spans = paired_strip.probes
-    if len(spans) != template.count - 1 - int(separate_leader) or replay is not None and len(replay.divider_rgb_hex) != len(spans):
+    neighbors = None
+    if (len(spans) >= template.count and runs == spans and len(paired_origins) == 1
+            and not transverse and terminal_stock is None and paired_strip is None):
+        neighbors = neighboring_stock_plan(spans, windows, template, shape, local, short, maximum_gap,
+                                             GuardedDividerEvidenceWork(work, *scope_work))
+    if neighbors is None and (len(spans) != template.count - 1 - int(separate_leader)
+            or replay is not None and len(replay.divider_rgb_hex) != len(spans)):
         return None
     kernels = optical_compartment_kernels(query)
-    if sustained:
+    if neighbors is not None:
+        cores = neighbors.cores
+    elif sustained:
         cores = sustained[1]
     elif guards:
         if any(not guard.read_interval[0] < first < past < guard.read_interval[1]
@@ -798,6 +813,10 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                 return None
             spans, cores = runs, planned
     saved_rgbs = () if replay is None else replay.divider_rgb_hex
+    if replay is not None and neighbors is not None:
+        if replay.neighboring_stock is None or replay.neighboring_stock.plan != neighbors:
+            raise ValueError("neighboring stock lost the original probe plan")
+        saved_rgbs = neighbors.assemble(saved_rgbs, replay.neighboring_stock.other_rgb_hex)
     if replay is not None and scan_end is not None:
         saved_rgbs = (scan_end.leader_rgb_hex, *saved_rgbs)
     hull = np.asarray(planes)
@@ -867,6 +886,14 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         return None
 
     if bounded_scene:
+        if neighbors is not None:
+            if any(isinstance(wall, RasterDividerWall) for wall in walls):
+                return None
+            all_walls, all_rgbs = walls, divider_rgbs
+            walls = [all_walls[i] for i in neighbors.selected]
+            divider_rgbs = [all_rgbs[i] for i in neighbors.selected]
+            cores = tuple(neighbors.cores[i] for i in neighbors.selected)
+            spans = tuple(neighbors.runs[i] for i in neighbors.selected)
         raster_contacts = tuple(wall.contact for wall in walls if isinstance(wall, RasterDividerWall))
         if paired_strip is not None and raster_contacts:
             return None
@@ -896,6 +923,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         if scene is None:
             return None
         scene_read, cells, partition = scene
+        neighboring_stock = None
+        if neighbors is not None:
+            neighboring_stock = measure_neighboring_stock(source, shape, query, occupancy, template, stock,
+                neighbors, all_walls, all_rgbs, scene_read, kernels, maximum_gap, additional,
+                None if replay is None else replay.neighboring_stock)
+            if neighboring_stock is None:
+                return None
         if end_spans and partition.unassigned:
             return None
         positions = guarded_direct_positions(edges, measurements)
@@ -1057,7 +1091,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             exact_exterior_anchors=anchors, raster_local_faces=local_faces, interior_stock_faces=interior,
             terminal_coverage=coverage, paired_texture=texture, terminal_strip_spans=end_spans, literal_coverage=literal,
             raster_texture=raster_texture, stripe_faces=stripe_faces, stripe_width=stripe_width,
-            terminal_texture=terminal_texture, regional_faces=regional, short_end=short_end)
+            terminal_texture=terminal_texture, regional_faces=regional, short_end=short_end,
+            neighboring_stock=neighboring_stock)
         return read, (), partition, roles
 
     rail_plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

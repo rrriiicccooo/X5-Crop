@@ -107,6 +107,9 @@ TIFFs automatically once every fixed crop preserves the whole photo and passes t
 When a dark line inside a photo looks like a divider, the program checks image detail on both sides of the
 measured film gap. Once photo order is clear, this detail can also help locate indistinct edges. Each fixed-size
 crop must still preserve the whole photo and pass the margin checks.
+When two dark bands are close together, the program checks the image detail between them. It can rule out a
+divider that would put two details too far apart to fit in one photo. The top and bottom edges still need
+separate checks after the photo order is confirmed.
 If there is a long stretch of spare film at either end, the program checks photo order using image detail on both
 sides of the dividers and the distance between those details. It can rule out an edge that leaves too little room
 for a complete interior photo. It can also check dimensions against complete photos, trace the visible area

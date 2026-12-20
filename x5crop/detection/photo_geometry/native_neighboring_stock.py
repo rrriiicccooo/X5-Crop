@@ -1,0 +1,165 @@
+"""Distinguish adjacent dark strips using whole cells that cannot belong to one photo."""
+
+from dataclasses import dataclass
+import math
+
+from .model import PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, spatial_support_region_index
+from .native_aperture_raster import _scene_candidate_cells
+from .native_compartment_work import NativeCompartmentStage as Stage
+from .native_guarded_scene_rays import GuardedSceneRay
+from .native_paired_exterior import _rail_limits
+from .native_paired_partition_texture import _stock_envelopes
+from .native_strip_registration import paired_stock_cores, paired_stock_probes
+from .native_terminal_strip_texture import _screen_batch, projected_scene_chain
+
+
+@dataclass(frozen=True, slots=True)
+class NeighboringStockPlan:
+    runs: tuple[tuple[int, int], ...]
+    cores: tuple[tuple[int, int], ...]
+    selected: tuple[int, ...]
+
+    def __post_init__(self):
+        n = len(self.runs)
+        if (len(self.cores) != n or not 2 <= len(self.selected) < n or self.selected[:2] != (0, 1)
+                or any(b-a not in (1, 2) for a, b in zip(self.selected, (*self.selected[1:], n)))
+                or any(a >= b for a, b in (*self.runs, *self.cores))
+                or any(a[1] >= b[0] for rows in (self.runs, self.cores) for a, b in zip(rows, rows[1:]))):
+            raise ValueError("neighboring stock needs an isolated origin and all ordered probes")
+
+    def assemble(self, selected_rgb, other_rgb):
+        if len(selected_rgb) != len(self.selected) or len(selected_rgb)+len(other_rgb) != len(self.cores):
+            raise ValueError("neighboring stock lost a measured wall")
+        chosen = dict(zip(self.selected, selected_rgb, strict=True))
+        other = iter(other_rgb)
+        return tuple(chosen[i] if i in chosen else next(other) for i in range(len(self.cores)))
+
+
+@dataclass(frozen=True, slots=True)
+class NeighboringStockRead:
+    plan: NeighboringStockPlan
+    other_rgb_hex: tuple[str, ...]
+    original_cells: tuple[str, ...]
+    chains: tuple[tuple[GuardedSceneRay, ...], ...]
+
+    def __post_init__(self):
+        n = len(self.plan.selected)+1
+        if (len(self.other_rgb_hex) != len(self.plan.cores)-n+1 or not all(self.other_rgb_hex)
+                or len(self.chains) != 2 or len(self.original_cells) < 2*n
+                or any(tuple(r.ordinal for r in row) != tuple(range(1, n+1)) for row in self.chains)
+                or any(not r.separate_from_stock for row in self.chains for r in row)
+                or len({r.scene_parent_id for row in self.chains for r in row}) != 2*n
+                or len({r.cell for row in self.chains for r in row}) != 2*n):
+            raise ValueError("neighboring stock lost its independent scene chains")
+
+
+def neighboring_stock_plan(runs, windows, template, shape, local, short, gap, work):
+    """Only schedule an early-wall hypothesis. Every later wall must still be disproved."""
+    n, count = len(runs), template.count
+    if not (template.direction == 1 and 3 <= count <= n <= 2*(count-1)-1):
+        return None
+    keep = 8192 + 1024*n
+    if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+256*n*(len(windows)+n), 2*keep, retain=keep):
+        return None
+    cores = paired_stock_probes(runs, windows, local, short)
+    if not cores or any(not 0 <= a < b <= shape[0] for a, b in cores):
+        return None
+    # A doublet cannot enclose another complete frame even at the worst tilt.
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    minimum = template.frame_width_px.minimum
+    selected = [0]
+    for i in range(1, n):
+        j = selected[-1]
+        if cores[i][1]-cores[j][0]+2*shape[1]*slope+local < minimum:
+            if (not j or i != j+1 or sum(cores[i])-sum(cores[j]) > 2*gap
+                    or any(cores[i][0] <= a < b <= cores[i][1] for _, a, b in windows)):
+                return None
+        else:
+            selected.append(i)
+    if len(selected) != count-1:
+        return None
+    chosen = tuple(runs[i] for i in selected)
+    if paired_stock_cores(chosen, windows, template, local, short, gap) != tuple(cores[i] for i in selected):
+        return None
+    return NeighboringStockPlan(runs, cores, tuple(selected))
+
+
+def _scene_windows(plan, width, gap, length, guard):
+    # For each doublet the next confirmed cell must precede the *other*
+    # core. Choosing that core would put two separated cells in one photo.
+    cores, selected = plan.cores, plan.selected
+    starts = (cores[0][0]-width.maximum, *(cores[i][1] for i in selected))
+    for ordinal, start in enumerate(starts, 1):
+        i = selected[ordinal-1] if ordinal <= len(selected) else len(cores)
+        stop = length if i == len(cores) else cores[i][0]
+        if ordinal > 1 and selected[ordinal-2]+1 < i:
+            stop = cores[selected[ordinal-2]+1][0]
+        yield start+guard, min(stop-guard, start+gap)
+
+
+def _two_chains(rays, count, width, transverse, guard):
+    first = projected_scene_chain(rays, count, width, transverse, guard)
+    if not first:
+        return ()
+    used = {r.scene_parent_id for r in first}
+    second = projected_scene_chain((r for r in rays if r.scene_parent_id not in used),
+                                   count, width, transverse, guard)
+    if not second:
+        return ()
+    for a, b in zip(first, second, strict=True):
+        if a.trace == b.trace or not (a.cell.right <= b.cell.left or b.cell.right <= a.cell.left
+                or a.cell.bottom <= b.cell.top or b.cell.bottom <= a.cell.top):
+            return ()
+    return first, second
+
+
+def measure_neighboring_stock(source, shape, query, occupancy, template, stock, plan, walls, blocks,
+                              inventory, kernels, gap, work, replay):
+    """Two independent whole-cell orders must contradict every later partition, in sequence."""
+    local, broad, _ = kernels
+    guard = local//2
+    width, count = template.frame_width_px, template.count
+    n = occupancy.occupied_cell_count
+    traces = query.trace_positions_px
+    parts = inventory.geometry.compartments
+    if len(parts) != count or len(walls) != len(plan.cores) or any(len(w.sides) != 2 for w in walls):
+        return None
+    sites = tuple((b-a)*shape[1] for a, b in plan.cores)
+    retain = 8192+4096*count
+    live = 32768+1024*n+4096*count
+    if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 16384+512*sum(sites)+256*n*(len(traces)+count),
+                        live+retain+512*max(sites), retain=retain):
+        return None
+    limits = _rail_limits(walls, blocks, shape[1], local, broad)
+    if limits is None:
+        return None
+    palettes = _stock_envelopes(query, shape, stock, plan.cores, blocks, work, previous_live_bytes=live)
+    if palettes is None:
+        return None
+    planes, floor, _ = palettes
+    cells = _scene_candidate_cells(occupancy, (), query, source_limits=(0, shape[0]))
+    batch = []
+    windows = _scene_windows(plan, width, gap, shape[0], guard)
+    for part, (low, high) in zip(parts, windows, strict=True):
+        for i in part.witness_indices:
+            parent, box = cells[i]
+            if low < box.top and box.bottom < high:
+                trace = (box.left+box.right-1)//2
+                batch.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
+    if len({row[0] for row in batch}) != count:
+        return None
+    areas = [b.width*b.height for _, _, _, b, _ in batch]
+    if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192+256*sum(areas), live+512*max(areas)):
+        return None
+    previous = {(box, parent): color for box, parent, color in inventory.original_medians}
+    readings = _screen_batch(source, batch, previous, planes, floor, limits[-1], query, work,
+                             live+512*max(areas), None if replay is None else replay.original_cells,
+                             rail_limits=limits)
+    if readings is None:
+        return None
+    samples, rays = readings
+    chains = _two_chains(rays, count, width, shape[1], guard)
+    if not chains:
+        return None
+    other = tuple(block for i, block in enumerate(blocks) if i not in plan.selected)
+    return NeighboringStockRead(plan, other, samples, chains)

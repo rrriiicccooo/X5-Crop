@@ -379,8 +379,18 @@ def unbound_registered_adjacency_counterevidence(
     makes the native visible Frame wider than the physical upper bound.
     """
 
-    by_id = {item.observation_id: item for item in sequence_edges}
-    bound_ids = set(fit.bound_observation_ids)
+    return _unbound_partners(
+        fit, sequence_edges, coverage, overlap_edge_pairs, separator_bands, separator_support,
+        direct_role_authority, source_domain, {edge.observation_id: edge for edge in sequence_edges},
+        fit.binding_observation_ids, {r.relation_ordinal: r for r in fit.adjacency_relations},
+    )
+
+
+def _unbound_partners(fit, sequence_edges, coverage, overlap_edge_pairs, separator_bands, separator_support,
+                      direct_role_authority, source_domain, by_id, bindings, relations):
+    """Use the indexes of this exact fit, without another full scan per endpoint."""
+    bound_ids = set(bindings)
+    bound_ids.discard(None)
     pairs_by_endpoint: dict[
         tuple[BoundaryRole, ObservationId], list[tuple[
             OverlapEdgePairObservation | SeparatorBandObservation,
@@ -410,9 +420,6 @@ def unbound_registered_adjacency_counterevidence(
     authority_by_role = {} if direct_role_authority is None else {
         fact.role_index: fact for fact in direct_role_authority.facts
     }
-    relations = {
-        item.relation_ordinal: item for item in fit.adjacency_relations
-    }
     values = []
     for item in coverage:
         ordinal = item.relation_ordinal
@@ -428,8 +435,8 @@ def unbound_registered_adjacency_counterevidence(
             )
         ):
             continue
-        end_id = fit.binding_observation_ids[2 * ordinal - 1]
-        start_id = fit.binding_observation_ids[2 * ordinal]
+        end_id = bindings[2 * ordinal - 1]
+        start_id = bindings[2 * ordinal]
         if (end_id is None) == (start_id is None):
             continue
         key = (
@@ -475,7 +482,7 @@ def unbound_registered_adjacency_counterevidence(
             if opposite_binding is None or any(
                 (fact := authority_by_role.get(index)) is None
                 or not fact.has_unconditional_coordinate_authority
-                or fact.observation_id != fit.binding_observation_ids[index]
+                or fact.observation_id != bindings[index]
                 or fact.evidence_group_id != fit.role_bindings[index].evidence_group_id
                 for index in (bound_index, opposite_index)
             ):
@@ -536,17 +543,15 @@ def observe_adjacency_continuity(
     relations_by_ordinal = {
         item.relation_ordinal: item for item in fit.adjacency_relations
     }
-    unbound_partners = dict(
-        unbound_registered_adjacency_counterevidence(
-            fit, sequence_edges, coverage, overlap_edge_pairs,
-            separator_bands=separator_bands, direct_role_authority=direct_role_authority,
-            separator_support=separator_support, source_domain=source_domain,
-        )
-    )
+    bindings = fit.binding_observation_ids
+    unbound_partners = dict(_unbound_partners(
+        fit, sequence_edges, coverage, overlap_edge_pairs, separator_bands, separator_support,
+        direct_role_authority, source_domain, by_id, bindings, relations_by_ordinal,
+    ))
     for item in coverage:
         adjacency_index = item.relation_ordinal - 1
-        end_id = fit.binding_observation_ids[2 * adjacency_index + 1]
-        next_start_id = fit.binding_observation_ids[2 * adjacency_index + 2]
+        end_id = bindings[2 * adjacency_index + 1]
+        next_start_id = bindings[2 * adjacency_index + 2]
         direct_pair = end_id is not None and next_start_id is not None
         end = None if end_id is None else by_id.get(end_id)
         next_start = None if next_start_id is None else by_id.get(next_start_id)
@@ -1169,9 +1174,6 @@ def assess_phase_candidate_adjacency(
         direct_role_authority=direct, separator_support=support,
         source_domain=source_domain, nested_end=nested_end,
     )
-    by_id = {edge.observation_id: edge for edge in sequence_edges}
-    overlaps = {pair.observation_id: pair for pair in overlap_edge_pairs}
-    bands = {band.observation_id: band for band in separator_bands}
     associations = []
     for item in continuity:
         if item.failure_kind not in {
@@ -1179,6 +1181,11 @@ def assess_phase_candidate_adjacency(
             AdjacencyContinuityFailureKind.UNBOUND_SEPARATOR_WIDTH_CONFLICT,
         }:
             continue
+        if not associations:
+            by_id = {edge.observation_id: edge for edge in sequence_edges}
+            overlaps = {pair.observation_id: pair for pair in overlap_edge_pairs}
+            bands = {band.observation_id: band for band in separator_bands}
+            bindings = fit.binding_observation_ids
         end_index, start_index = 2 * item.relation_ordinal - 1, 2 * item.relation_ordinal
         bound_index = end_index if item.end_observation_id is not None else start_index
         partner_index = start_index if bound_index == end_index else end_index
@@ -1192,7 +1199,7 @@ def assess_phase_candidate_adjacency(
                                 if fit.template.direction > 0 else
                                 (pair.right_edge_observation_id, pair.left_edge_observation_id))
             opposite_index = partner_index + 1 if bound_index == end_index else partner_index - 1
-            opposite = by_id[fit.binding_observation_ids[opposite_index]]
+            opposite = by_id[bindings[opposite_index]]
             native_width = _signed_gap_interval(
                 by_id[start_id] if bound_index == end_index else opposite,
                 opposite if bound_index == end_index else by_id[end_id],
@@ -1202,7 +1209,7 @@ def assess_phase_candidate_adjacency(
         associations.append(RegisteredAdjacencyRoleAssociation(
             relation_ordinal=item.relation_ordinal,
             bound_role_index=bound_index,
-            bound_observation_id=fit.binding_observation_ids[bound_index],
+            bound_observation_id=bindings[bound_index],
             partner_role_index=partner_index,
             partner_observation_id=start_id if bound_index == end_index else end_id,
             pair_observation_id=pair.observation_id,

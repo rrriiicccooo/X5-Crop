@@ -156,14 +156,11 @@ def transverse_stock_contrast(query, width, windows, colors, stripe_intervals, e
     return independent_spatial_support_count(traces, selected) == SPATIAL_SUPPORT_REGION_COUNT
 
 
-def paired_stock_cores(spans, windows, template, local, short, maximum_gap):
-    """A nearby stripe can locate a sloping wall but cannot repair any of its pixels."""
-    if len(spans) != template.count - 1:
-        return ()
+def paired_stock_probes(spans, windows, local, short):
+    """Schedule every original probe, including the complete single donor."""
     first = min(start for _, start, _ in windows)
     past = max(end for _, _, end in windows)
     cores = []
-    lower, upper = template.frame_width_px.minimum, template.frame_width_px.maximum
     donors = 0
     for a, b in spans:
         middle = (a + b) // 2
@@ -172,14 +169,22 @@ def paired_stock_cores(spans, windows, template, local, short, maximum_gap):
             left, right = min(left, first), max(right, past)
             donors += 1
         core = left - short, right + short
-        if cores:
-            start, end = cores[-1]
-            if end >= core[0]:
-                return ()
-            lower = max(lower, core[0] - end - 2 * maximum_gap)
-            upper = min(upper, core[1] - start)
+        if cores and cores[-1][1] >= core[0]:
+            return ()
         cores.append(core)
-    return tuple(cores) if donors == 1 and lower <= upper else ()
+    return tuple(cores) if donors == 1 else ()
+
+
+def paired_stock_cores(spans, windows, template, local, short, maximum_gap):
+    """A nearby stripe can locate a sloping wall but cannot repair any of its pixels."""
+    if len(spans) != template.count - 1:
+        return ()
+    cores = paired_stock_probes(spans, windows, local, short)
+    lower, upper = template.frame_width_px.minimum, template.frame_width_px.maximum
+    for (start, end), core in zip(cores, cores[1:]):
+        lower = max(lower, core[0] - end - 2 * maximum_gap)
+        upper = min(upper, core[1] - start)
+    return cores if lower <= upper else ()
 
 
 def missing_stock_windows(query, shape, edges, raw, bands, resolutions, plans, maximum_gap):

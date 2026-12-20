@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from hashlib import sha256
 import math
 import unittest
 from unittest.mock import patch
 
 from tools.tests.template_test_support import phase_template, placement_sequence
 from x5crop.detection.photo_geometry.model import BoundaryAxis
+from x5crop.detection.photo_geometry.template_model import adjacency_relation_evidence_identity
 from x5crop.detection.photo_geometry.template_phase_admission import (
     PhaseMemberAdmissionProof,
     admission_proof_bytes_bound,
@@ -91,6 +93,8 @@ class PhaseAdmissionProofContractTest(unittest.TestCase):
         self.domain = _source_domain()
 
     def test_normal_in_domain_admission_replays_both_owner_facts(self) -> None:
+        # Distinct fits must go to both owners even at identical coordinates.
+        current = replace(self.base_fit)
         with (
             patch(
                 "x5crop.detection.photo_geometry.template_phase_competition._candidate_respects_holder",
@@ -109,7 +113,7 @@ class PhaseAdmissionProofContractTest(unittest.TestCase):
         ):
             proof = assess_phase_member_admission(
                 self.base_fit,
-                self.base_fit,
+                current,
                 holder_span_px=self.holder,
                 source_domain=self.domain,
             )
@@ -129,6 +133,54 @@ class PhaseAdmissionProofContractTest(unittest.TestCase):
                 self.domain,
             )
         )
+
+    def test_unchanged_fit_reuses_only_this_calls_facts_and_rechecks_both_digests(self):
+        from x5crop.detection.photo_geometry import template_phase_admission as admission
+
+        fit = _move_fit(self.base_fit, -200.)
+        with patch.object(admission, "_geometry_fingerprint", wraps=admission._geometry_fingerprint) as compute:
+            proof = assess_phase_member_admission(fit, fit, holder_span_px=self.holder, source_domain=self.domain)
+            self.assertEqual(compute.call_count, 1)
+            self.assertTrue(proof.matches_inputs(fit, fit, self.holder, self.domain))
+            self.assertEqual(compute.call_count, 2)
+        self.assertTrue(proof.original_holder_violations)
+        self.assertEqual(proof.original_holder_violations, proof.current_holder_violations)
+        self.assertEqual(proof.original_source_terminal_role_indices, (0,))
+        self.assertEqual(proof.current_source_terminal_role_indices, (0,))
+        changed = replace(proof, current_geometry_fingerprint="0" * 64)
+        self.assertFalse(changed.matches_inputs(fit, fit, self.holder, self.domain))
+
+    def test_normalized_fingerprint_preserves_original_bytes_and_distinct_native_binding(self):
+        from numbers import Real
+
+        def normalize(item):
+            if isinstance(item, FiniteInterval):
+                return float(item.minimum), float(item.maximum)
+            if isinstance(item, tuple):
+                return tuple(map(normalize, item))
+            return float(item) if isinstance(item, Real) else item
+
+        def expected(fit):
+            t = fit.template
+            records = [(t.template_id, t.direction, t.count, t.frame_width_px, t.pitch_px)]
+            for i, b in enumerate(fit.role_bindings):
+                raw = None if b is None else (b.use.value, str(b.observation_id), str(b.evidence_group_id),
+                    b.canonical_position_px, b.fit_position_interval_px, b.full_position_interval_px)
+                records.append((fit.model_role_positions_px[i], fit.model_role_intervals_px[i],
+                                fit.model_full_role_intervals_px[i], raw))
+            records.extend(map(adjacency_relation_evidence_identity, fit.adjacency_relations))
+            return sha256(''.join(repr(normalize(r)) for r in records).encode()).hexdigest()
+
+        fit = _move_fit(placement_sequence(self.template, missing=(2,)), -100.)
+        fit = replace(fit, model_role_positions_px=(-0., *fit.model_role_positions_px[1:]))
+        first, *rest = fit.role_bindings
+        changed = replace(first, evidence_group_id=ObservationId("other:group"))
+        other = replace(fit, role_bindings=(changed, *rest))
+        proof = assess_phase_member_admission(fit, other, holder_span_px=self.holder, source_domain=None)
+        self.assertEqual(proof.original_geometry_fingerprint, expected(fit))
+        self.assertEqual(proof.current_geometry_fingerprint, expected(other))
+        self.assertNotEqual(proof.original_geometry_fingerprint, proof.current_geometry_fingerprint)
+        self.assertFalse(proof.matches_inputs(fit, fit, self.holder, None))
 
     def test_source_clipped_terminal_is_distinct_from_holder_admission(self) -> None:
         clipped = _move_fit(self.base_fit, -200.0)

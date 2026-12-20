@@ -121,9 +121,14 @@ def _geometry_fingerprint(fit: SequenceFit) -> str:
     float decoding; the digest includes no newly allocated proof names.
     This is an identity check, never a new coordinate or admission fact.
     """
+    def bounds(interval):
+        return float(interval.minimum), float(interval.maximum)
+
     def value(item):
+        if type(item) in (str, ObservationId, float) or item is None:
+            return item
         if isinstance(item, FiniteInterval):
-            return float(item.minimum), float(item.maximum)
+            return bounds(item)
         if isinstance(item, tuple):
             return tuple(value(child) for child in item)
         if isinstance(item, Real):
@@ -134,10 +139,12 @@ def _geometry_fingerprint(fit: SequenceFit) -> str:
         fit.template.count, fit.template.frame_width_px, fit.template.pitch_px))).encode("utf-8"))
     for position, interval, full, binding in zip(fit.model_role_positions_px, fit.model_role_intervals_px,
             fit.model_full_role_intervals_px, fit.role_bindings, strict=True):
+        # These role fields have a fixed layout. Encode the same normalized
+        # tuple without recursively rediscovering every scalar's type.
         native = (None if binding is None else (binding.use.value, str(binding.observation_id),
-            str(binding.evidence_group_id), binding.canonical_position_px,
-            binding.fit_position_interval_px, binding.full_position_interval_px))
-        digest.update(repr(value((position, interval, full, native))).encode("utf-8"))
+            str(binding.evidence_group_id), value(binding.canonical_position_px),
+            bounds(binding.fit_position_interval_px), bounds(binding.full_position_interval_px)))
+        digest.update(repr((value(position), bounds(interval), bounds(full), native)).encode("utf-8"))
     for relation in fit.adjacency_relations:
         digest.update(repr(value(adjacency_relation_evidence_identity(relation))).encode("utf-8"))
     return digest.hexdigest()
@@ -264,9 +271,11 @@ class PhaseMemberAdmissionProof:
             return False
         if source_domain is not None and not isinstance(source_domain, PhaseSourceDomain):
             return False
+        original_digest = _geometry_fingerprint(original)
         if (
-            _geometry_fingerprint(original) != self.original_geometry_fingerprint
-            or _geometry_fingerprint(current) != self.current_geometry_fingerprint
+            original_digest != self.original_geometry_fingerprint
+            or (original_digest if current is original else _geometry_fingerprint(current))
+                != self.current_geometry_fingerprint
             or original.template.template_id != self.template_id
             or current.template.template_id != self.template_id
             or original.template.direction != self.direction
@@ -346,36 +355,21 @@ def assess_phase_member_admission(
         original_fit.template.frame_width_px.minimum
         + original_fit.template.frame_width_px.maximum
     ) * 0.02
-    original_holder_admitted = _candidate_respects_holder(
-        original_fit,
-        holder_span_px=holder_span_px,
-        holder_slack_px=holder_slack_px,
-    )
-    current_holder_admitted = _candidate_respects_holder(
-        current_fit,
-        holder_span_px=holder_span_px,
-        holder_slack_px=holder_slack_px,
-    )
-    if source_domain is None:
-        original_source_domain_admitted = None
-        current_source_domain_admitted = None
-        original_terminals = ()
-        current_terminals = ()
-    else:
-        original_terminal_result = source_clipped_terminal_roles(
-            original_fit, source_domain
-        )
-        current_terminal_result = source_clipped_terminal_roles(
-            current_fit, source_domain
-        )
-        original_source_domain_admitted = original_terminal_result is not None
-        current_source_domain_admitted = current_terminal_result is not None
-        original_terminals = (
-            () if original_terminal_result is None else tuple(original_terminal_result)
-        )
-        current_terminals = (
-            () if current_terminal_result is None else tuple(current_terminal_result)
-        )
+
+    def evaluate(fit):
+        holder = _candidate_respects_holder(fit, holder_span_px=holder_span_px, holder_slack_px=holder_slack_px)
+        terminal_result = None if source_domain is None else source_clipped_terminal_roles(fit, source_domain)
+        admitted = None if source_domain is None else terminal_result is not None
+        terminals = () if terminal_result is None else tuple(terminal_result)
+        violations = _holder_violations(fit, holder_span_px, holder_slack_px, terminals)
+        return holder, admitted, terminals, _geometry_fingerprint(fit), violations
+
+    # An early exit often leaves the original immutable fit untouched. Never
+    # share across two fits, even if their representative positions coincide.
+    original = evaluate(original_fit)
+    current = original if current_fit is original_fit else evaluate(current_fit)
+    original_holder_admitted, original_source_domain_admitted, original_terminals, original_digest, original_issues = original
+    current_holder_admitted, current_source_domain_admitted, current_terminals, current_digest, current_issues = current
     return PhaseMemberAdmissionProof(
         template_id=original_fit.template.template_id,
         direction=original_fit.template.direction,
@@ -390,8 +384,8 @@ def assess_phase_member_admission(
         current_source_domain_admitted=current_source_domain_admitted,
         original_source_terminal_role_indices=original_terminals,
         current_source_terminal_role_indices=current_terminals,
-        original_geometry_fingerprint=_geometry_fingerprint(original_fit),
-        current_geometry_fingerprint=_geometry_fingerprint(current_fit),
-        original_holder_violations=_holder_violations(original_fit, holder_span_px, holder_slack_px, original_terminals),
-        current_holder_violations=_holder_violations(current_fit, holder_span_px, holder_slack_px, current_terminals),
+        original_geometry_fingerprint=original_digest,
+        current_geometry_fingerprint=current_digest,
+        original_holder_violations=original_issues,
+        current_holder_violations=current_issues,
     )

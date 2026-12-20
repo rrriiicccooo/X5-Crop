@@ -160,7 +160,7 @@ def _screen_cells(source, plan, inventory, planes, stock_limit, exterior, query,
 
 
 def _screen_batch(source, plan, previous, planes, stock_limit, exterior, query, work, scratch, saved,
-                  *, require_complete=True):
+                  *, require_complete=True, rail_limits=None):
     """Pay the cheap whole-patch checks once, then reserve the complete surviving color tests."""
     if not plan:
         return None
@@ -192,6 +192,9 @@ def _screen_batch(source, plan, previous, planes, stock_limit, exterior, query, 
         median = np.median(patch.reshape(-1, 3), axis=0)
         if prior is not None and not np.array_equal(median, prior):
             raise ValueError("terminal scene disagrees with its earlier original median")
+        if screened and rail_limits is not None:
+            from .native_paired_exterior import _outside_rails
+            screened = _outside_rails(patch, median, rail_limits)
         if screened and _scene_structure(patch, median, planes[0]):
             pending.append(i)
             visits += 96*len(planes)*sizes[i] + (256+96*facets+64*guard)*box.height
