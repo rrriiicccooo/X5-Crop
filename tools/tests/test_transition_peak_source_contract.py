@@ -139,6 +139,21 @@ class TransitionPeakSourceContractTest(unittest.TestCase):
                 candidate_peak_coordinates_px=(13, 21, 32),
             )
 
+    def test_coordinate_order_never_masks_a_non_integer_peak(self):
+        for coordinates in ((True,), (12, 12, 13.0), (15, 14, False)):
+            with self.subTest(coordinates=coordinates):
+                with self.assertRaisesRegex(TypeError, "gradient run coordinates"):
+                    self._gradient_group(reliable_gradient_partitions=((1, coordinates),))
+                with self.assertRaisesRegex(TypeError, "candidate peak coordinates"):
+                    self._gradient_group(candidate_peak_coordinates_px=coordinates)
+        for coordinates in ((12, 12), (13, 12)):
+            with self.assertRaisesRegex(ValueError, "strictly increasing"):
+                self._gradient_group(candidate_peak_coordinates_px=coordinates)
+        single = self._gradient_group(reliable_gradient_partitions=((-1, (12,)),),
+                                      candidate_peak_coordinates_px=(12,))
+        self.assertEqual(single.retained_bytes, 2048 + 2 * 256)
+        self.assertEqual(single.logical_value_visit_count, 32 + 8 * (24 + 2))
+
     def test_secondary_group_cannot_invent_gradient_sign(self) -> None:
         secondary = TransitionPeakGroupSource(
             source=self._source(),

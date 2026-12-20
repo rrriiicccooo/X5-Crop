@@ -259,6 +259,22 @@ class NativeRasterDividerContractTest(unittest.TestCase):
             short_kernel=2, long_kernel=4, work_budget=self._budget(),
         )
 
+    def test_sloping_corridor_preserves_each_column_and_partial_stripe(self):
+        pixels = self._pixels()[:, :-1]
+        width = pixels.shape[1]
+        starts = tuple(50 + x // 13 for x in range(width))
+        stops = tuple(68 + x // 12 for x in range(width))
+        plan = _NativeRead(50, 78, starts, stops)
+        for rgb in (pixels, np.ascontiguousarray(pixels.swapaxes(0, 1)).swapaxes(0, 1)):
+            divider = observe_material_raster_divider(
+                rgb, plan, self._STOCK_BOUNDS, (30, 47, 64, 81, 90),
+                short_kernel=2, long_kernel=4, work_budget=self._budget())
+            self.assertIsNotNone(divider)
+            columns = np.arange(width)
+            rows = np.arange(50, 78)[:, None]
+            expected = (rows >= starts) & (rows < stops) & (columns >= 26) & (columns < 102)
+            np.testing.assert_array_equal(divider.material, expected)
+
     def test_divider_requires_both_local_raster_connections(self):
         pixels = self._pixels()
         divider = self._measure(pixels)

@@ -34,6 +34,22 @@ def _queries(field, axis):
 
 
 class NativeTextureBatchContractTest(unittest.TestCase):
+    def test_native_axis_bounds_match_all_four_box_edges_without_clipping(self):
+        field = _field()
+        for axis in BoundaryAxis:
+            original = _queries(field, axis)[0]
+            width, height = field.source_extent.width, field.source_extent.height
+            length, transverse = (width, height) if axis == BoundaryAxis.X else (height, width)
+            for center in (8, 9, length - 10, length - 9):
+                for trace in (4, 5, transverse - 6, transverse - 5):
+                    query = replace(original, boundary_coordinate_px=center, trace_coordinate_px=trace)
+                    allowed = query.observable
+                    self.assertNotIn("requested_box", vars(query))
+                    box = query.requested_box
+                    self.assertEqual(query.axis_bounds, (center - 9, center + 10))
+                    self.assertEqual(allowed, box.left >= 0 and box.top >= 0
+                                     and box.right <= width and box.bottom <= height)
+
     def test_derived_pixel_domains_do_not_leak_into_reports_or_survive_a_replaced_kernel(self):
         field = _field()
         original = _queries(field, BoundaryAxis.X)[0]

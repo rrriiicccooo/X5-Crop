@@ -114,19 +114,13 @@ class NativeTextureBatchPlan:
         return max((run.peak_bytes for run in self.runs), default=0)
 
 
-def _axis_bounds(query: NativeBackgroundTextureQuery) -> tuple[int, int]:
-    box = query.requested_box
-    return ((box.left, box.right) if query.boundary_axis == BoundaryAxis.X
-            else (box.top, box.bottom))
-
-
 def _source_key(query: NativeBackgroundTextureQuery) -> tuple[object, ...]:
     return (query.source_extent.width, query.source_extent.height,
             query.boundary_axis.value, query.trace_coordinate_px, query.trace_radius_px, query.gap_px)
 
 
 def _splice_value_visits(run: _ProfileRun, query: NativeBackgroundTextureQuery) -> int:
-    start, stop = _axis_bounds(query)
+    start, stop = query.axis_bounds
     kernel = run.kernel_px
     stride = run.maximum_height - kernel
     first = (start - run.axis_start) // stride
@@ -148,8 +142,9 @@ def plan_native_texture_batch(
     queries: tuple[NativeBackgroundTextureQuery, ...],
 ) -> NativeTextureBatchPlan:
     """Plan all original kernels before reading any pixel; omit no query."""
-    ordered = sorted((index for index, query in enumerate(queries) if query.observable),
-                     key=lambda index: (*_source_key(queries[index]), *_axis_bounds(queries[index])))
+    # The final ordinal preserves the old stable order for equal windows.
+    ordered = sorted((_source_key(q), q.axis_bounds, index)
+                     for index, q in enumerate(queries) if q.observable)
     runs = []
     indices: list[int] = []
     source_key = None
@@ -172,10 +167,8 @@ def plan_native_texture_batch(
                 pass
         return _ProfileRun(tuple(indices), lower, upper, tile_height, width, gap, coherent, height)
 
-    for index in ordered:
+    for key, (start, stop), index in ordered:
         query = queries[index]
-        key = _source_key(query)
-        start, stop = _axis_bounds(query)
         if indices and (key != source_key or start >= upper):
             runs.append(finish_run())
             indices = []
@@ -249,7 +242,7 @@ def measure_native_texture_batch(
                 raise ValueError("native texture omitted part of the original union profile")
         for index in run.query_indices:
             query = plan.queries[index]
-            start, stop = _axis_bounds(query)
+            start, stop = query.axis_bounds
             coherent_profile = None
             if whole:
                 # The first tile owns the entire measured union, including

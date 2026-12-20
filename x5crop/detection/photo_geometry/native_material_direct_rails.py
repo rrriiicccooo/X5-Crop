@@ -262,12 +262,23 @@ def observe_material_raster_divider(pixels, plan, planes, traces, *, short_kerne
     rows = np.arange(plan.first, plan.past)[:, None]
     vectors = planes[:, :3]
     bias = planes[:, 3] - NATIVE_CODE * np.abs(vectors).sum(axis=1)
-    dark = np.empty((length, transverse), dtype=bool)
+    dark = np.zeros((length, transverse), dtype=bool)
     for low in range(0, transverse, 32):
         high = min(transverse, low + 32)
-        block = readings[:, low:high]
-        inside = (np.asarray(plan.starts[low:high]) <= rows) & (rows < np.asarray(plan.stops[low:high]))
-        dark[:, low:high] = inside & ((block @ vectors.T + bias).max(axis=-1) <= 0)
+        starts, stops = plan.starts[low:high], plan.stops[low:high]
+        # Keep each original matrix product intact, including the last short
+        # stripe. Only omit batch rows that cannot enter any column's mask.
+        first = max(0, min(starts) - plan.first)
+        past = min(length, max(stops) - plan.first)
+        if first >= past:
+            continue
+        active = rows[first:past]
+        inside = (np.asarray(starts) <= active) & (active < np.asarray(stops))
+        block = readings[first:past, low:high]
+        scores = block @ vectors.T
+        scores += bias
+        dark[first:past, low:high] = inside & (scores.max(axis=-1) <= 0)
+        del scores
     return _connected_raster_stock(readings, plan, dark, traces, short_kernel, long_kernel)
 
 

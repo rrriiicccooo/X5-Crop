@@ -182,6 +182,25 @@ class TransitionPeakTraceSource:
         return 5 * self.normalization_coordinate_count
 
 
+def _check_coordinates(coordinates, name):
+    """Validate a non-empty immutable sequence, preserving type-error priority."""
+    previous = coordinates[0]
+    if type(previous) is not int:
+        raise TypeError(f"{name} coordinates must be integers")
+    if len(coordinates) == 1:
+        return
+    ordered = True
+    for index in range(1, len(coordinates)):
+        current = coordinates[index]
+        if type(current) is not int:
+            raise TypeError(f"{name} coordinates must be integers")
+        if current <= previous:
+            ordered = False
+        previous = current
+    if not ordered:
+        raise ValueError(f"{name} coordinates must be strictly increasing")
+
+
 def _validate_runs(
     value: object,
     group_domain: tuple[int, int],
@@ -190,20 +209,17 @@ def _validate_runs(
         raise TypeError("reliable_gradient_partitions must be a tuple")
     previous_sign: int | None = None
     previous_last: int | None = None
-    validated: list[tuple[int, tuple[int, ...]]] = []
     for index, item in enumerate(value):
         if type(item) is not tuple or len(item) != 2:
             raise TypeError(f"gradient run {index} must be a sign and coordinates tuple")
         sign, coordinates = item
-        _require_plain_int(sign, f"gradient run {index} sign")
+        if type(sign) is not int:
+            raise TypeError(f"gradient run {index} sign must be an integer")
         if sign not in {-1, 1}:
             raise ValueError("gradient run signs must be -1 or 1")
         if type(coordinates) is not tuple or not coordinates:
             raise ValueError("gradient runs must contain coordinates")
-        if any(type(coordinate) is not int for coordinate in coordinates):
-            raise TypeError("gradient run coordinates must be integers")
-        if any(right <= left for left, right in zip(coordinates, coordinates[1:])):
-            raise ValueError("gradient run coordinates must be strictly increasing")
+        _check_coordinates(coordinates, "gradient run")
         if coordinates[0] < group_domain[0] or coordinates[-1] > group_domain[1]:
             raise ValueError("gradient run leaves the credible group domain")
         if previous_sign is not None and sign == previous_sign:
@@ -212,8 +228,7 @@ def _validate_runs(
             raise ValueError("gradient runs must be ordered in source coordinates")
         previous_sign = sign
         previous_last = coordinates[-1]
-        validated.append((sign, coordinates))
-    return tuple(validated)
+    return value
 
 
 @dataclass(frozen=True)
@@ -268,10 +283,7 @@ class TransitionPeakGroupSource:
         candidates = self.candidate_peak_coordinates_px
         if not candidates:
             raise ValueError("a peak group requires at least one candidate")
-        if any(type(coordinate) is not int for coordinate in candidates):
-            raise TypeError("candidate peak coordinates must be integers")
-        if any(right <= left for left, right in zip(candidates, candidates[1:])):
-            raise ValueError("candidate peak coordinates must be strictly increasing")
+        _check_coordinates(candidates, "candidate peak")
         if candidates[0] < group_domain[0] or candidates[-1] > group_domain[1]:
             raise ValueError("candidate peak leaves the credible group domain")
 
@@ -283,17 +295,11 @@ class TransitionPeakGroupSource:
                     raise ValueError(
                         "split gradient selection requires one candidate per run"
                     )
-                if any(
-                    candidate not in coordinates
-                    for candidate, (_, coordinates) in zip(
-                        candidates,
-                        runs,
-                        strict=True,
-                    )
-                ):
-                    raise ValueError(
-                        "split gradient selection requires one candidate in each run"
-                    )
+                for index, candidate in enumerate(candidates):
+                    if candidate not in runs[index][1]:
+                        raise ValueError(
+                            "split gradient selection requires one candidate in each run"
+                        )
             elif len(candidates) != 1 or not any(
                 candidates[0] in coordinates for _, coordinates in runs
             ):
@@ -329,24 +335,25 @@ class TransitionPeakGroupSource:
         return f"native-peak-group:{digest}"
 
     @property
+    def _run_coordinate_count(self) -> int:
+        count = 0
+        for _, coordinates in self.reliable_gradient_partitions:
+            count += len(coordinates)
+        return count
+
+    @property
     def retained_bytes(self) -> int:
-        run_coordinate_count = sum(
-            len(coordinates) for _, coordinates in self.reliable_gradient_partitions
-        )
         return 2048 + 256 * (
-            run_coordinate_count + len(self.candidate_peak_coordinates_px)
+            self._run_coordinate_count + len(self.candidate_peak_coordinates_px)
         )
 
     @property
     def logical_value_visit_count(self) -> int:
         group_minimum, group_maximum = self.credible_group_domain_px
         group_coordinate_count = group_maximum - group_minimum + 1
-        run_coordinate_count = sum(
-            len(coordinates) for _, coordinates in self.reliable_gradient_partitions
-        )
         return 32 + 8 * (
             group_coordinate_count
-            + run_coordinate_count
+            + self._run_coordinate_count
             + len(self.candidate_peak_coordinates_px)
         )
 

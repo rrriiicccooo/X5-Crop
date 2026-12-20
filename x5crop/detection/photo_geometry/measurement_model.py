@@ -163,9 +163,14 @@ class NativeBackgroundTextureQuery:
     basis: str = NATIVE_BACKGROUND_TEXTURE_REVISION
 
     @cached_property
-    def requested_box(self) -> Box:
+    def axis_bounds(self) -> tuple[int, int]:
         low = self.boundary_coordinate_px - self.window_px - self.gap_px - 1
         high = self.boundary_coordinate_px + self.window_px + self.gap_px + 2
+        return low, high
+
+    @cached_property
+    def requested_box(self) -> Box:
+        low, high = self.axis_bounds
         first = self.trace_coordinate_px - self.trace_radius_px
         last = self.trace_coordinate_px + self.trace_radius_px + 1
         return (Box(first, low, last, high) if self.boundary_axis == BoundaryAxis.Y
@@ -173,9 +178,12 @@ class NativeBackgroundTextureQuery:
 
     @cached_property
     def observable(self) -> bool:
-        box = self.requested_box
-        return (box.left >= 0 and box.top >= 0 and box.right <= self.source_extent.width
-                and box.bottom <= self.source_extent.height)
+        low, high = self.axis_bounds
+        length, width = self.source_extent.width, self.source_extent.height
+        if self.boundary_axis == BoundaryAxis.Y:
+            length, width = width, length
+        return (low >= 0 and high <= length and self.trace_coordinate_px >= self.trace_radius_px
+                and self.trace_coordinate_px + self.trace_radius_px + 1 <= width)
 
     @cached_property
     def coherent_observable(self) -> bool:
@@ -210,11 +218,23 @@ class NativeBackgroundTextureQuery:
         if (not isinstance(self.query_id, str) or not self.query_id or self.basis != NATIVE_BACKGROUND_TEXTURE_REVISION
                 or not isinstance(self.boundary_axis, BoundaryAxis)
                 or not isinstance(self.source_extent, WorkspaceExtent)
-                or any(type(value) is not int or value < 0 for value in (
-                    self.trace_coordinate_px, self.boundary_coordinate_px))
-                or any(type(value) is not int or value <= 0 for value in (
-                    self.window_px, self.gap_px, self.trace_radius_px))):
+                or type(self.trace_coordinate_px) is not int or self.trace_coordinate_px < 0
+                or type(self.boundary_coordinate_px) is not int or self.boundary_coordinate_px < 0
+                or type(self.window_px) is not int or self.window_px <= 0
+                or type(self.gap_px) is not int or self.gap_px <= 0
+                or type(self.trace_radius_px) is not int or self.trace_radius_px <= 0):
             raise ValueError("native background texture lost its registered kernel")
+
+
+def _valid_texture_mean(value):
+    return type(value) in (float, int) and math.isfinite(value) and 0 <= value <= 2 * 65535
+
+
+def _nonnegative_finite(values):
+    for value in values:
+        if not math.isfinite(value) or value < 0.0:
+            return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -258,9 +278,8 @@ class NativeBackgroundTexture:
             raise ValueError("native background texture cannot clip its kernel")
         means = self.left_texture_mean, self.right_texture_mean
         if (self.state == EvidenceState.UNAVAILABLE and means != (None, None)) or (
-                self.state == EvidenceState.SUPPORTED and any(
-                    type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= 2 * 65535
-                    for value in means)):
+                self.state == EvidenceState.SUPPORTED and not (
+                    _valid_texture_mean(means[0]) and _valid_texture_mean(means[1]))):
             raise ValueError("native background texture has invalid native intensity units")
         coherent = self.coherent_left_texture_mean, self.coherent_right_texture_mean
         if self.coherent_state is None:
@@ -272,9 +291,8 @@ class NativeBackgroundTexture:
             or self.coherent_state not in (EvidenceState.SUPPORTED, EvidenceState.UNAVAILABLE)
             or (self.coherent_state == EvidenceState.SUPPORTED) != self.query.coherent_observable
             or (self.coherent_state == EvidenceState.UNAVAILABLE and coherent != (None, None))
-            or (self.coherent_state == EvidenceState.SUPPORTED and any(
-                type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= 2 * 65535
-                for value in coherent))
+            or (self.coherent_state == EvidenceState.SUPPORTED and not (
+                _valid_texture_mean(coherent[0]) and _valid_texture_mean(coherent[1])))
         ):
             raise ValueError("coherent native texture changed its complete original kernel")
 
@@ -321,9 +339,8 @@ class PhotoBoundaryTransition:
                 self.localization_interval_px.maximum,
                 epsilon=1.0e-12,
             )
-            or any(
-                not math.isfinite(value) or value < 0.0
-                for value in (
+            or not _nonnegative_finite(
+                (
                     self.gradient_z,
                     self.tone_z,
                     self.texture_z,
@@ -567,7 +584,7 @@ class BroadMaterialTraceObservation:
                 self.localization_interval_px.maximum,
                 epsilon=1.0e-12,
             )
-            or any(not math.isfinite(value) or value < 0.0 for value in numeric)
+            or not _nonnegative_finite(numeric)
             or self.material_contrast_lower_bound
             > min(self.scale_tone_contrasts) + 1.0e-9
             or self.peak_width_px <= 0.0
@@ -830,25 +847,16 @@ class PhotoBoundaryMeasurementSet:
             raise ValueError(
                 "broad material regions require a registered spatial query"
             )
-        identities = tuple(
-            item.transition_id
-            for item in (
-                *self.transitions,
-                *self.cross_height_transitions,
-                *self.broad_material_transitions,
-            )
-        )
-        if len(set(identities)) != len(identities):
+        groups = self.transitions, self.cross_height_transitions, self.broad_material_transitions
+        identities = {item.transition_id for group in groups for item in group}
+        if len(identities) != sum(map(len, groups)):
             raise ValueError("transition identities must be unique")
-        if any(
-            item.query_id != self.query.query_id
-            for item in (
-                *self.transitions,
-                *self.cross_height_transitions,
-                *self.broad_material_transitions,
-            )
-        ):
-            raise ValueError("measurement set contains a foreign transition")
+        del identities
+        query_id = self.query.query_id
+        for group in groups:
+            for item in group:
+                if item.query_id != query_id:
+                    raise ValueError("measurement set contains a foreign transition")
         for item in self.cross_height_transitions:
             expected_coordinates = tuple(
                 self.query.trace_positions_px[index]
