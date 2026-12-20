@@ -188,6 +188,7 @@ class ConnectedDividerOrdinalRead:
             raise ValueError("ordered strip height needs two separate chains and an enclosed photo")
         if self.strip_departures is not None and (
                 self.paired_strip is None and self.interleaved is None
+                or self.strip_departures.bindings and self.interleaved is None
                 or self.paired_texture is None or not self.paired_texture.strip_chains
                 or any(f.role_index > 2*len(self.divider_rgb_hex) for f in self.strip_departures.faces)):
             raise ValueError("strip departures need both complete photo chains and their original walls")
@@ -909,7 +910,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             first_strip_scene = None
             if texture is not None and texture.strip_chains and template.direction == 1:
                 departures = measure_strip_departures(source, shape, query, walls, stripe_intervals, stripe_medians,
-                    hull, maximum_gap, additional, None if replay is None else replay.strip_departures)
+                    hull, maximum_gap, additional, None if replay is None else replay.strip_departures,
+                    spectra=spectra, edges=edges, raw=raw, measurements=measurements, bands=bands)
                 strip_rim = measure_strip_rim(source, shape, query, template, cross_traces, partition, walls,
                     hull, additional, None if replay is None else replay.strip_rim, spectra=spectra)
                 if (interleaved is not None and departures is not None and strip_rim is not None

@@ -51,7 +51,8 @@ column by column along the strip. It writes the TIFFs only when the same fixed c
 all plausible arrangements and pass the order and margin checks. If any frame remains uncertain, the whole scan
 goes to review.
 When shadows resemble the film base, X5 Crop compares colour changes at two scales and checks the end of
-the strip along multiple lines. If there is unassigned image detail on the leader, check the first frame
+the strip along multiple lines. If only one side of a gap is clear, X5 Crop checks the opposite edge
+against it at several points in the original scan. If there is unassigned image detail on the leader, check the first frame
 against the original scan during review.
 If an opaque leader precedes the photos and the last photo extends beyond the scan, X5 Crop checks each photo’s
 starting edge, image detail at both ends, and the gaps between photos. It can write the full set of TIFFs when

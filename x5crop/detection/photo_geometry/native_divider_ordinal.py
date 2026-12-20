@@ -130,8 +130,10 @@ class DividerOrdinalMeasurement:
         if self.connected_optical is None:
             return {}
         optical = self.connected_optical
+        departures = optical.strip_departures
+        bound = () if departures is None else departures.bindings
         return {(face.role_index, face.edge_id): (face.observation_id,)
-                for face in (*optical.stripe_faces, *(r.face for r in optical.regional_faces))}
+                for face in (*optical.stripe_faces, *(r.face for r in optical.regional_faces), *bound)}
 
     @cached_property
     def restorable_roles(self):

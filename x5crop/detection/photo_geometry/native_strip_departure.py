@@ -13,6 +13,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
 from .native_registered_contacts import _departure, profile_batches
 from .native_stock_partition import _stock_trace_sampling
+from .native_strip_binding import StripFaceBinding, bind_strip_face, opposite_role, prepare_strip_bindings
 from .native_transverse_contact import TransverseContact
 from .robust_line_fit import physical_line_region
 
@@ -28,6 +29,7 @@ class StripDeparture:
 class StripDepartureRead:
     additional_medians_hex: str
     faces: tuple[StripDeparture, ...]
+    bindings: tuple[StripFaceBinding, ...] = ()
 
     def __post_init__(self):
         roles = tuple(f.role_index for f in self.faces)
@@ -35,6 +37,12 @@ class StripDepartureRead:
                 or roles != tuple(sorted(set(roles))) or any(r < 1 for r in roles)
                 or len({f.contact_id for f in self.faces}) != len(roles)):
             raise ValueError("strip departures require an ordered, non-repeated set of measured faces")
+        supported = {f.role_index: f.contact_id for f in self.faces}
+        bound = tuple(b.role_index for b in self.bindings)
+        if (bound != tuple(sorted(set(bound))) or set(bound) & set(roles)
+                or len({b.edge_id for b in self.bindings}) != len(bound)
+                or any(supported.get(opposite_role(b.role_index)) != b.partner_contact_id for b in self.bindings)):
+            raise ValueError("strip face must have one opposite recorded departure on its own wall")
 
 
 def _attached_run(stock, wall, trace, first, step, radii):
@@ -64,7 +72,8 @@ def _attached_run(stock, wall, trace, first, step, radii):
     return (int(a), int(b)) if common.any() else None
 
 
-def _front(block, mask, runs, traces, first, step, small, broad, radius, reference, end, corridor):
+def _front(block, mask, runs, traces, first, step, small, broad, radius, reference, end, corridor,
+           *, common_channels=None):
     """Keep even a weak departure in the envelope. It can never contradict an anchor."""
     sites, spans, strong, constraints = [], [], [], []
     regions = [0]*SPATIAL_SUPPORT_REGION_COUNT
@@ -80,6 +89,8 @@ def _front(block, mask, runs, traces, first, step, small, broad, radius, referen
                 return None
             k = int(outside[0])
             picks.append((first+(b-k if end else a+k))*step)
+            if common_channels is not None and stock[k:k+broad].any():
+                return None
             # A second sustained film run in the near shoulder makes this
             # a split response. Do not skip it or vote through the split.
             if np.lib.stride_tricks.sliding_window_view(stock[k:k+broad], small).all(axis=1).any():
@@ -92,6 +103,10 @@ def _front(block, mask, runs, traces, first, step, small, broad, radius, referen
         left, right = min(picks), max(picks)
         if right-left > step:
             return None
+        if common_channels is not None:
+            common_channels &= channels
+            if common_channels.sum() < 2:
+                return None
         # A weak or split ray cannot localize the face. Keep the whole
         # searched corridor on it. Only a fully signed ray can veto an edge.
         span = (FiniteInterval(left-.5-pad, right-.5+pad) if channels.sum() >= 2
@@ -123,7 +138,43 @@ def _wide_range(local, left, right, broad):
     return max(0, int(before.min())-broad-1), min(local.shape[1], int(after.max())+broad+1)
 
 
-def measure_strip_departures(source, shape, query, walls, intervals, medians, planes, maximum_gap, work, saved):
+def _spectral_contact(block, wall, spectra, runs, traces, first, step, small, broad, radii,
+                      reference, end, corridor, *, original):
+    """Require both scales to leave the same original stock run, with no return."""
+    signed = np.stack([_distance(rows, plane) == 0 for rows, plane in zip(block, spectra, strict=True)])
+    cores = []
+    for i, (trace, (a, b)) in enumerate(zip(traces, runs, strict=True)):
+        core = _attached_run(signed[:, i], wall, trace, first, step, radii)
+        if core is None or not a <= core[0] < core[1] <= b or core[1]-core[0] < small:
+            return None
+        # A jointly signed first exit at the original scale is a competing
+        # measurement even when a different ray prevented a complete face.
+        if core != (a, b) or not np.array_equal(original[:, i], signed[:, i]):
+            colors = block[:, i, :b][:, ::-1] if end else block[:, i, a:]
+            masks = original[:, i, :b][:, ::-1] if end else original[:, i, a:]
+            pair = [_departure(row, stock, small, broad, None, None, 1)
+                    for row, stock in zip(colors, masks, strict=True)]
+            if (all(p is not None for p in pair) and abs(pair[0][0]-pair[1][0]) <= 1
+                    and (pair[0][1] & pair[1][1]).sum() >= 2):
+                # Compare each kernel in absolute bin coordinates. A common
+                # run endpoint alone can hide a disagreement on the other scale.
+                other = signed[:, i, :core[1]][:, ::-1] if end else signed[:, i, core[0]:]
+                for reading, new in zip(pair, other, strict=True):
+                    outside = np.flatnonzero(~new)
+                    prior = b-reading[0] if end else a+reading[0]
+                    if not outside.size or abs(prior-(core[1]-outside[0] if end else core[0]+outside[0])) > 1:
+                        return None
+        cores.append(core)
+    common = np.ones(3, dtype=bool)
+    contact = _front(block, signed, cores, traces, first, step, small, broad, radii[1],
+                     reference, end, corridor, common_channels=common)
+    if contact is None:
+        return None
+    return contact, tuple(map(int, np.flatnonzero(common)))
+
+
+def measure_strip_departures(source, shape, query, walls, intervals, medians, planes, maximum_gap, work, saved,
+                             *, spectra=(), edges=(), raw=None, measurements=(), bands=()):
     """Read each missing bin once. Neither the read plan nor the contacts use a fit."""
     sampling = _stock_trace_sampling(query, shape)
     if sampling is None or len(walls) < 2:
@@ -172,7 +223,10 @@ def measure_strip_departures(source, shape, query, walls, intervals, medians, pl
         return None
     radii = local, radius
     batches, encoded = profile_batches(source, ranges, step, traces, radii, intervals, previous, saved)
+    registered = prepare_strip_bindings(work, query, measurements, edges, bands, spectra,
+                                        bins, sites, len(planned), scratch)
     faces = []
+    bindings = []
     for (j, (first, _)), block in zip(planned, batches, strict=True):
         wall = walls[j]
         mask = _distance(block, planes) == 0
@@ -180,10 +234,22 @@ def measure_strip_departures(source, shape, query, walls, intervals, medians, pl
         if any(run is None or run[1]-run[0] < small for run in runs):
             continue
         corridor = FiniteInterval(probes[j][0]*step-.5, probes[j][1]*step-.5)
+        before = len(faces)
         for role in (2*j+1, 2*j+2):
             face = _front(block, mask, runs, traces, first, step, small, broad, radius, (shape[1]-1)*.5,
                           bool(role % 2), corridor)
             if face is not None:
                 key = ObservationId(f"{query.query_id}:strip-departure:{role}")
                 faces.append(StripDeparture(role, key, face))
-    return StripDepartureRead(encoded, tuple(faces))
+        if registered and len(faces) == before+1:
+            partner = faces[-1]
+            role = opposite_role(partner.role_index)
+            result = _spectral_contact(block, wall, spectra, runs, traces, first, step, small, broad, radii,
+                                       (shape[1]-1)*.5, bool(role % 2), corridor, original=mask)
+            if result is not None:
+                bound = bind_strip_face(query, role, *result, partner, edges, bands, raw, registered, radius)
+                if bound is not None:
+                    bindings.append(bound)
+    if len({b.edge_id for b in bindings}) != len(bindings):
+        bindings.clear()
+    return StripDepartureRead(encoded, tuple(faces), tuple(bindings))
