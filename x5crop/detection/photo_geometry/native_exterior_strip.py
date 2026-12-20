@@ -68,7 +68,7 @@ def _through(mask):
     return components == next(iter(shared)) if len(shared) == 1 else None
 
 
-def _opening(mask, first, cells, local):
+def _opening(mask, first, cells, local, gap):
     """All pixels, including the two scan edges. Never fill a hole in the observed background."""
     component = _through(mask)
     if component is None:
@@ -77,11 +77,17 @@ def _opening(mask, first, cells, local):
     # connected all the way across on the eroded mask itself.
     thick = minimum_filter1d(component, local, axis=0, mode='constant', cval=0)
     core = _through(thick)
-    if core is None:
+    # A thin spur can retain a full longitudinal kernel along its stem.
+    # Require a second through path with a complete transition footprint
+    # in both directions, and support across the entire width of each cell.
+    square = minimum_filter1d(component, gap, axis=0, mode='constant', cval=0)
+    connected = _through(minimum_filter1d(square, gap, axis=1, mode='nearest'))
+    if core is None or connected is None:
         return False
+    joint = core & connected
     return all(first <= b.top < b.bottom <= first+len(mask) and 0 <= b.left < b.right <= mask.shape[1]
                and component[b.top-first:b.bottom-first, b.left:b.right].all()
-               and core[b.top-first:b.bottom-first, b.left:b.right].any() for b in cells)
+               and joint[b.top-first:b.bottom-first, b.left:b.right].any(axis=0).all() for b in cells)
 
 
 def _wall_intervals(walls, scene, partition, witnesses, kernels):
@@ -163,7 +169,7 @@ def measure_exterior_strip(source, shape, query, template, stock, walls, scene, 
     mask = (_unpack(saved.opening_hex, (past-first, width)) if source is None
             else cv2.inRange(source[first:past], floor, ceiling) != 0)
     read = ExteriorStripRead(_pack(mask))
-    if not _opening(mask, first, cells, local):
+    if not _opening(mask, first, cells, local, gap):
         return read
     del mask
     plan = optical_compartment_rail_plan(shape, query.boundary_axis, work.source_id, query.lane_id,

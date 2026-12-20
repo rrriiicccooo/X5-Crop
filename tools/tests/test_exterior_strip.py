@@ -30,26 +30,28 @@ class ExteriorStripTests(unittest.TestCase):
         mask = np.zeros((32, 160), bool)
         mask[3:27] = True
         cells = (Box(40, 110, 55, 120), Box(80, 112, 90, 122))
-        self.assertTrue(_opening(mask, 100, cells, 6))
+        self.assertTrue(_opening(mask, 100, cells, 6, 2))
         mask[14, 51] = False
-        self.assertFalse(_opening(mask, 100, cells, 6))
+        self.assertFalse(_opening(mask, 100, cells, 6, 2))
         mask[14, 51] = True
         mask[4:27, 60] = False
-        self.assertFalse(_opening(mask, 100, cells, 6))
+        self.assertFalse(_opening(mask, 100, cells, 6, 2))
         mask[4:27, 60] = True
         mask[14] = False
-        self.assertFalse(_opening(mask, 100, cells, 6))
+        self.assertFalse(_opening(mask, 100, cells, 6, 2))
         mask[14] = True
         mask[:, -1] = False
-        self.assertFalse(_opening(mask, 100, cells, 6))
+        self.assertFalse(_opening(mask, 100, cells, 6, 2))
 
     def test_no_credit_for_a_cell_outside_the_opening_or_on_a_thin_spur(self):
         mask = np.zeros((40, 160), bool)
         mask[:12] = True
         mask[25:29, 20:50] = True
         mask[:25, 30] = True
-        self.assertFalse(_opening(mask, 100, (Box(20, 125, 50, 129),), 6))
-        self.assertFalse(_opening(mask, 100, (Box(20, 98, 50, 105),), 6))
+        self.assertFalse(_opening(mask, 100, (Box(20, 125, 50, 129),), 6, 2))
+        mask[22:34, 20:50] = True
+        self.assertFalse(_opening(mask, 100, (Box(20, 125, 50, 129),), 6, 2))
+        self.assertFalse(_opening(mask, 100, (Box(20, 98, 50, 105),), 6, 2))
 
     def test_opposite_wall_obligation_only_retires_across_a_separate_through_component(self):
         mask = np.ones((62, 100), bool)
