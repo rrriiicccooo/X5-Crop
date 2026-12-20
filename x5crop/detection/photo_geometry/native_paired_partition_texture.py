@@ -226,14 +226,24 @@ def _wall_side_cells(inventory, cells, traces, width, transverse, guard):
 
 
 def _stock_envelopes(query, shape, stock, cores, blocks, work, *, previous_live_bytes=0,
-                     strip=None, original=None, measured_hull=None):
+                     strip=None, original=None, measured_hull=None, reference_groups=()):
     """The original narrow-band reads and both transverse scales use the same confirmed donor."""
     windows = stock.normal_windows
-    selected = tuple(i for i, (first, past) in enumerate(cores)
-                     if all(first <= low < high <= past for _, low, high in windows))
-    if not windows or len(selected) != 1:
+    if not windows:
         return None
-    groups = [(selected[0], windows)]
+    if reference_groups:
+        if (strip is not None or len(reference_groups) != len(cores)
+                or tuple(w for group in reference_groups for w in group) != windows
+                or any(not group or any(not a <= x < y <= b for _, x, y in group)
+                       for (a, b), group in zip(cores, reference_groups, strict=True))):
+            return None
+        groups = list(enumerate(reference_groups))
+    else:
+        selected = tuple(i for i, (first, past) in enumerate(cores)
+                         if all(first <= low < high <= past for _, low, high in windows))
+        if len(selected) != 1:
+            return None
+        groups = [(selected[0], windows)]
     if strip is not None:
         groups.extend((i, rows) for i, rows in enumerate(strip.windows) if rows and i != selected[0])
         windows = tuple(item for _, rows in groups for item in rows)

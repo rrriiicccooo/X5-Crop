@@ -15,7 +15,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance, _strict_interior_windows
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_material_compartments import NativeCompartmentUnassignedWitness, NativeMaterialPartition
-from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
+from .native_neighboring_stock import StockRailAnchor, independent_inner_flanks, measure_stock_chains
 from .native_strip_registration import paired_stock_probes
 from .native_tapered_faces import TaperedFaceRead, measure_tapered_faces
 from .native_wall_scene import WallSceneRead
@@ -332,20 +332,10 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
     if measured is None:
         return None
     chains = measured.chains
-    used = {r.scene_parent_id for chain in chains for r in chain}
     eligible = tuple(r for r in measured.flank_reads if 1 < r.ordinal < count and _separate_from_neighbor(
         r, chains, gap.ordinal, template.frame_width_px, kernels[0]//2, shape[1]))
-    flanks = []
-    for i in range(1, count+1):
-        group = []
-        for side in (False, True):
-            possible = (r for r in eligible if r.ordinal == i and r.scene_parent_id not in used)
-            ray = min(possible, key=lambda r: -r.cell.top if side else r.cell.bottom, default=None)
-            if ray is not None:
-                used.add(ray.scene_parent_id)
-                group.append(ray)
-        flanks.append(tuple(group))
+    flanks = independent_inner_flanks(chains, eligible)
     faces = measure_tapered_faces(source, shape, query, gap, bands, edges, raw, kernels,
                                   stock, measured.rail_limits, work, None if replay is None else replay.faces)
-    return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, tuple(flanks),
+    return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, flanks,
                             measured.wall_scenes, faces)

@@ -103,7 +103,7 @@ def _separate_photos(samples, rays, count, width, transverse, guard):
     return TerminalStripTexture(samples, *sequence) if sequence else TerminalStripTexture(samples)
 
 
-def projected_scene_chain(rays, count, width, transverse, guard):
+def projected_scene_chain(rays, count, width, transverse, guard, *, reverse=False):
     """Find one ordered set of disjoint measured cells after full angular projection."""
     angle = math.radians(SPEC.maximum_measurable_line_angle_degrees)
     slope = math.tan(angle)
@@ -117,7 +117,10 @@ def projected_scene_chain(rays, count, width, transverse, guard):
         # Project the entire closed pixel cell to the common midline.
         # Each side may independently take either extreme angle.
         delta = max(abs(box.left - transverse*.5), abs(box.right - transverse*.5))*slope + guard
-        groups[r.ordinal-1].append((box.top-delta, box.bottom+delta, r))
+        if reverse:
+            groups[count-r.ordinal].append((-box.bottom-delta, -box.top+delta, r))
+        else:
+            groups[r.ordinal-1].append((box.top-delta, box.bottom+delta, r))
     end = -math.inf
     chosen = {}
     for group in groups:
@@ -129,7 +132,7 @@ def projected_scene_chain(rays, count, width, transverse, guard):
         if scene.scene_parent_id in chosen:
             return ()
         chosen[scene.scene_parent_id] = scene
-    return tuple(chosen.values())
+    return tuple(reversed(chosen.values())) if reverse else tuple(chosen.values())
 
 
 def projected_scene_sequence(rays, count, width, transverse, guard):

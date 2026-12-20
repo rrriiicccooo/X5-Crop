@@ -289,7 +289,9 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
     if not fits or guard <= 0:
         return None, 0
     taper = getattr(optical, 'tapered_stock', None)
+    profile = getattr(optical, 'profile_stock', None)
     chains = (taper.chains if taper is not None
+              else profile.chains if profile is not None
               else optical.sustained_stock.chains if optical.transverse_shoulders and optical.sustained_stock
               else optical.interleaved_chains)
     if not chains:
@@ -297,7 +299,8 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
     count = len(divider.roles.compartments)
     direction = divider.direction
     extensions = () if taper is None else taper.wall_scenes
-    work = (512 if taper is not None else 256)*count*len(fits)
+    extra_cells = taper if taper is not None else profile
+    work = (768 if profile is not None else 512 if taper is not None else 256)*count*len(fits)
     if extensions:
         work += 256*count*len(fits)+64*sum(len(edges[b.observation_id].transition_ids)
             for i, b in enumerate(fits[0].role_bindings) if b and i//2 < len(extensions)
@@ -317,7 +320,9 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
                 or f.role_bindings[index].observation_id != binding.observation_id for f in fits):
             continue
         ordinal = index//2 if direction > 0 else count-1-index//2
-        extra = () if taper is None else taper.flanks[ordinal]
+        extra = () if extra_cells is None else extra_cells.flanks[ordinal]
+        if profile is not None:
+            extra += tuple(row[ordinal] for row in profile.reverse_chains)
         if extensions:
             extra += _wall_witnesses(extensions[ordinal], edges.get(binding.observation_id), divider.roles)
         for ray in (chains[0][ordinal], chains[1][ordinal], *extra):

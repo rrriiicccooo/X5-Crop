@@ -247,7 +247,14 @@ def _stock_interval_registration(pixels, query, reference, budget, *, minimum_le
     source_shape = pixels.shape[:2]
     if not reserve_stock_interval_registration(source_shape, query, reference, budget, row_intervals=row_intervals):
         return None
-    radius, step, row_count = _stock_trace_sampling(query, source_shape)
+    original = stock_stripe_medians(pixels, query, row_intervals).tobytes().hex()
+    return stock_candidate_runs(query, source_shape, reference, original, minimum_length=minimum_length,
+                                row_intervals=row_intervals, trace_search_radius=trace_search_radius), original
+
+
+def stock_stripe_medians(pixels, query, row_intervals):
+    """Read a prepaid strip on the original lattice, without assigning any material."""
+    radius, step, row_count = _stock_trace_sampling(query, pixels.shape[:2])
     intervals = _stock_row_intervals(row_count, row_intervals)
     medians = []
     for trace in query.trace_positions_px:
@@ -256,9 +263,7 @@ def _stock_interval_registration(pixels, query, reference, budget, *, minimum_le
             stripe = pixels[first * step:past * step, trace - radius:trace + radius + 1]
             blocks.append(_twice_stripe_medians(stripe, past - first, step, 2 * radius + 1))
         medians.append(blocks[0] if len(blocks) == 1 else np.concatenate(blocks))
-    original = np.stack(medians).tobytes().hex()
-    return stock_candidate_runs(query, source_shape, reference, original, minimum_length=minimum_length,
-                                row_intervals=row_intervals, trace_search_radius=trace_search_radius), original
+    return np.stack(medians)
 
 
 def observe_native_stock_partition(field, query, content, measurements, original_edges,

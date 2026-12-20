@@ -112,13 +112,13 @@ def _scene_windows(plan, width, gap, length, guard):
         yield start+guard, min(stop-guard, start+gap)
 
 
-def _two_chains(rays, count, width, transverse, guard):
-    first = projected_scene_chain(rays, count, width, transverse, guard)
+def _two_chains(rays, count, width, transverse, guard, *, reverse=False):
+    first = projected_scene_chain(rays, count, width, transverse, guard, reverse=reverse)
     if not first:
         return ()
     used = {r.scene_parent_id for r in first}
     second = projected_scene_chain((r for r in rays if r.scene_parent_id not in used),
-                                   count, width, transverse, guard)
+                                   count, width, transverse, guard, reverse=reverse)
     if not second:
         return ()
     for a, b in zip(first, second, strict=True):
@@ -150,9 +150,39 @@ class _StockChains:
     rail_limits: tuple
 
 
+def _parent_extremes(batch):
+    """Only one full cell at each longitudinal extreme of a parent in a compartment."""
+    chosen = {}
+    for i, (ordinal, _, parent, box, _) in enumerate(batch):
+        for high, position in ((False, box.bottom), (True, -box.top)):
+            key = ordinal, parent, high
+            if key not in chosen or position < chosen[key][0]:
+                chosen[key] = position, i
+    indices = {i for _, i in chosen.values()}
+    return [row for i, row in enumerate(batch) if i in indices]
+
+
+def independent_inner_flanks(chains, eligible):
+    """Select distinct unused parents on the inside of complete measured walls."""
+    count = len(chains[0])
+    used = {r.scene_parent_id for chain in chains for r in chain}
+    flanks = []
+    for i in range(1, count+1):
+        group = []
+        if 1 < i < count:
+            for side in (False, True):
+                possible = (r for r in eligible if r.ordinal == i and r.scene_parent_id not in used)
+                ray = min(possible, key=lambda r: -r.cell.top if side else r.cell.bottom, default=None)
+                if ray is not None:
+                    used.add(ray.scene_parent_id)
+                    group.append(ray)
+        flanks.append(tuple(group))
+    return tuple(flanks)
+
+
 def measure_stock_chains(source, shape, query, occupancy, template, stock, cores, walls, blocks,
                          inventory, kernels, work, replay, windows, *, center_radius=None,
-                         partial_gap=None):
+                         partial_gap=None, reference_groups=()):
     """Verify two ordered series with distinct parents using only the actual optical walls."""
     local, broad, _ = kernels
     guard = local//2
@@ -171,7 +201,8 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     limits = _rail_limits(walls, blocks, shape[1], local, broad)
     if limits is None:
         return None
-    palettes = _stock_envelopes(query, shape, stock, cores, blocks, work, previous_live_bytes=live)
+    palettes = _stock_envelopes(query, shape, stock, cores, blocks, work, previous_live_bytes=live,
+                                reference_groups=reference_groups)
     if palettes is None:
         return None
     planes, floor, _ = palettes
@@ -203,6 +234,11 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
                 extra.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
     if len({row[0] for row in batch}) != count:
         return None
+    if reference_groups:
+        if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+(512+32*count)*len(batch),
+                            live+2048*len(batch)):
+            return None
+        batch = _parent_extremes(batch)
     batch.extend(extra)
     areas = [b.width*b.height for _, _, _, b, _ in batch]
     if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192+256*sum(areas), live+512*max(areas)):
@@ -214,7 +250,7 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     if readings is None:
         return None
     samples, rays = readings
-    flank_reads = tuple(rays) if partial_gap is not None else ()
+    flank_reads = tuple(rays) if partial_gap is not None or reference_groups else ()
     if extra:
         frontier = {b for _, _, _, b, _ in extra}
         rays = tuple(r for r in rays if r.cell not in frontier)

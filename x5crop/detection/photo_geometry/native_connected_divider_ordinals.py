@@ -60,6 +60,7 @@ from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_neighboring_stock import NeighboringStockRead, measure_neighboring_stock, neighboring_stock_plan
+from .native_profile_stock import ProfileStockRead, measure_profile_stock
 from .native_tapered_stock import TaperedStockRead, measure_tapered_gap, measure_tapered_stock
 from .native_paired_strip import (
     PairedStripRead, complete_paired_strip, measure_paired_interiors, measure_terminal_ribbons,
@@ -157,6 +158,7 @@ class ConnectedDividerOrdinalRead:
     exterior_strip: ExteriorStripRead | None = None
     neighboring_stock: NeighboringStockRead | None = None
     tapered_stock: TaperedStockRead | None = None
+    profile_stock: ProfileStockRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -349,8 +351,13 @@ class ConnectedDividerOrdinalRead:
             raise ValueError('terminal height needs independent measured end photos')
         if self.terminal_width is not None and self.bounded_scene_read is None:
             raise ValueError('terminal width needs an independent bounded stock partition')
+        if self.profile_stock is not None and (
+                self.ordered_literal_origins or self.paired_origins or self.terminal_strip_spans or self.raster_contacts
+                or len(self.profile_stock.bands) != len(self.divider_rgb_hex)
+                or self.profile_stock.seed.edge_id != self.stock.observation_id):
+            raise ValueError("the full profile must retain its own sample and every optical wall")
         origins = self.ordered_literal_origins or self.paired_origins or (
-            (self.stock.observation_id,) if self.terminal_strip_spans else ())
+            (self.stock.observation_id,) if self.terminal_strip_spans or self.profile_stock is not None else ())
         if ((self.connected_rails is None) != (self.bounded_scene_read is not None)
                 or self.ordered_literal_origins and self.paired_origins
                 or bool(origins) != (self.bounded_scene_read is not None)
@@ -618,6 +625,14 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     transverse = False
     search_radius = 0
     maximum_gap = template.gap_prior_px.maximum
+
+    def profile_read(earlier=None, earlier_rgb=""):
+        if terminal_stock is not None or replay is not None and replay.profile_stock is None:
+            return None
+        return measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw, measurements, template,
+            GuardedDividerEvidenceWork(work, *scope_work), replay, replay_scene_colors, verify_stock_mask,
+            earlier=earlier, earlier_rgb=earlier_rgb)
+
     if origin is not None:
         face, windows = origin
         identity = face.observation_id
@@ -646,7 +661,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                                                        stripe_intervals=stripe_intervals)
                     transverse = True
                 if not donors:
-                    return None
+                    return profile_read() if not origins else None
                 paired_origins = tuple(band.observation_id for band, _ in donors)
                 donor_bytes = 256*len(donors)
                 if not transverse and len(donors) > 1:
@@ -682,6 +697,8 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         return None
     if replay is None:
         stock_colors = np.concatenate([source[first:past, trace] for trace, first, past in windows])
+    elif replay.profile_stock is not None and origin is not None:
+        stock_colors = _read_rgb(replay.profile_stock.earlier_rgb_hex, (samples,))
     else:
         if (identity, windows, guards) != (replay.stock.observation_id, replay.stock.normal_windows, replay.raw_guards):
             return None
@@ -813,6 +830,11 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
     else:
         cores = _optical_core_intervals(query, spans, short, windows, protect_contacts=bool(literal_origins))
     if not cores:
+        # A complete single edge can be inside a photo. Reuse the full
+        # profile only if no detected gap contains its sampling windows.
+        if origin is not None and not end_spans and not any(
+                a <= min(x for _, x, _ in windows) and max(y for _, _, y in windows) <= b for a, b in spans):
+            return profile_read(stripe_medians, stock.original_rgb_hex)
         return None
     if signed is not None:
         cores = signed.contact_cores(cores, local, short)
