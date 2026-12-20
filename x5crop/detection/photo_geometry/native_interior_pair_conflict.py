@@ -256,13 +256,15 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
     optical = divider.connected_optical
     if not fits or guard <= 0:
         return None, 0
-    chains = (optical.sustained_stock.chains if optical.transverse_shoulders and optical.sustained_stock
+    taper = getattr(optical, 'tapered_stock', None)
+    chains = (taper.chains if taper is not None
+              else optical.sustained_stock.chains if optical.transverse_shoulders and optical.sustained_stock
               else optical.interleaved_chains)
     if not chains:
         return None, 0
     count = len(divider.roles.compartments)
     direction = divider.direction
-    work = 256*count*len(fits)
+    work = (512 if taper is not None else 256)*count*len(fits)
     if work > limit:
         return None, 0
     if (direction != divider.roles.direction or len(chains) != 2 or any(len(row) != count for row in chains)
@@ -277,8 +279,8 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
                 or f.role_bindings[index].observation_id != binding.observation_id for f in fits):
             continue
         ordinal = index//2 if direction > 0 else count-1-index//2
-        for chain in chains:
-            ray = chain[ordinal]
+        extra = () if taper is None else taper.flanks[ordinal]
+        for ray in (chains[0][ordinal], chains[1][ordinal], *extra):
             if all(_misses_cell(index, direction, ray.cell, f.model_full_role_intervals_px[index],
                                 reach, guard) for f in fits):
                 candidates.append((index, binding.observation_id, ray))

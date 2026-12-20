@@ -60,6 +60,7 @@ from .native_stripe_width import StripeWidthRead
 from .native_paired_partition_texture import PairedPartitionTexture, measure_paired_partition_texture
 from .native_paired_roles import paired_scanner_boundaries, paired_scene_parents
 from .native_neighboring_stock import NeighboringStockRead, measure_neighboring_stock, neighboring_stock_plan
+from .native_tapered_stock import TaperedStockRead, measure_tapered_gap, measure_tapered_stock
 from .native_paired_strip import (
     PairedStripRead, complete_paired_strip, measure_paired_interiors, measure_terminal_ribbons,
 )
@@ -155,6 +156,7 @@ class ConnectedDividerOrdinalRead:
     strip_entry: StripEntryRead | None = None
     exterior_strip: ExteriorStripRead | None = None
     neighboring_stock: NeighboringStockRead | None = None
+    tapered_stock: TaperedStockRead | None = None
 
     @property
     def interleaved_chains(self):
@@ -164,6 +166,13 @@ class ConnectedDividerOrdinalRead:
         return tuple(tuple(texture.confirmed[i] for i in row) for row in texture.strip_chain_sites)
 
     def __post_init__(self):
+        if self.tapered_stock is not None and (
+                len(self.ordered_literal_origins) < 2 or self.bounded_scene_read is None
+                or len(self.tapered_stock.gap.cores) != len(self.divider_rgb_hex)
+                or self.neighboring_stock is not None or self.raster_contacts or self.exact_exterior_anchors
+                or self.paired_strip is not None or self.literal_coverage is not None or self.sustained_stock is not None
+                or self.terminal_width is not None or self.terminal_height is not None):
+            raise ValueError("partial interfaces cannot replace a complete optical wall")
         if self.neighboring_stock is not None and (
                 self.paired_origins != (self.stock.observation_id,) or self.bounded_scene_read is None
                 or self.raster_contacts or self.interleaved is not None or self.sustained_stock is not None
@@ -741,8 +750,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         del profile
     if sustained:
         spans = sustained[0]
-    signed = None
-    if len(spans) != template.count - 1 and len(literal_origins) >= 2 and terminal_stock is None:
+    signed = partial = None
+    if (len(spans) == template.count-2 and spans == runs and len(literal_origins) >= 2
+            and not sustained and terminal_stock is None):
+        partial = measure_tapered_gap(source, shape, query, template, runs, windows, stock, bands, all_edges,
+            raw, local, short, maximum_gap, GuardedDividerEvidenceWork(work, *scope_work),
+            None if replay is None else replay.tapered_stock)
+    if partial is None and len(spans) != template.count - 1 and len(literal_origins) >= 2 and terminal_stock is None:
         signed = signed_stripe_plan(runs, tuple(seed for seed, _ in options), edges, raw, template, shape,
                                     windows, maximum_gap, local, GuardedDividerEvidenceWork(work, *scope_work))
         if signed is None:
@@ -771,11 +785,13 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             and not transverse and terminal_stock is None and paired_strip is None):
         neighbors = neighboring_stock_plan(spans, windows, template, shape, local, short, maximum_gap,
                                              GuardedDividerEvidenceWork(work, *scope_work))
-    if neighbors is None and (len(spans) != template.count - 1 - int(separate_leader)
+    if neighbors is None and (len(spans) != template.count - 1 - int(separate_leader) - int(partial is not None)
             or replay is not None and len(replay.divider_rgb_hex) != len(spans)):
         return None
     kernels = optical_compartment_kernels(query)
-    if neighbors is not None:
+    if partial is not None:
+        cores = partial.cores
+    elif neighbors is not None:
         cores = neighbors.cores
     elif sustained:
         cores = sustained[1]
@@ -851,12 +867,12 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
                     raise ValueError("original band colors differ from their wall pixels")
                 if offset:
                     extra_start += len(found)
-        elif paired_origins and all(first <= start < end <= past for _, start, end in windows):
+        elif (paired_origins or partial is not None) and all(first <= start < end <= past for _, start, end in windows):
             raw_windows = windows
         wall = None if classified is None else optical_stock_wall(core, rgb, classified, work,
             include_exact_rails=True, retain_connected_contacts=not guards, original_ray_windows=raw_windows,
             ordinal_raster_contact=bounded_scene and not end_spans and not sustained and interleaved is None,
-            require_complete_ray_windows=bool(paired_origins),
+            require_complete_ray_windows=bool(paired_origins or partial is not None),
             recheck_optical_contacts=scan_end is not None or interleaved is not None,
             paired_ridge=paired_strip is not None, component_ridge=interleaved is not None)
         if wall is None or end_spans and (wall.exact_anchor is None or walls
@@ -876,7 +892,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         walls.append(wall)
         if guards:
             attached_origins += int(index == donor_index)
-        elif paired_origins:
+        elif paired_origins or partial is not None:
             attached_origins += int(bool(raw_windows))
         else:
             attached_origins += int(_seed_attached(face, windows, (first, past), wall, classified, local))
@@ -895,7 +911,7 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             cores = tuple(neighbors.cores[i] for i in neighbors.selected)
             spans = tuple(neighbors.runs[i] for i in neighbors.selected)
         raster_contacts = tuple(wall.contact for wall in walls if isinstance(wall, RasterDividerWall))
-        if paired_strip is not None and raster_contacts:
+        if (paired_strip is not None or partial is not None) and raster_contacts:
             return None
         if raster_contacts and not coherent_raster_contacts(raster_contacts):
             return None
@@ -917,9 +933,9 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
             matched = (stock, cores, divider_rgbs, shape, ceiling.astype(np.int32))
         scene = measure_partition_scene_inventory(source, shape, tuple((wall.first, wall.material) for wall in walls),
             occupancy, query, hull, template, additional, replay=None if replay is None else replay.bounded_scene_read,
-            replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins),
+            replay_colors=replay_scene_colors, retain_wall_contacts=bool(paired_origins or partial is not None),
             include_wall_midpoints=bool(end_spans), separate_leader=separate_leader, matched_stock=matched,
-            extensions=extensions)
+            extensions=extensions, partial=partial)
         if scene is None:
             return None
         scene_read, cells, partition = scene
@@ -935,6 +951,17 @@ def measure_connected_divider_ordinals(source, shape, query, occupancy, edges, r
         positions = guarded_direct_positions(edges, measurements)
         if not reserve_guarded_ordinal_membership(additional, cells, positions):
             return None
+        if partial is not None:
+            measured = measure_tapered_stock(source, shape, query, occupancy, template, stock, partial, walls,
+                divider_rgbs, scene_read, kernels, maximum_gap, additional, None if replay is None else replay.tapered_stock)
+            if measured is None:
+                return None
+            roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
+                tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells), positions,
+                allow_scene_role_refutation=False)
+            read = ConnectedDividerOrdinalRead(stock, stripe_medians, tuple(divider_rgbs), ((), ()), None,
+                bounded_scene_read=scene_read, ordered_literal_origins=literal_origins, tapered_stock=measured)
+            return read, (), partition, roles
         if paired_strip is not None or interleaved is not None:
             if paired_strip is not None and not paired_strip.valid_scene_cells(scene_read, cells):
                 return None

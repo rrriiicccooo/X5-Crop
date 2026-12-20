@@ -1414,7 +1414,8 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 pair = getattr(optical, 'interior_pair', None)
                 if pair is not None and pair.evidence is not None and divider.roles == ordinal_roles:
                     pair_partition = divider
-                if (getattr(optical, 'transverse_shoulders', ()) or getattr(divider, 'interleaved_scene_order', False)) and (
+                if (getattr(optical, 'transverse_shoulders', ()) or getattr(divider, 'interleaved_scene_order', False)
+                        or getattr(optical, 'tapered_stock', None) is not None) and (
                         divider.roles == ordinal_roles):
                     transverse_partition = divider
                 if (getattr(optical, 'strip_departures', None) is not None and optical.strip_departures.faces

@@ -1,0 +1,337 @@
+"""Bound a narrowing signed gap without drawing a material wall across unseen pixels."""
+
+from dataclasses import dataclass, replace
+import math
+
+import numpy as np
+
+from ...domain import FiniteInterval, ObservationId
+from .model import (
+    PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC, SPATIAL_SUPPORT_REGION_COUNT, spatial_support_region_index,
+)
+from .native_aperture_raster import _material_bands
+from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
+from .native_compartment_work import NativeCompartmentStage as Stage
+from .native_film_material import _distance, _strict_interior_windows
+from .native_guarded_scene_rays import GuardedSceneRay
+from .native_material_compartments import NativeCompartmentUnassignedWitness, NativeMaterialPartition
+from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
+from .native_strip_registration import paired_stock_probes
+from .observation_types import BoundaryEdgeMeasurementBasis as Basis, SeparatorBandMeasurementBasis as Band
+from .robust_line_fit import intersect_physical_line_regions, physical_line_region_intersection_work_bound
+from .template_photo_support import native_sequence_projection
+
+
+@dataclass(frozen=True, slots=True)
+class TaperedGap:
+    ordinal: int
+    cores: tuple[tuple[int, int], ...]
+    band_ids: tuple[ObservationId, ObservationId]
+    original_rgb_hex: str
+    paired_bounds: tuple[tuple[int, FiniteInterval], ...]
+    line_bounds: tuple[tuple[float, FiniteInterval], ...]
+    shared: FiniteInterval
+
+    def __post_init__(self):
+        if (not 1 <= self.ordinal <= len(self.cores)+1 or len(self.cores) < 2
+                or len(self.band_ids) != 2 or len(set(self.band_ids)) != 2 or not self.original_rgb_hex
+                or any(a >= b for a, b in self.cores)
+                or any(b >= c for (_, b), (c, _) in zip(self.cores, self.cores[1:]))
+                or len(self.line_bounds) < len(self.paired_bounds)+2
+                or tuple(t for t, _ in self.line_bounds) != tuple(sorted({t for t, _ in self.line_bounds}))
+                or self.line_bounds[0][0] != -.5
+                or any(not self.shared.minimum <= b.minimum < b.maximum <= self.shared.maximum
+                       for _, b in self.line_bounds)
+                or len(self.paired_bounds) < SPATIAL_SUPPORT_REGION_COUNT
+                or tuple(t for t, _ in self.paired_bounds) != tuple(sorted({t for t, _ in self.paired_bounds}))
+                or any(not self.shared.minimum <= b.minimum < b.maximum <= self.shared.maximum
+                       for _, b in self.paired_bounds)):
+            raise ValueError("partial separation requires ordered signed measurements and a shared envelope")
+
+
+@dataclass(frozen=True, slots=True)
+class TaperedStockRead:
+    gap: TaperedGap
+    original_cells: tuple[str, ...]
+    chains: tuple[tuple[GuardedSceneRay, ...], ...]
+    anchors: tuple[StockRailAnchor, ...]
+    kernels: tuple[int, int, int]
+    flanks: tuple[tuple[GuardedSceneRay, ...], ...]
+
+    def __post_init__(self):
+        n = len(self.gap.cores)+2
+        local, broad, short = self.kernels
+        sites = tuple(r for row in (*self.chains, *self.flanks) for r in row)
+        if (len(self.anchors) != n-2 or len(self.chains) != 2 or len(self.original_cells) < 2*n
+                or not 0 < short < local < broad
+                or any(len(a.sides) != 2 or not low-.5 <= a.support.minimum < a.support.maximum <= past-.5
+                       for a, (low, past) in zip(self.anchors, self.gap.cores, strict=True))
+                or len(self.flanks) != n or self.flanks[0] or self.flanks[-1]
+                or any(len(group) > 2 for group in self.flanks)
+                or any(r.ordinal != i or not r.separate_from_stock
+                       for i, group in enumerate(self.flanks, 1) for r in group)
+                or any(tuple(r.ordinal for r in row) != tuple(range(1, n+1)) for row in self.chains)
+                or any(not r.separate_from_stock for row in self.chains for r in row)
+                or len({r.scene_parent_id for r in sites}) != len(sites)
+                or len({r.cell for r in sites}) != len(sites)):
+            raise ValueError("partial gap needs both independent complete photo orders")
+
+
+def _line_extent(projections, first, last):
+    """All admitted lines are affine. Joining upper/lower extremes encloses every line between them."""
+    low, high = math.inf, -math.inf
+    for (a, left), (b, right) in zip(projections, projections[1:]):
+        if b < first or a > last:
+            continue
+        for trace in (max(a, first), min(b, last)):
+            fraction = (trace-a)/(b-a)
+            low = min(low, left.minimum + fraction*(right.minimum-left.minimum))
+            high = max(high, left.maximum + fraction*(right.maximum-left.maximum))
+    return low, high
+
+
+def _shared_extent(rows, projections, transverse, first=-.5, last=None):
+    """Bound each interval up to its midpoint from BOTH raw flanks. Include both outer tips."""
+    slope = math.tan(math.radians(SPEC.maximum_measurable_line_angle_degrees))
+    if last is None:
+        last = transverse-.5
+    if not -.5 <= first <= last <= transverse-.5 or projections[-1][0] != transverse-.5:
+        raise ValueError("partial gap lost the transverse raster")
+    low, high = _line_extent(projections, first, last)
+    for i, (trace, limits) in enumerate(rows):
+        a = max(first, (trace+rows[i-1][0])*.5) if i else first
+        b = min(last, (rows[i+1][0]+trace)*.5) if i+1 < len(rows) else last
+        if a > b:
+            continue
+        drift = max(abs(trace-a), abs(b-trace))*slope
+        low = min(low, limits.minimum-drift)
+        high = max(high, limits.maximum+drift)
+    return FiniteInterval(low, high)
+
+
+def _registered_rays(shape, query, records, edges, raw, work):
+    """The two groupings of one acquisition cannot vote as independent exposures."""
+    traces = query.trace_positions_px
+    origin = None
+    pairs = tuple((edges.get(b.left_edge_observation_id), edges.get(b.right_edge_observation_id)) for b in records)
+    for sign, faces in zip((-1, 1), zip(*pairs, strict=True), strict=True):
+        if (any(f is None or f.polarity != sign or not f.physical_line_region or not f.full_direction_interval_degrees
+                or f.sequence_connection_constraint is not None
+                or len(f.trace_coordinates_px) != len(f.transition_ids) for f in faces)
+                or faces[0].measurement_basis not in (Basis.DIRECT_TRACE, Basis.DIRECT_WITH_AGGREGATE)
+                or faces[1].measurement_basis != Basis.CROSS_HEIGHT_AGGREGATE):
+            return ()
+        regions = tuple(f.physical_line_region for f in faces)
+        cost = physical_line_region_intersection_work_bound(*(len(r.vertices) for r in regions))
+        if (not work.reserve(Stage.STOCK_STRIP_PROFILE, 128*sum(cost.values()),
+                             8192+512*cost["scratch_vertex_bound"])
+                or intersect_physical_line_regions(*regions) is None):
+            return ()
+        for f in faces:
+            for key, t in zip(f.transition_ids, f.trace_coordinates_px, strict=True):
+                point = raw.get(key)
+                if (point is None or point.transition_id != key or not point.query_id
+                        or origin is not None and point.query_id != origin
+                        or point.polarity != sign or t not in traces or point.trace_coordinate_px != t):
+                    return ()
+                origin = point.query_id
+    result, common = [], set(traces)
+    for b in records:
+        rows = _strict_interior_windows(shape, b, edges, raw, 0)
+        if (len(rows)*2 != len(b.transition_ids)
+                or {k for a, z, *_ in rows for k in (a, z)} != set(b.transition_ids)
+                or len({spatial_support_region_index(traces, t) for _, _, t, *_ in rows})
+                   != SPATIAL_SUPPORT_REGION_COUNT):
+            return ()
+        result.extend(rows)
+        common.intersection_update(t for _, _, t, *_ in rows)
+    return tuple(result) if len({spatial_support_region_index(traces, t) for t in common}) >= 2 else ()
+
+
+def _original_bounds(records, edges, raw, domain):
+    """Also protect unpaired peaks and the entire marginal and joint line families."""
+    spans = []
+    for b in records:
+        for key in (b.left_edge_observation_id, b.right_edge_observation_id):
+            edge = edges[key]
+            spans.extend(raw[k].physical_position_interval_px for k in edge.transition_ids
+                         if domain.contains(raw[k].trace_coordinate_px))
+            for p in (edge.full_position_interval_px, edge.effective_full_position_interval_px,
+                      edge.position_protection_interval_px):
+                if p is not None:
+                    spans.append(native_sequence_projection(p, edge.full_direction_interval_degrees,
+                                                           edge.reference_trace_px, edge.physical_line_region, domain))
+    return FiniteInterval(min(s.minimum for s in spans), max(s.maximum for s in spans))
+
+
+def measure_tapered_gap(source, shape, query, template, runs, windows, stock, bands, edges, raw,
+                        local, short, maximum_gap, work, replay):
+    """Only one longer interval may remain, with one direct pair and its aggregate measurement."""
+    n = template.count
+    if n < 4 or len(runs) != n-2 or template.direction != 1:
+        return None
+    units = n + len(raw) + len(windows) + sum(1+len(b.transition_ids) for b in bands)
+    live = 16384+512*units
+    if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+256*units*(1+len(query.trace_positions_px)), live):
+        return None
+    cores = paired_stock_probes(runs, windows, local, short)
+    width = template.frame_width_px
+    if not cores or cores[0][0] <= 0 or cores[-1][1] >= shape[0]:
+        return None
+    extra = [(i, a, b) for i, (a, b) in enumerate(zip((0, *(z for _, z in cores)),
+             (*(x for x, _ in cores), shape[0]), strict=True), 1) if b-a >= 2*width.minimum]
+    if len(extra) != 1:
+        return None
+    ordinal, start, stop = extra[0]
+    observed = [b for b in _material_bands(bands) if b.left_edge_observation_id in edges
+                and start+width.minimum <= edges[b.left_edge_observation_id].canonical_position_px <= stop-width.minimum]
+    found = {b.measurement_basis: b for b in observed}
+    if (len(observed) != 2 or set(found) != {Band.DIRECT_TRACE, Band.CROSS_HEIGHT_AGGREGATE}
+            or any(not 0 < b.gap_interval_px.minimum <= b.gap_interval_px.maximum <= maximum_gap for b in observed)):
+        return None
+    records = (found[Band.DIRECT_TRACE], found[Band.CROSS_HEIGHT_AGGREGATE])
+    rows = _registered_rays(shape, query, records, edges, raw, work)
+    if not rows:
+        return None
+    size = sum(z-a for _, _, _, a, z in rows)
+    keep = 8192+12*size+512*(len(rows)+n)
+    if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+(256+64*len(stock.planes))*size,
+                        live+keep+(512+32*len(stock.planes))*size, retain=keep):
+        return None
+    if source is None:
+        values = _read_rgb(replay.gap.original_rgb_hex, (size,))
+    else:
+        values = np.concatenate([source[a:z, t] for _, _, t, a, z in rows])
+    hull = np.asarray(stock.planes)
+    limits, seen = {}, {}
+    offset = 0
+    for left, right, t, a, z in rows:
+        patch = values[offset:offset+z-a]
+        offset += z-a
+        if (_distance(np.median(patch, axis=0)[None], hull)[0] != 0
+                or not np.any(_distance(patch, hull) == 0)):
+            return None
+        if t in seen:
+            x, y, prev = seen[t]
+            lo, hi = max(a, x), min(z, y)
+            if lo >= hi or not np.array_equal(prev[lo-x:hi-x], patch[lo-a:hi-a]):
+                return None
+        seen[t] = a, z, patch
+        lo, hi = raw[left].physical_position_interval_px.minimum, raw[right].physical_position_interval_px.maximum
+        if t in limits:
+            lo, hi = min(lo, limits[t].minimum), max(hi, limits[t].maximum)
+        limits[t] = FiniteInterval(lo, hi)
+    bounds = tuple(sorted(limits.items()))
+    sites = sum(32 + len(edges[k].transition_ids) + len(edges[k].physical_line_region.vertices)
+                for b in records for k in (b.left_edge_observation_id, b.right_edge_observation_id))
+    traces = (-.5, *query.trace_positions_px, shape[1]-.5)
+    if not work.reserve(Stage.STOCK_STRIP_PROFILE, 8192+256*sites*len(traces),
+                        live+1024*sites+512*len(traces), retain=512*len(traces)):
+        return None
+    original = tuple((t, _original_bounds(records, edges, raw, FiniteInterval.exact(t))) for t in traces)
+    shared = _shared_extent(bounds, original, shape[1])
+    if not start < shared.minimum < shared.maximum < stop or shared.maximum-shared.minimum > maximum_gap:
+        return None
+    return TaperedGap(ordinal, cores, tuple(b.observation_id for b in records), _rgb_bytes(values), bounds, original, shared)
+
+
+def split_tapered_interval(geometry, gap, cells, transverse, work):
+    """Keep the measured raster intact. No witness in the possible overlap belongs to just one photo."""
+    parts, index = geometry.compartments, gap.ordinal-1
+    if len(parts) != len(gap.cores)+1:
+        return None
+    original = parts[index]
+    margin = gap.shared
+    if not original.source_normal_extent_px.minimum < margin.minimum < margin.maximum < original.source_normal_extent_px.maximum:
+        return None
+    units = len(cells)+sum(len(p.original_trace_bounds) for p in parts)
+    keep = 8192+512*units
+    spans = len(gap.paired_bounds)+len(gap.line_bounds)
+    if not work.reserve(Stage.APERTURE_COMPONENTS, 8192+128*units+128*spans*len(original.witness_indices),
+                        2*keep, retain=keep):
+        return None
+    witnesses = ([], [])
+    missing = []
+    for i in original.witness_indices:
+        box = cells[i][1]
+        if box.bottom-.5 < margin.minimum or box.top-.5 > margin.maximum:
+            local = margin
+        else:
+            local = _shared_extent(gap.paired_bounds, gap.line_bounds, transverse, box.left-.5, box.right-.5)
+        if box.bottom-.5 < local.minimum:
+            witnesses[0].append(i)
+        elif box.top-.5 > local.maximum:
+            witnesses[1].append(i)
+        else:
+            missing.append(NativeCompartmentUnassignedWitness(i, (gap.ordinal, gap.ordinal+1)))
+    for row in geometry.unassigned:
+        # An unresolved contact with a real wall cannot be assigned to the
+        # new interface. Preserve its side using the entire original cell.
+        ids = []
+        for ordinal in row.intersected_ordinals:
+            if ordinal == gap.ordinal:
+                box = cells[row.witness_index][1]
+                if box.top-.5 <= margin.maximum and box.bottom-.5 >= margin.minimum:
+                    return None
+                ids.append(ordinal+int(box.top-.5 > margin.maximum))
+            else:
+                ids.append(ordinal+int(ordinal > gap.ordinal))
+        missing.append(replace(row, intersected_ordinals=tuple(ids)))
+    def half(right):
+        def limit(b):
+            return FiniteInterval(margin.minimum, b.maximum) if right else FiniteInterval(b.minimum, margin.maximum)
+        return replace(original, ordinal=gap.ordinal+int(right), witness_indices=tuple(witnesses[right]),
+                       source_normal_extent_px=limit(original.source_normal_extent_px),
+                       original_trace_bounds=tuple((t, limit(b)) for t, b in original.original_trace_bounds))
+    expanded = (*parts[:index], half(False), half(True),
+                *(replace(p, ordinal=p.ordinal+1) for p in parts[index+1:]))
+    return NativeMaterialPartition(expanded, tuple(sorted(missing, key=lambda m: m.witness_index)))
+
+
+def _separate_from_neighbor(ray, chains, ordinal, width, guard, transverse):
+    """A secondary site beside an incomplete gap cannot rely on a wall that was never measured."""
+    if ray.ordinal not in (ordinal, ordinal+1):
+        return True
+    angle = math.radians(SPEC.maximum_measurable_line_angle_degrees)
+    for chain in chains:
+        a, b = ((ray.cell, chain[ordinal].cell) if ray.ordinal == ordinal
+                else (chain[ordinal-1].cell, ray.cell))
+        drift = sum(max(abs(box.left-transverse*.5), abs(box.right-transverse*.5))
+                    for box in (a, b))*math.tan(angle)
+        if b.top-a.bottom <= width.maximum/math.cos(angle)+drift+2*guard+1e-7:
+            return False
+    return True
+
+
+def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap, walls, blocks,
+                           inventory, kernels, maximum_gap, work, replay):
+    """Spread the search across the strip. Neither search centers nor a chain alone can assign an edge."""
+    count, width = template.count, template.frame_width_px.minimum
+    start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
+    stop = gap.cores[-1][1]+width*(1+int(gap.ordinal == count-1))
+    step = (stop-start)/(count-1)
+    windows = tuple((start+i*step-maximum_gap, start+i*step+maximum_gap) for i in range(count))
+    keep = 8192+4096*count
+    sites = occupancy.occupied_cell_count
+    if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+sites*(512+32*sites.bit_length()+32*count),
+                        keep+1024*sites, retain=keep):
+        return None
+    extra = []
+    measured = measure_stock_chains(source, shape, query, occupancy, template, stock, gap.cores, walls,
+        blocks, inventory, kernels, work, replay, windows, center_radius=maximum_gap, flank_reads=extra)
+    if measured is None:
+        return None
+    used = {r.scene_parent_id for chain in measured[1] for r in chain}
+    eligible = tuple(r for r in extra if 1 < r.ordinal < count and _separate_from_neighbor(
+        r, measured[1], gap.ordinal, template.frame_width_px, kernels[0]//2, shape[1]))
+    flanks = []
+    for i in range(1, count+1):
+        group = []
+        for side in (False, True):
+            possible = (r for r in eligible if r.ordinal == i and r.scene_parent_id not in used)
+            ray = min(possible, key=lambda r: -r.cell.top if side else r.cell.bottom, default=None)
+            if ray is not None:
+                used.add(ray.scene_parent_id)
+                group.append(ray)
+        flanks.append(tuple(group))
+    return TaperedStockRead(gap, *measured, kernels, tuple(flanks))

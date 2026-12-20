@@ -47,7 +47,7 @@ def _scene_representatives(geometry, cells, footprints, traces):
     return tuple(result)
 
 
-def _shared_wall_cells(geometry, cells, verified, barriers, work):
+def _shared_wall_cells(geometry, cells, verified, barriers, work, partial=None):
     """A cell touching one wall and one open side is uncertain for both photos."""
     size = len(geometry.unassigned)
     count = len(barriers)
@@ -62,6 +62,11 @@ def _shared_wall_cells(geometry, cells, verified, barriers, work):
         box = cells[row.witness_index][1]
         touched = tuple(i for i, (first, mask) in enumerate(barriers, 1)
                         if box.top < first + len(mask) and first < box.bottom)
+        if partial is not None:
+            if not touched and row.intersected_ordinals == (partial.ordinal, partial.ordinal+1):
+                shared.append((row.witness_index, partial.ordinal))
+                continue
+            touched = tuple(i+int(i >= partial.ordinal) for i in touched)
         if (len(touched) != 1 or len(row.intersected_ordinals) != 1
                 or row.intersected_ordinals[0] not in (touched[0], touched[0] + 1)):
             return None
@@ -105,7 +110,7 @@ def _retain_measured_scenes(geometry, cells, indices, observed, work, shared=())
 def measure_partition_scene_inventory(source, shape, barriers, occupancy, query, planes, template, work, *,
                                       replay=None, replay_colors=None, retain_wall_contacts=False,
                                       include_wall_midpoints=False, separate_leader=False, matched_stock=None,
-                                      extensions=()):
+                                      extensions=(), partial=None):
     """Read all uncertain cells and confirm independent scenes within each proved compartment."""
     if not reserve_scene_inventory(work, occupancy.occupied_cell_count + len(extensions), retain_inventory=True):
         return None
@@ -122,7 +127,10 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
     if include_wall_midpoints:
         wall_traces = tuple(sorted((*traces, *((a+b)//2 for a, b in zip(traces, traces[1:]) if b-a > 1))))
     geometry = observe_material_partition(shape, barriers, wall_traces, footprints,
-        trace_guard_px=1, expected_photo_count=count, work_budget=work)
+        trace_guard_px=1, expected_photo_count=count-int(partial is not None), work_budget=work)
+    if geometry is not None and partial is not None:
+        from .native_tapered_stock import split_tapered_interval
+        geometry = split_tapered_interval(geometry, partial, cells, shape[1], work)
     if geometry is None:
         return None
     visits = 8192 + 128 * len(cells) + 4096 * count
@@ -165,7 +173,7 @@ def measure_partition_scene_inventory(source, shape, barriers, occupancy, query,
     if any(cells[index] in verified for index in ambiguous):
         if not retain_wall_contacts:
             return None
-        shared = _shared_wall_cells(geometry, cells, verified, barriers, work)
+        shared = _shared_wall_cells(geometry, cells, verified, barriers, work, partial)
         if not shared:
             return None
     missing = {divmod(i, SPATIAL_SUPPORT_REGION_COUNT) for i, bank in enumerate(representatives)

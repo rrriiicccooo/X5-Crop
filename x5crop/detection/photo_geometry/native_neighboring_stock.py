@@ -130,15 +130,28 @@ def _two_chains(rays, count, width, transverse, guard):
 def measure_neighboring_stock(source, shape, query, occupancy, template, stock, plan, walls, blocks,
                               inventory, kernels, gap, work, replay):
     """Two independent whole-cell orders must contradict every later partition, in sequence."""
+    windows = _scene_windows(plan, template.frame_width_px, gap, shape[0], kernels[0]//2)
+    measured = measure_stock_chains(source, shape, query, occupancy, template, stock, plan.cores, walls,
+                                    blocks, inventory, kernels, work, replay, windows)
+    if measured is None:
+        return None
+    other = tuple(block for i, block in enumerate(blocks) if i not in plan.selected)
+    return NeighboringStockRead(plan, other, *measured, kernels)
+
+
+def measure_stock_chains(source, shape, query, occupancy, template, stock, cores, walls, blocks,
+                         inventory, kernels, work, replay, windows, *, center_radius=None,
+                         flank_reads=None):
+    """Verify two ordered series with distinct parents using only the actual optical walls."""
     local, broad, _ = kernels
     guard = local//2
     width, count = template.frame_width_px, template.count
     n = occupancy.occupied_cell_count
     traces = query.trace_positions_px
     parts = inventory.geometry.compartments
-    if len(parts) != count or len(walls) != len(plan.cores) or any(len(w.sides) != 2 for w in walls):
+    if len(parts) != count or len(walls) != len(cores) or any(len(w.sides) != 2 for w in walls):
         return None
-    sites = tuple((b-a)*shape[1] for a, b in plan.cores)
+    sites = tuple((b-a)*shape[1] for a, b in cores)
     retain = 8192+4096*count+2048*len(walls)
     live = 32768+1024*n+4096*count
     if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 16384+512*sum(sites)+256*n*(len(traces)+count),
@@ -147,21 +160,39 @@ def measure_neighboring_stock(source, shape, query, occupancy, template, stock, 
     limits = _rail_limits(walls, blocks, shape[1], local, broad)
     if limits is None:
         return None
-    palettes = _stock_envelopes(query, shape, stock, plan.cores, blocks, work, previous_live_bytes=live)
+    palettes = _stock_envelopes(query, shape, stock, cores, blocks, work, previous_live_bytes=live)
     if palettes is None:
         return None
     planes, floor, _ = palettes
     cells = _scene_candidate_cells(occupancy, (), query, source_limits=(0, shape[0]))
     batch = []
-    windows = _scene_windows(plan, width, gap, shape[0], guard)
+    extra = []
     for part, (low, high) in zip(parts, windows, strict=True):
+        flanks = {}
         for i in part.witness_indices:
             parent, box = cells[i]
+            trace = (box.left+box.right-1)//2
+            if center_radius is not None and abs(trace-shape[1]*.5) > center_radius:
+                continue
             if low < box.top and box.bottom < high:
-                trace = (box.left+box.right-1)//2
                 batch.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
+            if flank_reads is not None and 1 < part.ordinal < count:
+                span = part.source_normal_extent_px
+                if span.minimum+guard < box.top-.5 and box.bottom-.5 < span.maximum-guard:
+                    for side, position in ((False, box.top), (True, -box.bottom)):
+                        key = trace, side
+                        if key not in flanks or position < flanks[key][0]:
+                            flanks[key] = position, i
+        if flanks:
+            for i in sorted({i for _, i in flanks.values()}):
+                parent, box = cells[i]
+                if low < box.top and box.bottom < high:
+                    continue
+                trace = (box.left+box.right-1)//2
+                extra.append((part.ordinal, trace, parent, box, spatial_support_region_index(traces, trace)))
     if len({row[0] for row in batch}) != count:
         return None
+    batch.extend(extra)
     areas = [b.width*b.height for _, _, _, b, _ in batch]
     if not work.reserve(Stage.INTERIOR_SCENE_READ, 8192+256*sum(areas), live+512*max(areas)):
         return None
@@ -172,9 +203,13 @@ def measure_neighboring_stock(source, shape, query, occupancy, template, stock, 
     if readings is None:
         return None
     samples, rays = readings
+    if flank_reads is not None:
+        flank_reads.extend(rays)
+    if extra:
+        frontier = {b for _, _, _, b, _ in extra}
+        rays = tuple(r for r in rays if r.cell not in frontier)
     chains = _two_chains(rays, count, width, shape[1], guard)
     if not chains:
         return None
-    other = tuple(block for i, block in enumerate(blocks) if i not in plan.selected)
     anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
-    return NeighboringStockRead(plan, other, samples, chains, anchors, kernels)
+    return samples, chains, anchors

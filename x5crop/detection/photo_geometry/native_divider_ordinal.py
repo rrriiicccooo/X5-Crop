@@ -393,6 +393,18 @@ class DividerOrdinalMeasurement:
         optical = self.clipped_optical if self.clipped_optical is not None else self.connected_optical
         literal = None if self.connected_optical is None else self.connected_optical.literal_coverage
         reserved = None if literal is None else literal.reserved
+        tapered = None if self.connected_optical is None else self.connected_optical.tapered_stock
+        if tapered is not None:
+            i = tapered.gap.ordinal
+            if len(self.partition.compartments) != len(tapered.gap.cores)+2:
+                raise ValueError("partial gap lost its two measured photos")
+            a, b = self.partition.compartments[i-1:i+1]
+            if (self.roles != NativeOrdinalRoleEvidence(1, self.partition.compartments,
+                    self.roles.original_witnesses, self.roles.original_scene_parents, self.roles.raw_position_records,
+                    allow_scene_role_refutation=False)
+                    or a.source_normal_extent_px.maximum < tapered.gap.shared.maximum
+                    or b.source_normal_extent_px.minimum > tapered.gap.shared.minimum):
+                raise ValueError("a partial measurement cannot remove either side of the shared area")
         if self.roles.reserved_prefix != (reserved is not None):
             raise ValueError('reserved prefix lost its original scan and signed terminal proof')
         scene = self.single_scene
@@ -529,7 +541,8 @@ class DividerOrdinalMeasurement:
                 or self.roles.require_all_terminal_regions != bool(
                     (self.paired_scenes or scene) and self.roles.verified_terminal_scenes)
                 or self.roles.complete_optical_compartments != (self.clipped_optical is not None)
-                or (len(self.dividers) if optical is None else len(optical.divider_rgb_hex)+int(reserved is not None))
+                or (len(self.dividers) if optical is None else
+                    len(optical.divider_rgb_hex)+int(reserved is not None)+int(tapered is not None))
                     != len(self.partition.compartments) - 1
                 or optical is not None and (self.dividers or self.stripe_medians_hex or self.roles.allow_scene_role_refutation)
                 or self.connected_optical is not None and (self.roles.verified_terminal_scenes and (
