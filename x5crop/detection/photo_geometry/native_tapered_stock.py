@@ -364,7 +364,7 @@ def _separate_from_neighbor(ray, chains, ordinal, width, guard, transverse):
 
 
 def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap, walls, blocks,
-                           inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw):
+                           inventory, kernels, maximum_gap, work, replay, *, bands, edges, raw, measurements):
     """Spread the search across the strip. Neither search centers nor a chain alone can assign an edge."""
     count, width = template.count, template.frame_width_px.minimum
     start = gap.cores[0][0]-width*(1+int(gap.ordinal == 1))
@@ -387,6 +387,7 @@ def measure_tapered_stock(source, shape, query, occupancy, template, stock, gap,
     faces = measure_tapered_faces(source, shape, query, gap, bands, edges, raw, kernels,
                                   stock, measured.rail_limits, work, None if replay is None else replay.faces)
     terminals = () if faces is None or not faces.confirmed else measure_stock_ends(
-        source, shape, query, width, edges, raw, stock, measured.rail_limits, kernels, chains, work, replay)
+        source, shape, query, width, edges, raw, stock, measured.rail_limits, kernels, chains, work, replay,
+        measurements=measurements)
     return TaperedStockRead(gap, measured.samples, chains, measured.anchors, kernels, flanks,
                             measured.wall_scenes, faces, terminals)

@@ -1,6 +1,6 @@
 """Identify the scanner-facing side of continuous stock without locating a hidden photo edge."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -11,6 +11,7 @@ from .model import BoundaryEvidenceState, NATIVE_CODE, SPATIAL_SUPPORT_REGION_CO
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_film_material import _distance
 from .native_material_compartments import NativeCompartmentRoleRefutation
+from .native_stock_photo_contact import StockPhotoContact, measure_photo_contact
 from .native_terminal_content import project_role_at_cell, raw_role_projection_regions
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
 from .template_model import SequenceBindingUse
@@ -21,9 +22,11 @@ class StockEndFace:
     high: bool
     edge_id: ObservationId
     stock: Box
+    photo_contact: StockPhotoContact | None = None
 
     def __post_init__(self):
-        if not isinstance(self.edge_id, ObservationId) or not self.stock.valid():
+        if (not isinstance(self.edge_id, ObservationId) or not self.stock.valid()
+                or self.photo_contact is not None and self.photo_contact.line.observation_id == self.edge_id):
             raise ValueError("an exterior face requires a registered edge and solid original stock")
 
 
@@ -177,7 +180,8 @@ def _face(high, identity, length, first_trace, center, kernels, barrier):
     return StockEndFace(high, identity, Box(left, a, right, b))
 
 
-def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, kernels, chains, work, replay):
+def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, kernels, chains, work, replay,
+                       *, measurements=()):
     from .native_clipped_optical_ordinals import _read_rgb, _rgb_bytes
 
     length, transverse = shape
@@ -226,6 +230,11 @@ def measure_stock_ends(source, shape, query, width, edges, raw, stock, rails, ke
         face = None
         if barrier is not None and _photo_side(pixels, barrier, peaks, rays, high, length, traces[0], hull, rails, kernels):
             face = _face(high, identity, length, traces[0], (transverse-1)*.5, kernels, barrier)
+            if face is not None and measurements:
+                contact = measure_photo_contact(face, pixels, length, barrier, query, measurements, edges, raw,
+                                                rays, hull, rails, kernels, work, memory)
+                if contact is not None:
+                    face = replace(face, photo_contact=contact)
         reads.append(StockEndRead(high, identity, _rgb_bytes(pixels), face))
     return tuple(reads)
 

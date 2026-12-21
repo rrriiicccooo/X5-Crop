@@ -2294,6 +2294,16 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 return result()
             work = replace(work, native_grid_input_scan_bound=work.native_grid_input_scan_bound + checks)
             compartment_grid_bounds, terminal_width = end_partition.terminal_grid_inputs(fit)
+        stock_context = None
+        if any(f.photo_contact is not None for f in getattr(ordinal_roles, "stock_end_faces", ())):
+            from .native_stock_photo_contact import grid_contact_scan_bound
+            checks = grid_contact_scan_bound(fit, phase_input, variants, ordinal_roles.stock_end_faces)
+            if current_work_units() + pending_work + checks > available_work_units:
+                gaps.append(PhaseMemberOutputGap.WORK_BOUND_EXCEEDED)
+                detail = "terminal contact Grid input work bound exceeded"
+                return result()
+            work = replace(work, native_grid_input_scan_bound=work.native_grid_input_scan_bound + checks)
+            stock_context = phase_input, variants
         projection_bound = native_grid_work_bound(len(fit.role_bindings), len(compartment_grid_bounds))
         if (current_work_units() + pending_work
                 + projection_bound + len(ordinals) * 3 > available_work_units):
@@ -2301,7 +2311,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             detail = "native/Grid association projection work bound exceeded"
             return result()
         native_grid = assess_native_grid_association(assessed, width, compartment_bounds=compartment_grid_bounds,
-                                                     terminal_width=terminal_width)
+                                                     terminal_width=terminal_width, stock_context=stock_context)
         applied_compartment_count = len(native_grid.native_compartment_bounds)
         work = replace(work, native_grid_relation_check_count=len(ordinals),
             native_grid_projection_work_bound=native_grid_member_work_bound(assessed, width, native_grid),

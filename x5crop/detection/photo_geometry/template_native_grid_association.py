@@ -71,6 +71,30 @@ class NativeGridBoundarySource:
 
 
 @dataclass(frozen=True)
+class StockGridProjection:
+    """Retain the original joint projection and the independently read terminal response."""
+    model_gap_px: FiniteInterval
+    model_representative_px: float
+    response_px: FiniteInterval
+
+    def envelope(self, end, start):
+        low = end.basis == NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
+        anchor, neighbour = (end, start) if low else (start, end)
+        full, response = anchor.native_full_interval_px, self.response_px
+        if (anchor.basis != NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
+                or neighbour.basis != NativeGridBoundaryBasis.GRID
+                or not math.isfinite(self.model_representative_px)
+                or not full.minimum <= response.minimum <= response.maximum <= full.maximum):
+            raise ValueError("stock residual requires the original anchor and its opposite Grid neighbour")
+        # M = original model anchor, R = measured face, with the very
+        # same W on either side. Keep zero and every possible M-R, with
+        # the opposite sign at the far end. Never narrow a model gap.
+        a, b = full.minimum-response.maximum, full.maximum-response.minimum
+        first, last = (a, b) if low else (-b, -a)
+        return FiniteInterval(self.model_gap_px.minimum+first, self.model_gap_px.maximum+last)
+
+
+@dataclass(frozen=True)
 class NativeGridGapFact:
     relation_ordinal: int
     end: NativeGridBoundarySource
@@ -78,6 +102,7 @@ class NativeGridGapFact:
     signed_gap_interval_px: FiniteInterval | None
     canonical_signed_gap_px: float
     joint_system_feasible: bool | None
+    stock_projection: StockGridProjection | None = None
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
@@ -91,13 +116,18 @@ class NativeGridGapFact:
             raise ValueError("native/Grid gap lost its physical relation or projection")
         authorized = self.end.coordinate_authorized and self.next_start.coordinate_authorized
         interval = self.signed_gap_interval_px
+        stock = self.stock_projection
+        if stock is not None and (not authorized or interval != stock.envelope(self.end, self.next_start)):
+            raise ValueError("terminal gap lost the original model or the measured response")
         state = EvidenceState.UNAVAILABLE
         if authorized:
             if self.joint_system_feasible is False or interval is not None and interval.maximum < -_EPSILON:
                 state = EvidenceState.CONTRADICTED
             elif (interval is not None and interval.minimum >= -_EPSILON
                     and self.canonical_signed_gap_px >= -_EPSILON
-                    and interval.contains(self.canonical_signed_gap_px, epsilon=_EPSILON)):
+                    and interval.contains(self.canonical_signed_gap_px, epsilon=_EPSILON)
+                    and (stock is None or (stock.model_representative_px >= -_EPSILON
+                         and stock.model_gap_px.contains(stock.model_representative_px, epsilon=_EPSILON)))):
                 state = EvidenceState.SUPPORTED
         object.__setattr__(self, "state", state)
 
@@ -172,10 +202,25 @@ class NativeGridAssociationProof:
     uncompiled_grid_anchor_role_indices: tuple[int, ...] = ()
     native_compartment_bounds: tuple[NativeCompartmentGridBound, ...] = ()
     terminal_width: NativeCompartmentWidthEvidence | None = None
+    stock_contacts: tuple[tuple[int, ObservationId, FiniteInterval], ...] = ()
     state: EvidenceState = field(init=False)
 
     def __post_init__(self) -> None:
         ordinals = tuple(f.relation_ordinal for f in self.facts)
+        if (len(self.stock_contacts) > 2 or tuple(i for i, *_ in self.stock_contacts)
+                != tuple(sorted({i for i, *_ in self.stock_contacts}))
+                or any(type(i) is not int or i < 0 or not isinstance(key, ObservationId)
+                       or not isinstance(span, FiniteInterval) or i in self.unqualified_native_role_indices
+                       for i, key, span in self.stock_contacts)):
+            raise ValueError("native/Grid contact changed its registered terminal")
+        for fact in self.facts:
+            for source in (fact.end, fact.next_start):
+                if source.basis != NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH or not fact.joint_system_feasible:
+                    continue
+                contact = next((span for i, identity, span in self.stock_contacts
+                                if (i, identity) == (source.native_role_index, source.observation_id)), None)
+                if contact != (None if fact.stock_projection is None else fact.stock_projection.response_px):
+                    raise ValueError("native/Grid gap changed the measured side of its anchor")
         inferred = any(s.basis == NativeGridBoundaryBasis.TERMINAL_WIDTH
                        for f in self.facts for s in (f.end, f.next_start))
         if inferred != (self.terminal_width is not None) or inferred and (
@@ -223,7 +268,7 @@ class NativeGridAssociationProof:
         width = source_frame_width_authority
         return self.input_fingerprint == _input_fingerprint(
             phase, width, self.native_compartment_bounds, self.terminal_width,
-            _qualified_global(phase), width is not None and width.matches_placement(phase.best))
+            _qualified_global(phase), width is not None and width.matches_placement(phase.best), self.stock_contacts)
 
 
 def _qualified_global(phase):
@@ -232,7 +277,7 @@ def _qualified_global(phase):
             and global_lattice_authority_matches_fit(authority, phase.best) else None)
 
 
-def _input_fingerprint(phase, width, compartment_bounds, terminal_width, global_authority, width_matches):
+def _input_fingerprint(phase, width, compartment_bounds, terminal_width, global_authority, width_matches, contacts=()):
     fit = phase.best
     grid = phase.calibrated_nominal_grid_evidence
     direct = phase.direct_role_binding_authority
@@ -257,6 +302,10 @@ def _input_fingerprint(phase, width, compartment_bounds, terminal_width, global_
     payload = key if not compartment_bounds else (*key, compartment_bounds)
     if terminal_width is not None:
         payload = (*payload, terminal_width)
+    if contacts:
+        payload = (*payload, contacts, tuple(fit.role_bindings[i] for i, _, _ in contacts),
+                   tuple(f for f in direct.facts if any(f.role_index == i for i, _, _ in contacts))
+                   if direct is not None else None)
     return sha256(repr(payload).encode("utf-8")).hexdigest()
 
 
@@ -294,7 +343,7 @@ def native_grid_bytes_bound(role_count: int, compartment_count: int = 0) -> int:
     return 8192 + 512 * role_count * (role_count + 10) + 512 * role_count * compartment_count
 
 
-def _grid_qualification(phase, global_authority, facts):
+def _grid_qualification(phase, global_authority, facts, contacts):
     fit = phase.best
     state = fit.calibrated_nominal_grid_fit_state
     evidence = phase.calibrated_nominal_grid_evidence
@@ -322,7 +371,7 @@ def _grid_qualification(phase, global_authority, facts):
     required.update(uncompiled)
     missing = tuple(sorted(i for i in required if not (i in facts and fit.role_bindings[i] is not None
                and facts[i].observation_id == fit.role_bindings[i].observation_id
-               and facts[i].has_unconditional_coordinate_authority)))
+               and (facts[i].has_unconditional_coordinate_authority or i in contacts))))
     if global_authority is None and not nominal_supported:
         failure = (evidence.failure_kind.value if evidence is not None and evidence.failure_kind is not None
                    else "nominal_grid_state_missing" if state is None else "nominal_grid_identity_unqualified")
@@ -331,7 +380,7 @@ def _grid_qualification(phase, global_authority, facts):
             if missing else (True, None, (), ()))
 
 
-def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds, global_authority):
+def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds, global_authority, contacts):
     """Keep native coordinates and their existing physical relations together.
 
     Native/local variables never constrain their model roles. A complete
@@ -345,7 +394,7 @@ def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds
     system, roles = sequence_feasible_system(fit, global_authority)
     authorized = {i for i, b in enumerate(fit.role_bindings) if b is not None
         and i in facts_by_role and facts_by_role[i].observation_id == b.observation_id
-        and facts_by_role[i].has_unconditional_coordinate_authority}
+        and (facts_by_role[i].has_unconditional_coordinate_authority or i in contacts)}
     shared = {fit.role_bindings[i].observation_id: i for i in anchors}
     by_id = {b.observation_id: b for b in fit.role_bindings if b is not None}
     native_ids = tuple(dict.fromkeys(b.observation_id for i, b in enumerate(fit.role_bindings)
@@ -401,7 +450,7 @@ def _independent_native_system(phase, anchors, facts_by_role, compartment_bounds
 
 
 def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_authority=None, *,
-                                   compartment_bounds=(), terminal_width=None):
+                                   compartment_bounds=(), terminal_width=None, stock_context=None):
     """Project a conservative actual gap without assuming its desired sign."""
     fit = phase.best
     if fit is None:
@@ -417,12 +466,17 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
     native_ids = independent_constraints = ()
     direct = phase.direct_role_binding_authority
     facts_by_role = {} if direct is None else {f.role_index: f for f in direct.facts}
+    stock_contacts = ()
+    if stock_context is not None:
+        from .native_stock_photo_contact import grid_end_contacts
+        stock_contacts = grid_end_contacts(phase, *stock_context)
+    contacts = {i: span for i, _, span in stock_contacts}
     global_authority = _qualified_global(phase)
     grid_authorized, grid_failure, unqualified_anchors, uncompiled_anchors = _grid_qualification(
-        phase, global_authority, facts_by_role)
+        phase, global_authority, facts_by_role, contacts)
     unqualified_native = tuple(i for i, b in enumerate(fit.role_bindings) if b is not None
         and (i not in facts_by_role or facts_by_role[i].observation_id != b.observation_id
-             or not facts_by_role[i].has_unconditional_coordinate_authority))
+             or not (facts_by_role[i].has_unconditional_coordinate_authority or i in contacts)))
     anchors = set()
     nominal = fit.calibrated_nominal_grid_fit_state
     if nominal is not None:
@@ -452,7 +506,7 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
         native_index = index if binding is not None else index ^ 1
         native = fit.role_bindings[native_index]
         fact = facts_by_role.get(native_index)
-        native_authorized = bool(fact is not None and fact.has_unconditional_coordinate_authority
+        native_authorized = bool(fact is not None and (fact.has_unconditional_coordinate_authority or native_index in contacts)
                                  and fact.observation_id == native.observation_id)
         inferred = binding is None
         anchor_width = inferred and native_index in anchors and grid_authorized
@@ -502,7 +556,7 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
             continue
         if system is None:
             system, roles, native_expressions, native_ids, independent_constraints = _independent_native_system(
-                phase, anchors, facts_by_role, selected_bounds, global_authority)
+                phase, anchors, facts_by_role, selected_bounds, global_authority, contacts)
         end_coefficients, end_offset = expression(end)
         start_coefficients, start_offset = expression(start)
         objective = direction * (start_coefficients - end_coefficients)
@@ -536,13 +590,22 @@ def assess_native_grid_association(phase: PhaseFitResult, source_frame_width_aut
                 # Keep an outward hull when two LP endpoints differ only by
                 # the existing joint-projection arithmetic tolerance.
                 bounds = FiniteInterval(min(minimum, maximum), max(minimum, maximum))
-        facts.append(NativeGridGapFact(ordinal, end, start, bounds, canonical, not infeasible))
+        projection = None
+        if bounds is not None and contacts:
+            for source in (end, start):
+                if (source.basis == NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
+                        and source.native_role_index in contacts):
+                    model = direction*(fit.model_role_positions_px[start.role_index]-fit.model_role_positions_px[end.role_index])
+                    projection = StockGridProjection(bounds, model, contacts[source.native_role_index])
+                    bounds = projection.envelope(end, start)
+        facts.append(NativeGridGapFact(ordinal, end, start, bounds, canonical, not infeasible, projection))
     applied = () if system is None else selected_bounds
     measured = terminal_width if any(s.basis == NativeGridBoundaryBasis.TERMINAL_WIDTH
                                      for f in facts for s in (f.end, f.next_start)) else None
-    fingerprint = _input_fingerprint(phase, width, applied, measured, global_authority, width_matches)
+    fingerprint = _input_fingerprint(phase, width, applied, measured, global_authority, width_matches, stock_contacts)
     return NativeGridAssociationProof(fingerprint, tuple(facts),
         0 if system is None else len(system.bounds),
         0 if system is None else len(system.inequalities[1]), solve_count,
         native_ids, independent_constraints, grid_failure, unqualified_anchors, unqualified_native,
-        uncompiled_grid_anchor_role_indices=uncompiled_anchors, native_compartment_bounds=applied, terminal_width=measured)
+        uncompiled_grid_anchor_role_indices=uncompiled_anchors, native_compartment_bounds=applied,
+        terminal_width=measured, stock_contacts=stock_contacts)

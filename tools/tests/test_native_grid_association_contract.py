@@ -420,6 +420,29 @@ def _typed_source(
 
 
 class NativeGridAssociationContractTests(unittest.TestCase):
+    def test_observed_terminal_residual_keeps_both_model_and_native_representatives(self):
+        grid = native.NativeGridBoundaryBasis.GRID
+        inferred = native.NativeGridBoundaryBasis.ANCHOR_GRID_WIDTH
+        for high in (False, True):
+            anchor = native.NativeGridBoundarySource(4 if high else 1, inferred, 5 if high else 0,
+                ObservationId("terminal"), FiniteInterval(10., 40.), True, True)
+            pair = (_typed_source(3, grid), anchor) if high else (anchor, _typed_source(2, grid))
+            stock = native.StockGridProjection(FiniteInterval(25., 40.), 30., FiniteInterval(18., 28.))
+            gap = stock.envelope(*pair)
+            self.assertEqual(gap, FiniteInterval(3., 58.) if high else FiniteInterval(7., 62.))
+            measured = native.NativeGridGapFact(2 if high else 1, *pair, gap, 20., True, stock)
+            self.assertEqual(measured.state, EvidenceState.SUPPORTED)
+            with self.assertRaises(ValueError):
+                replace(measured, signed_gap_interval_px=stock.model_gap_px)
+            with self.assertRaises(ValueError):
+                replace(stock, response_px=FiniteInterval(5., 30.)).envelope(*pair)
+            outside = replace(stock, model_representative_px=20.)
+            self.assertEqual(replace(measured, stock_projection=outside).state, EvidenceState.UNAVAILABLE)
+            self.assertEqual(replace(measured, canonical_signed_gap_px=-1.).state, EvidenceState.UNAVAILABLE)
+            wide = replace(stock, response_px=anchor.native_full_interval_px)
+            crossed = replace(measured, stock_projection=wide, signed_gap_interval_px=wide.envelope(*pair))
+            self.assertEqual(crossed.state, EvidenceState.UNAVAILABLE)
+
     def test_independent_end_width_requires_this_unobserved_neighbours_own_wall(self):
         fit = placement_sequence(phase_template(4), missing=(3, 4, 5))
         bindings = list(fit.role_bindings)

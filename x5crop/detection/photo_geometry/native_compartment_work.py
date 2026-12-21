@@ -67,6 +67,7 @@ class NativeCompartmentStage(StrEnum):
     TERMINAL_STOCK_MEDIANS = "terminal_stock_medians"
     TERMINAL_STOCK_CONTACT = "terminal_stock_contact"
     TERMINAL_STOCK_COLOR = "terminal_stock_color"
+    TERMINAL_STOCK_PHOTO = "terminal_stock_photo"
     TERMINAL_FULL_EXTERIOR = "terminal_full_exterior"
     CONTACT_STOCK_PLAN = "contact_stock_plan"
     CONTACT_STOCK_READ = "contact_stock_read"

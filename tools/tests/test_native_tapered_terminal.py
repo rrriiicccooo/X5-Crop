@@ -6,9 +6,12 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, FiniteInterval as Span, ObservationId as Id
+from x5crop.domain import Box, EvidenceState, FiniteInterval as Span, ObservationId as Id
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
-from x5crop.detection.photo_geometry.model import BoundaryEvidenceState
+from x5crop.detection.photo_geometry.measurement_model import MaterialBackgroundSide
+from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, BoundaryRole, spatial_support_region_index
+from x5crop.detection.photo_geometry.native_stock_photo_contact import grid_end_contacts
+from x5crop.detection.photo_geometry.template_direct_role_authority import DirectRoleAuthorityBasis
 from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_tapered_terminal import exterior_conflict, measure_stock_ends
@@ -52,8 +55,115 @@ class StockEndsTest(unittest.TestCase):
                   np.full(3, 58000), np.full(3, 57000))
         reads = measure_stock_ends(self.source if replay is None else None, (512, 61), self.query, 160,
             self.edges, self.raw, Row(planes=((1., 0., 0., -1000.),)), limits, (12, 24, 3),
-            self.chains, work, None if replay is None else Row(terminals=replay))
+            self.chains, work, None if replay is None else Row(terminals=replay),
+            measurements=getattr(self, "measurements", ()))
         return reads, work.steps
+
+    def add_inner_faces(self):
+        self.query = Row(trace_positions_px=self.traces, lane_id='lane', boundary_axis='x',
+                         boundary_axis_scale_px_per_mm=Span.exact(48.), trace_axis_scale_px_per_mm=Span.exact(48.))
+        q = Row(**vars(self.query), query_id='q', transition_ownership_intervals_px=(Span(0., 511.),)*5)
+        parent = Row(coverage=Row(complete=True), query=q, state=EvidenceState.SUPPORTED,
+                     transitions=tuple(self.raw.values()), broad_material_transitions=())
+        self.measurements = (parent,)
+        for high, key in enumerate(('end:64', 'end:447')):
+            outer = self.edges[key]
+            edge = Row(**vars(outer))
+            edge.observation_id = Id(f'inner:{high}')
+            edge.measurement_basis = Basis.BROAD_MATERIAL_TRACE
+            edge.qualified_anchor_roles = (BoundaryRole.END if high else BoundaryRole.START,)
+            edge.polarity = -outer.polarity
+            x = 421. if high else 90.
+            edge.canonical_position_px = x
+            edge.fit_position_interval_px = Span(x-1., x+1.)
+            edge.fit_direction_interval_degrees = Span.exact(0.)
+            edge.effective_full_position_interval_px = Span(411., 437.) if high else Span(74., 100.)
+            edge.physical_line_region = PhysicalLineRegion(30., ((x, 0.),))
+            edge.trace_coordinates_px = tuple(t for t in self.traces if t != 19)
+            edge.transition_ids = tuple(Id(f'b:{high}:{t}') for t in edge.trace_coordinates_px)
+            self.edges[edge.observation_id] = edge
+            for p, t in zip(edge.transition_ids, edge.trace_coordinates_px, strict=True):
+                point = Row(transition_id=p, trace_coordinate_px=t, query_id='q', native_broad_luma=True,
+                    physical_position_interval_px=Span(x-10., x+10.), canonical_coordinate_px=x,
+                    spatial_region_index=spatial_support_region_index(self.traces, t),
+                    polarity=edge.polarity, trace_ordinal=self.traces.index(t), window_scales_mm=(.25, .5),
+                    background_side=MaterialBackgroundSide.RIGHT if high else MaterialBackgroundSide.LEFT)
+                self.raw[p] = point
+                parent.broad_material_transitions += (point,)
+            y = 408 if high else 92
+            r = self.chains[0][high]
+            r.cell = Box(15, y, 24, y+12)
+            self.source[y:y+12, 15:24] = np.random.default_rng(84).integers(9000, 31000, (12, 9, 3))
+            r.original_rgb_hex = _rgb_bytes(self.source[y:y+12, r.trace])
+
+    def test_inner_contact_requires_all_traces_and_original_colors_at_both_ends(self):
+        self.add_inner_faces()
+        reads, steps = self.measure()
+        self.assertEqual([r.face.photo_contact.line.observation_id for r in reads], ['inner:0', 'inner:1'])
+        self.assertEqual(self.measure(reads), (reads, steps))
+        self.assertNotIn(19, reads[0].face.photo_contact.trace_coordinates_px)
+        self.assertFalse(self.measure(visits=sum(s.value_visit_bound for s in steps)-1)[0][-1].face.photo_contact)
+        self.measurements[0].coverage.complete = False
+        self.assertTrue(all(not r.face.photo_contact for r in self.measure()[0]))
+        self.measurements[0].coverage.complete = True
+        self.raw['b:0:8'].trace_ordinal = 3
+        self.assertIsNone(self.measure()[0][0].face.photo_contact)
+        self.raw['b:0:8'].trace_ordinal = 0
+        self.source[88:91, 16:23] = 1300
+        self.assertIsNone(self.measure()[0][0].face.photo_contact)
+
+    def test_correlated_fits_cannot_be_counted_twice_or_selected_by_order(self):
+        self.add_inner_faces()
+        edge = self.edges['inner:0']
+        other = Row(**vars(edge))
+        other.observation_id = Id('correlated')
+        self.edges[other.observation_id] = other
+        self.assertIsNone(self.measure()[0][0].face.photo_contact)
+        other.physical_line_region = PhysicalLineRegion(30., ((99., 0.),))
+        self.edges = dict(reversed(tuple(self.edges.items())))
+        contact = self.measure()[0][0].face.photo_contact
+        self.assertEqual(contact.correlated_edge_ids, ('correlated',))
+        other.physical_line_region = PhysicalLineRegion(30., ((97., 0.),))
+        self.assertIsNone(self.measure()[0][0].face.photo_contact)
+
+    def test_contact_attaches_only_to_same_anchor_in_every_history_variant(self):
+        self.add_inner_faces()
+        faces = tuple(r.face for r in self.measure()[0])
+        edge = self.edges['inner:0']
+        binding = Row(use=Use.PHASE_ANCHOR, observation_id=edge.observation_id, evidence_group_id=edge.observation_id,
+                      canonical_position_px=90., fit_position_interval_px=edge.fit_position_interval_px,
+                      full_position_interval_px=edge.effective_full_position_interval_px,
+                      binding_group_id=None, correlated_binding_group_ids=(), line_evidence=faces[0].photo_contact.line)
+        nominal = Row(phase_anchor_role_indices=(0,), phase_anchor_observation_ids=(edge.observation_id,))
+        fit = Row(template=Row(count=4, direction=1), role_bindings=(binding,)+(None,)*7,
+                  calibrated_nominal_grid_fit_state=nominal)
+        outer = Row(observation_id=Id('outer'), evidence_group_id=Id('group'), role=BoundaryRole.START,
+                    boundary_edge_observation_id=edge.observation_id, exterior_edge_observation_id=faces[0].edge_id,
+                    exterior_edge_has_intrinsic_authority=True, state=EvidenceState.SUPPORTED)
+        roles = Row(direction=1, compartments=(None,)*4, stock_end_faces=faces)
+        inputs = Row(source_domain=Row(native_ordinal_roles=roles), observations=(edge,), outer_material_boundaries=(outer,))
+        fact = Row(role_index=0, state=EvidenceState.SUPPORTED, observation_id=edge.observation_id,
+                   role=outer.role, evidence_group_id=outer.evidence_group_id, width_excluded_material_conflict_ids=(),
+                   independent_support_region_count=3, trace_coordinates_px=edge.trace_coordinates_px,
+                   supporting_outer_material_observation_ids=(outer.observation_id,),
+                   bases=(DirectRoleAuthorityBasis.OUTER_MATERIAL_BOUNDARY,))
+        phase = Row(best=fit, direct_role_binding_authority=Row(facts=(fact,)))
+        self.assertEqual(grid_end_contacts(phase, inputs, (fit,))[0][:2], (0, edge.observation_id))
+        fit.calibrated_nominal_grid_fit_state = None
+        self.assertFalse(grid_end_contacts(phase, inputs, (fit,)))
+        fit.calibrated_nominal_grid_fit_state = nominal
+        nominal.phase_anchor_observation_ids = (faces[0].edge_id,)
+        self.assertFalse(grid_end_contacts(phase, inputs, (fit,)))
+        nominal.phase_anchor_observation_ids = (edge.observation_id,)
+        for key, value in (('use', Use.LOCAL_REFINEMENT), ('canonical_position_px', 90.01),
+                           ('line_evidence', replace(binding.line_evidence, physical_position_offset_px=Span.exact(.1))),
+                           ('full_position_interval_px', Span(78., 100.))):
+            previous = Row(**vars(binding))
+            setattr(previous, key, value)
+            variant = Row(template=fit.template, role_bindings=(previous,)+(None,)*7)
+            self.assertFalse(grid_end_contacts(phase, inputs, (variant, fit)))
+        outer.exterior_edge_observation_id = faces[1].edge_id
+        self.assertFalse(grid_end_contacts(phase, inputs, (fit,)))
 
     def test_whole_barrier_replay_and_budget(self):
         readings, steps = self.measure()

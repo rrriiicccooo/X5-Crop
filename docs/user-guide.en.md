@@ -144,6 +144,8 @@ rows and check photo order using two independent sets of image details. Uncertai
 When a gap narrows and disappears, X5 Crop checks the film base and both photos where the gap is still
 visible. It can then rule out layouts that swap the end of one photo with the start of the next.
 It also checks for continuous film base at both ends to avoid mistaking the scanner background for a photo edge.
+If the transition from film base to photo is gradual, the program checks both sides in the original scan
+and accounts for the range of possible edge positions when checking the gap between photos.
 It protects the uncertain area for both photos. If a fixed crop cannot preserve the full image or photo
 boundaries remain unconfirmed, the whole scan goes to review.
 Changes in brightness within a photo can look like a frame edge. X5 Crop can trace the image back from
