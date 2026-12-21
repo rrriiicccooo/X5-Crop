@@ -11,6 +11,7 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_guarded_scene_rays import GuardedSceneRay
 from .native_paired_exterior import _rail_limits
 from .native_paired_partition_texture import _stock_envelopes
+from .native_profile_front import ProfileFront, profile_fronts
 from .native_strip_registration import paired_stock_cores, paired_stock_probes
 from .native_terminal_strip_texture import _screen_batch, projected_scene_chain
 from .native_wall_scene import measure_wall_scenes
@@ -148,6 +149,8 @@ class _StockChains:
     flank_reads: tuple[GuardedSceneRay, ...]
     wall_scenes: tuple
     rail_limits: tuple
+    reverse: tuple[tuple[GuardedSceneRay, ...], ...] = ()
+    fronts: tuple[tuple[ProfileFront, ...], ...] = ()
 
 
 def _parent_extremes(batch):
@@ -162,15 +165,17 @@ def _parent_extremes(batch):
     return [row for i, row in enumerate(batch) if i in indices]
 
 
-def independent_inner_flanks(chains, eligible):
+def independent_inner_flanks(chains, eligible, *, include_end_photos=False):
     """Select distinct unused parents on the inside of complete measured walls."""
     count = len(chains[0])
     used = {r.scene_parent_id for chain in chains for r in chain}
     flanks = []
     for i in range(1, count+1):
         group = []
-        if 1 < i < count:
+        if 1 < i < count or include_end_photos:
             for side in (False, True):
+                if i == 1 and not side or i == count and side:
+                    continue
                 possible = (r for r in eligible if r.ordinal == i and r.scene_parent_id not in used)
                 ray = min(possible, key=lambda r: -r.cell.top if side else r.cell.bottom, default=None)
                 if ray is not None:
@@ -258,6 +263,21 @@ def measure_stock_chains(source, shape, query, occupancy, template, stock, cores
     if not chains:
         return None
     anchors = tuple(StockRailAnchor(w.support, w.sides) for w in walls)
+    if reference_groups:
+        remaining = len(flank_reads)
+        if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+512*remaining+256*count,
+                            live+16384+1024*remaining+4096*count, retain=4096*count):
+            return None
+        used = {r.scene_parent_id for row in chains for r in row}
+        reverse = _two_chains(tuple(r for r in flank_reads if r.scene_parent_id not in used),
+                              count, width, shape[1], guard, reverse=True)
+        if not reverse:
+            return None
+        flanks = independent_inner_flanks(chains+reverse, flank_reads, include_end_photos=True)
+        fronts = profile_fronts(source, flanks, batch, samples, planes, floor, limits, kernels, work, live, replay)
+        if fronts is None:
+            return None
+        return _StockChains(samples, chains, anchors, flank_reads, (), limits, reverse, fronts)
     wall_scenes = () if partial_gap is None else measure_wall_scenes(
         source, query, partial_gap, kernels, batch, samples, flank_reads, chains, planes, floor, limits, work, live, replay)
     return _StockChains(samples, chains, anchors, flank_reads, wall_scenes, limits)

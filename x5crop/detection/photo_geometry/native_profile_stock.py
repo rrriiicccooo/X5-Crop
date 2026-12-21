@@ -15,10 +15,11 @@ from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_contact_separator import _observe_stock_color, reserve_spectral_contact_core, spectral_contact_core_preflight
 from .native_film_material import _distance, paired_stock_color_planes, twice_rgb_medians
 from .native_guarded_scene_rays import GuardedSceneRay
-from .native_neighboring_stock import StockRailAnchor, _two_chains, independent_inner_flanks, measure_stock_chains
+from .native_neighboring_stock import StockRailAnchor, measure_stock_chains
 from .native_optical_compartments import OpticalStockCorePlan, optical_compartment_kernels, optical_stock_wall
 from .native_ordinal_role_evidence import NativeOrdinalRoleEvidence
 from .native_partition_scene_inventory import measure_partition_scene_inventory
+from .native_profile_front import ProfileFront
 from .native_raster_guarded_partition import guarded_direct_positions
 from .native_stock_partition import _stock_trace_sampling, stock_registration_bounds, stock_stripe_medians
 from .observation_types import BoundaryEdgeMeasurementBasis as Basis
@@ -48,12 +49,12 @@ class ProfileStockRead:
     chains: tuple[tuple[GuardedSceneRay, ...], ...]
     reverse_chains: tuple[tuple[GuardedSceneRay, ...], ...]
     anchors: tuple[StockRailAnchor, ...]
-    flanks: tuple[tuple[GuardedSceneRay, ...], ...]
+    fronts: tuple[tuple[ProfileFront, ...], ...]
 
     def __post_init__(self):
         n = len(self.bands)+1
         orders = (*self.chains, *self.reverse_chains)
-        sites = tuple(r for row in (*orders, *self.flanks) for r in row)
+        sites = tuple(r for row in orders for r in row) + tuple(f.origin for row in self.fronts for f in row)
         if (n < 4 or len(self.anchors) != n-1 or len(self.original_cells) < len(sites)
                 or any(a >= b for a, b in self.bands)
                 or any(b >= c for (_, b), (c, _) in zip(self.bands, self.bands[1:]))
@@ -62,8 +63,10 @@ class ProfileStockRead:
                 or sum(a <= self.seed.first < self.seed.past <= b for a, b in self.bands) != 1
                 or len(self.chains) != 2 or len(self.reverse_chains) != 2
                 or any(tuple(r.ordinal for r in row) != tuple(range(1, n+1)) for row in orders)
-                or len(self.flanks) != n or self.flanks[0] or self.flanks[-1]
-                or any(len(row) > 2 or any(r.ordinal != i for r in row) for i, row in enumerate(self.flanks, 1))
+                or len(self.fronts) != n
+                or any(len(row) > 2 or any(f.origin.ordinal != i or f.high != (i == 1 or j == 1)
+                       or i == n and f.high or i == 1 and j for j, f in enumerate(row))
+                       for i, row in enumerate(self.fronts, 1))
                 or len({r.cell for r in sites}) != len(sites)
                 or len({r.scene_parent_id for r in sites if r.separate_from_stock}) != len(sites)):
             raise ValueError("profile measurements need every wall and two independent photo orders")
@@ -328,20 +331,14 @@ def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw
         reference_groups=groups)
     if order is None:
         return None
-    remaining = len(order.flank_reads)
-    if not work.reserve(Stage.INTERIOR_SCENE_PLAN, 8192+512*remaining+256*template.count,
-                        16384+1024*remaining+4096*template.count, retain=4096*template.count):
-        return None
-    used = {r.scene_parent_id for row in order.chains for r in row}
-    reverse = _two_chains(tuple(r for r in order.flank_reads if r.scene_parent_id not in used),
-                          template.count, template.frame_width_px, shape[1], local//2, reverse=True)
-    if not reverse:
-        return None
-    read = ProfileStockRead(seed, earlier_rgb, bands, order.samples, order.chains, reverse, order.anchors,
-                            independent_inner_flanks(order.chains+reverse, order.flank_reads))
+    read = ProfileStockRead(seed, earlier_rgb, bands, order.samples, order.chains, order.reverse, order.anchors,
+                            order.fronts)
+    faces = tuple((2*i+int(f.high), f.tip or f.origin.cell, f.origin.scene_parent_id)
+                  for i, row in enumerate(read.fronts) for f in row)
     roles = NativeOrdinalRoleEvidence(template.direction, partition.compartments,
         tuple((box, region) for box, region, _ in cells), tuple(parent for _, _, parent in cells),
-        guarded_direct_positions(edges, measurements), allow_scene_role_refutation=False)
+        guarded_direct_positions(edges, measurements), allow_scene_role_refutation=False,
+        profile_scene_faces=faces if not partition.unassigned and not inventory.shared_wall_cells else ())
     optical = ConnectedDividerOrdinalRead(stock, encoded, blocks, ((), ()), None,
         bounded_scene_read=inventory, profile_stock=read)
     return optical, (), partition, roles

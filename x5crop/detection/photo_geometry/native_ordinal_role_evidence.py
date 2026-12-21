@@ -80,8 +80,16 @@ class NativeOrdinalRoleEvidence:
     connected_scene_sides: tuple[InteriorSceneSideRead, ...] = ()
     scan_end_faces: ScanEndFaces | None = None
     reserved_prefix: bool = False
+    profile_scene_faces: tuple[tuple[int, Box, ObservationId], ...] = ()
 
     def __post_init__(self):
+        if self.profile_scene_faces:
+            indices = tuple(i for i, _, _ in self.profile_scene_faces)
+            if (self.direction != 1 or self.allow_scene_role_refutation or len(self.compartments) < 4
+                    or indices != tuple(sorted(set(indices))) or not 0 < indices[0] <= indices[-1] < 2*len(self.compartments)-1
+                    or len({p for _, _, p in self.profile_scene_faces}) != len(indices)
+                    or any(not b.valid() or not isinstance(p, ObservationId) for _, b, p in self.profile_scene_faces)):
+                raise ValueError("each profile scene must face one inner divider with its own parent")
         if self.reserved_prefix and (self.direction != 1 or self.allow_scene_role_refutation
                 or len(self.compartments) < 4 or self.compartments[0].witness_indices
                 or any({self.original_witnesses[i][1] for i in part.witness_indices}
@@ -147,11 +155,41 @@ class NativeOrdinalRoleEvidence:
                 if (row := self.positions_by_transition.get(identity)) is not None
                 for trace, position in (row,)}
 
+    @cached_property
+    def _profile_sites(self):
+        return {i: (box, parent) for i, box, parent in self.profile_scene_faces}
+
+    def _profile_conflict(self, index, edge, bindings, guard, *, local=False):
+        site = self._profile_sites.get(index)
+        if (site is None or guard <= 0 or edge.measurement_basis != BoundaryEdgeMeasurementBasis.DIRECT_TRACE
+                or edge.raw_evidence_group_id is not None or edge.sequence_connection_constraint is not None
+                or edge.physical_line_region is None or not edge.transition_ids
+                or len(edge.transition_ids) != len(edge.trace_coordinates_px)
+                or any(b.line_evidence is None or b.line_evidence.sequence_connection_constraint is not None
+                       or b.line_evidence.physical_position_offset_px != FiniteInterval.exact(0.)
+                       or b.line_evidence.physical_line_region != edge.physical_line_region for b in bindings)):
+            return None
+        # A local proposal denotes only this *line*. Every peak must
+        # register on it. The peaks remain available to other hypotheses.
+        for key, trace in zip(edge.transition_ids, edge.trace_coordinates_px, strict=True):
+            row = self.positions_by_transition.get(key)
+            if row is None or row[0] != trace:
+                return None
+            span = edge.physical_line_region.project(trace)
+            if span.maximum < row[1].minimum-1e-7 or span.minimum > row[1].maximum+1e-7:
+                return None
+        # Disproving a historical assignment also needs the full extent
+        # of every original peak, not just their common fitted line.
+        return self.scene_role_conflict(index, edge, bindings, (site,), bool(index % 2),
+            guard=guard+1e-7, include_original_peaks=not local)
+
     def contradicts_local_binding(self, template, index, edge, binding, guard):
         """A later local completion cannot place a raw edge across its original stock wall."""
         if (self.reserved_prefix or edge is None or guard is None or template.direction != self.direction
                 or template.count != len(self.compartments) or edge.observation_id != binding.observation_id):
             return False
+        if self.profile_scene_faces and self._profile_conflict(index, edge, (binding,), guard, local=True):
+            return True
         return refute_material_compartment_role(
             self.compartments, self.direction, index, edge, self.raw_positions_for(edge), (binding,),
             native_transition_guard_px=guard, certified_material_edge_ids=self.certified_material_edge_ids,
@@ -279,6 +317,15 @@ class NativeOrdinalRoleEvidence:
                 if conflict is not None:
                     return (conflict,), spent
             inside = part.source_normal_extent_px.contains(edge.canonical_position_px)
+            if (inside and self.profile_scene_faces and index in self._profile_sites
+                    and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE):
+                cost = 64*(2+len(shapes)+len(edge.transition_ids))
+                if cost > work_limit-spent:
+                    break
+                spent += cost
+                conflict = self._profile_conflict(index, edge, shapes, transition_guard_px)
+                if conflict is not None:
+                    return (conflict,), spent
             if (inside and self.connected_scene_sides
                     and edge.measurement_basis == BoundaryEdgeMeasurementBasis.DIRECT_TRACE):
                 increasing = bool(index % 2) == (self.direction > 0)

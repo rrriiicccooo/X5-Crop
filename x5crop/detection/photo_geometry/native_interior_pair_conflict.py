@@ -299,7 +299,6 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
     count = len(divider.roles.compartments)
     direction = divider.direction
     extensions = () if taper is None else taper.wall_scenes
-    extra_cells = taper if taper is not None else profile
     work = (768 if profile is not None else 512 if taper is not None else 256)*count*len(fits)
     if extensions:
         work += 256*count*len(fits)+64*sum(len(edges[b.observation_id].transition_ids)
@@ -320,8 +319,10 @@ def refute_transverse_cell(divider, fits, edges, guard, limit):
                 or f.role_bindings[index].observation_id != binding.observation_id for f in fits):
             continue
         ordinal = index//2 if direction > 0 else count-1-index//2
-        extra = () if extra_cells is None else extra_cells.flanks[ordinal]
+        extra = () if taper is None else taper.flanks[ordinal]
         if profile is not None:
+            if 0 < ordinal < count-1:
+                extra += tuple(f.origin for f in profile.fronts[ordinal])
             extra += tuple(row[ordinal] for row in profile.reverse_chains)
         if extensions:
             extra += _wall_witnesses(extensions[ordinal], edges.get(binding.observation_id), divider.roles)

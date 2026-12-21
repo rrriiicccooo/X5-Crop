@@ -55,6 +55,36 @@ class PairedRoleTest(unittest.TestCase):
         return (roles or self.roles).role_conflicts(fits, {self.key: self.edge},
             transition_guard_px=5, work_limit=limit, **options)
 
+    def test_profile_front_vetoes_only_the_local_line_and_checks_each_historical_peak(self):
+        self.edge.raw_evidence_group_id = None
+        parts = (*self.parts, replace(self.parts[-1], ordinal=4))
+        face = (2, Box(15, 150, 25, 162), ObservationId("cell"))
+        roles = NativeOrdinalRoleEvidence(1, parts, (), (), self.positions, allow_scene_role_refutation=False,
+                                          profile_scene_faces=(face,))
+        fit = self.fit(index=2)
+        fit.template.count = 4
+        fit.role_bindings += (None, None)
+        binding = fit.role_bindings[2]
+        def veto(domain=roles):
+            return domain.contradicts_local_binding(fit.template, 2, self.edge, binding, 5)
+        self.assertTrue(veto())
+        facts, cost = self.check(fit, roles=roles)
+        self.assertEqual(facts[0].observed_cell, face[1])
+        self.assertFalse(self.check(fit, roles=roles, limit=cost-1)[0])
+        self.assertFalse(veto(replace(roles, raw_position_records=self.positions[1:])))
+        wider = ((*self.positions[0][:2], FiniteInterval(140., 190.)), *self.positions[1:])
+        # An isolated peak can remain viable after its proposed joint line failed.
+        self.assertFalse(self.check(fit, roles=replace(roles, raw_position_records=wider))[0])
+        self.edge.position_protection_interval_px = FiniteInterval(165., 185.)
+        self.assertFalse(veto())
+        self.edge.position_protection_interval_px = None
+        self.edge.raw_evidence_group_id = ObservationId("shared")
+        self.assertFalse(veto())
+        with self.assertRaises(ValueError):
+            replace(roles, profile_scene_faces=((0, *face[1:]),))
+        with self.assertRaises(ValueError):
+            replace(roles, profile_scene_faces=(face, (3, *face[1:])))
+
     def divider_roles(self, sign, before=350):
         def cells(y):
             return tuple((Box(x, y, x+2, y+2), ObservationId(f"photo:{x}:{y}")) for x in (10, 20, 28))

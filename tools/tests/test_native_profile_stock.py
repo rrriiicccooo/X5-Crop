@@ -9,9 +9,11 @@ import numpy as np
 from x5crop.domain import Box, FiniteInterval as Span, ObservationId as Id
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryEvidenceState, BoundaryRole
+from x5crop.detection.photo_geometry.native_clipped_optical_ordinals import _rgb_bytes
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
 from x5crop.detection.photo_geometry.native_guarded_scene_rays import GuardedSceneRay
 from x5crop.detection.photo_geometry.native_neighboring_stock import _parent_extremes, _two_chains
+from x5crop.detection.photo_geometry.native_profile_front import profile_fronts
 from x5crop.detection.photo_geometry.native_profile_stock import (
     ProfileSeed, ProfileStockRead, _observed_walls, _paired_seed, _profile_bands,
 )
@@ -132,3 +134,37 @@ class ProfileStockTest(unittest.TestCase):
             replace(proof, reverse_chains=())
         batch = [(r.ordinal, r.trace, "shared", r.cell, 1) for r in rays]
         self.assertEqual(_parent_extremes(batch), [row for row in batch if row[1] in (30, 60)])
+
+    def test_front_stops_at_first_stock_pixel_and_replays_the_whole_read(self):
+        source = np.random.default_rng(42).integers(15000, 45000, (110, 21, 3), dtype=np.uint16)
+        source[23, 10] = 0
+        source[82, 10] = 0
+        lower = np.full(6, 53000)
+        upper = np.full(6, 65000)
+        rails = (lower, upper, lower[:3], lower[:3])
+        planes = (np.column_stack((np.eye(3), np.full(3, -1000.))),)*3
+        def site(i, x):
+            return GuardedSceneRay(i, 10, Id(f"p:{i}"), Box(0, x, 21, x+21), 0,
+                                   _rgb_bytes(source[x:x+21, 10]), True)
+        left, right = site(1, 55), site(2, 31)
+        batch = [(r.ordinal, r.trace, r.scene_parent_id, r.cell, r.region) for r in (left, right)]
+        samples = tuple(_rgb_bytes(source[b.top:b.bottom]) for _, _, _, b, _ in batch)
+        def read(work, replay=None):
+            return profile_fronts(source if replay is None else None, ((left,), (right,), (), ()), batch,
+                                  samples, planes, np.full(3, 1000), rails, (22, 44, 5), work, 0, replay)
+        work = budget()
+        rows = read(work)
+        self.assertEqual(rows[0][0].tip, Box(0, 77, 21, 82))
+        self.assertEqual(rows[1][0].tip, Box(0, 24, 21, 29))
+        self.assertEqual(read(budget(), Row(fronts=rows)), rows)
+        self.assertIsNone(read(budget(sum(s.value_visit_bound for s in work.steps)-1)))
+        with self.assertRaises(ValueError):
+            read(budget(), Row(fronts=rows[1:]))
+        with self.assertRaises(ValueError):
+            replace(rows[0][0], tip=rows[1][0].tip)
+        source[77, 0] = 0
+        source[24:31] = 22000
+        broken = read(budget())
+        self.assertIsNone(broken[0][0].tip)
+        self.assertIsNone(broken[1][0].tip)
+        self.assertEqual(broken[1][0].origin, right)

@@ -380,6 +380,9 @@ does not turn one layout into two alternatives.
 When the film base color is hard to identify, X5 Crop looks for dark bands that persist at several
 brightness thresholds along the strip. It checks each band against colors from the other gaps and
 verifies photo order from both ends. Dark bands alone cannot authorize automatic output.
+X5 Crop also follows image detail from a confirmed part of the photo toward the gap. If that detail
+extends beyond a proposed edge, the program keeps it in the photo and checks the other possible edges.
+It stops tracing where the detail breaks off.
 During manual review, the report can recommend the alternate layout if the original misses content
 in three regions along the same side of one photo. The alternate must cover all measured content
 in every photo, and both layouts must pass the margin checks. X5 Crop keeps the original layout
