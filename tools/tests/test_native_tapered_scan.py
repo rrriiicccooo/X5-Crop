@@ -4,12 +4,18 @@ import unittest
 
 import numpy as np
 
-from x5crop.domain import Box, FiniteInterval as Span, ObservationId as Id
+from tools.tests.template_test_support import placement_compose, placement_cross, placement_sequence, placement_template
+from x5crop.domain import Box, FiniteInterval as Span, ObservationId as Id, WorkspaceExtent
+from x5crop.formats import FramePhysicalSpec
 from x5crop.detection.photo_geometry.line_observations import PhysicalLineRegion
 from x5crop.detection.photo_geometry.model import BoundaryAxis
 from x5crop.detection.photo_geometry.native_compartment_work import NativeCompartmentBudget
-from x5crop.detection.photo_geometry.native_tapered_scan import measure_tapered_scan
-from x5crop.detection.photo_geometry.template_strip_output import strip_history_bounds, strip_witnesses_covered
+from x5crop.detection.photo_geometry.native_tapered_scan import _column_ranges, measure_tapered_scan
+from x5crop.detection.photo_geometry.template_feasible_geometry import project_format_placement
+from x5crop.detection.photo_geometry.template_output import _output_footprint_from_geometry, joint_placement_envelope
+from x5crop.detection.photo_geometry.template_strip_output import (
+    measured_strip_windows, strip_history_bounds, strip_original_placement, strip_witnesses_covered,
+)
 
 
 class ConnectedScanTest(unittest.TestCase):
@@ -62,6 +68,61 @@ class ConnectedScanTest(unittest.TestCase):
         self.a[50:590, 38:41] = 60000
         self.a[50:590, 41:49] = 1000
         self.assertIsNone(self.measure()[0].protection)
+
+    def test_profiles_keep_both_sides_and_any_column_reachable_by_a_fixed_window(self):
+        scan = self.measure()[0].protection
+        self.assertEqual(scan.column_ranges[0], scan.column_ranges[1])
+        first, past = scan.column_ranges[2]
+        self.assertLess(first, scan.intervals[2][0].minimum)
+        self.assertGreater(past, scan.intervals[2][0].maximum)
+        self.a[past-1, 29, 2] = 47000
+        self.a[first, -30, 0] = 47000
+        self.a[150, 28, 1] = 47000
+        read, steps = self.measure()
+        self.assertEqual(self.measure(read), (read, steps))
+        changed = read.protection
+        self.assertEqual([y.minimum for _, y in changed.intervals[:2]], [24.5, 24.5])
+        self.assertEqual(changed.intervals[2][1], Span(25.5, 153.5))
+        with self.assertRaises(ValueError):
+            replace(changed, column_ranges=scan.column_ranges[:2]+((first+1, past),)+scan.column_ranges[3:])
+        with self.assertRaises(ValueError):
+            replace(changed, intervals=(scan.intervals[0], *changed.intervals[1:]))
+        windows = [Row(required_source_footprint=((a-.5, 1.), (b-.5, 100.)),
+                       fixed_size=Row(output_width_px=scan.maximum_width_px)) for a, b in scan.column_ranges]
+        self.assertTrue(scan.covers_windows(windows))
+        windows[2].required_source_footprint = ((first-.51, 30.),)
+        self.assertFalse(scan.covers_windows(windows))
+        self.assertFalse(replace(scan, width_axis=BoundaryAxis.Y).covers_windows(windows))
+        self.assertFalse(scan.covers_windows(windows[:-1]))
+
+    def test_window_union_includes_half_pixel_ties_and_never_trims_an_oversized_span(self):
+        spans = (Span(1., 2.), Span(1.5, 5.), Span(20.5, 22.5), Span(33., 47.))
+        self.assertEqual(_column_ranges(spans, 1, 50, 6.), ((0, 9), (0, 9), (16, 28), (33, 48)))
+
+    def test_height_uses_one_measurement_in_both_directions_and_keeps_every_original_vertex(self):
+        template = placement_template(count=4)
+        p = placement_compose(template, placement_sequence(template), placement_cross(template),
+                              lane_id='l', frame_spec=FramePhysicalSpec(10., 24., 2.))
+        projection = project_format_placement(p)
+        originals = tuple(_output_footprint_from_geometry(p, projection, frame=frame,
+            envelope=joint_placement_envelope(p, projection, frame.lane_ordinal), source_extent=WorkspaceExtent(640, 360),
+            authority=Box(0, 0, 640, 360), authority_profile_id='full') for frame in p.frames)
+        scan = self.measure()[0].protection
+        for height in (Span(241., 243.), Span(237., 239.)):
+            read = replace(scan, source_shape=(640, 360), height=height,
+                           intervals=tuple((x, Span(3., 303.)) for x, _ in scan.intervals))
+            measured, rows = measured_strip_windows(read, p, originals)
+            self.assertEqual(len(rows), len(originals))
+            self.assertEqual(measured.source_scan_geometry.width_state, p.source_scan_geometry.width_state)
+            self.assertAlmostEqual(rows[0].fixed_size.frame_height_px, height.center)
+            self.assertEqual(strip_original_placement(read, measured, Row(output_source_geometry=p.source_scan_geometry)), p)
+            for before, after in zip(originals, rows, strict=True):
+                self.assertEqual(after.mandatory_source_footprint, before.mandatory_source_footprint)
+                self.assertEqual(after.boundary_protections, before.boundary_protections)
+                self.assertEqual(after.envelope, before.envelope)
+            self.assertFalse(measured_strip_windows(read, measured, rows)[1])
+            with self.assertRaises(ValueError):
+                measured_strip_windows(read, p, originals, replay_source=p.source_scan_geometry)
 
     def test_every_wall_row_and_both_registered_ends_must_be_attached(self):
         self.walls[1].material[4, 35:48] = False

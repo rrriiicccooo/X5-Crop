@@ -290,6 +290,7 @@ def _validate_original_protection(proof, guarded, divider):
     for member in proof.members:
         context = member.cross_context
         raster = getattr(member, 'raster_protection', None)
+        placement = member.placement
         if raster is not None:
             if not raster.matches_source(divider, member.placement):
                 raise ValueError('member raster protection lost its measured photo sequence or stock contacts')
@@ -300,12 +301,15 @@ def _validate_original_protection(proof, guarded, divider):
                 raise ValueError('short terminal changed its independent scan measurement')
             originals = member.output_footprints
         elif getattr(member, 'strip_protection', None) is not None:
-            from x5crop.detection.photo_geometry.template_strip_output import alternative_obligations, strip_scan
+            from x5crop.detection.photo_geometry.template_strip_output import (
+                alternative_obligations, strip_original_placement, strip_scan,
+            )
 
             scan = strip_scan(divider)
             originals = member.optical_original_outputs
+            placement = strip_original_placement(scan, placement, context)
             if (not originals or scan is None or scan != member.strip_protection.scan
-                    or alternative_obligations(scan, member.placement, originals, context)
+                    or alternative_obligations(scan, placement, originals, context)
                     != member.strip_protection.alternate_mandatory):
                 raise ValueError("ordered strip lost its own alternate fixed placement or unmodified budget")
         elif getattr(member, 'bracketed_protection', None) is not None:
@@ -332,7 +336,6 @@ def _validate_original_protection(proof, guarded, divider):
             originals = member.optical_original_outputs
         if not originals:
             continue
-        placement = member.placement
         if placement is None or len(originals) != placement.output_slot_count:
             raise ValueError('terminal protection lost an original output')
         limits = ()

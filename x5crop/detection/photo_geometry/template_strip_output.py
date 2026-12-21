@@ -1,6 +1,6 @@
 """Condition unresolved transverse fits on an independently measured entire visible strip."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...domain import EvidenceState, FiniteInterval
 from .model import BoundaryAxis, BoundaryRole
@@ -330,6 +330,7 @@ def _tapered_supports(scan, phase, context, width):
     fit = phase.best
     direct = phase.direct_role_binding_authority
     if (fit.template.direction != 1 or fit.template.count != len(scan.intervals)
+            or context.output_source_geometry.fixed_output_size.output_width_px > scan.maximum_width_px
             or width.basis not in (SourceFrameWidthAuthorityBasis.RECONCILED_DIRECT_CONSTRAINTS,
                                    SourceFrameWidthAuthorityBasis.INDEPENDENT_COMPLETE_FRAMES)
             or direct is None or direct.state != EvidenceState.SUPPORTED or direct.aperture_domain_required_role_indices
@@ -484,6 +485,55 @@ def enclosing_obligations(scan, placement, originals):
     return tuple(o.mandatory_source_footprint for o in originals)
 
 
+def strip_output_source(scan, source):
+    """Consume one independently measured H. Neither recorded Cross pair measures it."""
+    if not isinstance(scan, TaperedScanProtection):
+        return source
+    from .source_geometry import SourceScanGeometry
+
+    height = source.height_state.intersect_observed_extent(scan.height, observation_ids=scan.height_ids)
+    return SourceScanGeometry.from_axis_states(source.frame_spec, source.width_state, height,
+                                               scale_authority=source.scale_authority)
+
+
+def strip_original_placement(scan, placement, context):
+    """Keep the pre-measurement size for replay of both original projections."""
+    if not isinstance(scan, TaperedScanProtection):
+        return placement
+    return replace(placement, source_scan_geometry=context.output_source_geometry)
+
+
+def measured_strip_windows(scan, placement, originals, *, replay_source=None):
+    """Re-window existing polygons, without recomputing or dropping a single vertex."""
+    if not isinstance(scan, TaperedScanProtection):
+        return placement, originals
+    from .template_output import _fixed_source_window, template_direct_use_budget_assessment
+
+    before = placement.source_scan_geometry
+    if (placement.cross_fit.boundary_use != OutputBoundaryUse.APERTURE_PAIR
+            or before.height_state.observation_ids or len(originals) != len(scan.intervals)
+            or any(o.fixed_size != before.fixed_output_size or o.enclosing_support_aperture_risk is not None
+                   or o.native_compartment_protection is not None or o.compartment_window is not None
+                   or o.balanced_review_width for o in originals)):
+        return placement, ()
+    source = strip_output_source(scan, before)
+    if replay_source is not None:
+        # Geometry IDs are assigned inside a source-local identity scope.
+        # Restore a recorded name only after checking both physical states.
+        if replace(source, geometry_id=replay_source.geometry_id) != replay_source:
+            raise ValueError("strip replay changed the measured source geometry")
+        source = replay_source
+    measured = replace(placement, source_scan_geometry=source)
+    rows = []
+    for frame, row in zip(measured.frames, originals, strict=True):
+        requested, required, facts = _fixed_source_window(measured, frame, row.mandatory_source_footprint,
+                                                         row.source_extent, row.sampling_authority_box)
+        rows.append(replace(row, fixed_size=source.fixed_output_size, requested_source_footprint=requested,
+                            required_source_footprint=required, saturation_facts=facts))
+    budgets = tuple(template_direct_use_budget_assessment(measured, row) for row in rows)
+    return measured, tuple(rows) if scan.preserves_originals(measured, rows, budgets) else ()
+
+
 def alternative_obligations(scan, placement, originals, context):
     """Reproject the other recorded pair without changing either original H or W."""
     from .template_output import (
@@ -512,7 +562,8 @@ def alternative_obligations(scan, placement, originals, context):
         source_extent=row.source_extent, authority=row.sampling_authority_box,
         authority_profile_id=row.authority_profile_id) for frame, row in zip(alternate.frames, originals, strict=True))
     budgets = tuple(template_direct_use_budget_assessment(alternate, row) for row in rows)
-    if not scan.preserves_originals(alternate, rows, budgets):
+    if (not scan.preserves_originals(alternate, rows, budgets)
+            or not measured_strip_windows(scan, alternate, rows)[1]):
         return ()
     return tuple(row.mandatory_source_footprint for row in rows)
 

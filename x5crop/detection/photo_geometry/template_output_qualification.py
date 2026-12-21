@@ -401,6 +401,14 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
     relation_count = _check_native_grid_relations(fit, native_grid, qualified=False)
     if placement is not None:
         expected_source = None if cross_context is None else cross_context.output_source_geometry
+        if strip_protection is not None and expected_source is not None:
+            from .template_strip_output import strip_output_source
+
+            measured = strip_output_source(strip_protection.scan, expected_source)
+            if measured is not expected_source:
+                if placement.source_scan_geometry.geometry_id == expected_source.geometry_id:
+                    raise ValueError("independent strip H cannot reuse its unmeasured source identity")
+                expected_source = replace(measured, geometry_id=placement.source_scan_geometry.geometry_id)
         if source_reconciliation is not None:
             if (not isinstance(source_reconciliation, SourceGeometryReconciliation)
                     or source_reconciliation.source_for_lane(placement.lane_id) != expected_source):
@@ -481,19 +489,24 @@ def inspect_independent_output_geometry(*, phase, width, adjacency, cross_contex
                     'qualified output lacks its own direct-role authority')
         if strip_protection is not None:
             from .native_compartment_output import _cover_measured_intervals
-            from .template_strip_output import enclosing_obligations, strip_supports
+            from .template_strip_output import (
+                enclosing_obligations, measured_strip_windows, strip_original_placement, strip_supports,
+            )
             from .template_output import template_direct_use_budget_assessment
 
             scan = strip_protection.scan
+            original = None if placement is None else strip_original_placement(scan, placement, cross_context)
             if (placement is None or source_reconciliation is not None or not optical_original_outputs
                     or len(outputs) != fit.template.count or any(not row.source_authority_supported for row in outputs)
                     or native_output is not None or not strip_supports(scan, phase, cross_context, width)
                     or strip_protection.enclosing_mandatory != enclosing_obligations(scan, placement, optical_original_outputs)
                     or placement.enclosing_support_aperture_authority.state == EvidenceState.CONTRADICTED
-                    or not scan.preserves_originals(placement, optical_original_outputs, tuple(
-                        template_direct_use_budget_assessment(placement, row) for row in optical_original_outputs))
+                    or not scan.preserves_originals(original, optical_original_outputs, tuple(
+                        template_direct_use_budget_assessment(original, row) for row in optical_original_outputs))
                     or not guarded_optical_intervals or guarded_optical_intervals != strip_protection.intervals
-                    or _cover_measured_intervals(placement, optical_original_outputs, guarded_optical_intervals) != outputs
+                    or not (resized := measured_strip_windows(scan, original, optical_original_outputs,
+                                                               replay_source=placement.source_scan_geometry)[1])
+                    or _cover_measured_intervals(placement, resized, guarded_optical_intervals) != outputs
                     or tuple(template_direct_use_budget_assessment(placement, row) for row in outputs) != budgets):
                 return unavailable(PhaseMemberOutputGap.OUTPUT_PREREQUISITE_UNAVAILABLE,
                     "strip output lost an independent measured cell or original projection")

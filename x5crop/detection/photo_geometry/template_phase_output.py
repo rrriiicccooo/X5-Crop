@@ -27,7 +27,7 @@ from .native_profile_tail import TailScanProtection, tail_cuts
 from .native_tapered_scan import TaperedScanProtection
 from .template_strip_output import (
     StripMemberProtection, TailWidth, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
-    enclosing_obligations, is_enclosing_strip, strip_history, strip_witnesses_covered,
+    enclosing_obligations, is_enclosing_strip, measured_strip_windows, strip_history, strip_witnesses_covered,
 )
 from .template_bracketed_output import (
     BracketedProtection, InteriorScanProtection, RegisteredEndWidth, TransverseScanProtection, partition_protection,
@@ -1023,10 +1023,15 @@ class PhaseMemberRasterProtection(RasterAxisProjection):
         return SourceGeometryReconciliation((placement.lane_id,), (placement.source_scan_geometry,))
 
 
-def _guarded_window_cost(outputs):
+def _guarded_window_cost(outputs, scan=None):
     vertices = tuple(len(output.mandatory_source_footprint) + 4 for output in outputs)
-    return (4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices),
-            4096 * len(outputs) + 512 * sum(vertices))
+    visits = 4096 * len(outputs) + 128 * sum(count * (count + 1) for count in vertices)
+    space = 4096 * len(outputs) + 512 * sum(vertices)
+    if isinstance(scan, TaperedScanProtection):
+        # Rebuild both fixed windows with the independent H and recheck
+        # each budget. Keep the initial projections live throughout.
+        return 8192 + 3*visits, 16384 + 2*space
+    return visits, space
 
 
 @dataclass(frozen=True)
@@ -2608,7 +2613,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
         budgets = tuple(template_direct_use_budget_assessment(placement, output) for output in outputs)
         work = replace(work, budget_evaluation_count=len(budgets))
         if use_guarded_coverage or terminal is not None:
-            visits, temporary = _guarded_window_cost(outputs)
+            visits, temporary = _guarded_window_cost(outputs, strip if lengths else None)
             if (current_work_units() + visits <= available_work_units and (maximum_photo_support_temporary_bytes is None
                     or temporary <= maximum_photo_support_temporary_bytes)):
                 if lengths:
@@ -2616,8 +2621,9 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     enclosing = enclosing_obligations(strip, placement, outputs)
                     protected = StripMemberProtection(strip, lengths, alternate, enclosing)
                     measured_intervals = protected.intervals
-                    included = (_cover_measured_intervals(placement, outputs, measured_intervals)
-                                if measured_intervals else ())
+                    measured_placement, resized = measured_strip_windows(strip, placement, outputs)
+                    included = (_cover_measured_intervals(measured_placement, resized, measured_intervals)
+                                if measured_intervals and resized else ())
                 else:
                     included = (terminal.cover(placement, outputs) if terminal is not None else
                                 _cover_measured_intervals(placement, outputs, measured_intervals or whole_photo_coverage.intervals))
@@ -2631,6 +2637,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             if included:
                 original_optical_outputs = outputs
                 if lengths:
+                    placement = measured_placement
                     strip_protection = protected
                 if isinstance(whole_photo_coverage, SeparatedProtection):
                     separated_protection = whole_photo_coverage
@@ -2897,7 +2904,7 @@ class CompletePhaseOutputProof:
                 protection = proof.strip_protection
                 history = strip_history(producer, initial, proof.local_fit, proof.projection_snapshot,
                                         proof.adjacency_propagation, proof.stock_band_completion, proof.phase_assessment.best)
-                visits, space = _guarded_window_cost(proof.optical_original_outputs)
+                visits, space = _guarded_window_cost(proof.optical_original_outputs, protection.scan)
                 if (proof.work.guarded_coverage_work_units != visits+strip_work(history, proof.cross_context, protection.scan)
                         or proof.work.peak_temporary_bytes < max(space, 65536+32768*len(protection.scan.intervals))
                         or protection.original_lengths != strip_history_bounds(protection.scan, history, proof.refuted_removed_faces)):
@@ -3216,7 +3223,8 @@ def _contained_ordinal_witness_counts(proof, evidence):
             cuts = frozenset(strip.exterior_indices)
         if isinstance(strip, TaperedScanProtection):
             stock = evidence.connected_optical.tapered_stock
-            if stock is None or stock.scan is None or stock.scan.protection != strip:
+            if (stock is None or stock.scan is None or stock.scan.protection != strip
+                    or not strip.covers_windows(proof.common_outputs)):
                 return None
             sites = sum(map(len, (*stock.chains, *stock.flanks, *stock.wall_scenes)))
         else:
