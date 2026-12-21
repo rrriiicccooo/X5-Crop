@@ -93,7 +93,9 @@ class StockEndsTest(unittest.TestCase):
             y = 408 if high else 92
             r = self.chains[0][high]
             r.cell = Box(15, y, 24, y+12)
-            self.source[y:y+12, 15:24] = np.random.default_rng(84).integers(9000, 31000, (12, 9, 3))
+            # A real corner has two resolved gradients after subcell averaging.
+            rows, columns = np.indices((12, 9))
+            self.source[y:y+12, 15:24] = np.where((rows >= 6) ^ (columns >= 4), 37500, 9500)[..., None]
             r.original_rgb_hex = _rgb_bytes(self.source[y:y+12, r.trace])
 
     def test_inner_contact_requires_all_traces_and_original_colors_at_both_ends(self):
@@ -110,6 +112,14 @@ class StockEndsTest(unittest.TestCase):
         self.assertIsNone(self.measure()[0][0].face.photo_contact)
         self.raw['b:0:8'].trace_ordinal = 0
         self.source[88:91, 16:23] = 1300
+        self.assertIsNone(self.measure()[0][0].face.photo_contact)
+
+    def test_bright_strip_without_two_dimensional_detail_cannot_confirm_a_photo(self):
+        self.add_inner_faces()
+        ray = self.chains[0][0]
+        self.source[92:104, 15:24] = 9500
+        self.source[98:104, 15:24] = 37500
+        ray.original_rgb_hex = _rgb_bytes(self.source[92:104, ray.trace])
         self.assertIsNone(self.measure()[0][0].face.photo_contact)
 
     def test_correlated_fits_cannot_be_counted_twice_or_selected_by_order(self):
