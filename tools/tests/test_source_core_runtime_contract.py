@@ -87,11 +87,22 @@ class SourceCollectionContractTest(unittest.TestCase):
                 with app._source_collection_scope():
                     raise RuntimeError("source failed")
             self.assertEqual(collector.set_threshold.call_args_list,
-                             [mock.call(16384, 8, 11), mock.call(700, 8, 11)])
+                             [mock.call(65536, 8, 11), mock.call(700, 8, 11)])
+            collector.disable.assert_not_called()
+
+    def test_source_scope_batches_only_small_positive_thresholds(self):
+        with (mock.patch.object(app, "gc") as collector,
+              mock.patch.object(app.threading, "active_count", return_value=1)):
+            collector.isenabled.return_value = True
+            collector.get_threshold.return_value = (16383, 12, 9)
+            with app._source_collection_scope():
+                collector.set_threshold.assert_called_once_with(65536, 12, 9)
+            collector.set_threshold.assert_called_with(16383, 12, 9)
             collector.disable.assert_not_called()
 
     def test_source_scope_preserves_disabled_large_or_concurrent_settings(self):
-        for threads, enabled, threshold in ((2, True, 700), (1, False, 700), (1, True, 0), (1, True, 32000)):
+        for threads, enabled, threshold in ((2, True, 700), (1, False, 700), (1, True, 0),
+                                            (1, True, 16384), (1, True, 32000), (1, True, 100000)):
             with (self.subTest(threads=threads, enabled=enabled, threshold=threshold),
                   mock.patch.object(app, "gc") as collector,
                   mock.patch.object(app.threading, "active_count", return_value=threads)):

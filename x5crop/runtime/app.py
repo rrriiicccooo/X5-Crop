@@ -59,7 +59,9 @@ def _source_collection_scope():
         yield
         return
     try:
-        gc.set_threshold(16384, *original[1:])
+        # Keep larger user settings untouched. A full source has many
+        # short-lived measurement rows and a similarly sized report graph.
+        gc.set_threshold(65536, *original[1:])
         yield
     finally:
         gc.set_threshold(*original)

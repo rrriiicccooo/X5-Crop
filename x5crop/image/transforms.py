@@ -78,6 +78,31 @@ def _adjacent_taps(indices: np.ndarray, column_step: int):
     return starts, jumps, base[jumps]
 
 
+def _overlapping_row_taps(indices, row_step, column_step, low, jumps, missing):
+    """Prove a sparse repair for the transition from upper right to lower left."""
+    rows, width = indices[0].shape
+    count = rows * width
+    if indices.itemsize != 8 or rows < 8 or width < 2 or jumps.size > count // 16:
+        return None
+    base, scratch = indices.reshape(2, count)
+    # Leave scratch[0] intact for the one-row path if this check fails.
+    delta = scratch[1:count - width + 2]
+    np.subtract(base[width - 1:], base[:delta.size], out=delta)
+    repairs = np.flatnonzero(delta != row_step - column_step)
+    if repairs.size > count // 16:
+        return None
+
+    # Switch from lowest-address indices to actual upper-left addresses.
+    # The extra row contains just the final row's authorized lower taps.
+    if low:
+        base -= low
+    starts = indices.reshape(-1)[:count + width + 1]
+    np.add(base[-width:], row_step, out=starts[count:count + width])
+    starts[-1] = starts[-2] + column_step
+    missing += column_step - low
+    return starts, repairs, base[repairs] + row_step, missing + row_step
+
+
 def _sample_interior_rgb(
     planes: tuple[np.ndarray, ...],
     row_step: int,
@@ -114,6 +139,30 @@ def _sample_interior_rgb(
     neighbors = _adjacent_taps(indices, column_step)
     if neighbors is not None:
         starts, jumps, missing = neighbors
+        overlap = _overlapping_row_taps(indices, row_step, column_step, low, jumps, missing)
+        if overlap is not None:
+            starts, repairs, lower_left, lower_right = overlap
+            count, width = gather.size, gather.shape[1]
+            for channel, plane in enumerate(planes):
+                taps = plane[starts].astype(np.float64)
+                np.multiply(taps[:count].reshape(gather.shape), weights[0], out=value)
+                value *= weights[1]
+                taps[1:count + 1][jumps] = plane[missing]
+                np.multiply(taps[1:count + 1].reshape(gather.shape), weights[0], out=term)
+                term *= weights[3]
+                value += term
+                # All shared entries now hold the repaired upper-right
+                # values. Compare with that sequence, including row breaks.
+                taps[width:width + count][repairs] = plane[lower_left]
+                np.multiply(taps[width:width + count].reshape(gather.shape), weights[2], out=term)
+                term *= weights[1]
+                value += term
+                taps[width + 1:][jumps] = plane[lower_right]
+                np.multiply(taps[width + 1:].reshape(gather.shape), weights[2], out=term)
+                term *= weights[3]
+                np.add(value, term, out=output[..., channel], casting="unsafe")
+                del taps
+            return
     for channel, plane in enumerate(planes):
         # Preserve source * row weight * column weight, then the C-order tap
         # sum.  Combining weights first changes truncation at integer ties.

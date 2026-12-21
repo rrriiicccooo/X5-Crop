@@ -173,6 +173,41 @@ class RgbAffineSamplingEquivalenceContractTest(unittest.TestCase):
             self.assertIsNone(transforms._adjacent_taps(indices, step))
             self.assertIsNone(transforms._adjacent_taps(indices[:, :, ::2], step))
 
+    def test_row_overlap_repairs_use_actual_upper_right_addresses(self):
+        rng = np.random.default_rng(302)
+        rgb = rng.integers(0, 65536, size=(88, 91, 3), dtype=np.uint16)
+        original = transforms._overlapping_row_taps
+        for source in (rgb, rgb[::-1], rgb[:, ::-1], rgb[::-1, ::-1], rgb.transpose(1, 0, 2)):
+            height, width = source.shape[:2]
+            extent = WorkspaceExtent(width, height)
+            for scale, expect_reuse in ((1.0, True), (1.5, False)):
+                transform = AffineCoordinateTransform(
+                    ((1.0, 0.01, -1.5), (-0.009, scale, -2.1), (0.0, 0.0, 1.0)), extent, extent,
+                )
+                reuse = []
+
+                def checked(*args):
+                    result = original(*args)
+                    reuse.append(result is not None)
+                    if result is not None:
+                        starts, repairs, lower_left, lower_right = result
+                        indices, row_step, column_step, _, jumps, upper_right = args
+                        base = indices[0].ravel().copy()
+                        size, stride = base.size, indices.shape[2]
+                        taps = starts.copy()
+                        taps[1:size + 1][jumps] = upper_right
+                        np.testing.assert_array_equal(taps[1:size + 1], base + column_step)
+                        taps[stride:stride + size][repairs] = lower_left
+                        np.testing.assert_array_equal(taps[stride:stride + size], base + row_step)
+                        taps[stride + 1:][jumps] = lower_right
+                        np.testing.assert_array_equal(taps[stride + 1:], base + row_step + column_step)
+                    return result
+
+                with patch.object(transforms, "_overlapping_row_taps", side_effect=checked):
+                    self.assert_equivalent(source, transform, Box(2, 3, 81, 79), Box(1, 1, width - 2, height - 3))
+                self.assertTrue(reuse)
+                self.assertEqual(any(reuse), expect_reuse)
+
     def test_random_rotations_authority_and_noncontinuous_rgb(self):
         rng = np.random.default_rng(20261201)
         for height, width in ((9, 13), (73, 97), (289, 47), (519, 43)):
