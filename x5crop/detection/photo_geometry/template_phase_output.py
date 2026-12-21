@@ -22,8 +22,9 @@ from .native_divider_ordinal import DividerOrdinalMeasurement
 from .native_separated_coverage import FullScanProtection, SeparatedProtection
 from .native_exterior_strip import ExteriorStripProtection
 from .native_profile_scan import ProfileScanProtection
+from .native_profile_tail import TailScanProtection, tail_cuts
 from .template_strip_output import (
-    StripMemberProtection, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
+    StripMemberProtection, TailWidth, alternative_obligations, strip_history_bounds, strip_scan, strip_supports, strip_work,
     enclosing_obligations, is_enclosing_strip, strip_history, strip_witnesses_covered,
 )
 from .template_bracketed_output import (
@@ -1102,6 +1103,7 @@ class PhaseMemberOutputProof:
                     and self.work.bracketed_size_work_units != BracketedProtection.cost(len(width.supporting_role_observation_ids))
                     or self.phase_assessment is None or not self.gaps and (
                         self.raster_protection is None if width.basis == SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS
+                        else self.strip_protection is None if width.basis == SourceFrameWidthAuthorityBasis.MEASURED_PROFILE_PAIR
                         else self.bracketed_protection is None))):
             raise ValueError("measured W lost its own prior assessment or output protection")
         if self.bracketed_protection is not None and (
@@ -2170,9 +2172,11 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                     phase, fit, source, width = updated, output, updated_source, updated_width
                     analysis = derive_adjacency_relations(fit, phase.adjacency_continuity_observations)
                     ordinals = tuple(fact.relation_ordinal for fact in analysis.adjacency_facts)
+    tail_scan = isinstance(strip_scan(transverse_partition), TailScanProtection)
     if (not gaps and stock_band_completion is None and width_completion is None
             and (isinstance(pair, InteriorMaterialHoldout)
-                 or pair is None and (transverse_scan or getattr(registered_partition, 'registered_scan', None) is not None
+                 or pair is None and (tail_scan or transverse_scan
+                     or getattr(registered_partition, 'registered_scan', None) is not None
                      or texture_partition is not None and texture_partition.bracketed_size is not None))):
         roles = len(fit.role_bindings)
         charge = BracketedProtection.cost(roles)
@@ -2186,6 +2190,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
             work = replace(work, bracketed_size_work_units=charge, peak_temporary_bytes=max(
                 work.peak_temporary_bytes, space))
             plan = (RegisteredEndWidth.from_divider(registered_partition) if registered_partition is not None
+                    else TailWidth.from_divider(transverse_partition) if tail_scan
                     else partition_protection(stock_partition))
             if isinstance(plan, RegisteredEndWidth) and not plan.contains_history(history):
                 plan = None
@@ -2194,7 +2199,7 @@ def assess_phase_member_output(lane, scope: PhaseCompetitionScope,
                 width_before_partition = width
                 if isinstance(plan, RegisteredEndWidth):
                     raster = registered_partition.registered_scan
-                else:
+                elif not isinstance(plan, TailWidth):
                     bracketed = plan
                 source, width = calibrated
                 chain_bytes += width.evidence_retained_byte_bound
@@ -3161,12 +3166,24 @@ def _contained_ordinal_witness_counts(proof, evidence):
         if len(spans) != len(compartments):
             return None
         intervals = tuple((span, FiniteInterval(-.5, evidence.source_shape[1] - .5)) for span in spans)
-    elif isinstance(strip, ProfileScanProtection):
+    elif isinstance(strip, (ProfileScanProtection, TailScanProtection)):
         size = proof.source_size_proof
         compartments = evidence.partition.compartments
         witnesses, direction = evidence.roles.original_witnesses, evidence.roles.direction
         intervals = strip.intervals
         checks = 512*len(proof.members)*(1+len(compartments))+128*len(witnesses)
+        if isinstance(strip, TailScanProtection):
+            checks += 512*len(witnesses)
+            if proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS:
+                return None
+            profile = evidence.connected_optical.profile_stock
+            templates = tuple(m.phase_assessment.best.template for m in proof.members if m.physical_refutation is None)
+            if (not templates or any(t != templates[0] for t in templates)
+                    or TailWidth.from_divider(evidence) is None
+                    or tail_cuts(templates[0], evidence.partition, witnesses, profile.chains,
+                                 profile.reverse_chains, profile.scan.tail.core, strip.local) != strip.cut_indices):
+                return None
+            cuts = frozenset(strip.cut_indices)
         if (proof.work_units+checks > MAX_COMPLETE_PHASE_OUTPUT_WORK_UNITS
                 or direction != 1 or any(not part.witness_indices for part in compartments)
                 or size.measured_compartment_height != DirectFrameHeightObservation(strip.height_ids, strip.height)

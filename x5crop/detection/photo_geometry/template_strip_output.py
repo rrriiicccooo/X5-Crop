@@ -3,14 +3,15 @@
 from dataclasses import dataclass
 
 from ...domain import EvidenceState, FiniteInterval
-from .model import BoundaryAxis
+from .model import BoundaryAxis, BoundaryRole
 from .native_exterior_strip import ExteriorStripProtection
 from .native_profile_scan import ProfileScanProtection
+from .native_profile_tail import TailScanProtection
 from .native_strip_scan import StripScanProtection
 from .output_model import OutputBoundaryUse
-from .template_cross_model import CrossFailureKind, CrossFitStatus
+from .template_cross_model import CrossFailureKind, CrossFitStatus, CrossHeightInferenceBasis
 from .template_family_membership import MembershipState
-from .template_model import SeparatorRelation, SourceFrameWidthAuthorityBasis
+from .template_model import SeparatorRelation, SequenceBindingUse, SourceFrameWidthAuthorityBasis
 from .template_photo_support import native_sequence_projection
 
 
@@ -19,7 +20,54 @@ def strip_scan(divider):
     read = getattr(optical, 'strip_scan', None) or getattr(optical, 'exterior_strip', None)
     if getattr(optical, "profile_stock", None) is not None:
         read = optical.profile_stock.scan
+        if read is not None and read.tail is not None:
+            return read.tail.protection
     return None if read is None else read.protection
+
+
+@dataclass(frozen=True, slots=True)
+class TailWidth:
+    scan: TailScanProtection
+
+    @classmethod
+    def from_divider(cls, divider):
+        scan = strip_scan(divider)
+        if not isinstance(scan, TailScanProtection):
+            return None
+        if ((scan.source_id, scan.lane_id, scan.width_axis, scan.source_shape)
+                != (divider.source_id, divider.lane_id, divider.width_axis, divider.source_shape)
+                or divider.direction != 1 or divider.width_evidence != scan.measured):
+            return None
+        return cls(scan)
+
+    @property
+    def measured(self):
+        return self.scan.measured
+
+    @property
+    def width_ordinals(self):
+        return self.scan.width_ordinals
+
+    def matches_fit(self, fit, *, complete):
+        grid = fit.calibrated_nominal_grid_fit_state
+        active = tuple(i for i, b in enumerate(fit.role_bindings) if b is not None)
+        return (complete and grid is not None and grid.retained_direct_constraint_rank == 2
+                and not grid.optical_compartment_limits and not grid.terminal_limit
+                and fit.template.direction == fit.phase_lattice_fit.direction == 1
+                and fit.template.count == len(self.scan.intervals) and not fit.adjacency_relations
+                and active == grid.phase_anchor_role_indices
+                and active in tuple((0, 2*i-1) for i in self.width_ordinals)
+                and tuple(fit.role_bindings[i].observation_id for i in active) == grid.phase_anchor_observation_ids
+                and all(fit.role_bindings[i].use == SequenceBindingUse.PHASE_ANCHOR
+                        and self.scan.intervals[i//2][0].contains(fit.role_bindings[i].canonical_position_px)
+                        for i in active))
+
+    def calibrate(self, source, fit, prior):
+        from .template_bracketed_output import _calibrate_partition
+
+        if prior.state != EvidenceState.UNAVAILABLE:
+            return None
+        return _calibrate_partition(self, source, fit, prior, SourceFrameWidthAuthorityBasis.MEASURED_PROFILE_PAIR)
 
 
 def is_enclosing_strip(scan):
@@ -30,7 +78,7 @@ def strip_review_only(divider, common, authority):
     from .template_photo_frame_collection import PhotoFrameInterpretationScope
 
     scan = strip_scan(divider)
-    return (scan is not None and not is_enclosing_strip(scan)
+    return (isinstance(scan, StripScanProtection)
             and common is not None and common.photo_frame_cross is not None
             and common.photo_frame_cross.interpretation_scope == PhotoFrameInterpretationScope.RETAINED_BEST_REVIEW
             and authority is not None and authority.state == EvidenceState.UNAVAILABLE
@@ -52,7 +100,7 @@ def strip_witnesses_covered(scan, divider):
                 contains(i, divider.roles.original_witnesses[item.witness_index][0])
                 for i in item.intersected_ordinals):
             return False
-    if isinstance(scan, ProfileScanProtection):
+    if isinstance(scan, (ProfileScanProtection, TailScanProtection)):
         profile = divider.connected_optical.profile_stock
         return (not divider.partition.unassigned
                 and all(contains(r.ordinal, r.cell) for chain in (*profile.chains, *profile.reverse_chains)
@@ -68,12 +116,12 @@ def strip_work(history, context, scan):
     vertices = sum(len(b.line_evidence.physical_line_region.vertices) for b in bound
                    if b.line_evidence and b.line_evidence.physical_line_region)
     roles = len(history[-1].role_bindings)
-    if is_enclosing_strip(scan):
+    if is_enclosing_strip(scan) or isinstance(scan, TailScanProtection):
         dense = sum(len(b.line_evidence.sequence_connection_constraint.trace_coordinates_px)
                     for b in bound if b.line_evidence and b.line_evidence.sequence_connection_constraint)
         # Only the raw min and max are needed here. Allow both passes,
         # including replay, even if no immutable connection is shared.
-        models = 128*roles*len(history) if isinstance(scan, ProfileScanProtection) else 0
+        models = 128*roles*len(history) if isinstance(scan, (ProfileScanProtection, TailScanProtection)) else 0
         return (8192+models+512*roles+256*len(bound)+64*vertices+16*dense+64*len(context.membership_scope_states))
     return (4096+256*roles+48*len(bound)+8*vertices+32*len(context.membership_scope_states)
             +32*sum(len(a.supported_edges) for a in scan.apertures))
@@ -179,7 +227,46 @@ def _exterior_supports(scan, phase, context, width):
                for i, b in enumerate(bindings))
 
 
+def _tail_supports(scan, phase, context, width):
+    """Two opposed, singly measured sides must each retain their own aperture."""
+    fit, direct = phase.best, phase.direct_role_binding_authority
+    cross = context.competition
+    choices = cross.best, cross.runner_up
+    geometry = context.source_scan_geometry
+    h = geometry.height_state.extent_projection_px()
+    ratio = cross.aperture_aspect_ratio_authority
+    return (width is not None and width.state == EvidenceState.SUPPORTED
+            and width.basis == SourceFrameWidthAuthorityBasis.MEASURED_PROFILE_PAIR
+            and width.partition_width == scan.measured and width.supporting_frame_ordinals == scan.width_ordinals
+            and width.matches_placement(fit) and TailWidth(scan).matches_fit(fit, complete=True)
+            and direct is not None and direct.state == EvidenceState.SUPPORTED
+            and not direct.aperture_domain_required_role_indices
+            and direct.supported_role_indices == fit.calibrated_nominal_grid_fit_state.phase_anchor_role_indices
+            and context.terminal_protection is None and context.initial_source_scan_geometry == geometry
+            and context.cross_input.template == fit.template
+            and h.minimum <= scan.height.minimum < scan.height.maximum <= h.maximum
+            and context.membership_projection_complete and context.membership_state == MembershipState.COMPLETE
+            and bool(context.membership_scope_states)
+            and all(s == MembershipState.COMPLETE for s in context.membership_scope_states)
+            and cross.status == CrossFitStatus.UNRESOLVED
+            and cross.failure_kind == CrossFailureKind.PHYSICAL_GROUP_UNAVAILABLE
+            and not cross.enclosing_output_members and not cross.guarded_vetoes
+            and ratio.state == EvidenceState.SUPPORTED and not ratio.blocks_cross_resolution
+            and ratio.width_authority_basis == width.basis and ratio.width_observation_ids == width.observation_ids
+            and ratio.effective_height_px == h
+            and all(f is not None and f.single_side_inferred and len(f.direct_bindings) == 1
+                    and f.boundary_use == OutputBoundaryUse.APERTURE_PAIR
+                    and f.height_inference_basis == CrossHeightInferenceBasis.APERTURE_ASPECT_RATIO
+                    and not f.conditional_family_ids and f.measurement_scope_id is None
+                    and f.longitudinal_projection_authority.state == EvidenceState.SUPPORTED
+                    and set(scan.height_ids).isdisjoint(f.bound_observation_ids) for f in choices)
+            and {f.direct_bindings[0].role for f in choices} == {BoundaryRole.TOP, BoundaryRole.BOTTOM}
+            and set(cross.best.bound_observation_ids).isdisjoint(cross.runner_up.bound_observation_ids))
+
+
 def strip_supports(scan, phase, context, width):
+    if isinstance(scan, TailScanProtection):
+        return _tail_supports(scan, phase, context, width)
     if is_enclosing_strip(scan):
         return _exterior_supports(scan, phase, context, width)
     c = context.competition
@@ -208,7 +295,8 @@ def strip_history_bounds(scan, history, refuted):
     final = history[-1]
     retired = {(x.role_index, x.observation_id) for x in refuted}
     exterior = isinstance(scan, ExteriorStripProtection)
-    profile = isinstance(scan, ProfileScanProtection)
+    tail = isinstance(scan, TailScanProtection)
+    profile = isinstance(scan, (ProfileScanProtection, TailScanProtection))
     if is_enclosing_strip(scan) and retired:
         return ()
     extents = [[x.minimum, x.maximum] for x, _ in scan.intervals]
@@ -221,19 +309,27 @@ def strip_history_bounds(scan, history, refuted):
         if fit.template != final.template or len(fit.role_bindings) != len(final.role_bindings):
             return ()
         if profile:
-            # Even targets without a final binding retain the complete
-            # model extent at every historical stage.
+            # Keep every calibrated prediction and all bound endpoints. A
+            # free, pre-Grid prediction on a short roll must share its own
+            # measured compartment. No native or output polygon is clipped.
             spans = fit.model_full_role_intervals_px
             if len(spans) != 2*len(extents):
                 return ()
             for i, span in enumerate(spans):
+                if tail and not fit.role_bindings[i] and fit.calibrated_nominal_grid_fit_state is None:
+                    limit = scan.intervals[i//2][0]
+                    lower, upper = max(span.minimum, limit.minimum), min(span.maximum, limit.maximum)
+                    if (fit.adjacency_relations or fit.phase_lattice_fit.direction != 1
+                            or not lower <= fit.model_role_positions_px[i] <= upper):
+                        return ()
+                    span = FiniteInterval(lower, upper)
                 low, high = extents[i//2]
                 low, high = min(low, span.minimum-guard), max(high, span.maximum+guard)
                 if not -.5 < low < high < scan.source_shape[0]-.5:
                     return ()
                 extents[i//2] = [low, high]
         for i, b in enumerate(fit.role_bindings):
-            if b is None or (i, b.observation_id) in retired:
+            if b is None or not tail and (i, b.observation_id) in retired:
                 continue
             if (i, id(b)) in seen:
                 continue
@@ -244,7 +340,12 @@ def strip_history_bounds(scan, history, refuted):
                     or line.physical_position_offset_px != FiniteInterval(0., 0.)
                     or line.observation_id != b.observation_id):
                 return ()
-            if current is None or current.observation_id != b.observation_id:
+            if tail and current is None and (i, b.observation_id) in retired:
+                # A refuted role never votes. Even here we preserve its
+                # entire raw line projection as an additional obligation.
+                if not scan.intervals[i//2][0].contains(b.canonical_position_px):
+                    return ()
+            elif current is None or current.observation_id != b.observation_id:
                 # Only a retired outer edge may remain unbound. The independent
                 # end contact must match it and its full projection is retained.
                 if (not exterior or current is not None or i != len(final.role_bindings)-1
@@ -316,7 +417,7 @@ def alternative_obligations(scan, placement, originals, context):
 
 @dataclass(frozen=True, slots=True)
 class StripMemberProtection:
-    scan: StripScanProtection | ExteriorStripProtection | ProfileScanProtection
+    scan: StripScanProtection | ExteriorStripProtection | ProfileScanProtection | TailScanProtection
     original_lengths: tuple[FiniteInterval, ...]
     alternate_mandatory: tuple[tuple[tuple[float, float], ...], ...]
     enclosing_mandatory: tuple[tuple[tuple[float, float], ...], ...] = ()

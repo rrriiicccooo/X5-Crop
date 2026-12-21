@@ -22,6 +22,7 @@ from .native_partition_scene_inventory import measure_partition_scene_inventory
 from .native_profile_front import ProfileFront
 from .native_profile_height import ProfileHeightRead, measure_profile_height
 from .native_profile_scan import ProfileScanRead, measure_profile_scan
+from .native_profile_tail import measure_profile_tail
 from .native_profile_width import ProfileWidthRead, measure_profile_width
 from .native_raster_guarded_partition import guarded_direct_positions
 from .native_stock_partition import _stock_trace_sampling, stock_registration_bounds, stock_stripe_medians
@@ -76,6 +77,13 @@ class ProfileStockRead:
                         len(self.scan.borders) != 4 or self.scan.protection.walls != tuple(a.support for a in self.anchors)
                         or self.scan.protection.height_ids != self.height.observation_ids
                         or self.scan.protection.height != self.height.measured_height_px))
+                or self.scan is not None and self.scan.tail is not None and (
+                    len(self.scan.borders) != 4 or self.scan.protection is not None
+                    or self.scan.tail.protection is not None and (
+                        self.scan.tail.protection.walls != tuple(a.support for a in self.anchors)
+                        or self.scan.tail.protection.measured != self.width.evidence
+                        or self.scan.tail.protection.height_ids != self.height.observation_ids
+                        or self.scan.tail.protection.height != self.height.measured_height_px))
                 or len(self.fronts) != n
                 or any(len(row) > 2 or any(f.origin.ordinal != i or f.high != (i == 1 or j == 1)
                        or i == n and f.high or i == 1 and j for j, f in enumerate(row))
@@ -165,21 +173,12 @@ def _paired_seed(shape, query, template, edges, all_edges, raw, measurements, lo
     return seed
 
 
-def _profile_bands(rgb, seed, template, length, local, step):
+def _nested_bands(brightness, limit, local, step):
     """Three nested, closed ranges on the brightest trace. A merge loses identity."""
-    width = template.frame_width_px.minimum
-    gap = template.pitch_px.maximum-width
-    if gap <= 0 or not 0 <= seed.first <= seed.past-local <= rgb.shape[1]*step-local:
-        return ()
-    start = (seed.first+seed.past-local)//2
-    ceiling = int(rgb[:, start//step:math.ceil((start+local)/step)].max())
-    # The stored median is twice the native value. The brightest channel
-    # bounds the mean RGB of every sampled row in the reference window.
-    brightness = rgb.sum(axis=2).max(axis=0).astype(np.int64)
     required = 2*(local+step)
     previous = []
     for delta in (2, 1, 0):
-        mask = brightness <= 3*(ceiling-2*delta*NATIVE_CODE)
+        mask = brightness <= limit-6*delta*NATIVE_CODE
         changes = np.flatnonzero(np.diff(mask, prepend=False, append=False)).tolist()
         current = []
         cursor = 0
@@ -196,9 +195,22 @@ def _profile_bands(rgb, seed, template, length, local, step):
                 core = previous[cursor][2]
             current.append((a, b, core))
         previous = current
+    return previous
+
+
+def _profile_bands(rgb, seed, template, length, local, step):
+    width = template.frame_width_px.minimum
+    gap = template.pitch_px.maximum-width
+    if gap <= 0 or not 0 <= seed.first <= seed.past-local <= rgb.shape[1]*step-local:
+        return ()
+    start = (seed.first+seed.past-local)//2
+    ceiling = int(rgb[:, start//step:math.ceil((start+local)/step)].max())
+    # The stored median is twice the native value. The brightest channel
+    # bounds the mean RGB of every sampled row in the reference window.
+    brightness = rgb.sum(axis=2).max(axis=0).astype(np.int64)
     radius = math.ceil(gap/step)
     bands = []
-    for a, b, core in previous:
+    for a, b, core in _nested_bands(brightness, 3*ceiling, local, step):
         if (not core or (b-a)*step > gap or not width <= a*step < b*step <= length-width
                 or a < radius or b+radius > len(brightness)):
             continue
@@ -238,6 +250,19 @@ def _read_profiles(source, shape, query, work, replay, earlier):
     return rgb, encoded
 
 
+def _check_profile_core(pixels, core, profile, traces, local, step):
+    # Recompute every complete bin shared with the full profile. It is
+    # the same observation and cannot vote twice or change on replay.
+    a, b = core
+    first, past = math.ceil(a/step), b//step
+    radius = local//2
+    for i, t in enumerate(traces):
+        stripe = pixels[first*step-a:past*step-a, t-radius:t+radius+1]
+        actual = twice_rgb_medians(stripe, past-first, step, 2*radius+1)
+        if not np.array_equal(actual, profile[i, first:past]):
+            raise ValueError("wall pixels disagree with the original full strip")
+
+
 def _observed_walls(source, shape, query, bands, kernels, profile, work, replay, verify_stock_mask):
     """A band cannot supply the colors used to find its own connected component."""
     local, _, step = kernels
@@ -256,15 +281,7 @@ def _observed_walls(source, shape, query, bands, kernels, profile, work, replay,
     colors = []
     for index, ((a, b), windows) in enumerate(zip(cores, groups, strict=True)):
         pixels = source[a:b] if source is not None else _read_rgb(replay.divider_rgb_hex[index], (b-a, shape[1]))
-        # Recompute every complete bin shared with the full profile. It is
-        # the same observation and cannot vote twice or change on replay.
-        first, past = math.ceil(a/step), b//step
-        radius = local//2
-        for i, t in enumerate(traces):
-            stripe = pixels[first*step-a:past*step-a, t-radius:t+radius+1]
-            actual = twice_rgb_medians(stripe, past-first, step, 2*radius+1)
-            if not np.array_equal(actual, profile[i, first:past]):
-                raise ValueError("wall pixels disagree with the original full strip")
+        _check_profile_core(pixels, (a, b), profile, traces, local, step)
         blocks.append(pixels)
         colors.append(np.concatenate([pixels[first-a:past-a, t] for t, first, past in windows]))
     walls = []
@@ -353,8 +370,18 @@ def measure_profile_stock(source, shape, query, occupancy, edges, all_edges, raw
         height = measure_profile_height(source, shape, query, template, partition, cross_traces, walls, blocks,
             np.asarray(planes), kernels, order.rail_limits, measured_width, work,
             None if replay is None else replay.profile_stock.height)
-    scan = measure_profile_scan(source, shape, query, template, walls, height, kernels, work,
-        None if replay is None else replay.profile_stock.scan)
+    prior_scan = None if replay is None else replay.profile_stock.scan
+
+    def read_tail(floor, entry, sides):
+        return measure_profile_tail(source, shape, query, template, walls, blocks, rgb, np.asarray(planes), kernels,
+            order, partition, cells, measured_width, height, floor, entry, sides, work,
+            None if prior_scan is None else prior_scan.tail, verify_stock_mask)
+
+    # A separate physical closure is useful only if the scanner can hold
+    # another full photo after the last user-confirmed slot.
+    room = shape[0]-cores[-1][1] > template.pitch_px.maximum+template.frame_width_px.maximum
+    scan = measure_profile_scan(source, shape, query, template, walls, height, kernels, work, prior_scan,
+                                read_tail=read_tail if room else None)
     read = ProfileStockRead(seed, earlier_rgb, bands, order.samples, order.chains, order.reverse, order.anchors,
                             order.fronts, measured_width, height, scan)
     faces = tuple((2*i+int(f.high), f.tip or f.origin.cell, f.origin.scene_parent_id)

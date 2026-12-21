@@ -10,6 +10,7 @@ from ...domain import FiniteInterval, ObservationId
 from .model import BoundaryAxis, NATIVE_CODE, PHOTO_BOUNDARY_MEASUREMENT_SPEC as SPEC
 from .native_compartment_work import NativeCompartmentStage as Stage
 from .native_photo_material_membership import _pack, _unpack
+from .native_profile_tail import TailWallRead
 from .native_separated_coverage import FullScanProtection
 from .native_strip_scan import strip_background
 
@@ -50,6 +51,7 @@ class ProfileBorder:
 class ProfileScanRead:
     borders: tuple[ProfileBorder, ...]
     protection: ProfileScanProtection | None
+    tail: TailWallRead | None = None
 
 
 def _border(field, length, offset, depth, floor, ceiling, local, saved):
@@ -103,7 +105,7 @@ def _attached(walls, runs, high, local):
     return True
 
 
-def measure_profile_scan(source, shape, query, template, walls, height, kernels, work, replay):
+def measure_profile_scan(source, shape, query, template, walls, height, kernels, work, replay, *, read_tail=None):
     if height is None or height.measured_height_px is None:
         return None
     length, normal = shape
@@ -146,12 +148,20 @@ def measure_profile_scan(source, shape, query, template, walls, height, kernels,
     start, stop = limits[0]+2*broad, length-limits[1]-2*broad
     if not start < walls[0].first < walls[-1].first+len(walls[-1].material) < stop:
         return ProfileScanRead(tuple(borders), None)
+    sides = []
+    complete = True
     for i in (2, 3):
         margin, first, runs = read(i)
         if (margin < offsets[i] or not _joined(first, runs, start, stop, local, broad)
                 or not _attached(walls, runs, i-2, local)):
-            return ProfileScanRead(tuple(borders), None)
+            if read_tail is None:
+                return ProfileScanRead(tuple(borders), None)
+            complete = False
+        if read_tail is not None:
+            sides.append((first, runs))
         limits.append(margin)
+    if not complete:
+        return ProfileScanRead(tuple(borders), None, read_tail(floor, limits[0], sides))
     band = FiniteInterval(limits[2]-gap-.5, normal-limits[3]+gap-.5)
     spans = tuple(w.support for w in walls)
     left = (limits[0]-gap-.5, *(w.minimum for w in spans))

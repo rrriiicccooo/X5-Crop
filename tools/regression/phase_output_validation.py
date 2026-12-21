@@ -533,8 +533,9 @@ def _check_bracketed_widths(proof, divider, edges, bands):
     """Rebuild the prior W, its physical restriction and the width actually sent to Cross."""
     from x5crop.detection.photo_geometry.template_frame_width import calibrate_source_frame_width
     from x5crop.detection.photo_geometry.template_bracketed_output import BracketedProtection, RegisteredEndWidth, partition_protection
+    from x5crop.detection.photo_geometry.template_strip_output import TailWidth
 
-    plan = RegisteredEndWidth.from_divider(divider) or partition_protection(divider)
+    plan = RegisteredEndWidth.from_divider(divider) or TailWidth.from_divider(divider) or partition_protection(divider)
     producers = (p for s in proof.scopes for p in s.members)
     for member, producer in zip(proof.members, producers, strict=True):
         before = member.width_before_partition

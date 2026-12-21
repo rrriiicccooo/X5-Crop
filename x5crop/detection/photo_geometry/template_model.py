@@ -463,6 +463,7 @@ class SourceFrameWidthAuthorityBasis(str, Enum):
     MEASURED_PARTITION = "measured_partition"
     MEASURED_INTERIOR_PAIR = "measured_interior_pair"
     MEASURED_TRANSVERSE_PAIR = "measured_transverse_pair"
+    MEASURED_PROFILE_PAIR = "measured_profile_pair"
     MEASURED_REGISTERED_ENDS = "measured_registered_ends"
     CONNECTED_COMPLETE_FRAMES = "connected_complete_frames"
     COMPLETE_SINGLE_FRAME = "complete_single_frame"
@@ -545,6 +546,7 @@ class FrameWidthInferenceAssessment:
                         SourceFrameWidthAuthorityBasis.MEASURED_PARTITION,
                         SourceFrameWidthAuthorityBasis.MEASURED_INTERIOR_PAIR,
                         SourceFrameWidthAuthorityBasis.MEASURED_TRANSVERSE_PAIR,
+                        SourceFrameWidthAuthorityBasis.MEASURED_PROFILE_PAIR,
                         SourceFrameWidthAuthorityBasis.MEASURED_REGISTERED_ENDS,
                         SourceFrameWidthAuthorityBasis.CONNECTED_COMPLETE_FRAMES}
                     and (
