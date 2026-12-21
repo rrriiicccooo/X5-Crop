@@ -27,9 +27,9 @@ def budget(visits=10**8):
 
 class ProfileScanTest(unittest.TestCase):
     def setUp(self):
-        self.source = np.full((1100, 186, 3), 60000, dtype=np.uint16)
+        self.source = np.full((1200, 186, 3), 60000, dtype=np.uint16)
         self.source[20:-20, 34:-34] = 6000
-        self.source[220:480, 46:-46] = 18000
+        self.source[320:580, 46:-46] = 18000
         self.query = Row(query_id="profile", lane_id="lane", boundary_axis=BoundaryAxis.X,
                          trace_positions_px=(45, 70, 115, 140))
         self.template = Row(count=4, direction=1, frame_width_px=Span(230., 280.), pitch_px=Span(280., 310.),
@@ -37,9 +37,9 @@ class ProfileScanTest(unittest.TestCase):
         side = Row(prefix_depth=34, outer_depths=(33, 36),
                    outward_rgb_minimum=(55000,)*3, outward_rgb_maximum=(62000,)*3)
         self.walls = tuple(Row(first=t-6, support=Span(t-6.5, t+5.5), sides=(side, side),
-                               material=np.ones((12, 186), dtype=bool)) for t in (200, 500, 800))
+                               material=np.ones((12, 186), dtype=bool)) for t in (300, 600, 900))
         self.blocks = tuple(_rgb_bytes(self.source[w.first:w.first+12]) for w in self.walls)
-        self.traces = tuple(range(290, 411, 20))
+        self.traces = tuple(range(390, 511, 20))
         self.width = Row(sites=(), evidence=True)
         self.kernels = 6, 10, 2
 
@@ -47,7 +47,7 @@ class ProfileScanTest(unittest.TestCase):
         hull = np.column_stack((np.eye(3), np.full(3, -8000.)))
         lower = np.full(6, 55000)
         rails = lower, lower+10000, lower[:3], lower[:3]
-        partition = Row(compartments=(None, Row(source_normal_extent_px=Span(194., 506.))))
+        partition = Row(compartments=(None, Row(source_normal_extent_px=Span(294., 606.))))
         return measure_profile_height(self.source if replay is None else None, self.source.shape[:2], self.query,
             self.template, partition, self.traces, self.walls, self.blocks, hull, self.kernels, rails, self.width,
             work, replay)
@@ -71,14 +71,14 @@ class ProfileScanTest(unittest.TestCase):
             self.height(budget(), replace(measured, rays=measured.rays[1:]))
         with self.assertRaises(ValueError):
             self.height(budget(), replace(measured, measured_height_px=Span(90., 100.)))
-        self.width.sites = (Row(role_index=2, cut=280),)
+        self.width.sites = (Row(role_index=2, cut=380),)
         self.assertIsNone(self.height(budget()))
 
     def test_midpoints_cannot_replace_the_original_pairs(self):
         for t in self.traces[:3]:
             self.source[t-4:t+5, 34:70] = 6000
         height = self.height(budget())
-        self.assertGreaterEqual(sum(r.top.position_px is not None for r in height.rays if r.trace < 350), 2)
+        self.assertGreaterEqual(sum(r.top.position_px is not None for r in height.rays if r.trace < 450), 2)
         self.assertIsNone(height.measured_height_px)
         self.assertIsNone(self.scan(budget()))
 
@@ -86,9 +86,9 @@ class ProfileScanTest(unittest.TestCase):
         work = budget()
         read = self.scan(work)
         p = read.protection
-        self.assertEqual(p.intervals[0], (Span(17.5, 205.5), Span(31.5, 153.5)))
-        self.assertEqual(p.intervals[1][0], Span(193.5, 505.5))
-        self.assertEqual(p.intervals[-1][0].maximum, 1081.5)
+        self.assertEqual(p.intervals[0], (Span(17.5, 305.5), Span(31.5, 153.5)))
+        self.assertEqual(p.intervals[1][0], Span(293.5, 605.5))
+        self.assertEqual(p.intervals[-1][0].maximum, 1181.5)
         replay = budget()
         self.assertEqual(self.scan(replay, read), read)
         self.assertEqual(work.steps, replay.steps)
@@ -96,7 +96,7 @@ class ProfileScanTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.scan(budget(), replace(read, borders=read.borders[:3]))
         with self.assertRaises(ValueError):
-            replace(p, intervals=((Span(17.5, 200.), p.intervals[0][1]), *p.intervals[1:]))
+            replace(p, intervals=((Span(17.5, 300.), p.intervals[0][1]), *p.intervals[1:]))
         # One isolated original pixel outside the film still expands
         # the protected envelope even though it cannot form a new rim.
         self.source[620, 31] = 30000
@@ -124,8 +124,8 @@ class ProfileScanTest(unittest.TestCase):
     def test_full_coverage_does_not_repair_missing_member_or_width_authority(self):
         scan = self.scan(budget()).protection
         fit = Row(template=self.template, role_bindings=(
-            Row(canonical_position_px=20), None, None, Row(canonical_position_px=480), None, None, None,
-            Row(canonical_position_px=1070)))
+            Row(canonical_position_px=20), None, None, Row(canonical_position_px=580), None, None, None,
+            Row(canonical_position_px=1170)))
         supported, complete = EvidenceState.SUPPORTED, MembershipState.COMPLETE
         direct = Row(state=supported, aperture_domain_required_role_indices=(), supported_role_indices=(0, 3, 7))
         phase = Row(best=fit, direct_role_binding_authority=direct)
@@ -149,7 +149,7 @@ class ProfileScanTest(unittest.TestCase):
             (width, "state", EvidenceState.UNAVAILABLE),
             (pair, "boundary_use", OutputBoundaryUse.APERTURE_PAIR),
             (cross, "runner_up", pair),
-            (fit.role_bindings[3], "canonical_position_px", 537),
+            (fit.role_bindings[3], "canonical_position_px", 637),
         ):
             with self.subTest(field=field):
                 original = getattr(obj, field)
